@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use crate::sidebar::motion_clock;
 use crate::window::motion::{Curve, Motion};
 
 use ardia_theme::tokens::{radius, space};
@@ -161,7 +162,7 @@ impl OnboardingWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let ink = self.ink();
         let current = self.flow.current(flow_cx);
         let overlay = match (current, &self.setup_code) {
@@ -604,9 +605,9 @@ impl OnboardingWindowView {
                 ardia_theme::profile_accent(p.look())
             });
         let look = super::mock::MockLook::new(dark, accent);
-        let started = *self.style_started.get_or_insert_with(Instant::now);
+        let started = *self.style_started.get_or_insert_with(motion_clock::now);
         window.request_animation_frame();
-        let travel = sun_travel(started.elapsed().as_secs_f32() * 1000.0);
+        let travel = sun_travel(motion_clock::since(started).as_secs_f32() * 1000.0);
         let ink = if dark {
             (
                 [0x0F1A2C, 0x34506E],

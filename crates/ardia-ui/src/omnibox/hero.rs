@@ -297,6 +297,16 @@ impl BrowserWindowView {
                 self.host.start_dictation();
                 Outcome::Stay
             }
+            PanelMsg::Copying => {
+                let page = self.active_tab();
+                if self
+                    .panel
+                    .copies_page_url(page.as_ref().map(|tab| tab.url.as_str()), cx)
+                {
+                    self.panel.note_page_url_copied();
+                }
+                Outcome::Stay
+            }
             PanelMsg::SiteControls => {
                 self.dismiss_bar(window, cx);
                 self.emit

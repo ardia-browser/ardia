@@ -173,19 +173,6 @@ pub fn without_user_info(url: &str) -> String {
     }
 }
 
-pub fn middle_ellipsis(text: &str, max_chars: usize) -> String {
-    let count = text.chars().count();
-    if count <= max_chars || max_chars < 3 {
-        return text.to_owned();
-    }
-    let keep = max_chars - 1;
-    let head = keep.div_ceil(2);
-    let tail = keep - head;
-    let start: String = text.chars().take(head).collect();
-    let end: String = text.chars().skip(count - tail).collect();
-    format!("{start}…{end}")
-}
-
 pub struct DevButton {
     pub id: ElementId,
     pub icon: DevIcon,
@@ -640,8 +627,6 @@ mod tests {
             without_user_info("https://site.test/"),
             "https://site.test/"
         );
-        assert_eq!(middle_ellipsis("abcdefghij", 5), "ab…ij");
-        assert_eq!(middle_ellipsis("abc", 5), "abc");
     }
 
     #[test]

@@ -1,17 +1,9 @@
 use ardia_state::windows::Popover;
 use gpui::{TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, popover, send_and_park as send};
 use super::usage_sharing::sharing_on;
 use crate::msg::Msg;
-
-fn send(browser: &Browser, cx: &mut TestAppContext, msg: Msg) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.handle(msg, window, cx))
-        .expect("the window is open");
-    cx.run_until_parked();
-}
 
 fn press_far_corner(browser: &Browser, cx: &mut TestAppContext) {
     browser.redraw(cx);
@@ -25,13 +17,6 @@ fn press_far_corner(browser: &Browser, cx: &mut TestAppContext) {
         gpui::Modifiers::none(),
     );
     visual.run_until_parked();
-}
-
-fn popover(browser: &Browser) -> Option<Popover> {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .and_then(|w| w.chrome.popover.clone())
 }
 
 #[gpui::test]

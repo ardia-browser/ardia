@@ -39,7 +39,9 @@ struct Pending {
 #[derive(Clone, Debug)]
 struct Field {
     tab: TabId,
+    #[cfg(target_os = "macos")]
     origin: String,
+    #[cfg(target_os = "macos")]
     url: String,
 }
 
@@ -160,7 +162,7 @@ impl AppCoordinator {
         let Some(listed) = state.tab(tab.as_str()) else {
             return false;
         };
-        if listed.is_incognito() {
+        if listed.is_incognito() || !self.ardia_offers_password_saving(tab) {
             return false;
         }
         self.engine_profile_flags(&listed.profile_id)
@@ -238,6 +240,8 @@ impl AppCoordinator {
         let Some(url) = services::page_url(tab).filter(|_| page.as_deref() == Some(origin)) else {
             return self.webkit_close_logins(tab);
         };
+        #[cfg(not(target_os = "macos"))]
+        let _ = &url;
         let password = data.get("password").and_then(Value::as_bool) == Some(true);
         let typed = if password {
             String::new()
@@ -257,7 +261,9 @@ impl AppCoordinator {
             book.ticket += 1;
             book.field = Some(Field {
                 tab: tab.clone(),
+                #[cfg(target_os = "macos")]
                 origin: origin.to_owned(),
+                #[cfg(target_os = "macos")]
                 url: url.clone(),
             });
             book.ticket
@@ -395,6 +401,7 @@ impl AppCoordinator {
         sync_logins_page(tab);
     }
 
+    #[cfg(target_os = "macos")]
     fn webkit_login_picked(&self, tab: &TabId, id: &str) {
         let Some((field, login)) = with_book(|book| {
             let field = book.field.clone()?;
@@ -445,6 +452,7 @@ impl AppCoordinator {
         );
     }
 
+    #[cfg(target_os = "macos")]
     fn webkit_fill_login(&self, tab: &TabId, origin: &str, username: &str, password: &str) {
         if self
             .webkit_page_origin(tab)
@@ -649,6 +657,16 @@ impl AppCoordinator {
     }
 
     fn webkit_raise_password_prompt(&self, tab: &TabId, pending: &Pending) {
+        if !self.ardia_offers_password_saving(tab) {
+            with_book(|book| book.pending.remove(tab));
+            if self.bridge.lock().prompts.clear_password(tab) {
+                self.publish_prompts(tab);
+            }
+            ardia_telemetry::counts::count(
+                crate::events_pump::PASSWORD_PROMPTS_LEFT_TO_OTHER_MANAGERS,
+            );
+            return;
+        }
         let prompt = PasswordPrompt {
             state: if pending.update { "update" } else { "save" }.into(),
             origin: pending.origin.clone(),
@@ -832,13 +850,8 @@ mod tests {
         assert!(!form_shown_answer(Some(&Value::Bool(false))));
         assert!(!form_shown_answer(None));
 
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::default(),
-            ardia_state::ids::IdGen::new(1),
-        ));
-        let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::new());
-        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
-        let tab = TabId::new("login-form-visible-tab");
+        let bench = crate::password_saving_tests::bench(Some("ardia"));
+        let (app, tab) = (bench.app, bench.tab);
         let pending = Pending {
             url: "https://example.test/login".into(),
             origin: "https://example.test".into(),
@@ -889,5 +902,99 @@ mod tests {
             book.pending.remove(&tab);
             book.landings.remove(&tab);
         });
+    }
+
+    #[test]
+    fn webkit_landing_after_another_manager_is_chosen_clears_an_older_save_popover() {
+        let bench = crate::password_saving_tests::bench(Some("ardia"));
+        let (app, tab) = (bench.app.clone(), bench.tab.clone());
+        let login = |username: &str| Pending {
+            url: format!("{}/login", crate::password_saving_tests::LOGIN_ORIGIN),
+            origin: crate::password_saving_tests::LOGIN_ORIGIN.into(),
+            username: username.into(),
+            password: Zeroizing::new("hunter2".into()),
+            usernames: vec![username.into()],
+            update: false,
+            field: json!({ "name": "password", "id": "", "autocomplete": "" }),
+        };
+        let land = |pending: &Pending| {
+            let turn = with_book(|book| {
+                book.turns += 1;
+                book.pending.insert(tab.clone(), pending.clone());
+                book.landings.insert(tab.clone(), book.turns);
+                book.turns
+            });
+            app.webkit_finish_land_save(
+                &tab,
+                turn,
+                Instant::now(),
+                true,
+                pending,
+                Some(&Value::Bool(false)),
+            );
+        };
+        land(&login("ann"));
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_some());
+        crate::password_saving_tests::choose_manager(&app, &bench.profile, Some("none"));
+        land(&login("bob"));
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+        assert!(
+            app.store()
+                .snapshot()
+                .tab(tab.as_str())
+                .is_some_and(|listed| listed.live.prompts.is_empty())
+        );
+        assert!(with_book(|book| !book.pending.contains_key(&tab)));
+    }
+
+    #[test]
+    fn webkit_landed_logins_raise_the_save_popover_only_when_ardia_keeps_passwords() {
+        for (manager, shows) in crate::password_saving_tests::MANAGERS {
+            let bench = crate::password_saving_tests::bench(manager);
+            let (app, tab) = (bench.app, bench.tab);
+            for update in [false, true] {
+                let pending = Pending {
+                    url: format!("{}/login", crate::password_saving_tests::LOGIN_ORIGIN),
+                    origin: crate::password_saving_tests::LOGIN_ORIGIN.into(),
+                    username: "ann".into(),
+                    password: Zeroizing::new("hunter2".into()),
+                    usernames: vec!["ann".into()],
+                    update,
+                    field: json!({ "name": "password", "id": "", "autocomplete": "" }),
+                };
+                let turn = with_book(|book| {
+                    book.turns += 1;
+                    book.pending.insert(tab.clone(), pending.clone());
+                    book.landings.insert(tab.clone(), book.turns);
+                    book.turns
+                });
+                app.webkit_finish_land_save(
+                    &tab,
+                    turn,
+                    Instant::now(),
+                    true,
+                    &pending,
+                    Some(&Value::Bool(false)),
+                );
+                let shown = app.bridge.lock().prompts.shown_password(&tab);
+                assert_eq!(
+                    shown.map(|p| p.state),
+                    shows.then(|| if update { "update" } else { "save" }.to_owned()),
+                    "{manager:?} update={update}"
+                );
+                assert_eq!(
+                    with_book(|book| book.pending.contains_key(&tab)),
+                    shows,
+                    "{manager:?} update={update}: no answer is left waiting for a popover that never opened"
+                );
+                with_book(|book| {
+                    book.pending.remove(&tab);
+                    book.landings.remove(&tab);
+                });
+                if app.bridge.lock().prompts.clear_password(&tab) {
+                    app.publish_prompts(&tab);
+                }
+            }
+        }
     }
 }

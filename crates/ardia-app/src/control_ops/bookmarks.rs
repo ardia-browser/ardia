@@ -7,8 +7,7 @@ use ardia_state::{BookmarkId, BrowserState, ProfileId};
 use serde_json::{Value, json};
 
 use super::kit::{bad, didnt, expect, now, page, profile_arg, refused, shown};
-use super::old;
-use super::table::{Run, SocketMethod};
+use super::table::{Run, SocketMethod, old_method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -530,78 +529,14 @@ fn remove(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
     Ok(json!({ "removed": nodes.len() }))
 }
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "bookmarks.tree",
-        mutates: false,
-        description: "A profile's Bookmarks Bar and Other Bookmarks, or one folder, as a tree",
-        params: || old::params("bookmarks.tree"),
-        result: "{bar, other, truncated} | {…folder, truncated}",
-        run: Run::Now(tree),
-        wait: None,
-    },
-    SocketMethod {
-        name: "bookmarks.search",
-        mutates: false,
-        description: "Bookmarks and folders whose title or URL contains the query, newest first, each with the titles of the folders it sits in",
-        params: || old::params("bookmarks.search"),
-        result: "{items: [{id, kind, parent, title, url?, addedAt, folderPath}], total, nextOffset}",
-        run: Run::Now(search),
-        wait: None,
-    },
-    SocketMethod {
-        name: "bookmarks.get",
-        mutates: false,
-        description: "One bookmark or folder",
-        params: || old::params("bookmarks.get"),
-        result: "bookmark",
-        run: Run::Now(get),
-        wait: None,
-    },
-    SocketMethod {
-        name: "bookmarks.add",
-        mutates: true,
-        description: "Bookmark a page",
-        params: || old::params("bookmarks.add"),
-        result: "bookmark",
-        run: Run::Now(add),
-        wait: None,
-    },
-    SocketMethod {
-        name: "bookmarks.addFolder",
-        mutates: true,
-        description: "Make a bookmarks folder",
-        params: || old::params("bookmarks.addFolder"),
-        result: "folder",
-        run: Run::Now(add_folder),
-        wait: None,
-    },
-    SocketMethod {
-        name: "bookmarks.update",
-        mutates: true,
-        description: "Rename a bookmark or folder, or change a bookmark's URL",
-        params: || old::params("bookmarks.update"),
-        result: "bookmark",
-        run: Run::Now(update),
-        wait: None,
-    },
-    SocketMethod {
-        name: "bookmarks.move",
-        mutates: true,
-        description: "Move bookmarks and folders into a folder",
-        params: || old::params("bookmarks.move"),
-        result: "folder",
-        run: Run::Now(move_),
-        wait: None,
-    },
-    SocketMethod {
-        name: "bookmarks.remove",
-        mutates: true,
-        description: "Delete bookmarks and folders (with what's in them)",
-        params: || old::params("bookmarks.remove"),
-        result: "{removed}",
-        run: Run::Now(remove),
-        wait: None,
-    },
+    old_method!("bookmarks.tree", Run::Now(tree)),
+    old_method!("bookmarks.search", Run::Now(search)),
+    old_method!("bookmarks.get", Run::Now(get)),
+    old_method!("bookmarks.add", Run::Now(add)),
+    old_method!("bookmarks.addFolder", Run::Now(add_folder)),
+    old_method!("bookmarks.update", Run::Now(update)),
+    old_method!("bookmarks.move", Run::Now(move_)),
+    old_method!("bookmarks.remove", Run::Now(remove)),
 ];
 
 #[cfg(test)]

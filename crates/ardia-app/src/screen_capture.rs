@@ -14,15 +14,21 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
 struct Cache {
+    #[cfg(target_os = "macos")]
     windows: Vec<DisplaySource>,
+    #[cfg(target_os = "macos")]
     windows_at: Option<Instant>,
+    #[cfg(target_os = "macos")]
     windows_loading: bool,
     thumbs: HashMap<String, (Arc<gpui::Image>, Instant)>,
     thumbs_loading: bool,
+    #[cfg(any(test, target_os = "macos"))]
     preview_picker: String,
+    #[cfg(any(test, target_os = "macos"))]
     previews_counted: std::collections::HashSet<String>,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Clone)]
 struct PreviewBatch {
     consent: crate::counted::Token,
@@ -30,6 +36,7 @@ struct PreviewBatch {
     started: Instant,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 impl PreviewBatch {
     fn first_of(cache: &mut Cache, picker: &str, ids: &[String]) -> Option<Self> {
         if cache.preview_picker != picker {
@@ -47,6 +54,7 @@ impl PreviewBatch {
             })
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     fn found(&self, missing: usize, flat: FlatPreviews) {
         let consent = self.consent.as_ref();
         let took = (self.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
@@ -60,6 +68,7 @@ impl PreviewBatch {
         ardia_telemetry::counts::add_for(consent, "share_preview_batches", 1);
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     fn failed(&self) {
         ardia_telemetry::counts::add_for(self.consent.as_ref(), "share_preview_failures", 1);
     }
@@ -73,12 +82,14 @@ pub enum Flatness {
     Black,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct FlatPreviews {
     blank: u64,
     black: u64,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 impl FlatPreviews {
     fn note(&mut self, flatness: Flatness) {
         match flatness {
@@ -195,6 +206,7 @@ pub fn screen_title(name: &str, index: usize) -> String {
     }
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn rgba_png(width: usize, height: usize, bytes_per_row: usize, bgra: &[u8]) -> Option<Vec<u8>> {
     let mut rgba = Vec::with_capacity(width * height * 4);
     for row in 0..height {
@@ -216,6 +228,7 @@ fn rgba_png(width: usize, height: usize, bytes_per_row: usize, bgra: &[u8]) -> O
     Some(out)
 }
 
+#[cfg(any(test, target_os = "macos"))]
 use image::ImageEncoder;
 
 #[cfg(target_os = "macos")]
@@ -555,9 +568,12 @@ pub fn thumbnails(
                     .get(id)
                     .is_none_or(|(_, at)| at.elapsed() >= PREVIEW_REFRESH)
             });
+        #[cfg(target_os = "macos")]
         let batch = stale
             .then(|| PreviewBatch::first_of(cache, picker, ids))
             .flatten();
+        #[cfg(not(target_os = "macos"))]
+        let batch = None::<()>;
         if stale {
             cache.thumbs_loading = true;
         }
@@ -567,7 +583,7 @@ pub fn thumbnails(
         #[cfg(target_os = "macos")]
         mac::capture(ids.to_vec(), width, batch, notify);
         #[cfg(not(target_os = "macos"))]
-        let _ = (notify, batch);
+        let _ = (notify, batch, picker);
     }
     found
 }

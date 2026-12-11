@@ -59,8 +59,8 @@ use ardia_state::windows::WindowKind;
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, MouseButton, ParentElement, Pixels, ScrollDelta, SharedString, Styled, TouchPhase,
-    Window, div, prelude::*,
+    LayoutId, MouseButton, ParentElement, Pixels, Point, ScrollDelta, SharedString, Styled,
+    TouchPhase, Window, div, prelude::*,
 };
 
 use crate::msg::{MenuTarget, Msg};
@@ -79,8 +79,6 @@ pub use crate::sidebar::footer::{
     switcher_cell, switcher_levels,
 };
 
-pub const LIGHTS_RESERVE: f32 = header::INDICATOR_X;
-pub const PROFILE_NAME_MIN: f32 = sidebar::PROFILE_NAME_MIN_TRUNCATED;
 pub const DOCK_SHARE: f32 = 0.4;
 pub const DOCK_SLACK: f32 = 12.0;
 pub const DOCKED_ROW_PAD: f32 = 6.0;
@@ -224,13 +222,17 @@ struct CachedPageSnapshot {
     scroll_child_bounds: std::rc::Rc<Vec<Bounds<Pixels>>>,
     debug_bounds: std::rc::Rc<Vec<(String, Bounds<Pixels>)>>,
     painted_log: std::rc::Rc<Vec<paint_log::Painted>>,
+    origin: Point<Pixels>,
+}
+
+crate::window::forget::window_state! {
+    static DOCKED: HashMap<String, bool>;
+    static LIST_OFFSETS: HashMap<String, (f32, Instant)>;
+    static PAGE_SNAPSHOTS: HashMap<String, CachedPageSnapshot>;
 }
 
 thread_local! {
-    static DOCKED: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
-    static LIST_OFFSETS: RefCell<HashMap<String, (f32, Instant)>> = RefCell::new(HashMap::new());
     static LIST_CADENCE: RefCell<ScrollCadence> = RefCell::new(ScrollCadence::default());
-    static PAGE_SNAPSHOTS: RefCell<HashMap<String, CachedPageSnapshot>> = RefCell::new(HashMap::new());
 }
 
 const NEW_SCROLL_GAP_MS: f32 = 250.0;
@@ -266,33 +268,6 @@ impl ScrollCadence {
             None
         }
     }
-}
-
-pub(crate) fn forget_window(window: &str) {
-    scroll_hold::forget_window(window);
-    DOCKED.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
-    LIST_OFFSETS.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
-    PAGE_SNAPSHOTS.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    let mut kept = scroll_hold::kept_for(window);
-    kept.extend([
-        (
-            "sidebar::DOCKED",
-            DOCKED.with(|m| crate::window::forget::count_window_keys(&m.borrow(), window)),
-        ),
-        (
-            "sidebar::LIST_OFFSETS",
-            LIST_OFFSETS.with(|m| crate::window::forget::count_window_keys(&m.borrow(), window)),
-        ),
-        (
-            "sidebar::PAGE_SNAPSHOTS",
-            PAGE_SNAPSHOTS.with(|m| crate::window::forget::count_window_keys(&m.borrow(), window)),
-        ),
-    ]);
-    kept
 }
 
 pub const SCROLL_SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -347,14 +322,6 @@ impl Frames {
 impl Element for Frames {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,
@@ -1074,13 +1041,20 @@ fn unpinned_rows(
 fn empty_area(c: &Chrome, key: &str, docked: bool) -> AnyElement {
     let emit = c.emit.clone();
     let menu = c.emit.clone();
+    let target = format!("sidebar-empty:{key}");
     div()
-        .id(SharedString::from(format!("sidebar-empty:{key}")))
+        .id(SharedString::from(target.clone()))
         .debug_selector(|| "sidebar-empty".into())
         .flex_1()
         .min_h(px(if docked { 0.0 } else { 24.0 }))
+        .on_drag_move::<gpui::ExternalItems>({
+            let key = c.window.id.as_str().to_owned();
+            move |event, window, _| {
+                drag::external_moved(&key, event.bounds, event.event.position, None, window)
+            }
+        })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            if event.click_count == 2 {
+            if crate::click_chain::down(&target, event, window) == 2 {
                 emit.send(Msg::command("newTab"), window, cx);
             } else {
                 crate::sidebar::header::move_window_natively(window);
@@ -1456,12 +1430,12 @@ fn motion_busy(window_key: &str) -> bool {
 
 const SLIDE_CAPTURE_MARGIN: f32 = 16_384.0;
 
-fn slide_capture_mask(size: gpui::Size<Pixels>) -> Bounds<Pixels> {
+fn slide_capture_mask(page: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds {
-        origin: gpui::point(px(-SLIDE_CAPTURE_MARGIN), px(-SLIDE_CAPTURE_MARGIN)),
+        origin: page.origin - gpui::point(px(SLIDE_CAPTURE_MARGIN), px(SLIDE_CAPTURE_MARGIN)),
         size: gpui::size(
-            size.width + px(SLIDE_CAPTURE_MARGIN * 2.0),
-            size.height + px(SLIDE_CAPTURE_MARGIN * 2.0),
+            page.size.width + px(SLIDE_CAPTURE_MARGIN * 2.0),
+            page.size.height + px(SLIDE_CAPTURE_MARGIN * 2.0),
         ),
     }
 }
@@ -1474,6 +1448,7 @@ type CachedPageHandle = (
     std::rc::Rc<Vec<Bounds<Pixels>>>,
     std::rc::Rc<Vec<(String, Bounds<Pixels>)>>,
     std::rc::Rc<Vec<paint_log::Painted>>,
+    Point<Pixels>,
 );
 
 enum SlidingPrepaint {
@@ -1498,14 +1473,6 @@ struct CachedSlidingPage {
 impl Element for CachedSlidingPage {
     type RequestLayoutState = ();
     type PrepaintState = Option<SlidingPrepaint>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,
@@ -1540,15 +1507,17 @@ impl Element for CachedSlidingPage {
             scroll_child_bounds,
             debug_bounds,
             _,
+            captured_at,
         )) = &self.cached
         {
             if !a11y_active && *cached_scale == scale && *cached_epoch == epoch {
+                let moved = bounds.origin - *captured_at;
                 scroll_edge::handle(&self.slot_key).set_bounds_translated(
                     *scroll_bounds,
                     scroll_child_bounds,
-                    bounds.origin,
+                    moved,
                 );
-                window.replay_debug_bounds_translated(debug_bounds, bounds.origin);
+                window.replay_debug_bounds_translated(debug_bounds, moved);
                 return Some(SlidingPrepaint::Cached);
             }
             self.cached = None;
@@ -1568,23 +1537,22 @@ impl Element for CachedSlidingPage {
             element.prepaint_at(bounds.origin, window, cx);
             return Some(SlidingPrepaint::Live(element));
         }
-        let capture_mask = slide_capture_mask(bounds.size);
+        let capture_mask = slide_capture_mask(bounds);
         let window_key = self.slot_key.split(':').next().unwrap_or("");
         let settle_before = crate::primitives::virtual_list::settle_generation();
         let assets_before = window.pending_asset_loads();
         let ((_, dropped_deferred), debug_bounds) = window.capture_debug_bounds(|window| {
             window.prepaint_inert_for_snapshot(capture_mask, |window| {
-                element.prepaint_at(gpui::point(px(0.0), px(0.0)), window, cx);
+                element.prepaint_at(bounds.origin, window, cx);
             })
         });
         let cacheable = !dropped_deferred
             && crate::primitives::virtual_list::settle_generation() == settle_before
             && window.pending_asset_loads() == assets_before
             && !motion_busy(window_key);
-        let handle = scroll_edge::handle(&self.slot_key);
-        let (scroll_bounds, scroll_child_bounds) = handle.bounds_snapshot();
-        handle.set_bounds_translated(scroll_bounds, &scroll_child_bounds, bounds.origin);
-        window.replay_debug_bounds_translated(&debug_bounds, bounds.origin);
+        let (scroll_bounds, scroll_child_bounds) =
+            scroll_edge::handle(&self.slot_key).bounds_snapshot();
+        window.replay_debug_bounds_translated(&debug_bounds, Point::default());
         Some(SlidingPrepaint::Capture(
             element,
             scroll_bounds,
@@ -1616,7 +1584,7 @@ impl Element for CachedSlidingPage {
                 mut debug_bounds,
                 cacheable,
             )) => {
-                let capture_mask = slide_capture_mask(bounds.size);
+                let capture_mask = slide_capture_mask(bounds);
                 let window_key = self.slot_key.split(':').next().unwrap_or("");
                 let assets_before = window.pending_asset_loads();
                 let ((snapshot, paint_debug_bounds), painted_log) = paint_log::capture(|| {
@@ -1627,7 +1595,7 @@ impl Element for CachedSlidingPage {
                     })
                 });
                 if !paint_debug_bounds.is_empty() {
-                    window.replay_debug_bounds_translated(&paint_debug_bounds, bounds.origin);
+                    window.replay_debug_bounds_translated(&paint_debug_bounds, Point::default());
                     debug_bounds.extend(paint_debug_bounds);
                 }
                 let snapshot = std::rc::Rc::new(snapshot);
@@ -1652,6 +1620,7 @@ impl Element for CachedSlidingPage {
                                 scroll_child_bounds: std::rc::Rc::clone(&scroll_child_bounds),
                                 debug_bounds: std::rc::Rc::clone(&debug_bounds),
                                 painted_log: std::rc::Rc::clone(&painted_log),
+                                origin: bounds.origin,
                             },
                         );
                     });
@@ -1660,13 +1629,14 @@ impl Element for CachedSlidingPage {
                         m.borrow_mut().remove(&self.slot_key);
                     });
                 }
-                paint_log::replay_translated(&painted_log, bounds.origin, clip);
-                window.replay_scene_snapshot_translated(&snapshot, bounds.origin, clip);
+                paint_log::replay_translated(&painted_log, Point::default(), clip);
+                window.replay_scene_snapshot_translated(&snapshot, Point::default(), clip);
             }
             Some(SlidingPrepaint::Cached) => {
-                if let Some((_, _, snapshot, _, _, _, painted_log)) = &self.cached {
-                    paint_log::replay_translated(painted_log, bounds.origin, clip);
-                    window.replay_scene_snapshot_translated(snapshot, bounds.origin, clip);
+                if let Some((_, _, snapshot, _, _, _, painted_log, captured_at)) = &self.cached {
+                    let moved = bounds.origin - *captured_at;
+                    paint_log::replay_translated(painted_log, moved, clip);
+                    window.replay_scene_snapshot_translated(snapshot, moved, clip);
                 }
             }
             None => {}
@@ -1723,9 +1693,8 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
     let anchored_profile = anchored_top_apps(c, &slots, page_height);
     let top_apps_anchored = anchored_profile.is_some();
     if !sliding {
-        PAGE_SNAPSHOTS.with(|m| {
-            crate::window::forget::drop_window_keys(&mut m.borrow_mut(), c.window.id.as_str())
-        });
+        PAGE_SNAPSHOTS
+            .with(|m| crate::window::forget::forget_in(&mut *m.borrow_mut(), c.window.id.as_str()));
     }
     crate::media::sidebar_player::step_shared_motion(c);
     let children = slots.into_iter().filter_map(|slot| {
@@ -1825,6 +1794,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                             std::rc::Rc::clone(&entry.scroll_child_bounds),
                             std::rc::Rc::clone(&entry.debug_bounds),
                             std::rc::Rc::clone(&entry.painted_log),
+                            entry.origin,
                         )
                     })
                 })
@@ -2189,17 +2159,14 @@ pub fn docked_sidebar(c: &Chrome, rect: Rect) -> AnyElement {
         .top(px(rect.y))
         .w(px(rect.w))
         .h(px(rect.h))
+        .on_drop(drag::sidebar_link_drop(c))
         .child(sidebar_body(c))
         .into_any_element()
 }
 
-pub const PEEK_SHADOW_Y: f32 = 6.0;
-pub const PEEK_SHADOW_RADIUS: f32 = 20.0;
-
 pub fn floating_sidebar(
     c: &Chrome,
     rect: Rect,
-    window_active: bool,
     keep_vibrancy_active: bool,
     window_controls: Vec<AnyElement>,
     painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
@@ -2207,21 +2174,8 @@ pub fn floating_sidebar(
     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
     let radius = c.layout.frame.peek.radius;
     let emit = c.emit.clone();
-    let window_size = [c.layout.width, c.layout.height];
-    let backdrop =
-        peek_backdrop::peek_backdrop(&c.look.treatment, window_active, window_size, rect);
-    let fallback = crate::primitives::theme_bridge::themed_fill(
-        &c.look.treatment,
-        window_size,
-        crate::primitives::theme_bridge::vibrancy_under(c.look.dark),
-    );
     let fades = !c.layout.sidebar_shows_address();
     let shown = c.layout.peek_shown();
-    let vibrancy_state = if keep_vibrancy_active {
-        gpui::VisualEffectState::Active
-    } else {
-        gpui::VisualEffectState::FollowsWindowActiveState
-    };
     div()
         .id("peek-sidebar")
         .debug_selector(|| "peek-sidebar".into())
@@ -2233,41 +2187,24 @@ pub fn floating_sidebar(
         .rounded(px(radius))
         .occlude()
         .child(crate::content::web_slot::page_hole(radius))
-        .shadow(vec![crate::primitives::controls::shadow(
-            gpui::black().opacity(c.look.theme.roles.panel_shadow_opacity),
-            PEEK_SHADOW_Y,
-            PEEK_SHADOW_RADIUS,
-        )])
+        .shadow(peek_backdrop::panel_shadow(c.look))
         .when(fades, |this| this.opacity(shown).opacity_group())
         .on_hover(move |hovered, window, cx| emit.send(Msg::PeekHover(*hovered), window, cx))
         .on_drop::<crate::bookmarks_bar::BarDrag>(crate::bookmarks_bar::drop_on_floating_sidebar(c))
+        .on_drop(drag::sidebar_link_drop(c))
         .child(
-            gpui::visual_effect(backdrop.material)
-                .id("peek-sidebar-backdrop")
-                .debug_selector(|| "peek-sidebar-backdrop".into())
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .state(vibrancy_state)
-                .emphasized(true)
-                .appearance(backdrop.appearance)
-                .layers(backdrop.layers)
-                .bg(fallback.under)
-                .children(painted_backdrop.map(|painted| {
-                    crate::window::backdrop_fallback::panel_element(painted, radius)
-                })),
+            peek_backdrop::SidebarBackdrop::new(
+                "peek-sidebar-backdrop",
+                c.look,
+                [c.layout.width, c.layout.height],
+                rect,
+                radius,
+            )
+            .keep_active(keep_vibrancy_active)
+            .painted(painted_backdrop),
         )
         .child(sidebar_body(c))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .border(px(0.5))
-                .border_color(crate::primitives::theme_bridge::hsla(
-                    c.look.theme.roles.panel_border,
-                )),
-        )
+        .child(peek_backdrop::panel_rim(c.look, radius))
         .children(window_controls)
         .into_any_element()
 }
@@ -2308,7 +2245,7 @@ mod tests {
             scroll_hold::settle_left(window, moved),
             scroll_hold::ROWS_SETTLE
         );
-        forget_window(window);
+        crate::window::forget::forget_registered(window);
     }
 
     #[test]

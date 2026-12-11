@@ -57,6 +57,7 @@ pub struct NewTab {
     pub require_profile: Option<ProfileId>,
     pub opens_split: bool,
     pub container: Option<ContainerId>,
+    pub by_page: bool,
 }
 
 impl NewTab {

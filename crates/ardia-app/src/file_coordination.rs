@@ -1,5 +1,7 @@
 use std::path::Path;
+#[cfg(target_os = "macos")]
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -13,6 +15,7 @@ pub enum Writing {
 }
 
 impl Writing {
+    #[cfg(target_os = "macos")]
     fn option(self) -> usize {
         match self {
             Writing::Deleting => 1,
@@ -37,6 +40,7 @@ impl std::fmt::Display for CoordinationError {
     }
 }
 
+#[cfg(target_os = "macos")]
 const READING_WITHOUT_CHANGES: usize = 1;
 
 #[cfg(target_os = "macos")]

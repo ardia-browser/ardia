@@ -3,29 +3,14 @@ use ardia_state::{Action, GroupId, TabId};
 use ardia_theme::layout::sidebar;
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, creep, release, tab_row};
+use super::support::{Browser, creep, order, pin_of, release, tab_row};
 use crate::sidebar::drag::{DropSpot, with_drag};
-
-fn order(browser: &Browser) -> Vec<TabId> {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .map(|w| w.tab_ids.clone())
-        .unwrap_or_default()
-}
 
 fn at(order: &[TabId], tab: &TabId) -> usize {
     order
         .iter()
         .position(|t| t == tab)
         .unwrap_or_else(|| panic!("{tab:?} is listed in {order:?}"))
-}
-
-fn pin_of(browser: &Browser, tab: &TabId) -> Option<TabPin> {
-    browser
-        .state()
-        .tab(tab.as_str())
-        .and_then(|t| t.pin.clone())
 }
 
 fn make_group(

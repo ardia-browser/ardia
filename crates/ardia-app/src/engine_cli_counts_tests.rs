@@ -2,7 +2,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
+#[cfg(unix)]
 use ardia_state::actions::Action;
+#[cfg(unix)]
 use ardia_state::settings::SettingsPatch;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};

@@ -23,6 +23,7 @@ public final class PageState {
   public internal(set) var themeColor: RGB?
   public internal(set) var backgroundColor: RGB?
   public internal(set) var hasPainted = false
+  public internal(set) var isOnScreen = false
   public internal(set) var isFindPresented = false
   public internal(set) var media: MediaReport?
   public internal(set) var isLive = false

@@ -21,17 +21,18 @@ public struct WebPageView: UIViewRepresentable {
   }
 
   public func updateUIView(_ container: PageContainerView, context: Context) {
-    container.host(webView)
+    container.host(webView, tab: tab)
     tab.setInsets(top: topInset, bottom: bottomInset)
   }
 
   public static func dismantleUIView(_ container: PageContainerView, coordinator: ()) {
-    container.host(nil)
+    container.host(nil, tab: nil)
   }
 }
 
 public final class PageContainerView: UIView {
   private weak var hosted: WKWebView?
+  private weak var tab: WebTab?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -42,15 +43,23 @@ public final class PageContainerView: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { nil }
 
-  func host(_ webView: WKWebView?) {
+  func host(_ webView: WKWebView?, tab: WebTab?) {
     guard hosted !== webView else { return }
     if let hosted, hosted.superview === self { hosted.removeFromSuperview() }
     hosted = webView
+    self.tab = tab
     guard let webView else { return }
     webView.removeFromSuperview()
     webView.frame = bounds
     webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(webView)
+    tab?.movedToWindow(window != nil)
+  }
+
+  override public func didMoveToWindow() {
+    super.didMoveToWindow()
+    guard let hosted, hosted.superview === self else { return }
+    tab?.movedToWindow(window != nil)
   }
 }
 

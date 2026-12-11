@@ -1,6 +1,8 @@
 import Foundation
 
 nonisolated public enum PageScripts {
+  static let nextFrames = "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+
   public static let mediaWorldName = "ArdiaMedia"
   public static let mediaHandler = "ardiaMedia"
 

@@ -17,6 +17,7 @@ public final class WebTab: NSObject {
   private var refreshHold = PullRefreshHold()
   private var refreshTimeout: Task<Void, Never>?
   private var snapshotTask: Task<Void, Never>?
+  private var screenProbe: Task<Void, Never>?
   private var findWatch: Task<Void, Never>?
   private var pendingURL: URL?
   private var insets = UIEdgeInsets.zero
@@ -190,6 +191,33 @@ public final class WebTab: NSObject {
     webView.takeSnapshot(with: configuration) { [weak self] image, _ in
       guard let self, let image else { return }
       self.session?.snapshots.store(image, for: self.id, isPrivate: self.isPrivate)
+    }
+  }
+
+  func movedToWindow(_ inWindow: Bool) {
+    screenProbe?.cancel()
+    screenProbe = nil
+    if state.isOnScreen { state.isOnScreen = false }
+    if inWindow { probeScreen() }
+  }
+
+  private func probeScreen() {
+    guard screenProbe == nil, !state.isOnScreen, let webView, webView.window != nil, state.hasPainted else { return }
+    screenProbe = Task { [weak self, weak webView] in
+      let frames = Task {
+        _ = try? await webView?.callAsyncJavaScript(PageScripts.nextFrames, arguments: [:], in: nil, contentWorld: .defaultClient)
+      }
+      let limit = Task { try? await Task.sleep(for: .milliseconds(600)) }
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { await frames.value }
+        group.addTask { await limit.value }
+        await group.next()
+        group.cancelAll()
+      }
+      limit.cancel()
+      guard let self, !Task.isCancelled else { return }
+      self.screenProbe = nil
+      self.state.isOnScreen = true
     }
   }
 
@@ -517,6 +545,7 @@ extension WebTab: WKNavigationDelegate {
     pendingTransition = nil
     recovery.pageCommitted(host: webView.url?.host())
     state.hasPainted = true
+    probeScreen()
     state.media = nil
     state.cancelRequests()
     pageChangedForFeatures()
@@ -557,6 +586,7 @@ extension WebTab: WKNavigationDelegate {
       kind: failure.kind, title: failure.title, message: failure.message, failingURL: failure.failingURL, canVisitAnyway: false
     ) : failure
     state.hasPainted = true
+    state.isOnScreen = true
   }
 
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

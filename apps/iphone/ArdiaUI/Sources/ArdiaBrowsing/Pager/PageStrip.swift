@@ -68,10 +68,13 @@ struct PageSlot: View {
       if !painted {
         if isCurrent, let tab {
           PagePlaceholder(page: tab.state, snapshot: snapshots.snapshot(for: core.id))
-            .transition(.opacity.animation(Motion.fade))
+            .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade)))
         } else {
           SnapshotFace(core: core, image: snapshots.snapshot(for: core.id))
         }
+      } else if tab?.state.isOnScreen == false, let image = snapshots.snapshot(for: core.id) {
+        SnapshotFace(core: core, image: image)
+          .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade)))
       }
     }
   }

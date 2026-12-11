@@ -284,6 +284,40 @@ static void FocusPassingThroughNoKeyWindowNeverClosesThePip() {
   TakeCalls();
 }
 
+static void MinimizingTheLastWindowWithNoPipStillHidesTheTab() {
+  NSWindow *meet = Window(NSWindow.class, NSMakeRect(0, 0, 800, 600));
+  gMeetWindow = meet;
+  ArdiaCoreTab *tab = MeetTabIn(meet);
+
+  UserIn(YES, meet, YES);
+  ardia_pip::NoteHostShown(tab, YES);
+  Expect([TakeCalls() isEqual:@[ @"shown" ]], "with no PiP open, the Meet tab in the key window is shown to Chrome");
+
+  Focus(YES, nil, NSWindowDidResignKeyNotification, meet);
+  Expect(TakeCalls().count == 0, "the last browser window losing the key on its way down tells Chrome nothing yet");
+  gMeetWindowUncovered = NO;
+  [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidMiniaturizeNotification object:meet];
+  Expect([TakeCalls() isEqual:@[ @"hidden" ]],
+         "minimizing it while Ardia stays active with no key window and no PiP hides the tab, so automatic PiP opens");
+
+  UserIn(YES, meet, YES);
+  TakeCalls();
+  NSWindow *pip = DocumentWindow();
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @YES, @"kind" : @"document"});
+  Focus(YES, nil, NSWindowDidResignKeyNotification, meet);
+  gMeetWindowUncovered = NO;
+  [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidMiniaturizeNotification object:meet];
+  Expect(TakeCalls().count == 0, "with a PiP open, minimizing while no window holds the key waits for focus to settle");
+  UserIn(NO, nil, NO);
+  Expect([TakeCalls() isEqual:@[ @"hidden" ]], "once focus settles in another app, the minimized tab is hidden from Chrome");
+
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @NO, @"kind" : @"document", @"closedBy" : @"app"});
+  ardia_pip::NoteHostShown(tab, NO);
+  [gShownWindows removeObject:meet];
+  [gShownWindows removeObject:pip];
+  TakeCalls();
+}
+
 int main() {
   @autoreleasepool {
     gEmitted = [NSMutableArray array];
@@ -297,6 +331,7 @@ int main() {
     ClosedWhileAwayStaysClosedUntilBack(@"video");
     PressingTheDocumentPipNeverClosesIt();
     FocusPassingThroughNoKeyWindowNeverClosesThePip();
+    MinimizingTheLastWindowWithNoPipStillHidesTheTab();
 
     printf("%d failed\n", gFailures);
     return gFailures ? 1 : 0;

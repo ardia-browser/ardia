@@ -84,10 +84,17 @@ BOOL PressHeldOverPictureInPicture() {
   return IsPictureInPictureWindow([NSApp windowWithWindowNumber:number]);
 }
 
+BOOL PictureInPictureShown() {
+  for (NSWindow *window in NSApp.windows)
+    if (window.visible && IsPictureInPictureWindow(window)) return YES;
+  return NO;
+}
+
 BOOL SightWaitsForFocus() {
   if (!NSApp.isActive) return NO;
   NSWindow *key = NSApp.keyWindow;
-  return !key || IsPictureInPictureWindow(key) || PressHeldOverPictureInPicture();
+  if (!key) return PictureInPictureShown();
+  return IsPictureInPictureWindow(key) || PressHeldOverPictureInPicture();
 }
 
 }

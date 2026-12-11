@@ -100,13 +100,24 @@ test("the run is awaited through Speedometer's own completion callbacks, with no
     didFinishLastIteration: (m) => calls.push(["finish", m]),
     handleError: (e) => calls.push(["error", e]),
     start() { this.didFinishLastIteration({ Score: { mean: 80 } }); },
+    _isRunning: true,
   };
   const page = new Function("globalThis", "performance", `return ${RUN_TO_END};`);
   const done = await page({ benchmarkClient: client }, { now: () => 0 });
   assert.equal(done.ok, true);
   assert.deepEqual(done.metrics, { Score: { mean: 80 } });
   assert.deepEqual(calls, [["finish", { Score: { mean: 80 } }]]);
-  const failing = { ...client, start() { this.handleError(new Error("boom")); } };
+  const failing = { ...client, start() { this.handleError(new Error("boom")); }, _isRunning: true };
   const failed = await page({ benchmarkClient: failing }, { now: () => 0 });
   assert.deepEqual([failed.ok, failed.error], [false, "boom"]);
+});
+
+test("a run that never starts fails at once instead of waiting out the timeout", async () => {
+  const page = new Function("globalThis", "performance", `return ${RUN_TO_END};`);
+  const alerting = { didFinishLastIteration() {}, handleError() {}, _isRunning: false };
+  const scope = { benchmarkClient: alerting };
+  alerting.start = () => scope.alert('No suites selected - "Nope" does not exist.');
+  assert.deepEqual(await page(scope, { now: () => 0 }), { ok: false, ms: 0, error: 'No suites selected - "Nope" does not exist.' });
+  const idle = { didFinishLastIteration() {}, handleError() {}, start() {}, _isRunning: false };
+  assert.equal((await page({ benchmarkClient: idle }, { now: () => 0 })).error, "Speedometer didn't start");
 });

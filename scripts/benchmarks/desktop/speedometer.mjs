@@ -51,7 +51,9 @@ export const RUN_TO_END = `new Promise((resolve) => {
     fail(error);
     resolve({ ok: false, ms: performance.now() - t0, error: String((error && error.message) || error) });
   };
+  globalThis.alert = (message) => resolve({ ok: false, ms: 0, error: String(message) });
   client.start();
+  if (!client._isRunning) resolve({ ok: false, ms: 0, error: "Speedometer didn't start" });
 })`;
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".ico": "image/x-icon", ".txt": "text/plain", ".map": "application/json" };
 
@@ -199,23 +201,33 @@ async function json(port, path, method = "GET") {
 function connect(url) {
   const ws = new WebSocket(url);
   let seq = 0;
+  let closed = false;
   const pending = new Map();
+  const listeners = new Map();
   ws.onmessage = (m) => {
     const msg = JSON.parse(m.data);
     if (msg.id && pending.has(msg.id)) {
       pending.get(msg.id)(msg);
       pending.delete(msg.id);
-    }
+    } else if (msg.method) for (const fn of listeners.get(msg.method) ?? []) fn(msg.params);
+  };
+  ws.onclose = () => {
+    closed = true;
+    for (const reply of pending.values()) reply({ error: { message: "the DevTools connection closed" } });
+    pending.clear();
   };
   const opened = new Promise((done, fail) => {
     ws.onopen = done;
     ws.onerror = () => fail(new Error(`DevTools connection to ${url} failed`));
   });
   const send = async (method, params = {}, timeout = 15000) => {
+    if (closed) throw new Error(`${method}: the DevTools connection closed`);
     const id = ++seq;
     const reply = new Promise((r) => pending.set(id, r));
     ws.send(JSON.stringify({ id, method, params }));
-    const msg = await Promise.race([reply, sleep(timeout).then(() => ({ error: { message: "timeout" } }))]);
+    let timer;
+    const msg = await Promise.race([reply, new Promise((r) => (timer = setTimeout(() => r({ error: { message: "timeout" } }), timeout)))]);
+    clearTimeout(timer);
     pending.delete(id);
     if (msg.error) throw new Error(`${method}: ${msg.error.message}`);
     return msg.result;
@@ -225,7 +237,12 @@ function connect(url) {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result?.value;
   };
-  return opened.then(() => ({ send, evaluate, close: () => ws.close() }));
+  const failAll = (message) => {
+    for (const reply of pending.values()) reply({ error: { message } });
+    pending.clear();
+  };
+  const on = (method, fn) => listeners.set(method, [...(listeners.get(method) ?? []), fn]);
+  return opened.then(() => ({ send, evaluate, on, failAll, close: () => ws.close() }));
 }
 
 function bundleVersion(app) {
@@ -309,6 +326,16 @@ async function quit(pid, port, app) {
   if (left.length) spawnSync("kill", ["-KILL", ...left.map(String)]);
 }
 
+let current = null;
+
+function quitOnSignal(signal) {
+  process.once(signal, () => {
+    const running = current;
+    log(`${signal}: quitting${running ? ` pid ${running.pid}` : ""}`);
+    (running ? quit(running.pid, running.port, running.app) : Promise.resolve()).finally(() => process.exit(130));
+  });
+}
+
 async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, preload }) {
   const { version, executable } = bundleVersion(app);
   if (mainPid(executable).length) throw new Error(`${name} is already running from ${app}`);
@@ -323,8 +350,13 @@ async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, 
   execFileSync("open", argv);
   let pid = 0;
   for (let i = 0; i < 600 && !pid; i++) [pid] = mainPid(executable), pid || (await sleep(50));
-  if (!pid) throw new Error(`${name} didn't start`);
+  if (!pid) {
+    const strays = bundlePids(processRows(), app);
+    if (strays.length) spawnSync("kill", ["-KILL", ...strays.map(String)]);
+    throw new Error(`${name} didn't start`);
+  }
   const result = { name, version, round, pid, startedAt: new Date(startedAt).toISOString(), ok: false };
+  current = { pid, port, app };
   try {
     let browserUrl = null;
     for (let end = Date.now() + 60000; !browserUrl && Date.now() < end; await sleep(200)) browserUrl = (await json(port, "/json/version"))?.webSocketDebuggerUrl;
@@ -337,11 +369,22 @@ async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, 
     for (let end = Date.now() + 30000; !target && Date.now() < end; await sleep(200)) target = (await json(port, "/json/list"))?.find((t) => t.id === targetId);
     if (!target) throw new Error("the Speedometer tab never showed up in /json/list");
     const page = await connect(target.webSocketDebuggerUrl);
+    page.on("Inspector.targetCrashed", () => page.failAll("the Speedometer tab's renderer crashed"));
+    page.on("Inspector.detached", ({ reason }) => page.failAll(`DevTools detached from the Speedometer tab: ${reason}`));
+    await page.send("Inspector.enable");
+    let dialog = null;
+    page.on("Page.javascriptDialogOpening", ({ message }) => {
+      dialog = message;
+      page.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
+      page.failAll(`Speedometer showed a dialog: ${message}`);
+    });
+    await page.send("Page.enable");
     for (const file of preload) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: readFileSync(file, "utf8") });
     await page.send("Page.navigate", { url });
     let ready = false;
-    for (let end = Date.now() + 30000; !ready && Date.now() < end; await sleep(200))
+    for (let end = Date.now() + 30000; !ready && !dialog && Date.now() < end; await sleep(200))
       ready = await page.evaluate("document.readyState === 'complete' && typeof globalThis.benchmarkClient === 'object'").catch(() => false);
+    if (dialog) throw new Error(`Speedometer showed a dialog: ${dialog}`);
     if (!ready) throw new Error(`Speedometer didn't load from ${url} within 30 s`);
     await sleep(opt.settle * 1000);
     const view = await page.evaluate("({ visible: document.visibilityState, w: innerWidth, h: innerHeight, dpr: devicePixelRatio })");
@@ -362,6 +405,7 @@ async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, 
     result.error = e.message;
   } finally {
     await quit(pid, port, app);
+    current = null;
   }
   if (result.ok) rmSync(home, { recursive: true, force: true });
   return result;
@@ -386,6 +430,8 @@ async function run(opt) {
   const runsFile = join(out, "runs.jsonl");
   const done = existsSync(runsFile) ? readFileSync(runsFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.ok) : [];
   const server = await serve(opt.suite, opt.pagePort);
+  quitOnSignal("SIGINT");
+  quitOnSignal("SIGTERM");
   const loadTimer = setInterval(() => appendFileSync(join(out, "load.log"), `${new Date().toISOString()} ${loadavg().map((x) => x.toFixed(2)).join(" ")}\n`), 30000);
   try {
     const names = apps.map((a) => a.name);

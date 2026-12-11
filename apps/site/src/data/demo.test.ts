@@ -64,5 +64,7 @@ test("Showcase renders only the interactive demo with no walkthrough video toggl
   assert.doesNotMatch(showcase, walkthrough);
   assert.doesNotMatch(script, walkthrough);
   assert.match(showcase, /class="demo-frame"/);
-  assert.match(showcase, /Open full screen/);
+  const actions = showcase.match(/<div class="demo-actions">(.*?)<\/div>/s)?.[1] ?? "";
+  assert.equal(actions.match(/class="btn demo-action"/g)?.length, 1);
+  assert.match(actions, /href=\{`\$\{base\}\/demo\/`\}[^>]*>Open full screen<\/a>/);
 });

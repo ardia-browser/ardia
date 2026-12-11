@@ -25,27 +25,37 @@ node scripts/benchmarks/desktop/speedometer.mjs report --out <dir> --md <file>
 
 ## Results (2026-12-12)
 
-mini2: Mac mini (Mac18,5), Apple M6, 12 cores, 24 GB, macOS 27.0 (26A425), 1920x1080 at 60 Hz, on AC. Six rounds,
-no failed runs, 1-minute load average 2.1 to 4.2 during the runs (the browser under test included).
+mini2: Mac mini (Mac18,5), Apple M6, 12 cores, 24 GB, macOS 27.0 (26A425), 1920x1080 at 60 Hz, on AC. Two sessions
+of six rounds each, no failed runs, 1-minute load average 2.1 to 4.4 during the runs (the browser under test
+included). The second session ran the final harness; the first an earlier version that polled the page every 2 s
+for the result (nothing else differs).
 
 | | Ardia 0.3.0 (`main` 633d22b627) | Google Chrome 159.0.8154.59 | Helium 0.23.1.1 |
 |---|---|---|---|
 | Chromium | 159.0.8154.58 | 159.0.8154.59 | 159.0.8154.58 |
-| Score, median (n) | **81.48** (6) | 81.41 (6) | 81.36 (6) |
-| Score, best | 81.75 | **81.83** | 81.60 |
-| Score, mean ± sd | 81.45 ± 0.25 | 81.47 ± 0.21 | 81.32 ± 0.24 |
-| Score, min–max | 80.99–81.75 | 81.24–81.83 | 80.92–81.60 |
-| CPU s per run: renderer | 10.7 | 10.4 | 10.6 |
-| CPU s per run: browser | 2.3 | 3.9 | 2.2 |
+| Score, median (n) | **80.20** (6) | 80.16 (6) | 79.90 (6) |
+| Score, best | **80.52** | 80.20 | 80.26 |
+| Score, mean ± sd | 80.21 ± 0.25 | 80.13 ± 0.07 | 79.95 ± 0.20 |
+| Score, min–max | 79.90–80.52 | 79.99–80.20 | 79.68–80.26 |
+| First session: median, mean ± sd | 81.48, 81.45 ± 0.25 | 81.41, 81.47 ± 0.21 | 81.36, 81.32 ± 0.24 |
+| Run length, s (median) | 15.1 | 14.1 | 14.3 |
+| CPU s per run: renderer | 10.8 | 10.5 | 10.7 |
+| CPU s per run: browser | 2.3 | 2.9 | 2.2 |
 | CPU s per run: GPU | 1.0 | 1.1 | 1.3 |
 | CPU s per run: extensions | 1.4 (uBO) | – | 0.6 (uBO) |
 
-The three are tied: medians within 0.12 points with a run-to-run sd of about 0.24, and every range overlaps. No
-suite stands apart either; the largest per-suite gaps (NewsSite-Next 24.8 / 26.2 / 25.3 ms, React-Stockcharts-SVG
-28.8 / 27.9 / 29.1 ms, Ardia / Chrome / Helium) sit inside their own run-to-run spread.
+The three are tied in both sessions: medians within 0.3 points of each other, every range overlapping, and the order
+not the same twice. No suite stands apart either; the largest per-suite gaps (NewsSite-Next 25.1 / 26.6 / 26.0 ms,
+React-Stockcharts-SVG 29.2 / 28.5 / 29.6 ms, Ardia / Chrome / Helium) sit inside their own run-to-run spread. The
+whole Mac scored about 1.2 points lower in the second session; interleaving keeps that out of the comparison.
 
 The 64.16 for Ardia 0.2.50 in the issue is the React Native app on Chromium 158, measured on another Mac. The GPUI
 app on Chromium 159 no longer pays that host cost.
+
+One cost does show, outside the score: a run takes Ardia 15.1 s against 14.1 s and 14.3 s. The extra second falls
+between Speedometer's timed steps (suite setup and the roughly 200 iframe loads a run makes), which the score
+leaves out; where exactly is not measured yet. Helium bundles uBO too, so the likely suspects are Ardia's own work per frame (installing the page script in
+every frame, ArdiaCore's script readiness waits) and is worth its own page-load measurement.
 
 ## What was ruled out
 
@@ -54,7 +64,7 @@ app on Chromium 159 no longer pays that host cost.
   script in every frame of Helium (`--preload`, a no-op `post`), six rounds interleaved: 81.04 with it against
   81.01 without (sd 0.27 and 0.21), and the same renderer CPU. Its capture listeners return early for untrusted
   events, and its mutation observer starts only when the host turns on login or code scanning.
-- **Host CPU.** The GPUI browser process uses 2.3 s per run against Helium's 2.2 s and Chrome's 3.9 s; the GPU
+- **Host CPU.** The GPUI browser process uses 2.3 s per run against Helium's 2.2 s and Chrome's 2.9 s; the GPU
   process 1.0 s against 1.3 s and 1.1 s. Nothing in Ardia's host competes with the renderer for a core.
 - **uBO.** Ardia's extension process uses 0.8 s more than Helium's over a run, all of it in uBlock Origin (the
   only extension), most likely its first compile of the filter lists in a fresh profile overlapping the run. It
@@ -74,7 +84,7 @@ Ardia's engine is built with Google's stock profile (`checkout_pgo_profiles` in 
 `chrome_pgo_phase=1` build, crossbench workloads weighted 45 % Speedometer 3, 20 % JetStream 3, 25 % browsing,
 5 % MotionMark, 5 % UI, merged with `llvm-profdata`) and publishes it per Chromium version at
 `pgo.helium.computer/profiles/macos-arm64/index.json`; the one for 159.0.8154.58 has 1,114,069 functions. Helium's
-profile ties Chrome's stock profile here (81.36 against 81.41) and Ardia's (81.48), so swapping profiles alone is not
+profile ties Chrome's stock profile here (79.90 against 80.16) and Ardia's (80.20), so swapping profiles alone is not
 expected to win; a profile trained on Ardia's own binary with a heavier Speedometer share is the lever left. Every
 profile change rebuilds every object file (about 5 hours on a Mac mini, beyond a pull request's 90-minute Engine CI
 budget), and training needs a second, instrumented build. The steps:

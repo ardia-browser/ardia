@@ -168,28 +168,56 @@ fn the_first_selected_strip_tab_lands_its_foot_past_the_cards_corner(cx: &mut Te
                 "the window didn't enter full screen"
             );
         }
-        let first = browser
-            .state()
-            .view_tabs(browser.window.as_str(), None)
-            .first()
-            .map(|t| t.id.clone())
-            .unwrap_or_else(|| first.clone());
-        browser.act(cx, Action::ActivateTab { tab: first });
-        browser.redraw(cx);
-        let card = browser
-            .bounds(cx, "content-card")
-            .expect("the content card");
-        let foot = browser
-            .bounds(cx, "strip-selected-foot:left")
-            .expect("the selected tab's left foot");
-        let radius = browser.view(cx, |view| {
-            view.chrome_layout().expect("laid out").frame.radius
-        });
-        assert!(
-            foot.left() >= card.left() + px(radius),
-            "full screen {full_screen}: the foot starts at {:?}, inside the card's corner that ends at {:?}",
-            foot.left(),
-            card.left() + px(radius)
-        );
+        for frame in [0, 4, 9, 12] {
+            for scale in [0.8, 1.0, 1.5] {
+                for minimalism in [false, true] {
+                    for zero_in_full_screen in [false, true] {
+                        browser.act(
+                            cx,
+                            Action::UpdateSettings {
+                                patch: SettingsPatch::new()
+                                    .set("pageFrame", serde_json::json!(frame))
+                                    .set("interfaceScale", serde_json::json!(scale))
+                                    .set("minimalismMode", serde_json::json!(minimalism))
+                                    .set(
+                                        "pageFrameZeroInFullScreen",
+                                        serde_json::json!(zero_in_full_screen),
+                                    ),
+                                from_sync: false,
+                            },
+                        );
+                        let leading = browser
+                            .state()
+                            .view_tabs(browser.window.as_str(), None)
+                            .first()
+                            .map(|t| t.id.clone())
+                            .unwrap_or_else(|| first.clone());
+                        browser.act(cx, Action::ActivateTab { tab: leading });
+                        browser.redraw(cx);
+                        let config = format!(
+                            "full screen {full_screen}, frame {frame}, scale {scale}, minimalism {minimalism}, no frame in full screen {zero_in_full_screen}"
+                        );
+                        let card = browser
+                            .bounds(cx, "content-card")
+                            .unwrap_or_else(|| panic!("the content card with {config}"));
+                        let foot = browser
+                            .bounds(cx, "strip-selected-foot:left")
+                            .unwrap_or_else(|| {
+                                panic!("the selected tab's left foot with {config}")
+                            });
+                        let radius = browser.view(cx, |view| {
+                            view.chrome_layout().expect("laid out").frame.radius
+                        });
+                        let corner_end = card.left() + px(radius * crate::scale::current());
+                        assert!(
+                            foot.left() >= corner_end - px(0.5),
+                            "{config}: the foot starts at {:?}, inside the card's corner that ends at {:?}",
+                            foot.left(),
+                            corner_end
+                        );
+                    }
+                }
+            }
+        }
     }
 }

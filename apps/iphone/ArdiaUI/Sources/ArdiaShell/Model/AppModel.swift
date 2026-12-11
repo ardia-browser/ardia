@@ -72,7 +72,9 @@ public final class AppModel {
 
   public func send(_ event: ShellEvent) {
     let wasOnboarding = shell.isOnboarding
-    shell.handle(event)
+    var next = shell
+    next.handle(event)
+    if next != shell { shell = next }
     if wasOnboarding, !shell.isOnboarding, let held = heldLink {
       heldLink = nil
       perform(held)
@@ -247,7 +249,8 @@ public final class AppModel {
   }
 
   public func refreshTabs() {
-    tabs = core.tabsSnapshot()
+    let snapshot = core.tabsSnapshot()
+    if snapshot != tabs { tabs = snapshot }
     send(.tabsChanged(selectedHasPage: tabs.selected?.hasPage == true))
   }
 

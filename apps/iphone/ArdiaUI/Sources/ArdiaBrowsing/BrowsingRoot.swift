@@ -18,7 +18,6 @@ public struct BrowsingRoot: View {
   @State private var pillTapped = false
   @State private var pager = BarPager()
   @State private var drag = BarDrag()
-  @State private var barTabs = BarTabs.empty
   @State private var launched = false
 
   public init(session: WebSession = .shared) {
@@ -45,7 +44,6 @@ public struct BrowsingRoot: View {
     }
     .onChange(of: model.tabs, initial: true) { _, tabs in
       session.sync(with: tabs)
-      barTabs = BarTabs(tabs)
     }
     .onChange(of: reduceMotion, initial: true) { _, reduced in
       pager.reduceMotion = reduced
@@ -77,7 +75,7 @@ public struct BrowsingRoot: View {
       failed: page.failure != nil
     ).presentation
     let bottomInset = presentation == .hidden ? 0 : BarGeometry.pageBottomSlot
-    let tabs = barTabs.revision == model.tabs.revision ? barTabs : BarTabs(model.tabs)
+    let tabs = drag.tabs(for: model.tabs)
     let line = tabs.line(isPrivate: core.isPrivate)
     let index = line.firstIndex { $0.id == core.id } ?? 0
     let shown = shownTab(line: line, index: index) ?? tab
@@ -454,5 +452,15 @@ final class BarDrag {
   var kind: BarGestureKind = .none
   var threshold = HapticThreshold()
   var committedID: String?
+  private var snapshot: CoreTabsSnapshot?
+  private var cached = BarTabs.empty
+
+  func tabs(for snapshot: CoreTabsSnapshot) -> BarTabs {
+    if snapshot != self.snapshot {
+      self.snapshot = snapshot
+      cached = BarTabs(snapshot)
+    }
+    return cached
+  }
 }
 #endif

@@ -30,7 +30,8 @@ const recordedStopWaits = (name, wait = `exec ${realSleep} "$@"`) => {
 test("at the deadline the command and the helpers it left behind are stopped, with exit 124", () => {
   const pidFile = join(scratch, "deadline.pid");
   const run = spawnSync(deadline, ["--timeout", "1", "--", "bash", "-c", helperScript(pidFile)], { encoding: "utf8", timeout: 25000 });
-  assert.equal(run.status, 124, run.error?.message);
+  assert.ifError(run.error);
+  assert.equal(run.status, 124);
   assert.match(run.stderr, /stopped bash and everything it started at the 1 s deadline/);
   settle(300);
   assert.equal(alive(Number(readFileSync(pidFile, "utf8"))), false);
@@ -39,7 +40,8 @@ test("at the deadline the command and the helpers it left behind are stopped, wi
 test("at the deadline a helper that moved to its own process group, as swiftpm-testing-helper does, is stopped too", () => {
   const pidFile = join(scratch, "own-group.pid");
   const run = spawnSync(deadline, ["--timeout", "1", "--", "bash", "-c", `perl -e 'setpgrp(0, 0); sleep 30' & echo $! > ${pidFile}; sleep 30`], { encoding: "utf8", timeout: 25000 });
-  assert.equal(run.status, 124, run.error?.message);
+  assert.ifError(run.error);
+  assert.equal(run.status, 124);
   settle(300);
   assert.equal(alive(Number(readFileSync(pidFile, "utf8"))), false);
 });
@@ -47,7 +49,8 @@ test("at the deadline a helper that moved to its own process group, as swiftpm-t
 test("a helper in its own process group is stopped when its parent exits on its own", () => {
   const pidFile = join(scratch, "own-group-exit.pid");
   const run = spawnSync(deadline, ["--timeout", "60", "--", "bash", "-c", `perl -e 'setpgrp(0, 0); sleep 30' & echo $! > ${pidFile}; exit 5`], { encoding: "utf8", timeout: 25000 });
-  assert.equal(run.status, 5, run.error?.message);
+  assert.ifError(run.error);
+  assert.equal(run.status, 5);
   settle(300);
   assert.equal(alive(Number(readFileSync(pidFile, "utf8"))), false);
 });
@@ -56,7 +59,8 @@ test("a helper started in a new session that closed every inherited descriptor i
   const pidFile = join(scratch, "new-session.pid");
   const launcher = `import subprocess, sys, time\nhelper = subprocess.Popen(["sleep", "30"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nopen(sys.argv[1], "w").write(str(helper.pid))\ntime.sleep(0.5)\n`;
   const run = spawnSync(deadline, ["--timeout", "60", "--", "python3", "-c", launcher, pidFile], { encoding: "utf8", timeout: 25000 });
-  assert.equal(run.status, 0, run.error?.message);
+  assert.ifError(run.error);
+  assert.equal(run.status, 0);
   settle(300);
   assert.equal(alive(Number(readFileSync(pidFile, "utf8"))), false);
 });
@@ -88,6 +92,7 @@ while True:
   const helperExited = `helper="$(cat ${pidFile})"\nfor _ in $(seq 400); do state="$(ps -o stat= -p "$helper")"; [[ -z "$state" || "$state" == Z* ]] && exit 0; ${realSleep} 0.05; done`;
   const { env, waits } = recordedStopWaits("zombie-helper-bin", helperExited);
   const run = spawnSync("python3", ["-c", subreaper, pidFile, deadline, "--timeout", "60", "--", "bash", "-c", 'sleep 30 & echo $! > "$1"; exit 0', "-", pidFile], { encoding: "utf8", env, timeout: 40000 });
+  assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);
   const [status, helper] = run.stdout.trim().split(" ");
   assert.equal(status, "0");
@@ -98,7 +103,8 @@ while True:
 test("a passing command exits 0 at once instead of waiting for its deadline", () => {
   const { env, waits } = recordedStopWaits("passing-bin");
   const run = spawnSync(deadline, ["--timeout", "60", "--", "true"], { env, timeout: 25000 });
-  assert.equal(run.status, 0, run.error?.message);
+  assert.ifError(run.error);
+  assert.equal(run.status, 0);
   assert.equal(waits(), 0, "deadline waited to stop processes a command that had exited left none of");
 });
 

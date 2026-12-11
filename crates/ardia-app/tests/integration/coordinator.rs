@@ -636,7 +636,7 @@ fn reopening_closed_tabs_and_pending_restore_navigation() {
 
 #[test]
 fn undo_reaches_a_folders_older_moves_after_the_folder_closes_and_comes_back() {
-    for pinned in [false, true] {
+    for (pinned, nested) in [(false, false), (true, false), (false, true), (true, true)] {
         let h = Harness::new();
         let window = h.window();
         let tabs: Vec<TabId> = [
@@ -656,6 +656,28 @@ fn undo_reaches_a_folders_older_moves_after_the_folder_closes_and_comes_back() {
             .unwrap()
             .group
             .unwrap();
+        let outer = nested.then(|| {
+            let sibling = h.open(&window, "https://x.example");
+            let outer = h
+                .app
+                .dispatch_action(Action::GroupTabs {
+                    tabs: vec![sibling.clone()],
+                    name: "Outer".into(),
+                    pinned,
+                })
+                .unwrap()
+                .group
+                .unwrap();
+            h.app
+                .dispatch_action(Action::MoveGroup {
+                    group: folder.clone(),
+                    before: Some(sibling),
+                    pinned,
+                    parent: Some(outer.clone()),
+                })
+                .unwrap();
+            outer
+        });
         h.patch_settings(
             SettingsPatch::new()
                 .set("undoReopensClosedTab", true)
@@ -687,7 +709,16 @@ fn undo_reaches_a_folders_older_moves_after_the_folder_closes_and_comes_back() {
             h.app.redo_or_close_reopened_tab();
             h.pump();
         };
+        let held_by_outer = || {
+            let state = h.state();
+            outer.as_ref().is_none_or(|outer| {
+                let held = &state.groups[outer].tab_ids;
+                let inner = state.groups.get(&folder);
+                held.len() == 4 && inner.is_some_and(|g| g.tab_ids.iter().all(|t| held.contains(t)))
+            })
+        };
         assert_eq!(shown(), ["a", "b", "c"]);
+        assert!(held_by_outer(), "nested before the move");
         h.app
             .dispatch_action(Action::MoveTabs {
                 tabs: vec![tabs[2].clone()],
@@ -707,16 +738,32 @@ fn undo_reaches_a_folders_older_moves_after_the_folder_closes_and_comes_back() {
             assert!(shown().is_empty(), "closed, round {round}");
             undo();
             assert_eq!(shown(), ["c", "a", "b"], "folder back, round {round}");
+            assert!(held_by_outer(), "nested again, round {round}");
         }
         undo();
-        assert_eq!(shown(), ["a", "b", "c"], "move undone, pinned {pinned}");
+        assert_eq!(
+            shown(),
+            ["a", "b", "c"],
+            "move undone, pinned {pinned}, nested {nested}"
+        );
         redo();
-        assert_eq!(shown(), ["c", "a", "b"], "move redone, pinned {pinned}");
+        assert_eq!(
+            shown(),
+            ["c", "a", "b"],
+            "move redone, pinned {pinned}, nested {nested}"
+        );
         redo();
-        assert!(shown().is_empty(), "folder closed again, pinned {pinned}");
+        assert!(
+            shown().is_empty(),
+            "folder closed again, pinned {pinned}, nested {nested}"
+        );
         undo();
         undo();
-        assert_eq!(shown(), ["a", "b", "c"], "undone again, pinned {pinned}");
+        assert_eq!(
+            shown(),
+            ["a", "b", "c"],
+            "undone again, pinned {pinned}, nested {nested}"
+        );
     }
 }
 

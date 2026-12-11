@@ -40,7 +40,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .deckGrid: .bool(false)
     case .nightShade: .text(NightShadeMode.disabled.rawValue)
     case .swipeNavigation: .text(SwipeNavigation.screenEdges.rawValue)
-    case .appLinks: .text(AppLinks.ardia.rawValue)
+    case .appLinks: .text(AppLinks.app.rawValue)
     case .searchSuggestions: .bool(true)
     case .searchEngine: .text("google")
     case .collapseBottomBar: .bool(true)

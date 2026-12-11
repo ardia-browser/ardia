@@ -127,7 +127,7 @@ settings! {
     AutoArchiveInterval = "tabs.autoArchiveInterval", Kind::Choice(AUTO_ARCHIVE), SettingValue::Text("never".into());
     NightShade = "browsing.nightShade", Kind::Choice(NIGHT_SHADE), SettingValue::Text("disabled".into());
     SwipeNavigation = "browsing.swipeNavigation", Kind::Choice(SWIPE), SettingValue::Text("screenEdges".into());
-    AppLinks = "browsing.appLinks", Kind::Choice(APP_LINKS), SettingValue::Text("ardia".into());
+    AppLinks = "browsing.appLinks", Kind::Choice(APP_LINKS), SettingValue::Text("app".into());
     SearchSuggestions = "browsing.searchSuggestions", Kind::Flag, SettingValue::Bool(true);
     SearchEngine = "browsing.searchEngine", Kind::Pattern(engine_id), SettingValue::Text("google".into());
     CollapseBottomBar = "settings.collapseBottomBar", Kind::OptionalFlag, SettingValue::Bool(true);

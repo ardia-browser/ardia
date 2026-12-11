@@ -50,6 +50,10 @@ impl PromptPlace {
         (left, self.top_for(left, width))
     }
 
+    fn room_below(&self, top: f32) -> f32 {
+        (self.page.bottom() - top - panel::POPOVER_MARGIN).max(0.0)
+    }
+
     fn right(&self, width: f32) -> (f32, f32) {
         let left = self.page.right() - width - panel::POPOVER_MARGIN;
         (left, self.top_for(left, width))
@@ -923,6 +927,7 @@ pub fn device_chooser(
                 .id("device-options")
                 .a11y(Role::ListBox, "Devices")
                 .max_h(px(200.))
+                .min_h(px(0.))
                 .mx(px(-panel::INSET))
                 .overflow_y_scroll()
                 .flex()
@@ -990,7 +995,11 @@ pub fn device_chooser(
     } else {
         Vec::new()
     };
+    let at = place.at(PageSurface::Prompt, DEVICE_CHOOSER_WIDTH);
     let popover = prompt_popover(c, "device-chooser", DEVICE_CHOOSER_WIDTH, body, None)
+        .flex()
+        .flex_col()
+        .max_h(px(place.room_below(at.1)))
         .on_key_down(
             move |event, window, cx| match event.keystroke.key.as_str() {
                 "escape" => {
@@ -1006,12 +1015,7 @@ pub fn device_chooser(
                 _ => {}
             },
         );
-    placed(
-        "site-device-chooser",
-        key,
-        place.at(PageSurface::Prompt, DEVICE_CHOOSER_WIDTH),
-        popover.into_any_element(),
-    )
+    placed("site-device-chooser", key, at, popover.into_any_element())
 }
 
 pub fn asks_to_open_an_app(tab: &Tab) -> bool {

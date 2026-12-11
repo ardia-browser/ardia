@@ -218,10 +218,14 @@ pub fn prompt_body(c: &Chrome, body: PromptBody) -> AnyElement {
     let p = c.p;
     div()
         .p(px(panel::INSET))
+        .flex()
+        .flex_col()
+        .min_h(px(0.))
         .child(
             div()
                 .flex()
                 .flex_col()
+                .min_h(px(0.))
                 .gap(px(space::ML))
                 .child(
                     div()
@@ -262,6 +266,7 @@ pub fn prompt_body(c: &Chrome, body: PromptBody) -> AnyElement {
             div()
                 .flex()
                 .flex_row()
+                .flex_none()
                 .items_center()
                 .gap(px(space::M))
                 .mt(px(space::XL))

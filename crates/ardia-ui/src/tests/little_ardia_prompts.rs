@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ardia_state::TabId;
 use ardia_state::windows::WindowKind;
 use ardia_theme::layout::panel::POPOVER_MARGIN;
-use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle, px, size};
 
 use crate::host_data::HostTopics;
 use crate::little_ardia::LittleArdiaWindowView;
@@ -84,6 +84,25 @@ fn external_app(id: &str) -> SitePage {
             message: Some("news.example wants to open this application.".into()),
             remember: Some("Always allow news.example to open links of this type".into()),
             ..ExternalAppAsk::default()
+        }),
+        ..SitePage::default()
+    }
+}
+
+fn devices(count: usize) -> SitePage {
+    SitePage {
+        device: Some(DeviceAsk {
+            id: 7,
+            title: "news.example wants to pair".into(),
+            ok_label: "Connect".into(),
+            cancel_label: "Cancel".into(),
+            options: (0..count)
+                .map(|n| DeviceOptionView {
+                    name: format!("Keyboard {n}"),
+                    ..DeviceOptionView::default()
+                })
+                .collect(),
+            ..DeviceAsk::default()
         }),
         ..SitePage::default()
     }
@@ -292,4 +311,40 @@ fn little_ardia_draws_every_page_prompt_the_browser_window_draws(cx: &mut TestAp
             "{selector} sits inside the page card below the bar: {prompt:?} in {card:?}"
         );
     }
+}
+
+#[gpui::test]
+fn a_long_device_list_keeps_its_buttons_inside_a_short_little_ardia(cx: &mut TestAppContext) {
+    let little = Little::open(cx);
+    let resize = |cx: &mut TestAppContext, width: f32, height: f32| {
+        let visual = VisualTestContext::from_window(little.handle.into(), cx);
+        visual.simulate_resize(size(px(width), px(height)));
+        visual.run_until_parked();
+    };
+    little.ask(cx, devices(10));
+    resize(cx, 900.0, 800.0);
+    let tall = little
+        .bounds(cx, "site-device-chooser")
+        .expect("the chooser in a tall window");
+    let [min_width, min_height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
+    resize(cx, min_width, min_height);
+    let card = little
+        .bounds(cx, "little-ardia-card")
+        .expect("the page card");
+    let short = little
+        .bounds(cx, "site-device-chooser")
+        .expect("the chooser in the smallest window");
+    for button in ["device-connect", "device-cancel"] {
+        let bounds = little.bounds(cx, button).expect("the button is drawn");
+        assert!(
+            bounds.bottom() <= card.bottom(),
+            "{button} stays inside the {min_height} pt window: {bounds:?} in {card:?}"
+        );
+    }
+    assert!(short.bottom() <= card.bottom());
+    assert_eq!(short.top(), tall.top(), "the chooser keeps its place");
+    assert!(
+        short.size.height < tall.size.height,
+        "only the device list gives up height: {short:?} vs {tall:?}"
+    );
 }

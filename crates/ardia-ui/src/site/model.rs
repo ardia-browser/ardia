@@ -136,6 +136,16 @@ impl SitePage {
         *self == SitePage::default()
     }
 
+    pub fn waits_for_answer(&self) -> bool {
+        self.permission.is_some()
+            || self.password.is_some()
+            || self.autofill.is_some()
+            || self.external_app.is_some()
+            || self.verification.is_some()
+            || self.device.is_some()
+            || self.engine_offer.is_some()
+    }
+
     pub fn from_prompts(tab: &Tab) -> SitePage {
         let mut page = SitePage::default();
         for (index, prompt) in tab.live.prompts.iter().enumerate() {

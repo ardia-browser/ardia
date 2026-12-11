@@ -353,28 +353,30 @@ fn a_top_app_never_drawn_at_home_keeps_its_pinned_sites_icon_after_a_restart(
 ) {
     let browser = Browser::open(cx);
     let tile = browser.new_tab(cx, CALENDAR);
-    pin_tile(&browser, cx, &tile);
     let store = browser.host.store();
-    for update in [
-        PageUpdate {
+    let page = |update: PageUpdate| Action::UpdatePage {
+        tab: tile.clone(),
+        update,
+    };
+    for action in [
+        page(PageUpdate {
             favicon: Some(Some(CALENDAR_ICON.to_owned())),
             ..Default::default()
+        }),
+        Action::SetPin {
+            tab: tile.clone(),
+            pin: Some(TabPin::TILE),
         },
-        PageUpdate {
+        page(PageUpdate {
             url: Some(SIGN_IN.to_owned()),
             ..Default::default()
-        },
-        PageUpdate {
+        }),
+        page(PageUpdate {
             favicon: Some(Some(SIGN_IN_ICON.to_owned())),
             ..Default::default()
-        },
+        }),
     ] {
-        store
-            .dispatch(Action::UpdatePage {
-                tab: tile.clone(),
-                update,
-            })
-            .expect("the page updates");
+        store.dispatch(action).expect("the action applies");
     }
     let saved = serde_json::to_value(
         store
@@ -388,7 +390,7 @@ fn a_top_app_never_drawn_at_home_keeps_its_pinned_sites_icon_after_a_restart(
     assert_eq!(
         pinned_tile_face(&restored).map(|face| face.icon),
         Some(CALENDAR_ICON.to_owned()),
-        "a tile saved on the sign-in host, and never drawn at home, keeps its pinned site's icon"
+        "a tile pinned at home, saved on the sign-in host and never drawn keeps its pinned site's icon"
     );
 }
 

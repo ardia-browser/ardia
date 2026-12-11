@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::omnibox::url::host_of;
 
 pub const PINNED_CLOSES_BACK_TO_PINNED_URL: &str = "pinned_closes_back_to_pinned_url";
 pub const PINNED_CLOSES_KEPT_LAST_PAGE: &str = "pinned_closes_kept_last_page";
@@ -25,19 +26,19 @@ pub fn away_from_home(tab: &Tab) -> bool {
     })
 }
 
-pub fn pinned_icon_from(
-    tab: &Tab,
-    url: &str,
-    favicon: Option<&str>,
-) -> Option<crate::tabs::PinnedIcon> {
-    let icon = favicon.map(str::trim).filter(|icon| !icon.is_empty())?;
-    let host = crate::omnibox::url::host_of(tab.pinned_url.as_deref()?);
-    (!host.is_empty() && host == crate::omnibox::url::host_of(url)).then(|| {
-        crate::tabs::PinnedIcon {
-            host,
-            icon: icon.to_owned(),
-        }
+fn pinned_icon_after(tab: &Tab, before: Option<&Tab>) -> Option<crate::tabs::PinnedIcon> {
+    let home = tab.pinned_url.as_deref().map(host_of).unwrap_or_default();
+    let kept = tab.pinned_icon.clone().filter(|kept| kept.host == home);
+    let fresh = kept.is_none() || before.is_none_or(|before| before.favicon != tab.favicon);
+    let icon =
+        tab.favicon.as_deref().map(str::trim).filter(|icon| {
+            fresh && !icon.is_empty() && !home.is_empty() && host_of(&tab.url) == home
+        });
+    icon.map(|icon| crate::tabs::PinnedIcon {
+        host: home,
+        icon: icon.to_owned(),
     })
+    .or(kept)
 }
 
 pub fn keeps_last_page(settings: &crate::settings::Settings, tab: &Tab) -> bool {
@@ -96,6 +97,26 @@ impl Tx<'_> {
         for (id, home) in homed {
             if let Some(t) = self.tab_mut(&id) {
                 t.pinned_url = home;
+            }
+        }
+    }
+
+    pub(crate) fn settle_pinned_icons(&mut self, prev: &BrowserState) {
+        if Arc::ptr_eq(&self.s.tabs, &prev.tabs) {
+            return;
+        }
+        let learned: Vec<(TabId, Option<crate::tabs::PinnedIcon>)> =
+            crate::state::changed_tab_ids(&self.s.tabs, &prev.tabs)
+                .iter()
+                .filter_map(|id| self.s.tabs.get(id))
+                .filter_map(|t| {
+                    let icon = pinned_icon_after(t, prev.tabs.get(&t.id).map(|was| &**was));
+                    (icon != t.pinned_icon).then(|| (t.id.clone(), icon))
+                })
+                .collect();
+        for (id, icon) in learned {
+            if let Some(t) = self.tab_mut_as(&id, Topics::TABS, true) {
+                t.pinned_icon = icon;
             }
         }
     }

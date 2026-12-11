@@ -1000,6 +1000,7 @@ impl BrowserState {
             }
         }
         tx.settle_pin_homes(&empty);
+        tx.settle_pinned_icons(&empty);
         let authored_pins = tx.s.clone();
         tx.mirror_pins(&empty, &HashSet::new());
         tx.mirror_top_apps(&empty, &authored_pins);
@@ -1095,6 +1096,7 @@ impl BrowserState {
         tx.settle_groups();
         tx.settle_windows();
         tx.settle_pin_homes(prev);
+        tx.settle_pinned_icons(prev);
         let authored_pins = tx.s.clone();
         tx.mirror_pins(prev, moved);
         tx.mirror_top_apps(prev, &authored_pins);

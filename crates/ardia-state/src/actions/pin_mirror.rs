@@ -98,7 +98,7 @@ pub(super) fn tiles_sig(items: &[Item]) -> String {
         .join("\n")
 }
 
-const EDITABLE: usize = 7;
+const EDITABLE: usize = 8;
 
 fn editable(t: &Tab) -> [String; EDITABLE] {
     [
@@ -109,6 +109,7 @@ fn editable(t: &Tab) -> [String; EDITABLE] {
         format!("{:?}", t.pin),
         format!("{:?}", t.reopen_at_pinned_url),
         format!("{:?}", t.container_id),
+        format!("{:?}", t.pinned_icon),
     ]
 }
 
@@ -139,6 +140,9 @@ fn with_edits(target: &Tab, was: &Tab, now: &Tab) -> Option<Tab> {
     }
     if before[6] != after[6] {
         out.container_id = now.container_id.clone();
+    }
+    if before[7] != after[7] {
+        out.pinned_icon = now.pinned_icon.clone();
     }
     Some(out)
 }
@@ -471,9 +475,10 @@ pub(crate) fn chain_of(x: &Section, key: Option<&str>) -> Vec<String> {
 pub(super) fn tile_sig(t: &Tab) -> String {
     let folder = t.pin.as_ref().and_then(TabPin::folder);
     format!(
-        "{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}",
+        "{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}",
         t.pin_key(),
         t.pinned_url.as_deref().unwrap_or(""),
+        t.pinned_icon.as_ref().map_or("", |kept| kept.icon.as_str()),
         t.custom_title.as_deref().unwrap_or(""),
         t.custom_icon.as_deref().unwrap_or(""),
         t.tile_letters.as_deref().unwrap_or(""),
@@ -799,6 +804,7 @@ pub(crate) fn pins_may_differ(s: &BrowserState, prev: &BrowserState) -> bool {
             (Some(a), Some(b)) => {
                 if a.pin != b.pin
                     || a.pinned_url != b.pinned_url
+                    || a.pinned_icon != b.pinned_icon
                     || a.custom_title != b.custom_title
                     || a.custom_icon != b.custom_icon
                     || a.tile_letters != b.tile_letters
@@ -956,9 +962,7 @@ impl Tx<'_> {
                         e.custom_icon = src.custom_icon.clone();
                         e.tile_letters = src.tile_letters.clone();
                         e.reopen_at_pinned_url = src.reopen_at_pinned_url;
-                        if e.pinned_icon.is_none() {
-                            e.pinned_icon.clone_from(&src.pinned_icon);
-                        }
+                        e.pinned_icon = src.pinned_icon.clone();
                         e.pinned_url = pinned_url;
                         if relocate {
                             e.url = home;

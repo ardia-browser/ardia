@@ -149,6 +149,7 @@ fn parked_entries(old: &[ParkedTab], tiles: &[Item], profile: &ProfileId) -> Vec
                     kept.snapshot.tile_letters = tab.tile_letters.clone();
                     kept.snapshot.reopen_at_pinned_url = tab.reopen_at_pinned_url;
                     kept.snapshot.pinned_url = tab.pinned_url.clone();
+                    kept.snapshot.pinned_icon = tab.pinned_icon.clone();
                     kept
                 }
                 _ => {

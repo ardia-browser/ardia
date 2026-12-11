@@ -751,17 +751,8 @@ impl Tx<'_> {
             self.settle_peeks(&HashSet::from([id.clone()]));
         }
         let persisted = update.url.as_ref().is_some_and(|u| *u != tab.url);
-        let pinned_icon = update
-            .favicon
-            .as_ref()
-            .and_then(|icon| {
-                let url = update.url.as_deref().unwrap_or(&tab.url);
-                pin_homes::pinned_icon_from(&tab, url, icon.as_deref())
-            })
-            .filter(|icon| tab.pinned_icon.as_ref() != Some(icon));
         let cosmetic = update.title.as_ref().is_some_and(|t| *t != tab.title)
-            || update.favicon.as_ref().is_some_and(|f| *f != tab.favicon)
-            || pinned_icon.is_some();
+            || update.favicon.as_ref().is_some_and(|f| *f != tab.favicon);
         let restore_taken =
             matches!(update.engine_tab_id, Some(Some(_))) && tab.page.pending_restore().is_some();
         let gains_page = update.url.is_some() && !tab.page.has_page();
@@ -793,9 +784,6 @@ impl Tx<'_> {
             }
             if let Some(favicon) = update.favicon {
                 t.favicon = favicon;
-            }
-            if pinned_icon.is_some() {
-                t.pinned_icon = pinned_icon;
             }
             let live = &mut t.live;
             if let Some(v) = update.loading {
@@ -1028,8 +1016,6 @@ impl Tx<'_> {
         }
         let moves = url.is_some() && !pin_homes::same_address(&tab.url, &next);
         if let Some(t) = self.tab_mut(id) {
-            let host = crate::omnibox::url::host_of(&next);
-            t.pinned_icon = t.pinned_icon.take().filter(|kept| kept.host == host);
             t.pinned_url = Some(next.clone());
         }
         if moves {

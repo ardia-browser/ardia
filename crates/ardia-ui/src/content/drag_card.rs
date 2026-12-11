@@ -15,7 +15,6 @@ use crate::window::layout::Rect;
 pub const CARD_WIDTH: f32 = 209.0;
 pub const CARD_HEIGHT: f32 = 110.0;
 pub const CARD_RADIUS: f32 = 4.0;
-pub const PILL_RADIUS: f32 = 10.0;
 pub const CARD_RIM: f32 = 0.5;
 pub const CARD_RIM_ALPHA: f32 = 0.3;
 pub const PILL_HOLD: Duration = Duration::from_millis(30);

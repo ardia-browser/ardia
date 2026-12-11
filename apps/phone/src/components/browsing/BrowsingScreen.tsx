@@ -15,9 +15,9 @@ import { useNavigation, usePageTone } from "../../state/browse/hooks";
 import { armDeckPull, beginDeckPull, deckCutOwns, deckLivePreview, deckPull, disarmDeckPull, liveDeckPreview, pageBarPreviewShown, pageBarShown, pageBodyShown, previewPageBar, releaseDeckPull, trackDeckPull, usePageBarPreview, type PullSettled } from "../../state/browse/deckPull";
 import { deckLive } from "../../state/browse/deckTurn";
 import { refreshHiddenDeck } from "../../state/browse/deckHold";
-import { closePageMenu, editPageQuery, openDockedSiteSettings, openPageMenu } from "../../state/page/actions";
+import { closePageMenu, editPageQuery, openDockedSiteSettings, openPageMenu, pageBack, pageForward } from "../../state/page/actions";
 import { useDrawnMenuOpen, useFindOpen, useMenuDocked, usePressOpen, useReaderTabId } from "../../state/page/hooks";
-import { ARRIVAL_COVER_ID, arriveAtNeighbour, holdBarAction, type BarAction, takeCommittedBarAction, captureCurrentCover, deckPullBegan, deckPullReleased, deckPullSettled, newTab, newTabFromPlus, pageLaidOut, pageLayoutLeft, showDeck, swipeOrder, swipeToNeighbour, switchToNeighbour, useBrowse } from "../../state/browse/store";
+import { ARRIVAL_COVER_ID, arriveAtNeighbour, holdBarAction, type BarAction, takeCommittedBarAction, captureCurrentCover, deckPullBegan, deckPullReleased, deckPullSettled, newTabFromPlus, pageLaidOut, pageLayoutLeft, showDeck, swipeOrder, swipeToNeighbour, switchToNeighbour, useBrowse } from "../../state/browse/store";
 import { useSearchCoversTone, useSearchFromDockedMenu, useSearchOpen } from "../../state/search/hooks";
 import { shownPageTone, usePages } from "../../state/pages/store";
 import { reportBarPill } from "../../state/search/stageBar";
@@ -92,7 +92,7 @@ import { PageProgressLine } from "./PageProgressLine";
 import { useBarLoadWash } from "./barLoadWash";
 import { labTrace } from "../../platform/lab";
 import { pageBarDark, shownTone } from "../../lib/pageTone";
-import { barSwipeSpan, besideStrip, bottomBarLayout, DUO_BAR, duoSqueeze, incognitoInHeader } from "../../lib/bottomBarSpan";
+import { ANDROID_BOTTOM_BAR_MAX_WIDTH, barSwipeSpan, besideStrip, bottomBarLayout, boundedBottomBarSide, DUO_BAR, duoSqueeze, incognitoInHeader } from "../../lib/bottomBarSpan";
 import { useSyncEnabled } from "../../state/sync/hooks";
 import { useScreenLayout } from "../../state/app/screenLayout";
 import { notePageBarDark } from "../../state/toasts/store";
@@ -227,7 +227,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const { width, height } = useWindowDimensions();
   const hinge = useScreenLayout((s) => s.hinge);
   const barSide = design === "redesigned" ? chromeLayout.barSideInset : browseLayout.barSideInset - 4;
-  const barLayout = bottomBarLayout(width, insets, hinge, barSide);
+  const barLayout = bottomBarLayout(width, insets, hinge, barSide, Platform.OS === "android" ? ANDROID_BOTTOM_BAR_MAX_WIDTH : undefined);
   const { span: barSpan, strip } = barLayout;
   const controlsSpan = { left: barSpan.left - barSide, right: barSpan.right - barSide };
   const duoStrip = design === "redesigned" ? strip : null;
@@ -307,6 +307,8 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const arrivalTab = useTabWhile(tab.id, arrived);
   const arrivalCover = useBrowse((s) => s.arrivalCover);
   const failed = useNavigation(tab.id, (n) => n?.failure != null);
+  const canGoBack = useNavigation(tab.id, (n) => n?.canGoBack ?? false);
+  const canGoForward = useNavigation(tab.id, (n) => n?.canGoForward ?? false);
   const pageTone = failed ? null : shownTone(tone, tab.themeColorHex);
   const underBar = usePageUnderBars();
   const softEdges = usePageSoftScrollEdges();
@@ -340,7 +342,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const duoBar = useMemo(() => (duoStrip ? { stripLeft: duoStrip.centerX - DUO_BAR.button / 2 - controlsSpan.left, stripTop: duoStrip.plus, squeeze, progress: collapse.fold.progress, collapsed: collapse.collapsed } : null), [duoStrip?.centerX, duoStrip?.plus, controlsSpan.left, squeeze?.marginLeft, squeeze?.marginRight, collapse.fold.progress, collapse.collapsed]);
   const folds = squeeze === null;
   const staged = design === "redesigned" && searchStageIsNative();
-  useEffect(() => (staged && !collapse.hidden && !parked ? reportBarPill("address", "plus") : undefined), [staged, collapse.hidden, parked]);
+  useEffect(() => (staged && !collapse.hidden && !parked ? reportBarPill("address") : undefined), [staged, collapse.hidden, parked]);
   const layout = underBar ? { pageBottom: 0, toneBottom: design === "material" ? 0 : barSlotHeight } : pageInsets(collapse.collapses, barSlotHeight, browseLayout.pageOverlap);
   const barCleared = fullscreen || finding || searching;
   const pillBottom = collapsedPillBottom(insets.bottom, design, Platform.OS);
@@ -401,7 +403,8 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
     now();
   }, [barKept]);
   const tabsOrHeld = useMemo(() => heldOr("tabs", showDeck), [heldOr]);
-  const plusOrHeld = useMemo(() => heldOr("plus", newTabFromPlus), [heldOr]);
+  const backOrHeld = useMemo(() => heldOr("back", pageBack), [heldOr]);
+  const forwardOrHeld = useMemo(() => heldOr("forward", pageForward), [heldOr]);
   const pageMenuOrHeld = useCallback(() => {
     if (barKept && routeBarToDestination(shownTab.current, "more")) return;
     const landed = heldFor();
@@ -438,7 +441,12 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const pillHold = pillSampleHold(Platform.OS === "android", folds && collapse.collapsed, pillHoldAsked(), tab.id, tab.isPrivate, barDark);
   const handoverTarget: HandOverFocus["target"] = searching || menuOpen || dockedSearch || finding || fullscreen || pressing || tabsMenu || readerId === tab.id || collapse.hidden ? null : folds && collapse.collapsed ? "pill" : "address";
   const handover = useMemo(() => ({ target: handoverTarget, pill: hostPill }), [handoverTarget]);
-  const barGesture = useMemo(() => Gesture.Race(pager.gesture, barSwipeUp(swipesUp, pager.active, openDeckFromBar, barPull, pulls && reduceMotion)), [pager.gesture, swipesUp, incognito, tracks, tab.id]);
+  const barUpGesture = useMemo(() => barSwipeUp(swipesUp, pager.active, openDeckFromBar, barPull, pulls && reduceMotion), [swipesUp, incognito, tracks, tab.id]);
+  const inertBarAddressGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
+  const inertPillAddressGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
+  const barFolded = folds && collapse.collapsed;
+  const barAddressGesture = barFolded ? inertBarAddressGesture : pager.gesture;
+  const pillAddressGesture = barFolded ? pager.gesture : inertPillAddressGesture;
   const toneTab = useRef(tab.id);
   const toneSwitchesTab = toneTab.current !== tab.id;
   useEffect(() => {
@@ -453,8 +461,9 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const materialBarFold = useMaterialBarFold(design === "material" ? collapse.fold.progress : null);
   const materialPillFold = useMaterialPillFold(design === "material" ? collapse.fold.progress : null);
   const materialBarHosted = useMaterialBarRegistration("page", design === "material" ? {
-    bar: { isTabOverview: false, scheme: materialScheme, tab, order: barOrder, showsPlus: !searching, addressDocked: siteSettingsSheet !== null, wash, onTabs: showDeck, onTabsMenu: openTabsMenu, onStep: stepTab, onAddress: editAddress, onPlus: newTab, onMore: openPageMenu, onSiteSettings: openDockedSiteSettings },
-    gesture: barGesture,
+    bar: { isTabOverview: false, scheme: materialScheme, tab, order: barOrder, canGoBack, canGoForward, addressDocked: siteSettingsSheet !== null, wash, onTabs: showDeck, onTabsMenu: openTabsMenu, onStep: stepTab, onAddress: editAddress, onBack: pageBack, onForward: pageForward, onMore: openPageMenu, onSiteSettings: openDockedSiteSettings },
+    gesture: barUpGesture,
+    addressGesture: pager.gesture,
     tabId: tab.id,
     hidden: finding || fullscreen || (menu.mounted && !siteSettingsSheet) || readerId === tab.id || pressing || tabsMenu,
     blocked: barBlocked,
@@ -465,6 +474,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
 
   useLayoutEffect(() => () => pageLayoutLeft(tab.id), [tab.id]);
   const pageTouch = usePageTouch(tab.id);
+  const canPinchToDeck = !searching && !menuOpen && !dockedSearch && !finding && !fullscreen && !pressing && !tabsMenu && readerId !== tab.id && !parked && !primed;
   return (
     <View style={[StyleSheet.absoluteFill, pulls ? null : { backgroundColor: pageTheme.canvas }]} onLayout={() => pageLaidOut(tab.id)}>
       <Shade shaded={menuOpen || dockedSearch || readerId === tab.id || pressing || tabsMenu}>
@@ -476,7 +486,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
           {underBar ? null : <Animated.View testID="pageStatusStrip" style={[{ height: insets.top }, statusStyle]} />}
           <GestureDetector gesture={pageTouch}>
             <View testID="pageArea" style={[styles.page, { marginBottom: layout.pageBottom }]} collapsable={false}>
-              <PageSurface key={tab.id} tab={tab} toneBottom={layout.toneBottom} toneSamplingPaused={toneSamplingPaused} obscured={obscured} fittedBottom={pageFitRoom} summaryBottomInset={summaryBottomInset} pinsSafeArea={pulls ? true : undefined} parked={parked || undefined} primed={primed} onLaidOut={() => pageLaidOut(tab.id)} />
+              <PageSurface key={tab.id} tab={tab} toneBottom={layout.toneBottom} toneSamplingPaused={toneSamplingPaused} obscured={obscured} fittedBottom={pageFitRoom} summaryBottomInset={summaryBottomInset} pinsSafeArea={pulls ? true : undefined} parked={parked || undefined} primed={primed} pinchesToDeck={canPinchToDeck} onLaidOut={() => pageLaidOut(tab.id)} />
               <PageCover key={`${tab.id}:cover`} tab={tab} />
               <PageFailureView key={`${tab.id}:failure`} tabId={tab.id} />
             </View>
@@ -497,7 +507,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
         {materialBarHosted && design === "material" ? null : (
         <KeptBarSlot tab={tab} kept={barKept} pageDark={barDark}>
         {(keptBar, barDark) => (
-        <GestureDetector gesture={barGesture}>
+        <GestureDetector gesture={barUpGesture}>
           <Animated.View
             testID="pageBar"
             pointerEvents={barBlocked ? "none" : design === "redesigned" || design === "material" ? "box-none" : "auto"} collapsable={false}
@@ -528,10 +538,12 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
                     order={barOrder}
                     roles={rolesFor(barDark)}
                     dark={barDark}
-                    showsPlus={staged || !searching}
+                    canGoBack={canGoBack}
+                    canGoForward={canGoForward}
                     anchors={!folds || !collapse.collapsed}
                     duo={duoBar}
                     deckLeadsWithSpaces={deckLeadsWithSpaces}
+                    addressGesture={barAddressGesture}
                     fold={folds ? collapse.fold.barLook : null}
                     wash={wash}
                     swipe={swipeAddresses}
@@ -540,7 +552,8 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
                     onTabsMenu={openTabsMenu}
                     onStep={stepTab}
                     onAddress={editAddress}
-                    onPlus={plusOrHeld}
+                    onBack={backOrHeld}
+                    onForward={forwardOrHeld}
                     onMore={pageMenuOrHeld}
                   />
                   </FoldLayer>
@@ -560,7 +573,9 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
                     <GlassBranch attached={collapse.fold.attached.pill}>
                     <GlassBehind />
                     <FoldLayer testID="hostPillFoldLayer" textured={collapse.fold.attached.pill} style={styles.pillLayer}>
-                      <HostPill tab={tab} dark={barDark} wash={wash} shown={collapse.fold.pillGlass} anchors={collapse.collapsed} sampleHold={pillHold} contentStyle={collapse.fold.pillContent} onExpand={collapse.expand} onMore={openPageMenu} />
+                      <GestureDetector gesture={pillAddressGesture}>
+                        <HostPill tab={tab} dark={barDark} wash={wash} shown={collapse.fold.pillGlass} anchors={collapse.collapsed} sampleHold={pillHold} contentStyle={collapse.fold.pillContent} onExpand={collapse.expand} onMore={openPageMenu} />
+                      </GestureDetector>
                     </FoldLayer>
                     </GlassBranch>
                   </Animated.View>
@@ -570,18 +585,22 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
             ) : design === "material" ? (
               <>
                 <Animated.View testID="materialBarFold" collapsable={false} style={[StyleSheet.absoluteFill, materialBarFold]} pointerEvents={collapse.collapsed ? "none" : "box-none"} importantForAccessibility={collapse.collapsed ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={collapse.collapsed}>
-                  <MaterialBarBand tab={tab} order={barOrder} showsPlus={!searching} addressDocked={siteSettingsSheet !== null} wash={wash} safeSide={safeSide} onTabs={showDeck} onTabsMenu={openTabsMenu} onStep={stepTab} onAddress={editAddress} onPlus={newTab} onMore={openPageMenu} onSiteSettings={openDockedSiteSettings} />
+                  <MaterialBarBand tab={tab} order={barOrder} canGoBack={canGoBack} canGoForward={canGoForward} addressDocked={siteSettingsSheet !== null} addressGesture={collapse.collapsed ? inertBarAddressGesture : pager.gesture} wash={wash} safeSide={safeSide} onTabs={showDeck} onTabsMenu={openTabsMenu} onStep={stepTab} onAddress={editAddress} onBack={pageBack} onForward={pageForward} onMore={openPageMenu} onSiteSettings={openDockedSiteSettings} />
                 </Animated.View>
-                <Animated.View testID="materialBarPillPlace" collapsable={false} style={[styles.materialPillPlace, { bottom: insets.bottom + materialBottomBar.inset - materialBarPill.shadowRoom, left: safeSide + materialBottomBar.edge, right: safeSide + materialBottomBar.edge }, materialPillFold]} pointerEvents={collapse.collapsed ? "box-none" : "none"} importantForAccessibility={collapse.collapsed ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!collapse.collapsed}>
-                  <MaterialBarPill tab={tab} scheme={materialScheme} wash={wash} onExpand={collapse.expand} onMore={openPageMenu} />
+                <Animated.View testID="materialBarPillPlace" collapsable={false} style={[styles.materialPillPlace, { bottom: insets.bottom + materialBottomBar.inset - materialBarPill.shadowRoom, left: boundedBottomBarSide(width, insets, materialBottomBar.edge), right: boundedBottomBarSide(width, insets, materialBottomBar.edge) }, materialPillFold]} pointerEvents={collapse.collapsed ? "box-none" : "none"} importantForAccessibility={collapse.collapsed ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!collapse.collapsed}>
+                  <GestureDetector gesture={collapse.collapsed ? pager.gesture : inertPillAddressGesture}>
+                    <MaterialBarPill tab={tab} scheme={materialScheme} wash={wash} onExpand={collapse.expand} onMore={openPageMenu} />
+                  </GestureDetector>
                 </Animated.View>
               </>
             ) : (
               <>
                 <View style={[StyleSheet.absoluteFill, { backgroundColor: barDark ? tabsInk.barShadeOnDark : tabsInk.barShadeOnLight }]} />
-                <View style={[styles.controls, { bottom: barCenterFromBottom(insets.bottom, design) - browseLayout.hitTarget / 2, ...controlsSpan }]}>
-                  <BottomBar order={barOrder} roles={rolesFor(barDark)} showsPlus={!searching} incognito={tab.isPrivate} onTabs={showDeck} onTabsMenu={openTabsMenu} onStep={stepTab} onPlus={newTab} onMore={openPageMenu} />
-                </View>
+                <GestureDetector gesture={pager.gesture}>
+                  <View collapsable={false} style={[styles.controls, { bottom: barCenterFromBottom(insets.bottom, design) - browseLayout.hitTarget / 2, ...controlsSpan }]}>
+                    <BottomBar order={barOrder} roles={rolesFor(barDark)} canGoBack={canGoBack} canGoForward={canGoForward} onTabs={showDeck} onTabsMenu={openTabsMenu} onStep={stepTab} onBack={pageBack} onForward={pageForward} onMore={openPageMenu} />
+                  </View>
+                </GestureDetector>
               </>
             )}
           </Animated.View>
@@ -624,6 +643,8 @@ const NO_AHEAD: { card: BrowserTab; side: -1 | 1; inner: string }[] = [];
 
 function runBarAction(action: BarAction) {
   if (action === "address") editPageQuery();
+  else if (action === "back") pageBack();
+  else if (action === "forward") pageForward();
   else if (action === "more") openPageMenu();
   else if (action === "plus") newTabFromPlus();
   else if (action === "tabs") void showDeck();

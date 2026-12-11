@@ -6,7 +6,7 @@ use gpui::{
 };
 use image::RgbaImage;
 
-use ardia_ui::popovers::toast::{COPIED_ICON, NEW_TAB_ICON, toast_icon_frame};
+use ardia_ui::popovers::toast::{COPIED_ICON, NEW_TAB_ICON, SHORTCUT_HINT_ICON, toast_icon_frame};
 use ardia_ui::popovers::toast_motion::{self, IconMotion};
 use ardia_ui::primitives::icons::Icon;
 use ardia_ui::primitives::theme_bridge::hsla;
@@ -147,6 +147,7 @@ fn handoff(symbol: &'static str, fallback: Icon, motion: IconMotion, handed: imp
     let from = match motion {
         IconMotion::Copied => toast_motion::COPIED_CHECK_AT,
         IconMotion::NewTab => toast_motion::NEW_TAB_BADGE_AT,
+        IconMotion::Idea => toast_motion::IDEA_LIGHT_AT,
     };
     let before = last_moving_age(motion, from, &handed);
     for (dark, scale, interface) in configurations() {
@@ -155,6 +156,7 @@ fn handoff(symbol: &'static str, fallback: Icon, motion: IconMotion, handed: imp
             match motion {
                 IconMotion::Copied => "copied",
                 IconMotion::NewTab => "new-tab",
+                IconMotion::Idea => "idea",
             },
             if dark { "dark" } else { "light" },
             scale as u32
@@ -213,6 +215,19 @@ fn the_new_tab_icon_hands_off_to_its_resting_glyph_without_a_jump() {
         Icon::PlusSquareOnSquare,
         IconMotion::NewTab,
         |age| toast_motion::new_tab_frame(age).badge >= 1.0,
+    );
+}
+
+#[test]
+fn the_idea_icon_hands_off_to_its_resting_glyph_without_a_jump() {
+    handoff(
+        SHORTCUT_HINT_ICON,
+        Icon::LightbulbFill,
+        IconMotion::Idea,
+        |age| {
+            let frame = toast_motion::idea_frame(age);
+            frame.lit >= 1.0 && frame.rays_out >= 1.0
+        },
     );
 }
 

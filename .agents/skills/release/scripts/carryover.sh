@@ -25,6 +25,7 @@ cleanup() {
   [ -n "$server" ] && { kill "$server"; wait "$server"; } 2>/dev/null || true
   defaults delete "$test_id" >/dev/null 2>&1 || true
   rm -f "$HOME/Library/Preferences/$test_id.plist"
+  ardia_ls_forget "$work"
   rm -rf "$work"
 }
 trap cleanup EXIT

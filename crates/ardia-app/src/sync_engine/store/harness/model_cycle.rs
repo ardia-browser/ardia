@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use ardia_state::sync::SyncDoc;
-use ardia_state::sync_engine::scope::{LogFile, Op as LogOp, ScopeState, SyncRecord, start_rebase};
+use ardia_state::sync_engine::scope::{LogFile, Op as LogOp, ScopeState, SyncRecord};
 use ardia_state::sync_engine::{Clock, canonical};
 use serde_json::Value;
 
@@ -246,12 +246,6 @@ pub fn cycle_scope(
 
 pub fn holds_base(scopes: &BTreeMap<String, ScopeState>) -> bool {
     scopes.values().any(|s| !s.base.is_empty())
-}
-
-pub fn owe_rebase_all<'a>(scopes: impl Iterator<Item = &'a mut ScopeState>, id: &str) {
-    for state in scopes {
-        start_rebase(state, Some(id.to_owned()));
-    }
 }
 
 pub fn session_mark(doc: &SyncDoc) -> Option<&str> {

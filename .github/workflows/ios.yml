@@ -2,11 +2,11 @@ name: iOS
 
 on:
   pull_request:
-    paths:
+    paths: &ios
       - "packages/phone/ios/**"
-      - "packages/phone/src/**"
+      - "packages/phone/package.json"
+      - "packages/phone/expo-module.config.json"
       - "apps/phone/ios/**"
-      - "apps/phone/src/**"
       - "apps/phone/package.json"
       - "apps/phone/pnpm-lock.yaml"
       - "apps/phone/app.json"
@@ -18,26 +18,17 @@ on:
       - "packages/core-rs/**"
       - ".github/actions/core-rs-xcframework/**"
       - "packages/core/**"
+      - "apps/phone/src/components/ui/LookViews.tsx"
+      - "apps/phone/src/components/ui/tokens.ts"
+      - "apps/phone/android/ardia-design/src/main/java/com/ardia/design/FrostedStyle.kt"
+      - "packages/phone/android/src/main/java/com/ardia/phone/LiquidGlass.kt"
       - ".github/workflows/ios.yml"
+      - "scripts/ci/rustup.sh"
+      - "scripts/ci/ios-changes.sh"
+      - "scripts/ci/pod-install.sh"
   push:
     branches: [main]
-    paths:
-      - "packages/phone/ios/**"
-      - "packages/phone/src/**"
-      - "apps/phone/ios/**"
-      - "apps/phone/src/**"
-      - "apps/phone/package.json"
-      - "apps/phone/pnpm-lock.yaml"
-      - "apps/phone/app.json"
-      - "apps/phone/scripts/bundle-shared.mjs"
-      - "apps/phone/scripts/check-privacy-keys"
-      - "apps/phone/patches/**"
-      - "apps/phone/pnpm-workspace.yaml"
-      - "packages/sync/**"
-      - "packages/core-rs/**"
-      - ".github/actions/core-rs-xcframework/**"
-      - "packages/core/**"
-      - ".github/workflows/ios.yml"
+    paths: *ios
 
 permissions:
   contents: read
@@ -52,7 +43,7 @@ env:
 jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -73,10 +64,42 @@ jobs:
             const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
             await vouch.gate({ github, context, core });
 
-  app:
+  changes:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      app: ${{ steps.plan.outputs.app }}
+      packages: ${{ steps.plan.outputs.packages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -o pipefail
+          full=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git rev-parse --verify HEAD^2 >/dev/null
+            labels=$LABELS
+            [ "$GITHUB_RUN_ATTEMPT" = 1 ] || labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
+            case "$labels" in *'"full-ci"'* | *'"land"'*) full=true ;; *) full=false ;; esac
+          fi
+          IOS_FULL=$full scripts/ci/ios-changes.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+
+  app:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 75
     env:
       SCRATCH: ${{ github.workspace }}/.ci
@@ -104,14 +127,26 @@ jobs:
         with:
           path: apps/phone/ios/Pods
           key: phone-pods-${{ hashFiles('apps/phone/ios/Podfile.lock', 'apps/phone/pnpm-lock.yaml') }}
+      - id: rn-key
+        run: echo "key=$(scripts/ci/pod-install.sh --cache-key)" >> "$GITHUB_OUTPUT"
+      - id: rn-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: ${{ steps.rn-key.outputs.key }}
       - uses: ./.github/actions/core-rs-xcframework
       - name: The Expo app's dependencies and Pods
         run: |
           set -euo pipefail
           (cd apps/phone && pnpm install --frozen-lockfile)
-          (cd apps/phone/ios && LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install)
+          scripts/ci/pod-install.sh
           git diff --exit-code -- apps/phone/ios/Podfile.lock || { echo "::error::pod install changed apps/phone/ios/Podfile.lock: commit the lockfile pod install writes"; exit 1; }
           git diff --exit-code -- apps/phone/ios ':!apps/phone/ios/Pods' || { echo "::error::pod install rewrote the iPhone project (diff above): run pod install locally and commit what it writes"; exit 1; }
+      - if: github.event_name == 'push' && steps.rn-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: ${{ steps.rn-key.outputs.key }}
       - name: Build the Expo app for the simulator, unsigned
         run: >-
           xcodebuild -workspace apps/phone/ios/Ardia.xcworkspace -scheme Ardia -configuration Debug
@@ -127,8 +162,8 @@ jobs:
           key: ${{ steps.cas-key.outputs.prefix }}${{ github.sha }}
 
   packages:
-    needs: gate
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.packages != 'false') }}
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 45
     env:

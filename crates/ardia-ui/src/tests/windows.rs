@@ -13,7 +13,7 @@ use gpui::{
     TestAppContext, VisualTestContext, Window, WindowHandle, point, px,
 };
 
-use super::support::chord;
+use super::support::{SteppedClock, chord};
 use crate::host::{DownloadSettings, OfficialPlugin, OfficialPluginState};
 use crate::host_data::{
     HostTopics, ImportBrowser, ImportBrowserProfile, ImportProgress, ImportStage, StageState,
@@ -35,19 +35,6 @@ use crate::{
     OpenWindowTarget, UiHost, bind_global_keybindings, keybindings, open_import_window,
     open_little_ardia_window, open_onboarding_window, open_settings_window,
 };
-
-struct ClockGuard;
-
-impl Drop for ClockGuard {
-    fn drop(&mut self) {
-        motion_clock::run_freely();
-    }
-}
-
-fn stepped_clock() -> ClockGuard {
-    motion_clock::step_by_hand();
-    ClockGuard
-}
 
 struct Win<'a, V: 'static> {
     host: Arc<MockUiHost>,
@@ -1023,7 +1010,7 @@ fn onboarding_intro_privacy_and_theme_fade_work_end_to_end(cx: &mut TestAppConte
     });
     assert_eq!(state, (1, true, None));
 
-    let _clock = stepped_clock();
+    let _clock = SteppedClock::start();
     motion_clock::advance(Duration::from_secs(10));
     let mut o = Win::onboarding(cx, |_| {});
     let probe = |o: &mut Win<'_, OnboardingWindowView>| {
@@ -1040,7 +1027,7 @@ fn onboarding_intro_privacy_and_theme_fade_work_end_to_end(cx: &mut TestAppConte
 
 #[gpui::test]
 fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppContext) {
-    let _clock = stepped_clock();
+    let _clock = SteppedClock::start();
     let cli = official_cli("Drive Ardia from your terminal or an agent.", Some("0.7.0"));
     let mut o = Win::onboarding(cx, |h| {
         h.set_official_plugins(Some(cli), Some("offline".into()))
@@ -1069,7 +1056,7 @@ fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppC
 
 #[gpui::test]
 fn onboarding_at_outro_does_not_requery_official_plugins_on_every_redraw(cx: &mut TestAppContext) {
-    let _clock = stepped_clock();
+    let _clock = SteppedClock::start();
     let mut cli = official_cli("Drive Ardia from your terminal or an agent.", Some("0.8.0"));
     cli[0].state = crate::host::OfficialPluginState::Installed;
     let mut o = Win::onboarding(cx, |h| h.set_official_plugins(Some(cli), None));
@@ -1115,8 +1102,12 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
     let init = o.read(|v| (v.importing, v.this_import().is_some()));
     assert_eq!(init, (Some(Source::Safari), false));
     let pref =
-        o.cx.update(|cx| cx.try_global::<PreferredSource>().map(|p| p.0.clone()));
-    assert_eq!(pref.as_deref(), Some("safari"));
+        o.cx.update(|cx| cx.try_global::<PreferredSource>().cloned());
+    let wanted = PreferredSource {
+        id: "safari".to_owned(),
+        name: "Safari".to_owned(),
+    };
+    assert_eq!(pref, Some(wanted));
     o.app_update(|cx| cx.set_global(ImportWindowOpen(false)));
     assert_eq!(o.read(|v| v.importing), None);
 

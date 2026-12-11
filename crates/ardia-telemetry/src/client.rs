@@ -655,14 +655,6 @@ impl Client {
         self.info.read().clone()
     }
 
-    pub fn set_engine_version(&self, version: String) {
-        self.info.write().engine_version = Some(version);
-    }
-
-    pub fn send_rule(&self) -> &SendRule {
-        &self.send
-    }
-
     pub fn shown(&self) -> Shown {
         self.saved.lock().shown()
     }

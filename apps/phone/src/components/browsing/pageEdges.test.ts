@@ -11,6 +11,8 @@ import * as barCollapse from "../../lib/barCollapse.ts";
 const BROWSING_DIR = dirname(fileURLToPath(import.meta.url));
 const TABS_DIR = resolve(BROWSING_DIR, "../tabs");
 const BROWSING_SCREEN_PATH = resolve(BROWSING_DIR, "BrowsingScreen.tsx");
+const PAGE_SURFACE_PATH = resolve(BROWSING_DIR, "PageSurface.tsx");
+const PAGE_VIEW_PATH = resolve(BROWSING_DIR, "../../../../../packages/phone/src/PageView.tsx");
 const PAGE_COVER_PATH = resolve(BROWSING_DIR, "PageCover.tsx");
 const TAB_PAGER_PATH = resolve(BROWSING_DIR, "TabPager.tsx");
 const TAB_GRID_PATH = resolve(TABS_DIR, "TabGrid.tsx");
@@ -394,7 +396,7 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     "./barLoadWash": { useBarLoadWash: () => null },
     "../../platform/lab": { labTrace: () => undefined },
     "../../lib/pageTone": { pageBarDark: () => false, shownTone: (tone: unknown) => tone },
-    "../../lib/bottomBarSpan": { barSwipeSpan: () => 393, besideStrip: () => ({}), bottomBarLayout: () => ({ span: { left: 16, right: 16 }, strip: null }), DUO_BAR: { button: 44 }, duoSqueeze: () => null, incognitoInHeader: () => false },
+    "../../lib/bottomBarSpan": { ANDROID_BOTTOM_BAR_MAX_WIDTH: 720, barSwipeSpan: () => 393, besideStrip: () => ({}), bottomBarLayout: () => ({ span: { left: 16, right: 16 }, strip: null }), boundedBottomBarSide: () => 16, DUO_BAR: { button: 44 }, duoSqueeze: () => null, incognitoInHeader: () => false },
     "../../state/sync/hooks": { useSyncEnabled: () => false },
     "../../state/app/screenLayout": { useScreenLayout: () => null },
     "../../state/media/store": { noteBarFold: () => undefined, useMiniPlayerBeside: () => false },
@@ -660,6 +662,7 @@ test("TabGrid only enables scrollsToTop while shown", () => {
     "../../lib/pageTone": { shownTone: () => ({ top: "#fff", bottom: "#fff" }) },
     "../../state/browse/deckHold": { useHeldDeckPicture: () => null, useHeldPageTone: () => null },
     "../../state/browse/tabMenus": { menuOpenedHaptic: () => undefined },
+    "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab" } },
     "../../state/search/omnibox": { display: () => ({ host: "example.com" }) },
     "../../lib/tabFace": { isUnseenReceived: () => false },
     "../ui": {
@@ -720,6 +723,7 @@ test("storeFullscreen removes entries on exit instead of leaking closed tab ids"
     "../../lib/callNow": { callNow: (fn: () => unknown) => fn() },
     "../../lib/keepUnchanged": loadTsModule(resolve(BROWSING_DIR, "../../lib/keepUnchanged.ts"), {}),
     "../../lib/loadWash": { finishNativeLoadReveal: () => undefined, forgetNativeLoadReveal: () => undefined },
+    "../../lib/snapshotSize": { SNAPSHOT_QUALITY: 82 },
   });
   const usePages = storeMod.usePages as { getState: () => { fullscreen: Record<string, boolean> } };
   const storeFullscreen = storeMod.storeFullscreen as (id: string, on: boolean) => void;
@@ -733,4 +737,98 @@ test("storeFullscreen removes entries on exit instead of leaking closed tab ids"
 
   storeFullscreen("closed-tab", false);
   assert.equal("closed-tab" in usePages.getState().fullscreen, false);
+});
+
+test("BrowsingScreen enables pinchesToDeck during normal browsing and disables it in fullscreen", () => {
+  const normal = renderBrowsingScreen({ os: "ios", design: "redesigned", underBar: true, softEdges: true, fullscreen: false });
+  const normalSurface = findElements(normal.tree, (el) => el.props.tab === sampleTab && "toneBottom" in el.props)[0];
+  assert.ok(normalSurface);
+  assert.equal(normalSurface.props.pinchesToDeck, true);
+
+  const full = renderBrowsingScreen({ os: "ios", design: "redesigned", underBar: true, softEdges: true, fullscreen: true });
+  const fullSurface = findElements(full.tree, (el) => el.props.tab === sampleTab && "toneBottom" in el.props)[0];
+  assert.ok(fullSurface);
+  assert.equal(fullSurface.props.pinchesToDeck, false);
+});
+
+test("PageSurface forwards pinchesToDeck and routes pinchedToDeck through PageView to pinchedToDeck", () => {
+  const react = createReactStub();
+  const NativePageView = Symbol("NativePageView");
+  const pageViewMod = loadTsModule(PAGE_VIEW_PATH, {
+    react: { ...react, forwardRef: <T,>(render: T) => render, useImperativeHandle: () => undefined },
+    "expo-modules-core": {
+      requireNativeViewManager: () => NativePageView,
+      requireOptionalNativeModule: () => ({ obscuresInsets: true, softScrollEdges: true, reportsDrawn: true, reportsHosted: true }),
+    },
+    "react-native": { Platform: { OS: "ios" } },
+    "./completingField": { nativeFieldColor: (v: unknown) => v },
+    "./normalize": { normalizeState: (v: unknown) => v },
+    "./statePatch": { mergeNativeState: (v: unknown) => v },
+    "./pages": { pages: { close: () => undefined } },
+  });
+  const PageView = pageViewMod.PageView as (props: Record<string, unknown>, ref: unknown) => ElementNode;
+
+  const pinchedIds: string[] = [];
+  const surfaceMod = loadTsModule(PAGE_SURFACE_PATH, {
+    react,
+    "react-native": { Platform: { OS: "ios" }, StyleSheet: { absoluteFill: {}, create: <T,>(s: T) => s } },
+    "../../state/browse/store": {
+      ARRIVAL_COVER_ID: "arrival",
+      OPENING_COVER_ID: "opening",
+      forgetNativeHosting: () => undefined,
+      notePageActivated: () => undefined,
+      notePageHosted: () => undefined,
+      pageCoverHidden: () => undefined,
+      pageDrawn: () => undefined,
+      pageHostedNatively: () => undefined,
+      pageOpenFailed: () => undefined,
+      pageStateChanged: () => undefined,
+      pageToneChanged: () => undefined,
+      pinchedToDeck: (id: string) => pinchedIds.push(id),
+      swipedPastHistory: () => undefined,
+    },
+    "../../state/browse/hooks": {
+      useArrivalCover: () => null,
+      useNavigation: () => null,
+      useOpeningCover: () => null,
+      usePageArriving: () => false,
+      usePageCovered: () => false,
+      usePageTone: () => null,
+      usePageVeiled: () => false,
+    },
+    "../../lib/pageTone": { shownTone: () => null },
+    "../../state/browse/destination": { destinationPageFailed: () => undefined, useDestinationCover: () => null },
+    "../../state/pages/store": { pageNavigation: () => null, registerPageHandle: () => undefined },
+    "../../state/tabs/store": { tabSavedState: () => null },
+    "../../state/media/store": { useMiniPlayerRoom: () => 0 },
+    "../../state/toasts/store": { useToastRoom: () => 0 },
+    "../../state/tabs/hooks": { useCanReopen: () => false },
+    "../../state/settings/hooks": { usePreferences: () => "edges" },
+    "../../state/settings/settingsRules": { pageSwipe: () => "edges" },
+    "../../state/telemetry/telemetry": { countUsage: () => undefined },
+    "../../lib/profileLook": { nativeLookColors: () => ({ color: "#000", themeColors: [], darkThemeColors: [], themeLook: null }) },
+    "../ui": {
+      PageView,
+      usePageTheme: () => ({ canvas: "#fff" }),
+      useProfileLook: () => ({}),
+      useTheme: () => ({ dark: false }),
+    },
+  });
+  const PageSurface = surfaceMod.PageSurface as (props: Record<string, unknown>) => ElementNode;
+
+  const rendered = PageSurface({ tab: sampleTab, toneBottom: 0, pinchesToDeck: true });
+  const native = PageView(rendered.props, null);
+  assert.equal(native.type, NativePageView);
+  assert.equal(native.props.pinchesToDeck, true);
+  assert.equal("onPinchedToDeck" in native.props, false);
+  const onPageEvent = native.props.onPageEvent as (event: { nativeEvent: Record<string, unknown> }) => void;
+  onPageEvent({ nativeEvent: { name: "pinchedToDeck" } });
+  assert.deepEqual(pinchedIds, ["t1"]);
+
+  const disabled = PageSurface({ tab: sampleTab, toneBottom: 0, pinchesToDeck: false });
+  const nativeDisabled = PageView(disabled.props, null);
+  assert.equal(nativeDisabled.props.pinchesToDeck, false);
+  const onDisabledEvent = nativeDisabled.props.onPageEvent as (event: { nativeEvent: Record<string, unknown> }) => void;
+  onDisabledEvent({ nativeEvent: { name: "pinchedToDeck" } });
+  assert.deepEqual(pinchedIds, ["t1"]);
 });

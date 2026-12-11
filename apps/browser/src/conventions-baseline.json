@@ -1,13 +1,4 @@
 {
-  "layout": {},
-  "imports": {},
-  "native-calls": {},
-  "tokens": {},
-  "scale": {},
-  "get-state": {},
-  "set-state": {},
-  "store-reads": {},
-  "store-shape": {},
   "native-loops": {},
   "size": {
     "packages/phone/android/src/main/java/com/ardia/blocking/FilterLists.kt": 1,

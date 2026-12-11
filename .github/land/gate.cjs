@@ -3,6 +3,7 @@ const GATE_WORKFLOW = "Land";
 const ACTIONS_APP = "github-actions";
 const ANCHOR_WORKFLOW = "Conventions";
 const ANCHOR_EVENT = "pull_request";
+const ANCHOR_VOUCH_JOB = "gate";
 const RETIRED_WORKFLOWS = new Map([["Linked issue", "pull_request_target"]]);
 const ISSUE_EXEMPT_BOTS = new Set(["dependabot"]);
 const TRUSTED = "vouch:trusted";
@@ -736,7 +737,7 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (failed.size) failures.push(`Failed: ${[...failed].sort().join(", ")}`);
   if (running.size) waits.push(`Running: ${[...running].sort().join(", ")}`);
 
-  const anchor = latest.filter((context) => context.kind === "check" && context.app === ACTIONS_APP && context.workflow === ANCHOR_WORKFLOW && context.event === ANCHOR_EVENT);
+  const anchor = latest.filter((context) => context.kind === "check" && context.app === ACTIONS_APP && context.workflow === ANCHOR_WORKFLOW && context.event === ANCHOR_EVENT && context.name !== ANCHOR_VOUCH_JOB);
   if (!anchor.length) waits.push(`${ANCHOR_WORKFLOW} hasn't started on this head (a fork's workflows wait for a maintainer's approval)`);
   else if (anchor.every((context) => context.status === "COMPLETED") && !anchor.some((context) => context.conclusion === "SUCCESS")) failures.push(`${ANCHOR_WORKFLOW} didn't run on this head`);
 
@@ -1034,6 +1035,7 @@ module.exports = {
   GATE,
   GATE_WORKFLOW,
   ANCHOR_WORKFLOW,
+  ANCHOR_VOUCH_JOB,
   HEAD_UNREAD,
   GATE_UNCONFIRMED,
   confirmedVerdict,

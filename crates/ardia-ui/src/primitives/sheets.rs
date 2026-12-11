@@ -1,10 +1,10 @@
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement,
+    KeyDownEvent, ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
 };
 use smallvec::SmallVec;
 
@@ -281,7 +281,7 @@ pub fn dialog_backdrop_closes(animated: bool, backdrop_closes: bool) -> bool {
 
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let p = self.p;
         let animated = self.animated;
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| {
@@ -407,6 +407,21 @@ pub fn dialog_title(
     }
 }
 
+pub fn sheet_label(p: &Palette) -> gpui::Div {
+    div()
+        .mt(px(12.))
+        .mb(px(4.))
+        .text_size(px(type_size::caption()))
+        .text_color(p.text_secondary)
+}
+
+pub fn sheet_note(color: Hsla) -> gpui::Div {
+    div()
+        .mt(px(10.))
+        .text_size(px(type_size::caption()))
+        .text_color(color)
+}
+
 pub fn dialog_actions(
     leading: Option<AnyElement>,
     note: Option<SharedString>,
@@ -429,8 +444,6 @@ pub fn dialog_actions(
         .children(buttons)
 }
 
-pub const TOAST_FADE_IN: (Duration, Curve) = (duration::BASE, Curve::Enter);
-pub const TOAST_FADE_OUT: (Duration, Curve) = (duration::SLOW, Curve::Exit);
 pub const TOAST_ICON: f32 = 15.;
 pub const TOAST_ICON_BOX: f32 = 20.;
 pub const TOAST_CHIP_HEIGHT: f32 = 24.;
@@ -826,12 +839,5 @@ mod tests {
         assert_eq!(dialog_scale(0.0), 0.96);
         assert!((dialog_scale(0.5) - 0.98).abs() < 1e-6);
         assert_eq!(dialog_scale(1.0), 1.0);
-    }
-
-    #[test]
-    fn toast_fades_follow_the_old_timings() {
-        assert_eq!(TOAST_FADE_IN.0, Duration::from_millis(150));
-        assert_eq!(TOAST_FADE_OUT.0, Duration::from_millis(250));
-        assert_eq!(TOAST_FADE_OUT.1, Curve::Exit);
     }
 }

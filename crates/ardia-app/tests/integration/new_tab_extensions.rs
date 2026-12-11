@@ -5,15 +5,15 @@ use std::time::{Duration, Instant};
 use ardia_app::{AppCoordinator, CoordinatorConfig, ShellEffect};
 use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, MockBrowserEngine, ServiceEvent};
 use ardia_state::actions::{Action, PageUpdate};
-use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::NEW_TAB_ADDRESS;
 use ardia_state::windows::{CommandBarPlacementState, CommandBarState, WindowKind};
-use ardia_state::{BrowserState, BrowserStore, NewTab, TabId, WindowId};
+use ardia_state::{NewTab, TabId, WindowId};
 use ardia_ui::{InternalPage, UiHost};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+
+use crate::common::fresh_store;
 
 const CADRAN: &str = "aeblfdkhhhdcdjpifhhbdiojplfjncoa";
 const SPEED_DIAL: &str = "imfeikbeimbfpmgfkkmjekabdehiiajc";
@@ -57,13 +57,7 @@ impl Harness {
                 .clone()
                 .ok_or_else(|| ardia_engine::EngineError::Failed("not yet".into()))
         });
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("newtabext"),
-        ));
+        let store = Arc::new(fresh_store("newtabext"));
         let shared: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(store, shared, CoordinatorConfig::default());
         app.start();

@@ -1205,6 +1205,7 @@ pub(crate) mod tests {
     pub(crate) mod programs {
         use std::path::{Path, PathBuf};
         use std::process::{Child, Command};
+        use std::time::{Duration, Instant};
 
         use sha2::{Digest, Sha256};
 
@@ -1273,8 +1274,22 @@ pub(crate) mod tests {
             program(child)
         }
 
+        fn wait_until_it_runs_its_own_program(pid: i32) {
+            let link = format!("/proc/{pid}/exe");
+            let ours = std::fs::read_link("/proc/self/exe").expect("this program");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while std::fs::read_link(&link).is_ok_and(|shown| shown == ours) {
+                assert!(
+                    Instant::now() < deadline,
+                    "process {pid} never replaced the test's own program"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
         fn program(child: Child) -> Program {
             let pid = child.id() as i32;
+            wait_until_it_runs_its_own_program(pid);
             let started = linux::start_time(pid).expect("start time");
             let token = token_for(
                 unsafe { libc::geteuid() },

@@ -4,29 +4,10 @@ use ardia_state::model::TabPin;
 use ardia_state::{Action, GroupId, ProfileId, TabId};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
-
-fn selector(prefix: &str, id: &str) -> &'static str {
-    Box::leak(format!("{prefix}:{id}").into_boxed_str())
-}
+use super::support::{Browser, id_selector as selector, order, pin_of};
 
 fn row(tab: &TabId) -> &'static str {
     selector("tab-row", tab.as_str())
-}
-
-fn order(browser: &Browser) -> Vec<TabId> {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .map(|w| w.tab_ids.clone())
-        .unwrap_or_default()
-}
-
-fn pin_of(browser: &Browser, tab: &TabId) -> Option<TabPin> {
-    browser
-        .state()
-        .tab(tab.as_str())
-        .and_then(|t| t.pin.clone())
 }
 
 fn group_of(browser: &Browser, tab: &TabId) -> Option<GroupId> {

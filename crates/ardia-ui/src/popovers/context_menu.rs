@@ -859,8 +859,8 @@ fn sync_input(c: &Chrome, target: &MenuTarget) -> Option<SyncInput> {
     }
 }
 
-thread_local! {
-    static CACHED_MENUS: std::cell::RefCell<Vec<CachedMenu>> = const { std::cell::RefCell::new(Vec::new()) };
+crate::window::forget::window_state! {
+    static CACHED_MENUS: Vec<CachedMenu> where |menu: &CachedMenu, window: &str| menu.window.as_str() == window;
 }
 
 fn reads_outside_state(target: &MenuTarget) -> bool {
@@ -940,19 +940,6 @@ pub fn context_menu_cached(
 
 pub fn forget_cached_menu(window: &ardia_state::WindowId) {
     CACHED_MENUS.with(|cell| cell.borrow_mut().retain(|menu| &menu.window != window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &ardia_state::WindowId) -> Vec<(&'static str, usize)> {
-    vec![(
-        "context_menu::CACHED_MENUS",
-        CACHED_MENUS.with(|cell| {
-            cell.borrow()
-                .iter()
-                .filter(|menu| &menu.window == window)
-                .count()
-        }),
-    )]
 }
 
 pub fn context_menu(c: &Chrome, target: &MenuTarget, at: Point<Pixels>) -> AnyElement {

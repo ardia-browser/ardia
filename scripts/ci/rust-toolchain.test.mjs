@@ -229,7 +229,9 @@ test("the toolchain cache key names the runner, the pinned channel and the targe
     writeExecutable(join(fakeBin, "cygpath"), '#!/bin/bash\n[ "$1" = -m ] && printf "%s\\n" "$2" | tr "\\\\" /\n');
     const windows = keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "X64", RUSTUP_HOME: "C:\\Users\\runneradmin\\.rustup", TARGET: "x86_64-pc-windows-msvc", PATH: `${fakeBin}:${process.env.PATH}` });
     assert.equal(windows.path, "C:/Users/runneradmin/.rustup/toolchains/1.100.0-*", "actions/cache gets a Windows path, not an MSYS one");
-    assert.equal(windows.key, "rust-toolchain-v1-Windows-X64-1.100.0-x86_64-pc-windows-msvc");
+    assert.equal(windows.key, "rust-toolchain-v1-Windows-X64-1.100.0-host", "windows.yml's native target shares gpui.yml's Windows toolchain");
+    assert.equal(keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "ARM64", TARGET: "aarch64-pc-windows-msvc" }).key, "rust-toolchain-v1-Windows-ARM64-1.100.0-host");
+    assert.equal(keyOutputs({ RUNNER_OS: "Linux", RUNNER_ARCH: "X64", TARGET: "x86_64-unknown-linux-musl" }).key, "rust-toolchain-v1-Linux-X64-1.100.0-x86_64-unknown-linux-musl", "a cross target keeps its own cache");
   } finally {
     rmSync(fakeBin, { recursive: true, force: true });
   }

@@ -105,10 +105,21 @@ runs:
           elif [ "$RUNNER_OS" = Windows ]; then
             home=$(cygpath -m "$home")
           fi
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) native=x86_64-unknown-linux-gnu ;;
+            Linux-ARM64) native=aarch64-unknown-linux-gnu ;;
+            macOS-X64) native=x86_64-apple-darwin ;;
+            macOS-ARM64) native=aarch64-apple-darwin ;;
+            Windows-X64) native=x86_64-pc-windows-msvc ;;
+            Windows-ARM64) native=aarch64-pc-windows-msvc ;;
+            *) native="" ;;
+          esac
+          target=${TARGET:-host}
+          if [ "$target" = "$native" ]; then target=host; fi
           {
             echo "enabled=true"
             echo "path=$home/toolchains/$channel-*"
-            echo "key=rust-toolchain-v1-$RUNNER_OS-$RUNNER_ARCH-$channel-${TARGET:-host}"
+            echo "key=rust-toolchain-v1-$RUNNER_OS-$RUNNER_ARCH-$channel-$target"
           } >> "$GITHUB_OUTPUT"
         else
           echo "Rust toolchain cache: ${channel:-no channel} is not a pinned release, so rustup installs it every run"

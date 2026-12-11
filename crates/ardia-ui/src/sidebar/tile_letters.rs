@@ -134,13 +134,20 @@ pub fn clean_tile_letters(input: &str) -> Option<String> {
     (!kept.is_empty()).then_some(kept)
 }
 
+pub fn site_letter_of(tab: &Tab) -> String {
+    let site = tab
+        .pinned_url
+        .as_deref()
+        .filter(|url| !url.is_empty())
+        .unwrap_or(&tab.url);
+    tile_letter_of(site, tab.custom_title.as_deref().unwrap_or(&tab.title))
+}
+
 pub fn tile_letters_of(tab: &Tab) -> String {
     tab.tile_letters
         .as_deref()
         .and_then(clean_tile_letters)
-        .unwrap_or_else(|| {
-            tile_letter_of(&tab.url, tab.custom_title.as_deref().unwrap_or(&tab.title))
-        })
+        .unwrap_or_else(|| site_letter_of(tab))
 }
 
 pub fn shows_tile_letters(state: &BrowserState, tab: &Tab) -> bool {
@@ -366,10 +373,7 @@ pub fn tile_letters_panel(c: &Chrome) -> Option<AnyElement> {
     Some(
         LettersSlot {
             key,
-            site_letter: tile_letter_of(
-                &tab.url,
-                tab.custom_title.as_deref().unwrap_or(&tab.title),
-            ),
+            site_letter: site_letter_of(&tab),
             own: tab.tile_letters.clone().unwrap_or_default(),
             tab: tab.id.clone(),
             anchor,
@@ -508,6 +512,24 @@ mod tests {
         assert_eq!(tile_letter_of("https://www.bbc.co.uk/news", "News"), "B");
         assert_eq!(tile_letter_of("", "hello"), "H");
         assert_eq!(tile_letter_of("", "123"), "•");
+    }
+
+    #[test]
+    fn a_pinned_tile_keeps_its_site_letter_while_redirected_to_another_site() {
+        let mut tab = Tab::new(
+            TabId::new("t"),
+            ardia_state::WindowId::new("w"),
+            ardia_state::ProfileId::new("p"),
+            "https://www.notion.so/",
+            0,
+        );
+        tab.pinned_url = Some("https://www.notion.so/".into());
+        tab.url = "https://accounts.google.com/signin".into();
+        tab.title = "Sign in - Google Accounts".into();
+        assert_eq!(tile_letters_of(&tab), "N");
+        assert_eq!(site_letter_of(&tab), "N");
+        tab.pinned_url = None;
+        assert_eq!(tile_letters_of(&tab), "G");
     }
 
     #[test]

@@ -101,11 +101,13 @@ fn declares_an_item(line: &str) -> bool {
         .chars()
         .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '!')
         .collect();
+    if word == "union" {
+        return declares_a_union(&rest[word.len()..]);
+    }
     matches!(
         word.as_str(),
         "fn" | "struct"
             | "enum"
-            | "union"
             | "impl"
             | "trait"
             | "mod"
@@ -119,6 +121,19 @@ fn declares_an_item(line: &str) -> bool {
             | "macro_rules!"
             | "let"
     )
+}
+
+#[cfg(test)]
+fn declares_a_union(after: &str) -> bool {
+    let after = after.trim_start();
+    let name: String = after
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    let named = name.starts_with(|c: char| c.is_alphabetic() || c == '_')
+        && !matches!(name.as_str(), "if" | "in" | "as" | "for" | "where");
+    let next = after[name.len()..].trim_start();
+    named && (next.is_empty() || next.starts_with('{') || next.starts_with('<'))
 }
 
 #[cfg(test)]
@@ -290,6 +305,12 @@ mod tests {
         assert!(kept.contains("fn after_pair()"));
         assert!(!kept.contains("wall();"));
         assert!(!kept.contains("Pair"));
+        let text = "fn pick(union: u8) {\n    match union {\n        #[cfg(test)]\n        union if union > 1 => skip(),\n        _ => stamp(),\n    }\n}\n#[cfg(test)]\nunion Bits {\n    a: u8,\n    b: u16,\n}\nfn after_bits() {}\n";
+        let kept = production_code(text);
+        assert!(kept.contains("_ => stamp(),"));
+        assert!(kept.contains("fn after_bits()"));
+        assert!(!kept.contains("skip()"));
+        assert!(!kept.contains("Bits"));
     }
 
     #[test]

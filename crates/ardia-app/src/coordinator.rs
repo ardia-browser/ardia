@@ -385,6 +385,7 @@ pub struct Bridge {
     pub(crate) extension_install_notices: crate::extensions::ExtensionInstallNotices,
     pub(crate) crx_installs: Arc<AtomicUsize>,
     pub action_states: HashMap<TabId, ardia_engine::ExtensionActionStates>,
+    pub(crate) tab_menu_extensions: Option<crate::tab_menu_extensions::TabMenuRequest>,
     pub(crate) action_refresh: crate::extensions::ActionRefresh,
     pub toolbar_snapshots: HashMap<WindowId, (Option<TabId>, ExtensionList)>,
     pub snapshots_pending: HashSet<WindowId>,
@@ -5766,6 +5767,18 @@ impl UiHost for AppCoordinator {
 
     fn media_pip_open(&self, tab_id: &TabId) -> bool {
         self.media_pip_open_for(tab_id)
+    }
+
+    fn open_tab_menu_extensions(&self, tab_id: &TabId) {
+        self.open_tab_menu_extensions_for(tab_id);
+    }
+
+    fn tab_menu_extensions(&self, tab_id: &TabId) -> ardia_ui::host::TabMenuExtensions {
+        self.tab_menu_extensions_for(tab_id)
+    }
+
+    fn click_tab_menu_extension(&self, tab_id: TabId, click: ardia_engine::ExtensionMenuClick) {
+        self.click_tab_menu_extension_for(&tab_id, click);
     }
 
     fn pip_window_is_key(&self) -> bool {

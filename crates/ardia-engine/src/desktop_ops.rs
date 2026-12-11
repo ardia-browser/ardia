@@ -754,6 +754,37 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         })
     }
 
+    pub(super) fn extension_tab_menu_op(&self, tab: EngineTabId) -> Reply<Vec<ExtensionMenuItem>> {
+        self.later(
+            "tab.op",
+            self.tab_target(tab, op("extensionMenu")),
+            |answer| {
+                field::<Vec<ExtensionMenuItem>>("extensionMenu", &answer, "items")
+                    .map(ExtensionMenuItem::kept)
+            },
+        )
+    }
+
+    pub(super) fn click_extension_tab_menu_op(
+        &self,
+        tab: EngineTabId,
+        click: &ExtensionMenuClick,
+    ) -> Reply<()> {
+        if click.extension.is_empty() || click.id.is_empty() {
+            return Reply::err(EngineError::bad_argument(
+                "an extension menu click names its extension and item",
+            ));
+        }
+        let mut payload = op("extensionMenuClick");
+        payload["extension"] = json!(click.extension);
+        payload["id"] = json!(click.id);
+        payload["button"] = json!(click.button.code());
+        payload["modifiers"] = json!(click.modifiers);
+        self.later("tab.op", self.tab_target(tab, payload), |answer| {
+            acknowledged("extensionMenuClick", &answer)
+        })
+    }
+
     pub(super) fn devtools_call_op(
         &self,
         tab: EngineTabId,
@@ -1650,5 +1681,148 @@ mod tests {
                 .any(|(_, args, _)| args.to_string().contains("hunter2")),
             "the password never travels as a host verb"
         );
+    }
+
+    #[test]
+    fn the_tab_menu_capability_is_read_from_host_info() {
+        let s = setup(true);
+        assert!(!s.engine.has_host_capability(TAB_MENU_EXTENSIONS_CAPABILITY));
+        answer(
+            &s.host,
+            "host.info ",
+            json!({ "capabilities": ["ArdiaShell.other", TAB_MENU_EXTENSIONS_CAPABILITY, 7] }),
+        );
+        assert!(s.engine.has_host_capability(TAB_MENU_EXTENSIONS_CAPABILITY));
+        assert_eq!(
+            s.engine.host_capabilities(),
+            ["ArdiaShell.other", TAB_MENU_EXTENSIONS_CAPABILITY]
+        );
+    }
+
+    #[test]
+    fn extension_tab_menu_items_come_from_the_tabs_extension_menu_op() {
+        let s = setup(true);
+        let icon = "data:image/png;base64,iVBORw0KGgo=";
+        answer(
+            &s.host,
+            "tab.op extensionMenu",
+            json!({ "items": [
+                {
+                    "extension": "groups",
+                    "id": "move",
+                    "title": "Move tab to group",
+                    "type": "normal",
+                    "checked": false,
+                    "enabled": true,
+                    "icon": icon,
+                    "children": [
+                        { "extension": "groups", "id": "g1", "title": "Work", "type": "radio", "checked": true, "enabled": true, "icon": "https://evil.test/x.png", "children": [] },
+                        { "extension": "groups", "id": "sep", "type": "separator", "children": [] },
+                        { "extension": "groups", "id": "g2", "title": "Play", "type": "checkbox", "checked": 1, "enabled": false, "icon": null }
+                    ]
+                },
+                { "extension": "groups", "id": "odd", "title": "Odd", "type": "future-kind", "children": [{ "extension": "groups", "id": "hidden" }] }
+            ] }),
+        );
+        let items = s.engine.extension_tab_menu(s.tab).block().unwrap();
+        assert_eq!(
+            last(&s.host),
+            (
+                "tab.op".into(),
+                json!({ "op": "extensionMenu", "key": key_of(&s) }),
+                WINDOW
+            )
+        );
+        assert_eq!(items.len(), 2);
+        let parent = &items[0];
+        assert_eq!(parent.icon.as_deref(), Some(icon));
+        assert_eq!(parent.children.len(), 3);
+        assert_eq!(parent.children[0].kind, ExtensionMenuItemKind::Radio);
+        assert!(parent.children[0].checked);
+        assert_eq!(parent.children[0].icon, None, "only PNG data URLs are kept");
+        assert_eq!(parent.children[1].kind, ExtensionMenuItemKind::Separator);
+        assert_eq!(parent.children[2].kind, ExtensionMenuItemKind::Checkbox);
+        assert!(parent.children[2].checked);
+        assert!(!parent.children[2].enabled);
+        assert_eq!(items[1].kind, ExtensionMenuItemKind::Normal);
+        assert_eq!(
+            items[1].children.len(),
+            1,
+            "an unknown type still shows as a plain item"
+        );
+        assert!(items[1].enabled, "a missing enabled flag means enabled");
+    }
+
+    #[test]
+    fn an_extension_tab_menu_click_sends_its_button_and_modifiers() {
+        let s = setup(true);
+        let click = ExtensionMenuClick {
+            extension: "groups".into(),
+            id: "g1".into(),
+            button: ExtensionMenuButton::Middle,
+            modifiers: vec![ExtensionMenuModifier::Ctrl, ExtensionMenuModifier::Shift],
+        };
+        s.engine
+            .click_extension_tab_menu(s.tab, &click)
+            .block()
+            .unwrap();
+        assert_eq!(
+            last(&s.host),
+            (
+                "tab.op".into(),
+                json!({
+                    "op": "extensionMenuClick",
+                    "key": key_of(&s),
+                    "extension": "groups",
+                    "id": "g1",
+                    "button": 1,
+                    "modifiers": ["Ctrl", "Shift"],
+                }),
+                WINDOW
+            )
+        );
+        answer(
+            &s.host,
+            "tab.op extensionMenuClick",
+            json!({ "error": "no such item" }),
+        );
+        assert!(
+            s.engine
+                .click_extension_tab_menu(s.tab, &click)
+                .block()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn deep_or_huge_extension_menus_are_cut_to_size() {
+        let mut item = ExtensionMenuItem {
+            extension: "e".into(),
+            id: "leaf".into(),
+            ..ExtensionMenuItem::default()
+        };
+        for depth in 0..20 {
+            item = ExtensionMenuItem {
+                extension: "e".into(),
+                id: format!("{depth}"),
+                children: vec![item],
+                ..ExtensionMenuItem::default()
+            };
+        }
+        let mut depth = 0;
+        let kept = ExtensionMenuItem::kept(vec![item]);
+        let mut level = &kept;
+        while let Some(first) = level.first() {
+            depth += 1;
+            level = &first.children;
+        }
+        assert_eq!(depth, EXTENSION_MENU_DEPTH);
+        let many = (0..EXTENSION_MENU_ITEMS + 5)
+            .map(|n| ExtensionMenuItem {
+                id: n.to_string(),
+                ..ExtensionMenuItem::default()
+            })
+            .collect();
+        assert_eq!(ExtensionMenuItem::kept(many).len(), EXTENSION_MENU_ITEMS);
     }
 }

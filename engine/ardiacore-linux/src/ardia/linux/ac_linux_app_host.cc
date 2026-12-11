@@ -36,6 +36,7 @@
 #include "ardia/linux/ac_linux_main_world_evaluation.h"
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
+#include "ardia/linux/ac_linux_tab_menu.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
 #include "ardia/linux/ac_linux_wayland_host.h"
 #include "ardia/linux/ac_linux_x11_host.h"
@@ -2814,6 +2815,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     result.Set("keyboardWanted", std::move(wanted));
     result.Set("keepAlive", keep_alive_ != nullptr);
     result.Set("askBeforeTerminating", ask_before_terminating_);
+    result.Set("capabilities",
+               base::ListValue().Append(linux_app::kTabMenuExtensionsCapability));
     return result;
   }
 
@@ -3089,6 +3092,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     const std::string op = StringArg(args, "op");
+    if (op == "extensionMenu") {
+      tab_menu_.Menu(contents, base::BindOnce(
+                                   [](AppReply reply, base::DictValue menu) {
+                                     reply.SendDict(std::move(menu));
+                                   },
+                                   std::move(reply)));
+      return;
+    }
+    if (op == "extensionMenuClick") {
+      reply.SendDict(tab_menu_.Click(contents, args));
+      return;
+    }
     if (op == "executeExtensionAction") {
       base::ListValue values;
       values.Append(StringArg(args, "extensionId"));
@@ -4089,6 +4104,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
   std::map<std::string, raw_ptr<content::WebContents>> tabs_;
   std::map<int, Offer> offers_;
   std::map<uint64_t, std::string> keyboard_wanted_;
+  linux_app::TabMenuExtensions tab_menu_{base::BindRepeating(
+      [](const LinuxAppHost* host) -> content::WebContents* {
+        for (const auto& [key, contents] : host->tabs_) {
+          content::RenderFrameHost* frame =
+              contents ? contents->GetPrimaryMainFrame() : nullptr;
+          if (frame && frame->IsRenderFrameLive()) {
+            return contents.get();
+          }
+        }
+        return nullptr;
+      },
+      base::Unretained(this))};
   PageShortcutHandler page_shortcuts_;
   bool page_shortcuts_watched_ = false;
   std::optional<AppReply> page_watch_;

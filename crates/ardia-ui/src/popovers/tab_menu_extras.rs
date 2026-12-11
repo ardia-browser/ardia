@@ -1,9 +1,15 @@
+use std::sync::Arc;
+
+use ardia_engine::{
+    ExtensionMenuButton, ExtensionMenuClick, ExtensionMenuItem, ExtensionMenuItemKind,
+    ExtensionMenuModifier,
+};
 use ardia_state::ids::ContainerId;
 use ardia_state::live::{CalendarPatch, CalendarSettings, LiveCommand};
 use ardia_state::profiles::Profile;
 use ardia_state::settings::{Settings, SettingsPatch};
 use ardia_state::tabs::Tab;
-use ardia_state::{Action, BrowserState, ProfileId};
+use ardia_state::{Action, BrowserState, ProfileId, TabId};
 use gpui::{Hsla, Rgba};
 
 use crate::live::{CalendarCommand, CalendarView, DismissedNow, SystemCalendar, now_badge_event};
@@ -22,6 +28,115 @@ pub struct TabExtras {
     pub pip_open: bool,
     pub page_unread: bool,
     pub calendar: Vec<MenuEntry>,
+    pub extensions: Option<Arc<Vec<ExtensionMenuItem>>>,
+}
+
+pub fn extension_entries(tab: &TabId, items: &[ExtensionMenuItem]) -> Vec<MenuEntry> {
+    let mut entries: Vec<MenuEntry> = Vec::new();
+    for item in items {
+        let key = format!("ext:{}:{}", item.extension, item.id);
+        let entry = match item.kind {
+            ExtensionMenuItemKind::Separator => {
+                if matches!(entries.last(), None | Some(MenuEntry::Separator)) {
+                    continue;
+                }
+                MenuEntry::Separator
+            }
+            ExtensionMenuItemKind::Normal if !item.children.is_empty() => MenuEntry::submenu(
+                key,
+                item.title.clone(),
+                None,
+                extension_entries(tab, &item.children),
+            )
+            .verbatim()
+            .enabled(item.enabled)
+            .image(item.icon.clone()),
+            kind => {
+                let marked = kind != ExtensionMenuItemKind::Normal;
+                MenuItem::new(key, item.title.clone())
+                    .verbatim()
+                    .image(item.icon.clone())
+                    .enabled(item.enabled)
+                    .checked(marked && item.checked)
+                    .radio(kind == ExtensionMenuItemKind::Radio)
+                    .msg(Msg::ExtensionMenuClick {
+                        tab: tab.clone(),
+                        click: ExtensionMenuClick {
+                            extension: item.extension.clone(),
+                            id: item.id.clone(),
+                            button: ExtensionMenuButton::Left,
+                            modifiers: Vec::new(),
+                        },
+                    })
+                    .entry()
+            }
+        };
+        entries.push(entry);
+    }
+    while matches!(entries.last(), Some(MenuEntry::Separator)) {
+        entries.pop();
+    }
+    entries
+}
+
+pub fn with_extension_entries(
+    mut entries: Vec<MenuEntry>,
+    tab: &TabId,
+    extras: &TabExtras,
+) -> Vec<MenuEntry> {
+    let extensions = extras
+        .extensions
+        .as_deref()
+        .map(|items| extension_entries(tab, items))
+        .unwrap_or_default();
+    if extensions.is_empty() {
+        return entries;
+    }
+    if !entries.is_empty() {
+        entries.push(MenuEntry::Separator);
+    }
+    entries.extend(extensions);
+    entries
+}
+
+pub fn extension_modifiers(held: &gpui::Modifiers, mac: bool) -> Vec<ExtensionMenuModifier> {
+    let mut modifiers = Vec::new();
+    if held.shift {
+        modifiers.push(ExtensionMenuModifier::Shift);
+    }
+    if held.alt {
+        modifiers.push(ExtensionMenuModifier::Alt);
+    }
+    if held.control {
+        modifiers.push(if mac {
+            ExtensionMenuModifier::MacCtrl
+        } else {
+            ExtensionMenuModifier::Ctrl
+        });
+    }
+    if held.platform && mac {
+        modifiers.push(ExtensionMenuModifier::Command);
+    }
+    modifiers
+}
+
+pub fn answers_every_button(msgs: &[Msg]) -> bool {
+    msgs.iter()
+        .any(|msg| matches!(msg, Msg::ExtensionMenuClick { .. }))
+}
+
+pub fn clicked_with(msgs: &[Msg], button: ExtensionMenuButton, held: &gpui::Modifiers) -> Vec<Msg> {
+    msgs.iter()
+        .cloned()
+        .map(|msg| match msg {
+            Msg::ExtensionMenuClick { tab, mut click } => {
+                click.button = button;
+                click.modifiers = extension_modifiers(held, cfg!(target_os = "macos"));
+                Msg::ExtensionMenuClick { tab, click }
+            }
+            other => other,
+        })
+        .collect()
 }
 
 pub fn pip_entries(tab: &Tab, open: bool) -> Vec<MenuEntry> {

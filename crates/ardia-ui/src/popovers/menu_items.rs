@@ -16,6 +16,7 @@ use crate::msg::{Msg, RenameTarget};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, sections};
 use crate::popovers::tab_menu_extras::{
     TabExtras, container_entries, new_tab_container_entries, pip_entries, unread_entries,
+    with_extension_entries,
 };
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
@@ -350,13 +351,15 @@ pub fn tab_or_selection_full(
     extras: &TabExtras,
 ) -> Vec<MenuEntry> {
     let selection = &window.chrome.selection;
-    if selection.len() > 1 && selection.contains(tab) {
-        return with_symbols(multi_tab_menu(state, window, selection), MULTI_TAB_SYMBOLS);
-    }
-    with_symbols(
-        tab_menu_full(state, window, tab, targets, extras),
-        TAB_SYMBOLS,
-    )
+    let entries = if selection.len() > 1 && selection.contains(tab) {
+        with_symbols(multi_tab_menu(state, window, selection), MULTI_TAB_SYMBOLS)
+    } else {
+        with_symbols(
+            tab_menu_full(state, window, tab, targets, extras),
+            TAB_SYMBOLS,
+        )
+    };
+    with_extension_entries(entries, tab, extras)
 }
 
 pub const TAB_SYMBOLS: &[(&str, &str)] = &[

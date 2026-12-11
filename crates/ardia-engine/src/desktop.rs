@@ -1893,6 +1893,22 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             .map(str::to_owned)
     }
 
+    pub fn host_capabilities(&self) -> Vec<String> {
+        let Ok(info) = self.sync("host.info", json!({}), 0) else {
+            return Vec::new();
+        };
+        info.get("capabilities")
+            .and_then(Value::as_array)
+            .map(|listed| {
+                listed
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn stop(&self) {
         if self.on_owner().is_err() {
             return;
@@ -3365,6 +3381,20 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
 
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>> {
         self.extension_tab_query(tab, "sidePanelUrl", json!({ "extensionId": extension_id }))
+    }
+
+    fn has_host_capability(&self, capability: &str) -> bool {
+        self.host_capabilities()
+            .iter()
+            .any(|listed| listed == capability)
+    }
+
+    fn extension_tab_menu(&self, tab: EngineTabId) -> Reply<Vec<ExtensionMenuItem>> {
+        self.extension_tab_menu_op(tab)
+    }
+
+    fn click_extension_tab_menu(&self, tab: EngineTabId, click: &ExtensionMenuClick) -> Reply<()> {
+        self.click_extension_tab_menu_op(tab, click)
     }
 
     fn resolve_password_prompt(

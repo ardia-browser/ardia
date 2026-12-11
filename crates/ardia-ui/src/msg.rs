@@ -54,6 +54,10 @@ pub enum Msg {
     Store(Action),
     Stores(Vec<Action>),
     SleepFromMenu(Vec<TabId>),
+    ExtensionMenuClick {
+        tab: TabId,
+        click: ardia_engine::ExtensionMenuClick,
+    },
     SwitchToTab(TabId),
     SplitEmpty {
         tab: TabId,
@@ -278,6 +282,7 @@ impl Msg {
                 }
             }
             Msg::SleepFromMenu(tabs) => host.sleep_tabs_from_menu(tabs),
+            Msg::ExtensionMenuClick { tab, click } => host.click_tab_menu_extension(tab, click),
             Msg::SwitchToTab(tab) => crate::switch_tab::switch_to_tab(host, tab),
             Msg::Navigate { tab, input } => match window {
                 Some(window) => host.navigate(window.clone(), tab, input),

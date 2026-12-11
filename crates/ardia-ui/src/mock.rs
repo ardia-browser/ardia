@@ -151,6 +151,7 @@ pub enum HostCall {
         tab: TabId,
         extension: String,
     },
+    TabMenuExtensionClick(TabId, ardia_engine::ExtensionMenuClick),
     LittleToMain(WindowId),
     Utility(UtilityWindowKind),
     Import {
@@ -319,6 +320,8 @@ pub struct Staged {
 
 #[derive(Default)]
 struct Recorded {
+    tab_menu_extensions: HashMap<TabId, crate::host::TabMenuExtensions>,
+    tab_menu_extension_asks: Vec<TabId>,
     tracks_page_slots: bool,
     window_corner: Option<crate::host::WindowCorner>,
     editing_pages: HashMap<TabId, Option<bool>>,
@@ -1231,6 +1234,17 @@ impl MockUiHost {
         self.recorded.lock().calls.push(call);
     }
 
+    pub fn tab_menu_extension_asks(&self) -> Vec<TabId> {
+        self.recorded.lock().tab_menu_extension_asks.clone()
+    }
+
+    pub fn set_tab_menu_extensions(&self, tab: &TabId, shown: crate::host::TabMenuExtensions) {
+        self.recorded
+            .lock()
+            .tab_menu_extensions
+            .insert(tab.clone(), shown);
+    }
+
     fn act(&self, action: Action) {
         if let Action::Navigate { tab, input } = &action {
             let mut recorded = self.recorded.lock();
@@ -1255,6 +1269,26 @@ impl MockUiHost {
 }
 
 impl UiHost for MockUiHost {
+    fn open_tab_menu_extensions(&self, tab_id: &TabId) {
+        self.recorded
+            .lock()
+            .tab_menu_extension_asks
+            .push(tab_id.clone());
+    }
+
+    fn tab_menu_extensions(&self, tab_id: &TabId) -> crate::host::TabMenuExtensions {
+        self.recorded
+            .lock()
+            .tab_menu_extensions
+            .get(tab_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn click_tab_menu_extension(&self, tab_id: TabId, click: ardia_engine::ExtensionMenuClick) {
+        self.record(HostCall::TabMenuExtensionClick(tab_id, click));
+    }
+
     fn watch_sidebar_edge(
         &self,
         _window: &gpui::Window,

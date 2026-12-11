@@ -15,6 +15,8 @@ use super::*;
 pub struct MenuRow {
     id: ElementId,
     glyph: Option<Icon>,
+    picture: Option<std::sync::Arc<gpui::Image>>,
+    radio: bool,
     title: SharedString,
     trailing: Option<SharedString>,
     destructive: bool,
@@ -37,6 +39,10 @@ pub fn menu_row_reserves_icon_slot(has_glyph: bool, checked: bool) -> bool {
     has_glyph || checked
 }
 
+pub fn menu_row_check_mark(radio: bool) -> Icon {
+    if radio { Icon::Dot } else { Icon::Check }
+}
+
 impl MenuRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, p: &Palette) -> Self {
         Self::raw(id, crate::i18n::shared(title.into()), p)
@@ -46,6 +52,8 @@ impl MenuRow {
         MenuRow {
             id: id.into(),
             glyph: None,
+            picture: None,
+            radio: false,
             title: title.into(),
             trailing: None,
             destructive: false,
@@ -66,6 +74,16 @@ impl MenuRow {
 
     pub fn icon(mut self, glyph: Icon) -> Self {
         self.glyph = Some(glyph);
+        self
+    }
+
+    pub fn picture(mut self, picture: std::sync::Arc<gpui::Image>) -> Self {
+        self.picture = Some(picture);
+        self
+    }
+
+    pub fn radio(mut self, radio: bool) -> Self {
+        self.radio = radio;
         self
     }
 
@@ -120,7 +138,9 @@ impl RenderOnce for MenuRow {
             p.text
         };
         let selector = self.id.to_string();
-        let slot = menu_row_reserves_icon_slot(self.glyph.is_some(), self.checked);
+        let has_glyph = self.glyph.is_some() || self.picture.is_some();
+        let slot = menu_row_reserves_icon_slot(has_glyph, self.checked);
+        let mark = menu_row_check_mark(self.radio);
         let title = self.title.clone();
         div().px(px(panel::ROW_INSET)).child(
             keyboard_only(div().id(self.id), &focus)
@@ -176,8 +196,19 @@ impl RenderOnce for MenuRow {
                                     },
                                 ))
                             })
-                            .when(self.checked && self.glyph.is_none(), |this| {
-                                this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
+                            .when_some(
+                                self.picture.filter(|_| self.glyph.is_none()),
+                                |this, picture| {
+                                    this.child(
+                                        gpui::img(picture)
+                                            .flex_none()
+                                            .size(px(panel::ICON_SIZE))
+                                            .object_fit(gpui::ObjectFit::Contain),
+                                    )
+                                },
+                            )
+                            .when(self.checked && !has_glyph, |this| {
+                                this.child(icon(mark, panel::ICON_SIZE, p.text))
                             }),
                     )
                 })
@@ -199,8 +230,8 @@ impl RenderOnce for MenuRow {
                             )
                         }),
                 )
-                .when(self.checked && self.glyph.is_some(), |this| {
-                    this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
+                .when(self.checked && has_glyph, |this| {
+                    this.child(icon(mark, panel::ICON_SIZE, p.text))
                 })
                 .when_some(self.trailing, |this, text| {
                     this.child(
@@ -225,5 +256,11 @@ mod tests {
         assert!(menu_row_reserves_icon_slot(true, false));
         assert!(menu_row_reserves_icon_slot(false, true));
         assert_eq!(MENU_ROW_DISABLED_OPACITY, 0.45);
+    }
+
+    #[test]
+    fn a_chosen_radio_row_wears_a_dot_and_a_checked_row_a_check() {
+        assert_eq!(menu_row_check_mark(true), Icon::Dot);
+        assert_eq!(menu_row_check_mark(false), Icon::Check);
     }
 }

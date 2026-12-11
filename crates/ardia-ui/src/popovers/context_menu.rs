@@ -35,6 +35,8 @@ pub struct MenuItem {
     pub destructive: bool,
     pub swatch: Option<Hsla>,
     pub verbatim: bool,
+    pub image: Option<SharedString>,
+    pub radio: bool,
     pub msgs: Vec<Msg>,
     pub alternate: Option<Box<MenuItem>>,
 }
@@ -52,9 +54,21 @@ impl MenuItem {
             destructive: false,
             swatch: None,
             verbatim: false,
+            image: None,
+            radio: false,
             msgs: Vec::new(),
             alternate: None,
         }
+    }
+
+    pub fn image(mut self, image: Option<impl Into<SharedString>>) -> Self {
+        self.image = image.map(Into::into);
+        self
+    }
+
+    pub fn radio(mut self, radio: bool) -> Self {
+        self.radio = radio;
+        self
     }
 
     pub fn verbatim(mut self) -> Self {
@@ -128,6 +142,7 @@ pub struct Submenu {
     pub symbol: Option<SharedString>,
     pub enabled: bool,
     pub verbatim: bool,
+    pub image: Option<SharedString>,
     pub children: Vec<MenuEntry>,
 }
 
@@ -153,8 +168,20 @@ impl MenuEntry {
             symbol: None,
             enabled: true,
             verbatim: false,
+            image: None,
             children,
         })
+    }
+
+    pub fn image(self, image: Option<impl Into<SharedString>>) -> MenuEntry {
+        match self {
+            MenuEntry::Item(item) => MenuEntry::Item(item.image(image)),
+            MenuEntry::Submenu(mut sub) => {
+                sub.image = image.map(Into::into);
+                MenuEntry::Submenu(sub)
+            }
+            other => other,
+        }
     }
 
     pub fn verbatim(self) -> MenuEntry {
@@ -254,6 +281,19 @@ pub fn tab_extras(
         pip_open: c.host.media_pip_open(&tab.id),
         page_unread: ardia_state::unread::page_unread(tab).is_some(),
         calendar,
+        extensions: match c.host.tab_menu_extensions(&tab.id) {
+            crate::host::TabMenuExtensions::Items(items) => Some(items),
+            _ => None,
+        },
+    }
+}
+
+pub fn waits_for_host(c: &Chrome, target: &MenuTarget) -> bool {
+    match target {
+        MenuTarget::Tab(tab) => {
+            c.host.tab_menu_extensions(tab) == crate::host::TabMenuExtensions::Waiting
+        }
+        _ => false,
     }
 }
 
@@ -2017,10 +2057,18 @@ fn item_row(
     }
     .selected(selected)
     .checked(item.checked)
+    .radio(item.radio)
     .destructive(item.destructive)
     .disabled(!pickable);
     if let Some(glyph) = item.icon {
         row = row.icon(glyph);
+    }
+    if let Some(picture) = item
+        .image
+        .as_deref()
+        .and_then(crate::primitives::favicon::cached_data_uri)
+    {
+        row = row.picture(picture);
     }
     if let Some(shortcut) = &item.shortcut {
         row = row.trailing(shortcut.clone());
@@ -2028,12 +2076,34 @@ fn item_row(
     let emit = ctx.emit.clone();
     let msgs = item.msgs.clone();
     let picked = item.key.clone();
-    let row = row.on_click(move |_, window, cx| {
-        crate::press_telemetry::note_menu_pick(&picked);
-        emit.send(Msg::Menu(None), window, cx);
-        for msg in msgs.iter().cloned() {
-            emit.send(msg, window, cx);
+    let any_button = (pickable
+        && crate::popovers::tab_menu_extras::answers_every_button(&item.msgs))
+    .then(|| {
+        let emit = emit.clone();
+        let msgs = msgs.clone();
+        let picked = picked.clone();
+        move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            let button = if event.is_middle_click() {
+                ardia_engine::ExtensionMenuButton::Middle
+            } else if event.is_right_click() {
+                ardia_engine::ExtensionMenuButton::Right
+            } else {
+                return;
+            };
+            cx.stop_propagation();
+            pick_with(&emit, &picked, &msgs, button, event.modifiers(), window, cx);
         }
+    });
+    let row = row.on_click(move |event, window, cx| {
+        pick_with(
+            &emit,
+            &picked,
+            &msgs,
+            ardia_engine::ExtensionMenuButton::Left,
+            event.modifiers(),
+            window,
+            cx,
+        );
     });
     let seeded = (primary.enabled && !primary.msgs.is_empty())
         .then(|| [ctx.parents_at(depth), vec![index]].concat());
@@ -2048,11 +2118,28 @@ fn item_row(
         ctx.keys.clone(),
         hover_closes(ctx, depth, index, pickable.then_some(index)),
     )
+    .when_some(any_button, |this, handler| this.on_aux_click(handler))
     .child(row)
     .when_some(
         item.swatch.filter(|_| !item.checked || item.icon.is_some()),
         |this, swatch| this.child(swatch_dot(swatch, p)),
     )
+}
+
+fn pick_with(
+    emit: &Emit,
+    picked: &SharedString,
+    msgs: &[Msg],
+    button: ardia_engine::ExtensionMenuButton,
+    held: gpui::Modifiers,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    crate::press_telemetry::note_menu_pick(picked);
+    emit.send(Msg::Menu(None), window, cx);
+    for msg in crate::popovers::tab_menu_extras::clicked_with(msgs, button, &held) {
+        emit.send(msg, window, cx);
+    }
 }
 
 fn swatch_dot(swatch: Hsla, p: &Palette) -> impl IntoElement {
@@ -2088,6 +2175,13 @@ fn submenu_row(
     .disabled(!enabled);
     if let Some(glyph) = sub.icon {
         row = row.icon(glyph);
+    }
+    if let Some(picture) = sub
+        .image
+        .as_deref()
+        .and_then(crate::primitives::favicon::cached_data_uri)
+    {
+        row = row.picture(picture);
     }
     let open = ctx.open.clone();
     let key = sub.key.clone();

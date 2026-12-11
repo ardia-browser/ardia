@@ -23,6 +23,14 @@ pub struct HostTabView {
     pub devtools_view: Option<NativeViewHandle>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum TabMenuExtensions {
+    #[default]
+    Absent,
+    Waiting,
+    Items(Arc<Vec<ardia_engine::ExtensionMenuItem>>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowCorner {
     pub current: f32,
@@ -403,6 +411,14 @@ pub trait UiHost: Send + Sync + 'static {
     fn media_pip_open(&self, _tab_id: &TabId) -> bool {
         false
     }
+
+    fn open_tab_menu_extensions(&self, _tab_id: &TabId) {}
+
+    fn tab_menu_extensions(&self, _tab_id: &TabId) -> TabMenuExtensions {
+        TabMenuExtensions::Absent
+    }
+
+    fn click_tab_menu_extension(&self, _tab_id: TabId, _click: ardia_engine::ExtensionMenuClick) {}
 
     fn display_request(&self, _tab_id: &TabId) -> Option<crate::media::share::DisplayRequest> {
         None

@@ -496,7 +496,8 @@ impl BrowserWindowView {
                 | HostTopics::PICTURES
                 | HostTopics::MENU_CLOSED
                 | HostTopics::MENU_BAR
-                | HostTopics::PAGE_PRESSED,
+                | HostTopics::PAGE_PRESSED
+                | HostTopics::TAB_MENU,
             window,
             cx,
             Self::on_host_data,
@@ -1818,6 +1819,9 @@ impl BrowserWindowView {
             Msg::Menu(menu) => {
                 if menu.is_some() {
                     self.menu_overlay_active = true;
+                }
+                if let Some((crate::msg::MenuTarget::Tab(tab), _)) = &menu {
+                    self.host.open_tab_menu_extensions(tab);
                 }
                 self.ui.menu = menu;
                 cx.notify();
@@ -6023,6 +6027,8 @@ impl BrowserWindowView {
         if menu.is_none() {
             forget_cached_menu(&self.window_id);
         }
+        let menu = menu
+            .filter(|(target, _)| !crate::popovers::context_menu::waits_for_host(&chrome, target));
         let pane_source = ChromeSource {
             state: &state,
             window: &browser,

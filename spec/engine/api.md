@@ -455,7 +455,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `tabs.list` | `{}` | `{tabs:[{key, tab, url, title, loading, discarded, visible, session, shown}]}` | tests, recovery | `tabsForProfile` | Win |
 | `keyboard.page` | `{}` | `{ok, key}` | which page has the keyboard | first responder on the Mac | Win |
 | `keyboard.forget` | `{}`; window = the window | `{ok}` | drops a window's keyboard wish | none | Win |
-| `host.info` | `{}` | `{chromium, userDataDir, privateSessions, pageWindows, popupBrowsers, offers, testInstance, keyboardPage, keyboardMayMove, keyboardWanted}`; v2 adds `chromiumVersion` and `keepAlive`; `tabContainers: true` from a host that keeps container tabs in their own storage partition | `query(ChromiumVersion \| KeepAliveState)` | `engine_call` `EngineQuery` | Win (v2 fields new) |
+| `host.info` | `{}` | `{chromium, userDataDir, privateSessions, pageWindows, popupBrowsers, offers, testInstance, keyboardPage, keyboardMayMove, keyboardWanted}`; v2 adds `chromiumVersion` and `keepAlive`; `tabContainers: true` from a host that keeps container tabs in their own storage partition; `capabilities`, the names of optional host features (`ArdiaShell.tabMenuExtensions`: `tab.op extensionMenu` and `extensionMenuClick`) | `query(ChromiumVersion \| KeepAliveState)`, `has_host_capability` | `engine_call` `EngineQuery` | Win (v2 fields new) |
 | `renderer.efficiency` | `{key}` | `{ok, renderer}` | renderer telemetry | `tab_call` | Win |
 | `renderer.efficiencyCounts` | `{}` | `{ok, counts}` | renderer telemetry | `engine_call` | Win |
 | `autoplay.everywhere` | `{enabled}` | `{ok, everywhere}`: the setting now in force | autoplay setting | `profile_call` | Win |
@@ -541,6 +541,8 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `executeExtensionAction` | `tab.op` | `extensionId` | outcome string | `execute_extension_action` |
 | `actionStates` | `tab.op` | `ids` | a map from extension id to `ExtensionActionState`, as the Mac bridge answers | `extension_action_states` |
 | `sidePanelUrl` | `tab.op` | `extensionId` | URL or null | `side_panel_url` |
+| `extensionMenu` | `tab.op` | none | `{items}`: the extension menu items registered for the `tab` context that are visible on this tab, each `{extension, id, title, type, checked, enabled, icon, children}` (`id` a string, `type` one of `normal`, `checkbox`, `radio`, `separator`, `icon` a `data:image/png;base64,` URL of the 16 px rendition or null), in creation order and extensions in install order; an extension with more than one top-level item has them under one item titled with its name. Asked only when `host.info` lists `ArdiaShell.tabMenuExtensions`; the app keeps 8 levels, 1,000 items and PNG icons up to 256 KiB, opens the menu after 150 ms without the items if the reply is slower, and adds them when the reply arrives while the menu is open | `extension_tab_menu` |
+| `extensionMenuClick` | `tab.op` | `extension, id, button` (0 left, 1 middle, 2 right), `modifiers` (any of `Shift`, `Alt`, `Ctrl`, `MacCtrl`, `Command`) | `{ok}`, or `{error}` for an item that is unknown or no longer visible | `click_extension_tab_menu` |
 | `askBeforeLeaving` | `tab.op` | none | `{leave}` | `ask_before_leaving` |
 | `enterPip` | `tab.op` | `clickTime` | `PipEntry` | `enter_pip` |
 | `coverPage` / `uncoverPage` | `tab.op` | `keepShape` / `cover, fade` (`cover` a decimal string) | `{covered, cover}` with `cover` a decimal string / `{ok}` | `cover_page`, `uncover_page` |

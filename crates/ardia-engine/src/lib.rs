@@ -243,6 +243,22 @@ pub trait BrowserEngine {
         extension_ids: &[String],
     ) -> EngineResult<ExtensionActionStates>;
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>>;
+    fn has_host_capability(&self, capability: &str) -> bool {
+        let _ = capability;
+        false
+    }
+    fn extension_tab_menu(&self, tab: EngineTabId) -> Reply<Vec<ExtensionMenuItem>> {
+        let _ = tab;
+        Reply::err(EngineError::Unsupported(
+            "show extension items on the tab menu",
+        ))
+    }
+    fn click_extension_tab_menu(&self, tab: EngineTabId, click: &ExtensionMenuClick) -> Reply<()> {
+        let _ = (tab, click);
+        Reply::err(EngineError::Unsupported(
+            "show extension items on the tab menu",
+        ))
+    }
     fn page_window_drag_document_current(&self, _tab: EngineTabId, _press: f64) -> bool {
         false
     }

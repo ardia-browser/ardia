@@ -1,0 +1,359 @@
+diff --git a/chrome/browser/extensions/context_menu_helpers.h b/chrome/browser/extensions/context_menu_helpers.h
+index 1d64e41..2d2949d 100644
+--- a/chrome/browser/extensions/context_menu_helpers.h
++++ b/chrome/browser/extensions/context_menu_helpers.h
+@@ -202,6 +202,12 @@ bool CreateMenuItem(const PropertyWithEnumT& create_properties,
+   std::unique_ptr<MenuItem> item(
+       new MenuItem(item_id, title, checked, visible, enabled, type, contexts));
+ 
++  if constexpr (requires { create_properties.icons; }) {
++    item->set_icons(MenuItem::IconsFromValues(
++        base::OptionalToPtr(create_properties.icons),
++        base::OptionalToPtr(create_properties.icon)));
++  }
++
+   // URL Patterns.
+   if (!item->PopulateURLPatterns(
+           base::OptionalToPtr(create_properties.document_url_patterns),
+@@ -218,6 +224,10 @@ bool CreateMenuItem(const PropertyWithEnumT& create_properties,
+     MenuItem* parent = GetParent(*parent_id, menu_manager, error);
+     if (!parent)
+       return false;
++    if (!is_webview && !create_properties.contexts &&
++        parent->contexts().Contains(MenuItem::TAB)) {
++      item->set_contexts(parent->contexts());
++    }
+     success = menu_manager->AddChildItem(parent->id(), std::move(item));
+   } else {
+     success = menu_manager->AddContextItem(extension, std::move(item));
+@@ -299,6 +309,14 @@ bool UpdateMenuItem(const PropertyWithEnumT& update_properties,
+   if (update_properties.visible)
+     item->set_visible(*update_properties.visible);
+ 
++  if constexpr (requires { update_properties.icons; }) {
++    if (update_properties.icons || update_properties.icon) {
++      item->set_icons(MenuItem::IconsFromValues(
++          base::OptionalToPtr(update_properties.icons),
++          base::OptionalToPtr(update_properties.icon)));
++    }
++  }
++
+   // Enabled.
+   if (update_properties.enabled)
+     item->set_enabled(*update_properties.enabled);
+@@ -328,6 +346,11 @@ bool UpdateMenuItem(const PropertyWithEnumT& update_properties,
+     MenuItem* parent = GetParent(*parent_id, menu_manager, error);
+     if (!parent || !menu_manager->ChangeParent(item->id(), &parent->id()))
+       return false;
++    if (!is_webview && !update_properties.contexts &&
++        parent->contexts().Contains(MenuItem::TAB) &&
++        item->contexts() != parent->contexts()) {
++      item->set_contexts(parent->contexts());
++    }
+   }
+ 
+   // URL Patterns.
+diff --git a/chrome/browser/extensions/context_menu_matcher.cc b/chrome/browser/extensions/context_menu_matcher.cc
+index 96ab3fa..6dcc4b4 100644
+--- a/chrome/browser/extensions/context_menu_matcher.cc
++++ b/chrome/browser/extensions/context_menu_matcher.cc
+@@ -259,14 +259,15 @@ void ContextMenuMatcher::ExecuteCommand(
+     int command_id,
+     content::WebContents* web_contents,
+     content::RenderFrameHost* render_frame_host,
+-    const content::ContextMenuParams& params) {
++    const content::ContextMenuParams& params,
++    int event_flags) {
+   MenuItem* item = GetExtensionMenuItem(command_id);
+   if (!item)
+     return;
+ 
+   MenuManager* manager = MenuManager::Get(browser_context_);
+   manager->ExecuteCommand(browser_context_, web_contents, render_frame_host,
+-                          params, item->id());
++                          params, item->id(), event_flags);
+ }
+ 
+ bool ContextMenuMatcher::GetRelevantExtensionTopLevelItems(
+diff --git a/chrome/browser/extensions/context_menu_matcher.h b/chrome/browser/extensions/context_menu_matcher.h
+index d97f34a..1616895 100644
+--- a/chrome/browser/extensions/context_menu_matcher.h
++++ b/chrome/browser/extensions/context_menu_matcher.h
+@@ -90,7 +90,8 @@ class ContextMenuMatcher {
+   void ExecuteCommand(int command_id,
+                       content::WebContents* web_contents,
+                       content::RenderFrameHost* render_frame_host,
+-                      const content::ContextMenuParams& params);
++                      const content::ContextMenuParams& params,
++                      int event_flags = 0);
+ 
+  private:
+   friend class ExtensionContextMenuBrowserTest;
+diff --git a/chrome/browser/extensions/extension_context_menu_model.cc b/chrome/browser/extensions/extension_context_menu_model.cc
+index 2ea4a34..9c83668 100644
+--- a/chrome/browser/extensions/extension_context_menu_model.cc
++++ b/chrome/browser/extensions/extension_context_menu_model.cc
+@@ -535,7 +535,8 @@ void ExtensionContextMenuModel::ExecuteCommand(int command_id,
+   if (ContextMenuMatcher::IsExtensionsCustomCommandId(command_id)) {
+     CHECK(extension_items_, base::NotFatalUntil::M161);
+     extension_items_->ExecuteCommand(command_id, GetActiveWebContents(),
+-                                     nullptr, content::ContextMenuParams());
++                                     nullptr, content::ContextMenuParams(),
++                                     event_flags);
+     action_taken_ = ContextMenuAction::kCustomCommand;
+     return;
+   }
+diff --git a/chrome/browser/extensions/menu_manager.cc b/chrome/browser/extensions/menu_manager.cc
+index e2ee956..36b9713 100644
+--- a/chrome/browser/extensions/menu_manager.cc
++++ b/chrome/browser/extensions/menu_manager.cc
+@@ -41,6 +41,9 @@
+ #include "extensions/common/mojom/event_dispatcher.mojom.h"
+ #include "ipc/constants.mojom.h"
+ #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
++#include "base/strings/string_number_conversions.h"
++#include "build/build_config.h"
++#include "ui/events/event_constants.h"
+ #include "ui/gfx/favicon_size.h"
+ #include "ui/gfx/text_elider.h"
+ 
+@@ -74,6 +77,7 @@ const char kTargetURLPatternsKey[] = "target_url_patterns";
+ const char kTitleKey[] = "title";
+ const char kMenuManagerTypeKey[] = "type";
+ const char kVisibleKey[] = "visible";
++const char kIconsKey[] = "icons";
+ 
+ // The time by which to delay writing updated menu items to storage.
+ constexpr int kWriteDelayInSeconds = 1;
+@@ -277,9 +281,37 @@ base::DictValue MenuItem::ToValue() const {
+   }
+   value.Set(kDocumentURLPatternsKey, document_url_patterns_.ToValue());
+   value.Set(kTargetURLPatternsKey, target_url_patterns_.ToValue());
++  if (!icons_.empty()) {
++    base::DictValue icons;
++    for (const auto& [size, path] : icons_) {
++      icons.Set(base::NumberToString(size), path);
++    }
++    value.Set(kIconsKey, std::move(icons));
++  }
+   return value;
+ }
+ 
++std::map<int, std::string> MenuItem::IconsFromValues(const base::Value* icons,
++                                                     const base::Value* icon) {
++  std::map<int, std::string> result;
++  if (icons && icons->is_dict()) {
++    for (const auto [key, path] : icons->GetDict()) {
++      int size = 0;
++      if (path.is_string() && !path.GetString().empty() &&
++          base::StringToInt(key, &size) && size > 0) {
++        result[size] = path.GetString();
++      }
++    }
++  } else if (icons && icons->is_string() && !icons->GetString().empty()) {
++    result[gfx::kFaviconSize] = icons->GetString();
++  }
++  if (result.empty() && icon && icon->is_string() &&
++      !icon->GetString().empty()) {
++    result[gfx::kFaviconSize] = icon->GetString();
++  }
++  return result;
++}
++
+ // static
+ std::unique_ptr<MenuItem> MenuItem::Populate(const std::string& extension_id,
+                                              const base::DictValue& value,
+@@ -347,6 +379,8 @@ std::unique_ptr<MenuItem> MenuItem::Populate(const std::string& extension_id,
+     return nullptr;
+   }
+ 
++  result->icons_ = IconsFromValues(value.Find(kIconsKey), nullptr);
++
+   // parent_id is filled in from the value, but it might not be valid. It's left
+   // to be validated upon being added (via AddChildItem) to the menu manager.
+   std::unique_ptr<Id> parent_id = std::make_unique<Id>(
+@@ -407,6 +441,36 @@ MenuManager* MenuManager::Get(content::BrowserContext* context) {
+   return MenuManagerFactory::GetForBrowserContext(context);
+ }
+ 
++base::ListValue MenuManager::ClickModifiersFromEventFlags(int event_flags) {
++  base::ListValue modifiers;
++  if (event_flags & ui::EF_SHIFT_DOWN) {
++    modifiers.Append("Shift");
++  }
++  if (event_flags & ui::EF_ALT_DOWN) {
++    modifiers.Append("Alt");
++  }
++  if (event_flags & ui::EF_COMMAND_DOWN) {
++    modifiers.Append("Command");
++  }
++  if (event_flags & ui::EF_CONTROL_DOWN) {
++    modifiers.Append("Ctrl");
++#if BUILDFLAG(IS_MAC)
++    modifiers.Append("MacCtrl");
++#endif
++  }
++  return modifiers;
++}
++
++int MenuManager::ClickButtonFromEventFlags(int event_flags) {
++  if (event_flags & ui::EF_MIDDLE_MOUSE_BUTTON) {
++    return 1;
++  }
++  if (event_flags & ui::EF_RIGHT_MOUSE_BUTTON) {
++    return 2;
++  }
++  return 0;
++}
++
+ std::set<MenuItem::ExtensionKey> MenuManager::ExtensionIds() {
+   std::set<MenuItem::ExtensionKey> id_set;
+   for (auto i = context_items_.begin(); i != context_items_.end(); ++i) {
+@@ -691,7 +755,8 @@ void MenuManager::ExecuteCommand(content::BrowserContext* context,
+                                  WebContents* web_contents,
+                                  content::RenderFrameHost* render_frame_host,
+                                  const content::ContextMenuParams& params,
+-                                 const MenuItem::Id& menu_item_id) {
++                                 const MenuItem::Id& menu_item_id,
++                                 int event_flags) {
+   EventRouter* event_router = EventRouter::Get(context);
+   if (!event_router)
+     return;
+@@ -734,6 +799,8 @@ void MenuManager::ExecuteCommand(content::BrowserContext* context,
+     properties.Set("selectionText", params.selection_text);
+ 
+   properties.Set("editable", params.is_editable);
++  properties.Set("button", ClickButtonFromEventFlags(event_flags));
++  properties.Set("modifiers", ClickModifiersFromEventFlags(event_flags));
+ 
+ #if BUILDFLAG(ENABLE_GUEST_VIEW)
+   WebViewGuest* webview_guest =
+diff --git a/chrome/browser/extensions/menu_manager.h b/chrome/browser/extensions/menu_manager.h
+index db3cb8d..ac7bcf0 100644
+--- a/chrome/browser/extensions/menu_manager.h
++++ b/chrome/browser/extensions/menu_manager.h
+@@ -192,6 +192,7 @@ class MenuItem {
+   const URLPatternSet& document_url_patterns() const {
+     return document_url_patterns_;
+   }
++  const std::map<int, std::string>& icons() const { return icons_; }
+   const URLPatternSet& target_url_patterns() const {
+     return target_url_patterns_;
+   }
+@@ -208,6 +209,10 @@ class MenuItem {
+   void set_target_url_patterns(const URLPatternSet& patterns) {
+     target_url_patterns_ = patterns.Clone();
+   }
++  void set_icons(std::map<int, std::string> icons) { icons_ = std::move(icons); }
++
++  static std::map<int, std::string> IconsFromValues(const base::Value* icons,
++                                                    const base::Value* icon);
+ 
+   // Returns the title with any instances of %s replaced by `selection`. The
+   // result will be no longer than `max_length`.
+@@ -284,6 +289,8 @@ class MenuItem {
+ 
+   // Any children this item may have.
+   OwnedList children_;
++
++  std::map<int, std::string> icons_;
+ };
+ 
+ // This class keeps track of menu items added by extensions.
+@@ -372,7 +379,11 @@ class MenuManager : public ProfileObserver,
+                       content::WebContents* web_contents,
+                       content::RenderFrameHost* render_frame_host,
+                       const content::ContextMenuParams& params,
+-                      const MenuItem::Id& menu_item_id);
++                      const MenuItem::Id& menu_item_id,
++                      int event_flags = 0);
++
++  static base::ListValue ClickModifiersFromEventFlags(int event_flags);
++  static int ClickButtonFromEventFlags(int event_flags);
+ 
+   // This returns a image of width/height kFaviconSize, loaded through the
+   // MenuIconLoader associated with the `extension_key`.
+diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+index 9b72a4f..d50af85 100644
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -3859,7 +3859,7 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+     RenderFrameHost* render_frame_host = GetRenderFrameHost();
+     if (render_frame_host) {
+       extension_items_.ExecuteCommand(id, source_web_contents_,
+-                                      render_frame_host, params_);
++                                      render_frame_host, params_, event_flags);
+     }
+     return;
+   }
+diff --git a/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc b/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc
+index d0e6a24..7b3e435 100644
+--- a/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc
+@@ -108,7 +108,7 @@ void TabContextMenuController::ExecuteCommand(int command_id, int event_flags) {
+         content::ContextMenuParams params;
+         params.page_url = web_contents->GetLastCommittedURL();
+         tab_menu_model_->extension_items()->ExecuteCommand(
+-            command_id, web_contents, nullptr, params);
++            command_id, web_contents, nullptr, params, event_flags);
+       }
+     }
+     return;
+diff --git a/chrome/common/extensions/api/context_menus.json b/chrome/common/extensions/api/context_menus.json
+index c423478..1426ab6 100644
+--- a/chrome/common/extensions/api/context_menus.json
++++ b/chrome/common/extensions/api/context_menus.json
+@@ -120,6 +120,17 @@
+             "type": "boolean",
+             "optional": true,
+             "description": "A flag indicating the state of a checkbox or radio item after it is clicked."
++          },
++          "button": {
++            "type": "integer",
++            "optional": true,
++            "description": "The mouse button that clicked the item: 0 for the main button, 1 for the middle button, 2 for the secondary button."
++          },
++          "modifiers": {
++            "type": "array",
++            "items": {"type": "string"},
++            "optional": true,
++            "description": "The modifier keys held during the click: any of 'Shift', 'Alt', 'Command', 'Ctrl' and 'MacCtrl'."
+           }
+         }
+       },
+@@ -127,7 +138,18 @@
+         "id": "CreateProperties",
+         "type": "object",
+         "description": "Properties of the new context menu item.",
++        "additionalProperties": { "type": "any" },
+         "properties": {
++          "icons": {
++            "type": "any",
++            "optional": true,
++            "description": "Icons for the item, as an object mapping sizes in pixels to paths inside the extension or data URLs."
++          },
++          "icon": {
++            "type": "any",
++            "optional": true,
++            "description": "One icon for the item: a path inside the extension or a data URL."
++          },
+           "type": {
+             "$ref": "ItemType",
+             "optional": true,
+@@ -252,7 +274,16 @@
+             "description": "The properties to update. Accepts the same values as the $(ref:contextMenus.create) function.",
+             // We need to preserve null because we use it as an indication to clear the callback.
+             "preserveNull": true,
++            "additionalProperties": { "type": "any" },
+             "properties": {
++              "icons": {
++                "type": "any",
++                "optional": true
++              },
++              "icon": {
++                "type": "any",
++                "optional": true
++              },
+               "type": {
+                 "$ref": "ItemType",
+                 "optional": true

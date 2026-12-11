@@ -149,6 +149,7 @@ mod switcher_extras;
 mod sync_sheets;
 mod tab_hold;
 mod tab_layout_toggle;
+mod tab_menu_extensions;
 mod tab_number_keys;
 mod tab_speaker;
 mod tab_strip_close;

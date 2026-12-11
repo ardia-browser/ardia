@@ -50,6 +50,8 @@ pub enum MockCall {
     ScrollObserver(bool),
     ChooseFilesToOpen(Option<EngineWindowId>),
     ExtensionActionStates(EngineTabId),
+    ExtensionTabMenu(EngineTabId),
+    ExtensionTabMenuClick(EngineTabId, ExtensionMenuClick),
     SleepIfUnused(EngineTabId, f64),
     WakeIfSleeping(EngineTabId),
     AdoptOffer(EngineWindowId, String),
@@ -102,6 +104,7 @@ struct MockTab {
 }
 
 type HeldComponentLoad = (Responder<Option<String>>, EngineResult<Option<String>>);
+type HeldTabMenu = (Responder<Vec<ExtensionMenuItem>>, Vec<ExtensionMenuItem>);
 
 #[derive(Default)]
 struct MockState {
@@ -153,6 +156,10 @@ struct MockState {
     defer_component_loads: bool,
     component_loads: Vec<HeldComponentLoad>,
     offers: HashMap<String, (TabOffer, EngineProfileId)>,
+    host_capabilities: HashSet<String>,
+    extension_tab_menus: HashMap<EngineTabId, Vec<ExtensionMenuItem>>,
+    holds_extension_tab_menus: bool,
+    held_extension_tab_menus: Vec<HeldTabMenu>,
 }
 
 impl MockState {
@@ -650,6 +657,32 @@ impl MockBrowserEngine {
                 .insert(extension_id.to_owned(), url.to_owned()),
             None => state.extension_popups.remove(extension_id),
         };
+    }
+
+    pub fn set_host_capability(&self, capability: &str, listed: bool) {
+        let mut state = self.state.lock();
+        if listed {
+            state.host_capabilities.insert(capability.to_owned());
+        } else {
+            state.host_capabilities.remove(capability);
+        }
+    }
+
+    pub fn set_extension_tab_menu(&self, tab: EngineTabId, items: Vec<ExtensionMenuItem>) {
+        self.state.lock().extension_tab_menus.insert(tab, items);
+    }
+
+    pub fn hold_extension_tab_menus(&self, held: bool) {
+        self.state.lock().holds_extension_tab_menus = held;
+    }
+
+    pub fn answer_held_extension_tab_menus(&self) -> usize {
+        let held = std::mem::take(&mut self.state.lock().held_extension_tab_menus);
+        let answered = held.len();
+        for (responder, items) in held {
+            responder.send(Ok(items));
+        }
+        answered
     }
 
     pub fn set_extension_views_unsupported(&self, unsupported: bool) {
@@ -2439,6 +2472,40 @@ impl BrowserEngine for MockBrowserEngine {
                 )
             })
             .collect())
+    }
+
+    fn has_host_capability(&self, capability: &str) -> bool {
+        self.state.lock().host_capabilities.contains(capability)
+    }
+
+    fn extension_tab_menu(&self, tab: EngineTabId) -> Reply<Vec<ExtensionMenuItem>> {
+        let mut state = self.state.lock();
+        if let Err(error) = state.tab(tab) {
+            return Reply::err(error);
+        }
+        state.calls.push(MockCall::ExtensionTabMenu(tab));
+        let items = state
+            .extension_tab_menus
+            .get(&tab)
+            .cloned()
+            .unwrap_or_default();
+        if state.holds_extension_tab_menus {
+            let (responder, reply) = Reply::channel();
+            state.held_extension_tab_menus.push((responder, items));
+            return reply;
+        }
+        Reply::ok(items)
+    }
+
+    fn click_extension_tab_menu(&self, tab: EngineTabId, click: &ExtensionMenuClick) -> Reply<()> {
+        let mut state = self.state.lock();
+        if let Err(error) = state.tab(tab) {
+            return Reply::err(error);
+        }
+        state
+            .calls
+            .push(MockCall::ExtensionTabMenuClick(tab, click.clone()));
+        Reply::ok(())
     }
 
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>> {

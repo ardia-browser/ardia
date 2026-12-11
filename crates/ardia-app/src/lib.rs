@@ -207,6 +207,7 @@ pub mod system_quit;
 pub mod system_setup;
 pub mod system_state;
 pub mod tab_lifecycle;
+pub(crate) mod tab_menu_extensions;
 mod tab_offers;
 pub mod tab_pictures;
 pub mod telemetry;

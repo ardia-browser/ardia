@@ -334,7 +334,7 @@ mod mac {
             .spawn(move || watch(&mut main));
         match spawned {
             Ok(handle) => {
-                freeze::begin_watching(handle.thread().clone());
+                freeze::begin_watching(handle.thread().clone(), freeze::FreezeTimer::new());
                 true
             }
             Err(problem) => {

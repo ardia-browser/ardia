@@ -295,8 +295,104 @@ static APP_ACTIVE: AtomicU8 = AtomicU8::new(ACTIVE_UNKNOWN);
 static SAMPLING: AtomicBool = AtomicBool::new(false);
 #[cfg(any(target_os = "macos", test))]
 static ARMED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+pub(crate) struct FreezeTimer {
+    source: *mut std::ffi::c_void,
+}
+
+#[cfg(target_os = "macos")]
+unsafe impl Send for FreezeTimer {}
+
+#[cfg(target_os = "macos")]
+unsafe impl Sync for FreezeTimer {}
+
+#[cfg(target_os = "macos")]
+const TIMER_LEEWAY_NS: u64 = 5_000_000;
+
+#[cfg(target_os = "macos")]
+const DISPATCH_TIME_NOW: u64 = 0;
+
+#[cfg(target_os = "macos")]
+const DISPATCH_TIME_FOREVER: u64 = u64::MAX;
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct DispatchSourceType {
+    _private: [u8; 0],
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    static _dispatch_source_type_timer: DispatchSourceType;
+    fn dispatch_queue_create(
+        label: *const std::ffi::c_char,
+        attr: *const std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn dispatch_source_create(
+        kind: *const DispatchSourceType,
+        handle: usize,
+        mask: usize,
+        queue: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn dispatch_source_set_event_handler_f(
+        source: *mut std::ffi::c_void,
+        handler: extern "C" fn(*mut std::ffi::c_void),
+    );
+    fn dispatch_source_set_timer(
+        source: *mut std::ffi::c_void,
+        start: u64,
+        interval: u64,
+        leeway: u64,
+    );
+    fn dispatch_resume(object: *mut std::ffi::c_void);
+    fn dispatch_release(object: *mut std::ffi::c_void);
+    fn dispatch_time(when: u64, delta: i64) -> u64;
+}
+
+#[cfg(target_os = "macos")]
+extern "C" fn on_freeze_timer(_: *mut std::ffi::c_void) {
+    timer_fired();
+}
+
+#[cfg(target_os = "macos")]
+impl FreezeTimer {
+    pub(crate) fn new() -> Option<Self> {
+        unsafe {
+            let queue = dispatch_queue_create(c"com.ardia.freeze-watch".as_ptr(), std::ptr::null());
+            if queue.is_null() {
+                return None;
+            }
+            let source =
+                dispatch_source_create(&raw const _dispatch_source_type_timer, 0, 0, queue);
+            if source.is_null() {
+                dispatch_release(queue);
+                return None;
+            }
+            dispatch_source_set_event_handler_f(source, on_freeze_timer);
+            dispatch_source_set_timer(source, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+            dispatch_resume(source);
+            Some(Self { source })
+        }
+    }
+
+    pub(crate) fn arm(&self, delay_ns: u64) {
+        unsafe {
+            let start = dispatch_time(DISPATCH_TIME_NOW, delay_ns.min(i64::MAX as u64) as i64);
+            dispatch_source_set_timer(self.source, start, DISPATCH_TIME_FOREVER, TIMER_LEEWAY_NS);
+        }
+    }
+
+    pub(crate) fn disarm(&self) {
+        unsafe {
+            dispatch_source_set_timer(self.source, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+        }
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 static WATCHDOG: OnceLock<Thread> = OnceLock::new();
+#[cfg(target_os = "macos")]
+static TIMER: OnceLock<FreezeTimer> = OnceLock::new();
 
 fn pending() -> MutexGuard<'static, Pending> {
     PENDING.lock().unwrap_or_else(PoisonError::into_inner)
@@ -318,19 +414,60 @@ fn app_active() -> Option<bool> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn begin_watching(watchdog: Thread) {
+pub(crate) fn begin_watching(watchdog: Thread, timer: Option<FreezeTimer>) {
+    if let Some(timer) = timer {
+        let _ = TIMER.set(timer);
+    }
     let _ = WATCHDOG.set(watchdog);
     SAMPLING.store(true, Ordering::Release);
 }
 
 #[cfg(any(target_os = "macos", test))]
 #[inline]
-pub(crate) fn busy_began() {
+fn wake_watchdog() {
     fence(Ordering::SeqCst);
     if !ARMED.load(Ordering::SeqCst)
         && !ARMED.swap(true, Ordering::SeqCst)
         && let Some(watchdog) = WATCHDOG.get()
     {
+        watchdog.unpark();
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[inline]
+pub(crate) fn busy_began() {
+    #[cfg(target_os = "macos")]
+    if let Some(timer) = TIMER.get() {
+        timer.arm(MARK_NS);
+        return;
+    }
+    wake_watchdog();
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[inline]
+pub(crate) fn busy_ended() {
+    #[cfg(target_os = "macos")]
+    if let Some(timer) = TIMER.get() {
+        timer.disarm();
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn timer_fired() {
+    if BUSY_SINCE_NS.load(Ordering::SeqCst) != 0 {
+        wake_watchdog();
+    }
+}
+
+pub(crate) fn stop_watching() {
+    #[cfg(target_os = "macos")]
+    if let Some(timer) = TIMER.get() {
+        timer.disarm();
+    }
+    #[cfg(any(target_os = "macos", test))]
+    if let Some(watchdog) = WATCHDOG.get() {
         watchdog.unpark();
     }
 }
@@ -1107,5 +1244,22 @@ mod tests {
         assert!(!armed_for_tests());
         record::main_busy_ended(since + 1);
         assert!(!disarm(since));
+    }
+
+    #[test]
+    fn timer_fired_arms_the_watchdog_only_when_a_stretch_is_still_busy() {
+        let _guard = setup();
+        assert!(!armed_for_tests());
+        timer_fired();
+        assert!(!armed_for_tests());
+        let since = began();
+        assert!(!disarm(since));
+        assert!(!armed_for_tests());
+        timer_fired();
+        assert!(armed_for_tests());
+        record::main_busy_ended(since + 1);
+        assert!(!disarm(0));
+        timer_fired();
+        assert!(!armed_for_tests());
     }
 }

@@ -1067,7 +1067,7 @@ fn main_busy_began_reading(clock: impl FnOnce() -> u64) {
     INPUT_WAIT_NS.store(0, Relaxed);
     take_culprit();
     BUSY_PERIOD.store(period, Relaxed);
-    BUSY_SINCE_NS.store(at_ns, Relaxed);
+    BUSY_SINCE_NS.store(at_ns, SeqCst);
     freeze::busy_began();
 }
 
@@ -1111,7 +1111,10 @@ fn action_in_flight() -> &'static str {
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn main_busy_ended(at_ns: u64) {
-    let since = BUSY_SINCE_NS.swap(0, Relaxed);
+    let since = BUSY_SINCE_NS.swap(0, SeqCst);
+    if since != 0 {
+        freeze::busy_ended();
+    }
     if since == 0 || at_ns <= since {
         take_culprit();
         return;

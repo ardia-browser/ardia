@@ -467,7 +467,7 @@ fn watch_later(me: Weak<AppCoordinator>) {
         let Some(app) = me.upgrade() else {
             return;
         };
-        let keeps_watching = app.is_shutting_down() || {
+        let keeps_watching = !app.is_shutting_down() && {
             let consent = crate::counted::current_period();
             ardia_telemetry::counts::counting_under(consent, || check(&app))
         };

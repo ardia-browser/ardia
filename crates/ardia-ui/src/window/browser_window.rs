@@ -6621,6 +6621,7 @@ impl BrowserWindowView {
             .children(crate::sidebar::tile_letters::tile_letters_panel(&chrome))
             .children(crate::live::views::window_alert(
                 &chrome,
+                crate::scale::points(window.viewport_size().width),
                 window.is_window_active() || self.keeps_calendar_alert_with_pip(),
             ))
             .child(self.people.clone())

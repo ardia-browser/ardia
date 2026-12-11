@@ -949,7 +949,9 @@ fn tab_layouts_swap_and_top_strip_hides_cleanly(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_calendar_alert_has_even_insets_and_can_open_the_calendar_tab(cx: &mut TestAppContext) {
+fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sidebar_hides(
+    cx: &mut TestAppContext,
+) {
     use crate::live::{CalendarEvent, CalendarView};
 
     let browser = Browser::open_with(cx, |host| {
@@ -984,6 +986,38 @@ fn a_calendar_alert_has_even_insets_and_can_open_the_calendar_tab(cx: &mut TestA
             crate::live::views::ALERT_APPEAR_MS + 1,
         ));
     browser.redraw(cx);
+    browser.redraw(cx);
+
+    let sidebar = browser.bounds(cx, "sidebar").expect("docked sidebar");
+    let tile_selector: &'static str =
+        Box::leak(format!("tile:{}", calendar.as_str()).into_boxed_str());
+    let tile = browser.bounds(cx, tile_selector).expect("calendar tile");
+    let docked = browser.bounds(cx, "meeting-alert").expect("calendar alert");
+    assert_eq!(
+        docked.left() - sidebar.right(),
+        px(crate::sidebar::hover_card::GAP)
+    );
+    let above_tile = tile.top() - docked.top();
+    assert!(
+        above_tile > px(0.) && above_tile <= px(4.),
+        "{above_tile:?}"
+    );
+
+    motion_clock::step_by_hand();
+    browser.act(
+        cx,
+        Action::ToggleSidebar {
+            window: browser.window.clone(),
+        },
+    );
+    browser.redraw(cx);
+    motion_clock::advance(std::time::Duration::from_secs(2));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    browser.redraw(cx);
+    browser.redraw(cx);
+    motion_clock::run_freely();
+    assert!(browser.bounds(cx, "sidebar").is_none());
 
     let content = browser.bounds(cx, "content-card").expect("page card");
     let alert = browser.bounds(cx, "meeting-alert").expect("calendar alert");
@@ -993,7 +1027,8 @@ fn a_calendar_alert_has_even_insets_and_can_open_the_calendar_tab(cx: &mut TestA
     let view = browser
         .bounds(cx, "meeting-alert-view")
         .expect("view event button");
-    assert_eq!(alert.origin - content.origin, point(px(8.), px(8.)));
+    assert_eq!(alert.top() - content.top(), px(8.));
+    assert_eq!(content.right() - alert.right(), px(8.));
     assert_eq!(close.top() - alert.top(), px(8.));
     assert_eq!(alert.right() - close.right(), px(8.));
     assert_eq!(alert.right() - view.right(), px(12.));

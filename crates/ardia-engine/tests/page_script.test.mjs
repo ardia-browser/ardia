@@ -23,6 +23,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   let nowMs = 1000;
   let userActive = true;
   const openCalls = [];
+  const clicks = [];
   let drmReject = null;
   let keysReject = null;
   let pageMedia = [];
@@ -257,6 +258,8 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       return this._contentEditable;
     }
     click() {
+      const referrerAttrs = Object.fromEntries(["rel", "referrerpolicy"].filter((name) => this.hasAttribute(name)).map((name) => [name, this.getAttribute(name)]));
+      clicks.push({ tag: this.localName, href: this.getAttribute("href"), target: this.getAttribute("target"), ...referrerAttrs });
       this.dispatchEvent(new MouseEvent("click", { target: this, path: [this] }));
     }
   }
@@ -549,6 +552,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     navigator,
     messages,
     openCalls,
+    clicks,
     receive,
     flushTimers,
     runFrames,
@@ -579,9 +583,12 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     setPageHosts: (hosts) => {
       pageHosts = hosts;
     },
-    createSvgLink: ({ href, xlinkHref, baseURI = "https://site.example/dir/page" } = {}) => {
-      const attrs = href !== undefined ? { href } : {};
-      const nsAttrs = xlinkHref !== undefined ? { [`${XLINK_NS}\0href`]: xlinkHref } : {};
+    createSvgLink: ({ href, xlinkHref, baseURI = "https://site.example/dir/page", plain = {} } = {}) => {
+      const attrs = { ...(href !== undefined ? { href } : {}), ...plain };
+      const nsAttrs = {
+        ...(xlinkHref !== undefined ? { [`${XLINK_NS}\0href`]: xlinkHref } : {}),
+        ...Object.fromEntries(Object.entries(plain).map(([name, value]) => [`null\0${name}`, value])),
+      };
       return new Element({ localName: "a", namespaceURI: SVG_NS, baseURI, attrs, nsAttrs });
     },
     createHtmlLink: ({ href, baseURI = "https://site.example/dir/page" } = {}) =>
@@ -1823,4 +1830,42 @@ test("a page's own capture listeners stopping submit or pagehide can't keep a re
   assert.equal(input.type, "text", "the eye revealed the password again");
   env.sandbox.dispatchEvent(new env.sandbox.Event("pagehide", { target: env.sandbox }));
   assert.equal(input.type, "password", "leaving the page hides it again");
+});
+
+test("a Shift-click inside a Peek is followed by the page itself, in this frame", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+
+  env.peekElement(env.createSvgLink({ href: "https://other.example/inner" }));
+  assert.equal(env.messages.find((m) => m.kind === "peek").data.url, "https://other.example/inner");
+
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/inner" }));
+
+  assert.deepEqual(env.clicks, [{ tag: "a", href: "https://other.example/inner", target: "_self" }]);
+});
+
+test("the page follows only the link it just sent, and only once", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/never-clicked" }));
+  env.peekElement(env.createSvgLink({ href: "https://other.example/inner" }));
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/elsewhere" }));
+  env.receive("peekFollow", JSON.stringify({ url: "javascript:alert(1)" }));
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/inner" }));
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/inner" }));
+
+  assert.deepEqual(env.clicks, [{ tag: "a", href: "https://other.example/inner", target: "_self" }]);
+});
+
+test("a link followed inside a Peek keeps the referrer it asks for", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+
+  env.peekElement(env.createSvgLink({ href: "https://other.example/inner", plain: { rel: "noreferrer nofollow", referrerpolicy: "no-referrer" } }));
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/inner" }));
+
+  assert.deepEqual(env.clicks, [
+    { tag: "a", href: "https://other.example/inner", target: "_self", rel: "noreferrer nofollow", referrerpolicy: "no-referrer" },
+  ]);
 });

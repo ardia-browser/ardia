@@ -5,7 +5,7 @@ use ardia_engine::{BrowserEngine, EngineError, EngineTabId, PageMessage};
 use ardia_state::settings::{PeekModifier, SplitLinkModifier};
 use ardia_state::splits::SplitSide;
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, TabId};
+use ardia_state::{Action, BrowserState, TabId, WindowId};
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
@@ -363,6 +363,27 @@ impl AppCoordinator {
         }
     }
 
+    fn follow_link_in_place(
+        &self,
+        reported_by_top_page: Option<EngineTabId>,
+        window: WindowId,
+        tab: TabId,
+        url: String,
+    ) {
+        if let Some(engine_tab) = reported_by_top_page {
+            let request = json!({ "url": url }).to_string();
+            let asked = self
+                .engine()
+                .map(|engine| engine.call_page(engine_tab, "peekFollow", &request));
+            if let Some(Ok(())) = asked {
+                ardia_telemetry::counts::count("in_place_peek_links_followed_by_page");
+                return;
+            }
+        }
+        ardia_telemetry::counts::count("in_place_peek_links_loaded_here");
+        ardia_ui::UiHost::navigate(self, window, tab, url);
+    }
+
     fn peek_link(&self, engine_tab: EngineTabId, message: &PageMessage) {
         let Some(tab) = self.state_tab(engine_tab) else {
             return;
@@ -389,7 +410,14 @@ impl AppCoordinator {
         if data.get("key").and_then(Value::as_str) != Some("site") {
             MOUSE.with(|held| held.used = held.seq);
         }
-        self.open_link(tab, action, url, click_px(&data, message.main_frame));
+        let reported_by_top_page = message.main_frame.then_some(engine_tab);
+        self.open_link(
+            tab,
+            action,
+            url,
+            click_px(&data, message.main_frame),
+            reported_by_top_page,
+        );
     }
 
     pub(crate) fn apply_link_keys(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {
@@ -424,7 +452,7 @@ impl AppCoordinator {
             EngineLinkOpen::Link(LinkAction::Split) if !self.in_front(&tab) => {
                 log::debug!("{tab} isn't in front any more, so its split link is dropped");
             }
-            EngineLinkOpen::Link(action) => self.open_link(tab, action, url, None),
+            EngineLinkOpen::Link(action) => self.open_link(tab, action, url, None, None),
             EngineLinkOpen::Window => self.open_link_window(&tab, url),
             EngineLinkOpen::Background => self.open_link_background(&tab, url),
         }
@@ -495,7 +523,14 @@ impl AppCoordinator {
         }
     }
 
-    fn open_link(&self, tab: TabId, action: LinkAction, url: String, click_px: Option<[f32; 2]>) {
+    fn open_link(
+        &self,
+        tab: TabId,
+        action: LinkAction,
+        url: String,
+        click_px: Option<[f32; 2]>,
+        reported_by_top_page: Option<EngineTabId>,
+    ) {
         let state = self.store.snapshot();
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
@@ -516,7 +551,7 @@ impl AppCoordinator {
                 }
             }
             LinkAction::Peek if little || in_peek => {
-                ardia_ui::UiHost::navigate(self, window, tab, url);
+                self.follow_link_in_place(reported_by_top_page, window, tab, url);
             }
             LinkAction::Peek => {
                 let action = match click_px {

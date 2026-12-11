@@ -2218,4 +2218,22 @@ test("narrow inner chat scrollers stop scheduling theme settles and scroll-direc
   page.gesture(2, 20, freshChat);
   page.settle(200);
   assert.equal(page.reads.hits, hitsBefore + 4, "an unclassified inner scroll never drops a pending page scroll settle");
+
+  const centeredFeed = new page.env.sandbox.HTMLElement({ localName: "main" });
+  centeredFeed.getBoundingClientRect = () => ({ left: 100, right: 1180, top: 0, bottom: 800, width: 1080, height: 800 });
+  const chatTwo = new page.env.sandbox.HTMLElement({ localName: "div" });
+  chatTwo.getBoundingClientRect = () => ({ left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 });
+  const hitsBeforeCentered = page.reads.hits;
+  page.gesture(1, 10, centeredFeed);
+  page.gesture(1, 20, chatTwo);
+  page.settle(200);
+  assert.equal(page.reads.hits, hitsBeforeCentered + 4, "a centered scroller covering interior probes still samples even when an unclassified chat scrolls before settle");
+
+  const chatThree = new page.env.sandbox.HTMLElement({ localName: "div" });
+  chatThree.getBoundingClientRect = () => ({ left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 });
+  const hitsBeforeClassified = page.reads.hits;
+  page.gesture(1, 10, centeredFeed);
+  page.gesture(1, 20, chatThree);
+  page.settle(200);
+  assert.equal(page.reads.hits, hitsBeforeClassified + 4, "a classified inner feed still samples when an unclassified chat autoscrolls before settle");
 });

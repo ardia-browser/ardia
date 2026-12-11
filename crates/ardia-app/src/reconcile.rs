@@ -2909,7 +2909,6 @@ impl AppCoordinator {
             bridge.icon_themes.remove(tab);
             bridge.icon_urls.remove(tab);
             bridge.favicon_pages.remove(tab);
-            bridge.recorded_visit_pages.remove(tab);
             bridge.theme_stale.remove(tab);
             bridge.readers.remove(tab);
             bridge.devtools_open.remove(tab);
@@ -2941,6 +2940,7 @@ impl AppCoordinator {
         if share_idle {
             crate::screen_capture::clear_thumbs();
         }
+        self.clear_recorded_visit(tab);
         if engine_tab.is_some() {
             self.clear_page_media(tab);
             self.drop_page_requests(tab, false);

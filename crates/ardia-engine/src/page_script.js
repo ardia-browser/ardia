@@ -2580,20 +2580,25 @@
   let bandSampleDelay = 0;
   let lastBandSample = -Infinity;
   let scrollSettle = 0;
-  let scrollSettleTarget = null;
+  let bandScrollPending = false;
   let pageScrollPending = false;
-  let lastInnerScrollAt = -Infinity;
+  let pendingUnclassifiedScrollers = new Map();
   const elementTouchesBand = (el, width) => {
     const box = el.getBoundingClientRect();
     if (box.width === 0 && box.height === 0) return null;
-    const wideEnough = box.width >= width / 3 && (box.left <= BAND_EDGE_SLOP || box.right >= width - BAND_EDGE_SLOP);
-    return wideEnough && box.top <= BAND_PROBE_Y && box.bottom >= 0;
+    if (box.top > BAND_PROBE_Y || box.bottom < 0) return false;
+    const xs = [0, width / 4, width / 2, (3 * width) / 4];
+    for (const x of xs) {
+      if (box.left <= x + BAND_EDGE_SLOP && box.right >= x - BAND_EDGE_SLOP) return true;
+    }
+    return false;
   };
   const sampleBand = () => {
     bandSampleQueued = false;
     bandSampleDelay = 0;
-    scrollSettleTarget = null;
+    bandScrollPending = false;
     pageScrollPending = false;
+    pendingUnclassifiedScrollers = new Map();
     apply(clearTimer, window, [scrollSettle]);
     scrollSettle = 0;
     lastBandSample = bandNow();
@@ -2617,31 +2622,50 @@
   };
   const settleScrollBand = guard(() => {
     scrollSettle = 0;
-    const target = scrollSettleTarget;
     const hadPageScroll = pageScrollPending;
-    scrollSettleTarget = null;
+    const hadKnownBandScroll = bandScrollPending;
+    let needsSample = hadKnownBandScroll || hadPageScroll;
+    bandScrollPending = false;
     pageScrollPending = false;
-    if (target && typeof target === "object" && target !== document.body && !bandScrollers.has(target)) {
-      if (typeof target.getBoundingClientRect === "function" && document.documentElement) {
-        const touches = elementTouchesBand(target, bandWidth());
-        if (touches === false) {
-          nonBandScrollers.set(target, bandNow());
-          if (!hadPageScroll) return;
-        } else if (touches === null) {
-          if (!hadPageScroll) return;
+    const unclassified = pendingUnclassifiedScrollers;
+    pendingUnclassifiedScrollers = new Map();
+    let newestClassifiedBandAt = -Infinity;
+    if (unclassified.size > 0) {
+      const width = document.documentElement ? bandWidth() : 0;
+      const now = bandNow();
+      for (const [target, scrolledAt] of unclassified) {
+        if (!target || typeof target !== "object") {
+          needsSample = true;
+          continue;
+        }
+        if (target === document.body || bandScrollers.has(target)) {
+          if (scrolledAt > newestClassifiedBandAt) newestClassifiedBandAt = scrolledAt;
+          needsSample = true;
+          continue;
+        }
+        if (typeof target.getBoundingClientRect === "function" && document.documentElement) {
+          const touches = elementTouchesBand(target, width);
+          if (touches === false) {
+            nonBandScrollers.set(target, now);
+          } else if (touches === true) {
+            bandScrollers.add(target);
+            if (scrolledAt > newestClassifiedBandAt) newestClassifiedBandAt = scrolledAt;
+            needsSample = true;
+          }
         } else {
           bandScrollers.add(target);
+          if (scrolledAt > newestClassifiedBandAt) newestClassifiedBandAt = scrolledAt;
+          needsSample = true;
         }
-      } else {
-        bandScrollers.add(target);
       }
-      if (!hadPageScroll && bandScrollers.has(target)) {
-        const since = bandNow() - lastInnerScrollAt;
-        if (since >= 0 && since < 150) {
-          scrollSettleTarget = target;
-          scrollSettle = after(settleScrollBand, Math.max(1, 150 - since));
-          return;
-        }
+    }
+    if (!needsSample) return;
+    if (!hadPageScroll && !hadKnownBandScroll && newestClassifiedBandAt > -Infinity) {
+      const since = bandNow() - newestClassifiedBandAt;
+      if (since >= 0 && since < 150) {
+        bandScrollPending = true;
+        scrollSettle = after(settleScrollBand, Math.max(1, 150 - since));
+        return;
       }
     }
     queueBandSample(false);
@@ -2653,14 +2677,20 @@
       const now = bandNow();
       const isObj = typeof target === "object" && target !== null;
       if (isObj && now - nonBandScrollers.get(target) < NON_BAND_SCROLLER_TTL_MS) return;
-      lastInnerScrollAt = now;
-      if (scrollSettle && scrollSettleTarget === target && isObj && !bandScrollers.has(target)) return;
-      scrollSettleTarget = isObj ? target : null;
-      apply(clearTimer, window, [scrollSettle]);
-      scrollSettle = after(settleScrollBand, 150);
+      if (isObj && (target === document.body || bandScrollers.has(target))) {
+        bandScrollPending = true;
+        apply(clearTimer, window, [scrollSettle]);
+        scrollSettle = after(settleScrollBand, 150);
+        return;
+      }
+      if (isObj) {
+        pendingUnclassifiedScrollers.set(target, now);
+      } else {
+        bandScrollPending = true;
+      }
+      if (!scrollSettle) scrollSettle = after(settleScrollBand, 150);
       return;
     }
-    scrollSettleTarget = null;
     pageScrollPending = true;
     apply(clearTimer, window, [scrollSettle]);
     scrollSettle = after(settleScrollBand, 150);

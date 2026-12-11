@@ -408,8 +408,8 @@ impl AppCoordinator {
         bridge.icon_urls.remove(tab);
         bridge.icon_themes.remove(tab);
         bridge.favicon_pages.remove(tab);
-        bridge.recorded_visit_pages.remove(tab);
         drop(bridge);
+        self.clear_recorded_visit(tab);
         self.mark_dirty();
     }
 

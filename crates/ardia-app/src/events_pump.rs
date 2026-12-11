@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ardia_engine::{
     BrowserEngine, DownloadEvent, DownloadItem, EngineEvent, EngineProfileId, EngineTabId,
@@ -23,6 +23,7 @@ use crate::tab_offers::is_chromium_new_tab_page;
 use ardia_ui::UiHost;
 
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
+const VISIT_TITLE_COALESCE: Duration = Duration::from_secs(5);
 
 type Ready = Arc<dyn Fn() + Send + Sync>;
 
@@ -340,6 +341,14 @@ impl PageBatch {
             .rev()
             .filter(|(listed, _, _)| listed == tab)
             .find_map(|(_, _, update)| update.title.as_deref())
+    }
+
+    fn waiting_favicon(&self, tab: &TabId) -> Option<&str> {
+        self.buckets
+            .iter()
+            .rev()
+            .filter(|(listed, _, _)| listed == tab)
+            .find_map(|(_, _, update)| update.favicon.as_ref().and_then(|icon| icon.as_deref()))
     }
 }
 
@@ -659,9 +668,10 @@ impl AppCoordinator {
                 if moved {
                     bridge.icon_urls.remove(tab);
                     bridge.favicon_pages.remove(tab);
-                    bridge.recorded_visit_pages.remove(tab);
                     bridge.icon_themes.remove(tab);
                     bridge.theme_stale.remove(tab);
+                    drop(bridge);
+                    self.clear_recorded_visit(tab);
                 }
             }
             self.dispatch_quietly(Action::UpdatePage {
@@ -701,10 +711,10 @@ impl AppCoordinator {
             bridge.engine_new_tabs.insert(tab.clone());
             bridge.icon_urls.remove(tab);
             bridge.favicon_pages.remove(tab);
-            bridge.recorded_visit_pages.remove(tab);
             bridge.icon_themes.remove(tab);
             bridge.theme_stale.remove(tab);
         }
+        self.clear_recorded_visit(tab);
         let page = ardia_ui::InternalPage::NewTab;
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),
@@ -825,14 +835,18 @@ impl AppCoordinator {
         }
         if let EngineEvent::UrlChanged { url, .. } = event {
             self.forget_icon_left_behind(&tab, url, &mut update);
-            let mut bridge = self.bridge.lock();
-            if bridge
+            let moved = self
+                .bridge
+                .lock()
                 .recorded_visit_pages
                 .get(&tab)
-                .is_some_and(|recorded| recorded != url)
-            {
-                bridge.recorded_visit_pages.remove(&tab);
+                .is_some_and(|recorded| recorded.url != *url);
+            if moved {
+                self.clear_recorded_visit(&tab);
             }
+        }
+        if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
+            self.flush_deferred_visit(&tab);
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
             && cfg!(target_os = "macos")
@@ -842,7 +856,8 @@ impl AppCoordinator {
         }
         if let EngineEvent::TitleChanged { title, .. } = event {
             let waiting = batch.waiting_url(&tab);
-            self.record_visit(&tab, title, waiting);
+            let waiting_icon = batch.waiting_favicon(&tab);
+            self.record_visit(&tab, title, waiting, waiting_icon);
             let unchanged = waiting.is_none()
                 && batch.waiting_title(&tab).is_none()
                 && update.url.is_none()
@@ -860,7 +875,55 @@ impl AppCoordinator {
         Some((tab, update))
     }
 
-    fn record_visit(&self, tab: &TabId, title: &str, waiting_url: Option<&str>) {
+    pub(crate) fn clear_recorded_visit(&self, tab: &TabId) {
+        let deferred = self
+            .bridge
+            .lock()
+            .recorded_visit_pages
+            .remove(tab)
+            .and_then(|recorded| recorded.deferred);
+        if let Some(update) = deferred {
+            self.dispatch_quietly(Action::UpdateVisit {
+                profile: update.profile,
+                url: update.url,
+                title: update.title,
+                favicon: update.favicon,
+            });
+        }
+    }
+
+    fn flush_deferred_visit(&self, tab: &TabId) {
+        let deferred = {
+            let mut bridge = self.bridge.lock();
+            bridge
+                .recorded_visit_pages
+                .get_mut(tab)
+                .and_then(|recorded| {
+                    recorded.timer_armed = false;
+                    let pending = recorded.deferred.take();
+                    if pending.is_some() {
+                        recorded.last_meta_at = Some(Instant::now());
+                    }
+                    pending
+                })
+        };
+        if let Some(update) = deferred {
+            self.dispatch_quietly(Action::UpdateVisit {
+                profile: update.profile,
+                url: update.url,
+                title: update.title,
+                favicon: update.favicon,
+            });
+        }
+    }
+
+    fn record_visit(
+        &self,
+        tab: &TabId,
+        title: &str,
+        waiting_url: Option<&str>,
+        waiting_icon: Option<&str>,
+    ) {
         let state = self.store.snapshot();
         let Some(tab) = state.tab(tab.as_str()) else {
             return;
@@ -868,32 +931,125 @@ impl AppCoordinator {
         let url = waiting_url.unwrap_or(&tab.url);
         let web = url.starts_with("https://") || url.starts_with("http://");
         if web && !tab.is_incognito() && !title.is_empty() {
-            let (already_recorded, own_icon) = {
+            let now = Instant::now();
+            enum VisitDecision {
+                Record {
+                    favicon: Option<String>,
+                    previous: Option<crate::coordinator::DeferredVisitUpdate>,
+                },
+                UpdateNow {
+                    favicon: Option<String>,
+                },
+                ArmTimer,
+                Noop,
+            }
+            let decision = {
                 let mut bridge = self.bridge.lock();
-                let already = bridge
-                    .recorded_visit_pages
-                    .get(&tab.id)
-                    .is_some_and(|recorded| recorded == url);
-                if !already {
-                    bridge
-                        .recorded_visit_pages
-                        .insert(tab.id.clone(), url.to_owned());
-                }
                 let own_icon = bridge
                     .favicon_pages
                     .get(&tab.id)
                     .is_some_and(|page| page == url);
-                (already, own_icon)
+                let favicon = waiting_icon
+                    .map(str::to_owned)
+                    .or_else(|| tab.favicon.clone())
+                    .filter(|_| own_icon);
+                let same_url = bridge
+                    .recorded_visit_pages
+                    .get(&tab.id)
+                    .is_some_and(|recorded| recorded.url == url);
+                if !same_url {
+                    let previous = bridge
+                        .recorded_visit_pages
+                        .insert(
+                            tab.id.clone(),
+                            crate::coordinator::RecordedVisit {
+                                url: url.to_owned(),
+                                title: title.to_owned(),
+                                favicon: favicon.clone(),
+                                last_meta_at: None,
+                                deferred: None,
+                                timer_armed: false,
+                            },
+                        )
+                        .and_then(|old| old.deferred);
+                    VisitDecision::Record { favicon, previous }
+                } else if let Some(recorded) = bridge.recorded_visit_pages.get_mut(&tab.id) {
+                    let title_changed = recorded.title != title;
+                    let icon_changed = favicon.is_some() && recorded.favicon != favicon;
+                    if !title_changed && !icon_changed {
+                        VisitDecision::Noop
+                    } else {
+                        recorded.title = title.to_owned();
+                        if favicon.is_some() {
+                            recorded.favicon = favicon.clone();
+                        }
+                        let ready = recorded.last_meta_at.is_none_or(|at| {
+                            now.saturating_duration_since(at) >= VISIT_TITLE_COALESCE
+                        });
+                        if ready {
+                            recorded.last_meta_at = Some(now);
+                            recorded.deferred = None;
+                            VisitDecision::UpdateNow {
+                                favicon: recorded.favicon.clone(),
+                            }
+                        } else {
+                            recorded.deferred = Some(crate::coordinator::DeferredVisitUpdate {
+                                profile: tab.profile_id.clone(),
+                                url: url.to_owned(),
+                                title: title.to_owned(),
+                                favicon: recorded.favicon.clone(),
+                            });
+                            if recorded.timer_armed {
+                                VisitDecision::Noop
+                            } else {
+                                recorded.timer_armed = true;
+                                VisitDecision::ArmTimer
+                            }
+                        }
+                    }
+                } else {
+                    VisitDecision::Noop
+                }
             };
-            if already_recorded {
-                return;
+            match decision {
+                VisitDecision::Record { favicon, previous } => {
+                    if let Some(prev) = previous {
+                        self.dispatch_quietly(Action::UpdateVisit {
+                            profile: prev.profile,
+                            url: prev.url,
+                            title: prev.title,
+                            favicon: prev.favicon,
+                        });
+                    }
+                    self.dispatch_quietly(Action::RecordVisit {
+                        profile: tab.profile_id.clone(),
+                        url: url.to_owned(),
+                        title: title.to_owned(),
+                        favicon,
+                    });
+                }
+                VisitDecision::UpdateNow { favicon } => {
+                    self.dispatch_quietly(Action::UpdateVisit {
+                        profile: tab.profile_id.clone(),
+                        url: url.to_owned(),
+                        title: title.to_owned(),
+                        favicon,
+                    });
+                }
+                VisitDecision::ArmTimer => {
+                    let tab_id = tab.id.clone();
+                    let armed = self.later_under(
+                        "ardia-visit-title",
+                        crate::counted::token(),
+                        VISIT_TITLE_COALESCE,
+                        move |me| me.flush_deferred_visit(&tab_id),
+                    );
+                    if !armed {
+                        self.flush_deferred_visit(&tab.id);
+                    }
+                }
+                VisitDecision::Noop => {}
             }
-            self.dispatch_quietly(Action::RecordVisit {
-                profile: tab.profile_id.clone(),
-                url: url.to_owned(),
-                title: title.to_owned(),
-                favicon: tab.favicon.clone().filter(|_| own_icon),
-            });
         }
     }
 
@@ -1493,7 +1649,7 @@ impl AppCoordinator {
                 let tab = self.state_tab(page);
                 self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
                 if let Some(tab) = tab {
-                    self.bridge.lock().recorded_visit_pages.remove(&tab);
+                    self.clear_recorded_visit(&tab);
                     self.mark_page_theme_stale(&tab);
                     self.capture_document_committed(&tab);
                     self.ask_to_refocus_page(&tab);

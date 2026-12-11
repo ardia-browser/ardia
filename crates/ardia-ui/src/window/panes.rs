@@ -394,11 +394,19 @@ thread_local! {
     static DRAWING_PANE: Cell<Option<EntityId>> = const { Cell::new(None) };
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Redraw {
     pane: Option<EntityId>,
     part: Option<EntityId>,
     keeps_parts: bool,
+}
+
+#[cfg(test)]
+pub(crate) fn in_pane_for_test<R>(pane: EntityId, f: impl FnOnce() -> R) -> R {
+    let prev = DRAWING_PANE.with(|cell| cell.replace(Some(pane)));
+    let out = f();
+    DRAWING_PANE.with(|cell| cell.set(prev));
+    out
 }
 
 pub fn redraw_here() -> Redraw {

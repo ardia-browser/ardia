@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -73,7 +73,7 @@ pub fn now_ms() -> f64 {
 }
 
 crate::window::forget::window_state! {
-    static TICKS: HashSet<String> where player_of;
+    static TICKS: HashMap<String, crate::window::panes::Redraw> where player_of;
     static SEEKS: HashMap<String, SeekState> where player_of;
 }
 
@@ -128,13 +128,27 @@ pub fn next_remaining_tick_ms(remaining: f64, playback_rate: f64, looping: bool)
     Some(ms.clamp(MIN_SECOND_TICK_MS, MAX_SECOND_TICK_MS))
 }
 
+fn register_tick(key: &str, redraw: crate::window::panes::Redraw) -> bool {
+    TICKS.with(|t| {
+        let mut ticks = t.borrow_mut();
+        let fresh = !ticks.contains_key(key);
+        ticks.insert(key.to_owned(), redraw);
+        fresh
+    })
+}
+
+fn finish_tick(key: &str, fallback: crate::window::panes::Redraw) -> crate::window::panes::Redraw {
+    TICKS
+        .with(|t| t.borrow_mut().remove(key))
+        .unwrap_or(fallback)
+}
+
 pub fn ticker(key: String, every: u64) -> AnyElement {
     let redraw = crate::window::panes::redraw_here();
     canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
-            let fresh = TICKS.with(|t| t.borrow_mut().insert(key.clone()));
-            if !fresh {
+            if !register_tick(&key, redraw) {
                 return;
             }
             let key = key.clone();
@@ -143,8 +157,8 @@ pub fn ticker(key: String, every: u64) -> AnyElement {
                     cx.background_executor()
                         .timer(Duration::from_millis(every))
                         .await;
-                    TICKS.with(|t| t.borrow_mut().remove(&key));
-                    let _ = cx.update(|window, cx| redraw.run(window, cx));
+                    let target = finish_tick(&key, redraw);
+                    let _ = cx.update(|window, cx| target.run(window, cx));
                 })
                 .detach();
         },
@@ -894,7 +908,8 @@ mod tests {
         assert_eq!(next_elapsed_tick_ms(f64::NAN, None, 1.0, false), None);
         assert_eq!(next_elapsed_tick_ms(1.0, None, -1.0, false), None);
 
-        assert_eq!(next_remaining_tick_ms(5.7, 1.0, false), Some(715));
+        assert_eq!(next_remaining_tick_ms(5.75, 1.0, false), Some(765));
+        assert_eq!(next_remaining_tick_ms(5.7, 1.0, false), Some(716));
         assert_eq!(next_remaining_tick_ms(4.985, 1.0, false), Some(1000));
         assert_eq!(next_remaining_tick_ms(4.985, 0.0, false), Some(1000));
         assert_eq!(next_remaining_tick_ms(4.985, 2.0, false), Some(508));
@@ -902,5 +917,23 @@ mod tests {
         assert_eq!(next_remaining_tick_ms(0.0, 1.0, false), None);
         assert_eq!(next_remaining_tick_ms(0.0, 1.0, true), Some(100));
         assert_eq!(next_remaining_tick_ms(-1.0, 1.0, false), None);
+    }
+
+    #[gpui::test]
+    fn pending_media_tick_updates_its_redraw_target_across_sidebar_presentation_switch(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Marker;
+        let pane_entity = cx.new(|_| Marker);
+        let key = "sidebar-player:w-test:default:left";
+        let docked = crate::window::panes::in_pane_for_test(pane_entity.entity_id(), || {
+            crate::window::panes::redraw_here()
+        });
+        let floating = crate::window::panes::redraw_here();
+        assert_ne!(docked, floating);
+        assert!(register_tick(key, docked));
+        assert!(!register_tick(key, floating));
+        assert_eq!(finish_tick(key, docked), floating);
+        assert_eq!(finish_tick(key, docked), docked);
     }
 }

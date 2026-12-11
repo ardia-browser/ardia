@@ -1452,6 +1452,7 @@ impl BrowserWindowView {
             &self.state,
             &self.window_id,
             false,
+            0,
             ardia_state::store::now_ms(),
             cx,
         );
@@ -2425,6 +2426,7 @@ impl BrowserWindowView {
                 &state,
                 &self.window_id,
                 false,
+                0,
                 ardia_state::store::now_ms(),
                 cx,
             );

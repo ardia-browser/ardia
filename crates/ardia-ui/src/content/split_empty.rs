@@ -442,7 +442,7 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            InputEvent::Changed { deleting } => {
+            InputEvent::Changed { deleting, inserted } => {
                 let state = std::sync::Arc::clone(&self.state);
                 let window_id = self.window_id.clone();
                 let host = std::sync::Arc::clone(&self.host);
@@ -459,6 +459,7 @@ impl BrowserWindowView {
                         &state,
                         &window_id,
                         *deleting,
+                        *inserted,
                         ardia_state::store::now_ms(),
                         cx,
                     );

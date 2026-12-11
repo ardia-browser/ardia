@@ -353,7 +353,7 @@ pub enum SubmitKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputEvent {
-    Changed { deleting: bool },
+    Changed { deleting: bool, inserted: usize },
     Submit(SubmitKind),
     Cancel,
     Up,
@@ -1401,7 +1401,10 @@ impl TextInput {
         self.word_granular = false;
         self.goal_x = None;
         self.reveal_caret = true;
-        cx.emit(InputEvent::Changed { deleting });
+        cx.emit(InputEvent::Changed {
+            deleting,
+            inserted: 0,
+        });
         cx.notify();
     }
 
@@ -1531,7 +1534,10 @@ impl TextInput {
         });
         self.refused_long = refused;
         if refused {
-            cx.emit(InputEvent::Changed { deleting });
+            cx.emit(InputEvent::Changed {
+                deleting,
+                inserted: 0,
+            });
             cx.notify();
         }
         refused
@@ -1807,6 +1813,7 @@ impl TextInput {
             }
         }
         self.word_granular = false;
+        let inserted = self.inserted_chars(&(start..end), &insert);
         self.text.replace_range(start..end, &insert);
         let cursor = start + insert.len();
         self.selection = cursor..cursor;
@@ -1815,9 +1822,19 @@ impl TextInput {
         self.completion = false;
         self.goal_x = None;
         self.reveal_caret = true;
-        cx.emit(InputEvent::Changed { deleting });
+        cx.emit(InputEvent::Changed { deleting, inserted });
         cx.notify();
         true
+    }
+
+    fn inserted_chars(&self, range: &Range<usize>, insert: &str) -> usize {
+        let composed = self
+            .marked
+            .as_ref()
+            .filter(|marked| *marked == range)
+            .and_then(|_| self.text.get(range.clone()))
+            .map_or(0, |text| text.chars().count());
+        insert.chars().count().saturating_sub(composed)
     }
 
     fn delete_with(&mut self, by: DeleteBy, forward: bool, cx: &mut Context<Self>) {
@@ -2830,7 +2847,10 @@ impl TextInput {
         self.goal_x = None;
         self.reveal_caret = true;
         self.history.break_typing();
-        cx.emit(InputEvent::Changed { deleting: false });
+        cx.emit(InputEvent::Changed {
+            deleting: false,
+            inserted: piece.chars().count(),
+        });
         cx.notify();
     }
 
@@ -3430,14 +3450,15 @@ impl EntityInputHandler for TextInput {
             self.history.record(self.snapshot(), EditKind::Typing);
         }
         let previous_len = self.text.len();
+        let inserted = self.inserted_chars(&(start..end), new_text);
         self.text.replace_range(start..end, new_text);
         self.marked = (!new_text.is_empty()).then(|| start..start + new_text.len());
         let base = self.offset_to_utf16(start);
-        let inserted = new_text.encode_utf16().count();
+        let utf16_len = new_text.encode_utf16().count();
         self.selection = new_selected_range_utf16
             .map(|selected| {
                 self.range_from_utf16(
-                    &(base + selected.start.min(inserted)..base + selected.end.min(inserted)),
+                    &(base + selected.start.min(utf16_len)..base + selected.end.min(utf16_len)),
                 )
             })
             .unwrap_or_else(|| start + new_text.len()..start + new_text.len());
@@ -3447,6 +3468,7 @@ impl EntityInputHandler for TextInput {
         self.reveal_caret = true;
         cx.emit(InputEvent::Changed {
             deleting: self.text.len() < previous_len,
+            inserted,
         });
         cx.notify();
     }
@@ -4326,6 +4348,43 @@ mod tests {
         assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), "a b");
         assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..3);
         assert_eq!(submits.get(), 1);
+    }
+
+    #[gpui::test]
+    fn changed_reports_how_many_characters_an_edit_brought_in(cx: &mut TestAppContext) {
+        let (input, cx) = field(cx, false);
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = seen.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&input, move |_, event: &InputEvent, _| {
+                if let InputEvent::Changed { deleting, inserted } = event {
+                    log.borrow_mut().push((*deleting, *inserted));
+                }
+            })
+            .detach()
+        });
+        let address = "https://example.com/a/long/address";
+        let select_address = |cx: &mut VisualTestContext| {
+            input.update(cx, |i, cx| i.set_text(address, true, cx));
+            cx.run_until_parked();
+            seen.borrow_mut().clear();
+        };
+
+        select_address(cx);
+        input.update(cx, |i, cx| i.insert_pasted("https://a.test/x", cx));
+        assert_eq!(
+            input.read_with(cx, |i, _| i.text().to_owned()),
+            "https://a.test/x"
+        );
+        assert!(address.len() > "https://a.test/x".len());
+        assert_eq!(seen.take(), vec![(false, 16)]);
+
+        select_address(cx);
+        cx.simulate_input("g");
+        assert_eq!(seen.take(), vec![(false, 1)]);
+
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(seen.take(), vec![(true, 0)]);
     }
 
     #[gpui::test]

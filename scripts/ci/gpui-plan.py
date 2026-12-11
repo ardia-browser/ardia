@@ -45,7 +45,7 @@ WINDOWS_PATHS = (
 WINDOWS_PLATFORM_CRATES = frozenset({"gpui_windows"})
 WINDOWS_CODE = re.compile(
     r'target_(?:os|family)\s*=\s*"windows"'
-    r'|\bcfg(?:_attr)?!?\([^;{}\]\n]*?\bwindows\b'
+    r'|\bcfg(?:_attr)?!?\([^;{}\]]*?\bwindows\b'
     r'|CARGO_CFG_TARGET_(?:OS|FAMILY)\b[^\n]*"windows"'
 )
 WINDOWS_CODE_FILES = ("*.rs", "*Cargo.toml")

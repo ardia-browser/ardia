@@ -1471,6 +1471,8 @@ class ScopeTest(unittest.TestCase):
         for text, expected in (
             ("#[cfg(windows)]", True),
             ("#[cfg(all(test, windows))]", True),
+            ("+#[cfg(all(\n+    test,\n+    windows\n+))]", True),
+            ("#[cfg(test)]\nfn windows() {}", False),
             ("#[cfg(not(windows))]", True),
             ('#[cfg(target_os = "windows")]', True),
             ('#[cfg_attr(windows, path = "win.rs")]', True),

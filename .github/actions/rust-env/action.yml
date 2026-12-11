@@ -189,6 +189,9 @@ runs:
                 why="forks cannot save"
               elif [[ "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
                 why="main already has a cache of this lockfile"
+              elif [ -z "$MATCHED" ]; then
+                save=true
+                why="main has no cache of this toolchain in this runner's cache yet"
               else
                 save=true
                 why="this pull request changes the lockfile or toolchain"

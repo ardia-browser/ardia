@@ -69,7 +69,8 @@ public final class LiveDeckSource: DeckSource {
       currentSpaceId: current,
       canReopen: core.canReopen,
       syncOn: syncOn,
-      devices: devices
+      devices: devices,
+      canUnpin: false
     )
   }
 
@@ -121,7 +122,34 @@ public final class LiveDeckSource: DeckSource {
       currentSpaceId = id
       if let look = snapshot.currentSpace?.look { model.spaceLook = look }
       return true
+    case .setPinned(let id, let pinned):
+      guard pinned, syncOn, let tab = model.tabs.tabs.first(where: { $0.id == id }), !tab.isPrivate else { return false }
+      return pin(tab)
     }
+  }
+
+  private func pin(_ tab: CoreTab) -> Bool {
+    let lower = tab.url.lowercased()
+    guard lower.hasPrefix("https://") || lower.hasPrefix("http://") else { return false }
+    let runtime = runtime
+    let url = tab.url
+    let title = tab.title
+    let space = currentSpaceId
+    Task { [weak model] in
+      let added: Bool
+      if let client = await runtime.openedClient() {
+        added = (try? await client.bookmarks.add(url: url, title: title, spaceId: space)) != nil
+      } else {
+        added = false
+      }
+      guard let model else { return }
+      if added {
+        model.refreshTabs()
+      } else {
+        model.toasts.show(Toast(key: "pin-failed", title: String(localized: "Couldn’t Pin to Your Mac"), tone: .warning, outcome: .error))
+      }
+    }
+    return true
   }
 
   private func run(_ action: TabAction) -> Bool {

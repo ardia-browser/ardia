@@ -8,6 +8,8 @@ nonisolated public enum DeckCopy {
   public static let tabs = "Tabs"
   public static let incognitoTab = "Incognito Tab"
   public static let incognito = "Incognito"
+  public static let pinnedToMac = "Pinned to Mac"
+  public static let unpinnedFromMac = "Unpinned from Mac"
 
   public static func closedTabs(_ count: Int) -> String {
     count == 1 ? "Closed 1 Tab" : "Closed \(count) Tabs"

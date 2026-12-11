@@ -20,7 +20,25 @@ public final class DeckStackDriver {
     point.y < geometry.bandExclusionY && (!deck.tabs.isEmpty || deck.canPageSpaces)
   }
 
+  func press(at point: CGPoint?, deck: DeckModel, geometry: DeckGeometry) {
+    guard let point, mode == .idle else {
+      deck.press(nil)
+      return
+    }
+    let scroll = CGFloat(deck.scroll.value)
+    let tabs = deck.tabs
+    let onClose = tabs.indices.contains { index in
+      index == deck.focusedIndex && geometry.closeHit(CGFloat(index) - scroll, isLast: index == tabs.count - 1, at: point)
+    }
+    guard !onClose, let index = geometry.cardIndex(at: point, count: tabs.count, scroll: scroll) else {
+      deck.press(nil)
+      return
+    }
+    deck.press(tabs[index].id)
+  }
+
   func handle(_ event: DeckPanEvent, deck: DeckModel, geometry: DeckGeometry, reduceMotion: Bool) {
+    if event.phase == .began { deck.press(nil) }
     switch event.phase {
     case .began:
       begin(event, deck: deck, geometry: geometry)
@@ -43,7 +61,7 @@ public final class DeckStackDriver {
       let id = deck.tabs[card].id
       mode = .lift(id: id)
       deck.beginLift(id)
-      deck.updateLift(event.translation.height)
+      deck.updateLift(event.translation.height, velocity: event.velocity.height, cardHeight: geometry.cardHeight)
       return
     }
     if card == nil, deck.canPageSpaces, abs(dx) > abs(dy) {
@@ -80,7 +98,7 @@ public final class DeckStackDriver {
         deck.app.haptics.play(.selection)
       }
     case .lift:
-      deck.updateLift(event.translation.height)
+      deck.updateLift(event.translation.height, velocity: event.velocity.height, cardHeight: geometry.cardHeight)
     case .space:
       deck.updateSpacePaging(dx: event.translation.width, width: geometry.width)
     }

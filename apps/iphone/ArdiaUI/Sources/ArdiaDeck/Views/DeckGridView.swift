@@ -2,19 +2,16 @@
 import ArdiaDesign
 import ArdiaShell
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct DeckGridView: View {
   let deck: DeckModel
   let geometry: DeckGeometry
   let thumbnails: TabThumbnails
   let openingID: String?
-  let onOpen: (DeckTab, CGRect) -> Void
-  let onClose: (DeckTab) -> Void
+  let morph: Namespace.ID?
+  let actions: DeckCardActions
 
-  @Environment(AppModel.self) private var app
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var dragging: String?
   @State private var position = ScrollPosition(idType: String.self)
 
   var body: some View {
@@ -27,22 +24,15 @@ struct DeckGridView: View {
             tab: tab,
             layout: layout,
             isSelected: tab.id == deck.snapshot.selectedId,
-            isHidden: tab.id == openingID || tab.id == dragging,
+            isHidden: tab.id == openingID || (tab.id == deck.draggingID && Self.tracksDragSessions),
             thumbnails: thumbnails,
             snapshot: deck.snapshot,
-            onOpen: { frame in onOpen(tab, frame) },
-            onClose: { onClose(tab) },
-            onMove: { space in withAnimation(reflow) { deck.moveToSpace(tab, to: space) } }
+            morph: morph,
+            actions: actions,
+            onSwipeClose: { dx, velocity in swipeClose(tab, dx: dx, velocity: velocity, width: layout.columnWidth) }
           )
-          .onDrag {
-            dragging = tab.id
-            return provider(for: tab)
-          } preview: {
-            DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(layout.columnWidth * 3))
-              .frame(width: layout.columnWidth, height: layout.faceHeight)
-              .clipShape(RoundedRectangle(cornerRadius: layout.corner, style: .continuous))
-          }
-          .onDrop(of: [.url, .plainText], delegate: DeckGridDrop(target: tab.id, deck: deck, dragging: $dragging, haptics: app.haptics, reflow: reflow))
+          .dropDestination(for: URL.self) { urls, _ in drop(urls, on: tab.id) }
+          .modifier(DeckDropHover(deck: deck, target: tab.id, reflow: reflow))
         }
       }
       .padding(.horizontal, layout.side)
@@ -52,15 +42,16 @@ struct DeckGridView: View {
     .scrollPosition($position, anchor: .center)
     .contentMargins(.top, layout.top, for: .scrollContent)
     .contentMargins(.bottom, layout.bottom, for: .scrollContent)
-    .scrollIndicators(.hidden)
-    .scrollDismissesKeyboard(.immediately)
-    .mask(
+    .mask {
       VStack(spacing: 0) {
+        Color.clear.frame(height: max(layout.top - DeckGridLayout.headerFade, 0))
         LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-          .frame(height: layout.top)
+          .frame(height: DeckGridLayout.headerFade)
         Rectangle()
       }
-    )
+    }
+    .scrollIndicators(.hidden)
+    .scrollDismissesKeyboard(.immediately)
     .onAppear {
       if let selected = deck.snapshot.selectedId, deck.tabs.contains(where: { $0.id == selected }) {
         position.scrollTo(id: selected, anchor: .center)
@@ -73,46 +64,42 @@ struct DeckGridView: View {
 
   private var reflow: Animation { Motion.snap.animation(reduceMotion: reduceMotion) }
 
-  private func provider(for tab: DeckTab) -> NSItemProvider {
-    let provider = NSItemProvider()
-    if let url = tab.webURL {
-      provider.registerObject(url as NSURL, visibility: .all)
+  static var tracksDragSessions: Bool {
+    if #available(iOS 27, *) { true } else { false }
+  }
+
+  private func drop(_ urls: [URL], on target: String) {
+    guard deck.draggingID != nil else {
+      deck.openDropped(urls)
+      return
     }
-    provider.registerObject(DeckGridDrop.marker + tab.id as NSString, visibility: .ownProcess)
-    return provider
+    withAnimation(reflow) {
+      deck.dragOver(target)
+      deck.landDrag()
+      if !Self.tracksDragSessions { deck.endDrag(landed: true) }
+    }
+  }
+
+  private func swipeClose(_ tab: DeckTab, dx: CGFloat, velocity: CGFloat, width: CGFloat) {
+    let distance = DeckGridLayout.swipeDepartureOffset(dx: dx, width: width)
+    let animation = reduceMotion ? Motion.fade : Motion.handoff.animation(velocity: Double(velocity), over: Double(distance))
+    withAnimation(animation) { deck.close(tab.id) }
   }
 }
-
-struct DeckGridDrop: DropDelegate {
-  static let marker = "ardia-tab:"
-
-  let target: String
+struct DeckDropHover: ViewModifier {
   let deck: DeckModel
-  @Binding var dragging: String?
-  let haptics: Haptics
+  let target: String
   let reflow: Animation
 
-  func validateDrop(info: DropInfo) -> Bool {
-    dragging != nil && !deck.isSearching && deck.side == .normal
-  }
-
-  func dropEntered(info: DropInfo) {
-    guard let dragging, dragging != target, !deck.isSearching, deck.side == .normal else { return }
-    let ids = deck.tabs.map(\.id)
-    guard let from = ids.firstIndex(of: dragging), let to = ids.firstIndex(of: target) else { return }
-    let before: String? = to > from ? (ids.indices.contains(to + 1) ? ids[to + 1] : nil) : target
-    withAnimation(reflow) { _ = deck.move(dragging, before: before) }
-    haptics.play(.selection)
-  }
-
-  func dropUpdated(info: DropInfo) -> DropProposal? {
-    DropProposal(operation: .move)
-  }
-
-  func performDrop(info: DropInfo) -> Bool {
-    dragging = nil
-    haptics.play(.snap)
-    return true
+  func body(content: Content) -> some View {
+    if #available(iOS 27, *) {
+      content.onDropSessionUpdated { session in
+        guard session.phase == .entering, deck.draggingID != nil else { return }
+        withAnimation(reflow) { _ = deck.dragOver(target) }
+      }
+    } else {
+      content
+    }
   }
 }
 #endif

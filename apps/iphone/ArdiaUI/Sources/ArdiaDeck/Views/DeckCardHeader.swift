@@ -61,11 +61,11 @@ struct DeckClosePlate: View {
         .font(.system(size: 10, weight: .semibold))
         .foregroundStyle(.secondary)
         .frame(width: DeckHeaderLayout.closeSize, height: DeckHeaderLayout.closeSize)
-        .background(.thinMaterial, in: .circle)
+        .glassEffect(.regular.interactive(), in: .circle)
         .frame(width: DeckHeaderLayout.closeHit, height: DeckHeaderLayout.closeHit)
         .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaGlyphOnGlass)
     .padding(.trailing, -(DeckHeaderLayout.closeHit - DeckHeaderLayout.closeSize) / 2)
     .accessibilityLabel("Close Tab")
   }

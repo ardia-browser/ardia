@@ -3,6 +3,7 @@ import ArdiaShell
 import CoreGraphics
 import Foundation
 import Observation
+import SwiftUI
 
 @Observable
 public final class DeckModel {
@@ -17,18 +18,28 @@ public final class DeckModel {
   public var layout: DeckLayoutMode
   public var confirmation: DeckConfirmation?
   public private(set) var liftedID: String?
-  public private(set) var flying: DeckFlying?
+  public private(set) var flights: [DeckFlying] = []
   public let liftOffset: SpringAnimator
+  public private(set) var pressedID: String?
+  public private(set) var draggingID: String?
   public private(set) var isSpacePaging = false
   public private(set) var aimedSpaceIndex: Int?
   public private(set) var gridSelectionAnchor: String?
   @ObservationIgnored private var savedScroll: [DeckSide: CGFloat] = [:]
+  @ObservationIgnored private var spaceScroll: [String: CGFloat] = [:]
   @ObservationIgnored private var lastFocusedID: String?
+  @ObservationIgnored private var liftBase: CGFloat = 0
+  @ObservationIgnored private var liftThreshold = HapticThreshold()
+  @ObservationIgnored private var spaceBase: CGFloat = 0
+  @ObservationIgnored private var dragOrder: [String] = []
+  @ObservationIgnored private var dragLanded = false
+  @ObservationIgnored private let now: () -> Double
 
   public init(source: any DeckSource, app: AppModel, layout: DeckLayoutMode = .stack, now: @escaping () -> Double = { MediaClock.now() }) {
     self.source = source
     self.app = app
     self.layout = layout
+    self.now = now
     scroll = SpringAnimator(scale: 1, now: now)
     spaceShift = SpringAnimator(scale: 100, now: now)
     liftOffset = SpringAnimator(0, scale: 100, now: now)
@@ -138,42 +149,107 @@ public final class DeckModel {
     liftedID.map { DeckLift(id: $0, offset: CGFloat(liftOffset.value)) }
   }
 
-  public func beginLift(_ id: String) {
-    if flying != nil {
-      liftOffset.stop()
-      flying = nil
-    }
-    liftedID = id
-    liftOffset.set(0)
+  public func press(_ id: String?) {
+    guard pressedID != id else { return }
+    pressedID = id
   }
 
-  public func updateLift(_ dy: CGFloat) {
+  public func beginLift(_ id: String) {
+    pressedID = nil
+    let current: CGFloat = liftedID == id ? CGFloat(liftOffset.stop()) : 0
+    if liftedID != id { liftOffset.set(0) }
+    liftedID = id
+    liftBase = DeckGeometry.unlift(current)
+    app.haptics.begin(&liftThreshold)
+  }
+
+  public func updateLift(_ dy: CGFloat, velocity: CGFloat, cardHeight: CGFloat) {
     guard liftedID != nil else { return }
-    liftOffset.set(Double(DeckGeometry.lift(dy)))
+    let lift = DeckGeometry.lift(liftBase + dy)
+    liftOffset.set(Double(lift))
+    app.haptics.track(&liftThreshold, armed: DeckGeometry.shouldClose(translation: lift, velocity: velocity, cardHeight: cardHeight))
   }
 
   public func endLift(dy: CGFloat, velocity: CGFloat, geometry: DeckGeometry, reduceMotion: Bool) {
     guard let id = liftedID else { return }
-    let lift = DeckGeometry.lift(dy)
-    guard DeckGeometry.shouldClose(translation: lift, velocity: velocity, cardHeight: geometry.cardHeight) else {
+    let lift = DeckGeometry.lift(liftBase + dy)
+    let closes = DeckGeometry.shouldClose(translation: lift, velocity: velocity, cardHeight: geometry.cardHeight)
+    app.haptics.end(&liftThreshold, committed: closes)
+    guard closes else {
       liftOffset.animate(to: 0, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
         if self?.liftedID == id { self?.liftedID = nil }
       }
       return
     }
-    app.haptics.play(.commit)
     liftedID = nil
+    liftOffset.set(0)
     guard !reduceMotion, let index = tabs.firstIndex(where: { $0.id == id }) else {
-      liftOffset.set(0)
-      close(id)
+      withAnimation(Motion.fade) { close(id) }
       return
     }
-    flying = DeckFlying(tab: tabs[index], relative: CGFloat(index) - CGFloat(scroll.value))
+    let offset = SpringAnimator(Double(lift), scale: 100, now: now)
+    flights.append(DeckFlying(tab: tabs[index], relative: CGFloat(index) - CGFloat(scroll.value), offset: offset))
     close(id, settling: true)
-    liftOffset.animate(to: Double(geometry.flyAway), velocity: Double(velocity), token: Motion.handoff) { [weak self] in
-      self?.flying = nil
-      self?.liftOffset.set(0)
+    offset.animate(to: Double(geometry.flyAway), velocity: Double(velocity), token: Motion.handoff) { [weak self] in
+      self?.flights.removeAll { $0.id == id }
     }
+  }
+
+  public func togglePin(_ tab: DeckTab) {
+    let pinned = !tab.isPinned
+    guard source.perform(.setPinned(id: tab.id, pinned: pinned)) else { return }
+    refresh()
+    app.toasts.show(Toast(
+      key: "deckPin:" + tab.id,
+      title: pinned ? DeckCopy.pinnedToMac : DeckCopy.unpinnedFromMac,
+      systemImage: pinned ? "star.fill" : "star",
+      outcome: .success
+    ))
+  }
+
+  public func beginDrag(_ id: String) {
+    pressedID = nil
+    draggingID = id
+    dragOrder = tabs.map(\.id)
+    dragLanded = false
+    app.haptics.play(.commit)
+  }
+
+  @discardableResult
+  public func dragOver(_ target: String) -> Bool {
+    guard let id = draggingID, let move = DeckOrder.move(id, over: target, in: tabs.map(\.id)) else { return false }
+    guard self.move(move.id, before: move.before) else { return false }
+    app.haptics.play(.selection)
+    return true
+  }
+
+  public func landDrag() {
+    guard draggingID != nil else { return }
+    dragLanded = true
+    app.haptics.play(.snap)
+  }
+
+  public func endDrag(landed: Bool) {
+    guard let id = draggingID else { return }
+    if !dragLanded, !landed, let back = DeckOrder.restore(id, in: tabs.map(\.id), original: dragOrder) {
+      _ = move(back.id, before: back.before)
+    }
+    draggingID = nil
+    dragOrder = []
+    dragLanded = false
+  }
+
+  @discardableResult
+  public func openDropped(_ urls: [URL]) -> Bool {
+    guard draggingID == nil else { return false }
+    let pages = urls.compactMap { url -> ValidatedUrl? in
+      guard let page = try? app.core.validateExternalUrl(url.absoluteString, source: .pasted), page.kind == .web else { return nil }
+      return page
+    }
+    guard !pages.isEmpty else { return false }
+    app.haptics.play(.snap)
+    for page in pages { app.openPage(page, isPrivate: side.isIncognito) }
+    return true
   }
 
   public func close(_ id: String) {
@@ -198,11 +274,7 @@ public final class DeckModel {
       app.toasts.show(.noOpenTabs())
       return
     }
-    if privates > 0 {
-      confirmation = .closeAll(count: normal + privates)
-    } else {
-      closeAll()
-    }
+    confirmation = .closeAll(count: normal + privates, includesIncognito: privates > 0)
   }
 
   public func requestCloseIncognito() {
@@ -214,6 +286,7 @@ public final class DeckModel {
     self.confirmation = nil
     switch confirmation {
     case .closeAll:
+      app.haptics.play(.impact)
       closeAll()
     case .closeIncognito:
       guard source.perform(.closeAllPrivate) else { return }
@@ -284,14 +357,23 @@ public final class DeckModel {
   }
 
   public func selectSpace(_ space: DeckSpace) {
-    guard space.id != snapshot.currentSpace?.id else { return }
+    guard let current = snapshot.currentSpace, space.id != current.id else { return }
+    if side == .normal, !isSearching { spaceScroll[current.id] = CGFloat(scroll.target) }
     savedScroll[.normal] = nil
     guard source.perform(.selectSpace(id: space.id)) else { return }
     app.spaceLook = space.look
-    app.haptics.play(.selection)
     snapshot = source.snapshot
     tabs = filtered()
-    scroll.set(Double(DeckGeometry.initialScroll(count: tabs.count)))
+    let restored = spaceScroll[space.id] ?? DeckGeometry.initialScroll(count: tabs.count)
+    scroll.set(Double(min(max(restored, 0), CGFloat(max(tabs.count - 1, 0)))))
+  }
+
+  public func restingScroll(inSpaceAt index: Int) -> CGFloat {
+    let count = tabs(inSpaceAt: index).count
+    guard snapshot.spaces.indices.contains(index), let saved = spaceScroll[snapshot.spaces[index].id] else {
+      return DeckGeometry.initialScroll(count: count)
+    }
+    return min(max(saved, 0), CGFloat(max(count - 1, 0)))
   }
 
   public func tabs(inSpaceAt index: Int) -> [DeckTab] {
@@ -301,17 +383,19 @@ public final class DeckModel {
 
   public func beginSpacePaging() {
     guard canPageSpaces else { return }
-    spaceShift.stop()
+    spaceBase = CGFloat(spaceShift.stop())
     isSpacePaging = true
     aimedSpaceIndex = snapshot.currentSpaceIndex
+    app.haptics.prepare(.selection)
   }
 
   public func updateSpacePaging(dx: CGFloat, width: CGFloat) {
     guard isSpacePaging else { return }
+    let travel = spaceBase + dx
     let index = snapshot.currentSpaceIndex
     let count = snapshot.spaces.count
-    spaceShift.set(Double(SpacePaging.offset(dx: dx, index: index, count: count, width: width)))
-    let aimed = SpacePaging.aimed(dx: dx, index: index, count: count, width: width)
+    spaceShift.set(Double(SpacePaging.offset(dx: travel, index: index, count: count, width: width)))
+    let aimed = SpacePaging.aimed(dx: travel, index: index, count: count, width: width)
     if aimed != aimedSpaceIndex {
       aimedSpaceIndex = aimed
       app.haptics.play(.selection)
@@ -320,9 +404,11 @@ public final class DeckModel {
 
   public func endSpacePaging(dx: CGFloat, velocity: CGFloat, width: CGFloat, reduceMotion: Bool) {
     guard isSpacePaging else { return }
+    let travel = spaceBase + dx
     let index = snapshot.currentSpaceIndex
     let count = snapshot.spaces.count
-    let target = SpacePaging.target(dx: dx, velocity: velocity, index: index, count: count, width: width)
+    let target = SpacePaging.target(dx: travel, velocity: velocity, index: index, count: count, width: width)
+    let aimed = aimedSpaceIndex
     aimedSpaceIndex = nil
     guard target != index else {
       spaceShift.animate(to: 0, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
@@ -330,21 +416,17 @@ public final class DeckModel {
       }
       return
     }
-    let space = snapshot.spaces[target]
-    let outgoing: Double = target > index ? -Double(width) : Double(width)
-    if reduceMotion {
-      selectSpace(space)
+    if aimed != target { app.haptics.play(.selection) }
+    let shift = CGFloat(spaceShift.stop())
+    selectSpace(snapshot.spaces[target])
+    guard !reduceMotion else {
       spaceShift.set(0)
       isSpacePaging = false
       return
     }
-    spaceShift.animate(to: outgoing, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
-      guard let self else { return }
-      self.selectSpace(space)
-      self.spaceShift.set(-outgoing * 0.25)
-      self.spaceShift.animate(to: 0, token: Motion.layout) { [weak self] in
-        self?.isSpacePaging = false
-      }
+    spaceShift.set(Double(shift + (target > index ? width : -width)))
+    spaceShift.animate(to: 0, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
+      self?.isSpacePaging = false
     }
   }
 

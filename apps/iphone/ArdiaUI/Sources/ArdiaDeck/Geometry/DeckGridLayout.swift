@@ -16,6 +16,7 @@ nonisolated public struct DeckGridLayout: Hashable, Sendable {
   public static let selectedEdge: CGFloat = 2.5
   public static let topInset: CGFloat = 56
   public static let bottomAboveBar: CGFloat = 48
+  public static let headerFade: CGFloat = 20
   public static let swipeActivation: CGFloat = 14
   public static let swipeVerticalFail: CGFloat = 10
   public static let swipeCloseVelocity: CGFloat = 500

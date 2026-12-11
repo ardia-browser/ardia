@@ -10,6 +10,7 @@ public struct DeckRoot: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var driver = DeckStackDriver()
   @State private var openingTab: DeckTab?
+  @State private var actions = DeckCardActions()
 
   public init() {}
 
@@ -28,8 +29,7 @@ public struct DeckRoot: View {
         geometry: geometry,
         driver: driver,
         openingTab: openingTab,
-        onOpen: { tab, frame in open(tab, from: frame, geometry: geometry) },
-        onClose: close,
+        actions: actions,
         onIncognito: toggleSide,
         onNewTab: newTab
       )
@@ -39,26 +39,6 @@ public struct DeckRoot: View {
     }
     .onAppear { enter() }
     .onChange(of: app.tabs.revision) { _, _ in controller.deck.refresh() }
-    .confirmationDialog(
-      controller.deck.confirmation?.title ?? "",
-      isPresented: confirmationShown,
-      titleVisibility: .visible,
-      presenting: controller.deck.confirmation
-    ) { confirmation in
-      Button(confirmation.button, role: .destructive) {
-        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { controller.deck.confirm(confirmation) }
-      }
-      Button("Cancel", role: .cancel) {}
-    } message: { confirmation in
-      Text(confirmation.message)
-    }
-  }
-
-  private var confirmationShown: Binding<Bool> {
-    Binding(
-      get: { controller.deck.confirmation != nil },
-      set: { if !$0 { controller.deck.confirmation = nil } }
-    )
   }
 
   private func enter() {
@@ -86,6 +66,17 @@ public struct DeckRoot: View {
       return geometry.cardFrame(CGFloat(index) - scroll)
     }
     app.toastAnchor = .barTop(fromBottom: geometry.insets.barTopFromBottom)
+    actions.open = { tab, frame in open(tab, from: frame, geometry: geometry) }
+    actions.close = close
+    actions.copy = { tab in
+      DeckPasteboard.copy(tab.url, isPrivate: tab.isPrivate)
+      app.toasts.show(.copiedLink())
+    }
+    actions.pin = { [weak deck] tab in deck?.togglePin(tab) }
+    actions.move = { [weak deck] tab, space in
+      withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck?.moveToSpace(tab, to: space) }
+    }
+    actions.beginDrag = { [weak deck] tab in deck?.beginDrag(tab.id) }
   }
 
   private func open(_ tab: DeckTab, from frame: CGRect, geometry: DeckGeometry) {

@@ -6,6 +6,7 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
   public var canReopen: Bool
   public var syncOn: Bool
   public var devices: [String]
+  public var canUnpin: Bool
 
   public init(
     tabs: [DeckTab] = [],
@@ -14,7 +15,8 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
     currentSpaceId: String? = nil,
     canReopen: Bool = false,
     syncOn: Bool = false,
-    devices: [String] = []
+    devices: [String] = [],
+    canUnpin: Bool = true
   ) {
     self.tabs = tabs
     self.selectedId = selectedId
@@ -23,6 +25,7 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
     self.canReopen = canReopen
     self.syncOn = syncOn
     self.devices = devices
+    self.canUnpin = canUnpin
   }
 
   public var currentSpace: DeckSpace? {

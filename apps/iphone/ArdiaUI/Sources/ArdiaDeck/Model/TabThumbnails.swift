@@ -10,6 +10,7 @@ nonisolated public final class TabThumbnails: Sendable {
   private struct Cache {
     var images: [String: CGImage] = [:]
     var order: [String] = []
+    var latest: [String: String] = [:]
   }
 
   private let locate: Locate
@@ -25,8 +26,13 @@ nonisolated public final class TabThumbnails: Sendable {
     cache.withLock { $0.images[id + "|" + version] }
   }
 
+  public func latest(_ id: String) -> CGImage? {
+    cache.withLock { cache in cache.latest[id].flatMap { cache.images[$0] } }
+  }
+
   public func forget(_ id: String) {
     cache.withLock { cache in
+      cache.latest[id] = nil
       let keys = cache.images.keys.filter { $0.hasPrefix(id + "|") }
       for key in keys { cache.images[key] = nil }
       cache.order.removeAll { $0.hasPrefix(id + "|") }
@@ -42,10 +48,15 @@ nonisolated public final class TabThumbnails: Sendable {
     guard let url = locate(id) else { return nil }
     let version = Self.version(of: url)
     let key = id + "|" + version
-    if let hit = cache.withLock({ $0.images[key] }) { return hit }
+    if let hit = cache.withLock({ cache -> CGImage? in
+      guard let image = cache.images[key] else { return nil }
+      cache.latest[id] = key
+      return image
+    }) { return hit }
     guard !Task.isCancelled, let image = Self.decode(url, maxPixel: maxPixel) else { return nil }
     cache.withLock { cache in
       cache.images[key] = image
+      cache.latest[id] = key
       cache.order.removeAll { $0 == key }
       cache.order.append(key)
       while cache.order.count > limit {

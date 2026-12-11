@@ -1,6 +1,10 @@
+import ArdiaDesign
 import CoreGraphics
 
-nonisolated public struct DeckFlying: Hashable, Sendable {
-  public var tab: DeckTab
-  public var relative: CGFloat
+public struct DeckFlying: Identifiable {
+  public let tab: DeckTab
+  public let relative: CGFloat
+  public let offset: SpringAnimator
+
+  public var id: String { tab.id }
 }

@@ -75,4 +75,25 @@ struct DeckLayoutTests {
     #expect(DeckOrder.moving("c", before: "a", in: ["a", "b", "c"]) == ["c", "a", "b"])
     #expect(DeckOrder.moving("a", before: nil, in: ["a", "b", "c"]) == ["b", "c", "a"])
   }
+
+  @Test(arguments: [
+    ("a", "c", ["a", "b", "c", "d"], ["b", "c", "a", "d"]),
+    ("a", "d", ["a", "b", "c", "d"], ["b", "c", "d", "a"]),
+    ("d", "b", ["a", "b", "c", "d"], ["a", "d", "b", "c"]),
+    ("c", "b", ["a", "b", "c", "d"], ["a", "c", "b", "d"]),
+  ])
+  func `dragging over a tile takes its place`(id: String, target: String, order: [String], expected: [String]) throws {
+    let move = try #require(DeckOrder.move(id, over: target, in: order))
+    #expect(DeckOrder.moving(move.id, before: move.before, in: order) == expected)
+  }
+
+  @Test func `restoring puts a dragged tab back before its original neighbour`() throws {
+    let original = ["a", "b", "c", "d"]
+    let back = try #require(DeckOrder.restore("b", in: ["a", "c", "d", "b"], original: original))
+    #expect(DeckOrder.moving(back.id, before: back.before, in: ["a", "c", "d", "b"]) == original)
+    let last = try #require(DeckOrder.restore("d", in: ["d", "a", "b", "c"], original: original))
+    #expect(DeckOrder.moving(last.id, before: last.before, in: ["d", "a", "b", "c"]) == original)
+    #expect(DeckOrder.restore("b", in: original, original: original) == nil)
+    #expect(DeckOrder.move("b", over: "b", in: original) == nil)
+  }
 }

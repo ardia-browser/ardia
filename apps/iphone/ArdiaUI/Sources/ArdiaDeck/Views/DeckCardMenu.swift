@@ -20,7 +20,7 @@ struct DeckCardMenu: View {
       ShareLink(item: url) {
         Label("Share", systemImage: "square.and.arrow.up")
       }
-      if snapshot.syncOn, !tab.isPrivate {
+      if snapshot.syncOn, !tab.isPrivate, !tab.isPinned || snapshot.canUnpin {
         Button(action: onPin) {
           Label(tab.isPinned ? "Unpin from Mac" : "Pin to Mac", systemImage: tab.isPinned ? "star.fill" : "star")
         }

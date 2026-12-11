@@ -151,6 +151,10 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
     dy < 0 ? dy : dy * liftResistance
   }
 
+  public static func unlift(_ offset: CGFloat) -> CGFloat {
+    offset < 0 ? offset : offset / liftResistance
+  }
+
   public var flyAway: CGFloat { -(cardCenterY + cardHeight) }
 
   public static func focusedIndex(scroll: CGFloat, count: Int) -> Int {

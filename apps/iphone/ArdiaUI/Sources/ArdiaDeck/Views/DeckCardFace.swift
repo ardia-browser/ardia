@@ -8,8 +8,17 @@ struct DeckCardFace: View {
   let pixelWidth: Int
 
   @State private var snapshot: CGImage?
-  @State private var shown = false
+  @State private var shown: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  init(tab: DeckTab, thumbnails: TabThumbnails, pixelWidth: Int) {
+    self.tab = tab
+    self.thumbnails = thumbnails
+    self.pixelWidth = pixelWidth
+    let cached = tab.isPrivate ? nil : thumbnails.latest(tab.id)
+    _snapshot = State(initialValue: cached)
+    _shown = State(initialValue: cached != nil)
+  }
 
   var body: some View {
     ZStack(alignment: .topLeading) {
@@ -34,8 +43,9 @@ struct DeckCardFace: View {
       let id = tab.id
       let width = pixelWidth
       let image = await thumbnails.load(id, maxPixel: width)
-      guard !Task.isCancelled, let image else { return }
+      guard !Task.isCancelled, let image, image !== snapshot else { return }
       snapshot = image
+      guard !shown else { return }
       withAnimation(reduceMotion ? nil : Motion.fade) { shown = true }
     }
   }

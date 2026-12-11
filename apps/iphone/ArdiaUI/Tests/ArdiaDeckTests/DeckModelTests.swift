@@ -51,7 +51,9 @@ struct DeckModelTests {
     driver.handle(DeckPanEvent(phase: .ended, start: start, translation: CGSize(width: 0, height: -180), velocity: flick), deck: deck, geometry: geometry, reduceMotion: false)
 
     #expect(deck.tabs.map(\.id) == ["b"])
-    #expect(deck.flying?.tab.id == "a")
+    let flight = try #require(deck.flights.first)
+    #expect(flight.tab.id == "a")
+    #expect(flight.offset.velocity < -1_000)
     #expect(deck.lifted == nil)
     #expect(app.toasts.current?.action?.title == "Undo")
     #expect(deck.scroll.target == 0)
@@ -59,10 +61,10 @@ struct DeckModelTests {
 
     for step in 1...120 {
       clock.withLock { $0 = Double(step) / 60 }
-      deck.liftOffset.tick()
+      flight.offset.tick()
       deck.scroll.tick()
     }
-    #expect(deck.flying == nil)
+    #expect(deck.flights.isEmpty)
     #expect(abs(deck.scroll.value) < 0.001)
     #expect(abs(geometry.cardFrame(0 - CGFloat(deck.scroll.value)).midX - geometry.cardFrame(0).midX) < 0.5)
   }
@@ -79,6 +81,59 @@ struct DeckModelTests {
     driver.handle(DeckPanEvent(phase: .ended, start: start, translation: CGSize(width: 0, height: -380), velocity: CGSize(width: 0, height: -1_400)), deck: deck, geometry: geometry, reduceMotion: true)
     #expect(!deck.tabs.contains { $0.id == focused.id })
     #expect(app.toasts.current?.action?.title == "Undo")
+    #expect(app.haptics.played.filter { $0 == .thresholdArm || $0 == .commit } == [.thresholdArm])
+  }
+
+  @Test func `a slow lift arms at a third of the card, disarms when lowered and springs back with the release velocity`() {
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    deck.beginLift("t3")
+    deck.updateLift(-geometry.cardHeight / 2, velocity: -100, cardHeight: geometry.cardHeight)
+    deck.updateLift(-40, velocity: 300, cardHeight: geometry.cardHeight)
+    deck.endLift(dy: -40, velocity: 300, geometry: geometry, reduceMotion: false)
+    #expect(app.haptics.played == [.thresholdArm, .thresholdDisarm])
+    #expect(deck.tabs.contains { $0.id == "t3" })
+    #expect(deck.liftOffset.target == 0)
+    #expect(deck.liftOffset.velocity > 0)
+  }
+
+  @Test func `a flick closes from a short lift, and an upward release past a third closes without a second haptic`() {
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    deck.beginLift("t3")
+    deck.updateLift(-30, velocity: -900, cardHeight: geometry.cardHeight)
+    deck.endLift(dy: -30, velocity: -900, geometry: geometry, reduceMotion: true)
+    #expect(!deck.tabs.contains { $0.id == "t3" })
+    #expect(app.haptics.played == [.thresholdArm])
+    deck.beginLift("t4")
+    deck.endLift(dy: -geometry.cardHeight / 2, velocity: 0, geometry: geometry, reduceMotion: true)
+    #expect(!deck.tabs.contains { $0.id == "t4" })
+    #expect(app.haptics.played == [.thresholdArm, .commit])
+  }
+
+  @Test func `grabbing a card again while it springs back continues from where it is`() {
+    let clock = Mutex(0.0)
+    let deck = DeckModel(source: source, app: app) { clock.withLock { $0 } }
+    deck.enter(focusing: "t3")
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    deck.beginLift("t3")
+    deck.updateLift(-150, velocity: 0, cardHeight: geometry.cardHeight)
+    deck.endLift(dy: -150, velocity: 0, geometry: geometry, reduceMotion: false)
+    clock.withLock { $0 = 0.05 }
+    deck.liftOffset.tick()
+    let midFlight = deck.liftOffset.value
+    #expect(midFlight < -20 && midFlight > -150)
+    deck.beginLift("t3")
+    #expect(deck.lifted?.id == "t3")
+    deck.updateLift(0, velocity: 0, cardHeight: geometry.cardHeight)
+    #expect(abs(deck.liftOffset.value - midFlight) < 0.001)
+    deck.updateLift(-10, velocity: 0, cardHeight: geometry.cardHeight)
+    #expect(abs(deck.liftOffset.value - (midFlight - 10)) < 0.001)
+  }
+
+  @Test func `pressing marks one card and a lift clears it`() {
+    deck.press("t3")
+    #expect(deck.pressedID == "t3")
+    deck.beginLift("t3")
+    #expect(deck.pressedID == nil)
   }
 
   @Test func `entering focuses the selected tab on its side`() {
@@ -106,11 +161,15 @@ struct DeckModelTests {
     #expect(deck.tabs[1].url == "https://example.com/2")
   }
 
-  @Test func `close all without incognito tabs needs no confirmation and undoes as one group`() throws {
+  @Test func `close all without incognito tabs confirms with an impact and undoes as one group`() throws {
     _ = source.perform(.closeAllPrivate)
     deck.refresh()
     deck.requestCloseAll()
-    #expect(deck.confirmation == nil)
+    #expect(deck.confirmation == .closeAll(count: 5, includesIncognito: false))
+    #expect(deck.confirmation?.message == nil)
+    #expect(deck.tabs.count == 5)
+    deck.confirm(.closeAll(count: 5, includesIncognito: false))
+    #expect(app.haptics.played == [.impact])
     #expect(deck.tabs.isEmpty)
     #expect(app.toasts.current?.title == "Closed 5 Tabs")
     app.toasts.runAction()
@@ -120,11 +179,12 @@ struct DeckModelTests {
 
   @Test func `close all with incognito tabs asks first and counts both sides`() {
     deck.requestCloseAll()
-    #expect(deck.confirmation == .closeAll(count: 6))
+    #expect(deck.confirmation == .closeAll(count: 6, includesIncognito: true))
     #expect(deck.confirmation?.title == "Close 6 Tabs?")
+    #expect(deck.confirmation?.message == "Incognito tabs aren’t saved.")
     #expect(deck.confirmation?.button == "Close All Tabs")
     #expect(deck.tabs.count == 5)
-    deck.confirm(.closeAll(count: 6))
+    deck.confirm(.closeAll(count: 6, includesIncognito: true))
     #expect(deck.tabs.isEmpty)
     #expect(app.tabs.tabs.isEmpty)
   }
@@ -189,19 +249,83 @@ struct DeckModelTests {
     #expect(!deck.move("t1", before: nil))
   }
 
-  @Test func `selecting a space swaps the cards and the look`() {
+  @Test func `a grid drag that ends off a tile puts the tab back where it started`() {
+    deck.beginDrag("t2")
+    #expect(deck.draggingID == "t2")
+    #expect(deck.dragOver("t4"))
+    #expect(deck.tabs.map(\.id) == ["t1", "t3", "t4", "t2", "t5"])
+    #expect(deck.dragOver("t1"))
+    #expect(deck.tabs.map(\.id) == ["t2", "t1", "t3", "t4", "t5"])
+    deck.endDrag(landed: false)
+    #expect(deck.draggingID == nil)
+    #expect(deck.tabs.map(\.id) == ["t1", "t2", "t3", "t4", "t5"])
+    #expect(app.haptics.played.first == .commit)
+    #expect(app.haptics.played.contains(.selection))
+    #expect(!app.haptics.played.contains(.snap))
+  }
+
+  @Test func `a grid drop keeps the new order and snaps`() {
+    deck.beginDrag("t1")
+    deck.dragOver("t3")
+    deck.landDrag()
+    deck.endDrag(landed: false)
+    #expect(deck.tabs.map(\.id) == ["t2", "t3", "t1", "t4", "t5"])
+    #expect(app.haptics.played.last == .snap)
+    deck.beginDrag("t5")
+    deck.dragOver("t4")
+    deck.endDrag(landed: true)
+    #expect(deck.tabs.map(\.id) == ["t2", "t3", "t1", "t5", "t4"])
+  }
+
+  @Test func `links dropped on the deck open as pages, but a tab dragged within the deck does not`() {
+    let link = URL(string: "https://swift.org/")
+    #expect(deck.openDropped(link.map { [$0] } ?? []))
+    #expect(app.selectedTab?.url == "https://swift.org/")
+    #expect(app.shell.surface == .browsing)
+    deck.beginDrag("t1")
+    #expect(!deck.openDropped(link.map { [$0] } ?? []))
+  }
+
+  @Test func `pinning to the Mac toggles the tab and toasts`() throws {
+    let tab = try #require(deck.tabs.first { $0.id == "t2" })
+    deck.togglePin(tab)
+    #expect(deck.tabs.first { $0.id == "t2" }?.isPinned == true)
+    #expect(app.toasts.current?.title == "Pinned to Mac")
+    let pinned = try #require(deck.tabs.first { $0.id == "t2" })
+    deck.togglePin(pinned)
+    #expect(deck.tabs.first { $0.id == "t2" }?.isPinned == false)
+    #expect(app.toasts.current?.title == "Unpinned from Mac")
+  }
+
+  @Test func `selecting a space swaps the cards and the look and remembers each space's scroll`() {
+    deck.scroll.set(1)
     deck.selectSpace(Self.work)
     #expect(deck.tabs.isEmpty)
     #expect(app.spaceLook == Self.work.look)
-    #expect(app.haptics.played.contains(.selection))
+    #expect(deck.restingScroll(inSpaceAt: 0) == 1)
+    deck.selectSpace(Self.home)
+    #expect(deck.scroll.value == 1)
   }
 
-  @Test func `space paging commits one space per gesture`() {
+  @Test func `space paging commits one space per gesture with a single detent`() {
     deck.beginSpacePaging()
+    deck.updateSpacePaging(dx: -120, width: 402)
     deck.updateSpacePaging(dx: -260, width: 402)
     #expect(deck.aimedSpaceIndex == 1)
-    deck.endSpacePaging(dx: -260, velocity: 0, width: 402, reduceMotion: true)
+    deck.updateSpacePaging(dx: -300, width: 402)
+    deck.endSpacePaging(dx: -300, velocity: 0, width: 402, reduceMotion: false)
     #expect(deck.snapshot.currentSpaceId == "work")
+    #expect(app.haptics.played.filter { $0 == .selection }.count == 1)
+    #expect(deck.spaceShift.value > 0 && deck.spaceShift.value < 402)
+    #expect(deck.spaceShift.target == 0)
+  }
+
+  @Test func `a flick pages spaces with one detent even when the finger never crossed halfway`() {
+    deck.beginSpacePaging()
+    deck.updateSpacePaging(dx: -80, width: 402)
+    deck.endSpacePaging(dx: -80, velocity: -900, width: 402, reduceMotion: true)
+    #expect(deck.snapshot.currentSpaceId == "work")
+    #expect(app.haptics.played.filter { $0 == .selection }.count == 1)
     #expect(!deck.isSpacePaging)
   }
 

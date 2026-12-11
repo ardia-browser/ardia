@@ -133,6 +133,10 @@ public final class ShellDeckSource: DeckSource {
       guard spaces.contains(where: { $0.id == id }), currentSpaceId != id else { return false }
       currentSpaceId = id
       return true
+    case .setPinned(let id, let isPinned):
+      guard model.tabs.tabs.contains(where: { $0.id == id && !$0.isPrivate }), pinned.contains(id) != isPinned else { return false }
+      setPinned(id, isPinned)
+      return true
     }
   }
 

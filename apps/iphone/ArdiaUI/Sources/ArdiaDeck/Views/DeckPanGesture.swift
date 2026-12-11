@@ -6,6 +6,7 @@ struct DeckPanGesture: UIGestureRecognizerRepresentable {
   var rule: DeckPanRule = .any
   var isEnabled = true
   var shouldBegin: (CGPoint) -> Bool = { _ in true }
+  var onTouch: ((CGPoint?) -> Void)?
   var onEvent: (DeckPanEvent) -> Void
 
   final class Coordinator: NSObject, UIGestureRecognizerDelegate {
@@ -34,20 +35,26 @@ struct DeckPanGesture: UIGestureRecognizerRepresentable {
     Coordinator()
   }
 
-  func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-    let pan = UIPanGestureRecognizer()
+  func makeUIGestureRecognizer(context: Context) -> DeckPanRecognizer {
+    let pan = DeckPanRecognizer()
     pan.maximumNumberOfTouches = 1
     pan.delegate = context.coordinator
     return pan
   }
 
-  func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+  func updateUIGestureRecognizer(_ recognizer: DeckPanRecognizer, context: Context) {
     context.coordinator.rule = rule
     context.coordinator.shouldBegin = shouldBegin
     recognizer.isEnabled = isEnabled
+    if let onTouch {
+      let converter = context.converter
+      recognizer.onTouch = { point in onTouch(point.map { converter.convert(globalPoint: $0) }) }
+    } else {
+      recognizer.onTouch = nil
+    }
   }
 
-  func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+  func handleUIGestureRecognizerAction(_ recognizer: DeckPanRecognizer, context: Context) {
     let location = context.converter.localLocation
     let translation = context.converter.localTranslation ?? .zero
     let velocity = context.converter.localVelocity ?? .zero
@@ -71,6 +78,34 @@ struct DeckPanGesture: UIGestureRecognizerRepresentable {
       translation: CGSize(width: translation.x, height: translation.y),
       velocity: CGSize(width: velocity.x, height: velocity.y)
     ))
+  }
+}
+
+final class DeckPanRecognizer: UIPanGestureRecognizer {
+  var onTouch: ((CGPoint?) -> Void)?
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesBegan(touches, with: event)
+    guard let touch = touches.first, numberOfTouches <= 1 else {
+      onTouch?(nil)
+      return
+    }
+    onTouch?(touch.location(in: nil))
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesEnded(touches, with: event)
+    onTouch?(nil)
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesCancelled(touches, with: event)
+    onTouch?(nil)
+  }
+
+  override func reset() {
+    super.reset()
+    onTouch?(nil)
   }
 }
 #endif

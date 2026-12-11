@@ -2555,48 +2555,58 @@ impl TextInput {
         );
     }
 
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        self.paste_clipboard(cx);
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(window, cx);
     }
 
     fn paste_and_match_style(
         &mut self,
         _: &PasteAndMatchStyle,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.paste_clipboard(cx);
+        self.paste_clipboard(window, cx);
     }
 
-    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+    fn paste_clipboard(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(engine) = cx.try_global::<EngineClipboard>().cloned() else {
             if let Some(text) = clipboard_text(cx) {
                 self.insert_pasted(&text, cx);
             }
             return;
         };
+        let mut reading = (engine.0)();
+        if let Some(answer) = futures::FutureExt::now_or_never(&mut reading) {
+            self.paste_engine_answer(answer, cx);
+            return;
+        }
         self.paste_session += 1;
         let session = self.paste_session;
         let text_before = self.text.clone();
-        let reading = (engine.0)();
-        cx.spawn(async move |input, cx| {
+        cx.spawn_in(window, async move |input, cx| {
             let answer = reading.await;
             input
-                .update(cx, |input, cx| {
-                    if input.paste_session != session || input.text != text_before {
-                        return;
-                    }
-                    let text = match answer {
-                        Some(text) => Some(text).filter(|text| !text.is_empty()),
-                        None => clipboard_text(cx),
-                    };
-                    if let Some(text) = text {
-                        input.insert_pasted(&text, cx);
+                .update_in(cx, |input, window, cx| {
+                    if input.paste_session == session
+                        && input.text == text_before
+                        && input.focus.is_focused(window)
+                    {
+                        input.paste_engine_answer(answer, cx);
                     }
                 })
                 .ok();
         })
         .detach();
+    }
+
+    fn paste_engine_answer(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
+        let text = match answer {
+            Some(text) => Some(text).filter(|text| !text.is_empty()),
+            None => clipboard_text(cx),
+        };
+        if let Some(text) = text {
+            self.insert_pasted(&text, cx);
+        }
     }
 
     fn insert_newline(&mut self, cx: &mut Context<Self>) {
@@ -4776,7 +4786,6 @@ mod tests {
         cx.write_to_clipboard(ClipboardItem::new_string("from gpui".to_owned()));
         *engine_text.borrow_mut() = Some("  https://exa\nmple.com/a\n".to_owned());
         input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
-        cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "https://example.com/a");
         *engine_text.borrow_mut() = Some(String::new());
         input.update_in(cx, |i, window, cx| {
@@ -4836,6 +4845,57 @@ mod tests {
         answer(&answers, "second");
         cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "typedsecond");
+    }
+
+    struct HideableField {
+        input: Entity<TextInput>,
+        shown: bool,
+    }
+
+    impl Render for HideableField {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(FIELD_WIDTH))
+                .h(px(FIELD_HEIGHT))
+                .flex()
+                .when(self.shown, |this| this.child(self.input.clone()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_late_engine_paste_skips_a_field_that_stopped_rendering(cx: &mut TestAppContext) {
+        let answers = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+            futures::channel::oneshot::Sender<Option<String>>,
+        >::new()));
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.bind_keys(bindings());
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| HideableField {
+            input: cx.new(|cx| TextInput::new("", cx)),
+            shown: true,
+        });
+        let input = view.read_with(cx, |field, _| field.input.clone());
+        input.update(cx, |i, cx| i.reset_text("find me", cx));
+        cx.update(|window, cx| focus_input(&input, window, cx));
+        cx.run_until_parked();
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        view.update_in(cx, |field, window, cx| {
+            field.shown = false;
+            window.blur(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let send = answers.borrow_mut().remove(0);
+        send.send(Some("late".to_owned())).ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "find me");
     }
 
     #[gpui::test]

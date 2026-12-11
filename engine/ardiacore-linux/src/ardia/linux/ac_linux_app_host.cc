@@ -3219,11 +3219,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   static void ReadClipboardText(AppReply reply) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&LinuxAppHost::ReadClipboardTextOutsideTheCaller,
+                                  std::move(reply)));
+  }
+
+  static void ReadClipboardTextOutsideTheCaller(AppReply reply) {
     ui::Clipboard* clipboard = ui::Clipboard::GetForCurrentThread();
     if (!clipboard) {
-      base::DictValue result;
-      result.Set("text", "");
-      reply.SendDict(std::move(result));
+      reply.SendError("no clipboard");
       return;
     }
     ui::DataTransferEndpoint reader(ui::EndpointType::kDefault,

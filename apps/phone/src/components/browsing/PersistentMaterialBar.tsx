@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type TextInputInstance } from "react-native";
-import { Gesture } from "react-native-gesture-handler";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedProps, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
@@ -35,6 +35,7 @@ type BarFold = {
 type Registration = {
   bar: MaterialBottomBarProps;
   gesture?: ReturnType<typeof Gesture.Race> | ReturnType<typeof Gesture.Pan>;
+  addressGesture?: ReturnType<typeof Gesture.Pan>;
   hidden?: boolean;
   blocked?: boolean;
   fenced?: SharedValue<boolean>;
@@ -100,6 +101,8 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   const { scheme } = useMaterialTheme();
   const input = useRef<TextInputInstance>(null);
   const inertGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
+  const inertAddressGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
+  const inertPillGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
   const isTabOverview = surface === "deck";
   const isStart = surface === "start";
   const entry = isTabOverview ? deck : isStart ? start : page;
@@ -153,8 +156,10 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   }, [collapseProgress, foldProgress, collapseRevision]);
   const fallback: MaterialBottomBarProps = { isTabOverview: true, scheme, search: { input, text: "", focused: false, change: noop, focus: noop, blur: noop }, incognito: false, canReopen: false, menusShown: false, onMenu: noop };
   const registeredBar = entry?.bar ?? fallback;
-  const bar = pageSearch && !registeredBar.isStart && !registeredBar.isTabOverview
-    ? { ...registeredBar, addressDocked: true, showsPlus: true }
+  const pageAddressGesture = !blocked && !isTabOverview && !isStart && !folded && entry?.addressGesture ? entry.addressGesture : inertAddressGesture;
+  const pillAddressGesture = !hidden && !isTabOverview && !isStart && folded && entry?.addressGesture ? entry.addressGesture : inertPillGesture;
+  const bar = !registeredBar.isStart && !registeredBar.isTabOverview
+    ? { ...registeredBar, addressDocked: pageSearch ? true : registeredBar.addressDocked, addressGesture: pageAddressGesture }
     : registeredBar;
   const container = bar.container;
   useLayoutEffect(() => {
@@ -199,7 +204,9 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
           accessibilityElementsHidden={!folded}
           style={[styles.pillPlace, { bottom: insets.bottom + materialBottomBar.inset - materialBarPill.shadowRoom, left: Math.max(insets.left, insets.right) + materialBottomBar.edge, right: Math.max(insets.left, insets.right) + materialBottomBar.edge }, pillStyle]}
         >
-          <MaterialBarPill tab={bar.tab} scheme={scheme} wash={bar.wash} onExpand={fold.expand} onMore={bar.onMore} />
+          <GestureDetector gesture={pillAddressGesture}>
+            <MaterialBarPill tab={bar.tab} scheme={scheme} wash={bar.wash} onExpand={fold.expand} onMore={bar.onMore} />
+          </GestureDetector>
         </Animated.View>
       ) : null}
       {enabled && surface === "browsing" && matches && page?.siteSettingsSheet ? (

@@ -660,6 +660,7 @@ test("TabGrid only enables scrollsToTop while shown", () => {
     "../../lib/pageTone": { shownTone: () => ({ top: "#fff", bottom: "#fff" }) },
     "../../state/browse/deckHold": { useHeldDeckPicture: () => null, useHeldPageTone: () => null },
     "../../state/browse/tabMenus": { menuOpenedHaptic: () => undefined },
+    "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab" } },
     "../../state/search/omnibox": { display: () => ({ host: "example.com" }) },
     "../../lib/tabFace": { isUnseenReceived: () => false },
     "../ui": {

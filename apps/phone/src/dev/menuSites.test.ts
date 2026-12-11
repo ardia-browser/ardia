@@ -18,7 +18,7 @@ const SITES: Record<string, Over[]> = {
   "browsing/addressMenu.tsx": ["page", "page", "page", "page"],
   "browsing/BottomBar.tsx": ["page"],
   "browsing/BrowsingScreen.tsx": ["page", "page"],
-  "browsing/FloatingBar.tsx": ["page", "page", "page"],
+  "browsing/FloatingBar.tsx": ["page", "page"],
   "browsing/HostPill.tsx": ["page"],
   "browsing/MaterialPageMenu.tsx": ["sheet"],
   "browsing/PageMenu.tsx": ["sheet"],
@@ -55,7 +55,7 @@ const SITES: Record<string, Over[]> = {
   "tabs/MaterialDeckChrome.tsx": ["frostable", "frostable"],
   "tabs/TabDeck.tsx": ["frostable", "frostable", "frostable", "card", "frostable"],
   "tabs/TabGrid.tsx": ["frostable"],
-  "ui/MaterialBottomBar.tsx": ["page", "page", "page", "page", "page"],
+  "ui/MaterialBottomBar.tsx": ["page", "page", "page", "page"],
 };
 
 function sources(dir: string): string[] {

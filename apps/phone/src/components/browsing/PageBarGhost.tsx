@@ -21,6 +21,8 @@ export function PageBarGhost({ tab, positionProgress, cardsOpacity }: { tab: Bro
   const order = useDeckOrder();
   const live = usePageTone(tab.id);
   const failed = useNavigation(tab.id, (n) => n?.failure != null);
+  const canGoBack = useNavigation(tab.id, (n) => n?.canGoBack ?? false);
+  const canGoForward = useNavigation(tab.id, (n) => n?.canGoForward ?? false);
   const tone = failed ? null : shownTone(live, tab.themeColorHex);
   const redesigned = design === "redesigned";
   const bottom = tone?.bottom ?? (usePageUnderBars() ? theme.pageSurface : theme.canvas);
@@ -31,7 +33,7 @@ export function PageBarGhost({ tab, positionProgress, cardsOpacity }: { tab: Bro
   if (design === "material") {
     return (
       <Animated.View testID="pageBarGhost" pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.bar, { height: barHeight(insets.bottom, "material") }, style]}>
-        <MaterialBarBand tab={tab} order={order} showsPlus safeSide={Math.max(insets.left, insets.right)} onTabs={noop} onTabsMenu={noop} onStep={noop} onAddress={noop} onPlus={noop} onMore={noop} onSiteSettings={noop} />
+        <MaterialBarBand tab={tab} order={order} canGoBack={canGoBack} canGoForward={canGoForward} safeSide={Math.max(insets.left, insets.right)} onTabs={noop} onTabsMenu={noop} onStep={noop} onAddress={noop} onBack={noop} onForward={noop} onMore={noop} onSiteSettings={noop} />
       </Animated.View>
     );
   }
@@ -39,9 +41,9 @@ export function PageBarGhost({ tab, positionProgress, cardsOpacity }: { tab: Bro
     <Animated.View testID="pageBarGhost" pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.bar, { height: barHeight(insets.bottom, design) }, style]}>
       <View style={[styles.controls, { bottom: barCenterFromBottom(insets.bottom, design) - control / 2, paddingHorizontal: Math.max(insets.left, insets.right) }]}>
         {redesigned ? (
-          <FloatingBar tab={tab} order={order} roles={rolesFor(dark)} dark={dark} showsPlus anchors={false} onTabs={noop} onTabsMenu={noop} onStep={noop} onAddress={noop} onPlus={noop} onMore={noop} />
+          <FloatingBar tab={tab} order={order} roles={rolesFor(dark)} dark={dark} canGoBack={canGoBack} canGoForward={canGoForward} anchors={false} onTabs={noop} onTabsMenu={noop} onStep={noop} onAddress={noop} onBack={noop} onForward={noop} onMore={noop} />
         ) : (
-          <BottomBar order={order} roles={rolesFor(dark)} showsPlus onTabs={noop} onTabsMenu={noop} onStep={noop} onPlus={noop} onMore={noop} />
+          <BottomBar order={order} roles={rolesFor(dark)} canGoBack={canGoBack} canGoForward={canGoForward} onTabs={noop} onTabsMenu={noop} onStep={noop} onBack={noop} onForward={noop} onMore={noop} />
         )}
       </View>
     </Animated.View>

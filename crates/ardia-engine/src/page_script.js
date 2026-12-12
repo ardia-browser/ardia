@@ -429,20 +429,24 @@
       apply(listenOn, window, ["focusin", noteFocus, true]);
       apply(listenOn, window, ["focusout", noteFocus, true]);
       let hoveredMedia = null;
+      let probedTarget = null;
       let quietOverFocusMoves = -1;
       const notePointer = guard((e) => {
         if (!e.isTrusted) return;
+        const target = apply(eventTargetGet, e, []);
         if (e.type === "pointerout") {
-          if (apply(eventTargetGet, e, []) !== hoveredMedia) return;
+          if (target !== hoveredMedia) return;
           hoveredMedia = null;
+          probedTarget = null;
           quietOverFocusMoves = -1;
           return;
         }
-        if (e.type === "pointerover") {
+        if (e.type === "pointerover" || (!hoveredMedia && target !== probedTarget)) {
           hoveredMedia = null;
+          probedTarget = target;
           quietOverFocusMoves = -1;
           hoveredMedia = mediaTarget(e);
-        } else if (apply(eventTargetGet, e, []) !== hoveredMedia) return;
+        } else if (target !== hoveredMedia) return;
         if (hoveredMedia && !isActive() && now() - startedAt >= INHERITED_ACTIVATION_WINDOW_MS) quietOverFocusMoves = focusMoves;
       });
       let watchingPointer = false;

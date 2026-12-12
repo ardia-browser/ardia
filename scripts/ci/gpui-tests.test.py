@@ -1572,6 +1572,14 @@ class ScopeTest(unittest.TestCase):
                 ("", '#[cfg_attr(windows, path = "win.rs")]', {"windows"}),
                 ("", 'if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {', {"windows"}),
                 ("[target.'cfg(windows)'.dependencies]\na = 1", "[target.'cfg(windows)'.dependencies]\na = 2", {"windows"}),
+                ('#[cfg(not(unix))]\nfn dir_identity_match() { let a = 1; }', '#[cfg(not(unix))]\nfn dir_identity_match() { let a = 2; }', {"windows"}),
+                ('#[cfg(unix)]\nfn posix() { let a = 1; }', '#[cfg(unix)]\nfn posix() { let a = 2; }', {"linux", "macos"}),
+                ('#[cfg(all(unix, not(target_os = "macos")))]\nfn linux_only() { let a = 1; }', '#[cfg(all(unix, not(target_os = "macos")))]\nfn linux_only() { let a = 2; }', {"linux"}),
+                ('#[cfg(not(target_os = "macos"))]\nfn non_mac() { let a = 1; }', '#[cfg(not(target_os = "macos"))]\nfn non_mac() { let a = 2; }', {"linux", "windows"}),
+                ('#[cfg(all(not(unix), test))]\nfn win_test() { let a = 1; }', '#[cfg(all(not(unix), test))]\nfn win_test() { let a = 2; }', {"windows"}),
+                ("", 'if cfg!(not(unix)) {}', {"windows"}),
+                ("", '#[cfg_attr(not(unix), allow(dead_code))]', {"windows"}),
+                ("[target.'cfg(not(unix))'.dependencies]\na = 1", "[target.'cfg(not(unix))'.dependencies]\na = 2", {"windows"}),
             ]
             paths = [f"crates/ardia-state/src/{index}.rs" for index in range(len(cases))]
             (root / paths[0]).parent.mkdir(parents=True)
@@ -1591,6 +1599,45 @@ class ScopeTest(unittest.TestCase):
                 self.assertEqual(scope["windows_shards"], [1])
                 self.assertEqual(scope["run_macos"], "macos" in platforms)
                 self.assertEqual(scope["run_linux_os"], "linux" in platforms)
+
+    def test_body_only_edit_in_cfg_gated_child_module_schedules_parent_platform(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.planner, "ROOT", Path(directory)):
+            root = Path(directory)
+            def git(*args):
+                subprocess.run(["git", "-c", "user.email=test@example.org", "-c", "user.name=test", "-c", "commit.gpgsign=false", *args], cwd=root, check=True)
+            git("init", "-q")
+            files = {
+                "crates/ardia-app/Cargo.toml": '[package]\nname = "ardia-app"\n',
+                "crates/ardia-app/src/lib.rs": "pub mod notifications;\n#[cfg(windows)]\nmod nested;\n#[cfg(unix)]\nmod posix_child;\n",
+                "crates/ardia-app/src/notifications.rs": '#[cfg(windows)]\n#[path = "notifications_toast.rs"]\npub mod toast;\n',
+                "crates/ardia-app/src/notifications_toast.rs": "pub fn post() -> u32 { 1 }\n",
+                "crates/ardia-app/src/nested/mod.rs": "pub mod leaf;\n",
+                "crates/ardia-app/src/nested/leaf.rs": "pub fn hit() -> u32 { 1 }\n",
+                "crates/ardia-app/src/posix_child.rs": "pub fn check() -> u32 { 1 }\n",
+            }
+            for rel, content in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(content)
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            (root / "crates/ardia-app/src/notifications_toast.rs").write_text("pub fn post() -> u32 { 2 }\n")
+            (root / "crates/ardia-app/src/nested/leaf.rs").write_text("pub fn hit() -> u32 { 2 }\n")
+            (root / "crates/ardia-app/src/posix_child.rs").write_text("pub fn check() -> u32 { 2 }\n")
+            git("add", "-A")
+            git("commit", "-qm", "edit")
+            changed = [
+                "crates/ardia-app/src/notifications_toast.rs",
+                "crates/ardia-app/src/nested/leaf.rs",
+                "crates/ardia-app/src/posix_child.rs",
+            ]
+            changes = self.planner.code_changes("HEAD^", changed)
+            self.assertEqual(changes["crates/ardia-app/src/notifications_toast.rs"], {"windows"})
+            self.assertEqual(changes["crates/ardia-app/src/nested/leaf.rs"], {"windows"})
+            self.assertEqual(changes["crates/ardia-app/src/posix_child.rs"], {"linux", "macos"})
+            toast_scope = self.planner.plan(self.packages, ["crates/ardia-app/src/notifications_toast.rs"], changes={"crates/ardia-app/src/notifications_toast.rs": changes["crates/ardia-app/src/notifications_toast.rs"]})
+            self.assertTrue(toast_scope["run_windows_lint"] and toast_scope["run_windows_tests"])
+            self.assertEqual(toast_scope["windows_tests"], "focused")
+            self.assertFalse(toast_scope["run_macos"])
 
     def test_app_only_and_macos_only(self):
         scope = self.plan("crates/ardia-app/src/pane_macos.rs", "crates/ardia-app/swift/translate/Pane.swift")

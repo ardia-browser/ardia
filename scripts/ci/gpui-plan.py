@@ -44,8 +44,14 @@ MAC_BUNDLE = (
     "scripts/release/gpui-*", "*/resources/*", "*/icons/*", "*.icns", "*.xcassets/*", "*.swift", "*.mm",
 )
 BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpui_macos", "gpui_apple", "ardia-webkit"}}
+ALL_OS = frozenset(BACKENDS)
 WINDOWS_SHARDS = 4
-CFG = re.compile(r'#(!?)\[cfg\(([^\]]+)\)\]|\bcfg(?:_attr)?!?\([^;{}\]]+\)|CARGO_CFG_TARGET_(?:OS|FAMILY)\b[^\n]*')
+CFG = re.compile(r'#(!?)\[cfg\(([^\]]+)\)\]|\bcfg(?:_attr)?!?\(|CARGO_CFG_TARGET_(?:OS|FAMILY)\b[^\n]*')
+CFG_TOKEN = re.compile(r'\w+|"(?:[^"\\]|\\.)*"|[(),=]')
+MODULE = re.compile(r"\bmod\s+(\w+)\s*([;{])")
+INCLUDED_SOURCE = re.compile(r'\binclude!\s*\(\s*"([^"]+\.rs)"\s*\)')
+INNER_CFG = re.compile(r"#!\[cfg\(([^\]]+)\)\]")
+OUTER_CFG = re.compile(r"#\[cfg\(([^\]]+)\)\]")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
@@ -94,18 +100,159 @@ def reverse_closure(packages, touched):
         scoped |= dependents
 
 
+def balanced_parens(text, open_pos):
+    depth = 0
+    in_str = False
+    escaped = False
+    for index in range(open_pos, len(text)):
+        ch = text[index]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return len(text) - 1
+
+
+def first_arg(expr):
+    depth = 0
+    in_str = False
+    escaped = False
+    for index, ch in enumerate(expr):
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            return expr[:index]
+    return expr
+
+
+def parse_cfg(tokens, at=0):
+    name = tokens[at]
+    if at + 1 < len(tokens) and tokens[at + 1] == "=":
+        return ("=", name, tokens[at + 2].strip('"')), at + 3
+    if at + 1 < len(tokens) and tokens[at + 1] == "(":
+        children, at = [], at + 2
+        while tokens[at] != ")":
+            child, at = parse_cfg(tokens, at)
+            children.append(child)
+            if tokens[at] == ",":
+                at += 1
+        return (name, children), at + 1
+    return ("?", name), at + 1
+
+
+def eval_cfg(predicate, os_name):
+    kind = predicate[0]
+    if kind == "?":
+        if predicate[1] == "unix":
+            hit = os_name in ("linux", "macos")
+            return hit, not hit
+        if predicate[1] == "windows":
+            hit = os_name == "windows"
+            return hit, not hit
+        return True, True
+    if kind == "=":
+        key, value = predicate[1], predicate[2]
+        if key == "target_os":
+            hit = os_name == value
+            return hit, not hit
+        if key == "target_family":
+            hit = (os_name in ("linux", "macos")) if value == "unix" else (os_name == value)
+            return hit, not hit
+        return True, True
+    if kind == "not":
+        if len(predicate[1]) != 1:
+            return True, True
+        can_true, can_false = eval_cfg(predicate[1][0], os_name)
+        return can_false, can_true
+    if kind == "all":
+        results = [eval_cfg(child, os_name) for child in predicate[1]]
+        return all(r[0] for r in results), any(r[1] for r in results)
+    if kind == "any":
+        results = [eval_cfg(child, os_name) for child in predicate[1]]
+        return any(r[0] for r in results), all(r[1] for r in results)
+    return True, True
+
+
+def cfg_allowed_os(condition):
+    tokens = CFG_TOKEN.findall(condition)
+    if not tokens:
+        return ALL_OS
+    try:
+        predicate, at = parse_cfg(tokens)
+    except IndexError:
+        return ALL_OS
+    if at != len(tokens):
+        return ALL_OS
+    return frozenset(os_name for os_name in ALL_OS if eval_cfg(predicate, os_name)[0])
+
+
+def cfg_platforms(condition):
+    tokens = CFG_TOKEN.findall(condition)
+    if not tokens:
+        return set()
+    try:
+        predicate, at = parse_cfg(tokens)
+    except IndexError:
+        return set()
+    if at != len(tokens):
+        return set()
+    evaluated = {os_name: eval_cfg(predicate, os_name) for os_name in ALL_OS}
+    matching = {os_name for os_name, (can_true, _) in evaluated.items() if can_true}
+    if matching != ALL_OS:
+        return matching
+    return {os_name for os_name, (_, can_false) in evaluated.items() if not can_false}
+
+
 def changed_platforms(text, ranges, brace_end):
     lines = [0, *(match.end() for match in re.finditer("\n", text)), len(text)]
     edits = [(lines[start - 1], lines[start - 1 + count]) for start, count in ranges if count]
     platforms = set()
     for match in CFG.finditer(text):
-        targets = {os_name for os_name in BACKENDS if re.search(rf"\b{os_name}\b", match[0])}
+        start, end = match.span()
+        raw = match[0]
+        if match[2] is not None:
+            targets = cfg_platforms(match[2])
+        elif raw.startswith("CARGO_CFG_TARGET_"):
+            targets = {os_name for os_name in BACKENDS if re.search(rf"\b{os_name}\b", raw)}
+            if re.search(r"\bunix\b", raw):
+                targets.update(("linux", "macos"))
+            if not targets:
+                targets = set(ALL_OS)
+        else:
+            close = balanced_parens(text, end - 1)
+            end = close + 1
+            inner = text[match.end():close]
+            expr = first_arg(inner) if raw.startswith("cfg_attr") else inner
+            targets = cfg_platforms(expr)
         if not targets:
             continue
-        start, end = match.span()
         if match[1] == "!":
             end = len(text)
-        elif match[2] is not None or match[0].startswith("cfg!"):
+        elif match[2] is not None or raw.startswith("cfg!"):
             body = re.search(r"[;{}]", text[end:])
             if body:
                 pos = end + body.start()
@@ -115,14 +262,178 @@ def changed_platforms(text, ranges, brace_end):
             end = end + next_table.start() if next_table else len(text)
         if any(left < end and right > start for left, right in edits):
             platforms.update(targets)
-            if re.search(r'not\(\s*target_os\s*=\s*"macos"', match[0]):
-                platforms.update(("linux", "windows"))
     return platforms
+
+
+def attributes_before(text, offset):
+    start = text.rfind("\n", 0, offset) + 1
+    lines = [text[start:offset]]
+    unclosed = 0
+    while start > 0:
+        previous = text.rfind("\n", 0, start - 1) + 1
+        line = text[previous:start - 1].strip()
+        if not unclosed and not (line.startswith("#[") or line.endswith("]")):
+            break
+        unclosed += line.count("]") - line.count("[")
+        lines.insert(0, line)
+        start = previous
+    return "\n".join(lines)
+
+
+def attr_allowed_os(attributes):
+    allowed = ALL_OS
+    for condition in OUTER_CFG.findall(attributes):
+        allowed = allowed & cfg_allowed_os(condition)
+    return allowed
+
+
+def file_inner_allowed_os(text):
+    allowed = ALL_OS
+    for condition in INNER_CFG.findall(text):
+        allowed = allowed & cfg_allowed_os(condition)
+    return allowed
+
+
+def git_read_files(revision, paths):
+    if not paths:
+        return {}
+    query = "".join(f"{revision}:{path}\n" for path in paths).encode()
+    raw = subprocess.check_output(["git", "cat-file", "--batch"], input=query, cwd=ROOT)
+    contents = {}
+    pos = 0
+    for path in paths:
+        newline = raw.index(b"\n", pos)
+        header = raw[pos:newline].decode("utf-8", "replace")
+        pos = newline + 1
+        if header.endswith(" missing"):
+            continue
+        size = int(header.rsplit(" ", 1)[1])
+        contents[path] = raw[pos:pos + size].decode("utf-8", "replace")
+        pos += size + 1
+    return contents
+
+
+def crate_dir_for(path, tree_files):
+    parts = path.split("/")
+    for depth in range(len(parts) - 1, 0, -1):
+        prefix = "/".join(parts[:depth])
+        if f"{prefix}/Cargo.toml" in tree_files:
+            return prefix
+    if "src" in parts:
+        return "/".join(parts[:parts.index("src")])
+    return "/".join(parts[:-1])
+
+
+def module_allowed_os(revision, crate_dir, tree_files, brace_end):
+    prefix = f"{crate_dir}/" if crate_dir else ""
+    rs_files = sorted(path for path in tree_files if path.startswith(prefix) and path.endswith(".rs"))
+    if not rs_files:
+        return {}
+    manifest_path = f"{prefix}Cargo.toml"
+    to_read = list(rs_files)
+    if manifest_path in tree_files:
+        to_read.append(manifest_path)
+    contents = git_read_files(revision, to_read)
+    rs_set = set(rs_files)
+    roots = set()
+    if manifest_path in contents:
+        for rel in re.findall(r'^path\s*=\s*"([^"]+\.rs)"', contents[manifest_path], re.MULTILINE):
+            candidate = os.path.normpath(f"{prefix}{rel}").replace("\\", "/")
+            if candidate in rs_set:
+                roots.add(candidate)
+    for default in ("build.rs", "src/lib.rs", "src/main.rs"):
+        candidate = f"{prefix}{default}"
+        if candidate in rs_set:
+            roots.add(candidate)
+    for path in rs_files:
+        rel = path[len(prefix):]
+        rel_parts = rel.split("/")
+        if rel_parts[0] in ("tests", "benches", "examples") and (len(rel_parts) == 2 or (len(rel_parts) == 3 and rel_parts[2] == "main.rs")):
+            roots.add(path)
+        elif len(rel_parts) == 3 and rel_parts[:2] == ["src", "bin"]:
+            roots.add(path)
+        elif len(rel_parts) == 4 and rel_parts[:2] == ["src", "bin"] and rel_parts[3] == "main.rs":
+            roots.add(path)
+    if not roots:
+        roots = set(rs_files)
+    reached = {}
+
+    def walk(path, allowed, folder):
+        if path not in contents or not allowed:
+            return
+        text = contents[path]
+        effective = allowed & file_inner_allowed_os(text)
+        if not effective:
+            return
+        previous = reached.get(path, frozenset())
+        combined = previous | effective
+        if combined == previous:
+            return
+        reached[path] = combined
+        modules = [(found, attributes_before(text, found.start())) for found in MODULE.finditer(text)]
+        inline = [
+            (found.end() - 1, brace_end(text, found.end() - 1), found.group(1), attr_allowed_os(attributes))
+            for found, attributes in modules if found.group(2) == "{"
+        ]
+        for found, attributes in modules:
+            if found.group(2) != ";":
+                continue
+            name = found.group(1)
+            enclosing = sorted((m for m in inline if m[0] < found.start() < m[1]), key=lambda m: m[0])
+            scope = "/".join(part for part in [folder, *(m[2] for m in enclosing)] if part)
+            child_allowed = effective & attr_allowed_os(attributes)
+            for m in enclosing:
+                child_allowed = child_allowed & m[3]
+            named = re.search(r'#\[path\s*=\s*"([^"]+)"\]', attributes)
+            parent_dir = os.path.dirname(path)
+            base = scope if enclosing else parent_dir
+            if named:
+                candidates = [os.path.normpath(f"{base}/{named.group(1)}" if base else named.group(1)).replace("\\", "/")]
+            else:
+                candidates = [
+                    f"{scope}/{name}.rs" if scope else f"{name}.rs",
+                    f"{scope}/{name}/mod.rs" if scope else f"{name}/mod.rs",
+                ]
+            for child in candidates:
+                if child in contents:
+                    next_folder = os.path.dirname(child) if named or child.endswith("/mod.rs") else child[:-3]
+                    walk(child, child_allowed, next_folder)
+        for found in INCLUDED_SOURCE.finditer(text):
+            parent_dir = os.path.dirname(path)
+            inc = os.path.normpath(f"{parent_dir}/{found.group(1)}" if parent_dir else found.group(1)).replace("\\", "/")
+            if inc in contents:
+                walk(inc, effective & attr_allowed_os(attributes_before(text, found.start())), folder)
+
+    for start in sorted(roots):
+        walk(start, ALL_OS, os.path.dirname(start))
+    return reached
 
 
 def code_changes(base, paths):
     brace_end = runpy.run_path(str(Path(__file__).with_name("gpui-tests.py")))["brace_end"]
     changes = {}
+    trees = {}
+    gates = {}
+
+    def tree_for(revision):
+        if revision not in trees:
+            listed = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", revision], cwd=ROOT)
+            trees[revision] = {os.fsdecode(p) for p in listed.split(b"\0") if p}
+        return trees[revision]
+
+    def file_gate(revision, path):
+        if not path.endswith(".rs"):
+            return set()
+        tree_files = tree_for(revision)
+        if path not in tree_files:
+            return set()
+        crate_dir = crate_dir_for(path, tree_files)
+        key = (revision, crate_dir)
+        if key not in gates:
+            gates[key] = module_allowed_os(revision, crate_dir, tree_files, brace_end)
+        allowed = gates[key].get(path)
+        return set(allowed) if allowed and allowed != ALL_OS else set()
+
     for path in paths:
         if platform_path(path) or not matches(path, ("*.rs", "*Cargo.toml")):
             continue
@@ -136,6 +447,7 @@ def code_changes(base, paths):
             if ranges:
                 text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT)
                 platforms |= changed_platforms(text.decode("utf-8", "replace"), ranges, brace_end)
+                platforms |= file_gate(revision, path)
         if platforms:
             changes[path] = platforms
     return changes

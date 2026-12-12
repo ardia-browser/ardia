@@ -546,9 +546,7 @@ fn a_pinned_section_of_only_live_folders_folds_and_a_new_pin_opens_it(cx: &mut T
         }),
         ..FolderData::default()
     };
-    crate::sidebar::live_folders::publish(crate::sidebar::live_folders::LiveFeed {
-        folders: vec![(live, data)],
-    });
+    browser.host.set_live_folder(live, data);
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "pinned-fold").is_some(),
@@ -569,7 +567,6 @@ fn a_pinned_section_of_only_live_folders_folds_and_a_new_pin_opens_it(cx: &mut T
         .state()
         .profile(profile.as_str())
         .and_then(|p| p.pinned_collapsed);
-    crate::sidebar::live_folders::publish(crate::sidebar::live_folders::LiveFeed::default());
     assert_eq!(
         collapsed,
         Some(false),

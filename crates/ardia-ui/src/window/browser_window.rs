@@ -5514,7 +5514,7 @@ impl BrowserWindowView {
             let target = back.unwrap_or_else(|| self.focus.clone());
             window.defer(cx, move |window, cx| window.focus(&target, cx));
         }
-        crate::live::feed::publish_for(&self.host);
+        self.ui.live_feed = crate::live::feed::for_host(self.host.as_ref(), cx);
         crate::chrome_slots::sync_thread(cx);
         let state = Arc::clone(&self.state);
         let Some(browser) = state.window(self.window_id.as_str()).cloned() else {

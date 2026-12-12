@@ -89,6 +89,16 @@ pub fn tile_letters_of(tab: &Tab) -> String {
         .unwrap_or_else(|| site_letter_of(tab))
 }
 
+pub fn letters_face(letters: String) -> gpui::Div {
+    div()
+        .debug_selector(|| format!("tile-letter-face:{letters}"))
+        .child(letters)
+}
+
+pub fn tab_letters_face(tab: &Tab) -> gpui::Div {
+    letters_face(tile_letters_of(tab))
+}
+
 pub fn shows_tile_letters(state: &BrowserState, tab: &Tab) -> bool {
     state.settings.minimalism_mode
         && state.settings.minimalism_pinned_icons
@@ -283,6 +293,7 @@ impl Render for LettersView {
             .child(text_field_box(&p, false).child(self.input.clone()))
             .child(
                 div()
+                    .debug_selector(|| format!("tile-letters-site:{}", self.site_letter))
                     .text_size(px(crate::primitives::tokens::type_size::caption()))
                     .text_color(p.text_tertiary)
                     .child(letters_hint(&draft, &self.site_letter)),

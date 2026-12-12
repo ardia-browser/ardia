@@ -4682,15 +4682,13 @@ mod integration {
         })
         .unwrap();
 
+        let mut probe = RenderImage::new(smallvec::smallvec![image::Frame::new(
+            image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 255]))
+        )]);
+        probe.id = id;
         let probe_in = |cx: &mut crate::TestAppContext| {
-            cx.update_window(handle, |_, window, _| {
-                let mut probe = RenderImage::new(smallvec::smallvec![image::Frame::new(
-                    image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 255]))
-                )]);
-                probe.id = id;
-                window.has_image_atlas_entry(&probe)
-            })
-            .unwrap()
+            cx.update_window(handle, |_, window, _| window.has_image_atlas_entry(&probe))
+                .unwrap()
         };
         assert!(probe_in(cx));
         let has_layer_frame = cx

@@ -105,6 +105,14 @@ mod tests {
             .unwrap()
     }
 
+    fn atlas_probe(id: gpui::ImageId) -> RenderImage {
+        let mut probe = RenderImage::new(smallvec::smallvec![image::Frame::new(
+            image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 255]))
+        )]);
+        probe.id = id;
+        probe
+    }
+
     #[gpui::test]
     fn shared_encoded_image_is_reclaimed_only_after_last_owner_drops_without_retiring(
         cx: &mut gpui::TestAppContext,
@@ -123,7 +131,7 @@ mod tests {
         redraw(handle, cx);
 
         let decoded = decoded_image(handle, &encoded, cx);
-        let check_id = decoded.id;
+        let check_probe = atlas_probe(decoded.id);
         cx.read(|cx| assert!(probe.is_asset_cached(cx)));
         assert!(atlas_has(handle, &decoded, cx));
         drop(decoded);
@@ -151,16 +159,10 @@ mod tests {
                 "releasing the final owner must reclaim the decoded asset without a manual retire"
             );
         });
-        let has_tile = cx
-            .update_window(handle, |_, window, _| {
-                let mut probe_render = RenderImage::new(smallvec::smallvec![image::Frame::new(
-                    image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 255]))
-                )]);
-                probe_render.id = check_id;
-                window.has_image_atlas_entry(&probe_render)
-            })
-            .unwrap();
-        assert!(!has_tile, "atlas tile must be reclaimed after final drop");
+        assert!(
+            !atlas_has(handle, &check_probe, cx),
+            "atlas tile must be reclaimed after final drop"
+        );
     }
 
     #[gpui::test]
@@ -214,6 +216,73 @@ mod tests {
     }
 
     #[gpui::test]
+    fn identical_replacement_keeps_decoded_asset_when_another_window_draws_first(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let bytes = red_png([30, 90, 210, 255]);
+        let first = Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone()));
+        let probe = Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone()));
+
+        let shown = cx.add_window(|_, _| EncodedHost {
+            image: Some(Arc::clone(&first)),
+        });
+        let other = cx.add_window(|_, _| EncodedHost { image: None });
+        let shown_handle: gpui::AnyWindowHandle = shown.into();
+        let other_handle: gpui::AnyWindowHandle = other.into();
+        redraw(shown_handle, cx);
+        cx.run_until_parked();
+        redraw(shown_handle, cx);
+        redraw(other_handle, cx);
+
+        let decoded = decoded_image(shown_handle, &first, cx);
+        let original_id = decoded.id;
+        drop(decoded);
+
+        let second = Arc::new(Image::from_bytes(ImageFormat::Png, bytes));
+        shown
+            .update(cx, |host, _, _| {
+                host.image = Some(Arc::clone(&second));
+            })
+            .unwrap();
+        drop(first);
+        other.update(cx, |_, _, cx| cx.notify()).unwrap();
+        redraw(other_handle, cx);
+        cx.read(|cx| {
+            assert!(
+                probe.is_asset_cached(cx),
+                "another window drawing before the replacement renders must not evict its decoded asset"
+            );
+        });
+
+        shown.update(cx, |_, _, cx| cx.notify()).unwrap();
+        redraw(shown_handle, cx);
+        let after_replace = decoded_image(shown_handle, &second, cx);
+        assert_eq!(
+            after_replace.id, original_id,
+            "the replacement must reuse the decoded asset instead of decoding again"
+        );
+        drop(after_replace);
+
+        shown
+            .update(cx, |host, _, _| {
+                host.image = None;
+            })
+            .unwrap();
+        drop(second);
+        other.update(cx, |_, _, cx| cx.notify()).unwrap();
+        redraw(other_handle, cx);
+        cx.read(|cx| {
+            assert!(
+                probe.is_asset_cached(cx),
+                "an orphaned image waits for the window that showed it to draw again"
+            );
+        });
+        shown.update(cx, |_, _, cx| cx.notify()).unwrap();
+        redraw(shown_handle, cx);
+        cx.read(|cx| assert!(!probe.is_asset_cached(cx)));
+    }
+
+    #[gpui::test]
     fn direct_render_image_is_reclaimed_from_all_windows_after_last_owner_drops(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -236,15 +305,9 @@ mod tests {
         redraw(handle_a, cx);
         redraw(handle_b, cx);
 
+        let probe = atlas_probe(id);
         let probe_in = |handle: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
-            cx.update_window(handle, |_, window, _| {
-                let mut probe = RenderImage::new(smallvec::smallvec![image::Frame::new(
-                    image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 255]))
-                )]);
-                probe.id = id;
-                window.has_image_atlas_entry(&probe)
-            })
-            .unwrap()
+            atlas_has(handle, &probe, cx)
         };
         assert!(probe_in(handle_a, cx));
         assert!(probe_in(handle_b, cx));
@@ -325,15 +388,9 @@ mod tests {
         redraw(handle_a, cx);
         redraw(handle_b, cx);
 
+        let probe = atlas_probe(id);
         let probe_in = |handle: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
-            cx.update_window(handle, |_, window, _| {
-                let mut probe = RenderImage::new(smallvec::smallvec![image::Frame::new(
-                    image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 255]))
-                )]);
-                probe.id = id;
-                window.has_image_atlas_entry(&probe)
-            })
-            .unwrap()
+            atlas_has(handle, &probe, cx)
         };
         assert!(probe_in(handle_a, cx));
         assert!(probe_in(handle_b, cx));

@@ -4730,6 +4730,7 @@ impl Window {
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
         let draw_start = self.measures_frames().then(Instant::now);
         self.draw_phases = None;
+        cx.note_dropped_images();
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]

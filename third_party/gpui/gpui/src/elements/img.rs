@@ -540,7 +540,7 @@ impl ImageSource {
             ImageSource::Custom(loading_fn) => loading_fn(window, cx),
             ImageSource::Render(data) => Some(Ok(data.to_owned())),
             ImageSource::Image(data) => {
-                cx.track_image(data);
+                cx.track_image(data, window.window_handle().window_id());
                 window.use_asset::<AssetLogger<ImageDecoder>>(data, cx)
             }
         }
@@ -563,7 +563,7 @@ impl ImageSource {
             ImageSource::Custom(loading_fn) => loading_fn(window, cx),
             ImageSource::Render(data) => Some(Ok(data.to_owned())),
             ImageSource::Image(data) => {
-                cx.track_image(data);
+                cx.track_image(data, window.window_handle().window_id());
                 window.get_asset::<AssetLogger<ImageDecoder>>(data, cx)
             }
         }

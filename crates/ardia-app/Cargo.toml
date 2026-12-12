@@ -84,9 +84,6 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 test-build = []
 attached-harness = ["gpui_platform/x11"]
 
-[build-dependencies]
-serde_json.workspace = true
-
 [dev-dependencies]
 tempfile = "3"
 ed25519-dalek = { version = "2", default-features = false }

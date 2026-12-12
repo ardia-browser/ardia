@@ -1368,3 +1368,46 @@ test("the extension tab home rule rejects every guard it targets when that guard
   const commented = sources.windows.replace(/(if \(from == target\) \{\s*return true;\s*\})/, "/* $1 */");
   assert.deepEqual(extensionTabHomeBreaks({ ...sources, windows: commented }), ["windows: PlaceTab never moves a tab into the Browser it lives in"]);
 });
+
+const waylandClient = "third_party/gpui/gpui_linux/src/linux/wayland/client.rs";
+
+function sharedSeatDeviceBreaks(source) {
+  const code = withoutComments(source.split(/#\[cfg\(test\)\]\s*mod tests \{/)[0]).replace(/\s+/g, " ");
+  const helper = code.match(/\bfn seat_selection_devices\([^)]*\) -> SeatSelectionDevices \{(.*?)\n?\} (?:fn|pub|impl|struct|enum|type|const|static)\b/)?.[1] ?? "";
+  const rest = code.replace(helper, "");
+  const write = code.match(/\bpub\(crate\) fn write_to_clipboard\(&self, item: gpui::ClipboardItem\) \{(.*?)pub\(crate\) fn read_from_primary/)?.[1] ?? "";
+  const rules = {
+    "GPUI asks for a seat's data or primary selection device only in seat_selection_devices":
+      !/\.get_data_device\(|primary_selection_manager[^;]*\.get_device\(|manager\.get_device\(/.test(rest) && /\.get_data_device\(/.test(helper),
+    "seat_selection_devices makes no device on a display GPUI shares with Chromium":
+      /^ ?if shares_host_display \{ return \(None, None\); \}/.test(helper),
+    "GPUI says it shares the display when it attaches to Chromium's":
+      /\bseat_selection_devices\( ?host\.is_some\(\),/.test(code),
+    "GPUI offers a drag to the platform only while it has a data device to start it on":
+      /\bpub fn can_start_external_drag\(&self\) -> bool \{ self\.0\.upgrade\(\)\.is_some_and\(\|client\| \{ let state = client\.borrow\(\); state\.globals\.data_device_manager\.is_some\(\) && state\.data_device\.is_some\(\) \}\) \}/.test(code),
+    "a copy on a shared display goes to the host that owns the data device":
+      write.indexOf("if write_clipboard_through_host(host, &item) { return; }") >= 0 &&
+      write.indexOf("if write_clipboard_through_host(host, &item) { return; }") < write.indexOf(".set_selection("),
+  };
+  return Object.entries(rules).filter(([, kept]) => !kept).map(([rule]) => rule);
+}
+
+const sharedSeatReverts = [
+  ["GPUI asks for a seat's data or primary selection device only in seat_selection_devices", /let \(data_device, primary_selection\) = seat_selection_devices\(/, "let stray = globals.data_device_manager.as_ref().map(|m| m.get_data_device(&seat, &qh, ()));\n        let (data_device, primary_selection) = seat_selection_devices("],
+  ["seat_selection_devices makes no device on a display GPUI shares with Chromium", /if shares_host_display \{\s*return \(None, None\);\s*\}\s*/],
+  ["GPUI says it shares the display when it attaches to Chromium's", /seat_selection_devices\(\s*host\.is_some\(\),/, "seat_selection_devices(\n            false,"],
+  ["GPUI offers a drag to the platform only while it has a data device to start it on", /&& state\.data_device\.is_some\(\)/, ""],
+  ["a copy on a shared display goes to the host that owns the data device", /if write_clipboard_through_host\(host, &item\) \{\s*return;\s*\}\s*/],
+];
+
+test("GPUI on Chromium's shared Wayland display leaves the seat one data device, Chromium's, and copies through it", () => {
+  assert.deepEqual(sharedSeatDeviceBreaks(read(waylandClient)), [], "mutter keeps only a client's last wl_data_device and Hyprland only its first, so a second device in the shared connection starves one side of every selection (#8794, #7658)");
+});
+
+test("the shared seat device rule rejects every guard it targets when that guard is reverted", () => {
+  const source = read(waylandClient);
+  for (const [rule, guard, replacement = ""] of sharedSeatReverts) {
+    assert.match(source, guard, `the ${rule} guard moved; update its revert`);
+    assert.deepEqual(sharedSeatDeviceBreaks(source.replace(guard, replacement)), [rule]);
+  }
+});

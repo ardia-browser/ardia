@@ -481,6 +481,24 @@ impl Emit {
         (self.0)(msg, window, cx);
     }
 
+    pub fn open_url_bar_menu(
+        &self,
+        tab: TabId,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let sink = Rc::clone(&self.0);
+        crate::primitives::text_input::with_clipboard_text(window, cx, move |text, window, cx| {
+            let paste = text.and_then(|text| ardia_state::omnibox::classify_paste(&text));
+            sink(
+                Msg::Menu(Some((MenuTarget::UrlBar(tab, paste), position))),
+                window,
+                cx,
+            );
+        });
+    }
+
     pub fn defer(&self, msg: Msg, window: &mut Window, cx: &mut App) {
         let sink = Rc::clone(&self.0);
         window.defer(cx, move |window, cx| sink(msg, window, cx));

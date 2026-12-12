@@ -134,7 +134,7 @@ const HIDDEN_CHARS: [(char, char); 12] = [
     ('\u{e0100}', '\u{e01ef}'),
 ];
 pub const APP_SCHEME: &str = "ardia";
-const APP_PAGES: [&str; 3] = ["history", "bookmarks", "downloads"];
+const APP_PAGES: [&str; 4] = ["history", "bookmarks", "reading-list", "downloads"];
 
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')

@@ -420,6 +420,8 @@ export function toggleCurrentInReadingList() {
     if (removeFromReadingList(url)) {
       haptic("detent");
       showToast("Removed from Reading List", "checkmark");
+    } else {
+      showToast("Couldn't update Reading List", "warning");
     }
     return;
   }
@@ -431,6 +433,8 @@ export function toggleCurrentInReadingList() {
       icon: "checkmark",
       action: { label: actionWords.show, run: () => openLibrary("readingList") },
     });
+  } else if (outcome === "invalid") {
+    showToast("Couldn't save to Reading List", "warning");
   }
 }
 

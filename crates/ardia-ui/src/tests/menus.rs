@@ -39,6 +39,7 @@ fn the_tab_menu_matches_the_old_sections(cx: &mut TestAppContext) {
             "Pin Tab",
             "Move to",
             "Bookmark Tab…",
+            "Add to Reading List",
             "-",
             "Customize",
             "Sleep Other Tabs",

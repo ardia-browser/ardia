@@ -260,7 +260,7 @@ public actor SyncEngine {
     try checkLive()
     try load()
     try mutate("companionSaveReadingListItem", ReadingListSaveInput(profile: profileSyncId, u: url, t: title, a: addedAt.millisecondsSince1970, r: readAt?.millisecondsSince1970))
-    return try? currentView()
+    return try? persistCurrentView()
   }
 
   @discardableResult
@@ -268,12 +268,17 @@ public actor SyncEngine {
     try checkLive()
     try load()
     try mutate("companionRemoveReadingListItem", ReadingListRemoveInput(profile: profileSyncId, u: url))
-    return try? currentView()
+    return try? persistCurrentView()
   }
 
-  private func currentView() throws -> SyncSnapshot {
+  private func persistCurrentView() throws -> SyncSnapshot {
     let json = try script().call(.sync, "companionView")
-    return try Self.decoder.decode(SyncSnapshot.self, from: Data(json.utf8))
+    var view = try Self.decoder.decode(SyncSnapshot.self, from: Data(json.utf8))
+    if case .read(let previous) = cachedSnapshot() {
+      view.syncedAt = previous.syncedAt
+    }
+    try? host.files.writeSealed(Self.encoder.encode(view), to: host.files.snapshotURL, keys: host.keys, fileId: SyncFiles.snapshotFile)
+    return view
   }
 
   public func sealPassword(_ password: String, origin: String, username: String) throws -> String {

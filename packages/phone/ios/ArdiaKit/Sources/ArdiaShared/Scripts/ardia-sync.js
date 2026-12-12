@@ -2748,6 +2748,7 @@ function fromLegacy   (value   )    {
 });
 __define("packages/sync/src/companion/readingList.ts", function (exports, __require) {
   __export(exports, "MAX_READING_LIST_ITEMS", () => MAX_READING_LIST_ITEMS);
+  __export(exports, "MAX_READING_LIST_URL_CHARS", () => MAX_READING_LIST_URL_CHARS);
   __export(exports, "dropReadingList", () => dropReadingList);
   __export(exports, "readingListItems", () => readingListItems);
   __export(exports, "readingListAdapter", () => readingListAdapter);
@@ -2761,10 +2762,12 @@ const { loaded, save } = __require("packages/sync/src/companion/state.ts");
 const { dataOwner, liveProfiles } = __require("packages/sync/src/companion/view.ts");
 
 const MAX_READING_LIST_ITEMS = 2_000;
+const MAX_READING_LIST_URL_CHARS = 2_048;
 
                                                                                                          
 
 const str = (v         , fallback = "") => (typeof v === "string" ? v : fallback);
+const isReadingListUrl = (url        ) => isWebUrl(url) && url.trim() === url && [...url].length <= MAX_READING_LIST_URL_CHARS;
 const sameValue = (a         , b                  ) => {
   if (!a || typeof a !== "object") return false;
   const record = a                           ;
@@ -2783,7 +2786,7 @@ function readingListItems(scope                        , pending                
     for (const [k, v] of visible(scope, "rl:")) {
       const item = v                    ;
       const url = fromLegacy(k.slice(3));
-      if (!item || typeof item !== "object" || !isWebUrl(url)) continue;
+      if (!item || typeof item !== "object" || !isReadingListUrl(url)) continue;
       const addedAt = typeof item.a === "number" && Number.isFinite(item.a) ? item.a : 0;
       const readAt = typeof item.r === "number" && Number.isFinite(item.r) ? item.r : null;
       byUrl.set(url, { url, title: str(item.t), addedAt, readAt });
@@ -2794,7 +2797,7 @@ function readingListItems(scope                        , pending                
       if (op.scope !== scopeName) continue;
       if (op.op === "remove") {
         byUrl.delete(op.url);
-      } else if (isWebUrl(op.url)) {
+      } else if (isReadingListUrl(op.url)) {
         const addedAt = typeof op.value.a === "number" && Number.isFinite(op.value.a) ? op.value.a : 0;
         const readAt = typeof op.value.r === "number" && Number.isFinite(op.value.r) ? op.value.r : null;
         byUrl.set(op.url, { url: op.url, title: str(op.value.t), addedAt, readAt });
@@ -2824,7 +2827,7 @@ function readingListAdapter(ctx                    )          {
       for (const o of ops) {
         const key = `rl:${o.url}`;
         if (o.op === "save") {
-          if (!isWebUrl(o.url)) {
+          if (!isReadingListUrl(o.url)) {
             settled.add(o.url);
             continue;
           }
@@ -2857,24 +2860,40 @@ function readingListAdapter(ctx                    )          {
 
 function companionSaveReadingListItem(input                                                                         ) {
   const c = loaded();
-  if (!liveProfiles(c.scopes.app).has(input.profile) || typeof input.u !== "string" || !isWebUrl(input.u)) return refused;
+  if (!liveProfiles(c.scopes.app).has(input.profile) || typeof input.u !== "string" || !isReadingListUrl(input.u)) return refused;
   const scope = profileScope(dataOwner(c.scopes.app, input.profile));
-  const list = (c.readingList ??= []).filter((o) => !(o.scope === scope && o.url === input.u));
+  const previous = c.readingList;
+  const list = (previous ?? []).filter((o) => !(o.scope === scope && o.url === input.u));
   const addedAt = typeof input.a === "number" && Number.isFinite(input.a) ? input.a : Date.now();
   const readAt = typeof input.r === "number" && Number.isFinite(input.r) ? input.r : null;
   list.push({ scope, op: "save", url: input.u, value: { t: typeof input.t === "string" ? input.t : "", a: addedAt, r: readAt } });
   c.readingList = list;
-  return { saved: save(true) };
+  try {
+    const saved = save(true);
+    if (!saved) c.readingList = previous;
+    return { saved };
+  } catch (error) {
+    c.readingList = previous;
+    throw error;
+  }
 }
 
 function companionRemoveReadingListItem(input                                ) {
   const c = loaded();
-  if (!liveProfiles(c.scopes.app).has(input.profile) || typeof input.u !== "string" || !isWebUrl(input.u)) return refused;
+  if (!liveProfiles(c.scopes.app).has(input.profile) || typeof input.u !== "string" || !isReadingListUrl(input.u)) return refused;
   const scope = profileScope(dataOwner(c.scopes.app, input.profile));
-  const list = (c.readingList ??= []).filter((o) => !(o.scope === scope && o.url === input.u));
+  const previous = c.readingList;
+  const list = (previous ?? []).filter((o) => !(o.scope === scope && o.url === input.u));
   list.push({ scope, op: "remove", url: input.u });
   c.readingList = list;
-  return { saved: save(true) };
+  try {
+    const saved = save(true);
+    if (!saved) c.readingList = previous;
+    return { saved };
+  } catch (error) {
+    c.readingList = previous;
+    throw error;
+  }
 }
 
 });

@@ -2,6 +2,8 @@ import { clampText, LONGEST_TITLE } from "../../lib/inputLimits.ts";
 import type { SyncedReadingListItem } from "../../platform/sync.ts";
 import type { ReadingListRow } from "../store/browserDatabase.ts";
 
+export const MAX_READING_LIST_URL_CHARS = 2_048;
+
 export type ReadingListItem = {
   url: string;
   title: string;

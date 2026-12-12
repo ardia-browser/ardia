@@ -383,21 +383,22 @@ function ReadingListContent({ query, page }: { query: string; page: PageModifier
   if (matches && !matches.length) return noResults(trimmed, page);
   return (
     <List modifiers={listModifiers(page)}>
-      {matches
-        ? matches.map((item) => <ReadingListRow key={item.url} item={item} />)
-        : sections.map((section) => <ReadingListGroup key={section.id} title={section.title} items={section.items} />)}
+      {matches ? (
+        <ReadingListGroup title={null} items={matches} />
+      ) : (
+        sections.map((section) => <ReadingListGroup key={section.id} title={section.title} items={section.items} />)
+      )}
     </List>
   );
 }
 
-function ReadingListGroup({ title, items }: { title: string; items: readonly ReadingListItem[] }) {
+function ReadingListGroup({ title, items }: { title: string | null; items: readonly ReadingListItem[] }) {
   return (
-    <>
-      <LibrarySectionHeader title={title} />
+    <LibraryCard title={title}>
       {items.map((item) => (
         <ReadingListRow key={item.url} item={item} />
       ))}
-    </>
+    </LibraryCard>
   );
 }
 

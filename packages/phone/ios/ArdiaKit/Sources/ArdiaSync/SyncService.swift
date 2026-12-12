@@ -941,7 +941,7 @@ public final class SyncService {
     guard self.engine === engine else { return false }
     if var fresh {
       fresh.syncedAt = snapshot.syncedAt
-      if !Self.same(fresh, snapshot) { snapshot = fresh }
+      takeSnapshot(fresh, from: engine, readFromFolder: false)
     }
     Task { await runCycle() }
     return true
@@ -978,7 +978,7 @@ public final class SyncService {
     guard self.engine === engine else { return false }
     if var fresh {
       fresh.syncedAt = snapshot.syncedAt
-      if !Self.same(fresh, snapshot) { snapshot = fresh }
+      takeSnapshot(fresh, from: engine, readFromFolder: false)
     }
     Task { await runCycle() }
     return true

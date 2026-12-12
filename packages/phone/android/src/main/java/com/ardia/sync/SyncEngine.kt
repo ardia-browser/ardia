@@ -285,7 +285,7 @@ class SyncEngine(
         checkLive()
         load()
         mutate("companionSaveReadingListItem", syncJson.encodeToString(ReadingListSaveInput(profileSyncId, url, title, addedAt.toDouble(), readAt?.toDouble())))
-        return runCatching { syncJson.decodeFromString<SyncSnapshot>(script.call(SharedScript.SYNC, "companionView")) }.getOrNull()
+        return persistCurrentView()
     }
 
     @Synchronized
@@ -293,7 +293,16 @@ class SyncEngine(
         checkLive()
         load()
         mutate("companionRemoveReadingListItem", syncJson.encodeToString(ReadingListRemoveInput(profileSyncId, url)))
-        return runCatching { syncJson.decodeFromString<SyncSnapshot>(script.call(SharedScript.SYNC, "companionView")) }.getOrNull()
+        return persistCurrentView()
+    }
+
+    private fun persistCurrentView(): SyncSnapshot? {
+        val current = runCatching { syncJson.decodeFromString<SyncSnapshot>(script.call(SharedScript.SYNC, "companionView")) }.getOrNull() ?: return null
+        val stamped = current.copy(syncedAt = cachedSnapshot()?.syncedAt)
+        runCatching {
+            host.files.writeSealed(syncJson.encodeToString(stamped).toByteArray(), host.files.snapshotFile, host.keys, SyncFiles.SNAPSHOT_FILE)
+        }
+        return stamped
     }
 
     @Synchronized

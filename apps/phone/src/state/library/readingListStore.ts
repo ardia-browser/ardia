@@ -10,7 +10,7 @@ import { liveTab } from "../tabs/tabIndex";
 import { isSyncableUrl } from "../tabs/tabModels";
 import { useTabs } from "../tabs/store";
 import { countUsage } from "../telemetry/telemetry";
-import { reconcileReadingList, visibleReadingList, type ReadingListItem } from "./readingList";
+import { MAX_READING_LIST_URL_CHARS, reconcileReadingList, visibleReadingList, type ReadingListItem } from "./readingList";
 import { openFromLibrary } from "./store";
 
 type ReadingListState = {
@@ -220,14 +220,16 @@ export function useIsInReadingList(tabId: string): boolean {
   return url !== null && items.some((item) => item.url === url);
 }
 
+const isReadingListUrl = (url: string) => isSyncableUrl(url) && url.trim() === url && [...url].length <= MAX_READING_LIST_URL_CHARS;
+
 export function isUrlInReadingList(url: string): boolean {
-  if (!isSyncableUrl(url)) return false;
+  if (!isReadingListUrl(url)) return false;
   ensureLoaded();
   return useReadingList.getState().items.some((item) => item.url === url);
 }
 
 export function addToReadingList(url: string, title: string, isPrivate: boolean): "added" | "alreadySaved" | "invalid" {
-  if (isPrivate || !isSyncableUrl(url)) return "invalid";
+  if (isPrivate || !isReadingListUrl(url)) return "invalid";
   ensureLoaded();
   const scope = currentScope();
   const existing = readScope(scope).find((row) => row.url === url && row.syncState !== "pendingDelete");
@@ -253,7 +255,7 @@ export function addToReadingList(url: string, title: string, isPrivate: boolean)
 }
 
 export function removeFromReadingList(url: string): boolean {
-  if (!isSyncableUrl(url)) return false;
+  if (!isReadingListUrl(url)) return false;
   ensureLoaded();
   const scope = currentScope();
   const existing = readScope(scope).find((row) => row.url === url && row.syncState !== "pendingDelete");
@@ -275,7 +277,7 @@ export function removeFromReadingList(url: string): boolean {
 }
 
 export function setReadingListRead(url: string, read: boolean) {
-  if (!isSyncableUrl(url)) return;
+  if (useTabs.getState().incognito || !isReadingListUrl(url)) return;
   ensureLoaded();
   const scope = currentScope();
   const existing = readScope(scope).find((row) => row.url === url && row.syncState !== "pendingDelete");

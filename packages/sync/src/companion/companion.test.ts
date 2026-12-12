@@ -2630,11 +2630,11 @@ test("reading list handles offline add-then-remove, key-order-independent dedup,
   folder.add(s1, JSON.stringify({ v: 1, kind: "log", device: "foreign0000000000000000000", seq: 1, at: folder.now, ops: reorderedOps } satisfies LogFile));
   folder.now += 1000;
   await phone.cycle();
-  const logsBefore = folder.logs(s1).length;
+  const logsBefore = folder.logs(PHONE).length;
   assert.deepEqual(companionSaveReadingListItem({ profile: P1, u: foreignUrl, t: "Reordered", a: 1234, r: null }), { saved: true });
   folder.now += 1000;
   await phone.cycle();
-  assert.equal(folder.logs(s1).length, logsBefore);
+  assert.equal(folder.logs(PHONE).length, logsBefore);
   assert.equal(phone.state().readingList?.length ?? 0, 0);
 
   const manyOps = Array.from({ length: 2_005 }, (_, i) => ({

@@ -91,7 +91,8 @@ impl InternalPage {
             "newtab" => InternalPage::NewTab,
             "history" => InternalPage::History { query: text("q") },
             "bookmarks" => InternalPage::Bookmarks { query: text("q") },
-            "reading-list" | "readinglist" => InternalPage::ReadingList { query: text("q") },
+            "reading-list" => InternalPage::ReadingList { query: text("q") },
+            "readinglist" => InternalPage::ReadingList { query: text("q") },
             "downloads" => InternalPage::Downloads,
             _ => return None,
         })

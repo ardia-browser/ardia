@@ -52,10 +52,9 @@ export function LibrarySwitcher({ section, budget, chrome }: { section: LibraryS
       onResponderMove={(event) => {
         if (!dragged.current && Math.abs(event.nativeEvent.locationX - start.current) < DRAG_SLOP) return;
         dragged.current = true;
-        pick(at(event));
       }}
       onResponderRelease={(event) => {
-        if (!dragged.current) pick(at(event));
+        pick(at(event));
         dragged.current = false;
       }}
     >

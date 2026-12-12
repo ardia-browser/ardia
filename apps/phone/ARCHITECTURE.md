@@ -3130,7 +3130,7 @@ every look (#4721, from the owner's approved mockup):
   hairline divider from the title's edge). Material You keeps its own lists and tabs.
   The History / Bookmarks / Downloads switcher is `LibrarySwitcher` on both phones (in the iPhone's toolbar through
   `RNHostView`, under Android's top row): the selected segment shows its icon and name, the others only their icon,
-  and it follows a tap or a finger dragged across it, like a segmented control, with a selection haptic per change.
+  and lifting a finger selects the tab under it. The slots stay still until release so a drag can cross all three tabs.
   Every segment keeps a 44 pt touch target and is a screen-reader tab with the section's name and selected state.
   The name shows only when the switcher still fits its width (`librarySwitcherShowsName`): in the iPhone toolbar that
   is the screen less the edges, ··· and Done (`libraryToolbarSwitcherBudget`), so the menu and Done never crowd on a

@@ -61,17 +61,13 @@ Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboar
 Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
 says it has no special access. Installing an official plugin turns it on.
 
-- Nothing runs until the user turns the plugin on. Your own plugins ask first, listing **What it
-  gets**; the switch sends the access it showed, and a `plugin.json` that changed since is refused
-  until it's turned on again. Turning it on grants everything **What it gets**
-  lists (the ledger still keeps Enabled, Private Windows, Subprocesses, Ardia Data & Config, Engine
-  Services, UI Overrides, Replace the Whole Window, Show Tabs in Its Panels, Show Its Web Pages,
-  Chrome Extensions and Page Scripts and Styles apart), and never a capability the manifest doesn't
-  declare. Approval records a hash of the plugin's id,
-  name, description and declared capabilities; when a new version asks for more or renames itself,
-  the plugin stays off until it's turned on again, and a runtime already going stops as soon as Ardia
-  rediscovers the changed, broken or deleted `plugin.json`. **Enabled** can always be turned off
-  while a plugin runs, whatever its `plugin.json` now says.
+- Nothing runs until the user turns the plugin on. Once enabled, a plugin runs trusted with full
+  direct access to every host module (`ardia/fs`, `ardia/net`, `ardia/process`, `ardia/browser`,
+  `ardia/engine`, `ardia/state`, `ardia/cdp`, `ardia/chrome`, `ardia/shortcuts`, `ardia/secrets`,
+  `ardia/clipboard`, `ardia/worker`, `ardia/storage`, `ardia/theme`) without per-capability grant
+  sub-toggles, path jails, or capability-hash re-review. `capabilities` in `plugin.json` remains
+  parsed for manifest compatibility and **What it gets** disclosure. **Enabled** can always be
+  turned off while a plugin runs.
 - The official Command Line plugin's switch is also the control switch: turning it on (or installing
   it) lets the `ardia` command and the programs you let in reach the control socket, and turning it
   off or removing it shuts the socket. Its switch shows whether control is on, so control left on
@@ -86,21 +82,15 @@ says it has no special access. Installing an official plugin turns it on.
   change at a time, so a quick off and on never leaves an enabled plugin stopped. A grant that
   can't be saved is shown on the plugin's row and never kept; turning off still stops the plugin and says
   the change won't last past a restart.
-- `capabilities.fullAccess: true` is a shorthand that requests full browser access across state,
-  engine, browser, tabs, filesystem, Ardia data/config, network, subprocesses, CDP, secrets,
-  clipboard, workers, shortcuts, chrome, UI overrides, windowRoot, and tabViewport. High-blast-radius
-  grants (Subprocesses, Ardia Data & Config, Engine Services, Window Root, Tab Viewport, WebView
-  Origins, Private Windows) are only ever granted when the manifest declares them, and are listed
-  under **What it gets** before the switch is turned on.
-- Grants live in `<data>/PluginsV3/grants.json` (the grant ledger stays write-protected from plugins
-  even when Ardia Data & Config is granted).
+- Grants live in `<data>/PluginsV3/grants.json` (tracking enabled state and manifest fingerprint for
+  Settings).
 
 ## Host modules
 
 | Module | What it does |
 | --- | --- |
 | `ardia/process` | `spawn(command, args, { cwd, env, pty, cols, rows })`, `write`, `closeStdin`, `kill`, `resize`, `list`; events `output`, `exit`. Login `PATH`. Process groups + watchdog (macOS, Linux; plus `PR_SET_PDEATHSIG` on Linux), `KILL_ON_JOB_CLOSE` job objects (Windows). PTY on macOS and Linux. |
-| `ardia/fs` | `paths`, `readText`, `readBase64`, `writeText`, `writeBase64`, `stat`, `exists`, `readDir`, `mkdir`, `remove`, `rename`, `watch`/`unwatch` (event `changed`). Relative paths resolve inside the plugin's storage folder. With `capabilities.ardiaData` granted, reaches `<data>` and `<config>` while keeping `PluginsV3`, `Plugins`, `<config>/plugins`, `PluginExtensions`, `ProgramsV3`, `OfficialPlugins`, and other plugins' `PluginStorage` protected. |
+| `ardia/fs` | `paths`, `readText`, `readBase64`, `writeText`, `writeBase64`, `stat`, `exists`, `readDir`, `mkdir`, `remove`, `rename`, `watch`/`unwatch` (event `changed`). Relative paths resolve inside the plugin's storage folder; absolute and `~` paths run with the user's account access directly. |
 | `ardia/net` | Streaming `fetch` (events `chunk`, `end`), `websocket` (events `message`, `closed`), `connect` to TCP or Unix sockets (events `data`, `closed`), `send`, `close`. |
 | `ardia/storage` | Per-profile (validated against existing browser profiles) or global KV (`get`, `set`, `remove`, `keys`, `clear`, up to 64 MB per store) plus private file and append-log APIs (`readFile`, `writeFile`, `append`, `listFiles`, `removeFile`, `path`, up to 256 MB per scope, 512 MB total per plugin) under `<data>/PluginStorage/<id>/` with private permissions. When a profile is deleted, Ardia automatically wipes `<data>/PluginStorage/<id>/profiles/<profile>/` for every plugin. Local-only and excluded from Ardia Sync by default. |
 | `ardia/secrets` | `get`, `set`, `remove`, `keys` in the system keychain under `v3.<id>`, a name no manifest 2 plugin can take; in memory for hidden and scratch instances. |

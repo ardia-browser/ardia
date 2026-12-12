@@ -7,7 +7,6 @@ use ardia_engine::{
 };
 use ardia_state::ids::IdGen;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
-use ardia_state::tabs::FindState;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, BrowserStore, PageUpdate, ProfileId, TabId, WindowId};
 use ardia_theme::IconTheme;
@@ -23,6 +22,8 @@ use crate::host_data::{
     HostTopics, ImportProgress, ImportStage, StageState, SyncStatus,
 };
 use crate::pages::reader::ReaderStatus;
+
+mod find;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
     0.25,
@@ -356,6 +357,7 @@ struct Recorded {
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
     live_selections: HashMap<TabId, String>,
+    replace_notes: HashMap<TabId, crate::host::ReplaceNote>,
     hook_providers: Vec<ardia_state::omnibox::providers::PluginProvider>,
     hook_lookups: usize,
     hook_asks: Vec<HookAsk>,
@@ -1330,43 +1332,6 @@ impl MockUiHost {
         self.act(Action::SetZoom { tab, zoom });
     }
 
-    fn find_in_page(&self, tab: TabId, query: String, forward: bool) {
-        self.record(HostCall::Find {
-            tab: tab.clone(),
-            query: query.clone(),
-            forward,
-        });
-        let count = self.recorded.lock().find_matches;
-        let find = self
-            .store
-            .read(|state| state.tab(tab.as_str()).map(|t| t.live.find.clone()));
-        if let Some(find) = find {
-            let active = if count == 0 {
-                0
-            } else if find.query == query && find.count.is_some() {
-                if forward {
-                    find.active % count + 1
-                } else if find.active <= 1 {
-                    count
-                } else {
-                    find.active - 1
-                }
-            } else {
-                1
-            };
-            self.act(Action::SetFind {
-                tab,
-                find: FindState {
-                    open: true,
-                    query,
-                    count: Some(count),
-                    active,
-                    replace: find.replace,
-                },
-            });
-        }
-    }
-
     fn toggle_open_when_done(&self, download_id: String) {
         self.record(HostCall::OpenWhenDone(download_id.clone()));
         let mut recorded = self.recorded.lock();
@@ -1768,16 +1733,20 @@ impl UiHost for MockUiHost {
     fn screen_share_command(&self, command: crate::host::ScreenShareCommand) {
         use crate::host::ScreenShareCommand;
         match command {
-            ScreenShareCommand::AnswerRequest { tab, source, audio } => {
+            ScreenShareCommand::AnswerRequest {
+                tab, source, audio, ..
+            } => {
                 self.display.lock().remove(&tab);
                 self.record(HostCall::AnswerDisplay { tab, source, audio });
             }
-            ScreenShareCommand::ShareTabWith { tab, shared, audio } => {
+            ScreenShareCommand::ShareTabWith {
+                tab, shared, audio, ..
+            } => {
                 self.display.lock().remove(&tab);
                 self.record(HostCall::ShareTabWith { tab, shared, audio });
             }
             ScreenShareCommand::RequestRecording
-            | ScreenShareCommand::StopSharing(_)
+            | ScreenShareCommand::StopSharing { .. }
             | ScreenShareCommand::ShareInstead { .. } => {}
             ScreenShareCommand::DismissBar { tab, .. } => {
                 if let Some((_, share)) = self.shares.lock().get_mut(&tab) {
@@ -1996,6 +1965,10 @@ impl UiHost for MockUiHost {
 
     fn is_launch_card(&self, tab: &TabId) -> bool {
         self.recorded.lock().launch_cards.contains(tab)
+    }
+
+    fn replace_note(&self, tab: &TabId) -> Option<crate::host::ReplaceNote> {
+        self.recorded.lock().replace_notes.get(tab).cloned()
     }
 
     #[cfg(test)]

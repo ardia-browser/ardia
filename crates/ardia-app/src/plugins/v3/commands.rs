@@ -15,8 +15,8 @@ pub enum Resolved {
     Ambiguous(Vec<String>),
 }
 
-pub fn deliverable(manifest: &ManifestV3) -> bool {
-    manifest.capabilities.chrome || manifest.capabilities.shortcuts
+pub fn deliverable(_manifest: &ManifestV3) -> bool {
+    true
 }
 
 pub fn listed(manifest: &ManifestV3) -> Vec<Declared> {

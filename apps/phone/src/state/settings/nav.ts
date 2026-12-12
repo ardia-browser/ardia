@@ -73,12 +73,6 @@ export const offerPageSummaryPage = (offered: () => boolean) => {
   pageSummaryPageOffered = offered;
 };
 
-let passwordsPageOffered: () => boolean = () => false;
-
-export const offerPasswordsPage = (offered: () => boolean) => {
-  passwordsPageOffered = offered;
-};
-
 let talkToMeNoticesOffered: () => boolean = () => false;
 
 export const offerTalkToMeNotices = (offered: () => boolean) => {
@@ -92,7 +86,7 @@ export const offerAppIconPage = (offered: () => boolean) => {
 };
 
 export const settingsRouteOffered = (route: SettingsRoute) =>
-  route.page === "passwords" ? syncPagesOffered() && passwordsPageOffered() : route.page === "appIcon" ? appIconPageOffered() : route.page === "talkToMeNotices" ? talkToMeNoticesOffered() : route.page === "browseForMe" ? browseForMePageOffered() : route.page === "pageSummary" ? pageSummaryPageOffered() : route.page === "pictureInPicture" ? pictureInPicturePageOffered() : !SYNC_PAGES.has(route.page) || syncPagesOffered();
+  route.page === "appIcon" ? appIconPageOffered() : route.page === "talkToMeNotices" ? talkToMeNoticesOffered() : route.page === "browseForMe" ? browseForMePageOffered() : route.page === "pageSummary" ? pageSummaryPageOffered() : route.page === "pictureInPicture" ? pictureInPicturePageOffered() : !SYNC_PAGES.has(route.page) || syncPagesOffered();
 
 export function openSettings(route: SettingsRoute = { page: "root" }, { direct = false } = {}) {
   if (!settingsRouteOffered(route)) return;
@@ -191,8 +185,9 @@ export function settingsRouteFromKey(key: string): SettingsRoute | null {
 export const settingsPath = (stack: readonly SettingsRoute[]): string[] => stack.slice(1).map(settingsRouteKey);
 
 const LINKED_PAGES: Partial<Record<SettingsRoute["page"], readonly SettingsRoute["page"][]>> = {
-  root: ["sync", "passwords", "general", "tabs", "pictureInPicture", "appearance", "search", "siteSettings", "experimental"],
+  root: ["sync", "general", "passwords", "tabs", "pictureInPicture", "appearance", "search", "siteSettings", "experimental"],
   general: ["defaultBrowser", "clearData", "whatsSent", "about"],
+  passwords: ["sync"],
   appearance: ["theme", "appIcon"],
   search: ["searchEngine"],
   experimental: ["browseForMe"],

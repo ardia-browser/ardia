@@ -5990,27 +5990,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn screen_share_command(&self, command: ardia_ui::host::ScreenShareCommand) {
-        use ardia_ui::host::ScreenShareCommand;
-        match command {
-            ScreenShareCommand::AnswerRequest { tab, source, audio } => {
-                AppCoordinator::answer_display_request(self, &tab, source, audio);
-            }
-            ScreenShareCommand::ShareTabWith { tab, shared, audio } => {
-                AppCoordinator::share_tab_with(self, &tab, &shared, audio);
-            }
-            ScreenShareCommand::RequestRecording => {
-                crate::screen_capture::request_screen_recording();
-            }
-            ScreenShareCommand::StopSharing(capturer) => {
-                AppCoordinator::stop_sharing(self, &capturer);
-            }
-            ScreenShareCommand::ShareInstead { capturer, tab } => {
-                AppCoordinator::share_instead(self, &capturer, &tab);
-            }
-            ScreenShareCommand::DismissBar { capturer, tab } => {
-                AppCoordinator::dismiss_share_bar(self, &capturer, &tab);
-            }
-        }
+        self.run_screen_share_command(command);
     }
 
     fn display_sources(&self) -> Vec<ardia_ui::media::share::DisplaySource> {
@@ -6054,16 +6034,17 @@ impl UiHost for AppCoordinator {
     }
 
     fn media_access(&self, tab_id: &TabId) -> ardia_ui::host_data::MediaCapture {
-        self.bridge
+        let access = self
+            .bridge
             .lock()
             .runtime(tab_id)
             .media_access
-            .map(|access| ardia_ui::host_data::MediaCapture {
-                camera: access.camera,
-                microphone: access.microphone,
-                screen: access.screen,
-            })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        ardia_ui::host_data::MediaCapture {
+            camera: access.camera,
+            microphone: access.microphone,
+            screen: access.screen || self.shows_popup_screen_capture(tab_id),
+        }
     }
 
     fn content_blocker(&self) -> Option<ardia_ui::site::model::ContentBlockerView> {
@@ -6695,8 +6676,14 @@ impl UiHost for AppCoordinator {
         if self.shared_tab(tab_id) {
             return Some(ardia_ui::host_data::CaptureBadge::Screen);
         }
-        let access = self.bridge.lock().runtime(tab_id).media_access?;
-        ardia_ui::host_data::capture_badge(access.camera, access.microphone, access.screen)
+        let access = self
+            .bridge
+            .lock()
+            .runtime(tab_id)
+            .media_access
+            .unwrap_or_default();
+        let screen = access.screen || self.shows_popup_screen_capture(tab_id);
+        ardia_ui::host_data::capture_badge(access.camera, access.microphone, screen)
     }
 
     fn pin_dialog_open(&self, window_id: &WindowId) -> bool {

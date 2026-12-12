@@ -1,7 +1,7 @@
 use crate::events_pump::security_state;
-use std::collections::HashMap;
+pub use ardia_webkit::page_events::*;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use ardia_engine::{BlockedPopup, DownloadItem, SecurityInfo, Services};
 use ardia_state::actions::PageUpdate;
@@ -11,22 +11,6 @@ use serde_json::Value;
 
 use super::{certs, downloads, page};
 use crate::coordinator::AppCoordinator;
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum PageEvent {
-    ExternalApp(Value),
-    PopupBlocked {
-        id: String,
-        url: String,
-        origin: String,
-    },
-    Security(Value),
-}
-
-fn securities() -> &'static Mutex<HashMap<TabId, Value>> {
-    static MAP: OnceLock<Mutex<HashMap<TabId, Value>>> = OnceLock::new();
-    MAP.get_or_init(|| Mutex::new(HashMap::new()))
-}
 
 fn resources_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -141,7 +125,7 @@ impl AppCoordinator {
         if !page::has(tab) {
             return None;
         }
-        let value = securities().lock().ok()?.get(tab).cloned()?;
+        let value = security(tab)?;
         serde_json::from_value(value).ok()
     }
 
@@ -180,9 +164,7 @@ impl AppCoordinator {
                 let level = serde_json::from_value::<SecurityInfo>(value.clone())
                     .map(|info| info.level)
                     .unwrap_or_default();
-                if let Ok(mut map) = securities().lock() {
-                    map.insert(tab.clone(), value);
-                }
+                remember_security(tab, value);
                 self.dispatch_quietly(Action::UpdatePage {
                     tab: tab.clone(),
                     update: PageUpdate {
@@ -221,12 +203,6 @@ impl AppCoordinator {
             );
         }
         opened
-    }
-}
-
-pub fn forget_security(tab: &TabId) {
-    if let Ok(mut map) = securities().lock() {
-        map.remove(tab);
     }
 }
 

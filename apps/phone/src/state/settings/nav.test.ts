@@ -86,12 +86,15 @@ test("Browse for Me's page opens only where the phone offers it, as on iPhone, a
 test("the pages a Settings screen links to are mounted before the tap, so a pushed pane has its title from its first frame", () => {
   offerSyncPages(() => true);
   offerBrowseForMePage(() => false);
-  assert.deepEqual(settingsDestinationKeys([{ page: "root" }]), ["sync", "general", "tabs", "appearance", "search", "siteSettings", "experimental"]);
+  assert.deepEqual(settingsDestinationKeys([{ page: "root" }]), ["sync", "general", "passwords", "tabs", "appearance", "search", "siteSettings", "experimental"]);
   assert.deepEqual(settingsDestinationKeys([{ page: "root" }, { page: "general" }]), ["general", "defaultBrowser", "clearData", "whatsSent", "about"]);
+  assert.deepEqual(settingsDestinationKeys([{ page: "root" }, { page: "passwords" }]), ["passwords", "sync"]);
   assert.deepEqual(settingsDestinationKeys([{ page: "root" }, { page: "siteSettings" }, { page: "filterLists" }, { page: "filterList", id: "easylist" }]), ["siteSettings", "filterLists", "filterList:easylist"]);
   assert.deepEqual(settingsDestinationKeys([{ page: "root" }, { page: "experimental" }]), ["experimental"]);
   offerSyncPages(() => false);
   assert.equal(settingsDestinationKeys([{ page: "root" }]).includes("sync"), false);
+  assert.equal(settingsDestinationKeys([{ page: "root" }]).includes("passwords"), true);
+  assert.deepEqual(settingsDestinationKeys([{ page: "root" }, { page: "passwords" }]), ["passwords"]);
   offerSyncPages(() => true);
 });
 

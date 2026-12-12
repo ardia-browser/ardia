@@ -730,26 +730,6 @@ pub fn show_native(
     true
 }
 
-pub fn target_exists(state: &ardia_state::BrowserState, target: &MenuTarget) -> bool {
-    match target {
-        MenuTarget::Tab(tab)
-        | MenuTarget::Reload(tab)
-        | MenuTarget::UrlBar(tab, _)
-        | MenuTarget::SplitPane(tab)
-        | MenuTarget::CastSource(tab) => state.tab(tab.as_str()).is_some(),
-        MenuTarget::Group(group) | MenuTarget::StripFolder(group) => {
-            state.group(group.as_str()).is_some()
-        }
-        MenuTarget::Download(id) => state
-            .downloads
-            .items()
-            .iter()
-            .any(|download| download.id.to_string() == *id),
-        MenuTarget::ProfileItem(profile) => state.profile(profile.as_str()).is_some(),
-        _ => true,
-    }
-}
-
 pub fn target_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
     menu_entries(c, target).or_else(|| match target {
         MenuTarget::CastSource(tab) => Some(crate::popovers::extension_menus::cast_source_entries(

@@ -194,6 +194,8 @@ fn each_devtools_endpoint_answer_counts_its_old_outcome_once() {
             })
         });
     });
+    app.stop_program_control_now();
+    pump(&app);
     taken();
 
     let refused = ask_for_the_endpoint(&app);

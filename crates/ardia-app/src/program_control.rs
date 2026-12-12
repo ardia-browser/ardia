@@ -587,39 +587,35 @@ impl AppCoordinator {
             );
             return;
         }
-        let writes = self.bridge.lock().program_control.writes();
-        let changed = self.store().dispatch_if(
-            ardia_state::Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new().set(CONTROL_KEY, true),
-                from_sync: false,
-            },
-            |state| !state.settings.cli_control && writes.lock().latest_request == request,
-        );
-        match changed {
-            Ok(_) if self.program_control_on() => self.sync_control_server(),
-            Ok(_) => log::info!("Command Line: a later control choice superseded the installation"),
-            Err(problem) => log::warn!("Command Line: couldn't enable control: {problem}"),
+        if let Err(problem) = self.restore_control(Some(request)) {
+            log::warn!("Command Line: couldn't enable control: {problem}");
         }
     }
 
     pub(crate) fn restore_migrated_control(&self) -> Result<(), String> {
-        let changed = self.store().dispatch_if(
-            ardia_state::Action::InferSettings {
-                patch: ardia_state::settings::SettingsPatch::new().set(CONTROL_KEY, true),
-            },
-            |state| !state.settings.cli_control && !state.settings_meta.chosen_here(CONTROL_KEY),
-        );
-        match changed.map_err(|problem| problem.to_string())? {
-            Some(_) => {
-                log::info!("Command Line: restored control after upgrading the approved plugin");
-                self.sync_control_server();
-            }
-            None if self.program_control_on() => self.sync_control_server(),
-            None => {
-                log::info!(
-                    "Command Line: control was turned off. Turn it on in Settings › Plugins."
-                );
-            }
+        self.restore_control(None)
+    }
+
+    fn restore_control(&self, request: Option<u64>) -> Result<(), String> {
+        if !self.program_control_on() {
+            let writes = self.bridge.lock().program_control.writes();
+            self.store()
+                .dispatch_if(
+                    ardia_state::Action::InferSettings {
+                        patch: ardia_state::settings::SettingsPatch::new().set(CONTROL_KEY, true),
+                    },
+                    |state| {
+                        !state.settings.cli_control
+                            && !state.settings_meta.chosen_here(CONTROL_KEY)
+                            && request.is_none_or(|id| writes.lock().latest_request == id)
+                    },
+                )
+                .map_err(|problem| problem.to_string())?;
+        }
+        if self.program_control_on() {
+            self.sync_control_server();
+        } else {
+            log::info!("Command Line: control is off. Turn on Command Line in Settings › Plugins.");
         }
         Ok(())
     }
@@ -1044,13 +1040,10 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(&data).expect("data dir");
+        let mut session = ardia_state::persistence::session::SessionData::fresh(Default::default());
+        session.settings.cli_control = false;
         let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+            ardia_state::BrowserState::from_session(session, 1_795_000_000_000),
             ardia_state::ids::IdGen::with_launch("fset3"),
         ));
         let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
@@ -1188,6 +1181,10 @@ mod tests {
         assert!(manager.turn_on_installed_official(CONTROL_PLUGIN, None));
         std::fs::remove_file(&socket).unwrap();
         app.enable_control_after_install(request);
+        pump(&app);
+        assert!(!app.program_control_on(), "reinstall respects Stop");
+        app.set_control_by_app(false);
+        app.enable_control_after_install(app.control_install_request().unwrap());
         pump(&app);
         assert!(app.program_control_on());
         assert!(UnixStream::connect(&socket).is_ok());

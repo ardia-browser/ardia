@@ -15,9 +15,8 @@ use super::bridge_shim::BridgeConfig;
 
 pub const MAX_CLIENTS: usize = 8;
 pub const MAX_WAITING: usize = 32;
-pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+pub use ardia_webkit::plugin_bridge::{MAX_MESSAGE_BYTES, MAX_TOPIC_BYTES};
 pub const MAX_QUEUE_BYTES: usize = 4 * 1024 * 1024;
-pub const MAX_TOPIC_BYTES: usize = 128;
 pub const AUTH_WINDOW: Duration = Duration::from_secs(3);
 pub const READ_WAIT: Duration = Duration::from_millis(40);
 pub const ACCEPT_WAIT: Duration = Duration::from_millis(100);

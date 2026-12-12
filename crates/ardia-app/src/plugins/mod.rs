@@ -1,6 +1,6 @@
 pub mod after_update;
 #[cfg(unix)]
-pub mod beneath;
+pub use ardia_import_readers::beneath;
 #[cfg(windows)]
 #[path = "beneath_windows.rs"]
 pub mod beneath;

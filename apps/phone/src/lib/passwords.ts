@@ -14,6 +14,14 @@ export function passwordsMirroredBucket(count: number): PasswordsMirroredBucket 
 
 export const passwordsOffered = (state: PasswordsState | null, syncEnabled: boolean) => syncEnabled && state?.supported === true;
 
+export type PasswordsView = "ready" | "syncOff" | "unread" | "unsupported";
+
+export function passwordsView(state: PasswordsState | null, syncEnabled: boolean, syncAvailable: boolean): PasswordsView {
+  if (passwordsOffered(state, syncEnabled)) return "ready";
+  if (!syncEnabled && (!syncAvailable || state?.supported !== false)) return "syncOff";
+  return state === null ? "unread" : "unsupported";
+}
+
 export const passwordsLeftAfterStop = (removed: unknown) => removed === false;
 
 export const passwordsLeftByStopAfter = (leftByStop: boolean, state: PasswordsState | null) => leftByStop && (state === null || state.leftOnPhone === true);
@@ -31,18 +39,30 @@ export function passwordsLeftCopy(platform: "android" | "ios"): PasswordsLeftCop
     : { title: "Passwords Are Still on This Phone", footer: "Ardia couldn’t remove your desktop’s passwords from this phone. Removing them also turns off filling passwords from your desktop.", action: "Remove Passwords" };
 }
 
-export type PasswordsCopy = { title: string; autofill: string; on: string; off: string; footerOff: string; footerOn: string; offerToSave: string; offerToSaveFooter: string; clearNeverSaved: string };
+export type PasswordsCopy = { title: string; autofill: string; on: string; off: string; footerOff: string; footerOn: string; offerToSave: string; offerToSaveFooter: string; clearNeverSaved: string; syncOffTitle: string; syncOffDetail: string; syncUnavailableDetail: string; setUpSync: string; unsupportedTitle: string; unsupportedDetail: string; unreadDetail: string };
 
 export function passwordsCopy(platform: "android" | "ios"): PasswordsCopy {
-  const common = { title: "Passwords", autofill: "AutoFill Passwords", on: "On", off: "Off", offerToSave: "Offer to Save Passwords", clearNeverSaved: "Clear Never-Saved Sites" };
+  const common = { title: "Passwords", autofill: "AutoFill Passwords", on: "On", off: "Off", offerToSave: "Offer to Save Passwords", clearNeverSaved: "Clear Never-Saved Sites", syncOffTitle: "Sync Is Off", setUpSync: "Set Up Sync", unsupportedTitle: "Passwords Unavailable", unreadDetail: "Password settings aren’t available yet. If this continues, reopen Passwords to try again." };
   return platform === "ios"
-    ? { ...common, offerToSaveFooter: "After you sign in to a site in Ardia, it offers to save or update the password, and it syncs to your Mac. Never in private tabs.", autofill: "Fill Passwords from Your Mac", footerOff: "Fills passwords saved on your Mac into Ardia’s tabs after Face ID or your passcode. Tap the password suggestion above the keyboard or choose Fill Password in the page menu.", footerOn: "Passwords from every profile you sync fill only in Ardia’s tabs, private ones too, after Face ID or your passcode. Tap the password suggestion above the keyboard or choose Fill Password in the page menu." }
+    ? {
+        ...common,
+        offerToSaveFooter: "After you sign in to a site in Ardia, it offers to save or update the password, and it syncs to your Mac. Never in private tabs.",
+        autofill: "Fill Passwords from Your Mac",
+        footerOff: "Fills passwords saved on your Mac into Ardia’s tabs after Face ID or your passcode. Tap the password suggestion above the keyboard or choose Fill Password in the page menu.",
+        footerOn: "Passwords from every profile you sync fill only in Ardia’s tabs, private ones too, after Face ID or your passcode. Tap the password suggestion above the keyboard or choose Fill Password in the page menu.",
+        syncOffDetail: "Turn on Sync to fill passwords saved on your Mac in Ardia’s tabs.",
+        syncUnavailableDetail: "Passwords come from your Mac through Sync, which isn’t available on this iPhone.",
+        unsupportedDetail: "Filling passwords from your Mac isn’t supported on this iPhone.",
+      }
     : {
         ...common,
         autofill: "Fill Passwords from Your Desktop",
         offerToSaveFooter: "After you sign in to a site in Ardia, it offers to save or update the password, and it syncs to your desktop. Never in private tabs.",
         footerOff: "Fills passwords saved on your desktop into Ardia’s tabs, after your fingerprint, face or screen lock. Other apps and browsers keep their own AutoFill.",
         footerOn: "Passwords from every synced profile on your desktop fill in Ardia’s tabs, private ones too, after your fingerprint, face or screen lock. Ardia never offers them to other apps.",
+        syncOffDetail: "Turn on Sync to fill passwords saved on your desktop in Ardia’s tabs.",
+        syncUnavailableDetail: "Passwords come from your desktop through Sync, which isn’t available in this build.",
+        unsupportedDetail: "Filling passwords from your desktop isn’t supported on this phone.",
       };
 }
 

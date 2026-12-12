@@ -239,11 +239,21 @@ impl Manager {
             let mut book = self.book.lock();
             migrate::carry_over(&mut book, &manifest, verified, approved)?
         };
+        let approved_update = name == super::super::CONTROL_PLUGIN
+            && outcome == Migration::Already
+            && approved != migrate::LegacyApproval::Approved
+            && self.book.lock().pending_control_grant(&manifest).is_none();
         let should_start = outcome == Migration::Migrated
             || (outcome == Migration::Already && !self.is_running(name));
         if should_start && !self.refuses_in_safe_mode() {
             self.enable_locked(name)?;
             self.env.changed();
+        }
+        if approved_update
+            && self.is_running(name)
+            && let Err(problem) = self.env.restore_migrated_control()
+        {
+            log::warn!("Command Line: couldn't restore control: {problem}");
         }
         Ok(outcome)
     }

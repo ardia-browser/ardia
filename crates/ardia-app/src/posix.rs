@@ -1,13 +1,4 @@
-pub fn clear_errno() {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        *libc::__error() = 0;
-    }
-    #[cfg(not(target_os = "macos"))]
-    unsafe {
-        *libc::__errno_location() = 0;
-    }
-}
+pub use ardia_import_readers::beneath::clear_errno;
 
 pub fn random_u32() -> u32 {
     #[cfg(target_os = "macos")]

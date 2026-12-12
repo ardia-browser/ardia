@@ -1,3 +1,27 @@
+#[cfg(unix)]
+pub mod beneath;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    Folder,
+    File,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryStamp {
+    pub kind: EntryKind,
+    pub writable: bool,
+    pub executable: Option<bool>,
+    pub stamp: [u64; 9],
+}
+
+impl EntryStamp {
+    pub fn same_object(&self, other: &EntryStamp) -> bool {
+        self.stamp[..3] == other.stamp[..3]
+    }
+}
+
 pub mod arc_extras;
 pub mod arc_sidebar;
 pub mod chromium_autofill;

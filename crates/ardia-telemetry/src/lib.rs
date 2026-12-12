@@ -2,6 +2,7 @@ pub mod choice;
 pub mod client;
 pub mod consent;
 pub mod context;
+pub mod counted;
 pub mod counts;
 pub mod crash;
 pub mod daily;

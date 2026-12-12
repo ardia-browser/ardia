@@ -399,6 +399,7 @@ fn settings_answer_like_the_old_socket() {
         .iter()
         .find(|r| r["key"] == "cliControl")
         .expect("cliControl row");
+    assert_eq!(cli["default"], true);
     assert_eq!(cli["writable"], false);
     assert_eq!(
         cli["why"],

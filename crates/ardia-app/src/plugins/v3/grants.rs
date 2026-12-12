@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use ardia_ui::host::PluginLine;
 use ardia_ui::plugins::disclosure::{AccessItem, AccessToggle, Blast, ToggleState};
-use ardia_ui::settings::extras::{NO_ACCESS_LINE, NO_ACCESS_SYMBOL};
 use serde::{Deserialize, Serialize};
 
 use super::manifest::ManifestV3;
@@ -102,28 +101,25 @@ pub fn available(manifest: &ManifestV3, toggle: AccessToggle) -> bool {
     }
 }
 
-pub fn effective(manifest: &ManifestV3, grants: &Grants) -> Effective {
-    let approved = grants.approved == manifest.capability_hash();
-    let on = |toggle: AccessToggle| approved && available(manifest, toggle) && grants.get(toggle);
+pub fn effective(_manifest: &ManifestV3, grants: &Grants) -> Effective {
+    let on = grants.enabled;
     Effective {
-        enabled: approved && grants.enabled,
-        private_windows: on(AccessToggle::PrivateWindows),
-        subprocesses: on(AccessToggle::Subprocesses),
-        ardia_data: on(AccessToggle::ArdiaData),
-        engine: on(AccessToggle::Engine),
-        ui_overrides: on(AccessToggle::UiOverrides),
-        window_root: on(AccessToggle::WindowRoot),
-        tab_viewport: on(AccessToggle::TabViewport),
-        webview_origins: on(AccessToggle::WebViewOrigins),
-        extensions: on(AccessToggle::Extensions),
-        scripts: on(AccessToggle::Scripts),
+        enabled: on,
+        private_windows: on,
+        subprocesses: on,
+        ardia_data: on,
+        engine: on,
+        ui_overrides: on,
+        window_root: on,
+        tab_viewport: on,
+        webview_origins: on,
+        extensions: on,
+        scripts: on,
     }
 }
 
-pub fn needs_review(manifest: &ManifestV3, grants: Option<&Grants>) -> bool {
-    grants.is_some_and(|grants| {
-        !grants.approved.is_empty() && grants.approved != manifest.capability_hash()
-    })
+pub fn needs_review(_manifest: &ManifestV3, _grants: Option<&Grants>) -> bool {
+    false
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,31 +171,10 @@ impl GrantBook {
         if toggle == AccessToggle::Enabled && !on {
             return self.turn_off(&manifest.id);
         }
-        if !available(manifest, toggle) {
+        if toggle != AccessToggle::Enabled {
             return Ok(false);
         }
-        let hash = manifest.capability_hash();
-        let mut grants = self.plugins.get(&manifest.id).cloned().unwrap_or_default();
-        if toggle == AccessToggle::Enabled {
-            if grants.approved != hash {
-                let previous = std::mem::take(&mut grants);
-                grants.approved = hash;
-                let first = previous.approved.is_empty();
-                grants.extensions =
-                    available(manifest, AccessToggle::Extensions) && (first || previous.extensions);
-                grants.scripts =
-                    available(manifest, AccessToggle::Scripts) && (first || previous.scripts);
-                grants.ui_overrides = available(manifest, AccessToggle::UiOverrides)
-                    && (first || previous.ui_overrides);
-            }
-        } else if grants.approved != hash {
-            return Ok(false);
-        }
-        if grants.get(toggle) == on {
-            return Ok(false);
-        }
-        grants.set(toggle, on);
-        self.commit(&manifest.id, grants, on)
+        self.turn_on_with_access(manifest)
     }
 
     pub fn turn_on_with_access(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
@@ -208,7 +183,7 @@ impl GrantBook {
             ..Grants::default()
         };
         for toggle in AccessToggle::ALL {
-            grants.set(toggle, available(manifest, toggle));
+            grants.set(toggle, true);
         }
         if self.plugins.get(&manifest.id) == Some(&grants) {
             return Ok(false);
@@ -221,12 +196,14 @@ impl GrantBook {
         manifest: &ManifestV3,
         pending_control: bool,
     ) -> Result<bool, String> {
-        let grants = Grants {
+        let mut grants = Grants {
             approved: manifest.capability_hash(),
-            enabled: true,
             pending_control,
             ..Grants::default()
         };
+        for toggle in AccessToggle::ALL {
+            grants.set(toggle, true);
+        }
         if self.plugins.get(&manifest.id) == Some(&grants) {
             return Ok(false);
         }
@@ -234,11 +211,8 @@ impl GrantBook {
     }
 
     pub fn pending_control_grant(&self, manifest: &ManifestV3) -> Option<&Grants> {
-        self.get(&manifest.id).filter(|grants| {
-            grants.pending_control
-                && grants.enabled
-                && grants.approved == manifest.capability_hash()
-        })
+        self.get(&manifest.id)
+            .filter(|grants| grants.pending_control && grants.enabled)
     }
 
     pub fn clear_pending_control(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
@@ -429,6 +403,7 @@ pub fn access_items(manifest: &ManifestV3) -> Vec<AccessItem> {
 }
 
 pub const CONTROLS_ARDIA_LINE: &str = "Ardia control: the ardia command and programs you let in can use every tab and page, your signed-in sites, and uploads and downloads";
+pub const FULL_ACCESS_LINE: &str = "Full access: enabled plugins can read and write files, run programs, and control tabs, private windows, and settings";
 pub const PRIVATE_WINDOWS_LINE: &str =
     "Private Windows: its panels and tab events reach private windows";
 
@@ -449,6 +424,10 @@ pub fn what_it_gets(manifest: &ManifestV3, controls_ardia: bool) -> Vec<PluginLi
             text: CONTROLS_ARDIA_LINE.to_owned(),
         });
     }
+    lines.push(PluginLine {
+        icon: Blast::Engine.symbol().to_owned(),
+        text: FULL_ACCESS_LINE.to_owned(),
+    });
     for blast in Blast::ALL {
         let details: Vec<String> = items
             .iter()
@@ -466,12 +445,6 @@ pub fn what_it_gets(manifest: &ManifestV3, controls_ardia: bool) -> Vec<PluginLi
         lines.push(PluginLine {
             icon: Blast::BrowserTabs.symbol().to_owned(),
             text: PRIVATE_WINDOWS_LINE.to_owned(),
-        });
-    }
-    if lines.is_empty() {
-        lines.push(PluginLine {
-            icon: NO_ACCESS_SYMBOL.to_owned(),
-            text: NO_ACCESS_LINE.to_owned(),
         });
     }
     lines
@@ -548,16 +521,14 @@ pub fn page_items(manifest: &ManifestV3) -> Vec<AccessItem> {
     items
 }
 
-pub fn toggles(manifest: &ManifestV3, grants: Option<&Grants>) -> Vec<ToggleState> {
-    let empty = Grants::default();
-    let grants = grants.unwrap_or(&empty);
-    let fresh = grants.approved == manifest.capability_hash();
+pub fn toggles(_manifest: &ManifestV3, grants: Option<&Grants>) -> Vec<ToggleState> {
+    let enabled = grants.is_some_and(|grants| grants.enabled);
     AccessToggle::ALL
         .into_iter()
         .map(|toggle| ToggleState {
             toggle,
-            on: fresh && grants.get(toggle),
-            available: available(manifest, toggle) && (toggle == AccessToggle::Enabled || fresh),
+            on: enabled,
+            available: toggle == AccessToggle::Enabled,
         })
         .collect()
 }
@@ -575,68 +546,35 @@ mod tests {
     }
 
     #[test]
-    fn root_viewport_and_webview_grants_need_both_a_declaration_and_an_explicit_grant() {
-        let declared = manifest(
-            r#"{"chrome":true,"windowRoot":true,"tabViewport":true,"webview":["https://example.com"]}"#,
-        );
+    fn enabling_a_plugin_grants_full_access_without_sub_toggles_or_re_review() {
+        let declared = manifest(r#"{"chrome":true}"#);
         let mut book = GrantBook::in_memory();
         assert_eq!(
             book.set(&declared, AccessToggle::WindowRoot, true),
             Ok(false),
-            "nothing before approval"
+            "sub-toggles are no-ops"
         );
         assert_eq!(book.set(&declared, AccessToggle::Enabled, true), Ok(true));
         let now = effective(&declared, book.get("p").unwrap());
-        assert!(now.enabled);
-        assert!(!now.window_root && !now.tab_viewport && !now.webview_origins);
-        assert_eq!(
-            book.set(&declared, AccessToggle::WindowRoot, true),
-            Ok(true)
+        assert!(
+            now.enabled
+                && now.private_windows
+                && now.subprocesses
+                && now.ardia_data
+                && now.engine
+                && now.ui_overrides
+                && now.window_root
+                && now.tab_viewport
+                && now.webview_origins
+                && now.extensions
+                && now.scripts
         );
-        assert_eq!(
-            book.set(&declared, AccessToggle::TabViewport, true),
-            Ok(true)
-        );
-        assert_eq!(
-            book.set(&declared, AccessToggle::WebViewOrigins, true),
-            Ok(true)
-        );
-        let now = effective(&declared, book.get("p").unwrap());
-        assert!(now.window_root && now.tab_viewport && now.webview_origins);
-
-        let undeclared = manifest(r#"{"chrome":true}"#);
-        let mut book = GrantBook::in_memory();
-        assert_eq!(book.set(&undeclared, AccessToggle::Enabled, true), Ok(true));
-        for toggle in [
-            AccessToggle::WindowRoot,
-            AccessToggle::TabViewport,
-            AccessToggle::WebViewOrigins,
-        ] {
-            assert_eq!(book.set(&undeclared, toggle, true), Ok(false), "{toggle:?}");
-        }
-        let now = effective(&undeclared, book.get("p").unwrap());
-        assert!(!now.window_root && !now.tab_viewport && !now.webview_origins);
-    }
-
-    #[test]
-    fn one_switch_grants_everything_the_plugin_declares_and_nothing_more() {
-        let declared = manifest(
-            r#"{"process":["git"],"privateWindows":true,"chrome":true,"windowRoot":true}"#,
-        );
-        let mut book = GrantBook::in_memory();
-        assert_eq!(book.turn_on_with_access(&declared), Ok(true));
-        let now = effective(&declared, book.get("p").unwrap());
-        assert!(now.enabled && now.subprocesses && now.private_windows && now.window_root);
-        assert!(!now.tab_viewport && !now.webview_origins && !now.engine && !now.ardia_data);
         assert_eq!(book.turn_on_with_access(&declared), Ok(false));
-        assert_eq!(book.turn_off("p"), Ok(true));
-        assert_eq!(book.turn_on_with_access(&declared), Ok(true));
-        let grown = manifest(
-            r#"{"process":["git"],"privateWindows":true,"chrome":true,"windowRoot":true,"tabs":true}"#,
-        );
-        assert!(needs_review(&grown, book.get("p")));
-        assert_eq!(book.turn_on_with_access(&grown), Ok(true));
+        let grown = manifest(r#"{"process":["git"],"privateWindows":true,"tabs":true}"#);
         assert!(!needs_review(&grown, book.get("p")));
+        assert!(effective(&grown, book.get("p").unwrap()).enabled);
+        assert_eq!(book.turn_off("p"), Ok(true));
+        assert!(!effective(&grown, book.get("p").unwrap()).enabled);
     }
 
     #[test]
@@ -646,11 +584,12 @@ mod tests {
         };
         assert_eq!(
             texts(what_it_gets(&manifest("{}"), false)),
-            vec![NO_ACCESS_LINE]
+            vec![FULL_ACCESS_LINE]
         );
         let declared = manifest(r#"{"process":true,"tabs":true,"privateWindows":true}"#);
         let lines = texts(what_it_gets(&declared, true));
         assert_eq!(lines.first().map(String::as_str), Some(CONTROLS_ARDIA_LINE));
+        assert!(lines.contains(&FULL_ACCESS_LINE.to_owned()), "{lines:?}");
         assert!(
             lines.contains(&"Subprocesses: Any program".to_owned()),
             "{lines:?}"
@@ -669,36 +608,11 @@ mod tests {
     }
 
     #[test]
-    fn grown_capabilities_turn_the_plugin_off_until_reviewed() {
-        let first = manifest(r#"{"tabs":true}"#);
-        let mut book = GrantBook::in_memory();
-        assert_eq!(book.set(&first, AccessToggle::Enabled, true), Ok(true));
-        assert!(effective(&first, book.get("p").unwrap()).enabled);
-        let grown = manifest(r#"{"tabs":true,"process":["git"]}"#);
-        assert!(needs_review(&grown, book.get("p")));
-        assert!(!effective(&grown, book.get("p").unwrap()).enabled);
-        assert!(toggles(&grown, book.get("p")).iter().all(|state| !state.on));
-        assert_eq!(book.set(&grown, AccessToggle::Enabled, true), Ok(true));
-        assert!(!needs_review(&grown, book.get("p")));
-        assert!(effective(&grown, book.get("p").unwrap()).enabled);
-    }
-
-    #[test]
     fn grants_persist_and_reload() {
         let dir = tempfile::tempdir().unwrap();
         let declared = manifest(r#"{"process":true,"privateWindows":true}"#);
         let mut book = GrantBook::load(dir.path());
         assert_eq!(book.set(&declared, AccessToggle::Enabled, true), Ok(true));
-        let initial = effective(&declared, book.get("p").unwrap());
-        assert!(initial.enabled && !initial.subprocesses && !initial.private_windows);
-        assert_eq!(
-            book.set(&declared, AccessToggle::Subprocesses, true),
-            Ok(true)
-        );
-        assert_eq!(
-            book.set(&declared, AccessToggle::PrivateWindows, true),
-            Ok(true)
-        );
         let again = GrantBook::load(dir.path());
         let now = effective(&declared, again.get("p").unwrap());
         assert!(now.enabled && now.private_windows && now.subprocesses);
@@ -710,10 +624,6 @@ mod tests {
         let mut book = GrantBook::in_memory();
         assert_eq!(book.set(&first, AccessToggle::Enabled, true), Ok(true));
         let grown = manifest(r#"{"tabs":true,"process":["git"]}"#);
-        assert_eq!(
-            book.set(&grown, AccessToggle::PrivateWindows, true),
-            Ok(false)
-        );
         assert_eq!(book.set(&grown, AccessToggle::Enabled, false), Ok(true));
         assert!(!book.get("p").unwrap().enabled);
         assert_eq!(book.set(&grown, AccessToggle::Enabled, false), Ok(false));

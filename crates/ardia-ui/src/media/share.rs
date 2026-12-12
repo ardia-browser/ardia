@@ -21,6 +21,10 @@ use crate::primitives::favicon::render_favicon;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
+mod keys;
+
+pub use keys::picker_key;
+
 pub const WIDTH: f32 = 600.0;
 pub const THUMB_WIDTH: f64 = 320.0;
 pub const ASPECT: f32 = 10.0 / 16.0;
@@ -68,6 +72,8 @@ pub struct DisplayRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabShare {
+    pub id: u64,
+    pub switchable: bool,
     pub captured: TabId,
     pub origin: String,
     pub dismissed: HashSet<TabId>,
@@ -334,7 +340,7 @@ fn source_card(
         .when(!selected, |this| this.hover(move |s| s.bg(hover)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |event, window, _| {
-            let target = format!("share-card:{share_id}");
+            let target = share_card_chain(&request_select, &share_id);
             if crate::click_chain::click(&target, event, window) >= 2 {
                 share(
                     &share_host,
@@ -397,6 +403,10 @@ fn source_card(
         .into_any_element()
 }
 
+pub(crate) fn share_card_chain(request: &str, card: &str) -> String {
+    format!("share-card:{request}:{card}")
+}
+
 fn share(host: &Arc<dyn UiHost>, tab: &TabId, request: &str, picked: Option<(String, SourceKind)>) {
     let Some((id, kind)) = picked else {
         return;
@@ -421,67 +431,17 @@ fn share(host: &Arc<dyn UiHost>, tab: &TabId, request: &str, picked: Option<(Str
     match id.strip_prefix(TAB_PREFIX) {
         Some(shared) => host.screen_share_command(crate::host::ScreenShareCommand::ShareTabWith {
             tab: tab.clone(),
+            request: request.to_owned(),
             shared: TabId::from(shared),
             audio,
         }),
         None => host.screen_share_command(crate::host::ScreenShareCommand::AnswerRequest {
             tab: tab.clone(),
+            request: request.to_owned(),
             source: Some(id),
             audio,
         }),
     }
-}
-
-pub fn picker_key(host: &Arc<dyn UiHost>, tab: &TabId, key: &str) -> bool {
-    let Some(request) = host.display_request(tab) else {
-        return false;
-    };
-    let (order, columns, selected) = with_picker(tab, &request.id, |state| {
-        (
-            state.order.clone(),
-            state.columns.max(1),
-            state.picked.get(&state.segment).cloned(),
-        )
-    });
-    let at = selected
-        .as_ref()
-        .and_then(|id| order.iter().position(|(card, _)| card == id));
-    let step = |delta: isize| -> Option<usize> {
-        if order.is_empty() {
-            return None;
-        }
-        Some(match at {
-            None => 0,
-            Some(at) => (at as isize + delta).clamp(0, order.len() as isize - 1) as usize,
-        })
-    };
-    let next = match key {
-        "escape" => {
-            host.screen_share_command(crate::host::ScreenShareCommand::AnswerRequest {
-                tab: tab.clone(),
-                source: None,
-                audio: false,
-            });
-            return true;
-        }
-        "enter" => {
-            share(host, tab, &request.id, at.map(|i| order[i].clone()));
-            return true;
-        }
-        "left" => step(-1),
-        "right" => step(1),
-        "up" => step(-(columns as isize)),
-        "down" => step(columns as isize),
-        _ => return false,
-    };
-    if let Some(next) = next {
-        let id = order[next].0.clone();
-        with_picker(tab, &request.id, |state| {
-            let segment = state.segment;
-            state.picked.insert(segment, id);
-        });
-    }
-    true
 }
 
 thread_local! {
@@ -613,6 +573,7 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
     };
     let cancel_host = Arc::clone(c.host);
     let cancel_tab = tab.clone();
+    let cancel_request = request.id.clone();
     let share_host = Arc::clone(c.host);
     let share_tab = tab.clone();
     let share_request = request.id.clone();
@@ -785,6 +746,7 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                         cancel_host.screen_share_command(
                             crate::host::ScreenShareCommand::AnswerRequest {
                                 tab: cancel_tab.clone(),
+                                request: cancel_request.clone(),
                                 source: None,
                                 audio: false,
                             },
@@ -889,30 +851,41 @@ pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
     let action = {
         let host_ref = Arc::clone(c.host);
         let capturer = capturer.clone();
+        let shown = share.clone();
         let tab = tab.clone();
         if is_shared {
             pill("share-stop", "Stop Sharing", p, move |_, _, _| {
-                host_ref.screen_share_command(crate::host::ScreenShareCommand::StopSharing(
-                    capturer.clone(),
-                ))
+                host_ref.screen_share_command(crate::host::ScreenShareCommand::StopSharing {
+                    capturer: capturer.clone(),
+                    share: shown.clone(),
+                })
             })
+        } else if share.switchable {
+            div()
+                .debug_selector(|| "share-instead".into())
+                .child(pill_with(
+                    true,
+                    "share-instead",
+                    "Share This Tab Instead",
+                    p,
+                    move |_, _, _| {
+                        host_ref.screen_share_command(
+                            crate::host::ScreenShareCommand::ShareInstead {
+                                capturer: capturer.clone(),
+                                share: shown.clone(),
+                                tab: tab.clone(),
+                            },
+                        )
+                    },
+                ))
+                .into_any_element()
         } else {
-            pill_with(
-                true,
-                "share-instead",
-                "Share This Tab Instead",
-                p,
-                move |_, _, _| {
-                    host_ref.screen_share_command(crate::host::ScreenShareCommand::ShareInstead {
-                        capturer: capturer.clone(),
-                        tab: tab.clone(),
-                    })
-                },
-            )
+            div().into_any_element()
         }
     };
     let dismiss_host = Arc::clone(c.host);
     let dismiss_tab = tab.clone();
+    let dismiss_share = share;
     Some(
         div()
             .debug_selector(|| "share-bar".into())
@@ -956,6 +929,7 @@ pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
             .child(pill("share-dismiss", "Dismiss", p, move |_, _, _| {
                 dismiss_host.screen_share_command(crate::host::ScreenShareCommand::DismissBar {
                     capturer: capturer.clone(),
+                    share: dismiss_share.clone(),
                     tab: dismiss_tab.clone(),
                 })
             }))

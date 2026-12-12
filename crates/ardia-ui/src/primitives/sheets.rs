@@ -517,7 +517,7 @@ pub fn toast_card(
 ) -> PageHoleShell<gpui::Div> {
     toast_card_lines(
         p,
-        title,
+        title.into(),
         message,
         glyph.map(|glyph| toast_glyph(icon(glyph, TOAST_ICON, p.icon)).into_any_element()),
         room,
@@ -575,7 +575,7 @@ pub fn toast_capsule(
 
 pub fn toast_card_lines(
     p: &Palette,
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     message: Option<SharedString>,
     glyph: Option<AnyElement>,
     room: Option<f32>,
@@ -607,7 +607,7 @@ pub fn toast_card_lines(
                         .when_some(title_lines, |this, lines| {
                             this.line_clamp(lines).text_ellipsis()
                         })
-                        .child(title.into()),
+                        .child(title),
                 )
                 .when_some(message, |this, message| {
                     this.child(

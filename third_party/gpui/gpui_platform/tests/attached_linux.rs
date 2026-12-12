@@ -15,9 +15,10 @@ mod linux_host {
     use gpui::{
         AppContext as _, Bounds, ContentMask, Context, Corners, DispatchEventResult, FocusHandle,
         Focusable as _, HitboxId, Hsla, InteractiveElement as _, IntoElement, NativeView,
-        NativeViewId, PaintNativeView, ParentElement as _, Platform, PlatformInput, PlatformWindow,
-        Render, ScaledPixels, Scene, Styled as _, Window, WindowBounds, WindowHandle, WindowId,
-        WindowKind, WindowOptions, WindowParams, div, point, px, size,
+        NativeViewId, NativeViewInputStep, PaintNativeView, ParentElement as _, Platform,
+        PlatformInput, PlatformWindow, Render, ScaledPixels, Scene, Styled as _, Window,
+        WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, WindowParams, div, point,
+        px, size,
     };
     use gpui_platform::{ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch};
     use raw_window_handle::RawWindowHandle;
@@ -829,6 +830,14 @@ mod linux_host {
                 .any(|input| matches!(input, PlatformInput::MouseDown(_))),
             "GPUI doesn't hear a click the page took"
         );
+        an_overlay_over_the_page_takes_the_clicks_on_it(
+            host,
+            engine,
+            window.as_ref(),
+            (xid, page, page_id),
+            &inputs,
+            scale,
+        );
 
         let outside = device([20., 20., 0., 0.], scale);
         click_at(engine, xid, outside[0] as i16, outside[1] as i16);
@@ -890,6 +899,75 @@ mod linux_host {
         );
         drop(window);
         host.pump_for(Duration::from_millis(50));
+    }
+
+    fn an_overlay_over_the_page_takes_the_clicks_on_it(
+        host: &PollLoop,
+        engine: &RustConnection,
+        window: &dyn PlatformWindow,
+        (xid, page, page_id): (xproto::Window, xproto::Window, NativeViewId),
+        inputs: &RefCell<Vec<PlatformInput>>,
+        scale: f32,
+    ) {
+        let present = |steps: &[NativeViewInputStep]| {
+            window.set_native_view_input(steps);
+            window.draw(&scene_with_page(page_id, scale));
+        };
+        let page_bounds = Bounds::new(
+            point(px(PAGE[0]), px(PAGE[1])),
+            size(px(PAGE[2]), px(PAGE[3])),
+        );
+        let whole_window = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.)));
+        let inside = device([150., 150., 0., 0.], scale);
+        let gpui_pressed = |inputs: &RefCell<Vec<PlatformInput>>| {
+            inputs
+                .borrow()
+                .iter()
+                .any(|input| matches!(input, PlatformInput::MouseDown(_)))
+        };
+        let page_pressed = |events: &[Event]| {
+            events
+                .iter()
+                .any(|event| matches!(event, Event::ButtonPress(press) if press.event == page))
+        };
+        present(&[
+            NativeViewInputStep::ToView(page_bounds),
+            NativeViewInputStep::ToWindow(whole_window),
+        ]);
+        host.pump_for(Duration::from_millis(20));
+        engine_events(engine);
+        inputs.borrow_mut().clear();
+        click_at(engine, xid, inside[0] as i16, inside[1] as i16);
+        host.pump_until(
+            || gpui_pressed(inputs),
+            "GPUI to hear a click on the page under an outside-click catcher",
+        );
+        assert!(
+            !page_pressed(&engine_events(engine)),
+            "the page under an outside-click catcher doesn't hear the click"
+        );
+
+        present(&[NativeViewInputStep::ToView(page_bounds)]);
+        host.pump_for(Duration::from_millis(20));
+        engine_events(engine);
+        inputs.borrow_mut().clear();
+        click_at(engine, xid, inside[0] as i16, inside[1] as i16);
+        let mut heard = false;
+        host.pump_until(
+            || {
+                heard |= page_pressed(&engine_events(engine));
+                heard
+            },
+            "the page to take clicks again once the catcher is gone",
+        );
+        present(&[]);
+        host.pump_for(Duration::from_millis(20));
+        engine_events(engine);
+        inputs.borrow_mut().clear();
+        assert!(
+            window.routes_native_view_input(),
+            "a window hosting a page routes input between it and the page"
+        );
     }
 
     fn shape_page(engine: &RustConnection, page: xproto::Window, kept: &[[i32; 4]]) {

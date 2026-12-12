@@ -4853,6 +4853,10 @@ impl BrowserWindowView {
         crate::window::viewports::report(self.gpui_window)
     }
 
+    pub fn keeps_a_page_focus_watch(&self, tab: &TabId) -> bool {
+        self.focus_watch.contains_key(tab)
+    }
+
     pub fn watches_page_focus(&self, tab: &TabId, cx: &App) -> bool {
         self.natives
             .view_of(tab, self.gpui_window, cx)

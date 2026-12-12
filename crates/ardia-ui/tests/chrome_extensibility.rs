@@ -1588,6 +1588,12 @@ fn an_idle_plugin_dropping_a_viewport_releases_the_page_and_remounts_with_a_fres
             .read_with(cx, |view, cx| view.watches_page_focus(&watched, cx))
             .expect("the window is open")
     };
+    let keeps_a_watch = |cx: &mut TestAppContext| {
+        opened
+            .handle
+            .read_with(cx, |view, _| view.keeps_a_page_focus_watch(&watched))
+            .expect("the window is open")
+    };
     assert_eq!(owner_of(cx, PAGE_B), Some(me));
     assert!(watches(cx));
     assert_eq!(opened.host.mounted_viewports(&opened.window), vec![second]);
@@ -1605,6 +1611,10 @@ fn an_idle_plugin_dropping_a_viewport_releases_the_page_and_remounts_with_a_fres
         "the page is released without another render from Ardia"
     );
     assert!(!watches(cx), "releasing the page drops its focus watch");
+    assert!(
+        !keeps_a_watch(cx),
+        "no focus watch outlives the released page"
+    );
     assert!(opened.host.mounted_viewports(&opened.window).is_empty());
     assert!(opened.report(cx).mounted.is_empty());
 
@@ -1618,6 +1628,7 @@ fn an_idle_plugin_dropping_a_viewport_releases_the_page_and_remounts_with_a_fres
     opened.settle(cx);
     assert_eq!(owner_of(cx, PAGE_B), Some(me));
     assert!(watches(cx), "a remounted page watches its new focus handle");
+    assert!(keeps_a_watch(cx), "the remounted page keeps its new watch");
     assert_eq!(opened.active(), first, "mounting never activates the tab");
     cx.update(|cx| assert!(handle.dispose(cx)));
 }

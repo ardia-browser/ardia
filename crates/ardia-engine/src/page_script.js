@@ -2985,7 +2985,16 @@
   let scrollTarget = null;
   let inputAt = -1e9;
   const SMALL_SCROLLER_TTL_MS = 5000;
+  const WHEEL_GESTURE_GAP_MS = 300;
   let smallScrollers = new WeakMap();
+  let lastWheelAt = -1e9;
+  const noteWheel = (e) => {
+    const now = performance.now();
+    if (now - lastWheelAt > WHEEL_GESTURE_GAP_MS) smallScrollers = new WeakMap();
+    lastWheelAt = now;
+    direction.wheeled(e.deltaX, e.deltaY, e.ctrlKey);
+    noteInput();
+  };
   const noteInput = () => {
     inputAt = performance.now();
     if (!scroller && document.scrollingElement) direction.rebase((scroller = document.scrollingElement).scrollTop);
@@ -3014,7 +3023,7 @@
   });
   const quiet = { passive: true, capture: true };
   const directionListeners = [
-    ["wheel", (e) => (direction.wheeled(e.deltaX, e.deltaY, e.ctrlKey), noteInput()), quiet],
+    ["wheel", noteWheel, quiet],
     ["keydown", noteTrustedUndirectedInput, quiet],
     ["mousedown", noteTrustedUndirectedInput, quiet],
     ["touchstart", noteTrustedUndirectedInput, quiet],

@@ -2414,3 +2414,26 @@ test("a header restyled by an off-band inner scroll without a transition still r
     "an app shell's header that turns solid when its main scroller scrolls retints within the off-band resample gap",
   );
 });
+
+test("a pane cached as small is measured again on the next wheel gesture after it grows, never within one", () => {
+  const page = scrollingPage();
+  page.env.receive("scrollDirection", "true");
+  const pane = new page.env.sandbox.HTMLElement({ localName: "div" });
+  pane.clientWidth = 340;
+  pane.clientHeight = 750;
+  pane.scrollHeight = 4000;
+  pane.scrollTop = 0;
+  pane.getBoundingClientRect = () => ({ left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 });
+  page.gesture(5, 20, pane);
+  const framesFirst = page.framesAsked;
+  assert.equal(framesFirst, 1, "the narrow pane is measured once and cached as small");
+  page.gesture(20, 20, pane);
+  assert.equal(page.framesAsked, framesFirst, "wheeling on inside one gesture asks for no frames, so the narrow chat hot path stays layout-free");
+
+  page.settle(400);
+  pane.clientWidth = 1280;
+  pane.clientHeight = 800;
+  const framesBefore = page.framesAsked;
+  page.gesture(3, 20, pane);
+  assert.ok(page.framesAsked > framesBefore, "a new wheel gesture measures the grown pane again instead of dropping its scrolls for 5 s");
+});

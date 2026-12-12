@@ -23,7 +23,12 @@ test("unsupported popover selectors are probed once, even across repeated glass 
 test("native popovers and nested info cards follow the current open state", () => {
   let open = false;
   const host = { matches: (selector: string) => selector === ":popover-open" && open } as Element;
-  const card = { closest: (selector: string) => selector === "[popover]:popover-open" && open ? host : null };
+  const card: Pick<Element, "closest"> = {
+    closest(selector: string) {
+      assert.equal(selector, "[popover]:popover-open");
+      return open ? host : null;
+    },
+  };
   const { isPopoverOpen, inOpenPopover } = popoverChecks(host);
   for (open of [false, true, false]) {
     assert.equal(isPopoverOpen(host), open);

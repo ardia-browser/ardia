@@ -1,6 +1,6 @@
+use crate::omnibox::go_link::is_go_link;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use std::collections::HashSet;
-use std::sync::OnceLock;
+use std::{collections::HashSet, sync::OnceLock};
 
 const TLD_SOURCE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -47,7 +47,6 @@ const LOCAL_SUFFIXES: [&str; 6] = [
     ".lan",
     ".home.arpa",
 ];
-const GO_LINK_HOST: &str = "go";
 const WIKI_SITES: [&str; 11] = [
     "wikipedia",
     "wiktionary",
@@ -427,13 +426,6 @@ fn fixup(raw: &str) -> Option<String> {
         + usize::from(fragment.len() > 1);
     (!host.port.is_empty() || path.ends_with('/') || parts > 1 || is_go_link(&name, path))
         .then(|| format!("{proto}://{input}"))
-}
-
-fn is_go_link(name: &str, path: &str) -> bool {
-    name == GO_LINK_HOST
-        && path
-            .strip_prefix('/')
-            .is_some_and(|slug| !slug.is_empty() && !slug.starts_with('/'))
 }
 
 pub fn is_javascript_url(url: &str) -> bool {

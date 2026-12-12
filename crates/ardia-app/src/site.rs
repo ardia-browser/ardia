@@ -748,12 +748,17 @@ impl AppCoordinator {
 
     pub(crate) fn popup_was_blocked(&self, tab: &TabId, origin: &str, first: bool) {
         self.signal.emit(HostTopics::SITE);
-        if !first {
-            return;
-        }
         let Some(window) = self.window_of(tab) else {
             return;
         };
+        let without_indicator = self
+            .store
+            .snapshot()
+            .window(window.as_str())
+            .is_some_and(|w| w.kind == ardia_state::windows::WindowKind::LittleArdia);
+        if !first && !without_indicator {
+            return;
+        }
         let (Some(engine), Some(dir)) = (
             self.engine(),
             self.store
@@ -771,7 +776,8 @@ impl AppCoordinator {
         self.spawn(async move {
             let ask = reply.await.map_or(true, |value| {
                 value
-                    .get("popups")
+                    .get("settings")
+                    .and_then(|settings| settings.get("popups"))
                     .and_then(|popups| popups.get("isDefault"))
                     .and_then(Value::as_bool)
                     .unwrap_or(true)

@@ -736,7 +736,7 @@ pub fn blocked_popups_prompt(
         .flex()
         .flex_col()
         .min_h(px(0.))
-        .child(body)
+        .child(div().flex_shrink_0().child(body))
         .child(panel_separator(c))
         .child(
             div()

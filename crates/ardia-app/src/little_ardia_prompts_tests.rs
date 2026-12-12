@@ -383,4 +383,32 @@ fn a_pop_up_blocked_in_little_ardia_lists_there_and_only_once_opens_it_and_close
     assert_eq!(little.opened_popup("p-once"), Some(false));
     assert!(!little.popups_open(), "answering closes the list");
     assert!(!little.shows(cx, "site-blocked-popups"));
+
+    little.popup_is_blocked(cx, "p-kept");
+    assert!(little.popups_open());
+    assert!(
+        little
+            .app
+            .handle_unclaimed_escape_in_window(little.little.clone())
+    );
+    settle(&little.app, cx);
+    assert!(!little.popups_open(), "the page's Escape closes the list");
+    little.popup_is_blocked(cx, "p-again");
+    assert!(
+        little.shows(cx, "site-blocked-popups"),
+        "with no indicator to reopen it, the next blocked pop-up shows the list again"
+    );
+    little.press(cx, "popups-deny");
+    assert!(!little.popups_open());
+
+    little
+        .engine
+        .set_service_handler("ac_site_settings_get", |_, _| {
+            Ok(json!({ "settings": { "popups": { "value": "block", "isDefault": false } } }))
+        });
+    little.popup_is_blocked(cx, "p-denied");
+    assert!(
+        !little.popups_open(),
+        "a site whose pop-ups are always denied is not asked about again"
+    );
 }

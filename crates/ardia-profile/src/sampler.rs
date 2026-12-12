@@ -327,7 +327,9 @@ mod mac {
                 Wait::Idle(done) => {
                     if !freeze::disarm(done) {
                         if let Some(kq) = kq.as_deref() {
-                            let _ = kq.wait();
+                            if kq.wait().is_none() && !crate::STOPPING.load(Ordering::Acquire) {
+                                std::thread::park();
+                            }
                             freeze::on_woken();
                         } else {
                             std::thread::park();
@@ -349,17 +351,16 @@ mod mac {
         };
         let kq = freeze::WatchKq::new().map(std::sync::Arc::new);
         let thread_kq = kq.clone();
-        freeze::prepare_watching(kq);
         let spawned = std::thread::Builder::new()
             .name("ardia-freeze-watch".into())
             .spawn(move || watch(&mut main, thread_kq));
         match spawned {
             Ok(handle) => {
-                freeze::attach_watchdog(handle.thread().clone());
+                freeze::attach_watchdog(handle.thread().clone(), kq);
                 true
             }
             Err(problem) => {
-                freeze::cancel_watching();
+                drop(kq);
                 log::warn!("freezes can't be sampled: {problem}");
                 false
             }

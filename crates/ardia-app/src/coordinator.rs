@@ -3732,6 +3732,7 @@ impl AppCoordinator {
         self.take_quit_attempt(|attempt| attempt.handed_to_engine);
         self.download_quit_holds.lock().clear();
         self.shutting_down.store(false, Ordering::Release);
+        crate::gpu_access::resume(self);
         self.hidden_wake();
         self.wake_lifecycle();
         self.control_quit_cancelled();

@@ -290,6 +290,8 @@ pub fn passed(notice: &Notice, holds_toast: impl Fn(&WindowId, u64) -> bool) -> 
 pub struct GpuAccess {
     pub notice: Notice,
     pub target: Option<RelaunchTarget>,
+    pub enabled: bool,
+    pub watching: bool,
 }
 
 pub fn relaunch(target: &RelaunchTarget) {
@@ -458,8 +460,37 @@ pub fn start(app: &Arc<AppCoordinator>, config: &LaunchConfig) {
         .ok()
         .zip(std::env::current_dir().ok())
         .and_then(|(executable, cwd)| RelaunchTarget::of(config, &executable, &cwd));
-    app.bridge.lock().gpu_access.target = target;
-    watch_later(Arc::downgrade(app));
+    let should_watch = {
+        let mut bridge = app.bridge.lock();
+        let gpu = &mut bridge.gpu_access;
+        gpu.target = target;
+        gpu.enabled = true;
+        if gpu.watching || matches!(gpu.notice, Notice::Answered) {
+            false
+        } else {
+            gpu.watching = true;
+            true
+        }
+    };
+    if should_watch {
+        watch_later(Arc::downgrade(app));
+    }
+}
+
+pub(crate) fn resume(app: &AppCoordinator) {
+    let should_watch = {
+        let mut bridge = app.bridge.lock();
+        let gpu = &mut bridge.gpu_access;
+        if gpu.enabled && !gpu.watching && !matches!(gpu.notice, Notice::Answered) {
+            gpu.watching = true;
+            true
+        } else {
+            false
+        }
+    };
+    if should_watch {
+        watch_later(app.weak());
+    }
 }
 
 fn watch_later(me: Weak<AppCoordinator>) {
@@ -471,6 +502,9 @@ fn watch_later(me: Weak<AppCoordinator>) {
             let consent = crate::counted::current_period();
             ardia_telemetry::counts::counting_under(consent, || check(&app))
         };
+        if !keeps_watching {
+            app.bridge.lock().gpu_access.watching = false;
+        }
         drop(app);
         if keeps_watching {
             watch_later(me);

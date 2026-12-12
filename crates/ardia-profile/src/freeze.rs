@@ -344,13 +344,10 @@ impl WatchCore {
         self.state.store(STATE_AWAKE, Ordering::SeqCst);
     }
 
-    #[cfg(target_os = "macos")]
-    fn mark_idle(&self) {
-        self.state.store(STATE_IDLE, Ordering::SeqCst);
-    }
-
     fn busy_began(
         &self,
+        start_ns: u64,
+        now_ns: u64,
         stopping: &AtomicBool,
         backend: Option<&dyn WatchBackend>,
         fallback: Option<&Thread>,
@@ -362,15 +359,25 @@ impl WatchCore {
         if self.state.load(Ordering::SeqCst) != STATE_IDLE {
             return;
         }
+        let remaining_ns = MARK_NS.saturating_sub(now_ns.saturating_sub(start_ns));
+        let next_state = if remaining_ns == 0 {
+            STATE_AWAKE
+        } else {
+            STATE_ARMED
+        };
         if self
             .state
-            .compare_exchange(STATE_IDLE, STATE_ARMED, Ordering::SeqCst, Ordering::SeqCst)
+            .compare_exchange(STATE_IDLE, next_state, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
             return;
         }
         if let Some(backend) = backend {
-            if !backend.arm_timer(MARK_NS) {
+            if remaining_ns == 0 {
+                backend.wake();
+                return;
+            }
+            if !backend.arm_timer(remaining_ns) {
                 let _ = self.state.compare_exchange(
                     STATE_ARMED,
                     STATE_IDLE,
@@ -513,7 +520,7 @@ impl WatchKq {
         }
     }
 
-    pub(crate) fn wait(&self) -> bool {
+    pub(crate) fn wait(&self) -> Option<bool> {
         let mut event: libc::kevent = unsafe { std::mem::zeroed() };
         loop {
             let rc = unsafe {
@@ -527,12 +534,12 @@ impl WatchKq {
                 )
             };
             if rc > 0 {
-                return event.filter == libc::EVFILT_TIMER;
+                return Some(event.filter == libc::EVFILT_TIMER);
             }
             if rc < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
                 continue;
             }
-            return false;
+            return None;
         }
     }
 }
@@ -612,28 +619,26 @@ fn app_active() -> Option<bool> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn prepare_watching(kq: Option<Arc<WatchKq>>) {
+pub(crate) fn attach_watchdog(watchdog: Thread, kq: Option<Arc<WatchKq>>) {
+    let _ = WATCHDOG.set(watchdog);
     if let Some(kq) = kq {
         let _ = KQ.set(kq);
     }
     CORE.mark_awake();
     SAMPLING.store(true, Ordering::Release);
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn cancel_watching() {
-    SAMPLING.store(false, Ordering::Release);
-    CORE.mark_idle();
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn attach_watchdog(watchdog: Thread) {
-    let _ = WATCHDOG.set(watchdog);
+    if let Some(backend) = active_backend() {
+        backend.wake();
+    } else if let Some(thread) = WATCHDOG.get() {
+        thread.unpark();
+    }
 }
 
 #[cfg(target_os = "macos")]
 fn active_backend() -> Option<&'static dyn WatchBackend> {
-    KQ.get().map(|kq| kq.as_ref() as &dyn WatchBackend)
+    SAMPLING
+        .load(Ordering::Acquire)
+        .then(|| KQ.get().map(|kq| kq.as_ref() as &dyn WatchBackend))
+        .flatten()
 }
 
 #[cfg(all(test, not(target_os = "macos")))]
@@ -643,8 +648,14 @@ fn active_backend() -> Option<&'static dyn WatchBackend> {
 
 #[cfg(any(target_os = "macos", test))]
 #[inline]
-pub(crate) fn busy_began() {
-    CORE.busy_began(&crate::STOPPING, active_backend(), WATCHDOG.get());
+pub(crate) fn busy_began(start_ns: u64, now_ns: u64) {
+    CORE.busy_began(
+        start_ns,
+        now_ns,
+        &crate::STOPPING,
+        active_backend(),
+        WATCHDOG.get(),
+    );
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -1414,16 +1425,16 @@ mod tests {
     fn the_watchdog_is_woken_only_when_it_is_asleep() {
         let _guard = setup();
         assert!(!armed_for_tests());
-        busy_began();
+        busy_began(1_000 * MS, 1_000 * MS);
         assert!(armed_for_tests());
-        busy_began();
+        busy_began(1_000 * MS, 1_000 * MS);
         assert!(armed_for_tests());
     }
 
     #[test]
     fn going_idle_rechecks_for_a_stretch_that_began_meanwhile() {
         let _guard = setup();
-        busy_began();
+        busy_began(1_000 * MS, 1_000 * MS);
         assert!(!disarm(0));
         assert!(!armed_for_tests());
         let since = began();
@@ -1437,6 +1448,7 @@ mod tests {
 
     struct MockBackend {
         arms: std::sync::atomic::AtomicUsize,
+        last_arm_ns: AtomicU64,
         disarms: std::sync::atomic::AtomicUsize,
         wakes: std::sync::atomic::AtomicUsize,
         disarm_hits: AtomicBool,
@@ -1446,6 +1458,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 arms: std::sync::atomic::AtomicUsize::new(0),
+                last_arm_ns: AtomicU64::new(0),
                 disarms: std::sync::atomic::AtomicUsize::new(0),
                 wakes: std::sync::atomic::AtomicUsize::new(0),
                 disarm_hits: AtomicBool::new(true),
@@ -1454,8 +1467,9 @@ mod tests {
     }
 
     impl WatchBackend for MockBackend {
-        fn arm_timer(&self, _delay_ns: u64) -> bool {
+        fn arm_timer(&self, delay_ns: u64) -> bool {
             self.arms.fetch_add(1, Ordering::SeqCst);
+            self.last_arm_ns.store(delay_ns, Ordering::SeqCst);
             true
         }
 
@@ -1477,7 +1491,7 @@ mod tests {
         let busy = AtomicU64::new(0);
 
         busy.store(1_000 * MS, Ordering::SeqCst);
-        core.busy_began(&stopping, Some(&backend), None);
+        core.busy_began(1_000 * MS, 1_000 * MS, &stopping, Some(&backend), None);
         assert!(core.is_armed());
         assert_eq!(backend.arms.load(Ordering::SeqCst), 1);
 
@@ -1487,7 +1501,7 @@ mod tests {
         assert_eq!(backend.disarms.load(Ordering::SeqCst), 1);
 
         busy.store(1_016 * MS, Ordering::SeqCst);
-        core.busy_began(&stopping, Some(&backend), None);
+        core.busy_began(1_016 * MS, 1_016 * MS, &stopping, Some(&backend), None);
         assert_eq!(backend.arms.load(Ordering::SeqCst), 2);
         busy.store(0, Ordering::SeqCst);
         core.busy_ended(1_017 * MS, Some(&backend));
@@ -1497,7 +1511,7 @@ mod tests {
         for step in 2..20 {
             let t = 1_000 * MS + step * 16 * MS;
             busy.store(t, Ordering::SeqCst);
-            core.busy_began(&stopping, Some(&backend), None);
+            core.busy_began(t, t, &stopping, Some(&backend), None);
             busy.store(0, Ordering::SeqCst);
             core.busy_ended(t + MS, Some(&backend));
         }
@@ -1509,12 +1523,39 @@ mod tests {
         assert!(!core.is_armed());
 
         busy.store(5_000 * MS, Ordering::SeqCst);
-        core.busy_began(&stopping, Some(&backend), None);
+        core.busy_began(5_000 * MS, 5_000 * MS, &stopping, Some(&backend), None);
         assert_eq!(backend.arms.load(Ordering::SeqCst), 3);
         busy.store(0, Ordering::SeqCst);
         core.busy_ended(5_001 * MS, Some(&backend));
         assert!(!core.is_armed());
         assert_eq!(backend.disarms.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn delayed_busy_start_arms_remaining_deadline_or_wakes_immediately() {
+        let core = WatchCore::new();
+        let stopping = AtomicBool::new(false);
+        let backend = MockBackend::new();
+
+        core.busy_began(1_000 * MS, 1_100 * MS, &stopping, Some(&backend), None);
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            backend.last_arm_ns.load(Ordering::SeqCst),
+            MARK_NS - 100 * MS
+        );
+        assert_eq!(backend.wakes.load(Ordering::SeqCst), 0);
+
+        core.reset();
+        core.busy_began(
+            2_000 * MS,
+            2_000 * MS + MARK_NS + 25 * MS,
+            &stopping,
+            Some(&backend),
+            None,
+        );
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 1);
+        assert_eq!(backend.wakes.load(Ordering::SeqCst), 1);
+        assert!(core.is_armed());
     }
 
     #[test]
@@ -1525,7 +1566,7 @@ mod tests {
         let busy = AtomicU64::new(0);
 
         busy.store(2_000 * MS, Ordering::SeqCst);
-        core.busy_began(&stopping, Some(&backend), None);
+        core.busy_began(2_000 * MS, 2_000 * MS, &stopping, Some(&backend), None);
         backend.disarm_hits.store(false, Ordering::SeqCst);
         busy.store(0, Ordering::SeqCst);
         core.busy_ended(2_401 * MS, Some(&backend));
@@ -1536,7 +1577,7 @@ mod tests {
 
         backend.disarm_hits.store(true, Ordering::SeqCst);
         busy.store(3_000 * MS, Ordering::SeqCst);
-        core.busy_began(&stopping, Some(&backend), None);
+        core.busy_began(3_000 * MS, 3_000 * MS, &stopping, Some(&backend), None);
         assert!(core.is_armed());
         stopping.store(true, Ordering::SeqCst);
         core.stop_watching(Some(&backend), None);
@@ -1544,7 +1585,7 @@ mod tests {
         assert_eq!(backend.wakes.load(Ordering::SeqCst), 1);
 
         let arms_before = backend.arms.load(Ordering::SeqCst);
-        core.busy_began(&stopping, Some(&backend), None);
+        core.busy_began(3_100 * MS, 3_100 * MS, &stopping, Some(&backend), None);
         assert_eq!(backend.arms.load(Ordering::SeqCst), arms_before);
         assert!(!core.is_armed());
         assert!(!core.arm_wait(MARK_NS, &stopping, &backend));
@@ -1558,7 +1599,7 @@ mod tests {
         assert!(kq.disarm_timer());
         assert!(!kq.disarm_timer());
         assert!(kq.arm_timer(20 * MS));
-        assert!(kq.wait());
+        assert_eq!(kq.wait(), Some(true));
         assert!(!kq.disarm_timer());
     }
 }

@@ -303,6 +303,38 @@ fn host_input(steps: &[NativeViewInputStep], container: [i32; 4], scale: f32) ->
         .collect()
 }
 
+fn without([x, y, width, height]: [i32; 4], cut: [i32; 4]) -> Vec<[i32; 4]> {
+    let [right, bottom] = [x + width, y + height];
+    let [cut_left, cut_top] = [cut[0].max(x), cut[1].max(y)];
+    let [cut_right, cut_bottom] = [(cut[0] + cut[2]).min(right), (cut[1] + cut[3]).min(bottom)];
+    if cut_left >= cut_right || cut_top >= cut_bottom {
+        return vec![[x, y, width, height]];
+    }
+    [
+        [x, y, width, cut_top - y],
+        [x, cut_bottom, width, bottom - cut_bottom],
+        [x, cut_top, cut_left - x, cut_bottom - cut_top],
+        [cut_right, cut_top, right - cut_right, cut_bottom - cut_top],
+    ]
+    .into_iter()
+    .filter(|[_, _, width, height]| *width > 0 && *height > 0)
+    .collect()
+}
+
+fn host_input_region(changes: &[HostInput]) -> Vec<[i32; 4]> {
+    changes.iter().fold(Vec::new(), |region, change| {
+        let (HostInput::ToView(rect) | HostInput::ToWindow(rect)) = *change;
+        let mut kept: Vec<[i32; 4]> = region
+            .into_iter()
+            .flat_map(|piece| without(piece, rect))
+            .collect();
+        if let HostInput::ToView(rect) = *change {
+            kept.push(rect);
+        }
+        kept
+    })
+}
+
 fn clamp_size(value: i32) -> u32 {
     value.clamp(1, i32::from(i16::MAX)) as u32
 }
@@ -961,6 +993,10 @@ impl X11NativeViews {
         }
         match &wanted {
             Some(changes) => {
+                let region: Vec<xproto::Rectangle> = host_input_region(changes)
+                    .into_iter()
+                    .map(x11_rectangle)
+                    .collect();
                 self.xcb
                     .shape_rectangles(
                         shape::SO::SET,
@@ -969,26 +1005,9 @@ impl X11NativeViews {
                         attached.container,
                         0,
                         0,
-                        &[],
+                        &region,
                     )
                     .log_err();
-                for change in changes {
-                    let (operation, rect) = match *change {
-                        HostInput::ToView(rect) => (shape::SO::UNION, rect),
-                        HostInput::ToWindow(rect) => (shape::SO::SUBTRACT, rect),
-                    };
-                    self.xcb
-                        .shape_rectangles(
-                            operation,
-                            shape::SK::INPUT,
-                            xproto::ClipOrdering::UNSORTED,
-                            attached.container,
-                            0,
-                            0,
-                            &[x11_rectangle(rect)],
-                        )
-                        .log_err();
-                }
             }
             None => {
                 self.xcb
@@ -1647,6 +1666,50 @@ mod tests {
             "a catcher's step lands in the host's own pixels, and nothing outside the host is sent"
         );
         assert!(host_input(&[], [200, 160, 800, 600], 2.).is_empty());
+    }
+
+    #[test]
+    fn host_input_region_is_the_steps_folded_in_order_into_one_set_of_rectangles() {
+        let takes = |region: &[[i32; 4]], x: i32, y: i32| {
+            region
+                .iter()
+                .filter(|[left, top, width, height]| {
+                    x >= *left && x < left + width && y >= *top && y < top + height
+                })
+                .count()
+        };
+        let page = [0, 0, 800, 600];
+        let menu = [100, 100, 200, 300];
+        let peek = [150, 150, 100, 100];
+        let region = host_input_region(&[
+            HostInput::ToView(page),
+            HostInput::ToWindow(menu),
+            HostInput::ToView(peek),
+        ]);
+        for (x, y, wanted, what) in [
+            (10, 10, 1, "the page outside the menu"),
+            (799, 599, 1, "the page's last pixel"),
+            (120, 120, 0, "the menu over the page"),
+            (299, 399, 0, "the menu's last pixel"),
+            (300, 400, 1, "the page just past the menu"),
+            (160, 160, 1, "a peek drawn over the menu"),
+            (800, 600, 0, "outside the page"),
+        ] {
+            assert_eq!(takes(&region, x, y), wanted, "{what} at ({x}, {y})");
+        }
+        assert!(
+            host_input_region(&[HostInput::ToView(page), HostInput::ToWindow(page)]).is_empty(),
+            "a catcher over the whole page leaves it no input"
+        );
+        assert!(host_input_region(&[]).is_empty());
+        assert_eq!(
+            host_input_region(&[
+                HostInput::ToView(page),
+                HostInput::ToWindow([900, 0, 10, 10])
+            ]),
+            [page],
+            "a catcher beside the page leaves it whole"
+        );
     }
 
     #[test]

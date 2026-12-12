@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::content::load_fill::{LoadFill, LoadFrame};
-use crate::host::UiHost;
+use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::SymbolWeight;
 use crate::msg::{Emit, Msg};
 use crate::pages::links::{OpenMode, open_mode_for, open_url};
@@ -998,10 +998,10 @@ impl PaneOverlays {
                 if matches!(mode, OpenMode::Current | OpenMode::Split) || item.url.is_empty() {
                     self.history = None;
                     match item.offset {
-                        -1 => host.go_back(menu.tab.clone()),
-                        1 => host.go_forward(menu.tab.clone()),
+                        -1 => host.send(HostCommand::GoBack(menu.tab.clone())),
+                        1 => host.send(HostCommand::GoForward(menu.tab.clone())),
                         0 => {}
-                        offset => host.go_to_offset(menu.tab.clone(), offset),
+                        offset => host.send(HostCommand::GoToOffset(menu.tab.clone(), offset)),
                     }
                 } else {
                     if mode != OpenMode::Background {
@@ -1014,7 +1014,7 @@ impl PaneOverlays {
                 self.history = None;
                 return Some("showHistory");
             }
-            PaneOverlayMsg::Reload(tab) => host.recover_crashed_page(tab),
+            PaneOverlayMsg::Reload(tab) => host.send(HostCommand::RecoverCrashedPage(tab)),
             PaneOverlayMsg::StopProgramControl => host.stop_program_control(),
             PaneOverlayMsg::DismissControlPill => {
                 self.control.dismissed(now);
@@ -1023,14 +1023,16 @@ impl PaneOverlays {
             PaneOverlayMsg::AnswerHandoff { tab, id, done } => host.answer_handoff(tab, id, done),
             PaneOverlayMsg::TakeOverHandoff { tab, id } => host.take_over_handoff(tab, id),
             PaneOverlayMsg::Pager { .. } => {}
-            PaneOverlayMsg::Unresponsive { tab, exit } => host.resolve_unresponsive(tab, exit),
+            PaneOverlayMsg::Unresponsive { tab, exit } => {
+                host.send(HostCommand::ResolveUnresponsive(tab, exit))
+            }
             PaneOverlayMsg::DropOnNewTab { tab, inputs } => {
                 let listed = state
                     .tab(tab.as_str())
                     .filter(|listed| listed.url.is_empty())?;
                 let mut urls = inputs.into_iter().filter(|input| !is_crx_input(input));
                 let first = urls.next()?;
-                host.navigate(window.clone(), tab.clone(), first);
+                host.send(HostCommand::Navigate(window.clone(), tab.clone(), first));
                 let mut previous = tab.clone();
                 for url in urls {
                     let after = host

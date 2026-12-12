@@ -10,7 +10,7 @@ use gpui::{Context, Window};
 use std::sync::Arc;
 
 use crate::content::nav_buttons::back_msgs;
-use crate::host::{DevToolsPanel, PageCommand, UtilityWindowKind};
+use crate::host::{DevToolsPanel, HostCommand, PageCommand, UtilityWindowKind};
 use crate::msg::{FindMsg, Msg, RenameTarget};
 use crate::pages::{OpenPlan, PageKind, plan_open};
 use crate::popovers::menu_items::link_text;
@@ -620,7 +620,11 @@ impl BrowserWindowView {
             cx,
         );
         if fresh && !query.is_empty() {
-            self.host.find_in_page(tab, query, true);
+            self.host.send(HostCommand::FindInPage {
+                tab,
+                query,
+                forward: true,
+            });
         }
     }
 
@@ -1048,7 +1052,7 @@ impl BrowserWindowView {
             Command::ViewSource => {
                 if let Some(page) = active.as_ref().filter(|t| is_web_page(&t.url)) {
                     self.host
-                        .page_command(page.id.clone(), PageCommand::ViewSource);
+                        .send(HostCommand::Page(page.id.clone(), PageCommand::ViewSource));
                 }
             }
             Command::NextTab => self.dispatch(
@@ -1541,7 +1545,7 @@ impl BrowserWindowView {
             Command::OpenFile if self.state.shown_peek(window_id.as_str()).is_some() => {
                 self.dispatch(Action::PromotePeek { window: window_id }, window, cx)
             }
-            Command::OpenFile => self.host.open_file(window_id),
+            Command::OpenFile => self.host.send(HostCommand::OpenFile(window_id)),
             Command::Print | Command::SavePage | Command::PrintWithSystemDialog => {
                 let page_command = match command {
                     Command::Print => PageCommand::Print,
@@ -1549,7 +1553,7 @@ impl BrowserWindowView {
                     _ => PageCommand::PrintWithSystemDialog,
                 };
                 if let Some(tab) = tab {
-                    self.host.page_command(tab, page_command);
+                    self.host.send(HostCommand::Page(tab, page_command));
                 }
             }
             Command::InstallPageAsApp => {
@@ -1558,7 +1562,8 @@ impl BrowserWindowView {
                     .filter(|tab| self.state.tab(tab.as_str()).is_some())
                     .or(tab)
                 {
-                    self.host.page_command(tab, PageCommand::InstallPageAsApp);
+                    self.host
+                        .send(HostCommand::Page(tab, PageCommand::InstallPageAsApp));
                 }
             }
             Command::OpenInApp => {
@@ -1568,12 +1573,13 @@ impl BrowserWindowView {
                     None => tab,
                 };
                 if let Some(tab) = target {
-                    self.host.page_command(tab, PageCommand::OpenInApp);
+                    self.host
+                        .send(HostCommand::Page(tab, PageCommand::OpenInApp));
                 }
             }
             Command::ToggleReader => {
                 if let Some(tab) = tab {
-                    self.host.toggle_reader(tab);
+                    self.host.send(HostCommand::ToggleReader(tab));
                 }
             }
             Command::ToggleAdaptiveDarkModeForSite => {
@@ -1601,7 +1607,8 @@ impl BrowserWindowView {
             Command::JumpToSelection => {
                 if let Some(page) = active.as_ref().filter(|t| !t.url.is_empty()) {
                     ardia_telemetry::counts::count("jump_to_selection_runs");
-                    self.host.jump_to_selection(page.id.clone());
+                    self.host
+                        .send(HostCommand::JumpToSelection(page.id.clone()));
                 }
             }
             Command::MoveTabToWindow => {

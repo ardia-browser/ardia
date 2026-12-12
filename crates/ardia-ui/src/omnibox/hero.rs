@@ -6,6 +6,7 @@ use ardia_state::windows::{CommandBarPlacementState, Popover, WindowKind};
 use ardia_state::{Action, BrowserState, TabId};
 use gpui::{ClipboardItem, Context, Window};
 
+use crate::HostCommand;
 use crate::content::toolbar::is_new_tab_page;
 use crate::msg::Msg;
 use crate::omnibox::frame::Variant;
@@ -289,7 +290,8 @@ impl BrowserWindowView {
             PanelMsg::OpenFile => {
                 self.panel.add_menu = None;
                 self.dismiss_bar(window, cx);
-                self.host.open_file(self.window_id.clone());
+                self.host
+                    .send(HostCommand::OpenFile(self.window_id.clone()));
                 Outcome::Stay
             }
             PanelMsg::Dictate => {
@@ -424,7 +426,8 @@ impl BrowserWindowView {
             Outcome::Bookmarklet(url) => {
                 self.dismiss_bar(window, cx);
                 if let Some(tab) = self.active_tab() {
-                    self.host.run_bookmarklet(tab.id.clone(), url);
+                    self.host
+                        .send(HostCommand::RunBookmarklet(tab.id.clone(), url));
                 }
             }
             Outcome::Command(id) => {

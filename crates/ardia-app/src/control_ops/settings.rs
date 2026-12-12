@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use ardia_state::BrowserState;
 use ardia_state::actions::Action;
 use ardia_state::model::TabLayout;
@@ -6,8 +8,8 @@ use ardia_state::settings::{Settings, SettingsPatch};
 use serde_json::{Map, Value, json};
 
 use super::kit::{bad, didnt, expect, now, refused, shown};
-use super::old;
-use super::table::{Run, SocketMethod, old_method};
+use super::schema::{empty, id, ids, obj, text};
+use super::table::{Run, SocketMethod};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::plugins::defaults::{CONFIG_SETTING_KEYS, same_value};
@@ -53,14 +55,24 @@ const NO_WEBKIT: &str =
 
 const WEBKIT_HERE: bool = cfg!(target_os = "macos");
 
-fn is_setting(key: &str) -> bool {
-    old::setting_keys().any(|k| k == key) && Settings::info(key).is_some()
+static SETTING_ROWS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("setting_schemas.json")).unwrap_or_default()
+});
+
+fn setting_row(key: &str) -> Option<&'static Value> {
+    SETTING_ROWS.iter().find(|row| row["key"] == key)
 }
 
-fn setting_keys() -> Vec<&'static str> {
-    old::setting_keys()
-        .filter(|k| Settings::info(k).is_some())
-        .collect()
+fn setting_keys() -> impl Iterator<Item = &'static str> {
+    SETTING_ROWS.iter().filter_map(|row| row["key"].as_str())
+}
+
+fn is_setting(key: &str) -> bool {
+    setting_row(key).is_some() && Settings::info(key).is_some()
+}
+
+fn known_setting_keys() -> impl Iterator<Item = &'static str> {
+    setting_keys().filter(|key| Settings::info(key).is_some())
 }
 
 fn why_not(key: &str) -> Option<String> {
@@ -88,7 +100,7 @@ fn get(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect(),
-        None => setting_keys().into_iter().map(str::to_owned).collect(),
+        None => known_setting_keys().map(str::to_owned).collect(),
     };
     let unknown: Vec<&str> = keys
         .iter()
@@ -115,14 +127,12 @@ fn shortcuts_input() -> Value {
 
 fn schema(_: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
     let defaults = Settings::default();
-    let rows: Vec<Value> = setting_keys()
-        .into_iter()
+    let rows: Vec<Value> = known_setting_keys()
         .map(|key| {
-            let old_row = old::setting_row(key);
             let schema = if key == "shortcuts" {
                 shortcuts_input()
             } else {
-                old_row.map_or(json!({}), |row| row["schema"].clone())
+                setting_row(key).map_or_else(|| json!({}), |row| row["schema"].clone())
             };
             let mut row = json!({
                 "key": key,
@@ -731,15 +741,120 @@ fn remove_site(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlEr
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    old_method!("settings.get", Run::Now(get)),
-    old_method!("settings.schema", Run::Now(schema)),
-    old_method!("settings.set", Run::Now(set)),
-    old_method!("settings.reset", Run::Now(reset)),
-    old_method!("search.engines", Run::Now(engines)),
-    old_method!("search.setDefault", Run::Now(set_default)),
-    old_method!("search.add", Run::Now(add)),
-    old_method!("search.update", Run::Now(update)),
-    old_method!("search.remove", Run::Now(remove)),
+    SocketMethod {
+        name: "settings.get",
+        mutates: false,
+        description: "Settings and their values: every one, or the keys given",
+        params: || obj(json!({ "keys": ids("Setting keys", 200) }), &[]),
+        result: "{key: value}",
+        run: Run::Now(get),
+        wait: None,
+    },
+    SocketMethod {
+        name: "settings.schema",
+        mutates: false,
+        description: "Every setting: its JSON schema, default, whether the command can set it, and whether it syncs",
+        params: empty,
+        result: "[{key, schema, default, writable, why?, synced}]",
+        run: Run::Now(schema),
+        wait: None,
+    },
+    SocketMethod {
+        name: "settings.set",
+        mutates: true,
+        description: "Change settings, as the Settings window does; the keys and values config.json takes. Nothing changes unless every value is valid",
+        params: || {
+            obj(
+                json!({
+                    "values": {"type": "object", "description": "Setting key to new value (settings.schema lists them)"}
+                }),
+                &["values"],
+            )
+        },
+        result: "{changed, values}",
+        run: Run::Now(set),
+        wait: None,
+    },
+    SocketMethod {
+        name: "settings.reset",
+        mutates: true,
+        description: "Put settings back to their defaults",
+        params: || obj(json!({ "keys": ids("Setting keys", 200) }), &["keys"]),
+        result: "{changed, values}",
+        run: Run::Now(reset),
+        wait: None,
+    },
+    SocketMethod {
+        name: "search.engines",
+        mutates: false,
+        description: "Search engines: built in, added in Settings and from extensions; default marks the one searches use, and controlledBy names the extension that set it",
+        params: empty,
+        result: "[{id, name, keyword, url, custom, default, controlledBy?}]",
+        run: Run::Now(engines),
+        wait: None,
+    },
+    SocketMethod {
+        name: "search.setDefault",
+        mutates: true,
+        description: "Make a search engine the default; refused while an extension controls it, as Settings disables the picker",
+        params: || {
+            obj(
+                json!({ "id": id("An engine id from search.engines") }),
+                &["id"],
+            )
+        },
+        result: "engine",
+        run: Run::Now(set_default),
+        wait: None,
+    },
+    SocketMethod {
+        name: "search.add",
+        mutates: true,
+        description: "Add a search engine",
+        params: || {
+            obj(
+                json!({
+                    "name": text("Its name"),
+                    "keyword": text("The keyword that searches it from the address bar"),
+                    "url": text("Its search URL, with %s for the query"),
+                    "brandColor": text("Optional hex brand colour for Tab-to-search (for example #D97757)")
+                }),
+                &["name", "keyword", "url"],
+            )
+        },
+        result: "engine",
+        run: Run::Now(add),
+        wait: None,
+    },
+    SocketMethod {
+        name: "search.update",
+        mutates: true,
+        description: "Change a search engine added in Settings",
+        params: || {
+            obj(
+                json!({
+                    "id": text("An engine id"),
+                    "name": text("Its name"),
+                    "keyword": text("The keyword that searches it from the address bar"),
+                    "url": text("Its search URL, with %s for the query"),
+                    "brandColor": text("Optional hex brand colour for Tab-to-search, or empty string to clear")
+                }),
+                &["id"],
+            )
+        },
+        result: "engine",
+        run: Run::Now(update),
+        wait: None,
+    },
+    SocketMethod {
+        name: "search.remove",
+        mutates: true,
+        description: "Remove a search engine added in Settings",
+        params: || obj(json!({ "id": text("An engine id") }), &["id"]),
+        result: "{ok}",
+        run: Run::Now(remove),
+        wait: None,
+    },
     SocketMethod {
         name: "search.sites",
         mutates: false,
@@ -817,28 +932,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn writable_settings_and_reasons_match_the_old_socket() {
+    fn setting_schemas_match_writability_reasons_and_sync_policy() {
+        assert!(setting_keys().count() >= 130);
         for key in setting_keys() {
-            let old_row = old::setting_row(key).expect("old row");
+            let info = Settings::info(key).unwrap_or_else(|| panic!("unknown setting {key}"));
+            let row = setting_row(key).expect("setting schema");
+            assert_eq!(row["writable"], why_not(key).is_none(), "{key} writable");
             assert_eq!(
-                old_row["writable"],
-                why_not(key).is_none(),
-                "{key} writable"
-            );
-            assert_eq!(
-                old_row.get("why").cloned(),
+                row.get("why").cloned(),
                 why_not(key).map(Value::from),
                 "{key} why"
             );
-            assert_eq!(
-                old_row["synced"],
-                Settings::info(key).is_some_and(|i| i.synced),
-                "{key} synced"
-            );
+            assert_eq!(row["synced"], info.synced, "{key} synced");
         }
-        let missing: Vec<&str> = old::setting_keys()
-            .filter(|k| Settings::info(k).is_none())
-            .collect();
-        assert!(missing.is_empty(), "settings the port lacks: {missing:?}");
     }
 }

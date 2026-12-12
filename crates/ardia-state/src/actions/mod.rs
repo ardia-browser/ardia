@@ -894,6 +894,12 @@ impl<'a> Tx<'a> {
                 title,
                 favicon,
             } => self.record_visit(profile, url, title, favicon),
+            Action::UpdateVisit {
+                profile,
+                url,
+                title,
+                favicon,
+            } => self.update_visit(profile, url, title, favicon),
             Action::RemoveHistory { profile, url } => self.remove_history(profile, url),
             Action::RemoveHistoryPages { profile, urls } => {
                 self.remove_history_pages(profile, urls)

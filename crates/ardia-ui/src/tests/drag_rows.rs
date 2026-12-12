@@ -207,7 +207,7 @@ fn a_row_let_go_on_the_upper_half_of_the_second_groups_header_lands_between_the_
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     creep(&mut visual, from, header);
-    let aimed = with_drag(&window, |s| s.spot.clone());
+    let aimed = with_drag(&window, |s| s.aim.spot.clone());
     release(&mut visual, header);
     assert_eq!(
         aimed,

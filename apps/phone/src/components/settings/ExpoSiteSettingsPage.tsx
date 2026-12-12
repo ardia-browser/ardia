@@ -1,25 +1,36 @@
 import { useContext, useState } from "react";
 import { PlatformColor, View } from "react-native";
-import { Button, ConfirmationDialog, Form, HStack, LabeledContent, NavigationLink, Picker, RNHostView, Section, SwipeActions, Text, Toggle, VStack } from "@expo/ui/swift-ui";
-import { accessibilityElement, accessibilityHint, font, foregroundStyle, frame, navigationBarTitleDisplayMode, navigationTitle, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
+import { Button, ConfirmationDialog, Form, HStack, Image, LabeledContent, NavigationLink, Picker, RNHostView, Section, SwipeActions, Text, Toggle, VStack } from "@expo/ui/swift-ui";
+import { accessibilityElement, accessibilityHidden, accessibilityHint, font, foregroundStyle, frame, navigationBarTitleDisplayMode, navigationTitle, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import { bottomBarCollapses } from "../../lib/barCollapse";
 import { permissionSummary, PERMISSION_NAMES, sortedPermissions } from "../../lib/sitePermissionNames";
 import { setBlockingCategory, setCollapsesBottomBar, setDefaultNightShade, setSwipeNavigation, useBlocking, useEngines } from "../../state/settings/actions";
 import { usePreferences } from "../../state/settings/hooks";
-import { settingsRouteKey } from "../../state/settings/nav";
+import { settingsRouteKey, type SettingsRoute } from "../../state/settings/nav";
 import { formatNumber } from "../../state/settings/settingsRules";
 import { refreshSitePermissions, revokeSiteAccess, useSitePermissions } from "../../state/settings/sitePermissions";
 import type { SitePermissionGrant } from "../../platform/pages";
 import { contentMargins, Favicon, modifierList, neverBounces, settingsChrome, settingsLayout, settingsSwitchStyle, useDesign } from "../ui";
 import { ExpoRowText } from "./ExpoRowLabel";
-import { NIGHT_SHADE, SWIPE_NAVIGATION } from "./SitePages";
+import { everySiteTitles, NIGHT_SHADE, SWIPE_NAVIGATION } from "./SitePages";
 import { SettingsPageOpenedContext, useWhenOpened } from "./settingsOpened";
 
 const SECONDARY = { type: "hierarchical", style: "secondary" } as const;
+const TERTIARY = { type: "hierarchical", style: "tertiary" } as const;
 const FILL = Number.MAX_SAFE_INTEGER;
 
 export function ExpoSiteSettingsPage() {
   const opened = useContext(SettingsPageOpenedContext);
+  return (
+    <Form modifiers={modifierList(navigationTitle("Site settings"), navigationBarTitleDisplayMode("inline"), tint(PlatformColor("systemBlue")), settingsChrome(), neverBounces(), contentMargins({ edges: "top", length: settingsLayout.expoListTop }))}>
+      <ExpoSiteSettingsSections />
+      {opened ? <AllowedSites /> : null}
+    </Form>
+  );
+}
+
+export function ExpoSiteSettingsSections({ openRoute, besideSite = false }: { openRoute?: (route: SettingsRoute) => void; besideSite?: boolean }) {
+  const titles = everySiteTitles(besideSite);
   const design = useDesign();
   const state = useBlocking((s) => s.state);
   const nightShade = useEngines((s) => s.nightShade);
@@ -28,8 +39,8 @@ export function ExpoSiteSettingsPage() {
   const enabledLists = state?.lists.filter((list) => list.isEnabled).length ?? 0;
   const trusted = state?.exemptHosts.length ?? 0;
   return (
-    <Form modifiers={modifierList(navigationTitle("Site settings"), navigationBarTitleDisplayMode("inline"), tint(PlatformColor("systemBlue")), settingsChrome(), neverBounces(), contentMargins({ edges: "top", length: settingsLayout.expoListTop }))}>
-      <Section title="Content blocking">
+    <>
+      <Section title={titles.blocking ?? "Content blocking"}>
         <Toggle isOn={state?.blocksAds ?? true} onIsOnChange={(on) => setBlockingCategory("ads", on)} modifiers={modifierList(settingsSwitchStyle())}>
           <ExpoRowText title="Block ads" />
         </Toggle>
@@ -39,19 +50,11 @@ export function ExpoSiteSettingsPage() {
         <Toggle isOn={state?.hidesCookieBanners ?? true} onIsOnChange={(on) => setBlockingCategory("cookieBanners", on)} modifiers={modifierList(settingsSwitchStyle())}>
           <ExpoRowText title="Block cookie banners" />
         </Toggle>
-        <NavigationLink value={settingsRouteKey({ page: "filterLists" })}>
-          <LabeledContent label={<ExpoRowText title="Filter lists" />}>
-            <Text>{formatNumber(enabledLists)}</Text>
-          </LabeledContent>
-        </NavigationLink>
-        <NavigationLink value={settingsRouteKey({ page: "trustedSites" })}>
-          <LabeledContent label={<ExpoRowText title="Trusted sites" />}>
-            <Text>{trusted ? formatNumber(trusted) : "None"}</Text>
-          </LabeledContent>
-        </NavigationLink>
+        <RouteRow route={{ page: "filterLists" }} title="Filter lists" value={formatNumber(enabledLists)} openRoute={openRoute} />
+        <RouteRow route={{ page: "trustedSites" }} title="Trusted sites" value={trusted ? formatNumber(trusted) : "None"} openRoute={openRoute} />
       </Section>
-      <Section title="Browsing">
-        <Picker label={<ExpoRowText title="Night Shade" />} selection={nightShade} onSelectionChange={setDefaultNightShade} modifiers={[pickerStyle("menu"), tint("secondary")]}>
+      <Section title={titles.browsing ?? "Browsing"}>
+        <Picker label={<ExpoRowText title={titles.nightShade} />} selection={nightShade} onSelectionChange={setDefaultNightShade} modifiers={[pickerStyle("menu"), tint("secondary")]}>
           {NIGHT_SHADE.map((option) => (
             <Text key={option.id} modifiers={[tag(option.id)]}>
               {option.title}
@@ -69,8 +72,24 @@ export function ExpoSiteSettingsPage() {
           <ExpoRowText title="Collapse bottom bar" />
         </Toggle>
       </Section>
-      {opened ? <AllowedSites /> : null}
-    </Form>
+    </>
+  );
+}
+
+function RouteRow({ route, title, value, openRoute }: { route: SettingsRoute; title: string; value: string; openRoute?: (route: SettingsRoute) => void }) {
+  const row = (
+    <LabeledContent label={<ExpoRowText title={title} />}>
+      <Text>{value}</Text>
+    </LabeledContent>
+  );
+  if (!openRoute) return <NavigationLink value={settingsRouteKey(route)}>{row}</NavigationLink>;
+  return (
+    <Button onPress={() => openRoute(route)} modifiers={[tint("primary")]}>
+      <HStack spacing={ROUTE_CHEVRON_GAP}>
+        {row}
+        <Image systemName="chevron.right" size={ROUTE_CHEVRON} modifiers={[foregroundStyle(TERTIARY), font({ weight: "semibold" }), accessibilityHidden(true)]} />
+      </HStack>
+    </Button>
   );
 }
 
@@ -128,4 +147,6 @@ function AllowedSite({ grant }: { grant: SitePermissionGrant }) {
 }
 
 const SITE_FAVICON = 22;
+const ROUTE_CHEVRON = 13;
+const ROUTE_CHEVRON_GAP = 8;
 const SITE_ROW_GAP = 12;

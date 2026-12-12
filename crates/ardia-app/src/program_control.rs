@@ -582,6 +582,9 @@ impl AppCoordinator {
             .and_then(|manager| manager.official_detail(crate::plugins::v3::CONTROL_PLUGIN))
             .is_some_and(|detail| detail.enabled);
         if !plugin_on {
+            log::warn!(
+                "Command Line is installed but inactive. Check Settings › Plugins for approval or Safe Mode."
+            );
             return;
         }
         let writes = self.bridge.lock().program_control.writes();
@@ -592,9 +595,33 @@ impl AppCoordinator {
             },
             |state| !state.settings.cli_control && writes.lock().latest_request == request,
         );
-        if changed.is_ok_and(|outcome| outcome.is_some()) {
-            self.sync_control_server();
+        match changed {
+            Ok(_) if self.program_control_on() => self.sync_control_server(),
+            Ok(_) => log::info!("Command Line: a later control choice superseded the installation"),
+            Err(problem) => log::warn!("Command Line: couldn't enable control: {problem}"),
         }
+    }
+
+    pub(crate) fn restore_migrated_control(&self) -> Result<(), String> {
+        let changed = self.store().dispatch_if(
+            ardia_state::Action::InferSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set(CONTROL_KEY, true),
+            },
+            |state| !state.settings.cli_control && !state.settings_meta.chosen_here(CONTROL_KEY),
+        );
+        match changed.map_err(|problem| problem.to_string())? {
+            Some(_) => {
+                log::info!("Command Line: restored control after upgrading the approved plugin");
+                self.sync_control_server();
+            }
+            None if self.program_control_on() => self.sync_control_server(),
+            None => {
+                log::info!(
+                    "Command Line: control was turned off. Turn it on in Settings › Plugins."
+                );
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn watch_control_writes(&self) {
@@ -648,6 +675,10 @@ impl AppCoordinator {
     }
 
     pub(crate) fn program_control_note(&self) -> Option<String> {
+        #[cfg(any(unix, windows))]
+        if let Some(problem) = self.control_socket_problem() {
+            return Some(problem);
+        }
         let on = self.program_control_on();
         self.bridge.lock().program_control.note(on)
     }
@@ -1049,6 +1080,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_command_line_plugin_switch_is_the_control_switch() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixStream;
+
+        use futures::task::LocalSpawnExt;
+
         use crate::plugins::v3::{
             CONTROL_PLUGIN, command_line_archive, command_line_entry, create,
             safe_mode::SafeModeReason,
@@ -1056,6 +1092,11 @@ mod tests {
 
         let _scope = crate::control_scope::ControlScope::isolated();
         let (app, engine, data) = coordinator_with_control_engine("plugin-switch");
+        let ipc = tempfile::tempdir().unwrap();
+        let folder = ipc.path().canonicalize().unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = folder.join("control.sock");
+        app.configure_control_socket(folder, Some(socket.clone()));
         engine.set_service_handler("ac_cli_control", |_, args| {
             let on = args.get("on").and_then(Value::as_bool) == Some(true);
             Ok(json!({ "state": if on { "on" } else { "off" }, "connections": 0, "generation": 1 }))
@@ -1077,7 +1118,18 @@ mod tests {
             .unwrap();
         assert!(app.is_control_plugin(CONTROL_PLUGIN));
         assert!(!app.is_control_plugin("another"));
-        let reviewed = host.plugin_detail(CONTROL_PLUGIN).unwrap().access_hash;
+        app.set_control_by_user(true);
+        pump(&app);
+        let detail = host.plugin_detail(CONTROL_PLUGIN).unwrap();
+        assert!(detail.enabled, "control must remain revocable");
+        assert!(!detail.active);
+        assert!(
+            detail.problems.iter().any(|p| p.contains("review")),
+            "{detail:?}"
+        );
+        app.set_control_by_user(false);
+        pump(&app);
+        let reviewed = detail.access_hash;
         host.turn_plugin_on(CONTROL_PLUGIN.into(), "stale".into());
         assert!(
             !app.program_control_on(),
@@ -1085,6 +1137,13 @@ mod tests {
         );
 
         manager.enter_safe_mode(SafeModeReason::Inspector);
+        assert!(
+            host.plugin_detail(CONTROL_PLUGIN)
+                .unwrap()
+                .problems
+                .iter()
+                .any(|p| p.contains("Safe Mode"))
+        );
         host.turn_plugin_on(CONTROL_PLUGIN.into(), reviewed.clone());
         assert!(!app.program_control_on());
         manager.exit_safe_mode().unwrap();
@@ -1116,17 +1175,71 @@ mod tests {
             "a later Stop supersedes the install"
         );
 
+        let identity = host.plugin_removal_identity(CONTROL_PLUGIN).unwrap();
+        assert!(
+            host.remove_confirmed_plugin(CONTROL_PLUGIN, &identity)
+                .removed
+        );
+        assert!(!app.is_control_plugin(CONTROL_PLUGIN));
         let request = app.control_install_request().unwrap();
+        manager
+            .install_official_archive(CONTROL_PLUGIN, &archive_path)
+            .unwrap();
+        assert!(manager.turn_on_installed_official(CONTROL_PLUGIN, None));
+        std::fs::remove_file(&socket).unwrap();
         app.enable_control_after_install(request);
         pump(&app);
         assert!(app.program_control_on());
+        assert!(UnixStream::connect(&socket).is_ok());
 
+        app.stop_program_control_now();
+        pump(&app);
+        let detail = host.plugin_detail(CONTROL_PLUGIN).unwrap();
+        assert!(!detail.enabled);
+        std::fs::remove_file(&socket).unwrap();
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), detail.access_hash);
+        pump(&app);
+        assert!(UnixStream::connect(&socket).is_ok());
+        assert!(
+            app.program_control_on(),
+            "Stop followed by On restores control"
+        );
         host.turn_plugin_off(CONTROL_PLUGIN.into());
         pump(&app);
         assert!(
             !app.program_control_on(),
             "turning Command Line off shuts control"
         );
+        manager.reconcile(CONTROL_PLUGIN).unwrap();
+        app.set_control_by_user(true);
+        pump(&app);
+        let detail = host.plugin_detail(CONTROL_PLUGIN).unwrap();
+        assert!(detail.enabled && !detail.active);
+        assert!(
+            detail.problems.iter().any(|p| p.contains("off and on")),
+            "{detail:?}"
+        );
+        std::fs::remove_file(&socket).unwrap();
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), detail.access_hash);
+        assert!(UnixStream::connect(&socket).is_ok());
+
+        manager.reconcile(CONTROL_PLUGIN).unwrap();
+        assert!(manager.is_running(CONTROL_PLUGIN));
+        let mut pool = futures::executor::LocalPool::new();
+        let spawner = pool.spawner();
+        app.attach_spawner(move |task| spawner.spawn_local(task).unwrap());
+        std::fs::remove_file(&socket).unwrap();
+        let redelivered = host.install_official_plugin(CONTROL_PLUGIN.into()).unwrap();
+        pool.run_until(redelivered).unwrap().unwrap();
+        assert!(
+            UnixStream::connect(&socket).is_ok(),
+            "repair retries the listener"
+        );
+        app.stop_program_control_now();
+        let redelivered = host.install_official_plugin(CONTROL_PLUGIN.into()).unwrap();
+        pool.run_until(redelivered).unwrap().unwrap();
+        assert!(!app.program_control_on(), "repair respects Stop");
+        app.stop_control_socket();
         app.retire_plugins_v3();
         let _ = std::fs::remove_dir_all(&data);
     }

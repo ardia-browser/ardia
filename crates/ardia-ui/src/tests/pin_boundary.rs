@@ -69,7 +69,7 @@ fn lift(visual: &mut VisualTestContext, from: Point<Pixels>) {
 }
 
 fn pins_a_row(browser: &Browser) -> bool {
-    let spot = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| s.spot.clone());
+    let spot = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| s.aim.spot.clone());
     match spot {
         Some(crate::sidebar::drag::DropSpot::BeforeRow(t))
         | Some(crate::sidebar::drag::DropSpot::AfterRow(t)) => {

@@ -769,6 +769,12 @@ enum ExtensionLoadStage {
 }
 
 impl crate::coordinator::Bridge {
+    fn clear_action_states(&mut self) {
+        for runtime in self.tab_runtime.values_mut() {
+            runtime.action_states = None;
+        }
+    }
+
     fn discard_install_notice(&mut self, folder: &str, id: &str) {
         if let Some(notices) = self.extension_install_notices.get_mut(folder) {
             notices.retain(|notice| notice.get().id != id);
@@ -988,7 +994,7 @@ impl AppCoordinator {
     }
 
     fn tab_action_states(&self, tab: &TabId, items: &[ExtensionItem]) -> ExtensionActionStates {
-        if let Some(known) = self.bridge.lock().action_states.get(tab) {
+        if let Some(known) = self.bridge.lock().runtime(tab).action_states.as_ref() {
             return known.clone();
         }
         let ids: Vec<String> = items
@@ -1010,10 +1016,7 @@ impl AppCoordinator {
                 log::debug!("{tab} has no extension action states: {problem}");
                 ExtensionActionStates::new()
             });
-        self.bridge
-            .lock()
-            .action_states
-            .insert(tab.clone(), states.clone());
+        self.bridge.lock().runtime_mut(tab).action_states = Some(states.clone());
         states
     }
 
@@ -1126,7 +1129,7 @@ impl AppCoordinator {
                 }
                 bridge.extension_lists.insert(profile.clone(), items);
                 bridge.extension_lists_revision = bridge.extension_lists_revision.wrapping_add(1);
-                bridge.action_states.clear();
+                bridge.clear_action_states();
             }
             me.read_new_tab_list(&profile, listed.ok(), profile_dir, request);
             me.password_app_lists_changed();
@@ -1139,7 +1142,7 @@ impl AppCoordinator {
     pub(crate) fn refresh_toolbar_extensions(&self) {
         let profiles = {
             let mut bridge = self.bridge.lock();
-            bridge.action_states.clear();
+            bridge.clear_action_states();
             bridge
                 .action_refresh
                 .mark_refreshed(std::time::Instant::now());
@@ -1366,7 +1369,7 @@ impl AppCoordinator {
         let coalesce = std::time::Duration::from_millis(150);
         let plan = {
             let mut bridge = self.bridge.lock();
-            bridge.action_states.clear();
+            bridge.clear_action_states();
             if bridge.toolbar_snapshots.is_empty() {
                 return;
             }
@@ -1400,7 +1403,7 @@ impl AppCoordinator {
             {
                 return;
             }
-            bridge.action_states.clear();
+            bridge.clear_action_states();
             !bridge.toolbar_snapshots.is_empty()
         };
         if should_refresh {

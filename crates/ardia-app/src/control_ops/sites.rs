@@ -5,7 +5,8 @@ use serde_json::{Map, Value, json};
 use super::kit::{
     EngineTarget, bad, didnt, engine_failed, engine_target, failed, later, refused, shown,
 };
-use super::table::{Done, Run, SocketMethod, old_method};
+use super::schema;
+use super::table::{Done, Run, SocketMethod};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -380,15 +381,140 @@ fn set_zoom(c: &AppCoordinator, _: u64, p: Value, done: Done) {
         Ok(zoom_factors(&reply))
     });
 }
+
+fn origin_params() -> Value {
+    schema::obj(
+        json!({
+            "profile": schema::profile(),
+            "origin": {"type": "string", "pattern": "^https?://[^/?#\\s]+$", "description": "An origin like https://example.com"}
+        }),
+        &["origin"],
+    )
+}
+
+fn site_params() -> Value {
+    schema::obj(
+        json!({ "site": schema::text("A host like example.com: no scheme, port, path or wildcard") }),
+        &["site"],
+    )
+}
+
 pub const METHODS: &[SocketMethod] = &[
-    old_method!("sites.origins", Run::Later(origins)),
-    old_method!("sites.get", Run::Later(get)),
-    old_method!("sites.set", Run::Later(set)),
-    old_method!("sites.reset", Run::Later(reset)),
-    old_method!("sites.clearData", Run::Later(clear_data)),
-    old_method!("sites.adBlocker", Run::Now(ad_blocker)),
-    old_method!("sites.allowAds", Run::Later(allow_ads)),
-    old_method!("sites.blockAds", Run::Later(block_ads)),
-    old_method!("sites.zoomLevels", Run::Later(zoom_levels)),
-    old_method!("sites.setZoom", Run::Later(set_zoom)),
+    SocketMethod {
+        name: "sites.origins",
+        mutates: false,
+        description: "Origins with their own site settings",
+        params: schema::optional_profile,
+        result: "[origin]",
+        run: Run::Later(origins),
+        wait: None,
+    },
+    SocketMethod {
+        name: "sites.get",
+        mutates: false,
+        description: "An origin's settings and permissions: camera, location, notifications, pop-ups, JavaScript, sound, …",
+        params: origin_params,
+        result: "{type: {value, isDefault}}",
+        run: Run::Later(get),
+        wait: None,
+    },
+    SocketMethod {
+        name: "sites.set",
+        mutates: true,
+        description: "Allow, block or ask for one permission on an origin, or put it back to the default",
+        params: || {
+            schema::obj(
+                json!({
+                    "profile": schema::profile(),
+                    "origin": {"type": "string", "pattern": "^https?://[^/?#\\s]+$", "description": "An origin like https://example.com"},
+                    "type": schema::one_of(&["popups", "camera", "microphone", "location", "notifications", "sound", "autoplay", "javascript", "images", "clipboard", "automaticDownloads", "cookies", "midi", "sensors", "windowManagement", "localFonts", "idleDetection", "storageAccess", "fileSystem", "keyboardLock", "pointerLock", "cameraPanTiltZoom"], "Which setting"),
+                    "value": schema::one_of(&["allow", "block", "ask", "default"], "allow, block, ask or default")
+                }),
+                &["origin", "type", "value"],
+            )
+        },
+        result: "{type: {value, isDefault}}",
+        run: Run::Later(set),
+        wait: None,
+    },
+    SocketMethod {
+        name: "sites.reset",
+        mutates: true,
+        description: "Put every setting of an origin back to the default",
+        params: origin_params,
+        result: "{ok}",
+        run: Run::Later(reset),
+        wait: None,
+    },
+    SocketMethod {
+        name: "sites.clearData",
+        mutates: true,
+        description: "Delete a whole site's cookies and stored data: its registrable domain and every subdomain, over http and https (mail.example.com clears all of example.com)",
+        params: || {
+            schema::obj(
+                json!({
+                    "profile": schema::profile(),
+                    "site": schema::text("A host like example.com; the whole site it belongs to is cleared")
+                }),
+                &["site"],
+            )
+        },
+        result: "{site, cookies, storage}",
+        run: Run::Later(clear_data),
+        wait: None,
+    },
+    SocketMethod {
+        name: "sites.adBlocker",
+        mutates: false,
+        description: "The built-in ad blocker (uBlock Origin): whether it's on and the sites it lets through",
+        params: schema::empty,
+        result: "{enabled, allowedSites}",
+        run: Run::Now(ad_blocker),
+        wait: None,
+    },
+    SocketMethod {
+        name: "sites.allowAds",
+        mutates: true,
+        description: "Add a site to the built-in ad blocker's trusted list, as turning off Block Ads & Trackers in Site Controls does: it covers the site's subdomains, in every profile, from the next page load. A public suffix or IP address is refused",
+        params: site_params,
+        result: "{site, trusted, covers, enabled, allowedSites}",
+        run: Run::Later(allow_ads),
+        wait: None,
+    },
+    SocketMethod {
+        name: "sites.blockAds",
+        mutates: true,
+        description: "Take a site out of the built-in ad blocker's trusted list. Only that entry goes: an entry sites.adBlocker lists, never a broader one or one uBlock ships with. trusted says whether a broader entry (coveredBy) still lets the site through",
+        params: site_params,
+        result: "{site, removed, trusted, coveredBy?, enabled, allowedSites}",
+        run: Run::Later(block_ads),
+        wait: None,
+    },
+    SocketMethod {
+        name: "sites.zoomLevels",
+        mutates: false,
+        description: "Zoom per host",
+        params: schema::optional_profile,
+        result: "{host: zoom}",
+        run: Run::Later(zoom_levels),
+        wait: None,
+    },
+    SocketMethod {
+        name: "sites.setZoom",
+        mutates: true,
+        description: "Set a host's zoom (1 is 100%)",
+        params: || {
+            schema::obj(
+                json!({
+                    "profile": schema::profile(),
+                    "host": schema::text("A host like example.com"),
+                    "zoom": {"type": "number", "minimum": 0.25, "maximum": 5, "description": "1 is 100%"}
+                }),
+                &["host", "zoom"],
+            )
+        },
+        result: "{host: zoom}",
+        run: Run::Later(set_zoom),
+        wait: None,
+    },
 ];

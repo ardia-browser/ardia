@@ -154,7 +154,8 @@ fn removed_pages_leave_the_engine_history_too() {
 #[test]
 fn open_when_done_is_used_up_when_the_download_ends() {
     let h = Harness::new("library");
-    h.app.toggle_open_when_done("dl-1".into());
+    h.app
+        .send(ardia_ui::HostCommand::ToggleOpenWhenDone("dl-1".into()));
     assert!(h.app.opens_when_done("dl-1"));
     let item = |state: &str| DownloadItem {
         id: "dl-1".into(),

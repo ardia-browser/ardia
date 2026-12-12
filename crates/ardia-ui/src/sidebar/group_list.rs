@@ -42,6 +42,7 @@ pub const TITLE_BOX_GAP: f32 = sidebar::ROW_TITLE_GAP;
 pub const HOVER_SLOT: f32 = 22.0;
 pub const CHEVRON_BOX: f32 = 10.0;
 pub const SHARED_MARK_GAP: f32 = 4.0;
+const MEMBER_SIDES: (f32, f32) = (sidebar::GROUP_INDENT, sidebar::GROUP_INSET);
 const NO_GROUP_ICON: &str = "symbol:square.stack.fill";
 
 pub(crate) fn group_frame(id: gpui::ElementId, padding: f32) -> gpui::Stateful<gpui::Div> {
@@ -549,7 +550,8 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
     });
     let emit = c.emit.clone();
     let id = group.id.clone();
-    let into_now = crate::sidebar::drag::snapshot(c).into.as_ref() == Some(&group.id);
+    let into_now =
+        crate::sidebar::drag::snapshot_into(c.window.id.as_str()).as_ref() == Some(&group.id);
     let lead = group
         .tab_ids
         .first()
@@ -1040,7 +1042,7 @@ pub fn entry(c: &Chrome, entry: &Entry) -> AnyElement {
                 },
             )
         }
-        Entry::Split { split, tabs, .. } => {
+        Entry::Split { split, tabs, depth } => {
             let live = crate::sidebar::tab_row::row_in_motion(
                 c,
                 &crate::sidebar::drag::split_row_key(split.id.as_str()),
@@ -1049,6 +1051,8 @@ pub fn entry(c: &Chrome, entry: &Entry) -> AnyElement {
             });
             let split = Arc::clone(split);
             let tabs = tabs.clone();
+            let inset = *depth as f32 * (MEMBER_SIDES.0 + MEMBER_SIDES.1);
+            let width = (super::sidebar_inner_width(c) - inset).max(0.0);
             let deps = crate::window::parts::tab_deps(&tabs)
                 ^ (Arc::as_ptr(&split) as usize as u64).rotate_left(17);
             crate::window::parts::tab_keyed_part(
@@ -1056,7 +1060,7 @@ pub fn entry(c: &Chrome, entry: &Entry) -> AnyElement {
                 SharedString::from(format!("split:{}", split.id)),
                 deps,
                 live,
-                move |c| split_row(c, &split, &tabs, 0),
+                move |c| split_row(c, &split, &tabs, width),
             )
         }
         Entry::Group {
@@ -1197,7 +1201,7 @@ pub fn group_block(c: &Chrome, group: &Arc<TabGroup>, children: &[Entry]) -> Any
             .into_any_element(),
         members,
         first_gap: [head_gap(children.first()), head_gap(first_kept)],
-        fold_sides: (sidebar::GROUP_INDENT, sidebar::GROUP_INSET),
+        fold_sides: MEMBER_SIDES,
         pad_bottom: None,
         pad_y: sidebar::GROUP_BORDER,
     }

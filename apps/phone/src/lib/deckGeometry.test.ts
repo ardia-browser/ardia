@@ -4,11 +4,9 @@ import {
   DECK_ARC,
   DECK_DUO_ARC,
   DECK_ARC_HEADER,
-  DECK_NEW_TAB_BUTTON,
   DECK_REDESIGN,
   deckArcHeaderPlacement,
   deckArcTitleReveal,
-  deckNewTabPosition,
   deckPileScale,
   deckHeaderReveal,
   DECK_CHROME_FROM,
@@ -592,45 +590,4 @@ test("deckCardAt uses the same animated gap slots as deckCloseAt so a visible cl
   assert.equal(closing, 0);
   assert.equal(card, -1);
   assert.ok(closing >= card, `expected closing ${closing} >= card ${card}`);
-});
-
-test("deckNewTabPosition places a trailing + button after the last tab on arc and pile decks and hides it when empty or scrolled away", () => {
-  const iphone = deckGeometry(393, 852, 59, 34, 0, "ios", "redesigned", 48, 55, "arc");
-  const empty = deckNewTabPosition(iphone, 0, 0);
-  assert.equal(empty.visible, false);
-
-  const atLast = deckNewTabPosition(iphone, 3, 2);
-  assert.equal(atLast.visible, true);
-  assert.ok(atLast.x > iphone.focusLeading + iphone.cardWidth);
-  assert.ok(atLast.x + DECK_NEW_TAB_BUTTON <= iphone.cardsRight);
-  assert.equal(atLast.y, iphone.cardCenterY - DECK_NEW_TAB_BUTTON / 2);
-
-  const scrolledAway = deckNewTabPosition(iphone, 3, 0);
-  assert.equal(scrolledAway.visible, false);
-  assert.ok(scrolledAway.x >= iphone.cardsRight);
-
-  const single = deckNewTabPosition(iphone, 1, 0);
-  assert.equal(single.visible, true);
-  assert.equal(single.x, atLast.x);
-
-  const androidAtLast = deckNewTabPosition(pixel7, 4, 3);
-  assert.equal(androidAtLast.visible, true);
-  assert.ok(androidAtLast.x > pixel7.focusLeading + pixel7.cardWidth);
-  assert.ok(androidAtLast.x + DECK_NEW_TAB_BUTTON <= pixel7.cardsRight);
-
-  const androidEarlier = deckNewTabPosition(pixel7, 4, 1);
-  assert.equal(androidEarlier.visible, false);
-
-  const duoStrip = deckGeometry(820, 1180, 24, 20, 0, "ios", "redesigned", 0, 18, "arc", { side: "right", inset: 260 });
-  const duoAtLast = deckNewTabPosition(duoStrip, 2, 1);
-  assert.equal(duoAtLast.visible, true);
-  assert.ok(duoAtLast.x > duoStrip.focusLeading + duoStrip.cardWidth);
-  assert.ok(duoAtLast.x + DECK_NEW_TAB_BUTTON <= duoStrip.cardsRight);
-
-  const duoClosed = DUO_CLOSED();
-  const duoClosedAtLast = deckNewTabPosition(duoClosed, 2, 1);
-  assert.equal(duoClosedAtLast.visible, true);
-  assert.ok(duoClosedAtLast.x >= duoClosed.cardsLeft);
-  assert.ok(duoClosedAtLast.x + DECK_NEW_TAB_BUTTON <= duoClosed.cardsRight);
-  assert.equal(deckNewTabPosition(duoClosed, 2, 0).visible, false);
 });

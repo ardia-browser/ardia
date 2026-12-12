@@ -1264,8 +1264,9 @@ impl CommandPanel {
         }
         if !self.completion.is_empty() {
             self.completion.clear();
-            self.prevent_inline = true;
-            self.apply_field(cx);
+            self.release_rows(cx);
+            let indexed = self.index(state, window);
+            self.rebuild(state, window, true, now, &indexed, cx);
             return Outcome::Stay;
         }
         self.reset_bar();
@@ -2829,5 +2830,77 @@ mod tests {
             Suggestion::Search { query, suggested: true, .. } if query == "git rebase"
         )));
         assert_eq!(panel.shown_completion(), "");
+    }
+
+    #[gpui::test]
+    fn enter_after_escape_opens_what_was_typed_before_and_after_a_late_reply(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use ardia_state::actions::Action;
+        let ids = ardia_state::IdGen::with_launch("escape-enter");
+        let mut s = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1_000);
+        let win = s
+            .apply(
+                Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                2_000,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let profile = s.window(win.as_str()).unwrap().profile_id.clone();
+        s.apply(
+            Action::RecordVisit {
+                profile,
+                url: "https://github.com/".into(),
+                title: "GitHub".into(),
+                favicon: None,
+            },
+            3_000,
+            &ids,
+        )
+        .unwrap();
+        let mut panel = cx.update(CommandPanel::new);
+        panel.open = true;
+        panel.variant = Variant::Hero;
+        for typed in ["g", "gi", "git"] {
+            cx.update(|cx| {
+                panel
+                    .input
+                    .update(cx, |input, cx| input.set_text(typed.to_owned(), false, cx));
+                panel.refresh(&s, &win, false, 20_000, cx);
+            });
+        }
+        assert_eq!(panel.shown_completion(), "hub.com");
+        let searches_typed = |chosen: Option<&Suggestion>| match chosen {
+            Some(Suggestion::Search {
+                query, suggested, ..
+            }) => query == "git" && !suggested,
+            _ => false,
+        };
+        assert!(!searches_typed(panel.chosen()), "{:?}", panel.chosen());
+        panel.pointer_over_rows = true;
+        cx.update(|cx| panel.escape(&s, &win, 20_000, cx));
+        assert!(
+            searches_typed(panel.chosen()) && !panel.rows_held(),
+            "Enter right after Esc with the pointer on the rows: {:?}",
+            panel.chosen()
+        );
+        let ask = panel.begin_remote(&s, &win).expect("an engine request");
+        let body = r#"["git",["git rebase"]]"#;
+        cx.update(|cx| panel.take_remote(&ask, Some(body), &s, &win, 20_000, cx));
+        assert!(
+            searches_typed(panel.chosen()),
+            "Enter after the late reply: {:?}",
+            panel.chosen()
+        );
+        let outcome = cx.update(|cx| panel.escape(&s, &win, 20_000, cx));
+        assert_eq!(outcome, Outcome::Stay);
+        assert!(panel.chosen().is_none() && panel.typed.is_empty());
     }
 }

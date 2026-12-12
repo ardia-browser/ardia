@@ -659,6 +659,10 @@ impl AppCoordinator {
         if kind == WindowKind::LittleArdia
             && let Some(native) = self.hosted_native_window(engine_window)
         {
+            #[cfg(target_os = "macos")]
+            if crate::little_handoff::opens_link_over_other_spaces(window, self.config.background) {
+                ardia_engine::macos::platform::prepare_little_link_window(&native);
+            }
             crate::acted_full_screen::join_full_screen_spaces(native.handle());
         }
         self.request_gpui_window(window, kind, host);
@@ -840,7 +844,7 @@ impl AppCoordinator {
                 .iter()
                 .filter_map(|(tab, engine_tab)| {
                     let listed = state.tab(tab.as_str())?;
-                    let home = bridge.tab_homes.get(tab)?;
+                    let home = bridge.tab_home(tab)?;
                     (*home != listed.window_id)
                         .then(|| (tab.clone(), *engine_tab, listed.window_id.clone()))
                 })
@@ -852,7 +856,7 @@ impl AppCoordinator {
             };
             match engine.adopt_tab(engine_window, engine_tab) {
                 Ok(Adoption::Adopted) => {
-                    self.bridge.lock().tab_homes.insert(tab, target);
+                    self.bridge.lock().set_tab_home(tab, target);
                     self.forget_page_views(engine_tab);
                 }
                 Ok(Adoption::Busy) => self.mark_dirty(),
@@ -927,11 +931,7 @@ impl AppCoordinator {
                         .window(window.as_str())
                         .is_none_or(|listed| &listed.profile_id != profile)
                 });
-                bridge.pending_restores.retain(|tab, _| {
-                    state
-                        .tab(tab.as_str())
-                        .is_none_or(|listed| &listed.profile_id != profile)
-                });
+                bridge.forget_profile_restores(state, profile);
                 cleared_settings |= bridge.settings_data.forget_profile(profile);
             }
             if !stale.is_empty() {
@@ -988,12 +988,12 @@ impl AppCoordinator {
                             &bridge.profiles,
                             &bridge.profile_keys,
                             tab,
-                            bridge.tab_profiles.get(*tab).copied(),
+                            bridge.tab_profile(tab),
                         )
-                        || bridge.tab_containers.get(*tab).is_some_and(|bound| {
+                        || bridge.tab_bindings.get(*tab).is_some_and(|bound| {
                             current
                                 .tab(tab.as_str())
-                                .is_some_and(|listed| listed.container_id != *bound)
+                                .is_some_and(|listed| listed.container_id != bound.container)
                         })
                 })
                 .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
@@ -1003,18 +1003,10 @@ impl AppCoordinator {
             self.retire_engine_tab(&tab, engine_tab, engine);
         }
         let mut bridge = self.bridge.lock();
-        bridge.forget_closed_tabs(|tab| state.tab(tab.as_str()).is_some());
+        bridge.forget_closed_tabs(state);
         bridge
             .tab_pictures
             .release_unpainted(!state.windows.is_empty());
-        bridge.pending_restores.retain(|tab, _| {
-            state
-                .tab(tab.as_str())
-                .is_some_and(|listed| !listed.page.is_asleep())
-        });
-        bridge
-            .closing_rows
-            .retain(|tab| state.tab(tab.as_str()).is_some());
         let stale: Vec<TabId> = bridge
             .prompts
             .tabs()
@@ -1205,15 +1197,7 @@ impl AppCoordinator {
                 .collect()
         };
         for (window, engine_window) in gone {
-            let homed: Vec<TabId> = {
-                let bridge = self.bridge.lock();
-                bridge
-                    .tab_homes
-                    .iter()
-                    .filter(|(_, home)| **home == window)
-                    .map(|(tab, _)| tab.clone())
-                    .collect()
-            };
+            let homed = self.bridge.lock().tabs_in_window(&window);
             for tab in &homed {
                 self.unbind_tab(tab);
             }
@@ -1730,11 +1714,7 @@ impl AppCoordinator {
             bridge
                 .window_profiles
                 .retain(|_, current| current != profile);
-            bridge.pending_restores.retain(|tab, _| {
-                state
-                    .tab(tab.as_str())
-                    .is_none_or(|listed| &listed.profile_id != profile)
-            });
+            bridge.forget_profile_restores(&state, profile);
             if state.profiles.contains_key(profile) {
                 let raw = state.engine_profile(profile);
                 let canonical = chromium_profile_folder(&raw);
@@ -1765,11 +1745,7 @@ impl AppCoordinator {
                 .window(window.as_str())
                 .is_none_or(|listed| &listed.profile_id != profile)
         });
-        bridge.pending_restores.retain(|tab, _| {
-            state
-                .tab(tab.as_str())
-                .is_none_or(|listed| &listed.profile_id != profile)
-        });
+        bridge.forget_profile_restores(&state, profile);
         if !profile.is_incognito() {
             let keep_private = |other: &ProfileId| other.incognito_original() != *profile;
             bridge.profiles.retain_private(keep_private);
@@ -1818,11 +1794,6 @@ impl AppCoordinator {
             bridge
                 .window_profiles
                 .retain(|_, current| current != profile);
-            bridge.pending_restores.retain(|tab, _| {
-                state
-                    .tab(tab.as_str())
-                    .is_none_or(|listed| &listed.profile_id != profile)
-            });
         }
     }
 
@@ -1850,7 +1821,7 @@ impl AppCoordinator {
             .unwrap_or(listed.url.as_str());
         let closing = {
             let bridge = self.bridge.lock();
-            bridge.closing_rows.contains(tab)
+            bridge.runtime(tab).closing
                 || bridge
                     .windows
                     .by_left(&listed.window_id)
@@ -1885,14 +1856,9 @@ impl AppCoordinator {
             });
         }
         self.clear_profile_failures(&listed.profile_id);
-        {
-            let mut bridge = self.bridge.lock();
-            if ignore_cache {
-                bridge.hard_reload_on_bind.insert(tab.clone());
-            } else {
-                bridge.hard_reload_on_bind.remove(tab);
-            }
-        }
+        self.bridge
+            .lock()
+            .set_hard_reload_on_bind(tab, ignore_cache);
         if let Some(engine) = self.engine().filter(|engine| engine.is_started()) {
             if let Some(engine_profile) = self.engine_profile(&listed.profile_id)
                 && engine_profile_gone(engine.as_ref(), engine_profile)
@@ -2397,8 +2363,9 @@ impl AppCoordinator {
         }
         {
             let bridge = self.bridge.lock();
-            if bridge.pending_restores.contains_key(tab)
-                || bridge.closing_rows.contains(tab)
+            let runtime = bridge.runtime(tab);
+            if runtime.engine.pending_restore.is_some()
+                || runtime.closing
                 || bridge.placeholders.get(window) == Some(tab)
             {
                 return None;
@@ -2463,7 +2430,7 @@ impl AppCoordinator {
         let mut bridge = self.bridge.lock();
         bridge.next_restore += 1;
         let generation = bridge.next_restore;
-        bridge.pending_restores.insert(tab.clone(), generation);
+        bridge.runtime_mut(tab).engine.pending_restore = Some(generation);
         generation
     }
 
@@ -2515,10 +2482,13 @@ impl AppCoordinator {
     ) -> bool {
         {
             let mut bridge = self.bridge.lock();
-            if bridge.pending_restores.get(tab).copied() != Some(generation) {
+            let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
+                return false;
+            };
+            if runtime.engine.pending_restore != Some(generation) {
                 return false;
             }
-            bridge.pending_restores.remove(tab);
+            runtime.engine.pending_restore = None;
         }
         let state = self.store().snapshot();
         let (Some(listed), Some(engine)) = (state.tab(tab.as_str()), self.engine()) else {
@@ -2744,30 +2714,28 @@ impl AppCoordinator {
         let (replaced, woke) = {
             let mut bridge = self.bridge.lock();
             let prev = bridge.tabs.by_left(tab).copied();
-            bridge.tabs.insert(tab.clone(), engine_tab);
-            bridge.tab_homes.insert(tab.clone(), window.clone());
-            if prev != Some(engine_tab) || !bridge.tab_containers.contains_key(tab) {
-                bridge.tab_containers.insert(
-                    tab.clone(),
-                    listed.and_then(|listed| listed.container_id.clone()),
-                );
-            }
-            match profile {
-                Some(profile) => {
-                    bridge.tab_profiles.insert(tab.clone(), profile);
-                    let epoch = bridge.profiles.epoch(profile);
-                    bridge
-                        .tab_engine_profiles
-                        .insert(tab.clone(), (profile, epoch));
-                }
-                None => {
-                    bridge.tab_profiles.remove(tab);
-                    bridge.tab_engine_profiles.remove(tab);
-                }
-            }
             let fresh = prev != Some(engine_tab);
+            bridge.tabs.insert(tab.clone(), engine_tab);
+            let container = if fresh {
+                listed.and_then(|listed| listed.container_id.clone())
+            } else if let Some(existing) = bridge.tab_bindings.get(tab) {
+                existing.container.clone()
+            } else {
+                listed.and_then(|listed| listed.container_id.clone())
+            };
+            let bound_profile = profile.map(|profile| (profile, bridge.profiles.epoch(profile)));
+            bridge.tab_bindings.insert(
+                tab.clone(),
+                crate::coordinator::TabBinding {
+                    window: window.clone(),
+                    profile: bound_profile,
+                    container,
+                },
+            );
+            let page = &mut bridge.runtime_mut(tab).engine;
+            page.pending_restore = None;
             if fresh {
-                bridge.engine_new_tabs.remove(tab);
+                page.new_tab = false;
             }
             let replaced = prev.is_some() && fresh;
             let woke = fresh
@@ -2775,7 +2743,7 @@ impl AppCoordinator {
                 && native
                     .as_ref()
                     .is_some_and(|info| !info.closed && !info.discarded);
-            let applied = bridge.applied.entry(tab.clone()).or_default();
+            let applied = page.applied.get_or_insert_default();
             if fresh {
                 applied.zoom = state.settings.page_zoom();
                 applied.muted = false;
@@ -2796,7 +2764,6 @@ impl AppCoordinator {
             {
                 bridge.stale_profile_recoveries.remove(&listed.profile_id);
             }
-            bridge.pending_restores.remove(tab);
             if replaced || woke {
                 bridge.media.waiting_for_wake.remove(tab);
             }
@@ -2820,7 +2787,13 @@ impl AppCoordinator {
         {
             let color = contents_background(&state, window, self.system_dark());
             let applied = apply_contents_background(engine.as_ref(), engine_tab, color);
-            if let Some(settings) = self.bridge.lock().applied.get_mut(tab) {
+            if let Some(settings) = self
+                .bridge
+                .lock()
+                .tab_runtime
+                .get_mut(tab)
+                .and_then(|runtime| runtime.engine.applied.as_mut())
+            {
                 settings.contents_background = applied.then_some(color);
             }
             if applied {
@@ -2850,7 +2823,7 @@ impl AppCoordinator {
         engine_tab: EngineTabId,
         defer_if_opening: bool,
     ) {
-        if !self.bridge.lock().hard_reload_on_bind.contains(tab) {
+        if !self.bridge.lock().hard_reload_on_bind(tab) {
             return;
         }
         let Some(engine) = self.engine() else {
@@ -2861,13 +2834,13 @@ impl AppCoordinator {
         }
         match engine.reload_ignoring_cache(engine_tab) {
             Ok(()) => {
-                self.bridge.lock().hard_reload_on_bind.remove(tab);
+                self.bridge.lock().set_hard_reload_on_bind(tab, false);
             }
             Err(EngineError::Failed(message))
                 if defer_if_opening && message.contains("still opening") => {}
             Err(problem) if problem.is_gone() => {}
             Err(problem) => {
-                self.bridge.lock().hard_reload_on_bind.remove(tab);
+                self.bridge.lock().set_hard_reload_on_bind(tab, false);
                 log::warn!("{tab} couldn't hard reload after materializing: {problem}");
             }
         }
@@ -2899,20 +2872,13 @@ impl AppCoordinator {
         let (engine_tab, share_idle) = {
             let mut bridge = self.bridge.lock();
             let engine_tab = bridge.tabs.remove_left(tab);
-            bridge.engine_new_tabs.remove(tab);
-            bridge.tab_homes.remove(tab);
-            bridge.tab_profiles.remove(tab);
-            bridge.tab_containers.remove(tab);
-            bridge.tab_engine_profiles.remove(tab);
-            bridge.applied.remove(tab);
+            bridge.tab_bindings.remove(tab);
+            if let Some(runtime) = bridge.tab_runtime.get_mut(tab) {
+                runtime.engine = Default::default();
+            }
             bridge.media.waiting_for_wake.remove(tab);
-            bridge.icon_themes.remove(tab);
-            bridge.icon_urls.remove(tab);
-            bridge.favicon_pages.remove(tab);
-            bridge.theme_stale.remove(tab);
+            bridge.clear_tab_icon(tab);
             bridge.readers.remove(tab);
-            bridge.devtools_open.remove(tab);
-            bridge.pending_restores.remove(tab);
             for shown in bridge.shown.values_mut() {
                 shown.retain(|known| known != tab);
             }
@@ -2940,6 +2906,7 @@ impl AppCoordinator {
         if share_idle {
             crate::screen_capture::clear_thumbs();
         }
+        self.clear_recorded_visit(tab);
         if engine_tab.is_some() {
             self.clear_page_media(tab);
             self.drop_page_requests(tab, false);
@@ -3019,7 +2986,7 @@ impl AppCoordinator {
                     (
                         tab.clone(),
                         *engine_tab,
-                        bridge.applied.get(tab).copied().unwrap_or_default(),
+                        bridge.runtime(tab).engine.applied.unwrap_or_default(),
                     )
                 })
                 .collect()
@@ -3084,7 +3051,7 @@ impl AppCoordinator {
             }
             next.asleep = stays_asleep;
             if next != applied {
-                self.bridge.lock().applied.insert(tab, next);
+                self.bridge.lock().runtime_mut(&tab).engine.applied = Some(next);
             }
         }
     }
@@ -3106,6 +3073,73 @@ impl AppCoordinator {
 }
 
 impl crate::coordinator::Bridge {
+    pub(crate) fn tab_home(&self, tab: &TabId) -> Option<&WindowId> {
+        self.tab_bindings.get(tab).map(|binding| &binding.window)
+    }
+
+    pub(crate) fn tab_profile(&self, tab: &TabId) -> Option<EngineProfileId> {
+        self.tab_bindings
+            .get(tab)
+            .and_then(crate::coordinator::TabBinding::engine_profile)
+    }
+
+    pub(crate) fn tab_engine_profile(&self, tab: &TabId) -> Option<(EngineProfileId, Option<u64>)> {
+        self.tab_bindings
+            .get(tab)
+            .and_then(|binding| binding.profile)
+    }
+
+    pub(crate) fn set_tab_home(&mut self, tab: TabId, window: WindowId) {
+        if let Some(binding) = self.tab_bindings.get_mut(&tab) {
+            binding.window = window;
+        } else {
+            self.tab_bindings.insert(
+                tab,
+                crate::coordinator::TabBinding {
+                    window,
+                    profile: None,
+                    container: None,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn tabs_in_window(&self, window: &WindowId) -> Vec<TabId> {
+        self.tab_bindings
+            .iter()
+            .filter(|(_, binding)| &binding.window == window)
+            .map(|(tab, _)| tab.clone())
+            .collect()
+    }
+
+    pub(crate) fn tab_icon_theme(&self, tab: &TabId) -> Option<ardia_theme::IconTheme> {
+        self.tab_icons.get(tab).and_then(|icon| icon.theme)
+    }
+
+    pub(crate) fn set_tab_icon_theme(
+        &mut self,
+        tab: &TabId,
+        theme: Option<ardia_theme::IconTheme>,
+    ) {
+        match theme {
+            Some(theme) => {
+                self.tab_icons.entry(tab.clone()).or_default().theme = Some(theme);
+            }
+            None => {
+                if let Some(icon) = self.tab_icons.get_mut(tab) {
+                    icon.theme = None;
+                    if icon.url.is_none() && icon.page.is_none() {
+                        self.tab_icons.remove(tab);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn clear_tab_icon(&mut self, tab: &TabId) {
+        self.tab_icons.remove(tab);
+    }
+
     pub(crate) fn profile_generation(&self, profile: &ProfileId) -> u64 {
         self.profile_generations.get(profile).copied().unwrap_or(0)
     }
@@ -3116,19 +3150,35 @@ impl crate::coordinator::Bridge {
         next
     }
 
-    pub(crate) fn forget_closed_tabs(&mut self, open: impl Fn(&TabId) -> bool) {
-        self.media_access.retain(|tab, _| open(tab));
-        self.scrolled_down.retain(|tab| open(tab));
-        self.back_to_new_tab.retain(|tab| open(tab));
-        self.new_tab_shown.retain(|tab, _| open(tab));
-        self.engine_new_tabs.retain(|tab| open(tab));
-        self.replace_notes.retain(|tab, _| open(tab));
-        self.action_states.retain(|tab, _| open(tab));
-        self.hard_reload_on_bind.retain(|tab| open(tab));
-        self.site.keep_tabs(&open);
-        self.typed_redirects.keep_tabs(&open);
+    fn forget_profile_restores(&mut self, state: &BrowserState, profile: &ProfileId) {
+        for (tab, runtime) in &mut self.tab_runtime {
+            if runtime.engine.pending_restore.is_some()
+                && state
+                    .tab(tab.as_str())
+                    .is_some_and(|listed| &listed.profile_id == profile)
+            {
+                runtime.engine.pending_restore = None;
+            }
+        }
+    }
+
+    fn forget_closed_tabs(&mut self, state: &BrowserState) {
+        self.tab_runtime.retain(|tab, runtime| {
+            let Some(listed) = state.tab(tab.as_str()) else {
+                self.link_peek_count -= usize::from(runtime.has_link_peek());
+                return false;
+            };
+            if listed.page.is_asleep() {
+                runtime.engine.pending_restore = None;
+            }
+            true
+        });
+        let open = |tab: &TabId| state.tab(tab.as_str()).is_some();
+        self.tab_icons.retain(|tab, _| open(tab));
+        self.site.keep_tabs(open);
+        self.typed_redirects.keep_tabs(open);
         self.tab_pictures.retain_open(&open);
-        self.new_tab_pages.keep_tabs(&open);
+        self.new_tab_pages.keep_tabs(open);
     }
 }
 
@@ -3964,8 +4014,9 @@ mod little_frame_tests {
             .unwrap();
         app.bridge
             .lock()
-            .pending_restores
-            .insert(restoring.clone(), 1);
+            .runtime_mut(&restoring)
+            .engine
+            .pending_restore = Some(1);
         app.store()
             .dispatch(Action::ActivateTab {
                 tab: restoring.clone(),
@@ -4186,8 +4237,9 @@ mod little_frame_tests {
             .app
             .bridge
             .lock()
-            .pending_restores
-            .insert(restoring.clone(), 1);
+            .runtime_mut(&restoring)
+            .engine
+            .pending_restore = Some(1);
         world
             .app
             .store()
@@ -4414,7 +4466,7 @@ mod little_frame_tests {
         let link_tab = new_tab(&app, &window, "https://pending-link.example/", Some(work));
         app.bind_tab(&link_tab, pre_share_engine_tab, &window);
         assert_eq!(
-            app.bridge.lock().tab_profiles.get(&link_tab).copied(),
+            app.bridge.lock().tab_profile(&link_tab),
             Some(old_work_engine)
         );
         pump_settled(&app);
@@ -4663,7 +4715,7 @@ mod tests {
     use ardia_engine::mock::MockCall;
     use ardia_engine::services::{SecretValue, ServiceArgs, ServiceName};
     use ardia_engine::{NativeWindowHandle, PageHole};
-    use ardia_ui::UiHost;
+    use ardia_ui::{HostCommand, UiHost};
     use parking_lot::Mutex;
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -6902,13 +6954,13 @@ mod tests {
         let tab = world.hidden[0].clone();
         let et = world.engine_tab(&tab);
         let window = world.app.store().snapshot().tabs[&tab].window_id.clone();
-        world.app.bridge.lock().engine_new_tabs.insert(tab.clone());
+        world.app.bridge.lock().runtime_mut(&tab).engine.new_tab = true;
         world.app.unbind_tab(&tab);
         assert!(!world.app.shows_engine_new_tab(&tab));
-        world.app.bridge.lock().engine_new_tabs.insert(tab.clone());
+        world.app.bridge.lock().runtime_mut(&tab).engine.new_tab = true;
         world.app.bind_tab(&tab, et, &window);
         assert!(!world.app.shows_engine_new_tab(&tab));
-        world.app.bridge.lock().engine_new_tabs.insert(tab.clone());
+        world.app.bridge.lock().runtime_mut(&tab).engine.new_tab = true;
         world.app.bind_tab(&tab, et, &window);
         assert!(world.app.shows_engine_new_tab(&tab));
 
@@ -6991,7 +7043,7 @@ mod tests {
         }
         assert_eq!(world.app.engine_tab(&tab), None);
         let _ = ardia_telemetry::counts::take(consent.as_ref());
-        world.app.reload(tab.clone(), false);
+        world.app.send(HostCommand::Reload(tab.clone(), false));
         world.pump();
         let recovered = world.app.engine_tab(&tab).expect("recovered");
         assert_eq!(
@@ -7162,7 +7214,9 @@ mod tests {
                     .lock()
                     .profile_failures
                     .insert(private_profile.clone(), PROFILE_ATTEMPTS);
-                world.app.reload(private_tab.clone(), false);
+                world
+                    .app
+                    .send(HostCommand::Reload(private_tab.clone(), false));
             } else {
                 let _ = world.app.resolve_profile(&private_profile);
             }
@@ -7232,7 +7286,7 @@ mod tests {
         unbind_and_close(&world, &tab);
         world.pump();
         assert!(world.app.store().snapshot().tabs[&tab].page.is_asleep());
-        world.app.reload(tab.clone(), false);
+        world.app.send(HostCommand::Reload(tab.clone(), false));
         world.pump();
         assert!(world.app.store().snapshot().tabs[&tab].page.is_asleep());
         assert_eq!(world.app.engine_tab(&tab), None);
@@ -7267,7 +7321,7 @@ mod tests {
                 .as_deref(),
             Some("https://example.com/after-internal")
         );
-        world.app.reload(tab.clone(), false);
+        world.app.send(HostCommand::Reload(tab.clone(), false));
         world.pump();
         let recovered = world.app.engine_tab(&tab).expect("materialized");
         assert_eq!(
@@ -7286,7 +7340,7 @@ mod tests {
             },
         );
         unbind_and_close(&world, &tab);
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         let recovered = world.app.engine_tab(&tab).unwrap();
         assert_eq!(hard_reload_count(&world, recovered), 1);
@@ -7312,7 +7366,7 @@ mod tests {
             .lock()
             .closing_windows
             .insert(ew, crate::counted::token());
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         assert_eq!(world.app.engine_tab(&tab), None);
         assert_eq!(
@@ -7325,7 +7379,7 @@ mod tests {
                 .copied(),
             Some(PROFILE_ATTEMPTS)
         );
-        assert!(!world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
+        assert!(!world.app.bridge.lock().hard_reload_on_bind(&tab));
 
         let world = World::new(1);
         let window = world.app.store().snapshot().window_order[0].clone();
@@ -7347,7 +7401,7 @@ mod tests {
             world.app.store().snapshot().tabs[&bg].page.kind,
             PageKind::Idle
         );
-        world.app.reload(bg.clone(), true);
+        world.app.send(HostCommand::Reload(bg.clone(), true));
         world.pump();
         let opened = world.app.engine_tab(&bg).unwrap();
         assert_eq!(
@@ -7361,18 +7415,20 @@ mod tests {
             let tab = world.front.clone();
             unbind_and_close(&world, &tab);
             world.engine.defer_tab_opens(true);
-            world.app.reload(tab.clone(), !regular_first);
+            world
+                .app
+                .send(HostCommand::Reload(tab.clone(), !regular_first));
             world.pump();
             let opening = world.app.engine_tab(&tab).unwrap();
             if regular_first {
-                assert!(!world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
-                world.app.reload(tab.clone(), true);
+                assert!(!world.app.bridge.lock().hard_reload_on_bind(&tab));
+                world.app.send(HostCommand::Reload(tab.clone(), true));
             }
-            assert!(world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
+            assert!(world.app.bridge.lock().hard_reload_on_bind(&tab));
             assert_eq!(hard_reload_count(&world, opening), 0);
             world.engine.finish_tab_open(opening);
             world.pump();
-            assert!(!world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
+            assert!(!world.app.bridge.lock().hard_reload_on_bind(&tab));
             assert_eq!(hard_reload_count(&world, opening), 1);
         }
 
@@ -7380,16 +7436,16 @@ mod tests {
         let tab = world.hidden[0].clone();
         unbind_and_close(&world, &tab);
         world.engine.defer_tab_opens(true);
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
-        assert!(world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
+        assert!(world.app.bridge.lock().hard_reload_on_bind(&tab));
         world
             .app
             .dispatch_action(Action::SleepTabs {
                 tabs: vec![tab.clone()],
             })
             .unwrap();
-        assert!(!world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
+        assert!(!world.app.bridge.lock().hard_reload_on_bind(&tab));
         world.engine.defer_tab_opens(false);
         world
             .app
@@ -7455,7 +7511,7 @@ mod tests {
             Ok("released".into())
         );
         assert_eq!(world.app.engine_tab(&tab), Some(old_tab));
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         let replacement = world.app.engine_tab(&tab).unwrap();
         assert_ne!(replacement, old_tab);
@@ -7465,13 +7521,13 @@ mod tests {
         let tab = world.front.clone();
         unbind_and_close(&world, &tab);
         world.engine.defer_tab_opens(true);
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         let opening = world.app.engine_tab(&tab).unwrap();
-        assert!(world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
+        assert!(world.app.bridge.lock().hard_reload_on_bind(&tab));
         world.engine.finish_tab_open(opening);
-        world.app.reload(tab.clone(), true);
-        assert!(!world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
+        world.app.send(HostCommand::Reload(tab.clone(), true));
+        assert!(!world.app.bridge.lock().hard_reload_on_bind(&tab));
         world.pump();
         assert_eq!(hard_reload_count(&world, opening), 1);
     }
@@ -7499,6 +7555,164 @@ mod tests {
             engine_restore_url("https://example.com"),
             "https://example.com"
         );
+    }
+
+    #[test]
+    fn bridge_tab_binding_and_icon_stay_single_source_of_truth() {
+        let mut bridge = crate::coordinator::Bridge::default();
+        let tab = TabId::new("tab-a");
+        let win1 = WindowId::new("win-1");
+        let win2 = WindowId::new("win-2");
+        let profile = EngineProfileId::from_raw(7).expect("non-zero");
+        let container = ardia_state::ContainerId::new("work");
+        bridge.tab_bindings.insert(
+            tab.clone(),
+            crate::coordinator::TabBinding {
+                window: win1.clone(),
+                profile: Some((profile, Some(3))),
+                container: Some(container.clone()),
+            },
+        );
+        assert_eq!(bridge.tab_home(&tab), Some(&win1));
+        assert_eq!(bridge.tab_profile(&tab), Some(profile));
+        assert_eq!(bridge.tab_engine_profile(&tab), Some((profile, Some(3))));
+        assert_eq!(bridge.tabs_in_window(&win1), vec![tab.clone()]);
+
+        bridge.set_tab_home(tab.clone(), win2.clone());
+        assert_eq!(bridge.tab_home(&tab), Some(&win2));
+        assert_eq!(bridge.tab_profile(&tab), Some(profile));
+        assert_eq!(
+            bridge
+                .tab_bindings
+                .get(&tab)
+                .and_then(|binding| binding.container.as_ref()),
+            Some(&container)
+        );
+        assert!(bridge.tabs_in_window(&win1).is_empty());
+        assert_eq!(bridge.tabs_in_window(&win2), vec![tab.clone()]);
+
+        let themed = ardia_theme::IconTheme::Template {
+            mean: ardia_theme::RgbaColor::rgb8(20, 20, 20),
+            spread: 0.1,
+        };
+        bridge.tab_icons.insert(
+            tab.clone(),
+            crate::coordinator::TabIcon {
+                url: Some("https://example.com/favicon.ico".to_owned()),
+                page: Some("https://example.com/".to_owned()),
+                theme: Some(themed),
+            },
+        );
+        assert_eq!(bridge.tab_icon_theme(&tab), Some(themed));
+        bridge.set_tab_icon_theme(&tab, None);
+        assert_eq!(bridge.tab_icon_theme(&tab), None);
+        assert!(bridge.tab_icons.contains_key(&tab));
+        bridge.clear_tab_icon(&tab);
+        assert!(!bridge.tab_icons.contains_key(&tab));
+    }
+
+    #[test]
+    fn unbind_resets_engine_state_but_keeps_the_open_tabs_runtime() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        assert!(world.app.engine_tab(tab).is_some());
+        {
+            let mut bridge = world.app.bridge.lock();
+            bridge.set_hard_reload_on_bind(tab, true);
+            bridge.set_link_peek(tab, Instant::now());
+            let runtime = bridge.runtime_mut(tab);
+            runtime.engine = crate::coordinator::EngineTabState {
+                applied: Some(Default::default()),
+                devtools_open: true,
+                pending_restore: Some(1),
+                new_tab: true,
+                theme_stale: true,
+            };
+            runtime.media_access = Some(ardia_engine::MediaAccess {
+                camera: true,
+                ..Default::default()
+            });
+            runtime.scrolled_down = true;
+            runtime.back_to_new_tab = true;
+            runtime.new_tab_shown = Some(Default::default());
+            runtime.action_states = Some(Default::default());
+            runtime.launch_card = true;
+            runtime.closing = true;
+            runtime.replace_note = Some(ardia_ui::host::ReplaceNote {
+                text: String::new(),
+                error: false,
+                at_ms: 0,
+            });
+        }
+        world.app.unbind_tab(tab);
+        let bridge = world.app.bridge.lock();
+        let runtime = &bridge.tab_runtime[tab];
+        assert_eq!(runtime.engine, Default::default());
+        assert!(runtime.media_access.is_none());
+        assert!(bridge.hard_reload_on_bind(tab));
+        assert!(runtime.scrolled_down);
+        assert!(runtime.back_to_new_tab);
+        assert!(runtime.new_tab_shown.is_some());
+        assert!(runtime.action_states.is_some());
+        assert!(runtime.launch_card);
+        assert!(runtime.has_link_peek());
+        assert!(runtime.closing);
+        assert!(runtime.replace_note.is_some());
+    }
+
+    #[test]
+    fn link_peek_count_tracks_replacement_expiry_consumption_and_close() {
+        let world = World::new(0);
+        let mut bridge = crate::coordinator::Bridge::default();
+        let open = &world.front;
+        let closed = TabId::new("tab-closed");
+        let start = Instant::now();
+        let now = start + crate::link_clicks::BLOCKED_REDIRECT_WINDOW + Duration::from_secs(1);
+        bridge.set_link_peek(open, start);
+        bridge.set_link_peek(open, now);
+        bridge.set_link_peek(&closed, start);
+        assert_eq!(bridge.link_peek_count, 2);
+        bridge.retain_link_peeks(now, |_| true);
+        assert_eq!(bridge.link_peek_count, 1);
+        assert_eq!(bridge.take_link_peek(open), Some(now));
+        assert_eq!(bridge.take_link_peek(open), None);
+        assert_eq!(bridge.link_peek_count, 0);
+        bridge.set_link_peek(&closed, now);
+        bridge.forget_closed_tabs(&world.app.store().snapshot());
+        assert_eq!(bridge.link_peek_count, 0);
+    }
+
+    #[test]
+    fn forget_closed_tabs_purges_icons_and_runtime_even_for_unbound_tabs() {
+        let mut bridge = crate::coordinator::Bridge::default();
+        let world = World::new(0);
+        let open_tab = world.front.clone();
+        let closed_tab = TabId::new("tab-closed");
+        for tab in [&open_tab, &closed_tab] {
+            bridge.tab_icons.insert(
+                tab.clone(),
+                crate::coordinator::TabIcon {
+                    url: Some("https://example.com/icon.png".to_owned()),
+                    page: Some("https://example.com/".to_owned()),
+                    theme: Some(ardia_theme::IconTheme::Default),
+                },
+            );
+            let runtime = bridge.runtime_mut(tab);
+            runtime.engine.theme_stale = true;
+            runtime.launch_card = true;
+            runtime.closing = true;
+            bridge.set_link_peek(tab, Instant::now());
+        }
+        bridge.forget_closed_tabs(&world.app.store().snapshot());
+        assert!(bridge.tab_icons.contains_key(&open_tab));
+        assert!(!bridge.tab_icons.contains_key(&closed_tab));
+        let kept = &bridge.tab_runtime[&open_tab];
+        assert!(kept.engine.theme_stale);
+        assert!(kept.launch_card);
+        assert!(kept.has_link_peek());
+        assert_eq!(bridge.link_peek_count, 1);
+        assert!(kept.closing);
+        assert!(!bridge.tab_runtime.contains_key(&closed_tab));
     }
 }
 

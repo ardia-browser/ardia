@@ -7,8 +7,8 @@ use ardia_engine::{BrowserEngine, ContextMenuTarget, EngineEvent, MockBrowserEng
 use ardia_state::TabId;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::windows::WindowKind;
-use ardia_ui::UiHost;
 use ardia_ui::site::SiteAnswer;
+use ardia_ui::{HostCommand, UiHost};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -273,7 +273,8 @@ fn a_foreign_page_is_detected_translated_and_reverted() {
     assert_eq!(view.target_name, "English");
     assert!(!view.translated);
 
-    h.app.site_answer(tab.clone(), SiteAnswer::Translate);
+    h.app
+        .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
     h.pump();
     let view = h.app.translate_view(&tab);
     assert!(view.translated);
@@ -289,7 +290,10 @@ fn a_foreign_page_is_detected_translated_and_reverted() {
     }
     assert!(h.toasts().iter().any(|t| t == "Translated to English"));
 
-    h.app.site_answer(tab.clone(), SiteAnswer::ShowOriginal);
+    h.app.send(HostCommand::SiteAnswer(
+        tab.clone(),
+        SiteAnswer::ShowOriginal,
+    ));
     h.pump();
     assert!(!h.app.translate_view(&tab).translated);
     assert_eq!(h.page.lock().reverted, 2);
@@ -302,7 +306,8 @@ fn the_first_pass_asks_the_page_only_for_what_is_on_screen() {
     let h = Harness::new(false);
     let tab = h.open("https://lemonde.fr/");
     h.loaded(&tab);
-    h.app.site_answer(tab.clone(), SiteAnswer::Translate);
+    h.app
+        .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
     h.pump();
     assert!(h.app.translate_view(&tab).translated);
     let asked = h.page.lock().asked.clone();
@@ -333,7 +338,8 @@ fn a_finished_translation_takes_its_progress_toast_away() {
             *seen.lock() = true;
         }
     });
-    h.app.site_answer(tab.clone(), SiteAnswer::Translate);
+    h.app
+        .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
     h.pump();
     assert!(h.app.translate_view(&tab).translated);
     assert!(*shown.lock(), "a slow model shows the progress toast");
@@ -345,7 +351,8 @@ fn a_dead_model_reverts_and_says_why() {
     let h = Harness::new(true);
     let tab = h.open("https://lemonde.fr/");
     h.loaded(&tab);
-    h.app.site_answer(tab.clone(), SiteAnswer::Translate);
+    h.app
+        .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
     h.pump();
     assert!(!h.app.translate_view(&tab).translated);
     assert!(
@@ -360,8 +367,10 @@ fn never_translating_a_site_hides_the_offer_and_languages_list_loads() {
     let h = Harness::new(false);
     let tab = h.open("https://lemonde.fr/");
     h.loaded(&tab);
-    h.app
-        .site_answer(tab.clone(), SiteAnswer::NeverTranslate(true));
+    h.app.send(HostCommand::SiteAnswer(
+        tab.clone(),
+        SiteAnswer::NeverTranslate(true),
+    ));
     h.pump();
     let view = h.app.translate_view(&tab);
     assert!(view.never);
@@ -450,15 +459,19 @@ fn the_page_menu_offers_translate_then_show_original() {
     h.loaded(&other);
     let other_engine = h.app.engine_tab(&other).expect("an engine tab");
     assert_eq!(titles(other_engine), offer);
-    h.app
-        .site_answer(tab.clone(), SiteAnswer::NeverTranslate(true));
+    h.app.send(HostCommand::SiteAnswer(
+        tab.clone(),
+        SiteAnswer::NeverTranslate(true),
+    ));
     h.pump();
     assert!(
         titles(other_engine).is_empty(),
         "never translating the site reaches its other tabs"
     );
-    h.app
-        .site_answer(tab.clone(), SiteAnswer::NeverTranslate(false));
+    h.app.send(HostCommand::SiteAnswer(
+        tab.clone(),
+        SiteAnswer::NeverTranslate(false),
+    ));
     h.pump();
     assert_eq!(
         titles(other_engine),
@@ -495,15 +508,20 @@ fn never_translate_refresh_waits_for_navigation_to_finish() {
             ContextMenuTarget::Page("https://lemonde.fr/monde/".into()),
         )
     };
-    h.app
-        .site_answer(tab.clone(), SiteAnswer::NeverTranslate(true));
+    h.app.send(HostCommand::SiteAnswer(
+        tab.clone(),
+        SiteAnswer::NeverTranslate(true),
+    ));
     h.pump();
     h.engine.emit(EngineEvent::LoadingChanged {
         tab: engine_tab,
         loading: true,
     });
     h.pump();
-    h.app.site_answer(tab, SiteAnswer::NeverTranslate(false));
+    h.app.send(HostCommand::SiteAnswer(
+        tab,
+        SiteAnswer::NeverTranslate(false),
+    ));
     h.pump();
     assert!(
         menu().is_empty(),

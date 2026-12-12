@@ -4,7 +4,7 @@ import type { settingsTint, SettingsTintName } from "../ui";
 
 export type SettingsPanePage = Extract<
   SettingsRoute["page"],
-  "general" | "tabs" | "pictureInPicture" | "appearance" | "search" | "siteSettings" | "experimental"
+  "general" | "passwords" | "tabs" | "pictureInPicture" | "appearance" | "search" | "siteSettings" | "experimental"
 >;
 
 export type SettingsPaneTint = SettingsTintName & keyof typeof settingsTint;
@@ -17,6 +17,7 @@ export type SettingsPaneItem = {
 
 export const SETTINGS_ROOT_PANES: readonly SettingsPaneItem[] = [
   { page: "general", title: "General", tint: "neutral" },
+  { page: "passwords", title: "Passwords", tint: "green" },
   { page: "tabs", title: "Tabs", tint: "orange" },
   { page: "pictureInPicture", title: PICTURE_IN_PICTURE_COPY.title, tint: "green" },
   { page: "appearance", title: "Appearance", tint: "nightShade" },

@@ -33,6 +33,7 @@ import { useUpdateDot } from "../../state/appUpdate/store";
 
 const PANE_ICONS: Record<SettingsPanePage, SymbolName> = {
   general: "gearshapeFill",
+  passwords: "lockFill",
   tabs: "squareOnSquareFill",
   pictureInPicture: "video",
   appearance: "circleLefthalfFill",

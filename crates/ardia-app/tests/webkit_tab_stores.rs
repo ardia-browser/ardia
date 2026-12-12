@@ -36,6 +36,7 @@ mod macos {
     const PINNED: &str = "http://127.0.0.1:9/home";
     const CHROMIUM: &str = "http://localhost:9/";
     const LIVE_PAGE: &str = "<title>Live</title><script>const load = Number(sessionStorage.load || 0) + 1; sessionStorage.load = load; let n = 0; const tick = setInterval(() => { n += 1; document.title = `(${n}) Live ${load}`; if (n >= 8) { clearInterval(tick); const icon = document.createElement(\"link\"); icon.rel = \"icon\"; icon.href = \"/live.png\"; document.head.appendChild(icon); } }, 120);</script>";
+    const SHOP_PAGE: &str = "<title>Shop</title><link rel=\"icon\" href=\"/shop.png\"><script>addEventListener(\"pageshow\", (event) => { if (event.persisted) { document.title = \"Shop again\"; history.pushState({}, \"\", \"/shop/item\"); } });</script>";
 
     struct Harness {
         app: Arc<AppCoordinator>,
@@ -570,6 +571,7 @@ mod macos {
                             "<title>opener</title><script>window.open(\"/popup\");</script>"
                         }
                         "/live" => LIVE_PAGE,
+                        "/shop" => SHOP_PAGE,
                         _ => "<title>page</title>",
                     };
                     let head = format!(
@@ -712,6 +714,41 @@ mod macos {
         run.check(
             "reloading the WebKit page adds exactly one more History visit",
             reloaded && visits() == Some(2),
+        );
+        page::close(&tab);
+    }
+
+    fn an_in_page_visit_after_back_from_the_cache_keeps_the_sites_icon(run: &mut Run) {
+        let h = Harness::new();
+        let base = serve();
+        h.app
+            .set_website_engine(&format!("{base}/"), Some(PageEngine::Webkit));
+        let shop = format!("{base}/shop");
+        let tab = h.new_tab(&shop);
+        let state = h.state();
+        let profile = state.engine_profile(&state.tab(tab.as_str()).expect("tab").profile_id);
+        let icon_of = |url: &str| {
+            h.state().history.get(&profile).and_then(|history| {
+                history
+                    .get(url)
+                    .and_then(|entry| entry.row().favicon.map(str::to_owned))
+            })
+        };
+        let icon = format!("{base}/shop.png");
+        let loaded = until(&h, 15, || icon_of(&shop) == Some(icon.clone()));
+        page::load(&tab, &format!("{base}/elsewhere"));
+        let left = until(&h, 15, || title_of(&tab).as_deref() == Some("page"));
+        page::go_back(&tab);
+        let restored = until(&h, 15, || title_of(&tab).as_deref() == Some("Shop again"));
+        run.check(
+            "the WebKit page comes back from the back/forward cache instead of reloading",
+            loaded && left && restored,
+        );
+        let item = format!("{base}/shop/item");
+        let kept = until(&h, 15, || icon_of(&item) == Some(icon.clone()));
+        run.check(
+            "an in-page visit in a page back from the back/forward cache keeps the site's icon",
+            kept,
         );
         page::close(&tab);
     }
@@ -861,6 +898,7 @@ mod macos {
         a_closing_page_answers_its_waiting_popup_decision(&mut run);
         a_private_tab_closed_right_after_loading_writes_no_tab_history(&mut run);
         a_webkit_page_that_retitles_itself_keeps_one_history_visit_per_load(&mut run);
+        an_in_page_visit_after_back_from_the_cache_keeps_the_sites_icon(&mut run);
         eprintln!("{} passed, {} failed", run.passed, run.failures.len());
         i32::from(!run.failures.is_empty())
     }

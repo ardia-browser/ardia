@@ -742,7 +742,7 @@ fn history_list(ctx: &Ctx, state: &HistoryUi) -> AnyElement {
             scrolled.update(cx, |ui, _| ui.last_scroll = Some(motion_clock::now()));
         })
         .on_key_down(move |event: &KeyDownEvent, window, cx| list_key(&keys, event, window, cx))
-        .on_action(move |_: &Dismiss, _, cx| dismiss_selection(&dismiss, cx))
+        .on_action(move |_: &Dismiss, window, cx| dismiss_selection(&dismiss, window, cx))
         .child(div().w_full().pb(px(LIST_END_PAD)).child(rows))
         .into_any_element()
 }
@@ -782,11 +782,13 @@ fn list_key(ctx: &Ctx, event: &KeyDownEvent, _: &mut Window, cx: &mut App) {
     cx.stop_propagation();
 }
 
-fn dismiss_selection(ctx: &Ctx, cx: &mut App) {
+fn dismiss_selection(ctx: &Ctx, window: &mut Window, cx: &mut App) {
     if ctx.ui.read(cx).selection.selected.is_empty() {
         cx.propagate();
         return;
     }
+    let focus = ctx.ui.read(cx).list_focus.clone();
+    window.focus(&focus, cx);
     ctx.ui.update(cx, |ui, cx| {
         let next = cleared(&ui.selection);
         ui.set_selection(next);

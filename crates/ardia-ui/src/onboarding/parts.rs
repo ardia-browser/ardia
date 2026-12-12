@@ -7,10 +7,9 @@ use gpui::{
 
 use crate::look::Look;
 use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::controls::shadow;
-use crate::primitives::hover_fill::pressed_scale;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::{controls::shadow, hover_fill::pressed_scale};
 use crate::scale::px;
 
 pub const COLUMN: f32 = 432.0;

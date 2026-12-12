@@ -382,7 +382,8 @@ fn grouped_split_controls_follow_the_three_pane_drop_slots(cx: &mut TestAppConte
     lift(&mut visual, from, point(px(12.), px(0.)));
     glide(&mut visual, to);
     let width = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
-        s.ghost
+        s.grip
+            .ghost
             .as_ref()
             .and_then(|g| g.chip)
             .expect("a lifted pane")

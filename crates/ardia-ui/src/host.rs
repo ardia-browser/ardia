@@ -158,7 +158,10 @@ pub enum ScreenShareCommand {
         audio: bool,
     },
     RequestRecording,
-    StopSharing(TabId),
+    StopSharing {
+        capturer: TabId,
+        tab: TabId,
+    },
     ShareInstead {
         capturer: TabId,
         tab: TabId,

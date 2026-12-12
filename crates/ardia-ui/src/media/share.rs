@@ -892,9 +892,10 @@ pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
         let tab = tab.clone();
         if is_shared {
             pill("share-stop", "Stop Sharing", p, move |_, _, _| {
-                host_ref.screen_share_command(crate::host::ScreenShareCommand::StopSharing(
-                    capturer.clone(),
-                ))
+                host_ref.screen_share_command(crate::host::ScreenShareCommand::StopSharing {
+                    capturer: capturer.clone(),
+                    tab: tab.clone(),
+                })
             })
         } else {
             pill_with(

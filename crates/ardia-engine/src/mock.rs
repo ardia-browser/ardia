@@ -862,6 +862,11 @@ impl MockBrowserEngine {
         Ok(())
     }
 
+    pub fn set_capture_source(&self, tab: EngineTabId, source: Option<&str>) -> EngineResult<()> {
+        self.state.lock().tab(tab)?.info.media_capture_source_id = source.map(str::to_owned);
+        Ok(())
+    }
+
     pub fn remove_frame(&self, frame: &str) {
         self.state.lock().gone_frames.insert(frame.to_owned());
     }

@@ -1777,7 +1777,7 @@ impl UiHost for MockUiHost {
                 self.record(HostCall::ShareTabWith { tab, shared, audio });
             }
             ScreenShareCommand::RequestRecording
-            | ScreenShareCommand::StopSharing(_)
+            | ScreenShareCommand::StopSharing { .. }
             | ScreenShareCommand::ShareInstead { .. } => {}
             ScreenShareCommand::DismissBar { tab, .. } => {
                 if let Some((_, share)) = self.shares.lock().get_mut(&tab) {

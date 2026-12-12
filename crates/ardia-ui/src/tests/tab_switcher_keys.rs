@@ -103,6 +103,7 @@ fn the_preview_highlight_follows_mouse_moves_across_card_gaps(cx: &mut TestAppCo
         visual.simulate_mouse_move(pos, None, gpui::Modifiers::control());
         visual.run_until_parked();
         browser.redraw(cx);
+        settled_focus(&browser, cx, browser.window.as_str());
     };
     let first_pos = exposed_point(cx, first);
     move_to(cx, first_pos);
@@ -118,6 +119,7 @@ fn the_preview_highlight_follows_mouse_moves_across_card_gaps(cx: &mut TestAppCo
 
     browser.keys(cx, "ctrl-right");
     browser.redraw(cx);
+    settled_focus(&browser, cx, browser.window.as_str());
     assert_ne!(current().index, second);
     let second_again = exposed_point(cx, second);
     move_to(cx, point(second_again.x + px(1.0), second_again.y));
@@ -1162,6 +1164,118 @@ fn each_mouse_wheel_notch_steps_the_deck_by_one_card(cx: &mut TestAppContext) {
     let focus = settled_focus(&browser, cx, &key);
     assert!((focus - after as f32).abs() < 1e-3, "{focus} vs {after}");
     crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+fn card_bounds_of(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    key: &str,
+    index: usize,
+) -> gpui::Bounds<gpui::Pixels> {
+    let id = crate::sidebar::tab_switcher::peek(key).expect("open").ids[index].clone();
+    browser
+        .bounds(
+            cx,
+            Box::leak(format!("switcher-card:{id}").into_boxed_str()),
+        )
+        .expect("the card is on stage")
+}
+
+#[gpui::test]
+fn hovering_a_shoulder_card_does_not_run_the_deck_away_under_a_still_pointer(
+    cx: &mut TestAppContext,
+) {
+    let (browser, key) = open_deck_by_hand(cx, "deck-hover", 9);
+    let start = crate::sidebar::tab_switcher::peek(&key)
+        .expect("open")
+        .index;
+    let target = start + 1;
+    let shoulder = card_bounds_of(&browser, cx, &key, target);
+    let pointer = point(shoulder.right() - px(18.0), shoulder.center().y);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(pointer, None, gpui::Modifiers::control());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        crate::sidebar::tab_switcher::peek(&key)
+            .expect("open")
+            .index,
+        target,
+        "hovering a shoulder card picks it"
+    );
+    for nudge in 1..=6 {
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(16 * nudge));
+        browser.redraw(cx);
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(
+            point(pointer.x + px(nudge as f32), pointer.y),
+            None,
+            gpui::Modifiers::control(),
+        );
+        visual.run_until_parked();
+        browser.redraw(cx);
+    }
+    settled_focus(&browser, cx, &key);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(
+        point(pointer.x + px(7.0), pointer.y),
+        None,
+        gpui::Modifiers::control(),
+    );
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        crate::sidebar::tab_switcher::peek(&key)
+            .expect("open")
+            .index,
+        target,
+        "a pointer that barely moved keeps the pick while the deck recenters under it"
+    );
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn pressing_a_receded_deck_card_with_assistive_technology_picks_that_card(cx: &mut TestAppContext) {
+    use gpui::accesskit::{Action as A11yAction, Role};
+
+    let (browser, key) = open_deck_by_hand(cx, "deck-press", 9);
+    let open = crate::sidebar::tab_switcher::peek(&key).expect("open");
+    let target = (open.index + 2).min(open.ids.len() - 1);
+    assert_ne!(target, open.index);
+    let wanted = open.ids[target].clone();
+    let label = crate::window::chrome::display_title(
+        browser.state().tab(wanted.as_str()).expect("the tab"),
+    );
+    let window: gpui::AnyWindowHandle = browser.handle.into();
+    window
+        .update(cx, |_, window, _| window.activate_a11y_for_tests())
+        .expect("the window is open");
+    browser.redraw(cx);
+    let node = window
+        .update(cx, |_, window, _| window.a11y_tree_for_tests())
+        .expect("the window is open")
+        .and_then(|update| {
+            update
+                .nodes
+                .iter()
+                .find(|(_, data)| data.role() == Role::Button && data.label() == Some(&label))
+                .map(|(id, _)| *id)
+        })
+        .expect("the receded card is a button");
+    window
+        .update(cx, |_, window, cx| {
+            window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        browser.active(),
+        wanted,
+        "pressing a card two places out picks it, not the card drawn over its centre"
+    );
     crate::sidebar::motion_clock::run_freely();
 }
 

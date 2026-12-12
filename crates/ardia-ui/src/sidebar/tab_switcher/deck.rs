@@ -388,6 +388,15 @@ fn render_deck_card(
             Arc::clone(&key),
             entry.clone(),
         ))
+        .on_a11y_action(
+            gpui::accesskit::Action::Click,
+            tab_switcher::pick_on_press_handler(
+                Arc::clone(&key),
+                entry.clone(),
+                args.overflows,
+                emit.clone(),
+            ),
+        )
         .on_mouse_down(
             MouseButton::Left,
             tab_switcher::pick_on_click_handler(key, entry.clone(), args.overflows, emit),

@@ -148,6 +148,7 @@ impl MotionTrack {
         }
 
         if reduced_motion {
+            self.pulse_started = now.checked_sub(PULSE_DURATION).unwrap_or(now);
             self.open.snap(1.0);
             self.focus.snap(target_focus);
             self.scroll.snap(target_scroll);
@@ -245,6 +246,15 @@ pub fn sample_frame(
             pulse_t: track.pulse_progress(now),
             animating,
         }
+    })
+}
+
+pub fn focus_settled(window: &str) -> bool {
+    MOTION_TRACKS.with(|tracks| {
+        tracks
+            .borrow()
+            .get(window)
+            .is_none_or(|track| track.focus.is_settled())
     })
 }
 
@@ -420,6 +430,15 @@ mod tests {
         assert_eq!(track.open.value, 1.0);
         assert_eq!(track.focus.value, 3.0);
         assert_eq!(track.scroll.value, 240.0);
+    }
+
+    #[test]
+    fn reduced_motion_focus_change_leaves_no_glint_behind() {
+        let now = Instant::now();
+        let mut track = MotionTrack::start(now, 0, true);
+        let later = now + Duration::from_millis(16);
+        assert!(!track.tick(later, 3, 3.0, 0.0, false, true));
+        assert_eq!(track.pulse_progress(later), 1.0);
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub const COMMIT_ID: &str = "tabSwitcherCommit";
 pub const CLOSE_ROW_ID: &str = "tabSwitcherCloseRow";
 pub const KEY_ID: &str = "tabSwitcherKey";
 pub const SHOW_AFTER: Duration = Duration::from_millis(140);
+pub const DECK_HOVER_SLOP: f32 = 24.0;
 pub const CARD: f32 = 168.0;
 pub const SHOT_ASPECT: f32 = 1.6;
 pub const GAP: f32 = 4.0;
@@ -540,6 +541,7 @@ pub struct Switcher {
     pub revealed: Option<(usize, f32)>,
     pub wheeled: bool,
     pub scrub_focus: Option<f32>,
+    pub hover_anchor: Option<gpui::Point<Pixels>>,
     pub pictured: Option<HashSet<TabId>>,
     pub asked_at_show: HashSet<TabId>,
     pub late: HashSet<TabId>,
@@ -908,6 +910,7 @@ pub fn move_focus(window: &str, delta: i32) -> bool {
         let n = open.ids.len().max(1) as i64;
         open.index = (open.index as i64 + i64::from(delta)).rem_euclid(n) as usize;
         open.scrub_focus = None;
+        open.hover_anchor = None;
         true
     })
 }
@@ -985,6 +988,7 @@ pub fn step(state: &BrowserState, window: &str, backward: bool, now: Instant) ->
                 revealed: None,
                 wheeled: false,
                 scrub_focus: None,
+                hover_anchor: None,
                 pictured: None,
                 asked_at_show: HashSet::new(),
                 late: HashSet::new(),
@@ -1373,6 +1377,17 @@ fn highlight_on_move(
             else {
                 return false;
             };
+            if open.view == TabSwitcherView::Thumbnails {
+                let drifted = open.hover_anchor.is_none_or(|anchor| {
+                    let dx = crate::scale::points(event.position.x - anchor.x);
+                    let dy = crate::scale::points(event.position.y - anchor.y);
+                    dx.hypot(dy) >= DECK_HOVER_SLOP
+                });
+                if !drifted || !motion::focus_settled(window_key.as_ref()) {
+                    return false;
+                }
+                open.hover_anchor = Some(event.position);
+            }
             open.index = index;
             open.scrub_focus = None;
             open.revealed = open.revealed.map(|(_, viewport)| (index, viewport));
@@ -1392,23 +1407,43 @@ fn pick_on_click(
 ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
     move |_, window, cx| {
         cx.stop_propagation();
-        let listed = SWITCHERS.with(|s| {
-            let mut switchers = s.borrow_mut();
-            let Some(open) = switchers.get_mut(window_key.as_ref()) else {
-                return false;
-            };
-            let Some(index) = open.ids.iter().position(|id| *id == tab) else {
-                return false;
-            };
-            open.index = index;
-            true
-        });
-        if !listed {
-            return;
-        }
-        note_pick(overflows);
-        emit.send(Msg::command(COMMIT_ID), window, cx);
+        pick_entry(&window_key, &tab, overflows, &emit, window, cx);
     }
+}
+
+fn pick_entry(
+    window_key: &str,
+    tab: &TabId,
+    overflows: bool,
+    emit: &Emit,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let listed = SWITCHERS.with(|s| {
+        let mut switchers = s.borrow_mut();
+        let Some(open) = switchers.get_mut(window_key) else {
+            return false;
+        };
+        let Some(index) = open.ids.iter().position(|id| id == tab) else {
+            return false;
+        };
+        open.index = index;
+        true
+    });
+    if !listed {
+        return;
+    }
+    note_pick(overflows);
+    emit.send(Msg::command(COMMIT_ID), window, cx);
+}
+
+pub(crate) fn pick_on_press_handler(
+    window_key: Arc<str>,
+    tab: TabId,
+    overflows: bool,
+    emit: Emit,
+) -> impl FnMut(Option<&gpui::accesskit::ActionData>, &mut Window, &mut App) + 'static {
+    move |_, window, cx| pick_entry(&window_key, &tab, overflows, &emit, window, cx)
 }
 
 #[derive(Clone, Copy)]
@@ -1463,6 +1498,7 @@ fn wheel(
                 open.offset = scrolled_offset(start, moved, content, viewport);
                 motion::snap_scroll(&key, open.offset);
             } else if open.ids.len() > 1 {
+                open.hover_anchor = None;
                 let max_index = (open.ids.len() - 1) as f32;
                 let scrub = if matches!(event.delta, gpui::ScrollDelta::Lines(_)) {
                     open.scrub_focus = None;

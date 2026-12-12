@@ -494,6 +494,7 @@ pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
         MenuTarget::SplitPane(tab) => {
             crate::content::toolbar_menus::split_menu(state, &window.id, tab)
         }
+        MenuTarget::PaneToolbar(tab) => crate::content::toolbar_menus::pane_toolbar_menu(c, tab),
         MenuTarget::UrlBar(tab, paste) => {
             crate::content::toolbar_menus::url_bar_menu(state, tab, paste.as_ref())
         }
@@ -785,7 +786,7 @@ pub fn entries_menu_with(
 }
 
 pub fn takes_keyboard_focus(target: &MenuTarget) -> bool {
-    *target == MenuTarget::App
+    matches!(target, MenuTarget::App | MenuTarget::PaneToolbar(_))
 }
 
 struct CachedMenu {
@@ -866,6 +867,7 @@ fn reads_outside_state(target: &MenuTarget) -> bool {
     matches!(
         target,
         MenuTarget::Site(_)
+            | MenuTarget::PaneToolbar(_)
             | MenuTarget::CastSource(_)
             | MenuTarget::CastRoutes
             | MenuTarget::Extensions

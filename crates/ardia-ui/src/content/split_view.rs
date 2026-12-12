@@ -65,22 +65,24 @@ thread_local! {
 }
 
 fn cut(total: f32, sizes: &[f64], gap: f32) -> Vec<(f32, f32)> {
-    let free = (total - gap * sizes.len().saturating_sub(1) as f32).max(0.0);
+    let mut left = (total - gap * sizes.len().saturating_sub(1) as f32).max(0.0);
     let mut at = 0.0;
-    let mut used = 0.0;
     sizes
         .iter()
         .enumerate()
         .map(|(index, share)| {
-            let left = (free - used).max(0.0);
-            let size = if index + 1 == sizes.len() {
-                left
-            } else {
-                (free * *share as f32).round().clamp(0.0, left)
+            let whole = left.floor();
+            let size = match &sizes[index + 1..] {
+                [] => left,
+                _ if index == 0 => (whole * *share as f32).round(),
+                rest => {
+                    let tail = rest.iter().sum::<f64>();
+                    whole - (whole * (tail / (share + tail)) as f32).round()
+                }
             };
             let out = (at, size);
             at += size + gap;
-            used += size;
+            left -= size;
             out
         })
         .collect()

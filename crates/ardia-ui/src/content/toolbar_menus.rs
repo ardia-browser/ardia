@@ -161,6 +161,94 @@ pub fn url_bar_menu(
     sections(vec![first, second])
 }
 
+pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, id: &TabId) -> Vec<MenuEntry> {
+    use crate::content::nav_buttons;
+    use ardia_state::windows::Popover;
+    let Some(tab) = c.state.tab(id.as_str()) else {
+        return Vec::new();
+    };
+    let split = split_menu(c.state, &c.window.id, id);
+    if split.is_empty() {
+        return split;
+    }
+    let history = nav_buttons::history_of(c.state, tab, c.host.as_ref());
+    let item = |key, title, icon| {
+        let mut item = MenuItem::new(key, title).icon(icon);
+        if !c.is_active(id) {
+            item = item.msg(Msg::Store(ardia_state::Action::ActivateTab {
+                tab: id.clone(),
+            }));
+        }
+        item
+    };
+    let page_item = |key, title, icon| item(key, title, icon).msg(Msg::FocusPanePage);
+    let mut back = page_item(
+        "back",
+        if history.back_closes {
+            "Close Tab and Go Back"
+        } else {
+            "Go Back"
+        },
+        Icon::ChevronLeft,
+    )
+    .enabled(history.back)
+    .shortcut(hint(c.state, "back"));
+    back.msgs.extend(nav_buttons::back_msgs(
+        c.state,
+        tab,
+        c.host.back_to_new_tab(id),
+    ));
+    let forward = page_item("forward", "Go Forward", Icon::ChevronRight)
+        .enabled(history.forward)
+        .shortcut(hint(c.state, "forward"))
+        .msg(Msg::Forward(id.clone()));
+    let reload = if tab.live.loading {
+        page_item("stop", "Stop", Icon::XMark)
+    } else {
+        page_item("reload", "Reload", Icon::Reload).shortcut(hint(c.state, "reload"))
+    }
+    .enabled(nav_buttons::reload_enabled(tab))
+    .msg(nav_buttons::reload_click(
+        tab,
+        tab.live.loading,
+        false,
+        false,
+    ));
+    let mut page = vec![
+        item("editAddress", "Edit Address", Icon::Pencil)
+            .msg(Msg::EditPaneAddress)
+            .entry(),
+    ];
+    if !crate::content::toolbar::is_new_tab_page(Some(tab)) {
+        page.push(
+            page_item("siteControls", "Site Controls", Icon::Sliders)
+                .msg(Msg::TogglePopover(Popover::SiteControls))
+                .entry(),
+        );
+    }
+    if c.state.settings.show_sidebar_button {
+        let shown = c.layout.sidebar.is_some() || c.layout.strip.is_some();
+        page.push(
+            MenuItem::new(
+                "toggleSidebar",
+                if shown { "Hide Tabs" } else { "Show Tabs" },
+            )
+            .icon(crate::content::toolbar::tabs_toggle_icon(
+                c.state,
+                c.window.id.as_str(),
+            ))
+            .shortcut(hint(c.state, "toggleSidebar"))
+            .msg(Msg::command("toggleSidebar"))
+            .entry(),
+        );
+    }
+    sections(vec![
+        vec![back.entry(), forward.entry(), reload.entry()],
+        page,
+        split,
+    ])
+}
+
 pub fn split_menu(
     state: &BrowserState,
     window: &ardia_state::WindowId,
@@ -298,11 +386,13 @@ pub fn split_menu(
         .entry();
     let close = MenuItem::new("close", "Close Pane")
         .icon(Icon::XMark)
+        .msg(Msg::RestoreMenuFocus)
         .msg(Msg::CloseTab(tab.clone()))
         .entry();
     let close_split = MenuItem::new("closeSplit", "Close Split View")
         .icon(Icon::XMark)
         .msg(Msg::Count("split_view_closes"))
+        .msg(Msg::RestoreMenuFocus)
         .msg(store(Action::CloseTabs {
             tabs: split.tab_ids(),
             last_closes_window: false,

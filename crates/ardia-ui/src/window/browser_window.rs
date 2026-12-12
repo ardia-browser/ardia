@@ -1791,6 +1791,21 @@ impl BrowserWindowView {
                     None => self.run_command(&command, window, cx),
                 }
             }
+            Msg::RestoreMenuFocus => {
+                if let Some(target) = self.take_menu_focus_target(window, cx) {
+                    window.focus(&target, cx);
+                }
+            }
+            Msg::FocusPanePage => {
+                if crate::popovers::context_menu::take_focus_back(self.gpui_window).is_some() {
+                    self.refocus_page(window, cx);
+                }
+            }
+            Msg::EditPaneAddress => {
+                crate::popovers::context_menu::forget_focus_back(self.gpui_window);
+                let placement = CommandBarPlacementState::Centred;
+                self.open_panel_placed(false, None, Some(placement), window, cx);
+            }
             Msg::OpenCommandPanel { new_tab, text } => self.open_panel(new_tab, text, window, cx),
             Msg::PickSuggestion(index) => {
                 self.panel_msg(crate::omnibox::PanelMsg::Pick(index), window, cx)
@@ -3910,6 +3925,12 @@ impl BrowserWindowView {
         }
     }
 
+    fn take_menu_focus_target(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let (menu, back) = crate::popovers::context_menu::take_focus_back(self.gpui_window)?;
+        crate::popovers::context_menu::gives_focus_back(&menu, window.focused(cx).as_ref(), window)
+            .then(|| back.unwrap_or_else(|| self.focus.clone()))
+    }
+
     fn chrome_free_for_page(&self, window: &Window, cx: &App) -> bool {
         let stale_bar = (!self.panel.is_open() || self.panel.is_hero())
             && self.panel.input.focus_handle(cx).is_focused(window);
@@ -5526,15 +5547,8 @@ impl BrowserWindowView {
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         crate::primitives::retired_images::drain_retired(cx);
         if self.ui.menu.is_none()
-            && let Some((menu_focus, back)) =
-                crate::popovers::context_menu::take_focus_back(window.window_handle().window_id())
-            && crate::popovers::context_menu::gives_focus_back(
-                &menu_focus,
-                window.focused(cx).as_ref(),
-                window,
-            )
+            && let Some(target) = self.take_menu_focus_target(window, cx)
         {
-            let target = back.unwrap_or_else(|| self.focus.clone());
             window.defer(cx, move |window, cx| window.focus(&target, cx));
         }
         self.ui.live_feed = crate::live::feed::for_host(self.host.as_ref(), cx);

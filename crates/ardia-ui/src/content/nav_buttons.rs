@@ -591,6 +591,10 @@ pub struct ReloadButton {
     pub focus: Option<Msg>,
 }
 
+pub fn reload_enabled(tab: &Tab) -> bool {
+    !tab.url.is_empty()
+}
+
 pub fn reload_click(tab: &Tab, loading: bool, platform: bool, shift: bool) -> Msg {
     if loading {
         return Msg::Stop(tab.id.clone());
@@ -671,7 +675,7 @@ impl RenderOnce for ReloadButton {
             window.request_animation_frame();
         }
         let (reload, stop) = reload_poses(loading, since);
-        let enabled = self.tab.as_ref().is_some_and(|tab| !tab.url.is_empty());
+        let enabled = self.tab.as_deref().is_some_and(reload_enabled);
         let color = if enabled {
             self.ink.icon
         } else {

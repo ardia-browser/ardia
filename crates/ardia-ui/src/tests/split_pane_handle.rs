@@ -1,13 +1,28 @@
 use ardia_state::model::{EffectiveLayout, Orientation};
-use ardia_state::{Action, TabId};
+use ardia_state::settings::SettingsPatch;
+use ardia_state::shortcuts::Platform;
+use ardia_state::tabs::SecurityState;
+use ardia_state::windows::{Popover, WindowKind};
+use ardia_state::{Action, PageUpdate, TabId};
 use gpui::accesskit::Role;
-use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point};
+use gpui::{
+    Focusable as _, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px, size,
+};
 
 use super::a11y_scenes::tree;
-use super::support::{Browser, CLICK_REACH, setting};
+use super::motion_check::{visual, with_view, with_win};
+use super::support::{
+    Browser, CLICK_REACH, SteppedClock, activate, advance_frames, handle_of, page_holds_focus,
+    popover, retry_frames, setting,
+};
 use super::usage_sharing::{Sharing, sharing_on};
+use crate::UiHost;
 use crate::content::pane_handle::USES;
+use crate::host_data::MediaCapture;
+use crate::mock::HostCall;
 use crate::msg::MenuTarget;
+use crate::window::caption_buttons::{draw_as, lay_out_as};
 
 fn selector(prefix: &str, tab: &TabId) -> &'static str {
     Box::leak(format!("{prefix}:{tab}").into_boxed_str())
@@ -37,7 +52,7 @@ fn toolbarless_split(
     key: &str,
     value: impl Into<serde_json::Value>,
 ) -> (Browser, TabId, TabId) {
-    let browser = Browser::open(cx);
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
     setting(&browser, cx, key, value);
     assert_eq!(
         browser.state().effective_layout(browser.window.as_str()),
@@ -159,6 +174,832 @@ fn click_at(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
+}
+
+struct ToolbarScene {
+    _clock: SteppedClock,
+}
+
+impl Drop for ToolbarScene {
+    fn drop(&mut self) {
+        draw_as(None);
+        lay_out_as(None);
+        crate::scale::set(1.0);
+    }
+}
+
+fn three_panes(cx: &mut TestAppContext, history: bool) -> (ToolbarScene, Browser, [TabId; 3]) {
+    toolbar_scene(cx, history, WindowKind::Main)
+}
+
+fn toolbar_scene(
+    cx: &mut TestAppContext,
+    history: bool,
+    kind: WindowKind,
+) -> (ToolbarScene, Browser, [TabId; 3]) {
+    let scene = ToolbarScene {
+        _clock: SteppedClock::start(),
+    };
+    draw_as(Some(Platform::Mac));
+    let b = Browser::open_kind(cx, kind, |host| {
+        host.enable_page_slots();
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("tabLayout", "sidebar")
+                .set("addressBar", "toolbar")
+                .set("sidebarWidth", 190)
+                .set("pageFrame", 9)
+                .set("showSidebarButton", true)
+                .set("language", "en"),
+            from_sync: false,
+        });
+    });
+    let tabs = [
+        b.active(),
+        b.new_tab(cx, "https://birch.test"),
+        b.new_tab(cx, "https://coral.test"),
+    ];
+    b.act(
+        cx,
+        Action::SplitTabs {
+            tabs: tabs.to_vec(),
+            orientation: Orientation::Horizontal,
+        },
+    );
+    for tab in &tabs {
+        b.act(
+            cx,
+            Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    security: Some(if *tab == tabs[0] {
+                        SecurityState::Dangerous
+                    } else {
+                        SecurityState::Secure
+                    }),
+                    can_go_back: Some(history),
+                    can_go_forward: Some(history),
+                    loading: Some(false),
+                    ..Default::default()
+                },
+            },
+        );
+    }
+    b.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[0].clone(),
+        },
+    );
+    with_win(&b, cx, |w, _| w.activate_a11y_for_tests());
+    (scene, b, tabs)
+}
+
+fn resize(b: &Browser, cx: &mut TestAppContext, width: f32, height: f32) {
+    visual(b, cx).simulate_resize(size(px(width), px(height)));
+    for _ in 0..3 {
+        crate::sidebar::motion_clock::advance(CLICK_REACH);
+        cx.executor().advance_clock(CLICK_REACH);
+        b.redraw(cx);
+    }
+}
+
+fn focus_first_page(b: &Browser, cx: &mut TestAppContext, tabs: &[TabId; 3]) {
+    activate(cx, b.handle.into());
+    for (index, tab) in tabs.iter().enumerate() {
+        b.host
+            .set_native_views(tab.clone(), Some(handle_of(0x1000 * (index + 1))), None);
+    }
+    b.redraw(cx);
+    let focused = with_view(b, cx, |view, window, cx| {
+        view.natives.focus(&tabs[0], window, cx)
+    });
+    assert!(focused);
+    advance_frames(b, cx, 3);
+    assert!(page_holds_focus(b, cx, &tabs[0]));
+}
+
+fn assert_page_input(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+    advance_frames(b, cx, retry_frames());
+    assert_eq!(&b.active(), tab);
+    assert!(page_holds_focus(b, cx, tab));
+    assert_eq!(b.host.page_focus_asks().last(), Some(tab));
+}
+
+fn page_slot(b: &Browser, tab: &TabId) -> ardia_engine::Rect {
+    b.host
+        .measured_page_slots()
+        .into_iter()
+        .find(|(id, _)| id == tab)
+        .expect("native page slot")
+        .1
+}
+
+fn assert_handle_hole(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+    let plate = b
+        .bounds(cx, selector("pane-handle", tab))
+        .expect("visible capsule");
+    let scale = with_win(b, cx, |w, _| w.scale_factor());
+    let [left, top, right, bottom] = [plate.left(), plate.top(), plate.right(), plate.bottom()]
+        .map(|edge| f64::from(f32::from(edge) * scale));
+    let slot = page_slot(b, tab);
+    assert!(left >= slot.x - 1.0 && right <= slot.x + slot.width + 1.0);
+    assert!(top >= slot.y - 1.0 && bottom <= slot.y + slot.height + 1.0);
+    let holes = b.host.measured_page_holes_for(tab);
+    assert!(
+        holes.iter().any(|hole| {
+            let frame = hole.frame;
+            (frame.x - left).abs() < 1.0
+                && (frame.y - top).abs() < 1.0
+                && (frame.x + frame.width - right).abs() < 1.0
+                && (frame.y + frame.height - bottom).abs() < 1.0
+                && (hole.radius - f64::from(15.0 * crate::scale::current() * scale)).abs() < 0.01
+        }),
+        "missing capsule cutout for {plate:?} in {holes:?}"
+    );
+}
+
+fn panes(b: &Browser, first: &TabId) -> Vec<TabId> {
+    b.state()
+        .split_of(first.as_str())
+        .expect("still split")
+        .tab_ids()
+}
+
+fn forwards(b: &Browser) -> Vec<TabId> {
+    b.host
+        .take_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            HostCall::Forward(tab) => Some(tab),
+            _ => None,
+        })
+        .collect()
+}
+
+fn check_toolbar(b: &Browser, cx: &mut TestAppContext) {
+    let layout = b.view(cx, |v| v.chrome_layout()).expect("laid out");
+    let page = layout.page();
+    let state = b.state();
+    let split = state.split_of(b.active().as_str()).expect("still split");
+    let panes =
+        crate::content::split_view::pane_rects(split, page.w, page.h, layout.frame.split_gap);
+    with_win(b, cx, |w, _| {
+        let tree = w.a11y_tree_for_tests().expect("toolbar buttons");
+        let scale = crate::scale::current() * w.scale_factor();
+        let tolerance = 1.0 / scale;
+        for (tab, rect) in panes {
+            let left = page.x + rect.x;
+            let right = left + rect.w;
+            let top = if rect.y > 0.5 {
+                page.y + rect.y
+            } else {
+                layout.card.y
+            };
+            let mut targets = Vec::new();
+            let mut field = None;
+            for (_, node) in &tree.nodes {
+                let label = node.label().unwrap_or_default().split(" (").next().unwrap();
+                if node.role() != Role::Button
+                    || !matches!(
+                        label,
+                        "Go Back"
+                            | "Go Forward"
+                            | "Refresh"
+                            | "Edit Address"
+                            | "Split View"
+                            | "Close Pane"
+                            | "Pane Actions"
+                            | "Hide Tabs"
+                            | "Show Tabs"
+                            | "Connection is not secure"
+                            | "Site Controls"
+                            | "Show Original"
+                            | "Hide Reader"
+                            | "Open in Example"
+                            | "Copy URL"
+                            | "Bookmark This Page"
+                    )
+                {
+                    continue;
+                }
+                let Some(bounds) = node.bounds() else {
+                    continue;
+                };
+                let [x, y, end, bottom] =
+                    [bounds.x0, bounds.y0, bounds.x1, bounds.y1].map(|n| n as f32 / scale);
+                if !(top..top + layout.toolbar).contains(&((y + bottom) / 2.0))
+                    || !(left..right).contains(&((x + end) / 2.0))
+                {
+                    continue;
+                }
+                assert!(
+                    x >= left - tolerance && end <= right + tolerance && end > x,
+                    "{label} at {x}..{end} in {tab} at {left}..{right}"
+                );
+                if label == "Edit Address" {
+                    field = Some((x, end));
+                } else {
+                    targets.push((x, end, label));
+                }
+            }
+            let action = w
+                .debug_bounds(&format!("toolbar-pane-split:{tab}"))
+                .or_else(|| w.debug_bounds(&format!("pane-handle-split:{tab}")))
+                .expect("every pane keeps its menu");
+            assert!(crate::scale::points(action.left()) >= left - tolerance);
+            assert!(crate::scale::points(action.right()) <= right + tolerance);
+            if let Some((start, end)) = field {
+                for &(x, right, label) in &targets {
+                    if matches!(
+                        label,
+                        "Connection is not secure"
+                            | "Site Controls"
+                            | "Show Original"
+                            | "Hide Reader"
+                            | "Open in Example"
+                            | "Copy URL"
+                            | "Bookmark This Page"
+                    ) {
+                        assert!(
+                            x >= start - tolerance && right <= end + tolerance,
+                            "{tab}: {label} outside field"
+                        );
+                    } else {
+                        assert!(
+                            right <= start + tolerance || x >= end - tolerance,
+                            "{tab}: {label} overlaps field"
+                        );
+                    }
+                }
+            }
+            targets.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for pair in targets.windows(2) {
+                assert!(
+                    pair[0].1 <= pair[1].0 + tolerance,
+                    "{tab}: overlapping targets {pair:?}"
+                );
+            }
+        }
+    });
+}
+
+#[gpui::test]
+fn a_click_over_disabled_forward_keeps_all_three_panes(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, false);
+    resize(&b, cx, 500., 400.);
+    focus_first_page(&b, cx, &tabs);
+    let at = point(px(351.), px(30.));
+    b.host.take_calls();
+    for try_disabled in [true, false] {
+        b.click_at(cx, at);
+        assert_eq!(panes(&b, &tabs[0]), tabs);
+        assert_eq!(b.active(), tabs[0]);
+        assert!(b.bounds(cx, "menu-forward").is_some());
+        if try_disabled {
+            b.click(cx, "menu-forward");
+            assert!(forwards(&b).is_empty());
+        }
+        b.keys(cx, "escape");
+        advance_frames(&b, cx, 4);
+        assert!(b.bounds(cx, "context-menu").is_none());
+        assert_eq!(b.active(), tabs[0]);
+        assert!(page_holds_focus(&b, cx, &tabs[0]));
+    }
+    resize(&b, cx, 1280., 500.);
+    check_toolbar(&b, cx);
+    assert!(b.bounds(cx, "url-lock").unwrap().contains(&at));
+    b.click_at(cx, at);
+    assert_eq!(popover(&b), Some(Popover::SiteControls));
+    assert_eq!(b.active(), tabs[0]);
+    assert_eq!(panes(&b, &tabs[0]), tabs);
+}
+
+#[gpui::test]
+fn reload_on_a_blank_pane_stays_disabled_in_the_menu(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, false);
+    b.act(
+        cx,
+        Action::UpdatePage {
+            tab: tabs[1].clone(),
+            update: PageUpdate {
+                url: Some(String::new()),
+                ..Default::default()
+            },
+        },
+    );
+    resize(&b, cx, 500., 400.);
+    b.click(cx, selector("toolbar-pane-split", &tabs[1]));
+    b.host.take_calls();
+    b.click(cx, "menu-reload");
+    assert_eq!(b.active(), tabs[0]);
+    assert!(
+        !b.host
+            .calls()
+            .iter()
+            .any(|call| matches!(call, HostCall::Reload { .. }))
+    );
+}
+
+#[gpui::test]
+fn folded_and_expanded_navigation_act_on_the_chosen_pane(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, true);
+    resize(&b, cx, 500., 400.);
+    focus_first_page(&b, cx, &tabs);
+    let at = point(px(351.), px(30.));
+    b.click_at(cx, at);
+    assert_eq!(panes(&b, &tabs[0]), tabs);
+    assert!(forwards(&b).is_empty());
+    b.click(cx, "menu-forward");
+    assert_page_input(&b, cx, &tabs[1]);
+    assert_eq!(forwards(&b), [tabs[1].clone()]);
+    resize(&b, cx, 1280., 500.);
+    b.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[0].clone(),
+        },
+    );
+    b.click_at(cx, point(px(610.), px(30.)));
+    assert_page_input(&b, cx, &tabs[1]);
+    assert_eq!(forwards(&b), [tabs[1].clone()]);
+    assert_eq!(panes(&b, &tabs[0]), tabs);
+    resize(&b, cx, 500., 400.);
+    b.click(cx, selector("toolbar-pane-split", &tabs[1]));
+    b.keys(cx, "up");
+    b.redraw(cx);
+    let menu = b.bounds(cx, "context-menu").unwrap();
+    let last = b.bounds(cx, "menu-closeSplit").unwrap();
+    assert!(
+        last.top() >= menu.top() && last.bottom() <= menu.bottom() && menu.bottom() <= px(400.)
+    );
+    b.click(cx, "menu-close");
+    assert!(b.state().tab(tabs[1].as_str()).is_none());
+    assert_eq!(panes(&b, &tabs[0]), [tabs[0].clone(), tabs[2].clone()]);
+    let survivor = b.active();
+    assert_page_input(&b, cx, &survivor);
+    b.keys(cx, "cmd-l");
+    b.typed(cx, "next");
+    assert_eq!(b.view(cx, |view| view.panel().typed().to_owned()), "next");
+    b.keys(cx, "escape");
+    assert_page_input(&b, cx, &survivor);
+}
+
+#[gpui::test]
+fn closing_an_inactive_pane_then_the_split_keeps_page_input(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, true);
+    let outside = b.new_tab(cx, "https://outside.test");
+    b.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[0].clone(),
+        },
+    );
+    b.host
+        .set_native_views(outside.clone(), Some(handle_of(0x4000)), None);
+    resize(&b, cx, 500., 400.);
+    focus_first_page(&b, cx, &tabs);
+    b.click(cx, selector("toolbar-pane-split", &tabs[1]));
+    b.keys(cx, "up");
+    b.click(cx, "menu-close");
+    advance_frames(&b, cx, 4);
+    assert_eq!(panes(&b, &tabs[0]), [tabs[0].clone(), tabs[2].clone()]);
+    assert_eq!(b.active(), tabs[0]);
+    assert!(page_holds_focus(&b, cx, &tabs[0]));
+    b.click(cx, selector("toolbar-pane-split", &tabs[2]));
+    b.keys(cx, "up enter");
+    assert_eq!(b.tab_count(), 1);
+    assert_page_input(&b, cx, &outside);
+}
+
+#[gpui::test]
+fn a_folded_pane_keeps_site_controls_address_editing_and_drag(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, true);
+    resize(&b, cx, 500., 400.);
+    focus_first_page(&b, cx, &tabs);
+    let menu = selector("toolbar-pane-split", &tabs[1]);
+    b.click(cx, menu);
+    b.click(cx, "menu-siteControls");
+    assert_page_input(&b, cx, &tabs[1]);
+    assert_eq!(popover(&b), Some(Popover::SiteControls));
+    assert!(b.bounds(cx, "site-controls").is_some());
+    assert!(
+        b.host
+            .calls()
+            .contains(&HostCall::RefreshSitePanel(tabs[1].clone()))
+    );
+    b.keys(cx, "escape");
+    assert!(popover(&b).is_none());
+    b.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[0].clone(),
+        },
+    );
+    b.click(cx, menu);
+    assert_eq!(b.active(), tabs[0]);
+    let edit = b.bounds(cx, "menu-editAddress").expect("Edit Address");
+    move_to(&b, cx, edit.center(), None);
+    b.keys(cx, "enter");
+    advance_frames(&b, cx, 4);
+    let panel = b.bounds(cx, "command-panel").unwrap();
+    assert!(panel.size.width >= px(250.) && panel.left() >= px(0.) && panel.right() <= px(500.));
+    assert_eq!(b.active(), tabs[1]);
+    let url = with_view(&b, cx, |view, window, cx| {
+        assert!(view.panel().input.focus_handle(cx).is_focused(window));
+        view.panel().input.read(cx).text().to_owned()
+    });
+    assert_eq!(url, b.state().tab(tabs[1].as_str()).unwrap().url);
+    b.typed(cx, "birch");
+    assert_eq!(b.view(cx, |view| view.panel().typed().to_owned()), "birch");
+    b.keys(cx, "escape");
+    assert!(!b.view(cx, |view| view.panel().is_open()));
+    assert_page_input(&b, cx, &tabs[1]);
+    resize(&b, cx, 500., 400.);
+    let start = b.bounds(cx, menu).unwrap().center();
+    let end = pane_centre(&b, cx, 0);
+    visual(&b, cx).simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    b.redraw(cx);
+    move_to(&b, cx, end, Some(MouseButton::Left));
+    assert!(b.bounds(cx, "pane-drag-ghost").is_some());
+    b.keys(cx, "escape");
+    visual(&b, cx).simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    b.redraw(cx);
+    assert!(b.bounds(cx, "pane-drag-ghost").is_none());
+    assert!(b.bounds(cx, "context-menu").is_none());
+    assert_eq!(panes(&b, &tabs[0]), tabs);
+}
+
+#[gpui::test]
+fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, true);
+    let tab = tabs[1].clone();
+    resize(&b, cx, 967., 500.);
+    let click = |cx: &mut TestAppContext, label: &str, expected: HostCall| {
+        move_to(&b, cx, point(px(400.), px(300.)), None);
+        let bounds = |cx: &mut TestAppContext| {
+            with_win(&b, cx, |w, _| {
+                let tree = w.a11y_tree_for_tests().unwrap();
+                let rect = tree
+                    .nodes
+                    .iter()
+                    .find_map(|(_, node)| {
+                        if node.role() == Role::Button && node.label()?.starts_with(label) {
+                            node.bounds()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"));
+                let scale = w.scale_factor();
+                [rect.x0, rect.y0, rect.x1, rect.y1].map(|v| px(v as f32 / scale))
+            })
+        };
+        let before = bounds(cx);
+        assert!(!b.view(cx, |view| view.ui().url_hover));
+        let at = point((before[0] + before[2]) / 2., (before[1] + before[3]) / 2.);
+        move_to(&b, cx, at, None);
+        assert!(b.view(cx, |view| view.ui().url_hover));
+        assert_eq!(bounds(cx), before, "{label} moved on hover");
+        check_toolbar(&b, cx);
+        b.host.take_calls();
+        b.click_at(cx, at);
+        assert!(b.host.calls().contains(&expected), "{label}");
+        assert_eq!(b.active(), tab);
+        assert_eq!(panes(&b, &tabs[0]), tabs);
+        assert_eq!(popover(&b), None);
+    };
+    let translation = |translated| crate::site::SitePanel {
+        translate: crate::site::model::TranslateView {
+            available: true,
+            translated,
+            source: Some("fr".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    b.host.set_site_panel(tab.clone(), translation(true));
+    click(
+        cx,
+        "Show Original",
+        HostCall::SiteAnswer(tab.clone(), crate::site::SiteAnswer::ToggleTranslation),
+    );
+    b.host.set_site_panel(tab.clone(), Default::default());
+    b.host.set_reader(
+        tab.clone(),
+        crate::pages::reader::ReaderStatus {
+            available: true,
+            active: true,
+        },
+    );
+    click(cx, "Hide Reader", HostCall::ToggleReader(tab.clone()));
+    b.host.set_site_panel(tab.clone(), translation(false));
+    resize(&b, cx, 1111., 500.);
+    click(cx, "Hide Reader", HostCall::ToggleReader(tab.clone()));
+    resize(&b, cx, 967., 500.);
+    b.host.set_reader(tab.clone(), Default::default());
+    b.host
+        .set_installed_app(tab.clone(), Some("Example".into()));
+    click(
+        cx,
+        "Open in Example",
+        HostCall::PageCommand {
+            tab: tab.clone(),
+            command: crate::host::PageCommand::OpenInApp,
+        },
+    );
+}
+
+#[gpui::test]
+fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = toolbar_scene(cx, true, WindowKind::Incognito);
+    b.act(
+        cx,
+        Action::ToggleSidebar {
+            window: b.window.clone(),
+        },
+    );
+    let split = b.state().split_of(tabs[0].as_str()).unwrap().id.clone();
+    for (share, camera) in [(0.205, false), (0.205, true), (0.12, true)] {
+        b.act(
+            cx,
+            Action::ResizeSplit {
+                split: split.clone(),
+                sizes: vec![share, 0.4, 0.6 - share],
+            },
+        );
+        b.host.set_media_access(
+            &tabs[0],
+            MediaCapture {
+                camera,
+                ..Default::default()
+            },
+        );
+        resize(&b, cx, 500., 400.);
+        check_toolbar(&b, cx);
+        let pane = b.bounds(cx, selector("pane", &tabs[0])).unwrap();
+        let badge = b
+            .bounds(cx, "url-incognito")
+            .expect("visible Incognito badge");
+        let lock = b.bounds(cx, "url-lock").expect("warning");
+        let actions = b
+            .bounds(cx, selector("toolbar-pane-split", &tabs[0]))
+            .or_else(|| b.bounds(cx, selector("pane-handle-split", &tabs[0])))
+            .unwrap();
+        assert!(
+            badge.left() >= pane.left()
+                && badge.size.width >= px(12.)
+                && badge.size.height >= px(12.)
+        );
+        assert!(
+            (badge.right() <= lock.left() && lock.right() <= actions.left())
+                || (badge.bottom() <= lock.top() && lock.bottom() <= actions.top())
+        );
+        assert!(actions.right() <= pane.right());
+        if share == 0.12 {
+            assert_handle_hole(&b, cx, &tabs[0]);
+        }
+        with_win(&b, cx, |w, _| {
+            assert_eq!(w.debug_bounds_count("url-incognito"), 1);
+            let tree = w.a11y_tree_for_tests().unwrap();
+            let count = |role, label| {
+                tree.nodes
+                    .iter()
+                    .filter(|(_, n)| n.role() == role && n.label() == Some(label))
+                    .count()
+            };
+            assert_eq!(count(Role::Group, "Incognito"), 1);
+            assert_eq!(
+                count(
+                    Role::Button,
+                    "Pane Actions (This page is using your camera)"
+                ),
+                usize::from(camera)
+            );
+        });
+        b.click_at(cx, lock.center());
+        assert_eq!(popover(&b), Some(Popover::SiteControls));
+        b.keys(cx, "escape");
+        assert_eq!(panes(&b, &tabs[0]), tabs);
+    }
+}
+
+fn resize_across_boundary(
+    b: &Browser,
+    cx: &mut TestAppContext,
+    tabs: &[TabId; 3],
+    start: f32,
+    height: f32,
+    expands: bool,
+) {
+    let measure = |cx: &mut TestAppContext, width| {
+        resize(b, cx, width, height);
+        check_toolbar(b, cx);
+        tabs.each_ref().map(|tab| {
+            let inline = on_screen(b, cx, "toolbar-pane-split", tab);
+            let expanded = on_screen(b, cx, "toolbar-pane-close", tab);
+            assert_ne!(inline, on_screen(b, cx, "pane-handle-split", tab));
+            if !inline {
+                assert_handle_hole(b, cx, tab);
+            } else if tab == &tabs[2] {
+                assert!(b.host.measured_page_holes_for(tab).is_empty());
+            }
+            (page_slot(b, tab).width, inline, expanded)
+        })
+    };
+    let steps = [0., 1., 2., 3.].map(|offset| measure(cx, start + offset));
+    for pair in steps.windows(2) {
+        for ((before, row, close), (after, next_row, next_close)) in
+            pair[0].into_iter().zip(pair[1])
+        {
+            assert!(
+                before <= after && (!row || next_row) && (!close || next_close),
+                "{pair:?}"
+            );
+        }
+    }
+    let (_, first_inline, first_close) = steps[0][2];
+    let (_, last_inline, last_close) = steps[3][2];
+    assert_eq!((first_inline, first_close), (expands, false));
+    assert_eq!((last_inline, last_close), (true, expands));
+    b.click(cx, selector("toolbar-pane-split", &tabs[2]));
+    if expands {
+        let menu = b.view(cx, |view| view.ui().menu.clone()).unwrap().0;
+        assert_eq!(menu, MenuTarget::SplitPane(tabs[2].clone()));
+        b.keys(cx, "escape");
+    } else {
+        b.click(cx, "menu-forward");
+        assert_eq!(forwards(b), [tabs[2].clone()]);
+        assert_eq!(b.active(), tabs[2]);
+        b.act(
+            cx,
+            Action::ActivateTab {
+                tab: tabs[0].clone(),
+            },
+        );
+    }
+    for i in (0..3).rev() {
+        assert_eq!(measure(cx, start + i as f32), steps[i]);
+    }
+}
+
+#[gpui::test]
+fn captions_leave_the_last_panes_menu_below_the_toolbar(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, true);
+    draw_as(Some(Platform::Linux));
+    lay_out_as(Some(None));
+    setting(&b, cx, "windowButtons", "native");
+    b.act(
+        cx,
+        Action::UpdatePage {
+            tab: tabs[2].clone(),
+            update: PageUpdate {
+                security: Some(SecurityState::Dangerous),
+                ..Default::default()
+            },
+        },
+    );
+    b.host.set_media_access(
+        &tabs[2],
+        MediaCapture {
+            camera: true,
+            microphone: true,
+            ..Default::default()
+        },
+    );
+    resize_across_boundary(&b, cx, &tabs, 757., 400., false);
+    resize(&b, cx, 500., 400.);
+    check_toolbar(&b, cx);
+    let handle = b
+        .bounds(cx, selector("pane-handle-split", &tabs[2]))
+        .expect("menu clear of the caption buttons");
+    let close = b.bounds(cx, "caption-close").expect("window close");
+    assert!(close.bottom() <= handle.top());
+    assert_handle_hole(&b, cx, &tabs[2]);
+    with_win(&b, cx, |w, _| {
+        assert_eq!(w.debug_bounds_count("url-lock"), 2);
+        assert!(
+            w.a11y_tree_for_tests()
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label()
+                    == Some("Pane Actions (This page is using your camera and microphone)"))
+        );
+    });
+    focus_first_page(&b, cx, &tabs);
+    b.click_at(cx, handle.center());
+    let forward = b.bounds(cx, "menu-forward").unwrap();
+    move_to(&b, cx, forward.center(), None);
+    b.keys(cx, "enter");
+    assert_page_input(&b, cx, &tabs[2]);
+    assert_eq!(forwards(&b), [tabs[2].clone()]);
+    assert_eq!(panes(&b, &tabs[0]), tabs);
+}
+
+#[gpui::test]
+fn sharing_with_the_address_in_the_sidebar_keeps_hover_handles(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (b, first, second) = toolbarless_split(cx, "addressBar", "sidebar");
+    b.host.set_share_bar(
+        &first,
+        &second,
+        crate::media::share::TabShare {
+            captured: first.clone(),
+            origin: "https://meet.example".into(),
+            dismissed: Default::default(),
+        },
+    );
+    resize(&b, cx, 1000., 600.);
+    assert!(b.bounds(cx, "share-bar").is_some());
+    let layout = b.view(cx, |view| view.chrome_layout()).expect("laid out");
+    assert!(layout.toolbar > 0.0 && layout.toolbar_row == 0.0);
+    hover_pane(&b, cx, 0);
+    assert_handle_hole(&b, cx, &first);
+    hover_pane(&b, cx, 1);
+    assert!(!on_screen(&b, cx, "pane-handle", &first));
+    assert_handle_hole(&b, cx, &second);
+    b.click(cx, selector("pane-handle-split", &second));
+    let menu = b.view(cx, |view| view.ui().menu.clone());
+    assert!(matches!(menu, Some((MenuTarget::SplitPane(tab), _)) if tab == second));
+}
+
+#[gpui::test]
+fn a_stacked_pane_gives_the_empty_toolbar_row_back_to_the_page(cx: &mut TestAppContext) {
+    let (_scene, b, [lower, upper, _]) = three_panes(cx, true);
+    b.act(
+        cx,
+        Action::DropIntoSplit {
+            tab: lower.clone(),
+            anchor: upper,
+            side: ardia_state::splits::SplitSide::Bottom,
+        },
+    );
+    let split = b.state().split_of(lower.as_str()).unwrap().id.clone();
+    for share in [0.12, 0.5] {
+        b.act(
+            cx,
+            Action::ResizeSplit {
+                split: split.clone(),
+                sizes: vec![share, 1.0 - share],
+            },
+        );
+        resize(&b, cx, 500., 500.);
+        let pane = b.bounds(cx, selector("pane", &lower)).unwrap();
+        let scale = with_win(&b, cx, |w, _| w.scale_factor());
+        let inset = page_slot(&b, &lower).y - f64::from(f32::from(pane.top()) * scale);
+        if share == 0.12 {
+            assert!(inset.abs() <= 1.0);
+            assert_handle_hole(&b, cx, &lower);
+            b.click(cx, selector("pane-handle-split", &lower));
+            b.click(cx, "menu-forward");
+            assert_eq!(forwards(&b).as_slice(), std::slice::from_ref(&lower));
+        } else {
+            assert!(!on_screen(&b, cx, "pane-handle", &lower));
+            let menu = b
+                .bounds(cx, selector("toolbar-pane-split", &lower))
+                .unwrap();
+            assert!(inset >= f64::from(f32::from(menu.bottom() - pane.top()) * scale) - 1.0);
+        }
+    }
+}
+
+#[gpui::test]
+fn pane_controls_fit_through_resize_and_hover(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, true);
+    resize_across_boundary(&b, cx, &tabs, 943., 820., true);
+    for width in [500., 735., 841., 943., 946., 1111., 1114., 1280., 500.] {
+        resize(&b, cx, width, 500.);
+        check_toolbar(&b, cx);
+        if let Some(field) = b.bounds(cx, "url-field") {
+            move_to(&b, cx, field.center(), None);
+            check_toolbar(&b, cx);
+        }
+    }
+    setting(&b, cx, "showSidebarButton", false);
+    setting(&b, cx, "sidebarSide", "right");
+    setting(&b, cx, "compactToolbar", true);
+    setting(&b, cx, "interfaceScale", 1.25);
+    resize(&b, cx, 500., 500.);
+    check_toolbar(&b, cx);
+    setting(&b, cx, "tabLayout", "top");
+    resize(&b, cx, 500., 500.);
+    check_toolbar(&b, cx);
+    b.act(
+        cx,
+        Action::Unsplit {
+            split: b.state().split_of(tabs[0].as_str()).unwrap().id.clone(),
+        },
+    );
+    b.act(
+        cx,
+        Action::SplitTabs {
+            tabs: tabs.to_vec(),
+            orientation: Orientation::Vertical,
+        },
+    );
+    resize(&b, cx, 500., 500.);
+    check_toolbar(&b, cx);
 }
 
 #[gpui::test]

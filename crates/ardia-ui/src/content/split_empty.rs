@@ -12,6 +12,7 @@ use gpui::{
     Styled, Subscription, Window, div, prelude::*,
 };
 
+use crate::content::toolbar::{PaneBadges, lower_pane_bar};
 use crate::msg::Msg;
 use crate::omnibox::{CommandPanel, PanelRequest};
 use crate::primitives::favicon::render_favicon;
@@ -301,10 +302,19 @@ impl BrowserWindowView {
         self.layout.map_or(usize::MAX, |layout| {
             let page = layout.page();
             let pane = self.active_pane(page, tab);
-            let bar = crate::content::toolbar::lower_pane_bar(
+            let badges = self
+                .state
+                .tab(tab.as_str())
+                .map(|tab| PaneBadges::new(tab, false))
+                .unwrap_or_default();
+            let bar = lower_pane_bar(
                 &self.state,
-                layout.toolbar,
-                pane.y - page.y,
+                &layout,
+                Rect {
+                    y: pane.y - page.y,
+                    ..pane
+                },
+                badges,
             );
             rows_that_fit(pane.h - bar)
         })
@@ -718,7 +728,7 @@ pub fn split_empty_state(
         .split_of(tab.id.as_str())
         .map(|s| s.tab_ids())
         .unwrap_or_default();
-    let bar = crate::content::toolbar::lower_pane_bar(c.state, c.layout.toolbar, rect.y);
+    let bar = lower_pane_bar(c.state, c.layout, rect, PaneBadges::new(tab, false));
     let fits = rows_that_fit(rect.h - bar);
     let items: Vec<Suggestion> = ranked(&pane.panel.result.items, &pane_ids, &typed_text)
         .into_iter()

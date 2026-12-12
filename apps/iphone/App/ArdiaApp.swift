@@ -1,0 +1,109 @@
+import ArdiaBrowsing
+import ArdiaDeck
+import ArdiaDesign
+import ArdiaIntegration
+import ArdiaLibrary
+import ArdiaOnboarding
+import ArdiaPageMenu
+import ArdiaRuntime
+import ArdiaSearch
+import ArdiaSettings
+import ArdiaShell
+import ArdiaStart
+import SwiftUI
+import UIKit
+
+@main
+struct ArdiaApp: App {
+  @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+  @State private var model: AppModel
+  @State private var deck: DeckController
+  @State private var library: LibraryStore
+  @Environment(\.scenePhase) private var scenePhase
+  private let launch: LaunchOptions
+  private let systemScreen: AnyView?
+  private let live: LiveServices?
+  private let tracing: Bool
+
+  init() {
+    let arguments = ProcessInfo.processInfo.arguments
+    let launch = BuildFlags.isTestBuild ? LaunchOptions(arguments: arguments) : LaunchOptions()
+    let tracing = BuildFlags.isTestBuild && arguments.contains("-ArdiaLaunchTrace")
+    let withoutCore = BuildFlags.isTestBuild && arguments.contains("-ArdiaNoCore")
+    let signer = AppLinkSigner()
+    let opened = launch.demo || withoutCore ? nil : CoreBootstrap.runtime(tracing: tracing)
+    let core: any CoreServices = opened?.0 ?? (launch.demo ? PreviewCoreServices.demo() : PreviewCoreServices())
+    let model = AppModel(core: core, signer: signer, background: SystemBackgroundWork())
+    let live = opened.map { runtime, paths in
+      LiveServices(
+        runtime: runtime, paths: paths, model: model, deviceName: UIDevice.current.name,
+        offersDefaultBrowser: BuildFlags.defaultBrowserEntitled)
+    }
+    let deck = live?.makeDeck(app: model) ?? (BuildFlags.isTestBuild ? DeckDemo.controller(app: model, arguments: arguments) : DeckController(app: model))
+    let library = live.map { LibraryStore(source: $0.library) } ?? (BuildFlags.isTestBuild ? LibraryDemo.store(arguments: arguments) : LibraryStore(source: PreviewLibrarySource()))
+    if let live {
+      model.isSyncEnabled = { [weak sync = live.sync] in sync?.isEnabled ?? false }
+      model.restoreArchivedTab = { [weak source = live.deckSource] id in source?.restoreClosed(id: id) ?? false }
+    }
+    model.canSearchByVoice = { VoiceAvailability.isAvailable }
+    live?.start()
+    model.apply(launch)
+    Task { await BrowsingLaunch.openRequestedPage(in: model, showing: launch.surface) }
+    SystemIntegration.install(model: model, signer: signer, indexesSpotlight: !launch.demo) { ArdiaShortcuts.refresh() }
+    systemScreen = BuildFlags.isTestBuild ? SystemIntegration.debugScreen(arguments: ProcessInfo.processInfo.arguments) : nil
+    self.launch = launch
+    self.live = live
+    self.tracing = tracing
+    _model = State(initialValue: model)
+    _deck = State(initialValue: deck)
+    _library = State(initialValue: library)
+  }
+
+  var body: some Scene {
+    WindowGroup {
+      Group {
+        if let systemScreen {
+          systemScreen
+        } else {
+          RootView(model: model, features: .ardia)
+            .environment(deck)
+            .environment(library)
+            .environment(\.deckTransition, deck.transition)
+            .environment(\.settingsServices, live?.settings)
+            .environment(\.onboardingSettings, live?.onboarding)
+            .environment(\.pageMenuSource, live?.pageMenu)
+        }
+      }
+      .preferredColorScheme(launch.scheme.map { $0 == .dark ? .dark : .light })
+      .onAppear {
+        let tracing = tracing
+        LaunchTrace.mark("first-view", printing: tracing)
+        DispatchQueue.main.async { LaunchTrace.mark("first-frame", printing: tracing) }
+      }
+      .onChange(of: scenePhase, initial: true) { _, phase in live?.scenePhaseChanged(phase) }
+    }
+  }
+}
+
+extension ShellFeatures {
+  static let ardia = ShellFeatures(
+    start: { AnyView(StartRoot()) },
+    browsing: { AnyView(BrowsingRoot()) },
+    deck: { AnyView(DeckRoot()) },
+    search: { AnyView(SearchRoot()) },
+    sheet: { route in
+      switch route {
+      case .pageMenu, .share: AnyView(PageMenuRoot(route: route))
+      case .settings, .passwordsPicker: AnyView(SettingsRoot(route: route))
+      case .library, .archive, .spaces: AnyView(LibraryRoot(route: route))
+      }
+    },
+    cover: { route in
+      switch route {
+      case .voiceSearch: AnyView(VoiceSearchRoot())
+      case .reader, .browseForMe, .scanner: AnyView(ReaderRoot(route: route))
+      }
+    },
+    onboarding: { AnyView(OnboardingRoot()) }
+  )
+}

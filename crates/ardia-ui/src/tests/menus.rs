@@ -184,6 +184,56 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn unpin_on_a_tab_in_a_nested_pinned_folder_moves_it_to_the_tab_list(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let outer = browser.new_tab(cx, "https://outer.example/");
+    let inner = browser.new_tab(cx, "https://inner.example/");
+    let tab = browser.new_tab(cx, "https://unpin.example/");
+    browser.act(
+        cx,
+        Action::GroupTabs {
+            tabs: vec![outer.clone(), inner.clone(), tab.clone()],
+            name: "Parent".into(),
+            pinned: true,
+        },
+    );
+    let parent = browser.state().group_of(outer.as_str()).unwrap().id.clone();
+    browser.act(
+        cx,
+        Action::GroupTabs {
+            tabs: vec![inner.clone(), tab.clone()],
+            name: "Child".into(),
+            pinned: true,
+        },
+    );
+    let state = browser.state();
+    let child = state.group_of(tab.as_str()).unwrap().id.clone();
+    assert_eq!(state.groups[&child].parent_id.as_ref(), Some(&parent));
+    assert!(state.in_pinned_container(tab.as_str()));
+
+    let entries = tab_or_selection(&state, &window_of(&browser, &state), &tab);
+    let Some(MenuEntry::Item(item)) = find(&entries, &["Unpin"]) else {
+        panic!("the tab offers Unpin");
+    };
+    assert!(item.enabled);
+    let [Msg::Store(action)] = item.msgs.as_slice() else {
+        panic!("Unpin sends one store action");
+    };
+    browser.act(cx, action.clone());
+
+    let state = browser.state();
+    assert!(state.tab(tab.as_str()).is_some());
+    assert!(!state.in_pinned_container(tab.as_str()));
+    assert!(state.group_of(tab.as_str()).is_none());
+    assert_eq!(
+        state.group_of(inner.as_str()).map(|g| &g.id),
+        Some(&child),
+        "its neighbour stays in the nested folder"
+    );
+    assert_eq!(state.groups[&parent].tab_ids, vec![outer, inner]);
+}
+
+#[gpui::test]
 fn the_group_menu_matches_the_old_sections(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();

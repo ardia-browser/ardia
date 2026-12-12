@@ -585,8 +585,9 @@ fn pin_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
         out.push(
             MenuItem::new("unpinMember", "Unpin")
                 .icon(Icon::PinSlash)
-                .msg(store(Action::RemoveFromGroups {
+                .msg(store(Action::PinTabs {
                     tabs: vec![tab.id.clone()],
+                    pin: None,
                 }))
                 .entry(),
         );

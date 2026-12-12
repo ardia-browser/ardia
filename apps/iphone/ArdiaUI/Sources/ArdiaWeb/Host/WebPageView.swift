@@ -1,0 +1,79 @@
+#if canImport(UIKit) && canImport(WebKit)
+import SwiftUI
+import UIKit
+import WebKit
+
+public struct WebPageView: UIViewRepresentable {
+  let tab: WebTab
+  let webView: WKWebView?
+  let topInset: CGFloat
+  let bottomInset: CGFloat
+
+  public init(tab: WebTab, topInset: CGFloat, bottomInset: CGFloat) {
+    self.tab = tab
+    webView = tab.webView
+    self.topInset = topInset
+    self.bottomInset = bottomInset
+  }
+
+  public func makeUIView(context: Context) -> PageContainerView {
+    PageContainerView()
+  }
+
+  public func updateUIView(_ container: PageContainerView, context: Context) {
+    container.host(webView)
+    tab.setInsets(top: topInset, bottom: bottomInset)
+  }
+
+  public static func dismantleUIView(_ container: PageContainerView, coordinator: ()) {
+    container.host(nil)
+  }
+}
+
+public final class PageContainerView: UIView {
+  private weak var hosted: WKWebView?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = .systemBackground
+    clipsToBounds = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { nil }
+
+  func host(_ webView: WKWebView?) {
+    guard hosted !== webView else { return }
+    if let hosted, hosted.superview === self { hosted.removeFromSuperview() }
+    hosted = webView
+    guard let webView else { return }
+    webView.removeFromSuperview()
+    webView.frame = bounds
+    webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    addSubview(webView)
+  }
+}
+
+public struct ScrollEdgeAnchor: UIViewRepresentable {
+  let scrollView: UIScrollView?
+
+  public init(scrollView: UIScrollView?) {
+    self.scrollView = scrollView
+  }
+
+  public func makeUIView(context: Context) -> UIView {
+    let view = UIView()
+    view.isUserInteractionEnabled = false
+    let interaction = UIScrollEdgeElementContainerInteraction()
+    interaction.edge = .bottom
+    view.addInteraction(interaction)
+    return view
+  }
+
+  public func updateUIView(_ view: UIView, context: Context) {
+    for case let interaction as UIScrollEdgeElementContainerInteraction in view.interactions where interaction.scrollView !== scrollView {
+      interaction.scrollView = scrollView
+    }
+  }
+}
+#endif

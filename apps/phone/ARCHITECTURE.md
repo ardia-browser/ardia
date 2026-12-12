@@ -2875,7 +2875,7 @@ and appears over it. The phone reads the text from the live tab and processes it
   revision that a session and the Android watcher's delayed checks compare, so work from before an off and on again
   stays dead. The writer choice on Android is stored separately and survives the switch.
 
-- **Where it starts.** Pinch in on a web page at its minimum zoom or choose Summarize Page under Find on Page.
+- **Where it starts.** Pinch in on a web page at its minimum zoom or choose More Actions › Summarize Page in the page menu.
   Both wait for the page to finish loading. `PagePinchWatcher` in `packages/phone/ios/PageSummary.swift` watches beside
   WebKit's own pinch. The decision is `PagePinch` in ArdiaKit's `ArdiaBrowser/Web` (`PagePinchTests`): it starts only
   when the scroll view's `zoomScale` sits at its `minimumZoomScale`, on a visible, loaded http(s) page. Once the fingers

@@ -138,6 +138,7 @@ type Props = {
   onExpand?: () => void;
   onShown?: () => void;
   catchUpPingMs?: number;
+  contentHeight?: number;
   children: ReactNode;
 };
 
@@ -145,7 +146,7 @@ export function Sheet(props: Props) {
   return useDesign() === "material" ? <MaterialSheet open={props.open} onDismiss={props.onDismiss} onTapAway={props.onTapAway} onBack={props.onBack} onHidden={props.onHidden} adaptOnWideWindows={props.adaptOnWideWindows}>{props.children}</MaterialSheet> : <ClassicSheet {...props} />;
 }
 
-function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wantsHalf = false, grabber: wantsGrabber = false, floating = false, adaptOnWideWindows = true, onExpand, onShown, catchUpPingMs, children }: Props) {
+function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wantsHalf = false, grabber: wantsGrabber = false, floating = false, adaptOnWideWindows = true, onExpand, onShown, catchUpPingMs, contentHeight, children }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
@@ -165,7 +166,10 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
   const atTop = useSharedValue(true);
   const scrolls = useSharedValue(false);
   const native = useMemo(() => Gesture.Native(), []);
-  const settled = bounded ? Math.max(height - insets.top - GLASS_SHEET_TOP_GAP, 0) : floating ? floatingSheetMaxHeight(height, insets.top) : sheetMaxHeight(height, insets.top);
+  const grabber = menuLayout.sheetGrabber ?? (halfOpen || wantsGrabber ? menuLayout.halfSheetGrabber : null);
+  const grabberRoom = menuLayout.sheetGrabber ? 0 : grabber ? grabber.top + grabber.height : 0;
+  const tallest = bounded ? Math.max(height - insets.top - GLASS_SHEET_TOP_GAP, 0) : floating ? floatingSheetMaxHeight(height, insets.top) : sheetMaxHeight(height, insets.top);
+  const settled = contentHeight === undefined || !halfOpen ? tallest : Math.min(tallest, contentHeight + insets.bottom + (floating ? 0 : grabberRoom));
   const halfRestNow = !halfOpen || screenReader ? 0 : floating ? floatingSheetHalfRest(settled, height, floatingSheetLayout.halfShare, floatScale) : sheetHalfRest(settled, height);
   const halfRest = useSharedValue(halfRestNow);
   const rest = useSharedValue(halfRestNow);
@@ -388,8 +392,6 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
       </View>
     );
   }
-  const grabber = menuLayout.sheetGrabber ?? (halfOpen || wantsGrabber ? menuLayout.halfSheetGrabber : null);
-  const grabberRoom = menuLayout.sheetGrabber ? 0 : grabber ? grabber.top + grabber.height : 0;
   return (
     <View
       style={StyleSheet.absoluteFill}

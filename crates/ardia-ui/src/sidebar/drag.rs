@@ -2151,23 +2151,32 @@ fn is_web_drop(url: &str) -> bool {
 }
 
 pub fn dropped_item_urls(items: &gpui::ExternalItems) -> Vec<String> {
-    let files = dropped_file_urls(items.paths());
-    let links = items
-        .urls()
-        .iter()
-        .map(|url| url.trim().to_owned())
-        .filter(|url| is_web_drop(url));
-    let text = items.text().map(str::trim).and_then(|raw| {
-        if raw.chars().any(char::is_whitespace) {
-            None
-        } else {
-            ardia_state::omnibox::url::fixup_url(raw).filter(|url| is_web_drop(url))
-        }
-    });
-    files
-        .into_iter()
-        .chain(links)
-        .chain(text)
+    let mut urls = dropped_file_urls(items.paths());
+    urls.extend(
+        items
+            .urls()
+            .iter()
+            .map(|url| url.trim().to_owned())
+            .filter(|url| is_web_drop(url)),
+    );
+    if urls.is_empty() {
+        urls.extend(dropped_text_url(items.text()));
+    }
+    distinct_urls(urls)
+}
+
+fn dropped_text_url(text: Option<&str>) -> Option<String> {
+    let raw = text?.trim();
+    if raw.chars().any(char::is_whitespace) {
+        return None;
+    }
+    ardia_state::omnibox::url::fixup_url(raw).filter(|url| is_web_drop(url))
+}
+
+pub fn distinct_urls(urls: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    urls.into_iter()
+        .filter(|url| seen.insert(url.clone()))
         .take(MAX_DROPPED_TABS)
         .collect()
 }
@@ -2196,6 +2205,7 @@ fn urls_drop(
     pin: Option<TabPin>,
     background: bool,
 ) -> Option<Msg> {
+    let urls = distinct_urls(urls);
     if urls.is_empty() {
         return None;
     }
@@ -5742,9 +5752,68 @@ pub(super) mod tests {
             ],
             text: Some("ardia.dev".into()),
         });
-        assert_eq!(urls.len(), 2);
-        assert_eq!(urls[0], "https://example.com/a");
-        assert!(urls[1].contains("ardia.dev"));
+        assert_eq!(urls, vec!["https://example.com/a".to_owned()]);
+        assert_eq!(
+            dropped_item_urls(&gpui::ExternalItems {
+                paths: Vec::new(),
+                urls: vec!["https://example.com/a".into()],
+                text: Some("https://example.com/a".into()),
+            }),
+            vec!["https://example.com/a".to_owned()],
+            "a page link carries its URL as text too and opens once"
+        );
+        assert_eq!(
+            dropped_item_urls(&gpui::ExternalItems {
+                paths: Vec::new(),
+                urls: vec![
+                    "https://example.com/a".into(),
+                    " https://example.com/a".into(),
+                    "https://example.com/b".into(),
+                ],
+                text: None,
+            }),
+            vec![
+                "https://example.com/a".to_owned(),
+                "https://example.com/b".to_owned()
+            ],
+        );
+        let text_only = dropped_item_urls(&gpui::ExternalItems {
+            paths: Vec::new(),
+            urls: Vec::new(),
+            text: Some("ardia.dev".into()),
+        });
+        assert_eq!(text_only.len(), 1);
+        assert!(text_only[0].contains("ardia.dev"));
+        assert_eq!(
+            distinct_urls(vec!["a".into(), "b".into(), "a".into()]),
+            vec!["a".to_owned(), "b".to_owned()]
+        );
+        assert_eq!(
+            distinct_urls(vec!["same".into(); MAX_DROPPED_TABS + 5]).len(),
+            1
+        );
+        let numbered = |n: usize| format!("https://x.test/{n}");
+        let mixed: Vec<String> = [0, 0, 1, 0, 1]
+            .into_iter()
+            .chain(0..MAX_DROPPED_TABS + 10)
+            .map(numbered)
+            .collect();
+        assert_eq!(
+            distinct_urls(mixed),
+            (0..MAX_DROPPED_TABS).map(numbered).collect::<Vec<_>>(),
+            "the cap keeps the first MAX_DROPPED_TABS distinct URLs, counted after repeats go"
+        );
+        let window = ardia_state::WindowId::from("w");
+        let Some(Msg::Stores(actions)) = urls_drop(
+            &window,
+            Some(0),
+            vec!["https://x.test/".into(), "https://x.test/".into()],
+            None,
+            true,
+        ) else {
+            panic!("a drop with a URL opens a tab");
+        };
+        assert_eq!(actions.len(), 1, "one drop never opens the same URL twice");
         assert!(
             dropped_item_urls(&gpui::ExternalItems {
                 paths: Vec::new(),

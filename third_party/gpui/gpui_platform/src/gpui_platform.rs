@@ -33,6 +33,7 @@ pub fn attached_macos_application() -> gpui::Application {
 pub use gpui_windows::{
     MSG as WindowsMessage, key_down_keystroke as windows_key_down_keystroke,
     pre_translate_message as windows_pre_translate_message,
+    use_taskbar_icon_file as windows_use_taskbar_icon_file,
 };
 
 #[cfg(target_os = "windows")]

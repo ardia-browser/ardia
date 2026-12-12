@@ -201,7 +201,7 @@ async function showPageMenu(menuDocked: boolean) {
   const known = tab.isPrivate || !host ? null : (knownSites.get(host) ?? null);
   const startSite = known && sameSite(shown, known) ? shown : known;
   const startOpenInApp = pageUi().menuOpenInAppUrl === url ? url : null;
-  usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuDocked, titleFeedback: null, menuSite: startSite, menuOpenInAppUrl: startOpenInApp, translationAsk: null });
+  usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuMoreShown: false, menuDocked, titleFeedback: null, menuSite: startSite, menuOpenInAppUrl: startOpenInApp, translationAsk: null });
   markMenuPhase("open");
   if (menuDocked && !tab.isPrivate) countUsage("site_settings_sheet_opened");
   const [, , capabilities, translation] = await Promise.all([
@@ -431,6 +431,8 @@ export function openSiteSettings() {
 export const openDockedSiteSettings = () => showPageMenu(true);
 
 export const closeMenuSubpage = () => usePageUi.setState({ menuPage: "main" });
+
+export const toggleMenuMore = () => usePageUi.setState((ui) => ({ menuMoreShown: !ui.menuMoreShown }));
 
 export function closeMenuSubpageFromNative(token: number) {
   if (isCurrentShowing(token) && siteSettingsInMenu()) closeMenuSubpage();

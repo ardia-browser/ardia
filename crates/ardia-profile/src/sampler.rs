@@ -322,16 +322,22 @@ mod mac {
                         continue;
                     }
                     if let Some(kq) = kq.as_deref() {
-                        if freeze::arm_wait(delay, kq) {
-                            if kq.wait().is_none() {
-                                retry_after_failed_wait(Duration::from_nanos(delay));
+                        match freeze::arm_wait(delay, kq) {
+                            freeze::Armed::Waiting => {
+                                if kq.wait().is_none() {
+                                    retry_after_failed_wait(Duration::from_nanos(delay));
+                                }
+                                freeze::on_woken();
                             }
-                            freeze::on_woken();
-                        } else if !crate::STOPPING.load(Ordering::Acquire) {
-                            std::thread::park_timeout(Duration::from_nanos(delay));
+                            freeze::Armed::Stale => {}
+                            freeze::Armed::Failed => {
+                                if !crate::STOPPING.load(Ordering::Acquire) {
+                                    std::thread::park_timeout(freeze::fallback_rest(delay));
+                                }
+                            }
                         }
                     } else {
-                        std::thread::park_timeout(Duration::from_nanos(delay));
+                        std::thread::park_timeout(freeze::fallback_rest(delay));
                     }
                 }
                 Wait::Idle(done) => {

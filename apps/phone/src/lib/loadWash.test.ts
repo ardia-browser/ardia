@@ -113,7 +113,7 @@ test("a new load during the finish fades out fast under the old fill and starts 
   for (let i = 1; i < seen.length; i++) if (seen[i]!.fill < seen[i - 1]!.fill) assert.equal(seen[i]!.alpha, 0);
   assert.equal(state.phase, "waiting");
   assert.equal(state.fill < 0.1, true);
-  state = run(state, loading(0.1), LOAD_WASH.revealDelayMs + 2 * FRAME);
+  state = run(state, loading(0.1), LOAD_WASH.revealDelayMs - LOAD_WASH.clearMs);
   assert.equal(state.phase, "showing");
 });
 

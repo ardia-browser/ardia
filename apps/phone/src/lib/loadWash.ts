@@ -119,7 +119,11 @@ export function stepWash(was: WashState, input: WashInput, elapsedMs: number): W
   }
   const clock = state.clock + dt;
   const t = Math.min(1, clock / LOAD_WASH.clearMs);
-  if (t >= 1) return reset(state, input.loading ? "waiting" : "idle");
+  if (t >= 1) {
+    if (!input.loading) return reset(state, "idle");
+    const waiting = reset(state, "waiting");
+    return clock >= LOAD_WASH.revealDelayMs ? { ...waiting, phase: "showing", revealed: true } : { ...waiting, clock };
+  }
   return { ...state, clock, alpha: state.fromAlpha * (1 - t) };
 }
 

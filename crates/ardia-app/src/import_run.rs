@@ -1529,14 +1529,8 @@ impl AppCoordinator {
             return Some(id.clone());
         };
         let settings = self.store.snapshot().settings.clone();
-        let offered = ardia_ui::import::offered_engine(
-            &settings,
-            &ardia_ui::host_data::EngineChoice::Custom {
-                name: name.clone(),
-                keyword: keyword.clone(),
-                url: url.clone(),
-            },
-        )?;
+        let offered =
+            ardia_ui::import::engine_offer::offered_custom_engine(&settings, name, keyword, url)?;
         if let Some(patch) = offered.added {
             self.dispatch_quietly(ardia_state::Action::UpdateSettings {
                 patch,

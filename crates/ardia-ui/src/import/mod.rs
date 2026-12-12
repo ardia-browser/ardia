@@ -1,4 +1,7 @@
+pub mod engine_offer;
 pub mod steps;
+
+pub use engine_offer::{OfferedEngine, offered_engine};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -784,63 +787,6 @@ impl ImportWindowView {
 
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, _: &mut Context<Self>) {
         window.remove_window();
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct OfferedEngine {
-    pub id: String,
-    pub added: Option<ardia_state::settings::SettingsPatch>,
-    pub renamed: bool,
-}
-
-pub fn offered_engine(
-    settings: &ardia_state::settings::Settings,
-    choice: &crate::host_data::EngineChoice,
-) -> Option<OfferedEngine> {
-    use crate::host_data::EngineChoice;
-    match choice {
-        EngineChoice::Known(id) => ardia_state::omnibox::engines::all_engines(
-            &settings.custom_search_engines,
-            &settings.extension_search_engines,
-            &settings.custom_search_url,
-        )
-        .iter()
-        .any(|e| &e.id == id)
-        .then(|| OfferedEngine {
-            id: id.clone(),
-            added: None,
-            renamed: false,
-        }),
-        EngineChoice::Custom { name, keyword, url } => {
-            if let Some(existing) = settings
-                .custom_search_engines
-                .iter()
-                .find(|e| &e.url == url)
-            {
-                return Some(OfferedEngine {
-                    id: existing.id.clone(),
-                    added: None,
-                    renamed: false,
-                });
-            }
-            let shortcut = crate::settings::subpages::free_engine_shortcut(settings, keyword);
-            let patch =
-                crate::settings::subpages::engine_patch_for(settings, None, name, &shortcut, url)
-                    .ok()?;
-            let id = patch
-                .get("customSearchEngines")
-                .and_then(|list| list.as_array())
-                .and_then(|list| list.last())
-                .and_then(|e| e.get("id"))
-                .and_then(|id| id.as_str())
-                .map(str::to_owned)?;
-            Some(OfferedEngine {
-                id,
-                added: Some(patch),
-                renamed: shortcut != keyword.trim().to_lowercase(),
-            })
-        }
     }
 }
 

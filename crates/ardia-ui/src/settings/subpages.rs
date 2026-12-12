@@ -2347,28 +2347,6 @@ pub fn engine_patch_for(
     engine_patch_with_color(settings, id, name, keyword, url, "")
 }
 
-pub fn free_engine_shortcut(settings: &ardia_state::settings::Settings, keyword: &str) -> String {
-    use ardia_state::omnibox::engines::all_engines;
-    use ardia_state::omnibox::site_search::same_shortcut;
-    let engines = all_engines(
-        &settings.custom_search_engines,
-        &settings.extension_search_engines,
-        "",
-    );
-    let taken = |shortcut: &str| {
-        engines.iter().any(|e| e.keyword.to_lowercase() == shortcut)
-            || settings
-                .custom_site_searches
-                .iter()
-                .any(|s| same_shortcut(&s.keyword, shortcut))
-    };
-    let base = keyword.trim().to_lowercase();
-    std::iter::once(base.clone())
-        .chain((2..).map(|n| format!("{base}-{n}")))
-        .find(|shortcut| !taken(shortcut))
-        .unwrap_or_default()
-}
-
 pub fn engine_patch_with_color(
     settings: &ardia_state::settings::Settings,
     id: Option<&str>,

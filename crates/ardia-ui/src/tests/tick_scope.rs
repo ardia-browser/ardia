@@ -364,15 +364,15 @@ fn download_progress_and_history_visits_rebuild_no_sidebar_rows(cx: &mut TestApp
         .profile_id
         .clone();
     let downloads = library_run(cx, &two, "download progress", download_tick);
+    let drawn_received = two.first.view(cx, |view| {
+        view.sidebar_drawn()
+            .and_then(|state| state.downloads.items().first().map(|d| d.received))
+    });
     let visits = library_run(cx, &two, "history visit", |i| Action::RecordVisit {
         profile: profile.clone(),
         url: format!("https://visited{i}.test/"),
         title: format!("Visited {i}"),
         favicon: None,
-    });
-    let drawn_received = two.first.view(cx, |view| {
-        view.sidebar_drawn()
-            .and_then(|state| state.downloads.items().first().map(|d| d.received))
     });
     assert_eq!(
         drawn_received,
@@ -585,5 +585,292 @@ fn a_redraw_after_a_skipped_change_still_leaves_the_next_tick_to_rebuild_rows(
     assert!(
         rows > 1,
         "rows are reused only against the state they were built from, whatever was drawn in between ({rows} rows)"
+    );
+}
+
+fn settle(cx: &mut TestAppContext, browser: &Browser) {
+    browser.redraw(cx);
+    let _ = cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+}
+
+fn incognito_download(
+    id: &str,
+    received: f64,
+    state: ardia_state::downloads::DownloadState,
+) -> Box<ardia_state::downloads::Download> {
+    Box::new(ardia_state::downloads::Download {
+        id: ardia_state::DownloadId::new(id),
+        url: "https://example.com/file.zip".into(),
+        filename: "file.zip".into(),
+        path: "/tmp/file.zip".into(),
+        state,
+        paused: false,
+        dangerous: None,
+        received,
+        total: 10_000_000.0,
+        speed: 1_000_000.0,
+        mime_type: "application/zip".into(),
+        profile: None,
+        off_the_record: Some(true),
+        staging: None,
+        start_time: None,
+        file: None,
+        extra: Default::default(),
+    })
+}
+
+#[gpui::test]
+fn downloads_appear_update_and_clear_across_layouts_without_rebuilding_rows(
+    cx: &mut TestAppContext,
+) {
+    use ardia_state::downloads::DownloadState;
+    use ardia_state::settings::SettingsPatch;
+
+    let browser = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
+    for i in 0..10 {
+        let _ = browser.host.store().dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: NewTab {
+                url: Some(format!("https://incog{i}.test/")),
+                background: true,
+                ..NewTab::default()
+            },
+        });
+    }
+    cx.run_until_parked();
+    settle(cx, &browser);
+    assert!(
+        browser.bounds(cx, "downloads-button").is_none(),
+        "no download circle before downloads exist"
+    );
+
+    let rows_before = crate::sidebar::tab_row::rows_built();
+    let sections_before = crate::sidebar::model::sections_built();
+
+    browser.act(
+        cx,
+        Action::UpsertDownload {
+            download: incognito_download("dl-1", 1_000_000.0, DownloadState::Downloading),
+        },
+    );
+    assert!(
+        browser.bounds(cx, "downloads-button").is_some(),
+        "Dia header shows downloads-button as soon as a download starts"
+    );
+    assert_eq!(
+        browser.view(cx, |v| {
+            v.sidebar_drawn()
+                .and_then(|s| s.downloads.items().first().map(|d| d.received))
+        }),
+        Some(1_000_000.0),
+        "sidebar pane receives the initial download state"
+    );
+
+    browser.act(
+        cx,
+        Action::UpsertDownload {
+            download: incognito_download("dl-1", 5_000_000.0, DownloadState::Downloading),
+        },
+    );
+    assert_eq!(
+        browser.view(cx, |v| {
+            v.sidebar_drawn()
+                .and_then(|s| s.downloads.items().first().map(|d| d.received))
+        }),
+        Some(5_000_000.0),
+        "sidebar pane receives subsequent download progress updates"
+    );
+
+    browser.act(
+        cx,
+        Action::UpsertDownload {
+            download: incognito_download("dl-1", 10_000_000.0, DownloadState::Finished),
+        },
+    );
+    assert_eq!(
+        browser.view(cx, |v| {
+            v.sidebar_drawn()
+                .and_then(|s| s.downloads.items().first().map(|d| d.state))
+        }),
+        Some(DownloadState::Finished),
+        "sidebar pane receives download completion"
+    );
+
+    browser.act(cx, Action::RemoveDownload { id: "dl-1".into() });
+    assert!(
+        browser.bounds(cx, "downloads-button").is_none(),
+        "Dia header hides downloads-button when the last download is removed"
+    );
+
+    browser.act(
+        cx,
+        Action::UpsertDownload {
+            download: incognito_download("dl-2", 10_000_000.0, DownloadState::Finished),
+        },
+    );
+    assert!(
+        browser.bounds(cx, "downloads-button").is_some(),
+        "Dia header shows downloads-button again for a finished download"
+    );
+
+    browser.act(
+        cx,
+        Action::ClearDownloads {
+            window: Some(browser.window.clone()),
+        },
+    );
+    assert!(
+        browser.bounds(cx, "downloads-button").is_none(),
+        "Dia header hides downloads-button when downloads are cleared"
+    );
+    assert_eq!(
+        crate::sidebar::tab_row::rows_built() - rows_before,
+        0,
+        "download updates in Dia layout rebuild no tab rows"
+    );
+    assert_eq!(
+        crate::sidebar::model::sections_built() - sections_before,
+        0,
+        "download updates in Dia layout rebuild no sidebar sections"
+    );
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("addressBar", "sidebar"),
+            from_sync: false,
+        },
+    );
+    settle(cx, &browser);
+    assert!(browser.bounds(cx, "downloads-button").is_none());
+
+    browser.act(
+        cx,
+        Action::UpsertDownload {
+            download: incognito_download("dl-arc", 1_000_000.0, DownloadState::Downloading),
+        },
+    );
+    assert!(
+        browser.bounds(cx, "downloads-button").is_some(),
+        "Arc footer shows downloads-button as soon as a download starts"
+    );
+    let arc_rows_before = crate::sidebar::tab_row::rows_built();
+    let arc_sections_before = crate::sidebar::model::sections_built();
+    browser.act(
+        cx,
+        Action::UpsertDownload {
+            download: incognito_download("dl-arc", 5_000_000.0, DownloadState::Downloading),
+        },
+    );
+    assert_eq!(
+        browser.view(cx, |v| {
+            v.sidebar_drawn()
+                .and_then(|s| s.downloads.items().first().map(|d| d.received))
+        }),
+        Some(5_000_000.0),
+        "Arc footer receives subsequent download progress updates"
+    );
+    assert_eq!(
+        crate::sidebar::tab_row::rows_built() - arc_rows_before,
+        0,
+        "download progress updates in Arc layout rebuild no tab rows"
+    );
+    assert_eq!(
+        crate::sidebar::model::sections_built() - arc_sections_before,
+        0,
+        "download progress updates in Arc layout rebuild no sidebar sections"
+    );
+    browser.act(
+        cx,
+        Action::RemoveDownload {
+            id: "dl-arc".into(),
+        },
+    );
+    assert!(
+        browser.bounds(cx, "downloads-button").is_none(),
+        "Arc footer hides downloads-button when removed"
+    );
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("tabLayout", "top"),
+            from_sync: false,
+        },
+    );
+    settle(cx, &browser);
+    assert!(browser.bounds(cx, "downloads-button").is_none());
+
+    browser.act(
+        cx,
+        Action::UpsertDownload {
+            download: incognito_download("dl-top", 1_000_000.0, DownloadState::Downloading),
+        },
+    );
+    assert!(
+        browser.bounds(cx, "downloads-button").is_some(),
+        "TopStrip shows downloads-button as soon as a download starts"
+    );
+    browser.act(
+        cx,
+        Action::UpsertDownload {
+            download: incognito_download("dl-top", 10_000_000.0, DownloadState::Finished),
+        },
+    );
+    browser.act(
+        cx,
+        Action::ClearDownloads {
+            window: Some(browser.window.clone()),
+        },
+    );
+    assert!(
+        browser.bounds(cx, "downloads-button").is_none(),
+        "TopStrip hides downloads-button when downloads are cleared"
+    );
+}
+
+#[gpui::test]
+fn tab_details_update_reaches_settled_incognito_sidebar_without_rebuilding_other_rows(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
+    let tabs: Vec<TabId> = (0..10)
+        .map(|i| {
+            browser
+                .host
+                .store()
+                .dispatch(Action::NewTab {
+                    window: browser.window.clone(),
+                    tab: NewTab {
+                        url: Some(format!("https://detail{i}.test/")),
+                        background: true,
+                        ..NewTab::default()
+                    },
+                })
+                .ok()
+                .and_then(|outcome| outcome.tab)
+                .expect("a tab")
+        })
+        .collect();
+    cx.run_until_parked();
+    settle(cx, &browser);
+
+    let target = tabs[1].clone();
+    let before = crate::sidebar::tab_row::rows_built();
+    title(&browser, &target, "Updated in incognito");
+    cx.run_until_parked();
+    assert_eq!(
+        drawn_title(cx, &browser, &target).as_deref(),
+        Some("Updated in incognito"),
+        "settled incognito sidebar draws tab detail updates without an unrelated redraw"
+    );
+    assert_eq!(
+        crate::sidebar::tab_row::rows_built() - before,
+        1,
+        "tab detail update rebuilds only the changed row"
     );
 }

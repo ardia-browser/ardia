@@ -535,18 +535,9 @@ fn restore_layout(
     let private_windows = ctx.effective.private_windows;
     let window =
         layout_window(&state, options, private_windows)?.ok_or("there's no browser window open")?;
-    let browser = ctx.manifest.capabilities.browser;
-    let restore = super::layout::parse_restore(
-        options,
-        |url| {
-            if browser {
-                plugin_browser_url(url)
-            } else {
-                plugin_openable_url(url)
-            }
-        },
-        |profile| checked_profile(profile, private_windows),
-    )?;
+    let restore = super::layout::parse_restore(options, plugin_browser_url, |profile| {
+        checked_profile(profile, private_windows)
+    })?;
     let count = restore.layout.tabs.len();
     ctx.audit
         .record("tabs", &format!("restoreLayout ({count} tabs)"));
@@ -887,7 +878,7 @@ pub fn browser_module(ctx: &Arc<PluginCtx>) -> HostModule {
                     &method,
                     args.get(1).cloned().unwrap_or(json!({})),
                     state.as_deref(),
-                    call_ctx.manifest.capabilities.cdp,
+                    true,
                     &call_ctx.effective,
                 ) {
                     Ok(params) => params,

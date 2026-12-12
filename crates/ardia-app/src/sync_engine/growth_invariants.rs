@@ -351,6 +351,7 @@ fn history_entry(i: usize, now: i64) -> HistoryEntry {
         favicon: None,
         visits: 2,
         last_visit: now - (i as i64) * 1000,
+        title_at: 0,
         visit_times: vec![now - (i as i64) * 1000 - 500, now - (i as i64) * 1000],
     }
 }

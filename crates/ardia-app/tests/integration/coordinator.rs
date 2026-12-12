@@ -4085,3 +4085,283 @@ fn a_page_on_another_site_drops_the_old_icon_theme() {
         Some(IconTheme::Blur { .. })
     ));
 }
+
+#[test]
+fn a_title_chromium_reports_for_a_visited_page_reaches_the_command_bar_history() {
+    let h = Harness::new();
+    let profile = ProfileId::default_profile();
+    h.app
+        .dispatch_action(Action::RecordVisit {
+            profile: profile.clone(),
+            url: "https://journal.example/".into(),
+            title: String::new(),
+            favicon: None,
+        })
+        .unwrap();
+    h.engine.emit(ardia_engine::EngineEvent::Service(
+        ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({
+                "profile": "Default",
+                "changes": [{
+                    "kind": "modified",
+                    "rows": [{ "u": "https://journal.example/", "t": "Journal", "n": 1 }]
+                }]
+            }),
+        },
+    ));
+    h.pump();
+    let state = h.state();
+    let title = state
+        .history_of(&profile)
+        .and_then(|history| history.get("https://journal.example/"))
+        .map(|entry| entry.title.clone());
+    assert_eq!(title.as_deref(), Some("Journal"));
+}
+
+#[test]
+fn a_title_update_survives_a_load_with_a_newer_visit() {
+    let h = Harness::with_engine(|engine| {
+        engine.gate().hold_services(&["ac_history_query"]);
+        engine.set_service_handler("ac_history_query", |_, _| {
+            Ok(json!({
+                "entries": [{
+                    "u": "https://journal.example/",
+                    "t": "Old",
+                    "n": 2,
+                    "v": [1_900_000_000_000_i64]
+                }]
+            }))
+        });
+    });
+    let profile = ProfileId::default_profile();
+    let url = "https://journal.example/";
+    assert!(
+        h.engine
+            .gate()
+            .held()
+            .iter()
+            .any(|held| { held.kind.service_name() == Some("ac_history_query") })
+    );
+    h.engine
+        .emit(EngineEvent::Service(ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({
+                "profile": "Default",
+                "changes": [{
+                    "kind": "modified",
+                    "rows": [{ "u": url, "t": "New", "n": 2 }]
+                }]
+            }),
+        }));
+    h.pump();
+    let query = h
+        .engine
+        .gate()
+        .held()
+        .into_iter()
+        .find(|held| held.kind.service_name() == Some("ac_history_query"))
+        .unwrap();
+    assert!(h.engine.gate().release(query.id));
+    h.app.poll_parked();
+    h.pump();
+    let entry = h
+        .state()
+        .history_of(&profile)
+        .and_then(|history| history.get(url))
+        .unwrap()
+        .clone();
+    assert_eq!(entry.title, "New");
+    assert_eq!(entry.last_visit, 1_900_000_000_000);
+    assert!(
+        !h.state()
+            .history_of(&profile)
+            .is_some_and(|history| history.has_pending_titles())
+    );
+
+    h.engine
+        .emit(EngineEvent::Service(ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({
+                "profile": "Default",
+                "changes": [{
+                    "kind": "modified",
+                    "rows": [{ "u": url, "t": "Later", "n": 2 }]
+                }]
+            }),
+        }));
+    h.pump();
+    assert_eq!(
+        h.state()
+            .history_of(&profile)
+            .and_then(|history| history.get(url))
+            .map(|entry| entry.title.as_str()),
+        Some("Later")
+    );
+}
+
+#[test]
+fn a_title_update_survives_sync_and_stale_query_replacement() {
+    let h = Harness::with_engine(|engine| {
+        engine.gate().hold_services(&["ac_history_query"]);
+        engine.set_service_handler("ac_history_query", |_, _| {
+            Ok(json!({
+                "entries": [{
+                    "u": "https://journal.example/",
+                    "t": "Old",
+                    "n": 1,
+                    "v": [10]
+                }]
+            }))
+        });
+    });
+    let profile = ProfileId::default_profile();
+    let url = "https://journal.example/";
+    assert!(
+        h.engine
+            .gate()
+            .held()
+            .iter()
+            .any(|held| { held.kind.service_name() == Some("ac_history_query") })
+    );
+    h.engine
+        .emit(EngineEvent::Service(ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({
+                "profile": "Default",
+                "changes": [{
+                    "kind": "modified",
+                    "rows": [{ "u": url, "t": "New", "n": 1 }]
+                }]
+            }),
+        }));
+    h.pump();
+    h.app
+        .dispatch_action(Action::ReplaceHistory {
+            profile: profile.clone(),
+            entries: vec![ardia_state::history::HistoryEntry {
+                url: url.into(),
+                title: "Older cached title".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: 10,
+
+                title_at: 10,
+                visit_times: vec![10],
+            }],
+        })
+        .unwrap();
+    let query = h
+        .engine
+        .gate()
+        .held()
+        .into_iter()
+        .find(|held| held.kind.service_name() == Some("ac_history_query"))
+        .unwrap();
+    assert!(h.engine.gate().release(query.id));
+    h.app.poll_parked();
+    h.pump();
+    let title = h
+        .state()
+        .history_of(&profile)
+        .and_then(|history| history.get(url))
+        .map(|entry| entry.title.clone());
+    assert_eq!(title.as_deref(), Some("New"));
+}
+
+#[test]
+fn an_invalidated_history_query_does_not_replace_deleted_history() {
+    let h = Harness::with_engine(|engine| {
+        engine.gate().hold_services(&["ac_history_query"]);
+        engine.set_service_handler("ac_history_query", |_, _| {
+            Ok(json!({
+                "entries": [{
+                    "u": "https://journal.example/",
+                    "t": "Old",
+                    "n": 1,
+                    "v": [10]
+                }]
+            }))
+        });
+    });
+    let profile = ProfileId::default_profile();
+    let url = "https://journal.example/";
+    let query = h
+        .engine
+        .gate()
+        .held()
+        .into_iter()
+        .find(|held| held.kind.service_name() == Some("ac_history_query"))
+        .unwrap();
+    h.engine
+        .emit(EngineEvent::Service(ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({
+                "profile": "Default",
+                "changes": [{ "kind": "deleted", "all": true }]
+            }),
+        }));
+    h.pump();
+    assert!(h.engine.gate().release(query.id));
+    h.app.poll_parked();
+    h.pump();
+    assert!(
+        h.state()
+            .history_of(&profile)
+            .and_then(|history| history.get(url))
+            .is_none()
+    );
+}
+
+#[test]
+fn a_history_batch_with_several_titled_rows_updates_each_visited_page() {
+    let h = Harness::new();
+    let profile = ProfileId::default_profile();
+    for url in ["https://a.example/", "https://b.example/"] {
+        h.app
+            .dispatch_action(Action::RecordVisit {
+                profile: profile.clone(),
+                url: url.into(),
+                title: String::new(),
+                favicon: None,
+            })
+            .unwrap();
+    }
+    h.engine.emit(ardia_engine::EngineEvent::Service(
+        ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({
+                "profile": "Default",
+                "changes": [{
+                    "kind": "modified",
+                    "rows": [
+                        { "u": "https://a.example/", "t": "Alpha", "n": 1 },
+                        { "u": "https://b.example/", "t": "Beta", "n": 1 }
+                    ]
+                }]
+            }),
+        },
+    ));
+    h.pump();
+    let state = h.state();
+    let title_of = |url: &str| {
+        state
+            .history_of(&profile)
+            .and_then(|history| history.get(url))
+            .map(|entry| entry.title.clone())
+    };
+    assert_eq!(title_of("https://a.example/").as_deref(), Some("Alpha"));
+    assert_eq!(title_of("https://b.example/").as_deref(), Some("Beta"));
+}

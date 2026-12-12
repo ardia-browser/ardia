@@ -255,6 +255,7 @@ pub struct CommandPanel {
     typed: String,
     edited: bool,
     completion: String,
+    prevent_inline: bool,
     scope_from: String,
     initial_text: String,
     split_from: bool,
@@ -495,6 +496,7 @@ impl CommandPanel {
             typed: String::new(),
             edited: false,
             completion: String::new(),
+            prevent_inline: false,
             scope_from: String::new(),
             initial_text: String::new(),
             split_from: false,
@@ -585,6 +587,7 @@ impl CommandPanel {
         self.typed.clear();
         self.edited = false;
         self.completion.clear();
+        self.prevent_inline = false;
         self.scope = None;
         self.offered = None;
         self.scope_from.clear();
@@ -887,6 +890,7 @@ impl CommandPanel {
         indexed: &IndexedState,
         cx: &mut gpui::App,
     ) {
+        self.prevent_inline = prevent_inline;
         self.refresh_plugin_actions(cx);
         let result = if self.idle() {
             open_tab_start(state, window)
@@ -1260,6 +1264,7 @@ impl CommandPanel {
         }
         if !self.completion.is_empty() {
             self.completion.clear();
+            self.prevent_inline = true;
             self.apply_field(cx);
             return Outcome::Stay;
         }
@@ -1567,8 +1572,7 @@ impl CommandPanel {
             .insert(id.to_owned(), (query.to_owned(), rows));
         let held = held_key(&self.result.items, self.selected_index(), &self.typed);
         let indexed = self.index(state, window);
-        let prevent = self.completion.is_empty();
-        self.rebuild(state, window, prevent, now, &indexed, cx);
+        self.rebuild(state, window, self.prevent_inline, now, &indexed, cx);
         self.follow_held(held, cx);
         self.provider_enter_outcome(state, cx)
     }
@@ -1730,8 +1734,7 @@ impl CommandPanel {
     ) {
         let held = held_key(&self.result.items, self.selected_index(), &self.typed);
         let indexed = self.index(state, window);
-        let prevent = self.completion.is_empty();
-        self.rebuild(state, window, prevent, now, &indexed, cx);
+        self.rebuild(state, window, self.prevent_inline, now, &indexed, cx);
         self.follow_held(held, cx);
     }
 
@@ -2768,5 +2771,63 @@ mod tests {
         let h2 = panel.known_hosts(&s, &win_p2, &indexed);
         assert!(h2.iter().any(|h| h == "p2-tab.example"));
         assert!(!h2.iter().any(|h| h == "p1-tab.example"));
+    }
+
+    #[gpui::test]
+    fn a_late_engine_reply_never_brings_back_a_completion_escape_hid(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use ardia_state::actions::Action;
+        let ids = ardia_state::IdGen::with_launch("escape-late");
+        let mut s = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1_000);
+        let win = s
+            .apply(
+                Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                2_000,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let profile = s.window(win.as_str()).unwrap().profile_id.clone();
+        s.apply(
+            Action::RecordVisit {
+                profile,
+                url: "https://github.com/".into(),
+                title: "GitHub".into(),
+                favicon: None,
+            },
+            3_000,
+            &ids,
+        )
+        .unwrap();
+        let mut panel = cx.update(CommandPanel::new);
+        panel.open = true;
+        panel.variant = Variant::Hero;
+        for typed in ["g", "gi", "git"] {
+            cx.update(|cx| {
+                panel
+                    .input
+                    .update(cx, |input, cx| input.set_text(typed.to_owned(), false, cx));
+                panel.refresh(&s, &win, false, 20_000, cx);
+            });
+        }
+        assert_eq!(panel.shown_completion(), "hub.com");
+        let outcome = cx.update(|cx| panel.escape(&s, &win, 20_000, cx));
+        assert_eq!(outcome, Outcome::Stay);
+        assert_eq!(panel.shown_completion(), "");
+        let ask = panel.begin_remote(&s, &win).expect("an engine request");
+        let body = r#"["git",["git rebase"]]"#;
+        cx.update(|cx| panel.take_remote(&ask, Some(body), &s, &win, 20_000, cx));
+        assert!(panel.result.items.iter().any(|item| matches!(
+            item,
+            Suggestion::Search { query, suggested: true, .. } if query == "git rebase"
+        )));
+        assert_eq!(panel.shown_completion(), "");
     }
 }

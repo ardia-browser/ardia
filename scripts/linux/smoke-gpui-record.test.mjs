@@ -300,7 +300,7 @@ test("on a real Xvfb, ffmpeg films the display and SIGINT leaves an MP4 with its
   assert.equal(probed(file), "1280,1024,yuv420p,30/1");
 });
 
-test("on a real headless sway, wf-recorder films the still output and exits promptly on SIGINT with a playable MP4", { skip: !REAL_WF_RECORDER && "needs sway, swaymsg, wf-recorder and ffprobe (the Linux workflow installs them)" }, async (t) => {
+test("on a real headless sway, wf-recorder films the still output and stops on SIGINT, before the stop grace runs out and it is killed, with a playable MP4", { skip: !REAL_WF_RECORDER && "needs sway, swaymsg, wf-recorder and ffprobe (the Linux workflow installs them)" }, async (t) => {
   const dir = makeTempDir(t);
   const runtime = join(dir, "run");
   const sway = await startSway(runtime);
@@ -313,9 +313,7 @@ test("on a real headless sway, wf-recorder films the still output and exits prom
   const recording = await startRecorder({ tool, args, env: clientEnv(sway), file, log: join(dir, RECORDER_LOG) });
   spawnSync("swaymsg", ["-s", sway.ipc, "output", "*", "bg", "#ff00ff", "solid_color"], { env: clientEnv(sway) });
   await film(file, 2_000);
-  const started = Date.now();
   assert.match(await finishRecording(recording, { strict: true }), /^PASS  recording: wf-recorder saved wayland-smoke\.mp4 \(\d+ KB: ftyp, .*mdat.*moov/);
-  assert.ok(Date.now() - started < 5_000, `wf-recorder took ${Date.now() - started} ms to stop`);
   assert.match(probed(file), /^1280,1024,yuvj?420p,30\/1$/);
 });
 

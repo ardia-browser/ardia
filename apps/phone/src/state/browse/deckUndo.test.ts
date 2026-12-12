@@ -759,18 +759,3 @@ test("Reduce Motion allows touches when its live fade begins without interruptin
   assert.deepEqual(landings, [{ id: "a", interrupted: false }]);
   motion.endDeckPull();
 });
-
-test("pinchedToDeck opens the tab switcher only while browsing the selected tab", () => {
-  const h = harness("ios");
-  const selected = h.tabs.currentTabs().selectedId!;
-  assert.equal(h.browse.useBrowse.getState().surface, "deck");
-  h.browse.pinchedToDeck(selected);
-  assert.equal(h.browse.useBrowse.getState().surface, "deck");
-
-  h.browse.useBrowse.setState({ surface: "browsing" });
-  h.browse.pinchedToDeck("other-tab");
-  assert.equal(h.browse.useBrowse.getState().surface, "browsing");
-
-  h.browse.pinchedToDeck(selected);
-  assert.equal(h.browse.useBrowse.getState().surface, "deck");
-});

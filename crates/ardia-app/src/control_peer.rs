@@ -498,7 +498,7 @@ mod linux {
     const READ_CHUNK: usize = 64 * 1024;
 
     pub(super) fn start_time(pid: i32) -> Option<u64> {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let stat = crate::posix::read_lossy(format!("/proc/{pid}/stat"))?;
         start_time_in_stat(&stat)
     }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet } from "react-native";
-import { ARRIVAL_COVER_ID, forgetNativeHosting, notePageActivated, notePageHosted, OPENING_COVER_ID, pageCoverHidden, pageDrawn, pageHostedNatively, pageOpenFailed, pageStateChanged, pageToneChanged, pinchedToDeck } from "../../state/browse/store";
+import { ARRIVAL_COVER_ID, forgetNativeHosting, notePageActivated, notePageHosted, OPENING_COVER_ID, pageCoverHidden, pageDrawn, pageHostedNatively, pageOpenFailed, pageStateChanged, pageToneChanged } from "../../state/browse/store";
 import { useArrivalCover, useNavigation, useOpeningCover, usePageArriving, usePageCovered, usePageTone, usePageVeiled } from "../../state/browse/hooks";
 import { shownTone } from "../../lib/pageTone";
 import { destinationPageFailed, useDestinationCover } from "../../state/browse/destination";
@@ -15,7 +15,7 @@ import { countUsage } from "../../state/telemetry/telemetry";
 import { nativeLookColors } from "../../lib/profileLook";
 import { PageView, usePageTheme, useProfileLook, useTheme, type PageViewHandle } from "../ui";
 
-export function PageSurface({ tab, toneBottom, toneSamplingPaused, obscured, fittedBottom, summaryBottomInset, topClearance, pinsSafeArea, parked, primed, pinchesToDeck, onLaidOut, testID }: { tab: BrowserTab; toneBottom: number; toneSamplingPaused?: boolean; obscured?: { top: number; bottom: number }; fittedBottom?: number; summaryBottomInset?: number; topClearance?: number; pinsSafeArea?: boolean; parked?: boolean; primed?: boolean; pinchesToDeck?: boolean; onLaidOut?: () => void; testID?: string }) {
+export function PageSurface({ tab, toneBottom, toneSamplingPaused, obscured, fittedBottom, summaryBottomInset, topClearance, pinsSafeArea, parked, primed, onLaidOut, testID }: { tab: BrowserTab; toneBottom: number; toneSamplingPaused?: boolean; obscured?: { top: number; bottom: number }; fittedBottom?: number; summaryBottomInset?: number; topClearance?: number; pinsSafeArea?: boolean; parked?: boolean; primed?: boolean; onLaidOut?: () => void; testID?: string }) {
   const handle = useRef<PageViewHandle>(null);
   const miniPlayerRoom = useMiniPlayerRoom((s) => s.room);
   const toastRoom = useToastRoom((s) => Platform.OS === "android" ? s.room : 0);
@@ -45,7 +45,6 @@ export function PageSurface({ tab, toneBottom, toneSamplingPaused, obscured, fit
   const onSystemBackStripYielded = useCallback(() => {
     if (!tab.isPrivate) countUsage("page_swipes_system_back_yielded");
   }, [tab.isPrivate]);
-  const onPinchedToDeck = useCallback(() => pinchedToDeck(id), [id]);
   const onPageState = useCallback((state: PageState) => pageStateChanged(id, state), [id]);
   const onPageTone = useCallback((next: PageTone) => pageToneChanged(id, next), [id]);
   const onPageDrawn = useCallback((document?: number) => pageDrawn(id, document), [id]);
@@ -115,8 +114,6 @@ export function PageSurface({ tab, toneBottom, toneSamplingPaused, obscured, fit
       reopensOnSwipeForward={false}
       onSystemBackStripYielded={onSystemBackStripYielded}
       pullToRefresh
-      pinchesToDeck={pinchesToDeck}
-      onPinchedToDeck={pinchesToDeck ? onPinchedToDeck : undefined}
       surfaceColor={pageTheme.canvas}
       onPageState={onPageState}
       onPageTone={onPageTone}

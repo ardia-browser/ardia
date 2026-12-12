@@ -67,6 +67,8 @@ jobs:
         run: node --test extras/plugins/opencode-sidechat/test/session.test.ts
       - name: Zen Tiling Shell tiles, focuses and closes panes
         run: node --test extras/plugins/zen-tiling-shell/test/tiling.test.ts
+      - name: Page translation finishes the screen first, then the whole page, in Chrome
+        run: node --test crates/ardia-app/src/translate/pageTranslator.test.mjs
 
   cloud-vault:
     name: Cloud Vault plugin and service

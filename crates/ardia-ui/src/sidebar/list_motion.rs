@@ -31,6 +31,7 @@ pub struct RowSnap {
     pub ink: Hsla,
     pub hover: Hsla,
     pub icon_size: f32,
+    pub lift: ardia_theme::FaviconLift,
     pub title_size: f32,
     pub icon_ink: Hsla,
     pub palette: crate::look::Palette,
@@ -56,6 +57,12 @@ struct RowPlace {
     slide_from: f32,
     since: Option<Instant>,
     pass: u64,
+}
+
+impl RowPlace {
+    fn drawn_top(&self) -> f32 {
+        self.top + offset_of(self).unwrap_or(0.0)
+    }
 }
 
 type OriginMark = (f32, f32, u64);
@@ -439,11 +446,7 @@ pub fn row_rect(window: &str, tab: &TabId) -> Option<(f32, f32, f32)> {
         if place.pass == 0 || place.pass + 1 < now_pass {
             return None;
         }
-        Some((
-            place.top + offset_of(place).unwrap_or(0.0),
-            place.left,
-            place.width,
-        ))
+        Some((place.drawn_top(), place.left, place.width))
     })
 }
 
@@ -740,7 +743,7 @@ pub fn note_closes(window: &str, closed: &[TabId]) {
             })?;
             Some(Ghost {
                 snap,
-                top: place.top,
+                top: place.drawn_top(),
                 left: place.left,
                 width: place.width,
                 since: now,
@@ -770,7 +773,7 @@ pub fn ghosts_under(window: &str, anchor: &TabId) -> Option<AnyElement> {
         places
             .borrow()
             .get(&(window.to_owned(), anchor.clone()))
-            .map(|p| (p.top + offset_of(p).unwrap_or(0.0), p.left))
+            .map(|p| (p.drawn_top(), p.left))
     })?;
     let live: Vec<Ghost> = GHOSTS.with(|ghosts| {
         let mut ghosts = ghosts.borrow_mut();
@@ -813,7 +816,13 @@ pub fn ghosts_under(window: &str, anchor: &TabId) -> Option<AnyElement> {
                             sidebar::row_radius(row_height),
                         ))
                     })
-                    .child(render_favicon(&snap.favicon, snap.icon_size, &snap.palette))
+                    .child(
+                        div()
+                            .flex_none()
+                            .relative()
+                            .children(row_look::favicon_chip(&snap.lift, snap.icon_size))
+                            .child(render_favicon(&snap.favicon, snap.icon_size, &snap.palette)),
+                    )
                     .child(fade_label(snap.title.clone(), snap.ink, snap.title_size))
                     .when(snap.hovered, |d| {
                         d.child(
@@ -878,6 +887,37 @@ mod tests {
     fn a_slide_restarts_from_where_the_row_is_drawn() {
         assert_eq!(slide_from(0.0, 74.0), 74.0);
         assert_eq!(slide_from(-12.0, 37.0), 25.0);
+    }
+
+    #[gpui::test]
+    fn interrupted_close_keeps_the_sidebar_row_in_place(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::{Browser, SteppedClock, row_selector};
+
+        let _clock = SteppedClock::start();
+        let browser = Browser::open(cx);
+        let b = browser.new_tab(cx, "https://b.test/");
+        let c = browser.new_tab(cx, "https://c.test/");
+        browser.settle_rows(cx);
+        browser.act(
+            cx,
+            ardia_state::Action::CloseTabs {
+                tabs: vec![b],
+                last_closes_window: false,
+            },
+        );
+        browser.redraw(cx);
+        motion_clock::advance(Duration::from_millis(SLIDE_MS / 2));
+        browser.redraw(cx);
+        let window = browser.window.as_str();
+        let moving = browser.bounds(cx, row_selector(&c)).expect("moving row");
+        assert!(offset(window, &c).is_some_and(|dy| dy > 1.0));
+        browser.keys(cx, "cmd-w");
+        browser.redraw(cx);
+        GHOSTS.with(|ghosts| {
+            let ghosts = ghosts.borrow();
+            let ghost = ghosts[window].last().expect("fade");
+            assert!((ghost.top - f32::from(moving.top())).abs() <= 0.5);
+        });
     }
 
     #[test]

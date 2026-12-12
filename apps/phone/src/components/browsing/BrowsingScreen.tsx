@@ -474,7 +474,6 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
 
   useLayoutEffect(() => () => pageLayoutLeft(tab.id), [tab.id]);
   const pageTouch = usePageTouch(tab.id);
-  const canPinchToDeck = !searching && !menuOpen && !dockedSearch && !finding && !fullscreen && !pressing && !tabsMenu && readerId !== tab.id && !parked && !primed;
   return (
     <View style={[StyleSheet.absoluteFill, pulls ? null : { backgroundColor: pageTheme.canvas }]} onLayout={() => pageLaidOut(tab.id)}>
       <Shade shaded={menuOpen || dockedSearch || readerId === tab.id || pressing || tabsMenu}>
@@ -486,7 +485,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
           {underBar ? null : <Animated.View testID="pageStatusStrip" style={[{ height: insets.top }, statusStyle]} />}
           <GestureDetector gesture={pageTouch}>
             <View testID="pageArea" style={[styles.page, { marginBottom: layout.pageBottom }]} collapsable={false}>
-              <PageSurface key={tab.id} tab={tab} toneBottom={layout.toneBottom} toneSamplingPaused={toneSamplingPaused} obscured={obscured} fittedBottom={pageFitRoom} summaryBottomInset={summaryBottomInset} pinsSafeArea={pulls ? true : undefined} parked={parked || undefined} primed={primed} pinchesToDeck={canPinchToDeck} onLaidOut={() => pageLaidOut(tab.id)} />
+              <PageSurface key={tab.id} tab={tab} toneBottom={layout.toneBottom} toneSamplingPaused={toneSamplingPaused} obscured={obscured} fittedBottom={pageFitRoom} summaryBottomInset={summaryBottomInset} pinsSafeArea={pulls ? true : undefined} parked={parked || undefined} primed={primed} onLaidOut={() => pageLaidOut(tab.id)} />
               <PageCover key={`${tab.id}:cover`} tab={tab} />
               <PageFailureView key={`${tab.id}:failure`} tabId={tab.id} />
             </View>

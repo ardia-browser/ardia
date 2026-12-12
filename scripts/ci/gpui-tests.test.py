@@ -868,6 +868,25 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(result["doctests"], 7)
         self.assertEqual(len(result["harnesses"]), len(gpui.WINDOWS_HARNESSES))
 
+    def test_windows_platform_scope_builds_and_runs_only_the_gpui_windowing_harness(self):
+        jobs = [gpui.LibtestJob("gpui_windows", "gpui_windows", Path("w.exe"), self.scratch, ["w"])]
+        expected = {"gpui_windows/gpui_windows/w"}
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            built = stack.enter_context(patch.object(
+                gpui, "build_all_tests", return_value=(self.executables(gpui.WINDOWS_PLATFORM_HARNESSES), []),
+            ))
+            stack.enter_context(patch.object(gpui, "windows_libtest_jobs", return_value=(jobs, expected, set())))
+            stack.enter_context(patch.object(gpui, "run_libtest_jobs", return_value=expected))
+            stack.enter_context(patch.object(gpui, "run_doctests", return_value=(0, 0)))
+            ran = stack.enter_context(patch.object(gpui, "run_harness_binary", return_value=""))
+            gpui.run_windows(["gpui_windows"], self.scratch / "windows.json", run_harnesses="platform")
+        self.assertEqual(built.call_args.args[1], [("gpui_platform", "attached_windows")])
+        self.assertIn("gpui_platform", built.call_args.args[0])
+        self.assertEqual([call.args[0] for call in ran.call_args_list], [Path("attached_windows")])
+        result = json.loads((self.scratch / "windows.json").read_text())
+        self.assertEqual(result["harnesses"], ["gpui_platform/attached_windows"])
+        self.assertEqual(result["passed"], ["gpui_windows/gpui_windows/w"])
+
     def run_windows_shard(self, jobs, shard, ran):
         every_test = {job.identity(name) for job in jobs for name in job.names}
 
@@ -1420,6 +1439,72 @@ class ScopeTest(unittest.TestCase):
             "attached_linux", "attached_windows", "attached_macos",
         })
         self.assertEqual(gpui.expected_macos_harnesses(["gpui", "gpui_platform"]), [])
+
+    def test_a_pull_request_runs_windows_tests_only_where_it_changes_windows_code(self):
+        names = ("gpui", "gpui_platform", "gpui_windows", "gpui_linux", "ardia-app")
+        packages = {
+            f"third_party/gpui/{name}" if name.startswith("gpui") else f"crates/{name}": {
+                "name": name,
+                "dependencies": [] if name == "gpui" else [{"path": str(self.planner.ROOT / "third_party" / "gpui" / "gpui")}],
+            }
+            for name in names
+        }
+        every = "ardia-app,gpui,gpui_platform,gpui_windows"
+        for paths, windows_code, expected in (
+            ((), False, ("all", every, [1, 2])),
+            (("crates/ardia-app/src/windows_updates.rs",), False, ("all", "ardia-app", [1, 2])),
+            (("third_party/gpui/gpui_windows/src/window.rs",), False, ("all", every, [1, 2])),
+            (("Cargo.lock",), False, ("all", every, [1, 2])),
+            (("crates/ardia-app/src/ipc.rs",), True, ("all", "ardia-app", [1, 2])),
+            (("third_party/gpui/gpui/src/app.rs",), False, ("platform", "gpui_windows", [1])),
+            ((".github/workflows/gpui.yml",), False, ("all", every, [1, 2])),
+            (("scripts/ci/gpui-tests.py",), False, ("all", every, [1, 2])),
+            ((".github/workflows/linux.yml",), False, ("platform", "gpui_windows", [1])),
+            (("crates/ardia-app/src/ipc.rs",), False, ("none", "", [1])),
+        ):
+            scope = self.planner.plan(packages, list(paths), not paths, windows_code)
+            self.assertEqual(
+                (scope["windows_tests"], scope["windows_test_crates_csv"], scope["windows_shards"]), expected, paths,
+            )
+
+    def test_a_change_anywhere_in_a_file_with_windows_code_runs_every_windows_test(self):
+        files = {
+            ("base", "crates/ardia-ui/src/window/caption_buttons.rs"): "#[cfg(windows)]\nmod hit {\n" + "\n" * 40 + "}\n",
+            ("HEAD", "crates/ardia-ui/src/window/caption_buttons.rs"): "#[cfg(windows)]\nmod hit {\n" + "\n" * 40 + "fn moved() {}\n}\n",
+            ("HEAD", "crates/ardia-app/src/new_windows_only.rs"): "#[cfg(target_os = \"windows\")]\nfn x() {}\n",
+            ("base", "crates/ardia-app/src/gone.rs"): "#[cfg(windows)]\nfn y() {}\n",
+            ("HEAD", "crates/ardia-app/src/ipc.rs"): "fn portable() {}\n",
+            ("HEAD", "docs/windows.md"): "#[cfg(windows)]",
+        }
+        read = lambda revision, path: files.get((revision, path), "")
+        for path, expected in (
+            ("crates/ardia-ui/src/window/caption_buttons.rs", True),
+            ("crates/ardia-app/src/new_windows_only.rs", True),
+            ("crates/ardia-app/src/gone.rs", True),
+            ("crates/ardia-app/src/ipc.rs", False),
+            ("docs/windows.md", False),
+        ):
+            self.assertEqual(self.planner.changes_windows_code("base", [path], read), expected, path)
+
+    def test_windows_code_is_a_windows_cfg_not_a_word(self):
+        for text, expected in (
+            ("#[cfg(windows)]", True),
+            ("#[cfg(all(test, windows))]", True),
+            ("+#[cfg(all(\n+    test,\n+    windows\n+))]", True),
+            ("#[cfg(test)]\nfn windows() {}", False),
+            ("#[cfg(not(windows))]", True),
+            ('#[cfg(target_os = "windows")]', True),
+            ('#[cfg_attr(windows, path = "win.rs")]', True),
+            ("if cfg!(windows) {", True),
+            ("[target.'cfg(windows)'.dependencies]", True),
+            ('if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {', True),
+            ("let windows = app.windows();", False),
+            ("#[cfg(test)] fn windows() {}", False),
+            ("if cfg!(test) { windows.len() }", False),
+            ("#[cfg(windows_dark)]", False),
+            ('#[cfg(target_os = "linux")]', False),
+        ):
+            self.assertEqual(bool(self.planner.WINDOWS_CODE.search(text)), expected, text)
 
     def test_app_only_and_macos_only(self):
         scope = self.plan("crates/ardia-app/src/pane_macos.rs", "crates/ardia-app/swift/translate/Pane.swift")

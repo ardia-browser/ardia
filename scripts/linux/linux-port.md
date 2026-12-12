@@ -1369,25 +1369,30 @@ longer reached from the GPUI app.
     sidebar, where both groups sit in the controls row, and while a full-screen page hides them.
     With the address bar in a left sidebar and both groups, the right group sits at the sidebar's right end of the row
     atop it (`windowControlsInset`). A change wakes every window-settings hook (`onWindowChromeChange`). Traffic
-    lights and Hidden ignore the layout. The daily settings snapshot carries `window_buttons_side` (right, left, both,
-    none), `window_buttons_count`, `window_buttons_from_desktop` and `window_buttons_tiling_desktop`.
-  - **Tiling desktops.** On a tiling compositor or window manager the native buttons are not drawn and the `…` sits
-    alone at the right, where the layout rule puts it when no buttons are left: those desktops draw no titlebars and
-    close, move and float windows from the keyboard, and Omarchy leaves GTK's layout at GNOME's default. The engine's
-    `desktop` (the browser's `XDG_CURRENT_DESKTOP`) decides, a colon list read without case: Hyprland, sway, niri, i3,
-    river, dwl, bspwm, awesome, qtile, xmonad, dwm, herbstluftwm and Regolith (`Regolith:GNOME`, i3 or sway inside)
-    (`apps/desktop/src/platform/linux/tilingDesktop.ts`). There the effective layout is empty (`desktopButtonLayout` in
-    `state/windows/windowButtons.ts`, from the `tiling` flag `desktopButtonLayout.ts` sets and remembers), whatever
-    GTK reports, and floating windows follow it too, as Hyprland draws no titlebar on them either. The window's
-    `tiled` state can't decide it: Hyprland 0.56 reports every window, half-width and floating ones included, as
-    maximized and tiled on all four edges, and mutter tiles a maximized window on all four. GNOME, KDE, Cinnamon, XFCE
-    and the rest keep the desktop's layout, maximized or not. Traffic lights and Hidden apply as chosen. An unset or
-    unlisted `XDG_CURRENT_DESKTOP` (sway, dwm or xmonad started from a TTY or `startx`, SwayFX) keeps the desktop's
-    layout; Window buttons › Hidden is the way out there, and the snapshot sends the desktop's own side and count with
-    `window_buttons_tiling_desktop: false`. On a listed tiling desktop it sends `window_buttons_side: none`,
-    `window_buttons_count: 0` and `window_buttons_tiling_desktop: true`; watch the share of Linux snapshots with it
-    against those whose `setting_windowButtons` is `hidden`, which should fall as tiling users stop needing the
-    setting.
+    lights and Hidden ignore the layout.
+  - **Who draws the title bar.** In the GPUI app the browser, Settings and Little Ardia windows ask for client-side
+    decorations while Settings › Appearance › Window buttons is Native or Traffic lights, so Ardia draws the whole
+    frame, and server-side while it is From the desktop (`hidden`), so the desktop's own title bar and buttons take
+    over (`crates/ardia-ui/src/window/client_frame.rs`, `wanted_decorations`). A change of the setting asks again for
+    every open window (`follow_decorations`). The desktop has the last word, and each window follows its answer
+    (`WindowFrame` in `crates/ardia-ui/src/window/caption_buttons.rs`, from GPUI's `window_decorations()`): where it
+    decorates the window anyway (GPUI reports `Decorations::Server`: Hyprland, a tiled Sway window or a KWin
+    "no titlebar" rule, which draw no buttons, and on X11 a session with no compositor), Ardia draws no minimize,
+    maximize or close, as with Hidden, and the `…` stays where Hidden puts it, so a window never shows two rows of
+    controls (#8768, #7352). GNOME on Wayland has no xdg-decoration, so Ardia always draws the frame there, and From
+    the desktop shows no buttons at all. There is no list of desktop names: the old web UI's `XDG_CURRENT_DESKTOP`
+    tiling list and its `window_buttons_tiling_desktop` snapshot field are gone. Each window redraws when the
+    compositor's answer changes (the decoration configure fires GPUI's appearance callback). On Wayland, GPUI reports
+    the requested mode until the compositor's first answer arrives.
+  - **Resize edges.** A window that draws its own frame, isn't maximized or full screen and can be resized gets
+    resize edges: 5 pt along each side and 10 pt squares at the corners, inside the window, skipping any edge the
+    compositor reports as tiled (`resize_edges`). A press starts the compositor's own resize
+    (`window.start_window_resize`, counted as `window_resizes_native`), so it carries the press's serial. The edges
+    don't block hover, so the top strip still reveals from the window's top edge. The default page frame (9 pt)
+    keeps pages clear of them. A page frame under 5 pt sits wholly inside the band, so the window's margin then
+    resizes rather than moves it (the toolbar and sidebar still move it). With the page frame at 0, Wayland gives the
+    outer 5 pt of the page to the edges, because GPUI's input region takes every hitbox drawn above a page. On X11 the page's own child window still takes a press on the edges it
+    touches. There is no shadow or outside margin yet (`set_client_inset`).
   - **Traffic lights.** Settings › Appearance › Window buttons (`windowButtons`: `native` by default, `trafficLights`
     or `hidden`; kept on this device, in the config file and in the daily settings snapshot) brings back the
     Mac's lights at the top left instead, with the Mac's layouts: no `…` (the hamburger stays in the header), the
@@ -1400,7 +1405,9 @@ longer reached from the GPUI app.
     lights where shared code places them (`setTrafficLightsCenter` in `shims/web/windowChrome.tsx`) and presses them
     through the same `captionControls.ts` as the native buttons; right-clicking them opens the window menu. The Mac
     and Windows offer no choice and hide the row.
-  - **Hidden.** `hidden` draws neither the native buttons nor the traffic lights, on any desktop (#2157). Native
+  - **Hidden.** In the GPUI app `hidden` is labelled From the desktop and asks the desktop for its own title bar
+    (Who draws the title bar above); the rest of this paragraph describes the old web UI. `hidden` draws neither the
+    native buttons nor the traffic lights, on any desktop (#2157). Native
     already draws no window buttons on the tiling desktops it recognises (Tiling desktops above); Hidden is for the
     rest, such as a tiler Ardia doesn't recognise or anyone who closes, minimizes and tiles windows from the keyboard,
     and it also drops the `…`. Its chrome reserves nothing (`HIDDEN_BUTTONS_CHROME`: leading and trailing widths 0, no

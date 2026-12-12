@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn a_retargeted_spring_moves_from_where_it_was_to_the_new_place() {
-        let start = Instant::now();
+        let start = motion_clock::now();
         let mut spring = Sprung::at(10.0, start);
         spring.aim(110.0, start);
         assert!((spring.value(start) - 10.0).abs() < 1e-3);

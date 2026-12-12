@@ -469,11 +469,11 @@ pub fn with_symbols(entries: Vec<MenuEntry>, table: &[(&str, &'static str)]) -> 
         .map(|entry| match entry {
             MenuEntry::Item(item) => MenuEntry::Item(item_with_symbol(item, table)),
             MenuEntry::Submenu(mut sub) => {
-                if let Some(symbol) = symbol_for(&sub.key, table) {
-                    sub.symbol = Some(SharedString::new_static(symbol));
+                sub.children = with_symbols(std::mem::take(&mut sub.children), table);
+                match symbol_for(&sub.key, table) {
+                    Some(symbol) => MenuEntry::Submenu(sub).symbol(symbol),
+                    None => MenuEntry::Submenu(sub),
                 }
-                sub.children = with_symbols(sub.children, table);
-                MenuEntry::Submenu(sub)
             }
             other => other,
         })

@@ -1088,3 +1088,200 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
         }
     }
 }
+
+fn titled_by_desktop(window: gpui::AnyWindowHandle, cx: &mut TestAppContext, titled: bool) {
+    let decorations = if titled {
+        gpui::Decorations::Server
+    } else {
+        gpui::Decorations::Client {
+            tiling: gpui::Tiling::default(),
+        }
+    };
+    cx.simulate_window_decorations_change(window, decorations);
+    cx.run_until_parked();
+}
+
+const PLACED: [&str; 7] = [
+    "app-menu",
+    "arc-sidebar-toggle",
+    "arc-back",
+    "arc-reload",
+    "sidebar-header",
+    "caption-corner",
+    "tab-strip",
+];
+
+fn placed(browser: &Browser, cx: &mut TestAppContext) -> Vec<Option<Bounds<Pixels>>> {
+    PLACED
+        .iter()
+        .map(|selector| browser.bounds(cx, selector))
+        .collect()
+}
+
+#[gpui::test]
+fn linux_window_the_desktop_titles_keeps_only_the_menu_where_hidden_puts_it(
+    cx: &mut TestAppContext,
+) {
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://example.com/");
+    for (layout, address) in [
+        ("sidebar", "sidebar"),
+        ("sidebar", "toolbar"),
+        ("top", "toolbar"),
+    ] {
+        set(&browser, cx, "tabLayout", layout);
+        set(&browser, cx, "addressBar", address);
+        set(&browser, cx, "windowButtons", "hidden");
+        let hidden = placed(&browser, cx);
+        assert!(
+            hidden[0].is_some(),
+            "{layout} {address}: Hidden keeps the menu"
+        );
+        for (style, close) in [
+            ("native", "caption-close"),
+            ("trafficLights", "traffic-light-close"),
+        ] {
+            let case = format!("{layout} tabs, address in the {address}, {style}");
+            set(&browser, cx, "windowButtons", style);
+            titled_by_desktop(browser.handle.into(), cx, true);
+            let row = Row {
+                browser: &browser,
+                case: format!("{case}, titled by the desktop"),
+            };
+            row.absent(cx, &CAPTIONS);
+            row.absent(cx, &LIGHTS);
+            assert_eq!(placed(&browser, cx), hidden, "{case}: laid out as Hidden");
+            titled_by_desktop(browser.handle.into(), cx, false);
+            assert!(
+                browser.bounds(cx, close).is_some(),
+                "{case}: the buttons come back once Ardia draws the frame"
+            );
+        }
+    }
+}
+
+fn caption_buttons_in(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> usize {
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+    CAPTIONS
+        .iter()
+        .filter(|selector| visual.debug_bounds(selector).is_some())
+        .count()
+}
+
+#[gpui::test]
+fn linux_settings_and_little_ardia_leave_the_window_buttons_to_a_desktop_title_bar(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::Arc;
+
+    use ardia_state::windows::WindowKind;
+
+    let _linux = DrawnAsLinux::on();
+    let (_host, settings) = super::support::open_settings(cx);
+    let host = crate::mock::MockUiHost::fresh();
+    let id = host
+        .open_window(WindowKind::LittleArdia, Some("https://news.example/story"))
+        .expect("a little window");
+    let shared: Arc<dyn UiHost> = host;
+    let little = cx
+        .update(|cx| {
+            crate::open_little_ardia_window(
+                shared,
+                crate::OpenWindowTarget {
+                    window_id: id,
+                    ..crate::OpenWindowTarget::default()
+                },
+                cx,
+            )
+        })
+        .expect("little ardia opens");
+    cx.run_until_parked();
+    for (name, window) in [("Settings", settings.into()), ("Little Ardia", little)] {
+        assert_eq!(caption_buttons_in(window, cx), 3, "{name}: its own frame");
+        titled_by_desktop(window, cx, true);
+        assert_eq!(
+            caption_buttons_in(window, cx),
+            0,
+            "{name}: titled by the desktop"
+        );
+        titled_by_desktop(window, cx, false);
+        assert_eq!(
+            caption_buttons_in(window, cx),
+            3,
+            "{name}: its own frame again"
+        );
+    }
+}
+
+fn decorations_of(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> gpui::Decorations {
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, _| window.window_decorations())
+            .expect("the window is open")
+    })
+}
+
+#[gpui::test]
+fn linux_windows_draw_their_own_frame_unless_the_window_buttons_are_hidden(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::Arc;
+
+    use ardia_state::windows::WindowKind;
+
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    let shared: Arc<dyn UiHost> = browser.host.clone();
+    let settings = cx
+        .update(|cx| crate::open_settings_window(Arc::clone(&shared), cx))
+        .expect("settings open");
+    let id = browser
+        .host
+        .open_window(WindowKind::LittleArdia, Some("https://news.example/story"))
+        .expect("a little window");
+    let little = cx
+        .update(|cx| {
+            crate::open_little_ardia_window(
+                shared,
+                crate::OpenWindowTarget {
+                    window_id: id,
+                    ..crate::OpenWindowTarget::default()
+                },
+                cx,
+            )
+        })
+        .expect("little ardia opens");
+    cx.run_until_parked();
+    let own = gpui::Decorations::Client {
+        tiling: gpui::Tiling::default(),
+    };
+    let windows = [
+        ("browser", browser.handle.into()),
+        ("Settings", settings),
+        ("Little Ardia", little),
+    ];
+    for (style, wanted) in [
+        ("native", own),
+        ("hidden", gpui::Decorations::Server),
+        ("trafficLights", own),
+    ] {
+        set(&browser, cx, "windowButtons", style);
+        cx.run_until_parked();
+        for (name, window) in windows {
+            assert_eq!(decorations_of(window, cx), wanted, "{name}, {style}");
+            let mut visual = VisualTestContext::from_window(window, cx);
+            visual.run_until_parked();
+            assert_eq!(
+                visual.debug_bounds("resize-edge-bottom-right").is_some(),
+                wanted == own,
+                "{name}, {style}: resize edges only on its own frame"
+            );
+        }
+    }
+    assert!(
+        browser.bounds(cx, "traffic-light-close").is_some(),
+        "the lights are back once Ardia draws the frame again"
+    );
+}

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use ardia_shell::{HostModule, Signature};
@@ -229,9 +229,35 @@ pub fn changes(before: &Snapshot, after: &Snapshot) -> Vec<(PathBuf, &'static st
 }
 
 #[derive(Default)]
+struct WatchStop {
+    stopped: Mutex<bool>,
+    wake: parking_lot::Condvar,
+}
+
+impl WatchStop {
+    fn signal(&self) {
+        *self.stopped.lock() = true;
+        self.wake.notify_all();
+    }
+
+    fn is_stopped(&self) -> bool {
+        *self.stopped.lock()
+    }
+
+    fn wait_interval(&self, duration: Duration) -> bool {
+        let mut stopped = self.stopped.lock();
+        if *stopped {
+            return true;
+        }
+        self.wake.wait_for(&mut stopped, duration);
+        *stopped
+    }
+}
+
+#[derive(Default)]
 struct Watches {
     next: AtomicU64,
-    live: Mutex<BTreeMap<u64, Arc<AtomicBool>>>,
+    live: Mutex<BTreeMap<u64, Arc<WatchStop>>>,
 }
 
 fn watch(
@@ -244,15 +270,26 @@ fn watch(
         return Err(format!("a plugin watches at most {MAX_WATCHES} paths"));
     }
     let id = watches.next.fetch_add(1, Ordering::Relaxed) + 1;
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(WatchStop::default());
     live.insert(id, Arc::clone(&stop));
     drop(live);
     let started = ctx.spawn_thread("fs-watch", move |ctx| {
+        if stop.is_stopped() || !ctx.alive() {
+            return;
+        }
         let mut before = fs_ops::snapshot_handle(&handle);
-        while !stop.load(Ordering::Acquire) && ctx.alive() {
-            std::thread::sleep(WATCH_EVERY);
+        while !stop.is_stopped() && ctx.alive() {
+            if stop.wait_interval(WATCH_EVERY) || !ctx.alive() {
+                break;
+            }
             let after = fs_ops::snapshot_handle(&handle);
+            if stop.is_stopped() || !ctx.alive() {
+                break;
+            }
             for (changed, kind) in changes(&before, &after) {
+                if stop.is_stopped() || !ctx.alive() {
+                    return;
+                }
                 ctx.emit(
                     MODULE,
                     "changed",
@@ -275,7 +312,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
         let watches = Arc::clone(&watches);
         ctx.teardown.on_close(Box::new(move || {
             for (_, stop) in std::mem::take(&mut *watches.live.lock()) {
-                stop.store(true, Ordering::Release);
+                stop.signal();
             }
         }));
     }
@@ -467,7 +504,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 let id = number_arg(&args, 0, "id")?;
                 let stop = unwatch_set.live.lock().remove(&id);
                 if let Some(stop) = stop.as_ref() {
-                    stop.store(true, Ordering::Release);
+                    stop.signal();
                 }
                 Ok(Value::Bool(stop.is_some()))
             },
@@ -584,5 +621,19 @@ mod tests {
                 .iter()
                 .any(|(path, kind)| path.ends_with("x") && *kind == "removed")
         );
+    }
+
+    #[test]
+    fn watch_stop_wakes_immediately_when_signaled() {
+        let stop = Arc::new(WatchStop::default());
+        let worker_stop = Arc::clone(&stop);
+        let started = std::time::Instant::now();
+        let handle = std::thread::spawn(move || {
+            assert!(worker_stop.wait_interval(Duration::from_secs(5)));
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        stop.signal();
+        handle.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

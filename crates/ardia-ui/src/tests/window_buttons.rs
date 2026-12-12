@@ -1271,6 +1271,13 @@ fn linux_windows_draw_their_own_frame_unless_the_window_buttons_are_hidden(
         cx.run_until_parked();
         for (name, window) in windows {
             assert_eq!(decorations_of(window, cx), wanted, "{name}, {style}");
+            let mut visual = VisualTestContext::from_window(window, cx);
+            visual.run_until_parked();
+            assert_eq!(
+                visual.debug_bounds("resize-edge-bottom-right").is_some(),
+                wanted == own,
+                "{name}, {style}: resize edges only on its own frame"
+            );
         }
     }
     assert!(

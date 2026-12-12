@@ -3,9 +3,10 @@ use crate::{
     DispatchEventResult, DisplayId, GpuSpecs, HeadlessAtlas, KeyDownEvent, LiquidGlassRegion,
     NativeViewId, Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions,
-    Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration, TextInputStateChange, Tiling,
-    VisualEffectRegion, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowDecorations, WindowInsets, WindowParams, WindowVisibility,
+    ResizeEdge, Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration,
+    TextInputStateChange, Tiling, VisualEffectRegion, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowDecorations, WindowInsets, WindowParams,
+    WindowVisibility,
 };
 use gpui_util::ResultExt as _;
 #[cfg(any(test, feature = "test-support"))]
@@ -58,6 +59,7 @@ pub(crate) struct TestWindowState {
     virtual_keyboard_requests: usize,
     titlebar_double_clicks: usize,
     minimizes: usize,
+    resize_edges: Vec<ResizeEdge>,
     maximized: bool,
     virtual_keyboard_dismissals: usize,
     moved_callback: Option<Box<dyn FnMut()>>,
@@ -161,6 +163,7 @@ impl TestWindow {
             virtual_keyboard_requests: 0,
             titlebar_double_clicks: 0,
             minimizes: 0,
+            resize_edges: Vec::new(),
             maximized: false,
             virtual_keyboard_dismissals: 0,
             moved_callback: None,
@@ -338,6 +341,10 @@ impl TestWindow {
 
     pub fn minimizes(&self) -> usize {
         self.0.lock().minimizes
+    }
+
+    pub fn take_resize_edges(&self) -> Vec<ResizeEdge> {
+        std::mem::take(&mut self.0.lock().resize_edges)
     }
 
     pub fn virtual_keyboard_dismissals(&self) -> usize {
@@ -1033,6 +1040,10 @@ impl PlatformWindow for TestWindow {
     }
 
     fn start_window_move(&self) {}
+
+    fn start_window_resize(&self, edge: ResizeEdge) {
+        self.0.lock().resize_edges.push(edge);
+    }
 
     fn can_start_external_drag(&self) -> bool {
         true

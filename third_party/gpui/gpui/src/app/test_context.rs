@@ -1150,6 +1150,11 @@ impl VisualTestContext {
         self.cx.test_window(self.window).minimizes()
     }
 
+    /// Takes the edges the window was asked to resize from since the last call.
+    pub fn take_window_resize_edges(&self) -> Vec<crate::ResizeEdge> {
+        self.cx.test_window(self.window).take_resize_edges()
+    }
+
     #[allow(missing_docs)]
     pub fn titlebar_double_click_counter(&self) -> impl Fn() -> usize + 'static {
         let window = self.cx.test_window(self.window);

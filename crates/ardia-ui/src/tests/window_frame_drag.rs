@@ -537,15 +537,15 @@ impl Drop for DrawnAsLinux {
     }
 }
 
-const RESIZE_EDGES: [&str; 8] = [
-    "resize-edge-top",
-    "resize-edge-bottom",
-    "resize-edge-left",
-    "resize-edge-right",
-    "resize-edge-top-left",
-    "resize-edge-top-right",
-    "resize-edge-bottom-left",
-    "resize-edge-bottom-right",
+const RESIZE_EDGES: [(&str, gpui::ResizeEdge); 8] = [
+    ("resize-edge-top", gpui::ResizeEdge::Top),
+    ("resize-edge-bottom", gpui::ResizeEdge::Bottom),
+    ("resize-edge-left", gpui::ResizeEdge::Left),
+    ("resize-edge-right", gpui::ResizeEdge::Right),
+    ("resize-edge-top-left", gpui::ResizeEdge::TopLeft),
+    ("resize-edge-top-right", gpui::ResizeEdge::TopRight),
+    ("resize-edge-bottom-left", gpui::ResizeEdge::BottomLeft),
+    ("resize-edge-bottom-right", gpui::ResizeEdge::BottomRight),
 ];
 
 fn decorate(browser: &Browser, cx: &mut TestAppContext, decorations: gpui::Decorations) {
@@ -561,13 +561,33 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
     configure(&browser, cx, SettingsPatch::new().set("pageFrame", 8));
     let _ = sharing.taken("window_resizes_native");
     let _ = sharing.taken("window_drags_native");
-    for selector in RESIZE_EDGES {
-        let edge = browser
+    let size = browser
+        .handle
+        .update(cx, |_, window, _| window.viewport_size())
+        .expect("open");
+    for (selector, edge) in RESIZE_EDGES {
+        let grip = browser
             .bounds(cx, selector)
             .unwrap_or_else(|| panic!("{selector} is drawn on a window with its own frame"));
-        press_left(&browser, cx, edge.center());
+        let name = format!("{edge:?}");
+        let touches = [
+            ("Top", grip.top() == px(0.)),
+            ("Bottom", grip.bottom() == size.height),
+            ("Left", grip.left() == px(0.)),
+            ("Right", grip.right() == size.width),
+        ];
+        for (side, on_it) in touches {
+            assert_eq!(
+                on_it,
+                name.contains(side),
+                "{selector} {grip:?} and the {side} edge"
+            );
+        }
+        press_left(&browser, cx, grip.center());
         assert_eq!(sharing.taken("window_resizes_native"), 1, "{selector}");
         assert_eq!(sharing.taken("window_drags_native"), 0, "{selector}");
+        let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        assert_eq!(visual.take_window_resize_edges(), vec![edge], "{selector}");
     }
 
     decorate(
@@ -580,7 +600,7 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
             },
         },
     );
-    for selector in RESIZE_EDGES {
+    for (selector, _) in RESIZE_EDGES {
         assert_eq!(
             browser.bounds(cx, selector).is_some(),
             !selector.contains("right"),
@@ -589,7 +609,7 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
     }
 
     decorate(&browser, cx, gpui::Decorations::Server);
-    for selector in RESIZE_EDGES {
+    for (selector, _) in RESIZE_EDGES {
         assert!(
             browser.bounds(cx, selector).is_none(),
             "{selector}: the desktop resizes a window it decorates"
@@ -608,7 +628,7 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
         .update(cx, |_, window, _| window.zoom_window())
         .expect("open");
     browser.redraw(cx);
-    for selector in RESIZE_EDGES {
+    for (selector, _) in RESIZE_EDGES {
         assert!(
             browser.bounds(cx, selector).is_none(),
             "{selector}: a maximized window has no resize edges"

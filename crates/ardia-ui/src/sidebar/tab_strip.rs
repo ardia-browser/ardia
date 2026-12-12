@@ -4320,7 +4320,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
         .with_full_screen(c.window.is_full_screen());
     let platform = crate::window::caption_buttons::platform();
     let left = if crate::window::caption_buttons::strip_slot_empty(platform, frame) {
-        strip_left(frame.with_full_screen(true), false)
+        c.layout.card.x - rect.x + FLARE
     } else {
         strip_left(
             frame,

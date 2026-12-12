@@ -1,7 +1,7 @@
 use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::shortcuts::Platform;
-use ardia_state::{Action, DownloadId, ProfilePatch};
+use ardia_state::{Action, DownloadId, ProfilePatch, TabId};
 use ardia_theme::ProfileColor;
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
 
@@ -292,6 +292,47 @@ fn linux_toolbar_and_top_tabs_follow_each_window_buttons_style(cx: &mut TestAppC
         } else {
             assert!(menu.left() > middle, "{layout}: {menu:?}");
         }
+    }
+}
+
+#[gpui::test]
+fn linux_top_tabs_start_their_selected_foot_at_the_toolbar_edge(cx: &mut TestAppContext) {
+    let _linux = DrawnAsLinux::on();
+    crate::sidebar::motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    let settle = |cx: &mut TestAppContext| {
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(2));
+        browser.redraw(cx);
+    };
+    set(&browser, cx, "tabLayout", "top");
+    browser.new_tab(cx, "https://second.example/");
+    let tabs: Vec<TabId> = browser
+        .state()
+        .view_tabs(browser.window.as_str(), None)
+        .iter()
+        .map(|tab| tab.id.clone())
+        .collect();
+    for style in ["native", "hidden"] {
+        set(&browser, cx, "windowButtons", style);
+        settle(cx);
+        let row = Row {
+            browser: &browser,
+            case: format!("top, {style}"),
+        };
+        let leftmost_foot = tabs
+            .iter()
+            .map(|tab| {
+                browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+                settle(cx);
+                row.at(cx, "strip-selected-foot:left").left()
+            })
+            .min()
+            .expect("the strip has tabs");
+        let toolbar = row.at(cx, "toolbar");
+        assert!(
+            toolbar.left() <= leftmost_foot && leftmost_foot < toolbar.left() + gpui::px(1.0),
+            "{style}: the first tab's left foot at {leftmost_foot:?} starts where the toolbar {toolbar:?} does"
+        );
     }
 }
 

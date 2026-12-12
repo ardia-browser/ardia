@@ -455,8 +455,17 @@ fn command_line_start_failure_survives_rediscovery_until_disable_or_a_clean_star
     assert!(bench.manager.enable("cli").is_err());
     bench.manager.discover();
     assert!(reports_storage(&bench.manager));
+    let reviewed = bench.manager.official_detail("cli").unwrap().access_hash;
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    assert!(bench.manager.set_toggle("cli", enabled, false, &reviewed));
+    bench.manager.reconcile("cli").unwrap();
+    assert!(
+        !reports_storage(&bench.manager),
+        "turning the plugin off in Settings drops its stale start failure"
+    );
     std::fs::remove_file(&storage).unwrap();
-    bench.manager.enable("cli").unwrap();
+    assert!(bench.manager.set_toggle("cli", enabled, true, &reviewed));
+    bench.manager.reconcile("cli").unwrap();
     bench.manager.discover();
     assert!(bench.manager.is_running("cli"));
     assert!(

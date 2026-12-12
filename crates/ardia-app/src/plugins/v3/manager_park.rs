@@ -77,14 +77,18 @@ impl Manager {
 
     pub(super) fn disable_locked(&self, id: &str) -> bool {
         let stopped = self.stop_locked(id, true);
-        if let Some(entry) = self.plugins.lock().get_mut(id) {
-            entry.failure = None;
-        }
+        self.forget_failure(id);
         self.unlink_programs(id, false);
         if !stopped {
             self.retire_leftovers(id);
         }
         stopped
+    }
+
+    fn forget_failure(&self, id: &str) {
+        if let Some(entry) = self.plugins.lock().get_mut(id) {
+            entry.failure = None;
+        }
     }
 
     pub(super) fn retire_leftovers(&self, id: &str) {
@@ -115,6 +119,9 @@ impl Manager {
             .manifest(id)
             .and_then(|manifest| Some((self.effective(id)?, manifest)))
             .filter(|(effective, _)| effective.enabled);
+        if wanted.is_none() {
+            self.forget_failure(id);
+        }
         match (wanted, self.running(id)) {
             (Some((effective, manifest)), Some(ctx)) => {
                 if ctx.effective == effective && ctx.manifest == manifest {

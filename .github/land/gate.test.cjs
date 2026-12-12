@@ -1402,3 +1402,17 @@ test("the gate holds a head pending, never green, when GitHub answers with any o
   await assert.rejects(gate.run({ github, context: { repo: REPO, eventName: "pull_request_target", payload: { pull_request: { number: 5, head: { sha: sha(5) } } } }, core: recordingCore() }), (error) => error.name === "GraphqlResponseError");
   assert.deepEqual(writes(github).map((call) => call.params.status), ["in_progress"]);
 });
+
+test("a check run, check suite or label GitHub nulled holds the verdict pending instead of reading as passed", () => {
+  const cases = {
+    "check run": graphNode({ contexts: [conventionsNode, greptileNode, null] }),
+    "check suite": graphNode({ suites: [null] }),
+    label: graphNode(),
+  };
+  cases.label.labels.nodes.push(null);
+  for (const [name, pull] of Object.entries(cases)) {
+    const verdict = gate.evaluate(gate.pullFromSweepNode(pull));
+    assert.equal(verdict.state, "pending", name);
+  }
+  assert.equal(gate.evaluate(gate.pullFromSweepNode(graphNode())).state, "success");
+});

@@ -279,7 +279,7 @@ async function writeBoard(github, repo, board, expectedSha) {
 
 async function contextsFor(github, repo, node) {
   const pulled = gate.pullFromSweepNode(node);
-  if (pulled) return { contexts: pulled.contexts, complete: true };
+  if (pulled) return { contexts: pulled.contexts, complete: pulled.complete };
   const full = await gate.readPullContexts(github, repo, node.number);
   return full && full.head === node.headRefOid && full.baseOid === (node.baseRefOid || "") ? { contexts: full.contexts, complete: full.complete } : { contexts: [], complete: false };
 }
@@ -343,7 +343,7 @@ async function siblingsOutsideRead(github, repo, prs, byHead, visualCache) {
       const nodes = (commit && commit.associatedPullRequests && commit.associatedPullRequests.nodes) || [];
       const extra = nodes
         .filter((node) => node && node.state === "OPEN" && node.headRefOid === head && !known.has(node.number))
-        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.map((item) => item.name), labelsComplete: node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node) }));
+        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.filter(Boolean).map((item) => item.name), labelsComplete: node.labels.nodes.every(Boolean) && node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node) }));
       if (extra.length) found.set(head, extra);
     });
   }

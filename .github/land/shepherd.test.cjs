@@ -734,3 +734,9 @@ test("a merged base whose pull request GitHub nulled is left for the next run", 
   const data = { repository: { b0: { target: { oid: "tip" }, associatedPullRequests: { nodes: [null, { number: 1, baseRefName: "main", headRefOid: "tip", headRepository: null }] } }, b1: { target: { oid: "tip2" }, associatedPullRequests: null } } };
   assert.deepEqual([...shepherd.landedBases(["stack/a", "stack/b"], data, "main", "o/r")], []);
 });
+
+test("a check run GitHub nulled keeps the board's verdict pending, never green", async () => {
+  const hidden = node({ number: 1, contexts: [...passing, null] });
+  const board = await shepherd.run({ github: fakeGithub({ pages: [[hidden]] }), context, core, now: NOW, appToken: "", dryRun: true });
+  assert.equal(board.prs[0].gate, "pending");
+});

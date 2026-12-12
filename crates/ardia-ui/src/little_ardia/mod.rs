@@ -1553,7 +1553,11 @@ impl LittleArdiaWindowView {
                 let toasts = toast_layer
                     .take()
                     .zip(shown_toasts.last())
-                    .map(|(stack, last)| stack.mb(px(self.toast_stack.offset(last.id, now))));
+                    .map(|(stack, last)| {
+                        stack
+                            .mb(px(self.toast_stack.offset(last.id, now)))
+                            .when(swipe_alpha < 1.0, |stack| stack.opacity(swipe_alpha))
+                    });
                 find::little_find_bar(&chrome, &self.find, tab, card, toasts)
             });
         let prompt_layer = active.as_ref().and_then(|tab| {

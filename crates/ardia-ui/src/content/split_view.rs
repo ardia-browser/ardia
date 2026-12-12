@@ -86,18 +86,153 @@ fn cut(total: f32, sizes: &[f64], gap: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-pub fn split_geometry(
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedSpan {
+    pub vis_left: f32,
+    pub vis_right: f32,
+    pub vp_width: f32,
+    pub placed_left: f32,
+    pub clipped: bool,
+}
+
+pub fn place_held_pane(
+    page_x: f32,
+    visible: Rect,
+    held_x: f32,
+    viewport: Rect,
+    raster: Raster,
+) -> PlacedSpan {
+    let (vis_left, vis_right) = raster.snap_pane(page_x, visible.x, visible.w);
+    let (vp_left, vp_right) = raster.snap_pane(held_x, viewport.x, viewport.w);
+    let vp_width = vp_right - vp_left;
+    let clipped = vp_width > vis_right - vis_left;
+    let placed_left = if clipped {
+        vp_left.clamp(vis_right - vp_width, vis_left)
+    } else {
+        vis_left
+    };
+    PlacedSpan {
+        vis_left,
+        vis_right,
+        vp_width,
+        placed_left,
+        clipped,
+    }
+}
+
+pub fn quantize_held_card(
+    card: Rect,
+    native_page: Rect,
+    split: Option<&SplitView>,
+    gap: f32,
+    raster: Raster,
+) -> Rect {
+    let dots = raster.dots_per_point();
+    let (mut left, mut right) = raster.snap_pane(card.x, 0.0, card.w);
+    let full = raster.snap_pane(native_page.x, 0.0, native_page.w);
+    let cut_span = |sizes: &[f64]| {
+        let held = cut(native_page.w, sizes, gap);
+        match (held.first(), held.last()) {
+            (Some(&(a, aw)), Some(&(b, bw))) => {
+                let (l, _) = raster.snap_pane(native_page.x, a, aw);
+                let (_, r) = raster.snap_pane(native_page.x, b, bw);
+                (l, r.max(l))
+            }
+            _ => full,
+        }
+    };
+    let (held_left, held_right) = match split {
+        Some(split) if split.orientation == Orientation::Horizontal => {
+            let sizes: Vec<f64> = split.slots.iter().map(SplitSlot::size).collect();
+            cut_span(&sizes)
+        }
+        Some(split) => split
+            .slots
+            .iter()
+            .filter_map(|slot| match slot {
+                SplitSlot::Stack { stack_sizes, .. } => Some(cut_span(stack_sizes)),
+                SplitSlot::Pane { .. } => None,
+            })
+            .fold(full, |best, cand| {
+                if cand.1 - cand.0 < best.1 - best.0 {
+                    cand
+                } else {
+                    best
+                }
+            }),
+        None => full,
+    };
+    let excess = (right - left) - (held_right - held_left);
+    if excess > 0.0 {
+        let trim_left = (held_left - left).max(0.0).min(excess);
+        left += trim_left;
+        right = (right - (excess - trim_left)).max(left);
+    }
+    Rect::new(left / dots, card.y, (right - left) / dots, card.h)
+}
+
+fn cut_within(
+    page: Rect,
+    native_page: Rect,
+    sizes: &[f64],
+    gap: f32,
+    raster: Raster,
+) -> Vec<(f32, f32)> {
+    let dots = raster.dots_per_point();
+    let spans: Vec<(f32, f32)> = cut(native_page.w, sizes, gap)
+        .into_iter()
+        .map(|(at, w)| raster.snap_pane(native_page.x, at, w))
+        .collect();
+    let gap_after = |i: usize| {
+        spans
+            .get(i)
+            .zip(spans.get(i + 1))
+            .map_or(0.0, |(&(_, a), &(b, _))| (b - a).max(0.0))
+    };
+    let (vis_left, vis_right) = raster.snap_pane(page.x, 0.0, page.w);
+    let gap_total: f32 = (0..spans.len().saturating_sub(1)).map(gap_after).sum();
+    let free_dev = (vis_right - vis_left - gap_total).max(0.0);
+    let mut cursor = vis_left;
+    let mut used = 0.0;
+    sizes
+        .iter()
+        .enumerate()
+        .map(|(index, share)| {
+            let left = (free_dev - used).max(0.0);
+            let cap = spans.get(index).map_or(left, |&(l, r)| r - l);
+            let dev_w = if index + 1 == sizes.len() {
+                left.min(cap)
+            } else {
+                let tail_cap: f32 = spans.iter().skip(index + 1).map(|&(l, r)| r - l).sum();
+                let max_w = cap.min(left);
+                let min_w = (left - tail_cap).max(0.0).min(max_w);
+                (free_dev * *share as f32).round().clamp(min_w, max_w)
+            };
+            let out = ((cursor - vis_left) / dots, dev_w / dots);
+            cursor += dev_w + gap_after(index);
+            used += dev_w;
+            out
+        })
+        .collect()
+}
+
+fn build_split_geometry(
     split: &SplitView,
     width: f32,
     height: f32,
     gap: f32,
+    cut_x: &impl Fn(&[f64]) -> Vec<(f32, f32)>,
 ) -> (Vec<(TabId, Rect)>, Vec<Divider>) {
     let horizontal = split.orientation == Orientation::Horizontal;
     let sizes: Vec<f64> = split.slots.iter().map(|slot| slot.size()).collect();
-    let main = cut(if horizontal { width } else { height }, &sizes, gap);
+    let main = if horizontal {
+        cut_x(&sizes)
+    } else {
+        cut(height, &sizes, gap)
+    };
     let mut panes = Vec::new();
     let mut dividers = Vec::new();
-    for (index, (slot, (start, size))) in split.slots.iter().zip(main).enumerate() {
+    for (index, (slot, &(start, size))) in split.slots.iter().zip(&main).enumerate() {
         let slot_rect = if horizontal {
             Rect::new(start, 0.0, size, height)
         } else {
@@ -108,11 +243,11 @@ pub fn split_geometry(
             SplitSlot::Stack {
                 stack, stack_sizes, ..
             } => {
-                let inner = cut(
-                    if horizontal { slot_rect.h } else { slot_rect.w },
-                    stack_sizes,
-                    gap,
-                );
+                let inner = if horizontal {
+                    cut(slot_rect.h, stack_sizes, gap)
+                } else {
+                    cut_x(stack_sizes)
+                };
                 for (tab, (s, z)) in stack.iter().zip(inner.iter().copied()) {
                     let rect = if horizontal {
                         Rect::new(slot_rect.x, s, slot_rect.w, z)
@@ -122,30 +257,88 @@ pub fn split_geometry(
                     panes.push((tab.clone(), rect));
                 }
                 let first = inner.first().map_or(0.0, |(_, z)| *z);
+                let inner_gap = inner
+                    .get(1)
+                    .map_or(gap, |(next, _)| (*next - first).max(0.0));
                 dividers.push(Divider {
                     kind: DividerKind::Stack,
                     vertical: !horizontal,
                     rect: if horizontal {
-                        Rect::new(slot_rect.x, first, slot_rect.w, gap)
+                        Rect::new(slot_rect.x, first, slot_rect.w, inner_gap)
                     } else {
-                        Rect::new(first, slot_rect.y, gap, slot_rect.h)
+                        Rect::new(first, slot_rect.y, inner_gap, slot_rect.h)
                     },
                 });
             }
         }
         if index + 1 < split.slots.len() {
+            let next_start = main
+                .get(index + 1)
+                .map_or(start + size + gap, |&(next, _)| next);
+            let divider_span = (next_start - (start + size)).max(0.0);
             dividers.push(Divider {
                 kind: DividerKind::Root(index),
                 vertical: horizontal,
                 rect: if horizontal {
-                    Rect::new(start + size, 0.0, gap, height)
+                    Rect::new(start + size, 0.0, divider_span, height)
                 } else {
-                    Rect::new(0.0, start + size, width, gap)
+                    Rect::new(0.0, start + size, width, divider_span)
                 },
             });
         }
     }
     (panes, dividers)
+}
+
+pub struct HeldSplit {
+    pub panes: Vec<(TabId, Rect)>,
+    pub dividers: Vec<Divider>,
+    pub viewports: Vec<(TabId, Rect)>,
+}
+
+pub fn split_geometry(
+    split: &SplitView,
+    width: f32,
+    height: f32,
+    gap: f32,
+) -> (Vec<(TabId, Rect)>, Vec<Divider>) {
+    build_split_geometry(split, width, height, gap, &|sizes| cut(width, sizes, gap))
+}
+
+pub fn held_split_geometry(
+    split: &SplitView,
+    page: Rect,
+    held_page: Option<Rect>,
+    gap: f32,
+    raster: Raster,
+) -> HeldSplit {
+    let Some(native_page) = held_page else {
+        let (panes, dividers) = split_geometry(split, page.w, page.h, gap);
+        return HeldSplit {
+            panes,
+            dividers,
+            viewports: Vec::new(),
+        };
+    };
+    let viewports = pane_rects(split, native_page.w, native_page.h, gap);
+    let (panes, dividers) = build_split_geometry(split, page.w, page.h, gap, &|sizes| {
+        cut_within(page, native_page, sizes, gap, raster)
+    });
+    HeldSplit {
+        panes,
+        dividers,
+        viewports,
+    }
+}
+
+pub fn visible_pane_rects(c: &Chrome, split: &SplitView, page: Rect) -> Vec<(TabId, Rect)> {
+    let gap = c.layout.frame.split_gap;
+    match c.ui.native_page {
+        Some(native_page) => {
+            held_split_geometry(split, page, Some(native_page), gap, Raster::of(c)).panes
+        }
+        None => pane_rects(split, page.w, page.h, gap),
+    }
 }
 
 pub fn pane_rects(split: &SplitView, width: f32, height: f32, gap: f32) -> Vec<(TabId, Rect)> {
@@ -194,10 +387,25 @@ impl Raster {
         sane.interface * sane.device
     }
 
+    pub fn device_scale(self) -> f32 {
+        self.sane().device
+    }
+
     pub fn device_dots(self, points: f32) -> f32 {
         let sane = self.sane();
         let dots = points * sane.interface * sane.device;
         (dots.abs() - 0.5).ceil().copysign(dots)
+    }
+
+    pub fn snap_pane(self, base_x: f32, local_x: f32, w: f32) -> (f32, f32) {
+        let sane = self.sane();
+        let snap = |points: f32| {
+            let scaled = (points * sane.interface) * sane.device;
+            (scaled.abs() - 0.5).ceil().copysign(scaled)
+        };
+        let left = snap(base_x) + snap(local_x);
+        let width = snap(w).max(0.0);
+        (left, left + width)
     }
 }
 
@@ -1390,7 +1598,11 @@ pub fn card_fill(
     let toolbar = c.layout.toolbar.max(0.0);
     let page_h = (rect.h - toolbar).max(0.0);
     let panes = card_panes(
-        pane_rects(split, rect.w, page_h, c.layout.frame.split_gap),
+        visible_pane_rects(
+            c,
+            split,
+            Rect::new(rect.x, rect.y + toolbar, rect.w, page_h),
+        ),
         toolbar,
     );
     card.children(panes.into_iter().map(|(tab, pane)| {
@@ -1557,6 +1769,7 @@ pub fn split_view(
     page: Rect,
     radius: f32,
     panes: Vec<(TabId, Rect, AnyElement)>,
+    dividers: Vec<Divider>,
     hovered: Option<&TabId>,
 ) -> AnyElement {
     let p = c.p;
@@ -1570,7 +1783,6 @@ pub fn split_view(
     let window_size = [c.layout.width, c.layout.height];
     let gap = c.layout.frame.split_gap;
     let (ring_width, outset) = focus_ring_metrics(gap, framed);
-    let dividers = split_geometry(split, page.w, page.h, gap).1;
     let rects: Vec<(TabId, Rect)> = panes.iter().map(|(t, r, _)| (t.clone(), *r)).collect();
     let active_rect = rects.iter().find(|(t, _)| c.is_active(t)).map(|(_, r)| *r);
     let mark = p.mark;
@@ -1977,6 +2189,99 @@ mod tests {
         let rects = pane_rects(&two(), 1274.5, 851.0, 4.0);
         assert_eq!(rects[0].1, Rect::new(0.0, 0.0, 635.0, 851.0));
         assert_eq!(rects[1].1, Rect::new(639.0, 0.0, 635.5, 851.0));
+    }
+
+    #[test]
+    fn held_split_geometry_never_widens_any_pane_past_its_held_bounds() {
+        let gap = 9.0;
+        let splits = [
+            two(),
+            shared(&[1.0 / 3.0; 3], Orientation::Horizontal),
+            stacked(false, Orientation::Vertical),
+        ];
+        let rect = |x, w| Rect::new(x, 83.0, w, 728.0);
+        let cases: &[(Rect, &[Rect])] = &[
+            (
+                rect(9.0, 1132.0),
+                &[
+                    rect(9.0, 1131.95),
+                    rect(9.0, 1131.89),
+                    rect(9.0, 1130.9),
+                    rect(9.5, 1131.0),
+                    rect(9.0, 763.0),
+                ],
+            ),
+            (rect(9.0, 1133.0), &[rect(9.0, 1132.89), rect(9.0, 764.0)]),
+            (rect(9.0, 1134.0), &[rect(9.0, 1133.89), rect(9.0, 765.0)]),
+            (
+                rect(490.8, 321.2),
+                &[
+                    rect(490.734, 321.156),
+                    rect(460.8, 301.2),
+                    rect(269.4, 173.6),
+                ],
+            ),
+            (
+                rect(250.315, 400.8),
+                &[rect(250.25, 400.69), rect(161.6, 253.2)],
+            ),
+            (rect(9.0, 785.0), &[rect(9.0, 784.89), rect(9.0, 416.0)]),
+        ];
+        for r in RASTERS {
+            let raster = raster(r);
+            for &(native, pages) in cases {
+                for &raw in pages {
+                    let single = quantize_held_card(raw, native, None, gap, raster);
+                    let placed = place_held_pane(
+                        single.x,
+                        Rect::new(0.0, 0.0, single.w, single.h),
+                        native.x,
+                        Rect::new(0.0, 0.0, native.w, native.h),
+                        raster,
+                    );
+                    assert_eq!(placed.vp_width, raster.snap_pane(0.0, 0.0, native.w).1);
+                    assert!(placed.vis_right - placed.vis_left <= placed.vp_width);
+                    for split in &splits {
+                        let page = quantize_held_card(raw, native, Some(split), gap, raster);
+                        let held = held_split_geometry(split, page, Some(native), gap, raster);
+                        assert_eq!(held.panes.len(), held.viewports.len());
+                        for ((id, pane), (vid, viewport)) in held.panes.iter().zip(&held.viewports)
+                        {
+                            assert_eq!(id, vid);
+                            let placed =
+                                place_held_pane(page.x, *pane, native.x, *viewport, raster);
+                            assert_eq!(
+                                placed.vp_width,
+                                raster.snap_pane(0.0, 0.0, viewport.w).1,
+                                "{r:?} {raw:?} {id:?}"
+                            );
+                            assert!(
+                                placed.vis_right - placed.vis_left <= placed.vp_width,
+                                "{r:?} {raw:?} {id:?}: {placed:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let scale = 600.0_f32 / 720.0;
+        let left_rail = 289.0_f32 * scale;
+        let right_rail = 431.0_f32 * scale;
+        let settled = Rect::new(
+            9.0 + left_rail,
+            83.0,
+            1000.0 - left_rail - right_rail,
+            728.0,
+        );
+        assert!(settled.right() - settled.w > settled.x);
+        let placed = place_held_pane(
+            settled.x,
+            Rect::new(0.0, 0.0, settled.w, settled.h),
+            settled.x,
+            Rect::new(0.0, 0.0, settled.w, settled.h),
+            raster((1.0, 2.0)),
+        );
+        assert!(!placed.clipped && placed.placed_left == placed.vis_left);
     }
 
     #[test]

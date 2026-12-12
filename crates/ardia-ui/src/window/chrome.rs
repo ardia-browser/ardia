@@ -38,6 +38,7 @@ pub struct ChromeUi {
     pub snapshot_epoch: (u64, u64),
     pub a11y_active: bool,
     pub middle_tab: Option<TabId>,
+    pub native_page: Option<crate::window::layout::Rect>,
 }
 
 pub struct Chrome<'a> {

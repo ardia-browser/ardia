@@ -2172,8 +2172,7 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
         );
     };
     let page = c.layout.page();
-    let panes =
-        crate::content::split_view::pane_rects(split, page.w, page.h, c.layout.frame.split_gap);
+    let panes = crate::content::split_view::visible_pane_rects(c, split, page);
     div()
         .id("toolbar-panes")
         .absolute()

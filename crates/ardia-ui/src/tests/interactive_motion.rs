@@ -1,5 +1,5 @@
 use ardia_state::{Action, ProfileId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{Browser, SteppedClock};
 
@@ -872,6 +872,645 @@ fn the_arc_sidebar_shows_as_fast_as_it_hides_and_turns_back_mid_slide(cx: &mut T
             docked,
             "{layout:?}: turning back overran its slide"
         );
+        browser
+            .handle
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SidePanelPageFrame {
+    layout_width: f32,
+    left: f32,
+    right: f32,
+    shown_left: f32,
+    shown_right: f32,
+    shown_width: f32,
+    visible_left: f32,
+    visible_right: f32,
+    round_visible_clip: bool,
+    bottom_left_radius: f32,
+    bottom_right_radius: f32,
+}
+
+struct BlankDock;
+
+impl gpui::Render for BlankDock {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div()
+    }
+}
+
+fn open_test_dock(
+    browser: &Browser,
+    edge: ardia_state::docks::DockEdge,
+    id: &'static str,
+    size: f32,
+    cx: &mut TestAppContext,
+) -> crate::chrome_slots::SlotHandle {
+    let handle = cx.update(|cx| {
+        crate::chrome_slots::register_dock_panel(
+            edge,
+            crate::chrome_slots::DockPanel {
+                id: id.into(),
+                title: id.into(),
+                owner: "plugin:test".into(),
+                view: cx.new(|_| BlankDock).into(),
+            },
+            cx,
+        )
+    });
+    browser.act(
+        cx,
+        Action::Dock {
+            window: browser.window.clone(),
+            op: ardia_state::docks::DockOp::Resize { edge, size },
+        },
+    );
+    handle
+}
+
+fn read_native_page_frames(
+    browser: &Browser,
+    targets: &[(&ardia_state::TabId, String)],
+    cx: &mut TestAppContext,
+) -> Vec<SidePanelPageFrame> {
+    browser.redraw(cx);
+    let ids: Vec<_> = browser
+        .handle
+        .read_with(cx, |view, cx| {
+            targets
+                .iter()
+                .map(|(tab, _)| {
+                    view.natives
+                        .view_of(tab, browser.handle.window_id(), cx)
+                        .expect("native page")
+                        .id()
+                })
+                .collect()
+        })
+        .expect("open");
+    browser
+        .handle
+        .update(cx, |_, window, _| {
+            let scale = window.scale_factor();
+            let snap = |value: gpui::Pixels| {
+                let scaled = f32::from(value) * scale;
+                (scaled.abs() - 0.5).ceil().copysign(scaled)
+            };
+            let scene = window.rendered_scene().flatten_groups();
+            ids.into_iter()
+                .zip(targets)
+                .map(|(id, (_, selector))| {
+                    let visible = window
+                        .debug_bounds(selector.as_str())
+                        .unwrap_or_else(|| panic!("missing visible bounds for {selector}"));
+                    let page = scene
+                        .attached_native_views()
+                        .find(|view| view.id == id)
+                        .expect("painted native page");
+                    let shown = page.bounds.intersect(&page.content_mask.bounds);
+                    SidePanelPageFrame {
+                        layout_width: page.layout_size.width.0,
+                        left: page.bounds.origin.x.0,
+                        right: page.bounds.origin.x.0 + page.bounds.size.width.0,
+                        shown_left: shown.origin.x.0,
+                        shown_right: shown.origin.x.0 + shown.size.width.0,
+                        shown_width: shown.size.width.0,
+                        visible_left: snap(visible.left()),
+                        visible_right: snap(visible.right()),
+                        round_visible_clip: page.round_visible_clip,
+                        bottom_left_radius: page.hole_corner_radii.bottom_left.0,
+                        bottom_right_radius: page.hole_corner_radii.bottom_right.0,
+                    }
+                })
+                .collect()
+        })
+        .expect("open")
+}
+
+fn set_test_side_panel(browser: &Browser, open: bool, handle: usize) {
+    browser.host.set_side_panel(
+        browser.window.clone(),
+        open.then(|| crate::host_data::SidePanelView {
+            extension_id: "reading-notes".into(),
+            title: "Reading Notes".into(),
+            icon: None,
+            view: Some(super::support::handle_of(handle)),
+        }),
+    );
+}
+
+fn panel_widths(frames: impl IntoIterator<Item = SidePanelPageFrame>) -> Vec<f32> {
+    let mut widths: Vec<f32> = frames.into_iter().map(|frame| frame.layout_width).collect();
+    widths.dedup();
+    widths
+}
+
+fn assert_visible_bounds(frame: SidePanelPageFrame, case: &str) {
+    assert!(
+        frame.left <= frame.visible_left && frame.right >= frame.visible_right,
+        "{case}: blank band against visible pane: {frame:?}"
+    );
+    assert_eq!(
+        (frame.shown_left, frame.shown_right),
+        (frame.visible_left, frame.visible_right),
+        "{case}: clipped bounds diverged from visible pane: {frame:?}"
+    );
+    if frame.shown_width < frame.layout_width - 0.5 {
+        assert!(frame.round_visible_clip, "{case}: {frame:?}");
+    }
+}
+
+fn assert_panel_frames(frames: &[SidePanelPageFrame], closed: SidePanelPageFrame, case: &str) {
+    for &frame in frames {
+        assert_eq!(frame.left, closed.left, "{case}: shifted left: {frame:?}");
+        assert_visible_bounds(frame, case);
+    }
+}
+
+#[gpui::test]
+fn side_panel_slide_holds_page_width_and_clips_from_left_across_layouts(cx: &mut TestAppContext) {
+    use crate::sidebar::motion_clock;
+    use ardia_state::TabId;
+    use ardia_state::docks::DockEdge;
+    use ardia_state::model::{SidebarSide, TabLayout};
+    use ardia_state::settings::SettingsPatch;
+    use std::time::Duration;
+
+    let _clock = SteppedClock::start();
+    for (tab_layout, side, address_bar) in [
+        (TabLayout::Sidebar, SidebarSide::Left, "toolbar"),
+        (TabLayout::Sidebar, SidebarSide::Left, "sidebar"),
+        (TabLayout::Sidebar, SidebarSide::Right, "toolbar"),
+        (TabLayout::Top, SidebarSide::Left, "toolbar"),
+    ] {
+        let case = format!("{tab_layout:?} {side:?} {address_bar}");
+        let browser = Browser::open(cx);
+        let tab = browser.active();
+        let patch = |cx: &mut TestAppContext, patch: SettingsPatch| {
+            browser.act(
+                cx,
+                Action::UpdateSettings {
+                    patch,
+                    from_sync: false,
+                },
+            );
+        };
+        browser.act(
+            cx,
+            Action::SetTabLayout {
+                window: Some(browser.window.clone()),
+                layout: tab_layout,
+            },
+        );
+        patch(
+            cx,
+            SettingsPatch::new()
+                .set("sidebarSide", side)
+                .set("addressBar", address_bar),
+        );
+        browser.host.set_native_views(
+            tab.clone(),
+            Some(super::support::handle_of(0x4500_0100)),
+            None,
+        );
+
+        let target = [(&tab, "page".to_owned())];
+        let frame = |cx: &mut TestAppContext| read_native_page_frames(&browser, &target, cx)[0];
+        let step_slide = |cx: &mut TestAppContext, steps: &[u64]| -> Vec<SidePanelPageFrame> {
+            let mut frames = vec![frame(cx)];
+            for &ms in steps {
+                motion_clock::advance(Duration::from_millis(ms));
+                frames.push(frame(cx));
+            }
+            frames
+        };
+        let hits = |cx: &TestAppContext, x, y| {
+            cx.hit_test_native_view(browser.handle.into(), point(x, y))
+                .is_some()
+        };
+
+        let closed = frame(cx);
+        assert_eq!(
+            (closed.layout_width, closed.left),
+            (closed.shown_width, closed.shown_left)
+        );
+        assert!(!closed.round_visible_clip, "{case}");
+
+        let full_steps = [25, 25, 25, 25, 25, 15, 10, 15];
+        set_test_side_panel(&browser, true, 0x4500_0200);
+        let open_frames = step_slide(cx, &full_steps);
+        let open = *open_frames.last().expect("open frames");
+        assert!(
+            open.layout_width < closed.layout_width && !open.round_visible_clip,
+            "{case}"
+        );
+        assert_eq!(
+            (open.layout_width, open.left),
+            (open.shown_width, closed.left),
+            "{case}"
+        );
+        assert_eq!(
+            panel_widths(std::iter::once(closed).chain(open_frames.iter().copied())),
+            vec![closed.layout_width, open.layout_width],
+            "{case}: open: {open_frames:?}"
+        );
+        assert!(
+            open_frames
+                .iter()
+                .any(|f| f.shown_width < f.layout_width - 1.0),
+            "{case}"
+        );
+        assert_panel_frames(&open_frames, closed, &case);
+        assert!(
+            browser
+                .handle
+                .read_with(cx, |view, cx| {
+                    view.popup_natives
+                        .view_of(
+                            &TabId::new("extension-side-panel"),
+                            browser.handle.window_id(),
+                            cx,
+                        )
+                        .is_some()
+                })
+                .expect("open"),
+            "{case}: settled side panel body did not attach"
+        );
+
+        patch(
+            cx,
+            SettingsPatch::new().set("extensionSidePanelWidth", serde_json::json!(440.0)),
+        );
+        let widened = frame(cx);
+        assert!(
+            widened.layout_width == widened.shown_width && widened.layout_width < open.layout_width
+        );
+        patch(
+            cx,
+            SettingsPatch::new().set("extensionSidePanelWidth", serde_json::json!(360.0)),
+        );
+        assert_eq!(frame(cx), open, "{case}");
+
+        set_test_side_panel(&browser, false, 0x4500_0200);
+        let mut reverse_close = step_slide(cx, &[25, 25]);
+        let mid_close = *reverse_close.last().expect("mid close");
+        assert_eq!(mid_close.layout_width, closed.layout_width, "{case}");
+        assert!(mid_close.shown_width < closed.layout_width - 1.0 && mid_close.round_visible_clip);
+        let page = browser.bounds(cx, "page").expect("page");
+        assert!(!hits(cx, page.right() + px(5.0), page.center().y), "{case}");
+        assert!(hits(cx, page.right() - px(5.0), page.center().y), "{case}");
+        assert!(
+            !hits(cx, page.right() - px(1.0), page.bottom() - px(1.0)),
+            "{case}"
+        );
+        if address_bar == "sidebar" {
+            assert!(
+                !hits(cx, page.right() - px(1.0), page.top() + px(1.0)),
+                "{case}"
+            );
+        }
+        set_test_side_panel(&browser, true, 0x4500_0200);
+        reverse_close.extend(step_slide(cx, &full_steps));
+        assert_panel_frames(&reverse_close, closed, &case);
+        assert_eq!(
+            panel_widths(std::iter::once(open).chain(reverse_close.iter().copied())),
+            vec![open.layout_width, closed.layout_width, open.layout_width],
+            "{case}: reverse-close"
+        );
+        assert_eq!(*reverse_close.last().expect("settled"), open, "{case}");
+
+        set_test_side_panel(&browser, false, 0x4500_0200);
+        let close_frames = step_slide(cx, &full_steps);
+        assert_panel_frames(&close_frames, closed, &case);
+        assert_eq!(
+            panel_widths(std::iter::once(open).chain(close_frames.iter().copied())),
+            vec![open.layout_width, closed.layout_width],
+            "{case}: close"
+        );
+        assert_eq!(*close_frames.last().expect("closed"), closed, "{case}");
+
+        set_test_side_panel(&browser, true, 0x4500_0200);
+        let mut reverse_open = step_slide(cx, &[25, 25]);
+        assert!(reverse_open.last().expect("mid open").shown_width < closed.layout_width - 1.0);
+        set_test_side_panel(&browser, false, 0x4500_0200);
+        reverse_open.extend(step_slide(cx, &full_steps));
+        assert_panel_frames(&reverse_open, closed, &case);
+        assert_eq!(
+            panel_widths(reverse_open.iter().copied()),
+            vec![closed.layout_width],
+            "{case}"
+        );
+        assert_eq!(*reverse_open.last().expect("closed"), closed, "{case}");
+
+        if tab_layout == TabLayout::Sidebar && side == SidebarSide::Left && address_bar == "toolbar"
+        {
+            let full_page = browser.bounds(cx, "page").expect("page");
+            let w = f64::from(f32::from(full_page.size.width));
+            let h = f64::from(f32::from(full_page.size.height));
+            browser.host.set_native_views(
+                tab.clone(),
+                Some(super::support::handle_of(0x4500_0100)),
+                Some(super::support::handle_of(0x4500_0101)),
+            );
+            browser.host.set_devtools_layout(
+                tab.clone(),
+                Some(ardia_engine::DevToolsLayout {
+                    page: ardia_engine::Rect::new(0.0, 0.0, w - 200.0, h),
+                    devtools: ardia_engine::Rect::new(w - 200.0, 0.0, 200.0, h),
+                }),
+            );
+            set_test_side_panel(&browser, true, 0x4500_0200);
+            let partial = *step_slide(cx, &[10]).last().expect("partial dt");
+            assert!(partial.round_visible_clip && partial.bottom_right_radius == 0.0);
+            motion_clock::advance(Duration::from_millis(65));
+            let clipped_dt = frame(cx);
+            assert!(clipped_dt.round_visible_clip && clipped_dt.bottom_right_radius > 0.0);
+            let vis = browser.bounds(cx, "page").expect("page");
+            assert!(!hits(cx, vis.right() + px(5.0), vis.center().y));
+            assert!(hits(cx, vis.right() - px(5.0), vis.center().y));
+            assert!(!hits(cx, vis.right() - px(1.0), vis.bottom() - px(1.0)));
+            motion_clock::advance(Duration::from_millis(100));
+            let _ = frame(cx);
+            set_test_side_panel(&browser, false, 0x4500_0200);
+            let _ = step_slide(cx, &[160]);
+
+            browser
+                .host
+                .set_resize_ack_latency(tab.clone(), Some(Duration::from_millis(450)));
+            browser.act(
+                cx,
+                Action::ToggleSidebar {
+                    window: browser.window.clone(),
+                },
+            );
+            let _ = frame(cx);
+            motion_clock::advance(Duration::from_millis(300));
+            let _ = frame(cx);
+            let undocked = browser.bounds(cx, "page").expect("undocked page");
+            let uw = f64::from(f32::from(undocked.size.width));
+            let uh = f64::from(f32::from(undocked.size.height));
+            browser.host.set_devtools_layout(
+                tab.clone(),
+                Some(ardia_engine::DevToolsLayout {
+                    devtools: ardia_engine::Rect::new(0.0, 0.0, 120.0, uh),
+                    page: ardia_engine::Rect::new(120.0, 0.0, uw - 120.0, uh),
+                }),
+            );
+            browser.act(
+                cx,
+                Action::ToggleSidebar {
+                    window: browser.window.clone(),
+                },
+            );
+            let _ = frame(cx);
+            motion_clock::advance(Duration::from_millis(40));
+            let partial_left = frame(cx);
+            assert!(partial_left.round_visible_clip && partial_left.bottom_left_radius == 0.0);
+            motion_clock::advance(Duration::from_millis(110));
+            let clipped_left = frame(cx);
+            assert!(clipped_left.round_visible_clip && clipped_left.bottom_left_radius > 0.0);
+            let vis = browser.bounds(cx, "page").expect("page");
+            assert!(!hits(cx, vis.left() - px(5.0), vis.center().y));
+            assert!(hits(cx, vis.left() + px(5.0), vis.center().y));
+            assert!(!hits(cx, vis.left() + px(1.0), vis.bottom() - px(1.0)));
+            motion_clock::advance(Duration::from_millis(150));
+            let _ = frame(cx);
+        }
+
+        if tab_layout == TabLayout::Top {
+            let left_dock = open_test_dock(&browser, DockEdge::Left, "t.left", 280.0, cx);
+            let right_dock = open_test_dock(&browser, DockEdge::Right, "t.right", 422.0, cx);
+            cx.simulate_window_resize(browser.handle.into(), gpui::size(px(1018.0), px(820.0)));
+            cx.simulate_window_scale_factor_change(browser.handle.into(), 2.0);
+            browser.host.set_native_views(
+                tab.clone(),
+                Some(super::support::handle_of(0x4500_0100)),
+                Some(super::support::handle_of(0x4500_0101)),
+            );
+            browser.host.set_devtools_layout(
+                tab.clone(),
+                Some(ardia_engine::DevToolsLayout {
+                    page: ardia_engine::Rect::new(0.0, 0.0, 200.0, 728.0),
+                    devtools: ardia_engine::Rect::new(200.0, 0.0, 200.0, 728.0),
+                }),
+            );
+            assert!(!frame(cx).round_visible_clip);
+            browser.host.set_native_views(
+                tab.clone(),
+                Some(super::support::handle_of(0x4500_0100)),
+                None,
+            );
+            browser.host.set_devtools_layout(tab.clone(), None);
+            let check_single = |cx: &mut TestAppContext, label: &str, fixed_left: bool| {
+                let c0 = frame(cx);
+                set_test_side_panel(&browser, true, 0x4500_0200);
+                let of = step_slide(cx, &full_steps);
+                let o0 = *of.last().expect("open");
+                assert!(o0.layout_width < c0.layout_width, "{label}");
+                assert_eq!(
+                    panel_widths(std::iter::once(c0).chain(of.iter().copied())),
+                    vec![c0.layout_width, o0.layout_width],
+                    "{label} open"
+                );
+                set_test_side_panel(&browser, false, 0x4500_0200);
+                let cf = step_slide(cx, &full_steps);
+                assert_eq!(
+                    panel_widths(std::iter::once(o0).chain(cf.iter().copied())),
+                    vec![o0.layout_width, c0.layout_width],
+                    "{label} close"
+                );
+                set_test_side_panel(&browser, true, 0x4500_0200);
+                let mut ro = step_slide(cx, &[25, 25]);
+                set_test_side_panel(&browser, false, 0x4500_0200);
+                ro.extend(step_slide(cx, &full_steps));
+                assert_eq!(
+                    panel_widths(ro.iter().copied()),
+                    vec![c0.layout_width],
+                    "{label} rev"
+                );
+                for &f in of.iter().chain(&cf).chain(&ro) {
+                    if fixed_left {
+                        assert_eq!(f.left, c0.left, "{label}");
+                    }
+                    assert_visible_bounds(f, label);
+                }
+            };
+            cx.simulate_window_resize(browser.handle.into(), gpui::size(px(1020.0), px(820.0)));
+            check_single(cx, "top 1020 rails 280/422 @2x", false);
+            cx.update(|cx| {
+                left_dock.dispose(cx);
+                right_dock.dispose(cx);
+            });
+            cx.simulate_window_resize(browser.handle.into(), gpui::size(px(1151.0), px(820.0)));
+            cx.simulate_window_scale_factor_change(browser.handle.into(), 1.5);
+            check_single(cx, "top 1151 @1.5x", true);
+        }
+
+        browser
+            .handle
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+    }
+}
+
+#[gpui::test]
+fn side_panel_slide_holds_split_panes_at_their_closed_widths(cx: &mut TestAppContext) {
+    use crate::sidebar::motion_clock;
+    use ardia_state::docks::DockEdge;
+    use ardia_state::model::{Orientation, TabLayout};
+    use std::time::Duration;
+
+    let _clock = SteppedClock::start();
+    struct ResetScale;
+    impl Drop for ResetScale {
+        fn drop(&mut self) {
+            crate::scale::set(1.0);
+        }
+    }
+    let _reset_scale = ResetScale;
+    for (win_w, scale, ui_scale, left_rail) in [
+        (1150.0_f32, 2.0_f32, 1.0_f64, None),
+        (1152.0, 1.5, 1.0, None),
+        (821.0, 2.0, 1.0, Some(480.0)),
+        (803.0, 2.0, 1.1, None),
+    ] {
+        let case = format!("w={win_w} scale={scale} ui={ui_scale} rail={left_rail:?}");
+        let browser = Browser::open(cx);
+        let first = browser.active();
+        let second = browser.new_tab(cx, "https://second-side-panel.test/");
+        browser.act(
+            cx,
+            Action::SetTabLayout {
+                window: Some(browser.window.clone()),
+                layout: TabLayout::Top,
+            },
+        );
+        if (ui_scale - 1.0).abs() > 1e-4 {
+            browser.act(
+                cx,
+                Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new()
+                        .set("interfaceScale", serde_json::json!(ui_scale)),
+                    from_sync: false,
+                },
+            );
+        }
+        for (index, tab) in [&first, &second].into_iter().enumerate() {
+            browser.host.set_native_views(
+                tab.clone(),
+                Some(super::support::handle_of(0x4500_0300 + index * 32)),
+                None,
+            );
+        }
+        browser.act(
+            cx,
+            Action::SplitTabs {
+                tabs: vec![first.clone(), second.clone()],
+                orientation: Orientation::Horizontal,
+            },
+        );
+        let dock_handle =
+            left_rail.map(|size| open_test_dock(&browser, DockEdge::Left, "t.split", size, cx));
+        cx.simulate_window_resize(
+            browser.handle.into(),
+            gpui::size(px(win_w * ui_scale as f32), px(820.0)),
+        );
+        cx.simulate_window_scale_factor_change(browser.handle.into(), scale);
+
+        let targets = [
+            (&first, format!("pane:{first}")),
+            (&second, format!("pane:{second}")),
+        ];
+        let capture = |cx: &mut TestAppContext| {
+            let frames = read_native_page_frames(&browser, &targets, cx);
+            (frames[0], frames[1])
+        };
+        let step = |cx: &mut TestAppContext, deltas: &[u64]| {
+            let mut frames = vec![capture(cx)];
+            for &ms in deltas {
+                motion_clock::advance(Duration::from_millis(ms));
+                frames.push(capture(cx));
+            }
+            frames
+        };
+        let check_pair = |head: Option<(SidePanelPageFrame, SidePanelPageFrame)>,
+                          frames: &[(SidePanelPageFrame, SidePanelPageFrame)],
+                          expect: &[(f32, f32)],
+                          label: &str| {
+            let iter = || head.into_iter().chain(frames.iter().copied());
+            assert_eq!(
+                panel_widths(iter().map(|p| p.0)),
+                expect.iter().map(|p| p.0).collect::<Vec<_>>(),
+                "{case} left {label}"
+            );
+            assert_eq!(
+                panel_widths(iter().map(|p| p.1)),
+                expect.iter().map(|p| p.1).collect::<Vec<_>>(),
+                "{case} right {label}"
+            );
+        };
+
+        let near_settle = [25, 25, 25, 25, 25, 10, 5, 5, 5, 10];
+        let closed = capture(cx);
+        let cw = (closed.0.layout_width, closed.1.layout_width);
+
+        set_test_side_panel(&browser, true, 0x4500_0400);
+        let open_frames = step(cx, &near_settle);
+        let open = *open_frames.last().expect("open split frames");
+        let ow = (open.0.layout_width, open.1.layout_width);
+        assert!(ow.0 < cw.0 && ow.1 < cw.1, "{case}");
+        check_pair(Some(closed), &open_frames, &[cw, ow], "open");
+
+        set_test_side_panel(&browser, false, 0x4500_0400);
+        let mut reverse_close = step(cx, &[25, 25]);
+        set_test_side_panel(&browser, true, 0x4500_0400);
+        reverse_close.extend(step(cx, &near_settle));
+        check_pair(Some(open), &reverse_close, &[ow, cw, ow], "reverse-close");
+
+        set_test_side_panel(&browser, false, 0x4500_0400);
+        let close_frames = step(cx, &near_settle);
+        check_pair(Some(open), &close_frames, &[ow, cw], "close");
+        assert_eq!(
+            *close_frames.last().expect("closed split"),
+            closed,
+            "{case}"
+        );
+
+        set_test_side_panel(&browser, true, 0x4500_0400);
+        let mut reverse_open = step(cx, &[25, 25]);
+        set_test_side_panel(&browser, false, 0x4500_0400);
+        reverse_open.extend(step(cx, &near_settle));
+        check_pair(None, &reverse_open, &[cw], "reverse-open");
+        assert_eq!(
+            *reverse_open.last().expect("closed split"),
+            closed,
+            "{case}"
+        );
+
+        for &(left_pane, right_pane) in open_frames
+            .iter()
+            .chain(&reverse_close)
+            .chain(&close_frames)
+            .chain(&reverse_open)
+        {
+            assert_visible_bounds(left_pane, &case);
+            assert_visible_bounds(right_pane, &case);
+        }
+        if let Some(handle) = dock_handle {
+            cx.update(|cx| {
+                handle.dispose(cx);
+            });
+        }
+        if (ui_scale - 1.0).abs() > 1e-4 {
+            crate::scale::set(1.0);
+        }
         browser
             .handle
             .update(cx, |_, window, _| window.remove_window())

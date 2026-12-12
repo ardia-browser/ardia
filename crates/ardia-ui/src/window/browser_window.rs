@@ -183,6 +183,7 @@ pub struct BrowserWindowView {
     last_bar: Option<CommandBarState>,
     fresh_tab: Option<crate::window::fresh_tab::FreshTab>,
     find_tab: Option<TabId>,
+    find_scrolls: HashMap<TabId, gpui::ScrollHandle>,
     replace_drafts: crate::content::find_bar::ReplaceDrafts,
     synced: Option<(
         Arc<ardia_state::settings::Settings>,
@@ -587,6 +588,7 @@ impl BrowserWindowView {
             last_bar: None,
             fresh_tab: None,
             find_tab: None,
+            find_scrolls: HashMap::new(),
             replace_drafts: Default::default(),
             page_full_screen: Default::default(),
             full_screen_counts: Default::default(),
@@ -1335,19 +1337,21 @@ impl BrowserWindowView {
                 rect,
                 corner_plate,
                 input: live.then_some(&self.find_input),
+                scroll: self.find_scrolls.get(&tab.id),
             },
             &tab.live.find,
             Some(replace),
         )
     }
 
-    fn sync_replace_drafts(&mut self, cx: &mut Context<Self>) {
+    fn sync_find(&mut self, cx: &mut Context<Self>) {
         let shown: Vec<TabId> = self
             .find_panes()
             .into_iter()
             .chain(self.shown_peek_tab().filter(|tab| tab.live.find.open))
             .map(|tab| tab.id.clone())
             .collect();
+        self.find_scrolls.retain(|tab, _| shown.contains(tab));
         let live = self
             .find_target()
             .map(|tab| tab.id.clone())
@@ -1357,10 +1361,6 @@ impl BrowserWindowView {
             self.replace_input
                 .update(cx, |input, cx| input.set_text(next, false, cx));
         }
-    }
-
-    fn sync_find(&mut self, cx: &mut Context<Self>) {
-        self.sync_replace_drafts(cx);
         let Some(active) = self.find_target() else {
             return;
         };
@@ -2633,6 +2633,10 @@ impl BrowserWindowView {
                     window,
                     cx,
                 );
+                self.find_scrolls
+                    .entry(tab.clone())
+                    .or_default()
+                    .set_offset(Default::default());
                 if !query.is_empty() {
                     self.find_tab = Some(tab.clone());
                     self.host.find_in_page(tab, query.clone(), true);

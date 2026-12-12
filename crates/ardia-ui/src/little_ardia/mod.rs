@@ -1515,14 +1515,11 @@ impl LittleArdiaWindowView {
             ),
             None => div().into_any_element(),
         };
-        let find_layer = active.as_ref().and_then(|tab| {
-            find::little_find_bar(
-                &chrome,
-                &self.find,
-                tab,
-                crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
-            )
-        });
+        let (find_page, toast_page) =
+            find::overlay_rooms(active.as_deref(), card, !shown_toasts.is_empty());
+        let find_layer = active
+            .as_ref()
+            .and_then(|tab| find::little_find_bar(&chrome, &self.find, tab, find_page));
         let prompt_layer = active.as_ref().and_then(|tab| {
             crate::site::render::page_layer(
                 &chrome,
@@ -1534,14 +1531,7 @@ impl LittleArdiaWindowView {
             )
         });
         self.prompts_drawn = prompt_layer.is_some();
-        let toast_layer = crate::popovers::toast::toasts(
-            &chrome,
-            find::toast_room(
-                active.as_deref(),
-                crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
-            ),
-            &self.toast_stack,
-        );
+        let toast_layer = crate::popovers::toast::toasts(&chrome, toast_page, &self.toast_stack);
         let history_menu = self.history_menu.render_history_under(
             &chrome,
             crate::window::layout::Rect::new(0.0, card.y, width, card.h),

@@ -270,17 +270,24 @@ mod macos {
                 && url.as_deref().is_none_or(|url| url == PINNED),
         );
         let current_sink = sink_of(&tab).expect("the reopened WebKit sink");
+        current_sink(
+            tab.clone(),
+            WebKitEvent::Committed {
+                url: PINNED.to_owned(),
+                finished_pending: false,
+            },
+        );
         current_sink(tab.clone(), WebKitEvent::Media { audible: false });
         old_sink(tab.clone(), WebKitEvent::Media { audible: true });
-        h.pump();
+        h.app.pump();
         run.check(
             "retired WebKit media does not mark the reopened pin audible",
             h.state()
                 .tab(tab.as_str())
-                .is_some_and(|tab| !tab.live.audible),
+                .is_some_and(|tab| !tab.live.discarded && !tab.live.audible),
         );
         current_sink(tab.clone(), WebKitEvent::Media { audible: true });
-        h.pump();
+        h.app.pump();
         run.check(
             "the reopened WebKit page can report audible media",
             h.state()

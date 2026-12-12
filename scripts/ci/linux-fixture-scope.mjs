@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -83,7 +83,7 @@ function changedPaths(base) {
   return out.split("\n").filter(Boolean);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const usage = "usage: node scripts/ci/linux-fixture-scope.mjs --base REV";
   const at = process.argv.indexOf("--base");
   if (process.argv.includes("-h") || process.argv.includes("--help")) {

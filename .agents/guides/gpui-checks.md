@@ -45,7 +45,7 @@ working, because `ast-grep test` snippets never go through injection.
 | `unwrap-on-io` | warning | `unwrap`/`expect` on file, IPC or parse results in app code |
 | `no-raw-libc-dup` | error | `libc::dup`: the copy isn't close-on-exec and shares the directory's read offset; use `crate::posix::listing_copy` or `close_on_exec_copy` |
 | `no-proc-read-to-string` | error | `read_to_string("/proc/..")`: a process name that isn't UTF-8 fails the whole read; use `crate::posix::read_lossy` |
-| `no-pointer-address-map-key` | error | a pointer cast to `usize` used as a map key, directly or through a `let` in the same block, including a cast of a name an earlier `let x: *mut T` in an enclosing block bound: a freed object's address comes back for a new one. A cast of a pointer-typed function parameter, or an address passed through a helper function, is not seen |
+| `no-pointer-address-map-key` | error | a pointer cast to `usize` used as a map key, directly or through a `let` in the same block, including a cast of a name an earlier `let x: *mut T` in an enclosing block bound, unless a later `let x` rebinds it to a non-pointer type: a freed object's address comes back for a new one. A cast of a pointer-typed function parameter, or an address passed through a helper function, is not seen |
 | `unsafe-clamp-bound` | error | `.clamp(min, a + w - b)` with a computed `min` and no `.max(min)` floor: the bound can round an ulp below `min` and panic |
 | `lock-held-across-self-call` | error | `if let` / `while let` / `match` / `for` on `x.lock()` whose body locks it again, calls `x.method()` or runs a callback taken from it: the guard lives through the body |
 

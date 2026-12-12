@@ -62,6 +62,10 @@ utils:
                               - follows:
                                   stopBy: end
                                   matches: pointer-binding
+                              - not:
+                                  precedes:
+                                    stopBy: end
+                                    matches: pointer-binding
   key-argument:
     inside:
       kind: arguments

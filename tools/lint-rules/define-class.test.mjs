@@ -152,7 +152,7 @@ fn rebound(seen: &mut HashSet<usize>) {
   assert.deepEqual(scan("scoped.rs", scoped), []);
 });
 
-test("a pointer-typed let still reaches a cast written in a nested block or closure", () => {
+test("a pointer-typed let still reaches a cast in a nested block or closure, or after a rebinding", () => {
   const nested = `fn in_branch(seen: &mut HashSet<usize>, ok: bool) {
     let hit: *mut NSView = probe();
     if ok {
@@ -167,9 +167,17 @@ fn in_closure(seen: &RefCell<HashSet<usize>>) {
         slot.borrow_mut().insert(hit as usize);
     });
 }
+
+fn pointer_again(again: &mut HashSet<usize>) {
+    let hit: *mut NSView = probe();
+    let hit: u32 = 1;
+    let hit: *mut NSView = probe();
+    again.insert(hit as usize);
+}
 `;
   assert.deepEqual(scan("nested.rs", nested), [
     lineOf(nested, "seen.insert(hit as usize)"),
     lineOf(nested, "slot.borrow_mut().insert(hit as usize)"),
+    lineOf(nested, "again.insert(hit as usize)"),
   ]);
 });

@@ -17,6 +17,8 @@ valid:
   - "fn f(seen: &mut HashSet<usize>, hit: u32) { seen.insert(hit as usize); { let hit: *mut NSView = probe(); } }"
   - "fn f(seen: &mut HashSet<usize>, hit: u32) { seen.insert(hit as usize); let hit: *mut NSView = probe(); }"
   - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let hit: u32 = 1; seen.insert(hit as usize); }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let hit = 1u32; seen.insert(hit as usize); }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let hit: *mut NSView = probe(); let hit: u32 = 1; seen.insert(hit as usize); }"
 invalid:
   - "fn f(map: &mut HashMap<usize, State>, w: &AnyObject, s: State) { map.insert(w as *const AnyObject as usize, s); }"
   - "fn f(map: &HashMap<usize, State>, v: &Retained<NSView>) -> bool { map.contains_key(&(v.as_ptr() as usize)) }"
@@ -31,3 +33,7 @@ invalid:
   - "fn f(seen: &mut HashSet<usize>, ok: bool) { let hit: *mut NSView = probe(); if ok { seen.insert(hit as usize); } }"
   - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let count = 1; seen.insert(hit as usize); }"
   - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let hit: *mut NSView = probe(); seen.insert(hit as usize); }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let hit: u32 = 1; let hit: *mut NSView = probe(); seen.insert(hit as usize); }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: u32 = 1; let hit: *mut NSView = probe(); seen.insert(hit as usize); }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: u32 = 1; { let hit: *mut NSView = probe(); seen.insert(hit as usize); } }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let hit: u32 = 1; { let hit: *mut NSView = probe(); seen.insert(hit as usize); } }"

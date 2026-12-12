@@ -86,6 +86,7 @@ chromium-linux-wheel-zoom.patch
 chromium-linux-private-links.patch
 chromium-linux-devtools-open-tab.patch
 chromium-media-session-main-frame-handler.patch
+chromium-audio-focus-active-prefers-playing.patch
 chromium-pip-user-agent-ignores-page-opt-out.patch
 chromium-widevine-without-cdm.patch
 chromium-ungoogled-disable-default-extensions.patch

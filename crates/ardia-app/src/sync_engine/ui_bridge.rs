@@ -754,9 +754,16 @@ pub fn shared_folders(
     coordinator.bridge.lock().shared_folders.clone()
 }
 
+fn diffed_part(state: &ardia_state::BrowserState) -> ardia_state::BrowserState {
+    let mut kept = state.clone();
+    kept.history = Arc::default();
+    kept.downloads = Arc::default();
+    kept
+}
+
 fn watch_store(coordinator: &AppCoordinator, engine: &Arc<SyncEngine>) {
     use ardia_state::actions::Topics;
-    let previous = parking_lot::Mutex::new(coordinator.store.snapshot());
+    let previous = parking_lot::Mutex::new(diffed_part(&coordinator.store.snapshot()));
     let weak = Arc::downgrade(engine);
     let shared = shared_folders(coordinator).map(|s| Arc::downgrade(&s));
     let topics = Topics::TABS
@@ -780,7 +787,7 @@ fn watch_store(coordinator: &AppCoordinator, engine: &Arc<SyncEngine>) {
                     shared.note_store_change();
                 }
                 let Some(engine) = weak.upgrade() else { return };
-                let prev = std::mem::replace(&mut *previous.lock(), update.state.clone());
+                let prev = std::mem::replace(&mut *previous.lock(), diffed_part(&update.state));
                 engine.note_pin_choices(&prev, &update.state);
                 if !engine.enabled() {
                     return;
@@ -1020,5 +1027,76 @@ mod deferred_choice_tests {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["profiles"]["p:1"]["enabled"], "future");
         assert_eq!(saved["profiles"]["p:2"]["enabled"], true);
+    }
+}
+
+#[cfg(test)]
+mod watch_store_tests {
+    use std::sync::Weak;
+
+    use ardia_state::history::History;
+    use ardia_state::ids::IdGen;
+    use ardia_state::settings::SettingsPatch;
+    use ardia_state::{Action, BrowserState, BrowserStore};
+
+    use super::*;
+
+    #[test]
+    fn the_store_watcher_lets_superseded_history_go_on_start_and_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = ProfileId::new("default");
+        let mut state = BrowserState::default();
+        let engine_profile = state.engine_profile(&profile);
+        let mut history = History::default();
+        history.record_visit("https://example.test/", "Example", None, 1);
+        Arc::make_mut(&mut state.history).insert(engine_profile.clone(), Arc::new(history));
+        let store = Arc::new(BrowserStore::in_memory_with_clock(
+            state,
+            IdGen::with_launch("test"),
+            || 2,
+        ));
+        let browser: Arc<dyn ardia_engine::BrowserEngine> =
+            Arc::new(ardia_engine::MockBrowserEngine::started());
+        let coordinator =
+            AppCoordinator::new(store.clone(), browser, crate::CoordinatorConfig::default());
+        let engine = SyncEngine::with_parts(
+            dir.path(),
+            true,
+            store.clone(),
+            None,
+            Box::new(crate::sync_engine::keys::FileKeyStore::new(dir.path())),
+            Arc::new(crate::sync_engine::vault::PlainFolders),
+            "Studio".into(),
+            Default::default(),
+        );
+        let live_history = || store.read(|state| Arc::downgrade(&state.history[&engine_profile]));
+        let revisit = || {
+            store
+                .dispatch(Action::RecordVisit {
+                    profile: profile.clone(),
+                    url: "https://example.test/".to_owned(),
+                    title: "Visited again".to_owned(),
+                    favicon: None,
+                })
+                .unwrap();
+        };
+        let retained = |history: Weak<History>| history.upgrade().map_or(0, |old| old.len());
+
+        let at_start = live_history();
+        watch_store(&coordinator, &engine);
+        revisit();
+        let after_start = retained(at_start);
+
+        store
+            .dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("sidebarWidth", 300),
+                from_sync: false,
+            })
+            .unwrap();
+        let at_refresh = live_history();
+        revisit();
+        let after_refresh = retained(at_refresh);
+
+        assert_eq!([after_start, after_refresh], [0, 0]);
     }
 }

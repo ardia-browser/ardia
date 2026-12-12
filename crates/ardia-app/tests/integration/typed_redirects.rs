@@ -3,7 +3,7 @@ use ardia_state::omnibox::{SuggestOptions, SuggestionResult, build_suggestions};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{TabId, WindowId};
-use ardia_ui::UiHost;
+use ardia_ui::{HostCommand, UiHost};
 
 use crate::common::Harness;
 
@@ -17,8 +17,11 @@ impl Harness {
 
     fn typed(&self, window: &WindowId, tab: &TabId, url: &str) {
         self.app.note_typed_navigation(tab, url);
-        self.app
-            .navigate(window.clone(), tab.clone(), url.to_owned());
+        self.app.send(HostCommand::Navigate(
+            window.clone(),
+            tab.clone(),
+            url.to_owned(),
+        ));
         self.pump();
     }
 
@@ -29,7 +32,11 @@ impl Harness {
     }
 
     fn visit(&self, url: &str) {
-        self.app.navigate(self.window(), self.tab(), url.to_owned());
+        self.app.send(HostCommand::Navigate(
+            self.window(),
+            self.tab(),
+            url.to_owned(),
+        ));
         self.pump();
     }
 

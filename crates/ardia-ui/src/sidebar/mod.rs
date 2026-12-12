@@ -871,7 +871,7 @@ fn rows(
     let pinned_rows = pinned.is_some();
     let show_divider = pinned_rows
         || !sections.pinned.is_empty()
-        || live_folders::has_folders(profile)
+        || live_folders::has_folders(c, profile)
         || (c.state.settings.show_clear_button && clearable > 0)
         || clear_divider::offers_tidy(c);
     div()
@@ -1726,7 +1726,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                 &slot_key,
                 page_active_tab.map(|t| &t.id),
             )
-            && !crate::sidebar::live_folders::has_folders(&profile)
+            && !crate::sidebar::live_folders::has_folders(c, &profile)
             && c.host.sidebar_player_tab(&c.window.id, &profile).is_none();
         if can_snapshot {
             let scroll_y = crate::scale::points(handle.offset().y).to_bits();

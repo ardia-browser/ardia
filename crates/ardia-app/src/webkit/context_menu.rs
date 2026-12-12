@@ -749,7 +749,7 @@ impl crate::coordinator::AppCoordinator {
     pub(crate) fn on_webkit_menu(&self, listed: &ardia_state::tabs::Tab, command: MenuCommand) {
         use ardia_state::actions::Action;
         use ardia_state::windows::ToastKind;
-        use ardia_ui::host::UiHost;
+        use ardia_ui::host::{HostCommand, UiHost};
         if !matches!(command, MenuCommand::VideoFrameSaveFailed(_)) {
             ardia_telemetry::counts::count("webkit_context_menu_items_used");
         }
@@ -775,15 +775,15 @@ impl crate::coordinator::AppCoordinator {
                 return;
             }
             MenuCommand::Back => {
-                self.go_back(tab);
+                self.send(HostCommand::GoBack(tab));
                 return;
             }
             MenuCommand::Forward => {
-                self.go_forward(tab);
+                self.send(HostCommand::GoForward(tab));
                 return;
             }
             MenuCommand::Reload => {
-                self.reload(tab, false);
+                self.send(HostCommand::Reload(tab, false));
                 return;
             }
             MenuCommand::SavePage => {

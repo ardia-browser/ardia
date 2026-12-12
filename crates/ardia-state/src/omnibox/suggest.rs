@@ -210,6 +210,13 @@ pub fn page_key(url: &str) -> String {
     format!("{}{}", document_key(url), route_of(url))
 }
 
+fn plain_fragment(url: &str) -> &str {
+    match url.find('#') {
+        Some(at) if route_of(url).is_empty() => &url[at..],
+        _ => "",
+    }
+}
+
 pub fn with_root_slash(url: &str) -> String {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let after = if lower.starts_with("https://") {
@@ -1192,17 +1199,28 @@ pub fn build_suggestions(
         if !options.switch_to_open_tab {
             return None;
         }
-        let tab = tab_of.get(&page_key(&with_root_slash(url)))?;
-        let shown = tabs.iter().find(|t| *t.id == *tab)?;
+        let opened = with_root_slash(url);
+        let key = page_key(&opened);
+        let fragment = plain_fragment(&opened);
+        let shown = if fragment.is_empty() {
+            let tab = tab_of.get(&key)?;
+            tabs.iter().find(|t| *t.id == *tab)?
+        } else {
+            tabs.iter().find(|t| {
+                Some(t.id) != options.current_tab
+                    && plain_fragment(t.url) == fragment
+                    && page_key(t.url) == key
+            })?
+        };
         Some(Suggestion::Page {
-            url: with_root_slash(url),
+            url: opened,
             title: shown
                 .custom_title
                 .filter(|t| !t.is_empty())
                 .unwrap_or(shown.title)
                 .to_owned(),
             favicon: shown.favicon.map(str::to_owned),
-            tab_id: Some(tab.clone()),
+            tab_id: Some(shown.id.clone()),
             bookmarked: false,
             visited: false,
         })
@@ -1253,7 +1271,34 @@ pub fn build_suggestions(
         }),
         _ => None,
     };
-    let matching_tab = |t: &Ranked<'_>| t.c.row(t.tab.as_ref());
+    let switch_row = |c: &Candidate, tab: Option<&TabId>| {
+        let mut row = c.row(tab);
+        if let Some(tab) = tab
+            && let Some(open) = tabs.iter().find(|t| t.id == tab)
+            && plain_fragment(open.url) != plain_fragment(&c.url)
+            && let Suggestion::Page {
+                url,
+                title,
+                favicon,
+                bookmarked,
+                visited,
+                ..
+            } = &mut row
+        {
+            let at = with_root_slash(open.url);
+            *bookmarked = index.marks_at.contains_key(&at);
+            *visited = index.visits_at.get(&at).is_some_and(|v| v.visits > 0);
+            *url = open.url.to_owned();
+            *title = open
+                .custom_title
+                .filter(|t| !t.is_empty())
+                .unwrap_or(open.title)
+                .to_owned();
+            *favicon = open.favicon.map(str::to_owned);
+        }
+        row
+    };
+    let matching_tab = |t: &Ranked<'_>| switch_row(t.c, t.tab.as_ref());
 
     let (extension_rows, extension_exact) =
         extension_suggestions(query, options.extensions, EXTENSION_ROWS);
@@ -1385,7 +1430,7 @@ pub fn build_suggestions(
         } else {
             Some(SuggestionVia::LeadingTab)
         };
-        out.push(tag(r.c.row(r.tab.as_ref()), via));
+        out.push(tag(switch_row(r.c, r.tab.as_ref()), via));
     }
     for (url, title) in options
         .remote_sites
@@ -1422,7 +1467,7 @@ pub fn build_suggestions(
     let trailing: Vec<Suggestion> = listed
         .iter()
         .filter(|r| !lead.iter().any(|l| l.c.key == r.c.key))
-        .map(|r| tag(r.c.row(r.tab.as_ref()), renamed_tab(r.c)))
+        .map(|r| tag(switch_row(r.c, r.tab.as_ref()), renamed_tab(r.c)))
         .collect();
     let provider_rows = if options.providers.is_empty() {
         Vec::new()
@@ -2745,6 +2790,120 @@ mod tests {
         assert_eq!(
             page(&guide.items[0]).0,
             "https://docs.example.com/guide#install"
+        );
+    }
+
+    #[test]
+    fn a_typed_address_keeps_its_fragment_when_an_open_tab_shows_the_page_at_another() {
+        let share = "https://excalidraw.com/#json=id,key";
+        let (old_board, shared_board, front) = (
+            TabId::new("old-board"),
+            TabId::new("shared-board"),
+            TabId::new("front"),
+        );
+        let open = |id, url| OpenTabRow {
+            id,
+            url,
+            title: "Excalidraw",
+            custom_title: None,
+            favicon: None,
+        };
+        let switches_to = |items: &[Suggestion], tab: &TabId| {
+            items
+                .iter()
+                .any(|row| matches!(row, Suggestion::Page { tab_id: Some(id), .. } if id == tab))
+        };
+        for url in [
+            "https://excalidraw.com/",
+            "https://excalidraw.com/#json=old,key",
+        ] {
+            let result = suggest(share, &[open(&old_board, url)]);
+            assert!(
+                matches!(&result.items[0], Suggestion::Page { url, tab_id: None, .. } if url == share),
+                "a tab at {url}: {:?}",
+                result.items[0]
+            );
+            assert!(
+                !switches_to(&result.items, &old_board),
+                "a tab at {url} is offered for the typed address: {:?}",
+                result.items
+            );
+        }
+        let both = suggest(
+            share,
+            &[
+                open(&old_board, "https://excalidraw.com/#json=old,key"),
+                open(&shared_board, share),
+            ],
+        );
+        assert!(
+            switches_to(&both.items, &shared_board) && !switches_to(&both.items, &old_board),
+            "the tab already at the typed address: {:?}",
+            both.items
+        );
+        let whole_page = suggest(
+            "https://excalidraw.com/",
+            &[open(&front, "https://excalidraw.com/#json=old,key")],
+        );
+        assert!(
+            switches_to(&whole_page.items, &front),
+            "an address typed without a fragment still offers the tab: {:?}",
+            whole_page.items
+        );
+    }
+
+    #[test]
+    fn a_switch_row_never_shows_a_saved_fragment_its_tab_is_not_at() {
+        let share = "https://excalidraw.com/#json=id,key";
+        let old = "https://excalidraw.com/#json=old,key";
+        let old_board = TabId::new("old-board");
+        let tabs = [OpenTabRow {
+            id: &old_board,
+            url: old,
+            title: "Excalidraw",
+            custom_title: None,
+            favicon: None,
+        }];
+        let engines = built_in_engines();
+        let options = SuggestOptions::new(&engines[0], NOW);
+        let index = SuggestionIndex::build(vec![saved(share, "Shared board", None)], vec![]);
+        for typed in [share, "excalidraw"] {
+            let result = build_suggestions(typed, &index, &tabs, &options);
+            for row in &result.items {
+                if let Suggestion::Page {
+                    url,
+                    tab_id: Some(tab),
+                    bookmarked,
+                    visited,
+                    ..
+                } = row
+                {
+                    assert!(
+                        tab != &old_board || url == old || !url.contains('#'),
+                        "typed {typed}: a row shows {url} but switches to the tab at {old}: {:?}",
+                        result.items
+                    );
+                    assert!(
+                        url != old || (!bookmarked && !visited),
+                        "typed {typed}: the tab's own address is neither saved nor bookmarked: {row:?}"
+                    );
+                }
+            }
+        }
+        let by_name = build_suggestions("excalidraw", &index, &tabs, &options);
+        let switches = by_name
+            .items
+            .iter()
+            .filter_map(|row| match row {
+                Suggestion::Page { tab_id, .. } => tab_id.as_ref(),
+                _ => None,
+            })
+            .filter(|tab| *tab == &old_board)
+            .count();
+        assert_eq!(
+            switches, 1,
+            "one switch row for the tab: {:?}",
+            by_name.items
         );
     }
 

@@ -7,8 +7,8 @@ use ardia_state::omnibox::site_search::SearchScope;
 use ardia_state::omnibox::suggest::Suggestion;
 use ardia_state::tabs::SecurityState;
 use ardia_state::windows::WindowKind;
+use ardia_theme::FieldSurface;
 use ardia_theme::layout::{sidebar, toolbar};
-use ardia_theme::{FieldSurface, RgbaColor};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton,
     ParentElement, SharedString, Styled, div, prelude::*,
@@ -94,8 +94,6 @@ pub const ROW_ICON_BOX: f32 = 16.0;
 pub const REMOVE_BOX: f32 = 22.0;
 pub const REMOVE_GLYPH: f32 = 10.0;
 pub const REMOVE_RADIUS: f32 = 6.0;
-pub const SELECTED_ALPHA_DARK: f32 = 0.56;
-pub const SELECTED_ALPHA_LIGHT: f32 = 0.3;
 pub const SCOPE_HEIGHT: f32 = 26.0;
 pub const SCOPE_HERO_HEIGHT: f32 = 28.0;
 pub const SCOPE_RADIUS: f32 = 8.0;
@@ -166,19 +164,8 @@ pub fn field_row_height(variant: Variant, compact: bool) -> f32 {
     }
 }
 
-fn role(c: &Chrome, pick: impl Fn(&ardia_theme::ColorRoles) -> RgbaColor) -> Hsla {
-    hsla(pick(&c.look.theme.roles))
-}
-
 fn selected_fill(c: &Chrome) -> Hsla {
-    match c.look.theme.power_up_color {
-        Some(color) => hsla(color).opacity(if c.look.dark {
-            SELECTED_ALPHA_DARK
-        } else {
-            SELECTED_ALPHA_LIGHT
-        }),
-        None => role(c, |r| r.command_bar_selected),
-    }
+    hsla(c.look.theme.command_bar_selected())
 }
 
 fn incognito(c: &Chrome) -> bool {

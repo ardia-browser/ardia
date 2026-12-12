@@ -426,8 +426,7 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
     let Some(widths) = fitted_cells(&icons, dots_row_room(width, side_room), pixel) else {
         with_footer(&key, |s| s.reorder = None);
         crate::sidebar::drag::with_drag(&key, |s| {
-            s.over_profile = None;
-            s.profile_hold = None;
+            s.profiles.dot = None;
         });
         return div().id("profile-switcher").into_any_element();
     };

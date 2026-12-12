@@ -467,6 +467,7 @@ export const startLayout = {
 } as const;
 
 export const deckChromeLayout = {
+  edge: 16,
   headerCircle: 44,
   headerCenter: 26,
   headerSide: 12,
@@ -738,10 +739,6 @@ export const browseLayout = {
   hostPillHeight: 40,
   accessory: { width: 32, height: 40 },
   traySurfaceInset: 8,
-} as const;
-
-export const loadingLineLayout = {
-  thickness: 8 / 3,
 } as const;
 
 export const loadWashLayout = {

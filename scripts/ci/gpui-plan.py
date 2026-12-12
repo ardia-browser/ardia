@@ -43,6 +43,7 @@ WINDOWS_PATHS = (
     "scripts/ci/rustup.sh",
 )
 WINDOWS_PLATFORM_CRATES = frozenset({"gpui_windows"})
+WINDOWS_SHARDS = 4
 WINDOWS_CODE = re.compile(
     r'target_(?:os|family)\s*=\s*"windows"'
     r'|\bcfg(?:_attr)?!?\([^;{}\]]*?\bwindows\b'
@@ -127,7 +128,7 @@ def plan(packages, paths, full=False, windows_code=False):
            for platform, excluded in platforms.items()},
         "windows_tests": windows_tests,
         "windows_test_crates_csv": ",".join(windows_test_crates),
-        "windows_shards": [1, 2] if windows_tests == "all" else [1],
+        "windows_shards": list(range(1, WINDOWS_SHARDS + 1)) if windows_tests == "all" else [1],
         "crates": names,
         "crates_csv": ",".join(packages[path]["name"] for path in sorted(selected) if path.startswith("crates/")),
         "full": is_full,

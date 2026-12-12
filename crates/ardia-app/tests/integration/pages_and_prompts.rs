@@ -595,7 +595,7 @@ fn internal_pages_never_reach_the_engine() {
         "stale page events are ignored"
     );
 
-    h.app.go_back(tab.clone());
+    h.app.send(ardia_ui::HostCommand::GoBack(tab.clone()));
     h.pump();
     assert_eq!(h.url(&tab), "https://news.example/");
     assert_eq!(

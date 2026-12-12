@@ -252,7 +252,7 @@ fn a_tab_dragged_over_top_apps_previews_at_the_drawn_tile_width(cx: &mut TestApp
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     drag_through(&mut visual, from, over);
-    let (over_tiles, target) = with_drag(&window, |s| (s.over_tiles, s.tile_target));
+    let (over_tiles, target) = with_drag(&window, |s| (s.aim.over_tiles, s.tile_target));
     let drawn: Vec<f32> = tile_bounds(&browser, cx, &tiles)
         .iter()
         .map(|b| f32::from(b.size.width) / crate::scale::current())

@@ -1515,7 +1515,11 @@ mod tests {
                 },
             });
             app.pump();
-            app.resolve_permission(id.into(), PermissionResult::Accept, false);
+            app.send(ardia_ui::HostCommand::ResolvePermission {
+                request: id.into(),
+                result: PermissionResult::Accept,
+                remember: false,
+            });
             app.pump();
         };
         let later = || ardia_state::store::now_ms() as f64 + FOLLOW_UP_MS + 1.0;

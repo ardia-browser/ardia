@@ -367,9 +367,13 @@ fn thermal_state() -> Option<&'static str> {
     None
 }
 
-pub fn freeze_context(fields: &mut Map<String, Value>) {
-    if let Some(coordinator) = coordinator() {
-        let state = coordinator.store().snapshot();
+pub const FREEZE_CONTEXT_LOCK_WAIT: Duration = Duration::from_millis(50);
+
+fn coordinator_context(coordinator: &AppCoordinator, fields: &mut Map<String, Value>) {
+    if let Some(state) = coordinator
+        .store()
+        .try_snapshot_for(FREEZE_CONTEXT_LOCK_WAIT)
+    {
         fields.insert("tabs_floor".into(), json!(tabs_floor(state.tabs.len())));
         fields.insert("windows".into(), json!(state.windows.len()));
         fields.insert(
@@ -382,10 +386,19 @@ pub fn freeze_context(fields: &mut Map<String, Value>) {
                 }
             ),
         );
-        fields.insert(
-            "sync_on".into(),
-            json!(coordinator.bridge.lock().sync_status.enabled),
-        );
+    }
+    if let Some(sync_on) = coordinator
+        .bridge
+        .try_lock_for(FREEZE_CONTEXT_LOCK_WAIT)
+        .map(|bridge| bridge.sync_status.enabled)
+    {
+        fields.insert("sync_on".into(), json!(sync_on));
+    }
+}
+
+pub fn freeze_context(fields: &mut Map<String, Value>) {
+    if let Some(coordinator) = coordinator() {
+        coordinator_context(&coordinator, fields);
     }
     fields.insert("memory_pressure".into(), json!(memory_pressure()));
     fields.insert("thermal".into(), json!(thermal_state()));
@@ -1850,6 +1863,43 @@ mod tests {
         let mut unsampled = Map::from_iter([("freeze_thread".to_owned(), json!("main"))]);
         freeze_context(&mut unsampled);
         assert_eq!(unsampled["signature"], "none_main");
+    }
+
+    #[test]
+    fn an_ended_freeze_ahead_of_a_live_one_never_holds_it_behind_the_main_threads_lock() {
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("live-freeze-context"),
+        ));
+        let engine: Arc<dyn ardia_engine::BrowserEngine> =
+            Arc::new(ardia_engine::MockBrowserEngine::started());
+        let coordinator = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        let held = coordinator.bridge.lock();
+        let (done, gathered) = std::sync::mpsc::channel();
+        let reporter = Arc::clone(&coordinator);
+        std::thread::spawn(move || {
+            for _ended_then_live in 0..2 {
+                let mut fields = Map::new();
+                coordinator_context(&reporter, &mut fields);
+                let _ = done.send(fields);
+            }
+        });
+        for report in ["the ended report", "the live report behind it"] {
+            let fields = gathered
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or_else(|_| panic!("{report} waited on the stuck main thread's lock"));
+            assert!(fields.contains_key("tabs_floor"));
+            assert!(!fields.contains_key("sync_on"));
+        }
+        drop(held);
+        let mut free = Map::new();
+        coordinator_context(&coordinator, &mut free);
+        assert_eq!(free["sync_on"], json!(false));
     }
 
     #[test]

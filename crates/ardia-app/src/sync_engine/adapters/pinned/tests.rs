@@ -262,7 +262,7 @@ impl Device {
     }
 
     fn send_closes_since(&self, before: &BrowserState) -> usize {
-        let closes = closed_open_tabs(before, &self.state(), false);
+        let closes = closed_open_tabs(&before.tab_diff_snapshot(), &self.state(), false);
         record_open_tab_closes(&mut self.cx.doc.lock(), &closes);
         closes.len()
     }

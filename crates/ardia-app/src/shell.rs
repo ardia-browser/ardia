@@ -1672,12 +1672,17 @@ impl http_client::HttpClient for BoundedImageHttpClient {
     }
 }
 
+pub const WINDOWS_APP_ID: &str = "Ardia.Browser";
+pub const WINDOWS_APP_NAME: &str = "Ardia";
+
 pub fn install(
     cx: &mut App,
     coordinator: Arc<AppCoordinator>,
     mut wakes: UnboundedReceiver<()>,
     mode: ShellMode,
 ) {
+    #[cfg(target_os = "windows")]
+    cx.set_app_identity(WINDOWS_APP_ID, WINDOWS_APP_NAME);
     let agent = format!("Ardia/{}", crate::cli::current_app_version());
     if let Ok(client) = reqwest_client::ReqwestClient::user_agent(&agent) {
         cx.set_http_client(Arc::new(BoundedImageHttpClient::new(Arc::new(client))));
@@ -2159,6 +2164,26 @@ fn app_window_surface(
 #[cfg(test)]
 mod tests {
     use super::DownloadsQuestion;
+
+    #[test]
+    fn windows_claims_its_app_id_before_any_window_opens() {
+        assert_eq!(super::WINDOWS_APP_ID, "Ardia.Browser");
+        let shell = include_str!("shell.rs");
+        let install = &shell[shell.find(concat!("pub fn ", "install(")).expect("install")..];
+        let claim = install
+            .find(concat!(
+                "cx.set_app_identity(",
+                "WINDOWS_APP_ID, WINDOWS_APP_NAME)"
+            ))
+            .expect("install claims the Windows app id");
+        let first_line = install.find(") {\n").expect("the body") + 4;
+        assert!(
+            install[first_line..claim]
+                .trim()
+                .starts_with(concat!("#[cfg(target_os = ", "\"windows\")]")),
+            "the app id is the first thing install sets, before any window or icon"
+        );
+    }
 
     #[test]
     fn only_a_shown_floating_window_that_is_not_ardias_own_counts_as_floating() {

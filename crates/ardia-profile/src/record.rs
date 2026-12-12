@@ -4,7 +4,6 @@ use std::sync::OnceLock;
 use std::sync::atomic::{
     AtomicU8, AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed, Release, SeqCst},
-    fence,
 };
 use std::time::{Duration, Instant};
 
@@ -1124,7 +1123,7 @@ fn action_in_flight() -> &'static str {
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn main_busy_ended(at_ns: u64) {
     let since = BUSY_SINCE_NS.swap(0, SeqCst);
-    fence(Release);
+    std::sync::atomic::fence(Release);
     if since != 0 {
         freeze::busy_ended(at_ns);
     }
@@ -1210,7 +1209,7 @@ pub(crate) fn main_still_busy(since_ns: u64, now_ns: u64, captured: freeze::Capt
     let period = BUSY_PERIOD.load(Relaxed);
     let culprit = culprit_so_far();
     let input_wait_us = INPUT_WAIT_NS.load(Relaxed) / 1_000;
-    fence(Acquire);
+    std::sync::atomic::fence(Acquire);
     if BUSY_SINCE_NS.load(Relaxed) != since_ns {
         return;
     }

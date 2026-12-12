@@ -418,7 +418,7 @@ ardia browse upload <sel> <files...>
 
 ### ardia browse download
 
-Clicks an element and saves the download it starts. `wait --download [path]` waits for the next download without clicking.
+Clicks an element and saves the download it starts. `wait --download [path]` waits for the next download without clicking. Ardia blocks both on purpose, since saving a download is a browser-wide setting that would reach every profile: they fail with `policy_refused`, and updating Ardia doesn't lift it.
 
 ```text
 ardia browse download <sel> <path>

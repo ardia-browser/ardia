@@ -8523,7 +8523,9 @@ impl Window {
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
-            PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseDown(_)
+            | PlatformInput::FileDrop(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
@@ -8812,14 +8814,15 @@ impl Window {
         if !self.touch_prediction_enabled {
             event.predicted_position = None;
         }
-        let recognized_gestures = self.touch_gestures.handle_event(&event);
+        let now = cx.background_executor().now();
+        let recognized_gestures = self.touch_gestures.handle_event(&event, now);
         if event.phase == crate::TouchPhase::Started
             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
         {
             self.dispatch_recognized_touch_gesture(touch_drag, cx);
         }
         if event.phase == crate::TouchPhase::Started
-            && self.touch_gestures.pending_long_press().is_some()
+            && self.touch_gestures.pending_long_press(now).is_some()
         {
             self.long_press_capture = None;
         }
@@ -8830,7 +8833,7 @@ impl Window {
         }
         if event.phase == crate::TouchPhase::Started {
             self.schedule_long_press_timer(cx);
-        } else if self.touch_gestures.pending_long_press().is_none() {
+        } else if self.touch_gestures.pending_long_press(now).is_none() {
             self.long_press_timer.take();
         }
         // The platform's touch-release handler may inspect the input handler
@@ -8909,7 +8912,10 @@ impl Window {
 
     fn schedule_long_press_timer(&mut self, cx: &mut App) {
         self.long_press_timer.take();
-        let Some((touch_id, duration)) = self.touch_gestures.pending_long_press() else {
+        let Some((touch_id, duration)) = self
+            .touch_gestures
+            .pending_long_press(cx.background_executor().now())
+        else {
             return;
         };
         self.long_press_timer = Some(self.spawn(cx, async move |cx| {
@@ -8932,7 +8938,10 @@ impl Window {
 
     fn schedule_touch_momentum_tick(&mut self) {
         self.on_next_frame(|window, cx| {
-            if let Some(gesture) = window.touch_gestures.tick_momentum() {
+            if let Some(gesture) = window
+                .touch_gestures
+                .tick_momentum(cx.background_executor().now())
+            {
                 window.dispatch_momentum_gesture(gesture, cx);
             }
             if window.touch_gestures.has_momentum() {
@@ -12922,7 +12931,9 @@ mod tests {
         assert_eq!(change_to(WindowAppearance::Light, cx), 1);
         assert_eq!(notices.get(), 3);
         assert_eq!(
-            window.update(cx, |_, window, _| window.appearance()).unwrap(),
+            window
+                .update(cx, |_, window, _| window.appearance())
+                .unwrap(),
             WindowAppearance::Light
         );
     }

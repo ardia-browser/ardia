@@ -2,6 +2,8 @@ use std::time::Instant;
 
 use ardia_theme::motion::Spring;
 
+use crate::sidebar::motion_clock;
+
 pub const SNAPPY: Spring = Spring::new(0.2, 0.9);
 pub const SMOOTH: Spring = Spring::new(0.4, 0.85);
 pub const SETTLE_EPSILON: f64 = 0.001;
@@ -49,7 +51,7 @@ impl Tween {
         Tween {
             from: value,
             to: value,
-            start: Instant::now(),
+            start: motion_clock::now(),
             curve: Curve::EaseOut(0.0),
         }
     }

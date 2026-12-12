@@ -1,9 +1,5 @@
-#![cfg_attr(
-    not(target_os = "macos"),
-    allow(dead_code, unused_imports, unused_variables, unused_mut)
-)]
-
 pub mod acted_full_screen;
+pub mod adaptive_dark;
 pub mod adopt;
 pub mod app_commands;
 pub mod app_icon_choice;
@@ -67,6 +63,7 @@ pub(crate) mod fs_modes;
 pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;
+pub mod handoff;
 pub mod held_keys;
 pub mod hidden_frames;
 pub mod hidden_pages;
@@ -101,6 +98,8 @@ pub mod linux_page_keys;
 pub mod linux_update_kind;
 #[cfg(target_os = "linux")]
 pub mod linux_updates;
+#[cfg(test)]
+mod little_ardia_prompts_tests;
 pub mod little_handoff;
 pub mod live;
 pub mod load_focus;
@@ -125,6 +124,8 @@ pub mod native_ui;
 pub mod net;
 pub mod new_tab_links;
 pub mod new_tab_pages;
+#[cfg(target_os = "macos")]
+pub mod note_center;
 pub mod notifications;
 pub mod ntp_extras;
 pub mod onboarding_doc;
@@ -144,6 +145,9 @@ pub mod page_swipe;
 mod page_window_drag;
 pub mod page_zoom;
 pub mod password_app_pairing;
+#[cfg(test)]
+mod password_saving_tests;
+pub mod path_picker;
 pub mod peek_links;
 pub mod pin_handoff;
 pub mod pip_activation;
@@ -154,6 +158,7 @@ pub mod policy;
 #[cfg(unix)]
 pub(crate) mod posix;
 pub mod power_up;
+pub mod premain;
 pub mod private_folder;
 pub mod private_pasteboard;
 pub mod profile_sync;

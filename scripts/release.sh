@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release.sh <version> [--rc] [--phased <seconds>] [--phase build|sign|check]  (a -nightly.<n> version is a nightly; it builds the GPUI app in GPUI_TREE, this checkout by default, nightly only; ARDIA_ARCH=x86_64 builds the Intel app into dist/<version>-x86_64 with arch-named assets and appcast-x86_64.xml)"
+usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release.sh <version> [--rc] [--phased <seconds>] [--phase build|sign|check]  (<major>.<minor>.<patch> is a stable, a -nightly.<n> version a nightly; either builds the GPUI app in GPUI_TREE, this checkout by default; ARDIA_ARCH=x86_64 builds the Intel app into dist/<version>-x86_64 with arch-named assets and appcast-x86_64.xml)"
 version="${1:?$usage}"
 shift
 rc=0
@@ -48,7 +48,6 @@ if [ "$phase" = sign ] || [ "$phase" = check ]; then
   archived_kind="$(plutil -extract ArdiaMacApp raw "$built_app/Contents/Info.plist" 2>/dev/null || echo "no GPUI")"
   [ "$archived_kind" = gpui ] || die "the build at $built_app isn't the GPUI app (ArdiaMacApp is $archived_kind)"
 fi
-[ "$channel" = nightly ] || { echo "error: the GPUI app ships as a nightly only until a GPUI perf gate exists and the owner moves stable to it" >&2; exit 1; }
 
 if [ "$phase" = check ]; then
   [ -d "$app" ] || die "no $app: run --phase sign first"
@@ -330,6 +329,8 @@ echo
 [ "$rc" = 1 ] && echo "Release candidate: never publish dist/$version-rc$arch_suffix."
 [ "$channel" = nightly ] && [ "$rc" = 0 ] && [ "$arch" = arm64 ] && echo "Nightly: publish it with .claude/skills/release/scripts/publish.sh $version (a prerelease; the feed and ardia.dev/nightly follow)."
 [ "$channel" = nightly ] && [ "$rc" = 0 ] && [ "$arch" != arm64 ] && echo "Intel nightly: after the Apple Silicon one is published, add it with ARDIA_ARCH=$arch .claude/skills/release/scripts/publish.sh $version ($feed_name and ardia.dev/nightly-intel follow)."
+[ "$channel" = stable ] && [ "$rc" = 0 ] && [ "$arch" = arm64 ] && echo "Stable: gate it with scripts/benchmarks/desktop/stable-gate.sh against the previous stable, then publish it with .claude/skills/release/scripts/publish.sh $version (latest; the feed, the ardia cask and ardia.dev follow)."
+[ "$channel" = stable ] && [ "$rc" = 0 ] && [ "$arch" != arm64 ] && echo "Intel stable: after the Apple Silicon one is published and latest, add it with ARDIA_ARCH=$arch .claude/skills/release/scripts/publish.sh $version ($feed_name and the Intel download follow)."
 [ "$phase" = sign ] && echo "Not launched yet: remove the signing keys, then run the launch check (--phase check)."
 [ -n "$phased" ] && echo "Phased rollout: $phased s between steps (the appcast item has phasedRolloutInterval; the whole release takes $((phased * 7)) s)."
 du -sh "$app" "$dist/$stem.dmg" "$dist/$stem.zip" "$dist/$feed_name" "$dist/release-notes.md"

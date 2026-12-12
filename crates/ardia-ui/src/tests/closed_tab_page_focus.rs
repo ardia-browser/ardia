@@ -1,42 +1,12 @@
-use std::time::Duration;
-
 use ardia_state::model::Orientation;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, TabId};
-use gpui::{AppContext as _, Focusable as _, TestAppContext};
+use gpui::{Focusable as _, TestAppContext};
 
-use super::support::Browser;
+use super::support::{
+    Browser, outlast_page_focus_wait, page_holds_focus, retry_frames, sleep_frames as frames,
+};
 use crate::host::UiHost as _;
-use crate::window::browser_window::{PAGE_FOCUS_RESTORE_WINDOW, PAGE_FOCUS_RETRY};
-
-const FRAME: Duration = Duration::from_micros(16_667);
-
-fn frames(browser: &Browser, cx: &mut TestAppContext, count: usize) {
-    for _ in 0..count {
-        std::thread::sleep(FRAME);
-        cx.executor().advance_clock(FRAME);
-        cx.update_window(browser.handle.into(), |_, window, cx| {
-            window.simulate_next_frame(cx);
-        })
-        .expect("the window is open");
-        cx.run_until_parked();
-    }
-}
-
-fn retry_frames() -> usize {
-    (PAGE_FOCUS_RETRY.as_micros() / FRAME.as_micros()) as usize + 3
-}
-
-fn page_holds_focus(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> bool {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.natives
-                .focus_handle(tab, cx)
-                .is_some_and(|handle| handle.is_focused(window))
-        })
-        .expect("the window is open")
-}
 
 fn any_page_holds_focus(browser: &Browser, cx: &mut TestAppContext) -> bool {
     browser
@@ -62,7 +32,7 @@ fn pages_with_views(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabI
         .collect();
     browser.redraw(cx);
     browser.settle_rows(cx);
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     frames(&browser, cx, retry_frames());
     (browser, tabs)
 }

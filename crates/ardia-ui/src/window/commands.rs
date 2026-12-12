@@ -15,6 +15,7 @@ use crate::msg::{FindMsg, Msg, RenameTarget};
 use crate::pages::{OpenPlan, PageKind, plan_open};
 use crate::popovers::menu_items::link_text;
 use crate::settings::SettingsDestination;
+use crate::sidebar::motion_clock;
 use crate::window::browser_window::BrowserWindowView;
 
 fn is_web_page(url: &str) -> bool {
@@ -208,6 +209,7 @@ impl BrowserWindowView {
             return Some(page.clone());
         }
         if command.acts_on_peek()
+            && command != Command::ToggleAdaptiveDarkModeForSite
             && let Some(page) = self.focused_viewport_tab()
         {
             ardia_telemetry::counts::count("tab_viewport_page_commands");
@@ -239,7 +241,7 @@ impl BrowserWindowView {
                 self.push_toast(
                     crate::popovers::toast::copied(
                         format!("Copied {} Links", refs.len()),
-                        ardia_state::store::now_ms(),
+                        crate::sidebar::motion_clock::now_ms(),
                     ),
                     window,
                     cx,
@@ -268,7 +270,7 @@ impl BrowserWindowView {
                 .toast_copied_url(tab.id.clone(), message.to_owned())
             {
                 self.push_toast(
-                    crate::popovers::toast::copied(message, ardia_state::store::now_ms()),
+                    crate::popovers::toast::copied(message, crate::sidebar::motion_clock::now_ms()),
                     window,
                     cx,
                 );
@@ -306,7 +308,9 @@ impl BrowserWindowView {
             .is_some_and(|w| w.kind == WindowKind::Incognito);
         let settings = &self.state.settings;
         match command {
-            Command::SetBookmarksBar | Command::ToggleBookmarksBar => incognito,
+            Command::SetBookmarksBar
+            | Command::ToggleBookmarksBar
+            | Command::ToggleAdaptiveDarkModeForSite => incognito,
             Command::ToggleCompactToolbar => {
                 settings.minimalism_mode
                     || (self.state.tab_layout(self.window_id.as_str()) == TabLayout::Sidebar
@@ -634,6 +638,15 @@ impl BrowserWindowView {
         if id == crate::sidebar::strip_modes::STRIP_LIST_COMMAND {
             ardia_telemetry::counts::count("tab_strip_list_opens_from_count");
             crate::sidebar::search_tabs::open(self, window, cx);
+            return;
+        }
+        if crate::plugins::commands::is_action(id) {
+            let private = crate::chrome_slots::private_window(self.window_id.as_str())
+                || self
+                    .state
+                    .window(self.window_id.as_str())
+                    .is_some_and(|w| w.kind == WindowKind::Incognito);
+            crate::plugins::commands::run_action(id, private, cx);
             return;
         }
         if let Some(run) = crate::omnibox::organize::run(&self.state, self.window_id.as_str(), id) {
@@ -1059,7 +1072,7 @@ impl BrowserWindowView {
                     &self.state,
                     window_id.as_str(),
                     arg == Some("backward"),
-                    std::time::Instant::now(),
+                    motion_clock::now(),
                 ) {
                     crate::sidebar::tab_switcher::Step::Activate(tab) => {
                         self.dispatch(Action::ActivateTab { tab }, window, cx)
@@ -1301,7 +1314,9 @@ impl BrowserWindowView {
             }
             Command::ManageBookmarks => self.open_internal(PageKind::Bookmarks, window, cx),
             Command::ToggleSidebar => {
-                self.dispatch(Action::ToggleSidebar { window: window_id }, window, cx)
+                if !self.dismiss_full_screen_peek(window, cx) {
+                    self.dispatch(Action::ToggleSidebar { window: window_id }, window, cx)
+                }
             }
             Command::ToggleTabLayout => {
                 let layout = match self.state.tab_layout(window_id.as_str()) {
@@ -1561,6 +1576,15 @@ impl BrowserWindowView {
                     self.host.toggle_reader(tab);
                 }
             }
+            Command::ToggleAdaptiveDarkModeForSite => {
+                if let Some(tab) = tab {
+                    self.site_msg(
+                        crate::site::SiteMsg::ToggleAdaptiveDarkMode(tab),
+                        window,
+                        cx,
+                    );
+                }
+            }
             Command::TogglePageEngine => {
                 if let Some(tab) = arg
                     .map(ardia_state::TabId::new)
@@ -1602,6 +1626,7 @@ impl BrowserWindowView {
             | Command::SetBookmarksBar
             | Command::ToggleCompactToolbar
             | Command::ToggleFullUrl
+            | Command::ToggleAdaptiveDarkMode
             | Command::ToggleJavaScriptFromAppleEvents
             | Command::ToggleMinimalism => {
                 log::debug!("{id} needs a choice the window doesn't have")

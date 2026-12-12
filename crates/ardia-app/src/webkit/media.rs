@@ -90,6 +90,19 @@ pub fn tab_in_sight(
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub fn back_on_tab(
+    user_in: bool,
+    window: Option<usize>,
+    key: Option<usize>,
+    owner: impl Fn(usize) -> Option<usize>,
+) -> bool {
+    let Some(window) = window.filter(|_| user_in) else {
+        return false;
+    };
+    std::iter::successors(key, |&key| owner(key)).any(|key| key == window)
+}
+
 #[derive(Debug, Default)]
 pub struct WindowSights {
     seen: HashMap<usize, bool>,
@@ -374,13 +387,13 @@ impl AutoPip {
     pub fn sight(
         &mut self,
         now_seen: bool,
-        user_in: bool,
+        on_tab: bool,
         inline: bool,
         enabled: bool,
         playing: bool,
     ) -> SightAction {
         if self.held_until_back {
-            if !(now_seen && user_in) {
+            if !(now_seen && on_tab) {
                 return SightAction::None;
             }
             self.held_until_back = false;
@@ -686,8 +699,43 @@ mod sight {
         fn ardia_pip_user_in_another_app() -> bool;
     }
 
-    pub fn user_in() -> bool {
+    fn user_in() -> bool {
         !unsafe { ardia_pip_user_in_another_app() }
+    }
+
+    pub fn on_tab(tab: &TabId) -> bool {
+        let Some(web) = crate::webkit::page::web_of(tab) else {
+            return false;
+        };
+        let Some(apps) = AnyClass::get(c"NSApplication") else {
+            return false;
+        };
+        unsafe {
+            let app: *mut AnyObject = msg_send![apps, sharedApplication];
+            if app.is_null() {
+                return false;
+            }
+            let window: *mut AnyObject = msg_send![&*web, window];
+            let key: *mut AnyObject = msg_send![app, keyWindow];
+            super::back_on_tab(
+                user_in(),
+                (!window.is_null()).then_some(window as usize),
+                (!key.is_null()).then_some(key as usize),
+                |key| owner_window(key as *mut AnyObject),
+            )
+        }
+    }
+
+    fn owner_window(window: *mut AnyObject) -> Option<usize> {
+        unsafe {
+            let parent: *mut AnyObject = msg_send![window, parentWindow];
+            let owner: *mut AnyObject = if parent.is_null() {
+                msg_send![window, sheetParent]
+            } else {
+                parent
+            };
+            (!owner.is_null()).then_some(owner as usize)
+        }
     }
 
     type SightChanged = std::rc::Rc<dyn Fn(bool)>;
@@ -777,6 +825,7 @@ mod sight {
                     ("NSWindowDidMiniaturizeNotification", Scope::Window),
                     ("NSWindowDidDeminiaturizeNotification", Scope::Window),
                     ("NSWindowWillCloseNotification", Scope::Closing),
+                    ("NSWindowDidBecomeKeyNotification", Scope::Key),
                     ("NSApplicationDidHideNotification", Scope::App),
                     ("NSApplicationDidUnhideNotification", Scope::App),
                     ("NSApplicationDidResignActiveNotification", Scope::App),
@@ -798,6 +847,7 @@ mod sight {
                                 SIGHTS.with(|sights| sights.borrow_mut().forget(object as usize))
                             }
                             Scope::App | Scope::BecameActive => note_every_window(),
+                            Scope::Key => {}
                         }
                         changed(matches!(scope, Scope::BecameActive))
                     });
@@ -818,6 +868,7 @@ mod sight {
     enum Scope {
         Window,
         Closing,
+        Key,
         App,
         BecameActive,
     }
@@ -839,7 +890,7 @@ mod sight {
         None
     }
 
-    pub fn user_in() -> bool {
+    pub fn on_tab(_: &TabId) -> bool {
         true
     }
 
@@ -1232,7 +1283,7 @@ impl AppCoordinator {
         let held_in_full_screen = sight::held_in_full_screen(tab, full_screen_state);
         let view_seen = sight::seen(tab);
         let hosted = self.config.hosts_native_windows;
-        let user_in = sight::user_in();
+        let on_tab = sight::on_tab(tab);
         let Some(seen) = tab_in_sight(
             shown_in_window,
             held_in_full_screen,
@@ -1318,7 +1369,7 @@ impl AppCoordinator {
             }
             let action = media.rule.sight(
                 seen,
-                user_in,
+                on_tab,
                 held_in_full_screen.is_none(),
                 enabled,
                 playing,
@@ -1456,8 +1507,8 @@ mod tests {
         }
 
         fn aways(&mut self, steps: &[(bool, bool, SightAction)]) -> &mut Self {
-            for &(seen, user_in, exp) in steps {
-                assert_eq!(self.0.sight(seen, user_in, true, true, true), exp);
+            for &(seen, on_tab, exp) in steps {
+                assert_eq!(self.0.sight(seen, on_tab, true, true, true), exp);
             }
             self
         }
@@ -1632,6 +1683,71 @@ mod tests {
         p.0.requested_close_failed();
         assert!(!p.0.close_asked);
         p.held(false, true);
+    }
+
+    const TAB_WINDOW: usize = 1;
+    const OTHER_WINDOW: usize = 2;
+    const PANEL_ON_TAB: usize = 3;
+    const SHEET_ON_PANEL: usize = 4;
+    const SHEET_ON_OTHER: usize = 5;
+    const SHEET_ON_TAB: usize = 6;
+
+    fn owner_of(window: usize) -> Option<usize> {
+        match window {
+            PANEL_ON_TAB | SHEET_ON_TAB => Some(TAB_WINDOW),
+            SHEET_ON_PANEL => Some(PANEL_ON_TAB),
+            SHEET_ON_OTHER => Some(OTHER_WINDOW),
+            _ => None,
+        }
+    }
+
+    fn key_on_tab(key: Option<usize>) -> bool {
+        back_on_tab(true, Some(TAB_WINDOW), key, owner_of)
+    }
+
+    fn on_tab(user_in: bool, key: Option<usize>) -> bool {
+        back_on_tab(user_in, Some(TAB_WINDOW), key, owner_of)
+    }
+
+    #[test]
+    fn the_tab_window_is_key_when_it_or_a_panel_or_sheet_on_it_holds_the_key() {
+        for key in [TAB_WINDOW, PANEL_ON_TAB, SHEET_ON_PANEL, SHEET_ON_TAB] {
+            assert!(key_on_tab(Some(key)));
+        }
+        for key in [OTHER_WINDOW, SHEET_ON_OTHER] {
+            assert!(!key_on_tab(Some(key)));
+        }
+        assert!(!key_on_tab(None));
+        assert!(!back_on_tab(true, None, Some(TAB_WINDOW), owner_of));
+        assert!(!on_tab(false, Some(TAB_WINDOW)));
+    }
+
+    #[test]
+    fn a_pip_closed_while_away_stays_held_through_another_ardia_window_until_back_on_the_tab() {
+        let mut p = Pip::open_away();
+        p.held(false, true);
+        p.aways(&[
+            (true, on_tab(true, Some(OTHER_WINDOW)), Nothing),
+            (false, on_tab(false, None), Nothing),
+            (true, on_tab(true, Some(SHEET_ON_OTHER)), Nothing),
+            (false, on_tab(false, None), Nothing),
+            (true, on_tab(false, Some(TAB_WINDOW)), Nothing),
+            (false, on_tab(true, Some(TAB_WINDOW)), Nothing),
+        ]);
+        assert!(p.0.held_until_back());
+        p.aways(&[(true, on_tab(true, Some(TAB_WINDOW)), Nothing)]);
+        assert!(!p.0.held_until_back());
+        p.aways(&[(false, on_tab(false, None), Open)]);
+
+        for key in [PANEL_ON_TAB, SHEET_ON_TAB, SHEET_ON_PANEL] {
+            let mut p = Pip::open_away();
+            p.held(false, true)
+                .aways(&[(true, on_tab(true, Some(OTHER_WINDOW)), Nothing)]);
+            assert!(p.0.held_until_back());
+            p.aways(&[(true, on_tab(true, Some(key)), Nothing)]);
+            assert!(!p.0.held_until_back());
+            p.aways(&[(false, on_tab(false, None), Open)]);
+        }
     }
 
     #[test]

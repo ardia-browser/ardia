@@ -73,6 +73,7 @@ pub enum HostCall {
     Update(UpdateCommand),
     PluginCommand(String, crate::host::PluginCommand),
     TurnPluginOff(String),
+    TurnPluginOn(String),
     RefreshSitePanel(TabId),
     Replace {
         tab: TabId,
@@ -200,6 +201,10 @@ pub enum HostCall {
         profile: ProfileId,
         request: ClearBrowsingData,
     },
+    ClearContainerData {
+        profile: ProfileId,
+        container: ardia_state::ContainerId,
+    },
     ShowMenu(Vec<NativeMenuItem>),
     SetDownloads {
         profiles: Vec<ProfileId>,
@@ -266,6 +271,18 @@ pub enum HostCall {
     },
     StopProgramControl,
     DismissControlPill,
+    AnswerHandoff {
+        tab: TabId,
+        id: String,
+        done: bool,
+    },
+    TakeOverHandoff {
+        tab: TabId,
+        id: String,
+    },
+    FocusPage {
+        tab: TabId,
+    },
 }
 
 type PopupRecord = (String, String, usize, (f32, f32), bool);
@@ -289,6 +306,7 @@ pub struct Staged {
     pub ntp_extras: Option<ardia_state::ntp_extras::NtpExtras>,
     pub navigation: HashMap<TabId, Vec<crate::window::page_overlays::NavigationStep>>,
     pub program_control: Option<crate::window::page_overlays::ProgramControl>,
+    pub program_control_note: Option<String>,
     pub open_at_login: Option<crate::host::LoginItemState>,
     pub app_icons: Vec<crate::host::AppIconChoice>,
     pub app_icon_note: Option<&'static str>,
@@ -308,6 +326,7 @@ struct Recorded {
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
     mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     page_presses: std::collections::HashSet<WindowId>,
+    agent_tabs: std::collections::HashSet<TabId>,
     inert_pages: std::collections::HashSet<WindowId>,
     tab_pictures: HashMap<TabId, Arc<gpui::RenderImage>>,
     retired_tab_pictures: Vec<Arc<gpui::RenderImage>>,
@@ -318,6 +337,7 @@ struct Recorded {
     switcher_keys_up: bool,
     launch_cards: std::collections::HashSet<TabId>,
     user_zooms: Vec<(WindowId, TabId)>,
+    sidebar_edges: HashMap<WindowId, crate::sidebar::edge_peek::SidebarEdgeSink>,
     calls: Vec<HostCall>,
     report: Option<Arc<crate::report::state::ReportView>>,
     official_plugins: Option<Vec<crate::host::OfficialPlugin>>,
@@ -326,6 +346,8 @@ struct Recorded {
     pending_update: Option<crate::host::PendingUpdate>,
     staged: Staged,
     plugin_details: Vec<crate::host::PluginDetail>,
+    access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
+    plugin_programs: Vec<crate::plugins::model::PluginPrograms>,
     official_failure: Option<String>,
     site_pages: HashMap<TabId, crate::site::SitePage>,
     site_panels: HashMap<TabId, crate::site::SitePanel>,
@@ -436,6 +458,15 @@ pub fn fresh_state() -> BrowserState {
 }
 
 impl MockUiHost {
+    pub fn native_sidebar_edge(
+        &self,
+        window: &WindowId,
+        event: crate::sidebar::edge_peek::SidebarEdgeEvent,
+    ) -> bool {
+        let sink = self.recorded.lock().sidebar_edges.get(window).cloned();
+        sink.map(|sink| sink(event)).is_some()
+    }
+
     pub fn enable_page_slots(&self) {
         self.recorded.lock().tracks_page_slots = true;
     }
@@ -756,6 +787,17 @@ impl MockUiHost {
         self.recorded.lock().plugin_details = details;
     }
 
+    pub fn set_plugin_programs(&self, programs: Vec<crate::plugins::model::PluginPrograms>) {
+        self.recorded.lock().plugin_programs = programs;
+    }
+
+    pub fn set_access_disclosures(
+        &self,
+        disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
+    ) {
+        self.recorded.lock().access_disclosures = disclosures;
+    }
+
     pub fn set_official_plugins(
         &self,
         plugins: Option<Vec<crate::host::OfficialPlugin>>,
@@ -809,10 +851,6 @@ impl MockUiHost {
 
     pub fn take_calls(&self) -> Vec<HostCall> {
         std::mem::take(&mut self.recorded.lock().calls)
-    }
-
-    pub fn set_find_matches(&self, count: u32) {
-        self.recorded.lock().find_matches = count;
     }
 
     pub fn set_icon_theme(&self, tab: TabId, theme: IconTheme) {
@@ -916,6 +954,17 @@ impl MockUiHost {
 
     pub fn set_page_overlay(&self, tab: TabId, overlay: crate::window::page_overlays::PageOverlay) {
         self.recorded.lock().page_overlays.insert(tab, overlay);
+    }
+
+    pub fn set_agent_holds(&self, tab: TabId, held: bool) {
+        let mut recorded = self.recorded.lock();
+        if held {
+            recorded.agent_tabs.insert(tab);
+        } else {
+            recorded.agent_tabs.remove(&tab);
+        }
+        drop(recorded);
+        self.signal.emit(HostTopics::PAGE);
     }
 
     pub fn refuse_page_focus(&self, tab: TabId) {
@@ -1114,10 +1163,6 @@ impl MockUiHost {
         self.recorded.lock().prompt_answer = answer;
     }
 
-    pub fn set_arc_themes(&self, themes: Vec<crate::host::ArcThemeChoice>) {
-        self.recorded.lock().arc_themes = themes;
-    }
-
     pub fn set_confirm_answer(&self, answer: bool) {
         self.recorded.lock().confirm_answer = answer;
     }
@@ -1210,6 +1255,22 @@ impl MockUiHost {
 }
 
 impl UiHost for MockUiHost {
+    fn watch_sidebar_edge(
+        &self,
+        _window: &gpui::Window,
+        window_id: WindowId,
+        watch: Option<(
+            crate::sidebar::edge_peek::SidebarEdgeWatch,
+            crate::sidebar::edge_peek::SidebarEdgeSink,
+        )>,
+    ) {
+        let mut recorded = self.recorded.lock();
+        match watch {
+            Some((_, sink)) => recorded.sidebar_edges.insert(window_id, sink),
+            None => recorded.sidebar_edges.remove(&window_id),
+        };
+    }
+
     fn live_command(&self, command: ardia_state::live::LiveCommand) {
         self.record(HostCall::Live(command));
     }
@@ -1254,12 +1315,28 @@ impl UiHost for MockUiHost {
         self.staged().program_control.unwrap_or_default()
     }
 
+    fn program_control_note(&self) -> Option<String> {
+        self.staged().program_control_note
+    }
+
     fn stop_program_control(&self) {
         self.record(HostCall::StopProgramControl);
     }
 
     fn dismiss_control_pill(&self) {
         self.record(HostCall::DismissControlPill);
+    }
+
+    fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
+        self.record(HostCall::AnswerHandoff { tab, id, done });
+    }
+
+    fn take_over_handoff(&self, tab: TabId, id: String) {
+        self.record(HostCall::TakeOverHandoff { tab, id });
+    }
+
+    fn agent_holds(&self, tab_id: &TabId) -> bool {
+        self.recorded.lock().agent_tabs.contains(tab_id)
     }
 
     fn file_icon(&self, path: &str, _points: f32) -> Option<Arc<gpui::Image>> {
@@ -1458,6 +1535,22 @@ impl UiHost for MockUiHost {
             .lock()
             .calls
             .push(HostCall::TurnPluginOff(name));
+    }
+
+    fn turn_plugin_on(&self, name: String, reviewed: String) {
+        let _ = reviewed;
+        self.recorded
+            .lock()
+            .calls
+            .push(HostCall::TurnPluginOn(name));
+    }
+
+    fn plugin_programs(&self) -> Vec<crate::plugins::model::PluginPrograms> {
+        self.recorded.lock().plugin_programs.clone()
+    }
+
+    fn access_disclosures(&self) -> Vec<crate::plugins::disclosure::AccessDisclosure> {
+        self.recorded.lock().access_disclosures.clone()
     }
 
     fn official_plugins(&self) -> Option<Vec<crate::host::OfficialPlugin>> {
@@ -1908,10 +2001,14 @@ impl UiHost for MockUiHost {
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
-        let mut recorded = self.recorded.lock();
-        recorded.page_focus_asks.push(tab_id.clone());
-        let (page, _) = *recorded.views.get(&tab_id)?;
-        (page != 0).then(|| !recorded.page_focus_refused.contains(&tab_id))
+        let (page, refused) = {
+            let mut recorded = self.recorded.lock();
+            recorded.page_focus_asks.push(tab_id.clone());
+            let (page, _) = *recorded.views.get(&tab_id)?;
+            (page, recorded.page_focus_refused.contains(&tab_id))
+        };
+        self.record(HostCall::FocusPage { tab: tab_id });
+        (page != 0).then_some(!refused)
     }
 
     fn icon_theme_for(&self, tab_id: TabId) -> Option<IconTheme> {
@@ -2512,6 +2609,20 @@ impl UiHost for MockUiHost {
                 until: request.started_at,
             });
         }
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let _ = answer.send(true);
+        reply
+    }
+
+    fn clear_container_data(
+        &self,
+        profile_id: ProfileId,
+        container: ardia_state::ContainerId,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        self.record(HostCall::ClearContainerData {
+            profile: profile_id,
+            container,
+        });
         let (answer, reply) = futures::channel::oneshot::channel();
         let _ = answer.send(true);
         reply

@@ -695,14 +695,6 @@ impl BrowserStore {
         self.shared.wake.notify_all();
     }
 
-    pub fn saves_abandoned(&self) -> bool {
-        self.shared.queue.lock().abandoned
-    }
-
-    pub fn saves_held(&self) -> bool {
-        self.shared.queue.lock().held
-    }
-
     pub fn abandon_unsaved(&self, wait: Duration) -> bool {
         let deadline = Instant::now() + wait;
         let mut queue = self.shared.queue.lock();

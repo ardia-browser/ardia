@@ -3,6 +3,7 @@ use crate::control_approvals::StoredApproval;
 pub const TEST_ENV: &str = "ARDIA_TEST";
 pub const DOORBELL_TEST_KEY: &str = "controlDoorbell";
 pub const DOORBELL_SHOWN_IN_BACKGROUND: &str = "shown";
+pub const HANDOFF_TEST_KEY: &str = "controlHandoff";
 pub const HALF_HOUR_SECONDS: f64 = 30.0 * 60.0;
 const NAME_LIMIT: usize = 64;
 const DEVELOPER_LIMIT: usize = 80;
@@ -41,7 +42,19 @@ impl ControlPeer {
         }
     }
 
+    pub fn acts_for_others(&self) -> bool {
+        self.path.as_deref().is_some_and(acts_for_others)
+            || self
+                .identifier
+                .as_deref()
+                .and_then(|identifier| identifier.rsplit('.').next())
+                .is_some_and(acts_for_others)
+    }
+
     pub fn approval_key(&self) -> Option<String> {
+        if self.acts_for_others() {
+            return None;
+        }
         let identifier = self.identifier.as_deref().filter(|id| !id.is_empty());
         match &self.signer {
             Signer::Team(team) => identifier.map(|id| format!("team:{team}:{id}")),
@@ -173,6 +186,7 @@ pub struct Policy {
     pub own_executable: Option<String>,
     pub same_user_is_enough: bool,
     pub shown_in_background: bool,
+    pub handoff_in_background: bool,
 }
 
 impl Policy {
@@ -191,6 +205,11 @@ impl Policy {
             own_executable: own_executable(),
             same_user_is_enough: test_instance && !doorbell_test.as_deref().is_some_and(truthy),
             shown_in_background: doorbell_test.as_deref() == Some(DOORBELL_SHOWN_IN_BACKGROUND),
+            handoff_in_background: test
+                .filter(|_| test_instance)
+                .and_then(|text| test_value(text, HANDOFF_TEST_KEY))
+                .as_deref()
+                == Some(DOORBELL_SHOWN_IN_BACKGROUND),
         }
     }
 
@@ -353,20 +372,12 @@ pub fn started_of(token: &PeerToken) -> u64 {
 #[cfg(target_os = "linux")]
 const EXECUTABLE_HASH_LIMIT: u64 = 512 * 1024 * 1024;
 
-#[cfg(target_os = "linux")]
-const CODE_RUNNERS: &[&str] = &[
-    "sh",
-    "ash",
-    "bash",
-    "dash",
-    "zsh",
-    "ksh",
-    "mksh",
-    "fish",
-    "tcsh",
-    "csh",
-    "busybox",
+const SHELLS: &[&str] = &[
+    "sh", "ash", "bash", "dash", "zsh", "ksh", "mksh", "fish", "tcsh", "csh", "busybox", "toybox",
     "env",
+];
+
+const INTERPRETERS: &[&str] = &[
     "python",
     "pypy",
     "node",
@@ -383,7 +394,10 @@ const CODE_RUNNERS: &[&str] = &[
     "luajit",
     "tclsh",
     "wish",
+    "expect",
     "java",
+    "mono",
+    "dotnet",
     "pwsh",
     "rscript",
     "julia",
@@ -394,40 +408,77 @@ const CODE_RUNNERS: &[&str] = &[
     "escript",
     "erl",
     "elixir",
+    "osascript",
+    "swift",
+    "swift-frontend",
+];
+
+const CODE_HOSTS: &[&str] = &[
     "valgrind",
     "gdb",
     "gdb-multiarch",
     "lldb",
+    "electron",
+    "box64",
+    "box86",
+    "fex",
+    "fexinterpreter",
+    "fexloader",
+    "fexbash",
+    "rosetta",
+    "wine",
+    "wine-preloader",
+    "wine64-preloader",
 ];
 
-#[cfg(target_os = "linux")]
+const RELAYS: &[&str] = &[
+    "socat",
+    "nc",
+    "ncat",
+    "netcat",
+    "websocat",
+    "curl",
+    "ssh",
+    "sshd",
+    "sshd-session",
+    "sshd-auth",
+    "dropbear",
+    "dbclient",
+    "systemd-socket-proxyd",
+];
+
+const LOADER_AND_EMULATOR_PREFIXES: &[&str] = &["ld-", "ld.so", "qemu-"];
+
 const ABI_LETTERS: &[char] = &['t', 'd', 'm', 'u'];
 
-#[cfg(target_os = "linux")]
-fn runner_family(name: &str) -> &str {
-    let stem = name.split('.').next().unwrap_or(name);
-    let mut family = stem.strip_suffix("-dbg").unwrap_or(stem);
-    loop {
-        let trimmed =
-            family.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '_'));
-        let unsuffixed = trimmed.trim_end_matches(ABI_LETTERS);
-        if unsuffixed.len() == trimmed.len()
-            || trimmed.len() - unsuffixed.len() > 2
-            || !unsuffixed.ends_with(|c: char| c.is_ascii_digit())
-        {
-            return trimmed;
-        }
-        family = unsuffixed;
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub fn runs_code_it_is_given(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    if name.starts_with("ld-") || name.starts_with("ld.so") || name.starts_with("qemu-") {
+fn is_version_suffix(rest: &str) -> bool {
+    let rest = rest.strip_suffix("-dbg").unwrap_or(rest);
+    if rest.is_empty() {
         return true;
     }
-    CODE_RUNNERS.contains(&runner_family(&name))
+    let numbered = rest.strip_prefix(['-', '_']).unwrap_or(rest);
+    let unsuffixed = numbered.trim_end_matches(ABI_LETTERS);
+    numbered.len() - unsuffixed.len() <= 2
+        && unsuffixed.starts_with(|c: char| c.is_ascii_digit())
+        && unsuffixed.ends_with(|c: char| c.is_ascii_digit())
+        && unsuffixed
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '-' | '_'))
+}
+
+pub fn acts_for_others(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    if LOADER_AND_EMULATOR_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+    {
+        return true;
+    }
+    let stem = name.split('.').next().unwrap_or(&name);
+    [SHELLS, INTERPRETERS, CODE_HOSTS, RELAYS]
+        .iter()
+        .flat_map(|names| names.iter())
+        .any(|root| stem.strip_prefix(root).is_some_and(is_version_suffix))
 }
 
 #[cfg(target_os = "linux")]
@@ -447,7 +498,7 @@ mod linux {
     const READ_CHUNK: usize = 64 * 1024;
 
     pub(super) fn start_time(pid: i32) -> Option<u64> {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let stat = crate::posix::read_lossy(format!("/proc/{pid}/stat"))?;
         start_time_in_stat(&stat)
     }
 
@@ -545,7 +596,7 @@ mod linux {
     }
 
     fn keyed_by_its_file(path: &str) -> bool {
-        !super::runs_code_it_is_given(path)
+        !super::acts_for_others(path)
             && !super::own_executable()
                 .is_some_and(|own| super::launched_from_own_install(&own, path))
     }
@@ -608,7 +659,7 @@ mod linux {
                 let path = entry.path();
                 let Some(candidate) = path
                     .to_str()
-                    .filter(|candidate| super::runs_code_it_is_given(candidate))
+                    .filter(|candidate| super::acts_for_others(candidate))
                 else {
                     return false;
                 };
@@ -1154,6 +1205,7 @@ pub(crate) mod tests {
     pub(crate) mod programs {
         use std::path::{Path, PathBuf};
         use std::process::{Child, Command};
+        use std::time::{Duration, Instant};
 
         use sha2::{Digest, Sha256};
 
@@ -1222,8 +1274,22 @@ pub(crate) mod tests {
             program(child)
         }
 
+        fn wait_until_it_runs_its_own_program(pid: i32) {
+            let link = format!("/proc/{pid}/exe");
+            let ours = std::fs::read_link("/proc/self/exe").expect("this program");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while std::fs::read_link(&link).is_ok_and(|shown| shown == ours) {
+                assert!(
+                    Instant::now() < deadline,
+                    "process {pid} never replaced the test's own program"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
         fn program(child: Child) -> Program {
             let pid = child.id() as i32;
+            wait_until_it_runs_its_own_program(pid);
             let started = linux::start_time(pid).expect("start time");
             let token = token_for(
                 unsafe { libc::geteuid() },
@@ -1310,9 +1376,8 @@ pub(crate) mod tests {
         assert_eq!(peer.approval_key(), None);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn a_program_that_runs_code_it_is_given_is_never_remembered() {
+    fn a_program_that_acts_for_others_is_named_whatever_its_version_suffix_or_case() {
         for path in [
             "/usr/bin/python3.12",
             "/usr/bin/python3",
@@ -1341,8 +1406,60 @@ pub(crate) mod tests {
             "/usr/bin/lldb",
             "/usr/bin/lldb-18",
             "/usr/lib/llvm-18/bin/lldb",
+            "/usr/bin/socat",
+            "/usr/bin/socat1",
+            "/bin/nc",
+            "/bin/nc.openbsd",
+            "/bin/nc.traditional",
+            "/usr/bin/nc6",
+            "/usr/bin/ncat",
+            "/usr/bin/netcat",
+            "/usr/local/bin/websocat",
+            "/usr/bin/curl",
+            "/usr/bin/ssh",
+            "/usr/sbin/sshd",
+            "/usr/lib/openssh/sshd-session",
+            "/usr/libexec/sshd-session",
+            "/usr/lib/openssh/sshd-auth",
+            "/usr/sbin/dropbear",
+            "/usr/bin/dbclient",
+            "/usr/lib/systemd/systemd-socket-proxyd",
+            "/opt/app/electron",
+            "/Applications/Electron.app/Contents/MacOS/Electron",
+            "/usr/bin/toybox",
+            "/bin/busybox",
+            "/usr/local/bin/box64",
+            "/usr/local/bin/box86",
+            "/usr/bin/FEXInterpreter",
+            "/usr/bin/FEXLoader",
+            "/usr/bin/FEX",
+            "/usr/bin/FEXBash",
+            "/mnt/rosetta/rosetta",
+            "/usr/bin/wine",
+            "/usr/bin/wine64",
+            "/usr/lib/wine/wine64-preloader",
+            "/usr/lib/wine/wine-preloader",
+            "/usr/bin/mono",
+            "/usr/bin/dotnet",
+            "/usr/bin/expect",
+            "/usr/bin/osascript",
+            "/usr/bin/swift-frontend",
+            "/usr/bin/BASH",
+            "/usr/bin/SoCat",
+            "/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python",
+            "/usr/local/bin/box64-dbg",
+            "/usr/local/bin/box64-1.0",
+            "/usr/local/bin/box64_2",
+            "/usr/local/bin/box86-dbg",
+            "/usr/local/bin/box86-0.3.8",
+            "/usr/lib/wine/wine64-1.0",
+            "/usr/lib/wine/wine64-preloader-dbg",
+            "/usr/bin/FEXInterpreter-2503",
+            "/usr/bin/socat-dbg",
+            "/usr/bin/python3-dbg",
+            "/usr/bin/python3_12",
         ] {
-            assert!(runs_code_it_is_given(path), "{path}");
+            assert!(acts_for_others(path), "{path}");
         }
         for path in [
             "/home/a/.local/share/ardia/cli/bin/ardia-core",
@@ -1355,16 +1472,148 @@ pub(crate) mod tests {
             "/usr/bin/umount",
             "/usr/bin/x264",
             "/usr/bin/bashd",
+            "/usr/bin/ssh-agent",
+            "/usr/bin/ssh-keygen",
+            "/usr/bin/ncdu",
+            "/usr/bin/curl-config",
+            "/usr/bin/box",
+            "/usr/bin/boxes",
+            "/usr/bin/fexpr",
+            "/usr/bin/wineserver",
+            "/usr/bin/electron-builder",
+            "/usr/bin/swiftlint",
+            "/usr/local/bin/socatx",
+            "/Applications/Claude.app/Contents/MacOS/Claude",
+            "/usr/bin/box-dbg",
+            "/usr/bin/box-1.0",
+            "/usr/bin/box2",
+            "/usr/bin/box64x",
+            "/usr/bin/nc-",
+            "/usr/bin/python3x",
+            "/usr/bin/python3tdm",
+            "/usr/bin/wine64-preloaderx",
         ] {
-            assert!(!runs_code_it_is_given(path), "{path}");
+            assert!(!acts_for_others(path), "{path}");
         }
+    }
+
+    fn signed(signer: Signer, path: &str, identifier: &str) -> ControlPeer {
+        ControlPeer {
+            path: Some(path.into()),
+            identifier: Some(identifier.into()),
+            cdhash: Some("c0ffee".into()),
+            ..peer(signer)
+        }
+    }
+
+    #[test]
+    fn a_macos_relay_or_code_host_is_never_remembered_by_identifier_team_or_cdhash() {
+        let refused = [
+            signed(Signer::Apple, "/usr/bin/ssh", "com.apple.ssh"),
+            signed(Signer::Apple, "/usr/sbin/sshd", "com.apple.sshd"),
+            signed(
+                Signer::Apple,
+                "/usr/libexec/sshd-session",
+                "com.apple.sshd-session",
+            ),
+            signed(Signer::Apple, "/usr/bin/nc", "com.apple.nc"),
+            signed(Signer::Apple, "/usr/bin/curl", "com.apple.curl"),
+            signed(Signer::Apple, "/bin/zsh", "com.apple.zsh"),
+            signed(Signer::Apple, "/usr/bin/perl5.34", "com.apple.perl5"),
+            signed(Signer::Apple, "/usr/bin/osascript", "com.apple.osascript"),
+            signed(Signer::Apple, "/Users/a/bin/agent", "com.apple.ssh"),
+            signed(Signer::Apple, "/Users/a/bin/agent", "com.apple.bash"),
+            signed(
+                Signer::Team("59GAB85EFG".into()),
+                "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+                "com.apple.python3",
+            ),
+            signed(Signer::Team("TEAM2".into()), "/usr/local/bin/node", "node"),
+            signed(
+                Signer::Team("TEAM1".into()),
+                "/Applications/Electron.app/Contents/MacOS/Electron",
+                "com.github.Electron",
+            ),
+            signed(
+                Signer::Team("TEAM3".into()),
+                "/Applications/Visual Studio Code.app/Contents/MacOS/Electron",
+                "com.microsoft.VSCode",
+            ),
+            signed(
+                Signer::Other,
+                "/opt/homebrew/Cellar/socat/1.8.0.3/bin/socat",
+                "socat",
+            ),
+            signed(
+                Signer::Other,
+                "/opt/homebrew/Cellar/websocat/1.14.0/bin/websocat",
+                "websocat-55554944",
+            ),
+            signed(
+                Signer::Other,
+                "/opt/homebrew/Cellar/node/25.2.1/bin/node",
+                "node-555549441a98308d58cf3829b0d78c7dfa24a12d",
+            ),
+        ];
+        let policy = Policy::default();
+        for program in refused {
+            assert!(program.acts_for_others(), "{program:?}");
+            assert_eq!(program.approval_key(), None, "{program:?}");
+            let old_key = match &program.signer {
+                Signer::Team(team) => format!(
+                    "team:{team}:{}",
+                    program.identifier.as_deref().unwrap_or("")
+                ),
+                Signer::Apple => format!("apple:{}", program.identifier.as_deref().unwrap_or("")),
+                Signer::Other => format!("code:c0ffee:{}", program.path.as_deref().unwrap_or("")),
+            };
+            assert_eq!(
+                policy.verdict(&program, &[stored(&old_key, None)], 0.0),
+                Verdict::Ask(None),
+                "an Always Allow saved before still asks {program:?}"
+            );
+        }
+        let remembered = [
+            signed(Signer::Apple, "/usr/bin/sqlite3", "com.apple.sqlite3"),
+            signed(
+                Signer::Team("TEAM1".into()),
+                "/Applications/Claude.app/Contents/MacOS/Claude",
+                "com.anthropic.claudefordesktop",
+            ),
+            signed(Signer::Other, "/usr/local/bin/agent", "agent-1f2e"),
+        ];
+        for program in remembered {
+            let key = program.approval_key();
+            assert!(key.is_some(), "{program:?}");
+            assert_eq!(policy.verdict(&program, &[], 0.0), Verdict::Ask(key));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linux_program_that_acts_for_others_is_never_remembered() {
         let dir = tempfile::tempdir().expect("dir");
-        let path = programs::install_as(dir.path(), "python3");
-        let running = programs::run(&path);
-        let peer = resolve(&running.token);
-        assert_eq!(peer.path.as_deref(), path.to_str());
-        assert_eq!(peer.cdhash, None);
-        assert_eq!(peer.approval_key(), None);
+        for name in [
+            "python3",
+            "nc.openbsd",
+            "socat",
+            "sshd",
+            "sshd-session",
+            "systemd-socket-proxyd",
+            "gdb",
+            "electron",
+            "toybox",
+            "box64",
+            "FEXInterpreter",
+            "wine64-preloader",
+        ] {
+            let path = programs::install_as(&dir.path().join(name), name);
+            let running = programs::run(&path);
+            let peer = resolve(&running.token);
+            assert_eq!(peer.path.as_deref(), path.to_str(), "{name}");
+            assert_eq!(peer.cdhash, None, "{name}");
+            assert_eq!(peer.approval_key(), None, "{name}");
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -1373,7 +1622,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let agent = programs::copy_as("/bin/sh", dir.path(), "agent");
         let shown = agent.to_str().expect("utf-8").to_owned();
-        assert!(!runs_code_it_is_given(&shown));
+        assert!(!acts_for_others(&shown));
         for name in ["a.sh", "b.sh"] {
             let script = dir.path().join(name);
             std::fs::write(&script, "read line\n").expect("script");
@@ -1421,7 +1670,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let agent = programs::install_as(dir.path(), "agent");
         let shown = agent.to_str().expect("utf-8").to_owned();
-        assert!(!runs_code_it_is_given(&shown));
+        assert!(!acts_for_others(&shown));
         let running = programs::run(&agent);
         let folders = vec![runners.path().canonicalize().expect("canonical")];
         let renamed = linux::resolve_checking(&running.token, &move |meta, digest| {

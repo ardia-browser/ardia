@@ -55,6 +55,7 @@ test("launch-check.sh launches, runs the packaged feature checks, quits cleanly,
   copyFileSync(join(root, "scripts/release/launch-check.sh"), join(fixture, "scripts/release/launch-check.sh"));
   copyFileSync(join(root, "scripts/release/lib.sh"), join(fixture, "scripts/release/lib.sh"));
   copyFileSync(join(root, "scripts/lib/releases.sh"), join(fixture, "scripts/lib/releases.sh"));
+  copyFileSync(join(root, "scripts/lib/launchservices.sh"), join(fixture, "scripts/lib/launchservices.sh"));
 
   const events = join(fixture, "events.log");
   writeFileSync(join(fixture, "scripts/lib/instance.mjs"), `
@@ -92,6 +93,11 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   process.exit(process.env.FAKE_FEATURES_FAIL === "1" ? 1 : 0);
 }
 `);
+  writeFileSync(join(fixture, "scripts/release/gpui-premain-dylibs.mjs"), `
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(events)}, \`premain:\${process.argv[2]}\\n\`);
+process.exit(process.env.FAKE_PREMAIN_FAIL === "1" ? 1 : 0);
+`);
   const stub = (name, body) => {
     const file = join(fixture, "bin", name);
     writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`);
@@ -99,16 +105,20 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   };
   stub("codesign", `printf "codesign:%s\\n" "$*" >> ${JSON.stringify(events)}`);
   stub("sleep", `printf "sleep:%s\\n" "$*" >> ${JSON.stringify(events)}`);
+  stub("lsregister", `printf "lsregister:%s\\n" "$*" >> ${JSON.stringify(events)}`);
+  const installed = join(fixture, "Installed/Ardia.app");
+  mkdirSync(installed, { recursive: true });
 
   const runCheck = (extraEnv = {}) => spawnSync("bash", [join(fixture, "scripts/release/launch-check.sh"), join(fixture, "Ardia.app")], {
     encoding: "utf8",
-    env: { ...process.env, PATH: `${join(fixture, "bin")}:${process.env.PATH}`, ...extraEnv },
+    env: { ...process.env, PATH: `${join(fixture, "bin")}:${process.env.PATH}`, ARDIA_LSREGISTER: join(fixture, "bin/lsregister"), ARDIA_INSTALLED_APP: installed, ...extraEnv },
   });
 
   const ok = runCheck();
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   const log = readFileSync(events, "utf8").trim().split("\n");
-  assert.deepEqual(log.slice(0, 6), [
+  assert.deepEqual(log.slice(0, 7), [
+    `premain:${join(fixture, "Ardia.app")}`,
     "seed",
     `launch:${join(fixture, "Ardia.app")}:none:false`,
     "features:49152:macos:90:true",
@@ -116,10 +126,19 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
     "quit:true",
     `codesign:--verify --deep --strict ${join(fixture, "Ardia.app")}`,
   ]);
+  assert.deepEqual(log.slice(-2), [`lsregister:-u ${join(fixture, "Ardia.app")}`, `lsregister:-f ${installed}`]);
 
+  writeFileSync(events, "");
   const gone = runCheck({ FAKE_APP_GONE: "1" });
   assert.notEqual(gone.status, 0);
   assert.match(gone.stderr, /the app quit before the check ended/);
+  assert.deepEqual(readFileSync(events, "utf8").trim().split("\n").slice(-2), [`lsregister:-u ${join(fixture, "Ardia.app")}`, `lsregister:-f ${installed}`]);
+
+  writeFileSync(events, "");
+  const premainFail = runCheck({ FAKE_PREMAIN_FAIL: "1" });
+  assert.notEqual(premainFail.status, 0);
+  assert.match(premainFail.stderr, /loads a library from outside the OS before main\(\)/);
+  assert.deepEqual(readFileSync(events, "utf8").trim().split("\n"), [`premain:${join(fixture, "Ardia.app")}`]);
 
   const featuresFail = runCheck({ FAKE_FEATURES_FAIL: "1" });
   assert.notEqual(featuresFail.status, 0);
@@ -132,6 +151,7 @@ test("launch-check.sh runs an Intel app under Rosetta, and without Rosetta check
   copyFileSync(join(root, "scripts/release/launch-check.sh"), join(fixture, "scripts/release/launch-check.sh"));
   copyFileSync(join(root, "scripts/release/lib.sh"), join(fixture, "scripts/release/lib.sh"));
   copyFileSync(join(root, "scripts/lib/releases.sh"), join(fixture, "scripts/lib/releases.sh"));
+  copyFileSync(join(root, "scripts/lib/launchservices.sh"), join(fixture, "scripts/lib/launchservices.sh"));
   const events = join(fixture, "events.log");
   writeFileSync(events, "");
   writeFileSync(join(fixture, "scripts/lib/instance.mjs"), `
@@ -140,6 +160,7 @@ export async function launch(app, opts) { appendFileSync(${JSON.stringify(events
 export function attach() { return { async quit() { appendFileSync(${JSON.stringify(events)}, "quit\\n"); } }; }
 `);
   writeFileSync(join(fixture, "scripts/verify-packaged-features.mjs"), "export function seedSession() {}\n");
+  writeFileSync(join(fixture, "scripts/release/gpui-premain-dylibs.mjs"), "");
   const stub = (name, body) => {
     writeFileSync(join(fixture, "bin", name), `#!/usr/bin/env bash\n${body}\n`);
     chmodSync(join(fixture, "bin", name), 0o755);
@@ -149,12 +170,13 @@ export function attach() { return { async quit() { appendFileSync(${JSON.stringi
   stub("plutil", "exit 1");
   stub("lipo", `echo "$FAKE_SLICES"`);
   stub("arch", `[ "$FAKE_ROSETTA" = 1 ]`);
+  stub("lsregister", `printf "lsregister:%s\\n" "$*" >> ${JSON.stringify(events)}`);
   const app = join(fixture, "Ardia.app");
   const runCheck = (env) => {
     writeFileSync(events, "");
     const result = spawnSync("bash", [join(fixture, "scripts/release/launch-check.sh"), app], {
       encoding: "utf8",
-      env: { ...process.env, PATH: `${join(fixture, "bin")}:${process.env.PATH}`, ARDIA_ARCH: "x86_64", LAUNCH_CHECK_HOST_ARCH: "arm64", ...env },
+      env: { ...process.env, PATH: `${join(fixture, "bin")}:${process.env.PATH}`, ARDIA_LSREGISTER: join(fixture, "bin/lsregister"), ARDIA_INSTALLED_APP: join(fixture, "Installed/Ardia.app"), ARDIA_ARCH: "x86_64", LAUNCH_CHECK_HOST_ARCH: "arm64", ...env },
     });
     return { ...result, events: readFileSync(events, "utf8").trim().split("\n").filter(Boolean) };
   };

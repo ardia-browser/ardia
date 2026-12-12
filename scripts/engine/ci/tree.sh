@@ -3,9 +3,11 @@
 # CHROMIUM_SRC, each under the chromium lock.
 #
 #   tree.sh seed --platform <p> --root <dir> --generation <g>      a fresh tree: Helium at its pins, steps 1, 3 (with
-#                                                                   its stamp and capture), 4 and 2; then writes the
-#                                                                   marker warm checks. Steps 1, 3 and 4 leave a stamp
-#                                                                   in .ardia-ci-seed, so a rerun skips them
+#                                                                   its stamp and capture), 4, the series sync build
+#                                                                   runs and 2; then writes the marker warm checks.
+#                                                                   Steps 1, 3 and 4 leave a stamp in .ardia-ci-seed,
+#                                                                   so a rerun skips them and the sync brings it to the
+#                                                                   checkout's series before gn gen
 #   tree.sh warm --platform <p> --root <dir> --generation <g>      fails fast when the tree is cold or another
 #                                                                   generation
 #   tree.sh build --platform <p> --root <dir> --budget-minutes <n> sync the series (sync_tree.py, sync_tree_win.py),
@@ -114,6 +116,14 @@ seed_step() {
   mkdir -p "$root/.ardia-ci-seed" && touch "$root/.ardia-ci-seed/$name"
 }
 
+sync_series() {
+  if [ "$os" = win ]; then
+    python3 -I "$here/sync_tree_win.py" --src "$CHROMIUM_SRC" --build-root "$root"
+  else
+    python3 -I "$here/sync_tree.py" --src "$CHROMIUM_SRC" --base "$base" --platform "$os" --cpu "$cpu"
+  fi
+}
+
 bounded() {
   local code=0
   "$timeout_cmd" -s INT -k 600 "$((budget * 60))" "$@" || code=$?
@@ -167,6 +177,7 @@ case "$cmd" in
         seed_step helium locked python3 "$repo/scripts/engine/run-step3.py" --platform "$os" --apply
         seed_step capture locked python3 "$repo/scripts/engine/run-capture.py" --platform "$os"
         seed_step series locked "$repo/engine/patches/build/04-series.sh" --apply
+        sync_series
         locked "$repo/engine/patches/build/02-gn-args.sh" --apply
         ;;
       win)
@@ -182,6 +193,7 @@ case "$cmd" in
         seed_step sync locked "$win/01-sync.sh" --apply </dev/null
         seed_step helium locked python3 "$win/03-helium.py" --apply </dev/null
         seed_step series locked "$win/04-series.sh" --apply </dev/null
+        sync_series
         locked "$win/02-gn-args.sh" --apply </dev/null
         ;;
     esac
@@ -195,13 +207,12 @@ case "$cmd" in
       "$marker" "$generation" "$platform" || { echo "::error::the $platform tree is another generation: reseed it"; exit 1; }
     ;;
   build)
+    sync_series
     if [ "$os" = win ]; then
-      python3 -I "$here/sync_tree_win.py" --src "$CHROMIUM_SRC" --build-root "$root"
       locked "$repo/scripts/windows/engine/02-gn-args.sh" --apply </dev/null
       TARGETS=chrome JOBS=$cpus BINDINGS_JOBS=4 bounded "$repo/scripts/agent/locked" chromium --wait 60 -- \
         "$repo/scripts/windows/engine/05-build.sh" --apply </dev/null
     else
-      python3 -I "$here/sync_tree.py" --src "$CHROMIUM_SRC" --base "$base" --platform "$os" --cpu "$cpu"
       locked "$repo/engine/patches/build/02-gn-args.sh" --apply
       if [ "$os" = mac ]; then
         bounded "$repo/scripts/agent/engine-build" --as ci --wait 60 --no-series-check chrome_framework

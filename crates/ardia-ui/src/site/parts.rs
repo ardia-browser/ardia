@@ -29,7 +29,6 @@ pub type Change = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub const SITE_PANEL_WIDTH: f32 = 288.0;
 pub const SITE_GAP: f32 = space::M;
 pub const ACTION_HEIGHT: f32 = 40.0;
-pub const CAPTION_HEIGHT: f32 = 44.0;
 pub const EXTENSION_HEIGHT: f32 = 36.0;
 pub const SECTION_TOP: f32 = space::XL;
 pub const SECTION_GAP: f32 = space::M;
@@ -219,10 +218,16 @@ pub fn prompt_body(c: &Chrome, body: PromptBody) -> AnyElement {
     let p = c.p;
     div()
         .p(px(panel::INSET))
+        .flex()
+        .flex_col()
+        .min_h(px(0.))
         .child(
             div()
+                .id("prompt-content")
                 .flex()
                 .flex_col()
+                .min_h(px(0.))
+                .overflow_y_scroll()
                 .gap(px(space::ML))
                 .child(
                     div()
@@ -263,10 +268,12 @@ pub fn prompt_body(c: &Chrome, body: PromptBody) -> AnyElement {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
+                .flex_none()
+                .justify_end()
                 .items_center()
                 .gap(px(space::M))
                 .mt(px(space::XL))
-                .child(div().flex_1())
                 .children(body.buttons),
         )
         .into_any_element()
@@ -511,6 +518,7 @@ impl PanelRow {
             (None, None) => None,
         };
         let double = self.double_click;
+        let press_id = self.id.clone();
         let click = self.on_click.filter(|_| pressable);
         div()
             .id(ElementId::Name(self.id))
@@ -556,7 +564,8 @@ impl PanelRow {
             .when_some(click, |this, click| {
                 this.on_click(move |event, window, cx| {
                     cx.stop_propagation();
-                    if event.click_count() >= 2
+                    if crate::click_chain::click(&format!("site-row:{press_id}"), event, window)
+                        >= 2
                         && let Some(double) = double.as_ref()
                     {
                         double(event, window, cx);

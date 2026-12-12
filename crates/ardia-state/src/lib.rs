@@ -3,6 +3,7 @@
 mod macros;
 
 pub mod actions;
+pub mod adaptive_dark;
 pub mod air_traffic;
 pub mod arrangement;
 pub mod auto_clean_up;
@@ -28,7 +29,6 @@ pub mod import;
 pub mod json;
 pub mod link_routing;
 pub mod live;
-pub mod migration;
 pub mod model;
 pub mod mute;
 pub mod new_tab_extensions;
@@ -42,6 +42,7 @@ pub mod pin_tables;
 pub mod plist;
 pub mod profile_circles;
 pub mod profiles;
+pub mod saved_layout;
 pub mod settings;
 pub mod settled;
 pub mod shared_folders;
@@ -60,20 +61,16 @@ pub mod telemetry_hooks;
 pub mod text_fragment;
 pub mod tidy;
 pub mod unread;
-pub mod updates;
 pub mod windows;
 
 pub use actions::{
     Action, ActionError, ChangeSet, GroupPatch, NewTab, Outcome, PageUpdate, ProfilePatch, Topics,
 };
 pub use ids::{
-    BookmarkId, DownloadId, EntryId, GroupId, IdGen, ProfileId, RuleId, SplitId, TabId, WindowId,
+    BookmarkId, ContainerId, DownloadId, EntryId, GroupId, IdGen, ProfileId, RuleId, SplitId,
+    TabId, WindowId,
 };
 pub use model::Millis;
 pub use persistence::{DataDir, PersistError};
 pub use state::BrowserState;
 pub use store::{BrowserStore, Interest, Subscription, Update, UpdateStamp};
-
-pub fn state_version() -> &'static str {
-    ardia_theme::theme_version()
-}

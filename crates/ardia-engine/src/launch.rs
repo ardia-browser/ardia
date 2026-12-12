@@ -14,6 +14,7 @@ ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasure
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const ENERGY_SAVER_KEEPS_FULL_FRAME_RATE: &str = "--energy-saver-fps-limit=9001";
+pub const PROFILE_DISK_CACHE_BYTES: u32 = 512 * 1024 * 1024;
 const AUTO_ACCEPT_PREFIXES: &[&str] = &[
     "auto-accept-",
     "auto-grant-",
@@ -53,6 +54,10 @@ pub fn instance_flag(instance: Option<&str>, key: &str) -> bool {
         })
         .next_back()
         .is_some_and(|value| !matches!(value, "" | "0" | "off" | "false"))
+}
+
+pub fn disk_cache_size_switch() -> String {
+    format!("--disk-cache-size={PROFILE_DISK_CACHE_BYTES}")
 }
 
 pub fn is_background() -> bool {
@@ -100,6 +105,7 @@ impl LaunchOptions {
             self.unfocused_full_screen_switch(),
             "--profile-directory=Default".into(),
             ENERGY_SAVER_KEEPS_FULL_FRAME_RATE.into(),
+            disk_cache_size_switch(),
         ];
         if self.native_share_picker {
             args.push(format!("--enable-features={NATIVE_SHARE_PICKER}"));
@@ -420,6 +426,39 @@ mod tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn disk_cache_sizes(args: &[String]) -> Vec<&str> {
+        args.iter()
+            .filter_map(|arg| arg.strip_prefix("--disk-cache-size="))
+            .collect()
+    }
+
+    #[test]
+    fn every_launch_caps_each_profiles_http_cache_at_512_mb() {
+        assert_eq!(PROFILE_DISK_CACHE_BYTES, 536_870_912);
+        for (background, mock_keychain) in [(false, false), (true, false), (true, true)] {
+            let mut options = LaunchOptions::new("/tmp/scratch/Chromium");
+            options.background = background;
+            options.mock_keychain = mock_keychain;
+            options.scratch_data_dir = mock_keychain;
+            assert_eq!(
+                disk_cache_sizes(&options.to_args()),
+                ["536870912"],
+                "background={background} mock_keychain={mock_keychain}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_disk_cache_size_the_user_passes_lands_after_ours_and_wins() {
+        let mut options = LaunchOptions::new("/tmp/scratch/Chromium");
+        options.extra_switches = strings(&["--disk-cache-size=1048576"]);
+        assert_eq!(
+            disk_cache_sizes(&options.to_args()),
+            ["536870912", "1048576"],
+            "Chromium reads the last copy of a switch, so the user's own size wins"
+        );
     }
 
     #[test]

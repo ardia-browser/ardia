@@ -20,7 +20,6 @@ use crate::window::chrome::Chrome;
 
 pub const MENU_WIDTH: f32 = 240.0;
 const SUBMENU_OVERLAP: f32 = 4.0;
-const SWATCH: f32 = 8.0;
 const HEADER_HEIGHT: f32 = 24.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -859,8 +858,8 @@ fn sync_input(c: &Chrome, target: &MenuTarget) -> Option<SyncInput> {
     }
 }
 
-thread_local! {
-    static CACHED_MENUS: std::cell::RefCell<Vec<CachedMenu>> = const { std::cell::RefCell::new(Vec::new()) };
+crate::window::forget::window_state! {
+    static CACHED_MENUS: Vec<CachedMenu> where |menu: &CachedMenu, window: &str| menu.window.as_str() == window;
 }
 
 fn reads_outside_state(target: &MenuTarget) -> bool {
@@ -940,19 +939,6 @@ pub fn context_menu_cached(
 
 pub fn forget_cached_menu(window: &ardia_state::WindowId) {
     CACHED_MENUS.with(|cell| cell.borrow_mut().retain(|menu| &menu.window != window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &ardia_state::WindowId) -> Vec<(&'static str, usize)> {
-    vec![(
-        "context_menu::CACHED_MENUS",
-        CACHED_MENUS.with(|cell| {
-            cell.borrow()
-                .iter()
-                .filter(|menu| &menu.window == window)
-                .count()
-        }),
-    )]
 }
 
 pub fn context_menu(c: &Chrome, target: &MenuTarget, at: Point<Pixels>) -> AnyElement {
@@ -1788,7 +1774,7 @@ fn blank_row(
     .child(child)
 }
 
-fn back_row(ctx: &MenuCtx, depth: usize) -> impl IntoElement {
+fn back_row(ctx: &MenuCtx, depth: usize, columns: MenuColumns) -> impl IntoElement {
     let open = ctx.open.clone();
     let keys = ctx.keys.clone();
     let parents = ctx.parents_at(depth);
@@ -1798,6 +1784,7 @@ fn back_row(ctx: &MenuCtx, depth: usize) -> impl IntoElement {
         &ctx.p,
     )
     .icon(Icon::ChevronLeft)
+    .check_column(columns.check)
     .on_click(move |_, window, cx| {
         keep_menu_focus(&keys, window, cx);
         open.update(cx, |open, _| {
@@ -1822,6 +1809,7 @@ fn level(
     back: bool,
 ) -> crate::primitives::controls::PagePanel {
     let p = &ctx.p;
+    let columns = MenuColumns::of(entries);
     let rows_room = if back {
         (ctx.room - panel::ROW_HEIGHT).max(panel::ROW_HEIGHT)
     } else {
@@ -1834,7 +1822,7 @@ fn level(
         p,
     )
     .debug_selector(move || selector.into())
-    .when(back, |panel| panel.child(back_row(ctx, depth)))
+    .when(back, |panel| panel.child(back_row(ctx, depth, columns)))
     .child(
         div()
             .id(SharedString::from(format!("{selector}:{depth}:rows")))
@@ -1845,7 +1833,7 @@ fn level(
             .when_some(ctx.scrolls.get(depth), |rows, scroll| {
                 rows.track_scroll(scroll)
             })
-            .children(level_rows(ctx, entries, depth)),
+            .children(level_rows(ctx, entries, depth, columns)),
     )
 }
 
@@ -1853,6 +1841,7 @@ fn level_rows<'a>(
     ctx: &'a MenuCtx,
     entries: &'a [MenuEntry],
     depth: usize,
+    columns: MenuColumns,
 ) -> impl Iterator<Item = AnyElement> + 'a {
     let p = &ctx.p;
     entries.iter().enumerate().map(move |(index, entry)| {
@@ -1870,12 +1859,44 @@ fn level_rows<'a>(
                     .child(section_label(title.clone(), p)),
             )
             .into_any_element(),
-            MenuEntry::Item(item) => item_row(ctx, item, depth, index, selected).into_any_element(),
+            MenuEntry::Item(item) => {
+                item_row(ctx, item, depth, index, selected, columns).into_any_element()
+            }
             MenuEntry::Submenu(sub) => {
-                submenu_row(ctx, sub, depth, index, selected).into_any_element()
+                submenu_row(ctx, sub, depth, index, selected, columns).into_any_element()
             }
         }
     })
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct MenuColumns {
+    check: bool,
+    icon: bool,
+}
+
+impl MenuColumns {
+    fn of(entries: &[MenuEntry]) -> MenuColumns {
+        let (mut checked, mut swatch, mut icon) = (false, false, false);
+        for entry in entries {
+            match entry {
+                MenuEntry::Item(item) => {
+                    for form in std::iter::once(item).chain(item.alternate.as_deref()) {
+                        checked |= form.checked;
+                        swatch |= form.swatch.is_some();
+                        icon |= form.icon.is_some();
+                    }
+                }
+                MenuEntry::Submenu(sub) => icon |= sub.icon.is_some(),
+                MenuEntry::Header(_) | MenuEntry::Separator => {}
+            }
+        }
+        let check = checked && swatch;
+        MenuColumns {
+            check,
+            icon: icon || swatch || (checked && !check),
+        }
+    }
 }
 
 fn ensure_aim_hold(
@@ -2017,6 +2038,7 @@ fn item_row(
     depth: usize,
     index: usize,
     selected: bool,
+    columns: MenuColumns,
 ) -> impl IntoElement {
     let p = &ctx.p;
     let row_key = &primary.key;
@@ -2029,6 +2051,9 @@ fn item_row(
         MenuRow::new(row_id, item.title.clone(), p)
     }
     .selected(selected)
+    .icon_column(columns.icon)
+    .check_column(columns.check)
+    .swatch(item.swatch)
     .checked(item.checked)
     .destructive(item.destructive)
     .disabled(!pickable);
@@ -2052,9 +2077,7 @@ fn item_row(
         .then(|| [ctx.parents_at(depth), vec![index]].concat());
     hovers_and_moves(
         seeds_keyboard(
-            div()
-                .id(SharedString::from(format!("menu-item-wrap:{row_key}")))
-                .relative(),
+            div().id(SharedString::from(format!("menu-item-wrap:{row_key}"))),
             &ctx.keys,
             seeded,
         ),
@@ -2062,24 +2085,6 @@ fn item_row(
         hover_closes(ctx, depth, index, pickable.then_some(index)),
     )
     .child(row)
-    .when_some(
-        item.swatch.filter(|_| !item.checked || item.icon.is_some()),
-        |this, swatch| this.child(swatch_dot(swatch, p)),
-    )
-}
-
-fn swatch_dot(swatch: Hsla, p: &Palette) -> impl IntoElement {
-    div()
-        .absolute()
-        .left(px(panel::ROW_INSET
-            + panel::ROW_PADDING
-            + (panel::ICON_SLOT - SWATCH) / 2.0))
-        .top(px((panel::ROW_HEIGHT - SWATCH) / 2.0))
-        .size(px(SWATCH))
-        .rounded_full()
-        .bg(swatch)
-        .border(px(0.5))
-        .border_color(p.chip_border)
 }
 
 fn submenu_row(
@@ -2088,6 +2093,7 @@ fn submenu_row(
     depth: usize,
     index: usize,
     selected: bool,
+    columns: MenuColumns,
 ) -> impl IntoElement {
     let p = &ctx.p;
     let enabled = sub.enabled && !sub.children.is_empty();
@@ -2098,6 +2104,8 @@ fn submenu_row(
         MenuRow::new(row_id, sub.title.clone(), p)
     }
     .selected(selected)
+    .icon_column(columns.icon)
+    .check_column(columns.check)
     .disabled(!enabled);
     if let Some(glyph) = sub.icon {
         row = row.icon(glyph);
@@ -2289,6 +2297,35 @@ fn shared_folder_menu(
 #[cfg(test)]
 mod key_tests {
     use super::*;
+
+    #[test]
+    fn menu_columns_hold_still_while_alternates_show() {
+        let dot = Some(gpui::hsla(0.6, 0.5, 0.5, 1.0));
+        let profile = MenuItem::new("profile:a", "A")
+            .checked(true)
+            .swatch(dot)
+            .alternate(MenuItem::new("profile-window:a", "A").swatch(dot))
+            .entry();
+        let other = MenuItem::new("profile:b", "B").swatch(dot).entry();
+        let both = MenuColumns {
+            check: true,
+            icon: true,
+        };
+        assert_eq!(MenuColumns::of(&[profile, other]), both);
+        let checks = [
+            MenuItem::new("a", "A").checked(true).entry(),
+            MenuItem::new("b", "B").entry(),
+        ];
+        let one = MenuColumns {
+            check: false,
+            icon: true,
+        };
+        assert_eq!(MenuColumns::of(&checks), one);
+        assert_eq!(
+            MenuColumns::of(&[MenuItem::new("c", "C").entry()]),
+            MenuColumns::default()
+        );
+    }
 
     fn item(key: &'static str) -> MenuEntry {
         MenuItem::new(key, key).msg(Msg::command("newTab")).entry()

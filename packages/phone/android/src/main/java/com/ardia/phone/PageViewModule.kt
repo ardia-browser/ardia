@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.ardia.browser.ExternalLauncher
 import com.ardia.browser.NightShadeMode
 import com.ardia.browser.PageRequest
 import com.ardia.browser.PageZoom
@@ -180,11 +181,11 @@ class PageViewModule : Module() {
 
         AsyncFunction("endFind") { pageId: String -> PhonePages.require(pageId).endFind() }.runOnQueue(Queues.MAIN)
 
-        AsyncFunction("setPageZoom") { pageId: String, zoom: Double ->
-            PhonePages.require(pageId).run {
-                setPageZoom(zoom)
-                state.value.pageZoom
-            }
+        AsyncFunction("setPageZoom") { pageId: String, zoom: Double, url: String?, generation: Long? ->
+            val page = PhonePages.require(pageId)
+            if (!page.state.value.matchesNavigation(url, generation)) return@AsyncFunction null
+            page.setPageZoom(zoom)
+            page.state.value.pageZoom
         }.runOnQueue(Queues.MAIN)
 
         AsyncFunction("zoomIn") { pageId: String ->
@@ -224,7 +225,7 @@ class PageViewModule : Module() {
 
         AsyncFunction("setPageSummariesEnabled") { enabled: Boolean ->
             PageSummaryChoice.enable(context, enabled)
-            if (!enabled) PhonePages.dismissSummaries()
+            if (!enabled) PhonePages.dismissSummaries() else PhonePages.resetPinches()
             PageSummaryChoice.isEnabled(context)
         }.runOnQueue(Queues.MAIN)
 
@@ -408,6 +409,15 @@ class PageViewModule : Module() {
             PhonePages.sitePreferences.opensLinksInApps(PhoneSitePreferences.siteKey(host), false)
         }.runOnQueue(Queues.MAIN)
 
+        AsyncFunction("canOpenInApp") { url: String ->
+            ExternalLauncher.canOpenInApp(context, url)
+        }
+
+        AsyncFunction("openInApp") { url: String ->
+            val engine = PhonePages.engine(context)
+            ExternalLauncher.openInApp(context, engine.hostActivity(), url)
+        }.runOnQueue(Queues.MAIN)
+
         AsyncFunction("clearWebsiteData") Coroutine { kinds: List<String> ->
             val parsed = kinds.map {
                 when (it) {
@@ -436,6 +446,8 @@ class PageViewModule : Module() {
 
             Prop("pullToRefresh") { view: PageView, enabled: Boolean? -> view.pullToRefresh = enabled == true }
 
+            Prop("pinchesToDeck") { view: PageView, enabled: Boolean? -> view.pinchesToDeck = enabled == true }
+
             Prop("surfaceColor") { view: PageView, colour: Int? -> view.surfaceColor = colour }
 
             Prop("title") { view: PageView, title: String? -> view.title = title }
@@ -447,6 +459,8 @@ class PageViewModule : Module() {
             Prop("savedState") { view: PageView, savedState: String? -> view.savedState = savedState }
 
             Prop("waitForSavedState") { view: PageView, wait: Boolean? -> view.waitForSavedState = wait == true }
+
+            Prop("primed") { view: PageView, primed: Boolean? -> view.primed = primed == true }
 
             Prop("toneInsets") { view: PageView, insets: List<Double>? ->
                 view.toneInsets = insets?.takeIf { it.size == 2 }?.let { it[0] to it[1] } ?: (0.0 to 0.0)

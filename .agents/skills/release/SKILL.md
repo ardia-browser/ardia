@@ -5,7 +5,9 @@ description: Cut and ship an Ardia release end to end, stable or nightly — wri
 
 # Releasing Ardia
 
-The GPUI release workflow runs on `main`. The legacy React Native and WebUI gate, JS ratchet, and packaging instructions refer to the legacy desktop release sources.
+The Mac app on both channels, nightly and stable, is the GPUI app (`crates/ardia-app`), released from `main`. The
+React Native app, its smoke test, JS ratchet and perf gate live only on the `release/legacy-desktop` branch (the
+rollback path, below).
 
 A release is: notes → version bump → `scripts/release.sh` → smoke test → GitHub release → site deploy.
 The build and the publishing run in GitHub Actions: the **Release** workflow (`.github/workflows/release.yml`,
@@ -19,14 +21,14 @@ deployed with the new entry — otherwise that tab opens on a page that doesn't 
 There are two channels (`.agents/guides/releasing-reference.md` › Channels):
 
 - **Nightly** (`0.2.37-nightly.1`): fast iteration, one fix at a time. Only the focused checks for what changed run,
-  plus the quick perf gate (5 rows against the previous nightly, step 5); no perf ratchet, no stable perf gate, no
+  plus the quick perf gate (5 rows against the previous nightly, step 5); no stable perf gate, no
   landing-page refresh. It's a GitHub prerelease, so the site's download,
   the README and fetch-engine (all on `releases/latest`) keep pointing at stable.
-- **Stable** (`0.2.37`): everything below. From the candidate to publish, the checks take about 45 min: the smoke
-  test, the update test, the ratchet and the perf gate's preparation side by side (about 5 min), then the gate's two
-  timed rounds (about 19 min each), all in `apps/browser/scripts/perf/gate.sh` under one perflab lock.
-  The site's benchmarks run on the Mac mini beside them or after publishing, never in front of it. Its perf is
-  compared with the previous **stable** release, never a nightly.
+- **Stable** (`0.2.37`): everything below. From the candidate to publish, the checks take about 45 min: CI's
+  `gpui-smoke` and `gpui-update-smoke` jobs (`gpui-smoke.sh` against the newest published stable), then the stable
+  perf gate's preparation and two timed rounds (about 40 min), all in `scripts/benchmarks/desktop/stable-gate.sh`
+  under one perflab lock. The site's benchmarks run on the Mac mini beside them or after publishing, never in front of
+  it. Its perf is compared with the previous **stable** release, never a nightly.
 
 When the owner asks for a nightly, or asks for a release without saying stable, run the nightly loop. A fix being
 ready is not a request: never start a nightly or a stable unless the owner asks for a release in that request.
@@ -39,7 +41,7 @@ For each fix:
 2. **Fix** it; commit straight to `main` (only your hunks).
 3. **Verify** the fix the same way you reproduced it, once before and once after.
 4. **Run the adjacent tests**: the checks for what changed (its acceptance checks, `packages/core` tests, the shortcut
-   test, a smoke.mjs check), not the full suite.
+   test, a `gpui-ux-invariants.mjs` check), not the full suite.
 5. **Build and release it as a nightly**:
    ```bash
    prev="$(git describe --tags --abbrev=0 --match 'v*')"                          # the previous release, either channel
@@ -50,10 +52,11 @@ For each fix:
    - Notes: `apps/site/src/content/release-notes/<version>.md` with the usual frontmatter and headline
      (`apps/site/src/content/release-notes/README.md` › Nightlies). Source: `git log $prev..HEAD -- apps/browser packages engine`.
    - Bump and build: step 3 below, with `scripts/release.sh <version>` (the `-nightly.<n>` version makes it a nightly).
-   - Smoke test: `.claude/skills/release/scripts/smoke.sh <version> ${prev#v}`. Its update test runs the nightly's own
-     appcast item twice: a copy of the previous build on Stable must not be offered it, one on Nightly must install it.
-     All of it must pass, as for stable. To test CI's own build instead of a local one, see "Smoke-testing CI's build"
-     in step 5.
+   - Smoke test: `.claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>` (CI's `gpui-smoke` and
+     `gpui-update-smoke` jobs run it and the UX invariants on every release). Its update test runs the nightly's own
+     appcast item twice: a copy of the previous nightly on Stable must not be offered it, one on Nightly must install
+     it. All of it must pass, as for stable. To test CI's own build instead of a local one, see "Smoke-testing CI's
+     build" in step 5.
    - Quick perf gate: commit and push the bump and notes, dispatch a dry run
      (`gh workflow run release.yml -R ardia-browser/ardia -f version=<version>`, "Smoke-testing CI's build" below), and
      as soon as its `release` artifact exists start, with `run_in_background`:
@@ -61,7 +64,7 @@ For each fix:
      .claude/skills/release/scripts/nightly-gate.sh <version> <dry-run id>    # about 15 min on mini
      ```
      It runs `scripts/benchmarks/desktop/quick-gate.sh` on mini under the perflab lock: CI's signed candidate against
-     the previous published nightly (its DMG from GitHub), two interleaved rounds, five rows (launch → window with
+     the previous published nightly (both DMGs downloaded on the Mac running it and copied over, so mini never needs to reach GitHub), two interleaved rounds, five rows (launch → window with
      its content, tab switch → shown, idle wakeups at 1 tab in the browser process, profile swipe → main-thread turn
      p99, new window → on screen; `scripts/benchmarks/perf/README.md` › The quick nightly gate). The smoke test of the same
      candidate runs beside it. Exit 0 passes; 1 is a FAIL: don't publish, report the failing rows with both medians
@@ -104,16 +107,21 @@ For each fix:
 - Never run Sparkle's `generate_keys`, `sign_update` or `generate_appcast` locally without `--ed-key-file` pointing at
   a throwaway key: without it they use, or create, the signing key in the login keychain.
 
-**The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › The GPUI app as the nightly): dispatch the loop above with
-`version` and `dry_run`; `gpui_ref` defaults to the dispatched commit, whose checks must be green. CI builds
-`crates/ardia-app` as `com.ardia.browser`, refuses an engine older than the newest release's Chromium, signs and
-notarizes it, and its `gpui-smoke` job (`gpui-smoke.sh`: Sparkle and, on CI, the delta from the newest published
-nightly, entitlement parity, then `carryover.sh --gpui`) must pass before publish. Locally:
+**The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › The GPUI app as the Mac app): dispatch the
+loop above, or a stable, with `version` and `dry_run`; `gpui_ref` defaults to the dispatched commit, whose checks must
+be green. CI builds `crates/ardia-app` as `com.ardia.browser`, refuses an engine older than the newest release's
+Chromium, signs and notarizes it, and its `gpui-update-smoke` job (`gpui-smoke.sh` against the newest published build
+of the release's own channel: the appcast item on that channel, Sparkle and, on CI, the delta from that build,
+entitlement parity, then the data carry-over) must pass before publish. The carry-over is `carryover.sh --gpui` from
+a React Native build (the build it replaces, else the newest React Native stable the feed still offers: 0.2.50 for
+0.2.51 and after it), plus `carryover.sh --gpui-update` once the build it replaces and the newest stable are both the
+GPUI app. Locally:
 `RELEASE_PROVISIONING_PROFILE=<Developer ID profile> scripts/release.sh <version>`, then `gpui-smoke.sh dist/<version>
 <version>` (`SPARKLE_SDK=<folder with the Sparkle release's Sparkle.framework>`, else `scripts/release/sparkle.sh`
-fetches it; `SMOKE_SIGNING_IDENTITY=<hash>` without an Apple Development identity). `release.sh` refuses a stable until
-a GPUI perf gate exists (#5188). The rollback for everyone is the React Native app released again as the next nightly
-from a branch off the `mac-rn-final` tag, with a higher build number.
+fetches it; `SMOKE_SIGNING_IDENTITY=<hash>` without an Apple Development identity; `GPUI_SMOKE_PLAN=1` prints which
+build each check would run on without running them). The rollback for everyone is the React Native app released again
+from the `release/legacy-desktop` branch (off the `mac-rn-final` tag) with a higher build number, on the channel that
+needs it.
 
 Batch nightlies when fixes land close together; never hold a fix back for a stable. A stable release's notes cover
 everything since the previous stable, nightlies included.
@@ -131,7 +139,7 @@ everything since the previous stable, nightlies included.
 - **Never launch or touch `/Applications/Ardia.app`** (`Netnyahoo.app` until the owner updates past the rename) —
   the user is using it. Test only the exported
   build in `dist/`, only hidden (`ARDIA_BACKGROUND=1`, throwaway `ARDIA_DATA_DIR`), never with
-  plain `open`. The smoke script does this for you.
+  plain `open`. The smoke and gate scripts do this for you.
 - **Build from a clean tree.** release.sh archives the working tree, so another agent's half-finished
   edit would ship. Check `git status` first (below).
 - **Commits** go to `main` with no attribution lines: no `Co-Authored-By: Claude…`, "Generated with …" or session
@@ -159,7 +167,7 @@ Create `apps/site/src/content/release-notes/<version>.md` following `apps/site/s
 (today, `YYYY-MM-DD`) and `headline` (30–60 chars, one sentence, the only witty line: the most noticeable
 change said dry and calm, true, no pun and no politics, with an open-country touch only where it fits, per
 the README's Voice section), then `## New` / `## Faster` (the
-perf-gate table, step 4c) / `## Fixed` / `## Smaller` bullets written from the user's side.
+perf-gate table, step 4b) / `## Fixed` / `## Smaller` bullets written from the user's side.
 
 Source material: `git log --format='%h %s%n%b' v<previous>..HEAD -- apps/browser packages`. The commit
 bodies already describe the user-visible symptom; translate them, don't paste them. Leave out the site,
@@ -221,7 +229,7 @@ nightly share one feed). `release.sh` and the
 Release workflow's `preflight` job run it first, so a stale build number fails in seconds instead of after the engine
 fetch and the build.
 
-`release.sh` checks everything first, then runs the stages in `scripts/release/` in order: `archive.sh`,
+`release.sh` checks everything first, then runs the stages in `scripts/release/` in order: `gpui-archive.sh`,
 `export-sign.sh`, `verify.sh`, `launch-check.sh`, `notarize.sh`, `package.sh`, `notes.sh`, `appcast.sh`. When one
 fails, read its log in `dist/<version>/` and rerun that stage alone (each prints its usage); `notes.sh` prints the
 GitHub notes without touching anything.
@@ -248,143 +256,90 @@ Notarization adds a few minutes per submission.
 
 ## 4. Smoke test the build
 
-For a stable, run the gate script as soon as the candidate exists (`run_in_background`; it ends in about 45 min):
+Every release, either channel, runs `gpui-smoke.sh` on its signed zip and appcast before publish: CI's
+`gpui-update-smoke` job does it on every Release run (and `gpui-smoke` runs `scripts/gpui-ux-invariants.mjs` on the
+same zip), so a dry run already tells you. Locally, on a build from `release.sh`:
 
 ```bash
-apps/browser/scripts/perf/gate.sh <version> <previous>    # --out $HOME/ardia-scratch/gate-<version> by default
+.claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>     # dist/<version>-rc for a candidate
 ```
 
-It takes the perflab lock for the whole run, so no other agent's timing shares the Mac. While another job holds it,
-it waits up to `GATE_LOCK_WAIT` seconds (default 3600), then gives up with exit 75 without starting anything. Inside
-the lock it runs this step's smoke test, 4b's ratchet and 4c's preparation side by side (none of them is a timing;
-logs in `<out>/smoke.log`, `ratchet.log`, `prep.log`), then 4c's two timed rounds and the verdict. Its exit status is
-0 pass, 1 a row fails, 2 a round is invalid, or the step that failed: 10 smoke, 11 ratchet, 12 prepare, 13 and 14 the
-rounds, 15 the verdict didn't run, 71 an app instance it launched is still running after cleanup, whatever the
-verdict (`gate.sh --help` lists them all; each step's own status is in its output). A ^C, a
-TERM to it or its process group, or a timeout stops every job it started and waits for them; the lock stays held
-until they've exited. Fix what failed and run the script again. When the fix means a new candidate (a rebuild, a new
-`--rc`), the next run prepares it afresh: `--prepared` refuses copies made from an older build of the same path, and
-the templates are keyed by the copy's code signature. A new candidate also means running 4d again on it: the site's
-benchmarks must be the build that ships. Start 4d on the Mac mini at the same time. A nightly runs only the smoke
-test:
+It compares the release with the newest published build of its own channel (the newest nightly for a
+`-nightly.<n>`, the newest stable for a stable), each zip checked against the published appcast's EdDSA signature:
+
+- the appcast item is on the release's channel (`<sparkle:channel>nightly</sparkle:channel>` for a nightly, none for a
+  stable);
+- the identity Sparkle, the keychain and TCC compare: same bundle id, feed and EdDSA key, the build satisfies the
+  previous build's designated requirement, keeps every entitlement it had (passkeys, keychain groups) and has a higher
+  build number;
+- `update-test.sh`: the previous build's own Sparkle updates a scratch copy of it to this build, installed as
+  `Ardia.app` and as `Netnyahoo.app`, through a local feed made of the appcast's item (test bundle id and key; no
+  relaunch, no UI); for a nightly, a copy on Stable must not be offered it;
+- `delta-test.sh` (CI only, under the real bundle id): an untouched copy installs it from the delta the release built
+  from that build; a release with no delta from it (a React Native to GPUI delta skipped or dropped) serves the whole
+  zip, and the check says so (`INFO`) without failing;
+- the data: `carryover.sh --gpui` from a React Native build, the build it replaces or else the newest React Native
+  stable the feed still offers, each stable's Info.plist read with range requests (`shipped-engine.py --app-kind`) so
+  only that one is downloaded (two profiles of tabs, a pin, cookies, localStorage, passwords;
+  the GPUI app, started without `ARDIA_DATA_DIR`, keeps a backup, restores and reads them, then the React Native build
+  reads every item back) and `signed-carryover.sh` on the real keychain (CI only); a stable also has that React Native
+  stable's Sparkle update a copy of it, since its users can skip a release. Once the build it replaces and the newest
+  stable are both the GPUI app, `carryover.sh --gpui-update` too (the previous GPUI build saves cookies and localStorage
+  in a two-tab session, this one restores it, reads them and adds its own, the previous one restores it and reads them
+  all back);
+- no crash report from any of them.
+
+Everything must pass before publishing. A failure is either a real regression (fix it, commit, rebuild; don't
+publish) or the check itself going stale after an intended change (fix the check and say so). When a release fixes a
+new class of bug that can be observed over CDP or the control socket, add a check for it to
+`scripts/gpui-ux-invariants.mjs` or the carry-over so the next release guards it. The feed in the build's Info.plist
+must answer too (`.claude/skills/release/scripts/feed.sh <version> --before-publish <app>`): a 404 means ardia.dev is
+running a deploy without the feed endpoint (`infra/site/nginx.conf`), so deploy the site first, or copies of this
+build never update.
+
+**After a fix mid-release, test only the fix, except for the perf gate.** When the smoke test fails and you fix it,
+rebuild and re-run only what covers that fix. A perf-gate failure is different: its verdict is read from whole rounds
+pooled, so no partial run (a launch-only native-bench, say) stands in for it. Rerun `stable-gate.sh` in full and
+publish only on its pass. Any fix that rebuilds the candidate also needs the full gate before publishing, because its
+rounds measured the old build, and 4c again: the site's benchmarks must be the build that ships.
+
+### 4b. Perf gate: the candidate against the previous stable release (stable only)
+
+Every stable release is timed against the previous stable one before it publishes (never against a nightly), and
+ships only when every row passes (`scripts/benchmarks/perf/README.md` › Gating a release). On the bench Mac, as soon as
+the candidate exists (`run_in_background`; about 40 minutes), and start 4c on the Mac mini at the same time:
 
 ```bash
-.claude/skills/release/scripts/smoke.sh <version> <previous>     # --rc for dist/<version>-rc
+scripts/benchmarks/desktop/stable-gate.sh dist/<version>-rc/export/Ardia.app   # or CI's Ardia-<version>.dmg or .zip
 ```
 
-First it checks the update from `<previous>` (its export in `dist/<previous>/export`):
+It takes the perflab lock for the whole run, so no other agent's timing shares the Mac; while another job holds it, it
+waits up to `GATE_LOCK_WAIT` seconds (default 3600), then gives up with exit 75 without starting anything. The control
+is the newest published stable below the candidate (its DMG from GitHub; `--previous <version>` names one, `--control`
+takes any app). It refuses a nightly on either side (a nightly takes `quick-gate.sh`) and a candidate that isn't the
+GPUI app. Both copies are signed ad hoc and prepared once (`native-bench --only prepare`), then each round, in a new
+folder, runs `native-bench --prepared --only launch,session,windows --launch-runs 6 --runs 2` on both, interleaved,
+and `gate-verdict.mjs` reads the rounds pooled: a row fails when the pooled ranges separate, or when it's worse in
+every round by more than the previous release's own round-to-round spread. Exit 0 pass, 1 a row fails, 2 a round is
+invalid (a phase, run or sample missing, or the rounds measuring different builds: rerun it), 10 no candidate or
+control, 12 prepare, 13, 14 and 16 to 22 the rounds, 15 no verdict, 64 usage, 75 the lock, and 130, 143 or 129 when
+INT, TERM or HUP stopped it: it stops the running bench's whole process group and the app instances under `--out`
+before it exits, so the lock is never given back while a bench still runs (`stable-gate.sh --help`).
 
-- the engine is ArdiaCore (Chrome's framework, no CEF);
-- the identity Sparkle, the keychain and TCC compare: same bundle id, executable, feed and EdDSA key, the build
-  satisfies `<previous>`'s designated requirement, and its build number is higher;
-- the appcast's EdDSA signature of the zip verifies with the app's key, and the zip holds this very app, sealed and
-  stapled; Gatekeeper accepts the app and the DMG as notarized;
-- `update-test.sh`: `<previous>`'s own Sparkle updates a scratch copy of it to this build, through a local feed made of
-  the appcast's item (test bundle id and key; no relaunch, no UI);
-- `carryover.sh`: `<previous>`'s data, made where an installed copy keeps it (two profiles: tabs, cookies including
-  session ones, localStorage, passwords, bookmarks, history, an address, a site permission, zoom, an extension),
-  opens in this build started without `ARDIA_DATA_DIR` (test copies in a fake home; never the real data).
+**A React Native control (0.2.50, the control of 0.2.51).** The GPUI candidate brings no bench bundle to run on it and
+a shipped `main.jsbundle` has no bench channel, so pass the control's own with `--control-bundle`, built from its tag
+on `release/legacy-desktop` (`scripts/benchmarks/perf/README.md` › Gating a release, step 2). From 0.2.52 on both sides
+are the GPUI app and no bundle is passed. The GPUI app runs no JavaScript, so "launch → JS running" is n/a.
 
-Then it launches `dist/<version>/export/Ardia.app` hidden with a data dir that says `<previous>` ran last,
-and a session whose window was left on its second profile, and checks, over CDP and the window list:
-
-- the engine and chrome://version are the Chromium version `engine/patches/build/env.sh` names, and the after-update release-notes tab opened exactly once;
-- the browser's child processes are the bundle's own helpers (Chrome's process checks pass under Developer ID);
-- a fresh profile is offered the built-in Command Line plugin and gets no `ardia`; an installed one gets `ardia` from
-  the signed copy, at the pinned version (`scripts/release/cli-bootstrap-smoke.sh`);
-- `ardia browse read <url>`, `open <url>` and `read` work over the real token connection, with the app's built-in
-  `ardia` (`scripts/release/token-smoke.sh`, in a second hidden instance with no DevTools port);
-- pages load, uBlock blocks an ad script, H.264/AAC/WebGL2;
-- no hidden full-size Chrome window (since 0.2.0 the app window is Chrome's own; before, a hidden "ghost"
-  sat behind it), and the window restores as the Work profile's Chrome window, alone on screen, its pages
-  in the Work context;
-- a passkey dialog comes in front, directly over the visible window it belongs to, and closes when the
-  page navigates (the 0.1.2–0.1.4 regressions);
-- the autofill dropdown accepts a suggestion (0.1.3), the offline page is Where's the lamb?, chrome://version;
-- right-click shows the native context menu (0.1.5);
-- with Chrome's last-used profile left at Work (as quitting with Work's window in front does), Personal's pages
-  still run in Personal's profile (0.2.19 and earlier ran them in Work's);
-- a page that stops responding is reported (Chrome's hang monitor reaches the app; 0.2.20 attached a DevTools client to
-  every tab it showed, and Chrome ignores hangs while one is attached);
-- quitting the way ⌘Q and Sparkle's update do (the quit Apple event, sent to this instance's pid only) exits
-  within 15 s with status 0 and no crash report (0.2.6 and 0.2.7 crashed on every quit, so every update
-  ended in "Ardia quit unexpectedly");
-- the bundle's signature is still valid after running (0.1.0 wrote into its own bundle);
-- the feed in the build's Info.plist (`SUFeedURL`, `https://ardia.dev/appcast.xml` since the rename) answers
-  with an appcast (`.claude/skills/release/scripts/feed.sh --before-publish`). A 404 means ardia.dev is running a deploy without
-  the feed endpoint (`infra/site/nginx.conf`): deploy the site first, or copies of this build never update.
-  0.2.14 to 0.2.32 poll `https://netnyahoo.com/appcast.xml`, which the same site serves: across the rename smoke.sh
-  checks that both lead to the same appcast.
-
-Everything must pass before publishing. One known exception: the two passkey window-order checks read
-CGWindowList, which isn't reliable while the Mac's screen is locked (window animations freeze). smoke.sh
-detects the lock (`CGSSessionScreenIsLocked`) and prints them as SKIP; publish when the release doesn't
-touch window ordering, and say so in the report. Before 0.2.0 the builds had three such checks (the
-ghost's order), so a pre-0.2.0 export isn't a control for these. The window-list checks also fail, with an empty or
-shrunken list, when the user switches Spaces or opens Mission Control during the run (the hidden instance's
-windows leave the on-screen list): run it again. A failure is either a real regression (fix it, commit, rebuild —
-don't publish) or the check itself going stale after an intended change (fix the check in
-`.claude/skills/release/scripts/smoke.mjs`, and say so). When a release fixes a new class of bug that can be observed over CDP or
-the window list, add a check for it to `smoke.mjs` so the next release guards it.
-
-**After a fix mid-release, test only the fix, except for the perf gate.** When the smoke test or the ratchet fails and
-you fix it, rebuild and re-run only what covers that fix: the failed checks (the ratchet for counts), plus the smoke
-test when the fix touches what it checks. Don't repeat the checks that already passed on the earlier candidate. A
-perf-gate failure is different: its verdict is read from two whole rounds pooled, so no partial run (a launch-only
-native-bench, say) stands in for it. Rerun `gate.sh` in full, both rounds and the verdict, and publish only on its
-pass. A launch-only native-bench is for finding the cause, not for clearing the gate. Any fix that rebuilds the
-candidate also needs the full `gate.sh` before publishing, because its rounds measured the old build.
-
-### 4b. Perf ratchet (stable only)
-
-Check the candidate's counts against the ceilings before publishing, beside the smoke test (about two minutes, four
-with a retry; no perflab lock needed: they are counts, not timings):
-
-```bash
-node apps/browser/scripts/perf/ratchet.mjs run --own --app dist/<version>-rc/export/Ardia.app   # dist/<version>/export without an rc
-```
-
-`--own` runs the app's own `main.jsbundle`, so it checks what ships. It must print `ratchet: ok`. It runs the launch,
-idle, command bar, tab switch, navigate, scroll, hover and native-node churn scenarios in one hidden instance and a
-one-tab launch in a second one beside it (report `ratchet-small.json`). A count over its ceiling gets one more run of
-the journeys up to that scenario, and a one-tab count gets its own one-tab rerun (a stray window event isn't a
-regression; a count over in both is). Native nodes left behind by the churn are never rerun: one run with any left
-fails. To check its verdict again from the saved reports, use the `check` line it prints last (the reports, `--retry`
-for a retry, `--micro` for the Node counts), not the retry report listed as a plain one: that drops the scenarios it
-didn't rerun. A failure is a real regression
-(find the commit that added the commit, render, store update or timer, and fix it) or an intended increase: raise that
-one ceiling by hand in `apps/browser/scripts/perf/ratchet.json` and say why in the commit and the release report. When
-the release made counts go down, run `ratchet.mjs lower` with the arguments of the `check` line the run printed last: both
-sessions' reports (`ratchet.json` and `ratchet-small.json` in `$TMPDIR/ac-ratchet`), a `--retry` for each retry report it
-produced, and `--micro` (under `gate.sh`, `TMPDIR` is the gate's scratch folder, `/tmp/ac-gate.XXXXXX`, named in its
-output). Then commit
-the lowered ceilings, and say which counts dropped. The wall-clock gate is a separate step: `scripts/benchmarks/perf/README.md`.
-
-### 4c. Perf gate: the RC against the previous stable release (stable only)
-
-Every stable release is timed against the previous stable one before it publishes (never against a nightly: the
-control is `dist/<previous stable>/export/Ardia.app`), and ships only when every row passes
-(`scripts/benchmarks/perf/README.md` › Gating a release). The copies and both templates were made beside the smoke test (step 4);
-the timed part is two rounds of native-bench on the prepared copies, interleaved, launch x6, session x2 and windows x2
-each, about 19 minutes a round, both run by `gate.sh` (step 4) under its lock. Each round gets a new empty folder, and
-the verdict runs only when both rounds exited 0, so a retry never scores an earlier round or build.
-`gate-verdict.mjs` reads the two rounds pooled: a row fails when the pooled ranges separate, or when it's worse in
-both rounds by more than the previous release's own round-to-round spread. It exits 1 on a failed row, and 2 on an
-invalid round, before scoring anything: a phase, run or sample missing, samples left out with the screen locked or
-the display asleep, or the rounds measuring different builds (version, build or code signature hash). Rerun the gate
-for a 2.
-
-js-bench is triage, not a gate step, when the ratchet passed: run its alternating loop (`scripts/benchmarks/perf/README.md`) only
-when a gate row fails or needs explaining. Afterwards read `scripts/agent/cpu-cap`'s log (`cpu-cap.log`): a pause of
-the bench or its instances during the run invalidates it, so rerun. Put the verdict table and both rounds' tables in
-`scripts/benchmarks/perf/<previous>-to-<version>.md`.
+A launch-only native-bench is for finding a failed row's cause, not for clearing the gate. Afterwards read
+`scripts/agent/cpu-cap`'s log (`cpu-cap.log`): a pause of the bench or its instances during the run invalidates it, so
+rerun. Put the verdict table and the rounds' tables in `scripts/benchmarks/perf/<previous>-to-<version>.md`.
 
 The notes get a `## Faster` section only when the release is measurably faster: a short table of the rows that
 moved (old, new, change) and one sentence naming the biggest win. A release that's the same within noise has no
-Faster section. (0.2.28 and 0.2.29 were also timed against 0.2.17, the last CEF release, with
-`scripts/release-compare-0.2.17.sh`, now in git history: `scripts/benchmarks/perf/README.md`.)
+Faster section.
 
-### 4d. The site's benchmarks: Ardia again, rivals kept (stable only)
+### 4c. The site's benchmarks: Ardia again, rivals kept (stable only)
 
 Measure the same build against the stored Dia and Helium rows, so ardia.dev's Benchmarks section and `/benchmarks`
 show this release. Only Ardia runs; the rivals' figures, versions and dates come from `apps/site/src/data/bench.json`
@@ -456,14 +411,13 @@ keys and deletes them before the launch check (`.agents/guides/releasing-referen
 the same build as a release candidate (`release.sh --rc`, signed and notarized), published nowhere. Its preflight
 fails on everything a real run would, except a nightly that's already released at the checkout's build and still the
 newest build (the feed must list it; a published tag alone fails), which
-only warns (`publish.sh --dry-run` refuses an already released stable anyway). Download it and run the smoke test
-on it:
+only warns (`publish.sh --dry-run` refuses an already released stable anyway). Its `gpui-smoke` and
+`gpui-update-smoke` jobs already ran the smoke test on it (step 4); to run it again locally, or to gate a stable on it:
 
 ```bash
 gh run download <id> -R ardia-browser/ardia -n release -D dist/<version>-rc
-mnt="$(mktemp -d)" && hdiutil attach -nobrowse -readonly -mountpoint "$mnt" dist/<version>-rc/Ardia-<version>.dmg
-mkdir -p dist/<version>-rc/export && ditto "$mnt/Ardia.app" dist/<version>-rc/export/Ardia.app && hdiutil detach "$mnt"
-.claude/skills/release/scripts/smoke.sh <version> <previous> --rc
+.claude/skills/release/scripts/gpui-smoke.sh dist/<version>-rc <version>
+scripts/benchmarks/desktop/stable-gate.sh dist/<version>-rc/Ardia-<version>.dmg      # a stable only (step 4b)
 ```
 
 The release itself is then a second run with `dry_run=false` on the same commit.
@@ -699,9 +653,11 @@ Each release gets a Remotion film of its fixes: the same clicks on the previous 
 instances, captured by pid). A film is data, never a copied folder. In `apps/videos/scripts/fixes`:
 
 1. `sessions-<id>.mjs` writes the sessions the scenes start from, with `writeSession` and the shared tabs, profiles and
-   titles from `sessions-lib.mjs`.
+   titles from `sessions-lib.mjs` and the stand-in sites in `stand-ins.mjs`.
 2. `fixes-<id>.json` lists the segments (scene, title, body, cam, lead, tail; `dropEvents` for recorded event kinds the
-   film shouldn't draw). Scenes are `scenes/<name>.mjs`; `run.mjs <scene>…` films them on both builds.
+   film shouldn't draw). Scenes are `scenes/<name>.mjs`; `gpui-run.mjs <scene>…` films them on both GPUI builds
+   (`BEFORE_APP`, `AFTER_APP`, the DMGs' apps) with the frame tap, and `film-<id>.sh` runs the whole film
+   (`film-0251n5.sh` is the model; `apps/videos/README.md` › Release films has the runner's traps).
 3. `python3 gen.py fixes-<id>` writes `src/videos/fixes-<id>/segments.json`. A film that needs more than the shared
    overlays adds `hooks/fixes-<id>.py` with `clip(seg, side, clip, video_id)`.
 4. `src/videos/fixes-<id>/index.tsx` is six lines: `fixesFilm({ id, release, before, channel, segments })` from
@@ -738,4 +694,4 @@ until the film is on the site: without it the film can't be rendered again.
 Tell the user, briefly: the version and headline, what's in it (from the notes), any landing-page claims changed, the smoke result
 (N/N), that it's live (release URL, appcast, site), how to get it (Check for Updates…), anything not
 verified (real trackpad/mouse input, notarization), and what they need to try by hand. For a stable, also whether the
-site's benchmarks were refreshed, and any `full rerun due` line from step 4d.
+site's benchmarks were refreshed, and any `full rerun due` line from step 4c.

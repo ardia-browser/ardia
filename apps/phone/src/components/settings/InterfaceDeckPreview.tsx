@@ -1,12 +1,13 @@
 import { StyleSheet, View } from "react-native";
 import { mixColors, withAlpha } from "../../lib/color";
 import type { InterfaceStyleChoice } from "../../lib/appearance";
-import { capsule, ChromeSurface, FrostSource, GlassPrivacy, GlassSource, PlateInk, smoothCorners, space, Symbol, useProfileLook, useReduceTransparency, useTheme } from "../ui";
+import { capsule, FrostSource, GlassPrivacy, GlassSource, PlateInk, smoothCorners, space, Symbol, useProfileLook, useReduceTransparency, useTheme } from "../ui";
 import { IncognitoEyes } from "../ui/IncognitoEyes";
 import { useMaterialPreviewTheme } from "../ui/materialTheme";
 import { MaterialBottomBarSurface } from "../ui/MaterialBottomBar";
 import { materialBottomBar, materialShape, materialSize } from "../ui/materialTokens";
 import { appearancePreviewInk } from "./appearancePreviewTokens";
+import { ChromeGlass, useChromeSystemGlass } from "../browsing/ChromeGlass";
 
 const DECK_FROST = "interfaceDeckPreview";
 const CONTROL = 17;
@@ -21,7 +22,8 @@ export function InterfaceDeckPreview({ choice }: { choice: InterfaceStyleChoice 
   const reduced = useReduceTransparency();
   const { scheme, dark: materialDark } = useMaterialPreviewTheme();
   const material = choice === "material";
-  const surface = choice === "glass" && !reduced ? "glass" : "classic";
+  const previewsSystemGlass = useChromeSystemGlass(choice === "glass" ? "glass" : "classic");
+  const surface = previewsSystemGlass || (choice === "glass" && !reduced) ? "glass" : "classic";
   const dark = material ? materialDark : theme.dark;
   const page = dark ? appearancePreviewInk.dark : appearancePreviewInk.light;
   const accent = material ? scheme.primary : look.swatch;
@@ -62,15 +64,15 @@ export function InterfaceDeckPreview({ choice }: { choice: InterfaceStyleChoice 
           <GlassPrivacy value={false}>
             <GlassSource name={DECK_FROST}>
               <View style={styles.bar}>
-                <ChromeSurface shape="circle" cornerRadius={capsule(CONTROL)} style={styles.icon} surface={surface} dark={dark} incognito={false} interactive={false} tellsTone={false}>
+                <ChromeGlass shape="circle" cornerRadius={capsule(CONTROL)} style={styles.icon} surface={surface} dark={dark} incognito={false} interactive={false} tellsTone={false}>
                   <PlateInk>{(plate) => <IncognitoEyes incognito={false} size={GLYPH} color={plate.chrome.foreground} />}</PlateInk>
-                </ChromeSurface>
-                <ChromeSurface shape="capsule" cornerRadius={capsule(CONTROL)} style={styles.field} surface={surface} dark={dark} incognito={false} interactive={false} tellsTone={false}>
+                </ChromeGlass>
+                <ChromeGlass shape="capsule" cornerRadius={capsule(CONTROL)} style={styles.field} surface={surface} dark={dark} incognito={false} interactive={false} tellsTone={false}>
                   <PlateInk>{(plate) => <Symbol name="magnifyingglass" size={GLYPH} color={plate.chrome.secondary} />}</PlateInk>
-                </ChromeSurface>
-                <ChromeSurface shape="circle" cornerRadius={capsule(CONTROL)} style={styles.icon} surface={surface} dark={dark} incognito={false} interactive={false} tellsTone={false}>
+                </ChromeGlass>
+                <ChromeGlass shape="circle" cornerRadius={capsule(CONTROL)} style={styles.icon} surface={surface} dark={dark} incognito={false} interactive={false} tellsTone={false}>
                   <PlateInk>{(plate) => <Symbol name="plus" size={GLYPH} color={plate.chrome.foreground} />}</PlateInk>
-                </ChromeSurface>
+                </ChromeGlass>
               </View>
             </GlassSource>
           </GlassPrivacy>
@@ -81,7 +83,7 @@ export function InterfaceDeckPreview({ choice }: { choice: InterfaceStyleChoice 
 }
 
 const styles = StyleSheet.create({
-  frame: { height: 72, borderRadius: 9, overflow: "hidden", ...smoothCorners },
+  frame: { aspectRatio: 3 / 2, borderRadius: 9, overflow: "hidden", ...smoothCorners },
   scene: { ...StyleSheet.absoluteFill, overflow: "hidden" },
   materialBar: {
     position: "absolute",
@@ -95,9 +97,9 @@ const styles = StyleSheet.create({
   },
   materialField: { flex: 1, height: materialPreviewSize(materialBottomBar.field), flexDirection: "row", alignItems: "center", borderRadius: materialShape.full, paddingLeft: 4 },
   materialControl: { width: materialPreviewSize(materialBottomBar.field), alignItems: "center", justifyContent: "center" },
-  card: { position: "absolute", top: -10, width: "70%", height: 58, borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, justifyContent: "flex-end", padding: space.xs, paddingBottom: 14, gap: 3 },
-  backCard: { left: "5%", height: 48 },
-  middleCard: { left: "13%", height: 53 },
+  card: { position: "absolute", top: "-14%", width: "70%", height: "81%", borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, justifyContent: "flex-end", padding: space.xs, paddingBottom: 14, gap: 3 },
+  backCard: { left: "5%", height: "67%" },
+  middleCard: { left: "13%", height: "74%" },
   frontCard: { right: "5%" },
   line: { height: 2, borderRadius: 1 },
   accentLine: { width: "83%" },

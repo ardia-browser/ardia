@@ -48,8 +48,10 @@ Options:
                          Windows a free control pipe slot from DIR/ardia.pipes)
   --attach-socket PATH   attach to a running instance's control socket (macOS and Linux)
   --cdp-port N           the running instance's remote debugging port (with --attach-*)
-  --approve-self         macOS, attached to a scratch instance: record the approval a person would give this node
-                         program in the instance's data folder, so a build signed for distribution lets the check in
+  --check-client         macOS, attached to a scratch instance: build a client that can only reach that instance's
+                         socket and only ask hello, status, features.status and extensions.list, record the approval a
+                         person would give it in the instance's data folder and make every control call through it,
+                         so a build signed for distribution, which never remembers node, lets the check in
   --expect-updates E     auto (default), configured or off: whether this build should carry update config.
                          auto expects it on macOS and Linux, and on Windows only for an installed copy
                          (unins000.exe beside Ardia.exe)
@@ -73,9 +75,7 @@ export const CHECKS = [
 export const KNOWN_GAPS = {
   macos: {},
   windows: {},
-  linux: {
-    "adblock.settings": { issue: "#7376", symptom: "blocker-unavailable" },
-  },
+  linux: {},
 };
 
 export const FORBIDDEN_COPY = ["iCloud Drive", "this Mac", "Open iCloud Settings"];
@@ -104,7 +104,7 @@ export function parseArgs(argv) {
     attachData: null,
     attachSocket: null,
     cdpPort: null,
-    approveSelf: false,
+    checkClient: false,
     expectUpdates: "auto",
     expectedVersion: "",
     only: null,
@@ -128,7 +128,7 @@ export function parseArgs(argv) {
     else if (flag === "--attach-data") options.attachData = resolve(value());
     else if (flag === "--attach-socket") options.attachSocket = resolve(value());
     else if (flag === "--cdp-port") options.cdpPort = port(value());
-    else if (flag === "--approve-self") options.approveSelf = true;
+    else if (flag === "--check-client") options.checkClient = true;
     else if (flag === "--expect-updates") options.expectUpdates = value();
     else if (flag === "--expected-version") options.expectedVersion = value();
     else if (flag === "--only") options.only = value().split(",").map((id) => id.trim()).filter(Boolean);
@@ -150,7 +150,7 @@ export function parseArgs(argv) {
   const attached = Boolean(options.attachData || options.attachSocket);
   if (attached && !options.cdpPort) throw new Error("--cdp-port is required with --attach-data or --attach-socket");
   if (!attached && !options.app) throw new Error("--app is required unless attaching");
-  if (options.approveSelf && (!attached || options.platform !== "macos")) throw new Error("--approve-self needs --attach-data or --attach-socket on macOS");
+  if (options.checkClient && (!attached || options.platform !== "macos")) throw new Error("--check-client needs --attach-data or --attach-socket on macOS");
   const ids = CHECKS.map((check) => check.id);
   for (const id of [...(options.only ?? []), ...options.known]) {
     if (!ids.includes(id)) throw new Error(`no check ${id} (${ids.join(", ")})`);
@@ -751,7 +751,7 @@ export function inspectExecutable(path, run = spawnSync) {
   };
 }
 
-export function seedControlApproval(dataDir, { executable = realpathSync(process.execPath), inspect = inspectExecutable, now = Date.now } = {}) {
+export function seedControlApproval(dataDir, executable, { inspect = inspectExecutable, now = Date.now } = {}) {
   const peer = inspect(executable);
   const key = controlApprovalKey(peer);
   if (!key) throw new Error(`can't name ${executable} the way Ardia's control socket does, so it can't be approved`);
@@ -760,6 +760,83 @@ export function seedControlApproval(dataDir, { executable = realpathSync(process
   writeFileSync(file, `${JSON.stringify([approval])}\n`, { mode: 0o600 });
   chmodSync(file, 0o600);
   return approval;
+}
+
+export const CHECK_CLIENT_SOURCE = fileURLToPath(new URL("./verify-packaged-features-client.c", import.meta.url));
+export const CHECK_CLIENT_NAME = "ardia-feature-check";
+export const CHECK_CLIENT_METHODS = ["hello", "status", "features.status", "extensions.list"];
+
+export function buildCheckClient(socketPath, dir, run = spawnSync) {
+  if (!/^[\x20-\x7e]+$/.test(socketPath)) throw new Error(`the check client can't be built for the socket ${JSON.stringify(socketPath)}`);
+  const client = join(dir, CHECK_CLIENT_NAME);
+  const steps = [
+    ["cc", ["-O2", "-Wall", "-Werror", `-DCONTROL_SOCKET=${JSON.stringify(socketPath)}`, `-DCONTROL_PROTOCOL=${CONTROL_PROTOCOL}`, "-o", client, CHECK_CLIENT_SOURCE]],
+    ["codesign", ["--force", "--sign", "-", client]],
+  ];
+  for (const [command, args] of steps) {
+    const done = run(command, args, { encoding: "utf8" });
+    if (done.status !== 0) throw new Error(`${command} couldn't make the check client: ${`${done.stderr ?? ""}${done.error?.message ?? ""}`.trim() || `status ${done.status}`}`);
+  }
+  return client;
+}
+
+export function clientControl(client, { start = (method) => spawn(client, [method], { stdio: ["ignore", "pipe", "ignore"] }) } = {}) {
+  let closed = false;
+  const running = new Set();
+  const call = (method, params = {}, timeoutMs = 20_000) => {
+    if (closed) return Promise.reject(codedError(`${method}: closed - the control connection closed`, "closed"));
+    const fixed = method === "hello" ? { protocol: CONTROL_PROTOCOL } : {};
+    if (!CHECK_CLIENT_METHODS.includes(method) || JSON.stringify(params) !== JSON.stringify(fixed)) {
+      return Promise.reject(codedError(`${method}: bad_request - the check client asks only ${CHECK_CLIENT_METHODS.join(", ")}, with their fixed params`, "bad_request"));
+    }
+    const wanted = method === "hello" ? 1 : 2;
+    return new Promise((done, fail) => {
+      const child = start(method);
+      running.add(child);
+      let settled = false;
+      let buffer = "";
+      const finish = (outcome) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(expiry);
+        running.delete(child);
+        child.kill();
+        outcome();
+      };
+      const expiry = setTimeout(() => finish(() => fail(codedError(`${method} got no answer within ${timeoutMs / 1000} s`, "timeout"))), timeoutMs);
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => {
+        buffer += chunk;
+        let at;
+        while ((at = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, at).trim();
+          buffer = buffer.slice(at + 1);
+          let reply;
+          try {
+            reply = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          const failing = reply?.id === 1 && reply.error ? reply : null;
+          const answer = failing ?? (reply?.id === wanted ? reply : null);
+          if (!answer) continue;
+          if (answer.error) finish(() => fail(codedError(`${method}: ${answer.error.code} - ${answer.error.message}`, answer.error.code)));
+          else finish(() => done(answer.result));
+          return;
+        }
+      });
+      child.once("error", (error) => finish(() => fail(codedError(`${method}: the check client didn't run (${error.message})`, "closed"))));
+      child.once("close", (code) => finish(() => fail(codedError(`${method}: closed - the control connection closed${code ? ` (check client exit ${code})` : ""}`, "closed"))));
+    });
+  };
+  return {
+    call,
+    close: () => {
+      closed = true;
+      for (const child of running) child.kill();
+      running.clear();
+    },
+  };
 }
 
 export async function waitForSocket(path, { timeoutMs = 90_000, exists = existsSync, wait = sleep, now = Date.now } = {}) {
@@ -977,20 +1054,26 @@ export async function main(argv = process.argv.slice(2)) {
   const attached = Boolean(options.attachData || options.attachSocket);
   let scratch = null;
   let control = null;
+  let clientDir = null;
+  let client = null;
   let code = 1;
   try {
     let endpoints;
     let cdpPort = options.cdpPort;
     if (attached) {
       endpoints = controlEndpoints(options);
-      if (options.approveSelf) seedControlApproval(options.attachData ?? dirname(options.attachSocket));
+      if (options.checkClient) {
+        clientDir = realpathSync(mkdtempSync(join(tmpdir(), "ardia-check-client-")));
+        client = buildCheckClient(endpoints[0], clientDir);
+        seedControlApproval(options.attachData ?? dirname(options.attachSocket), client);
+      }
       if (options.attachSocket) await waitForSocket(options.attachSocket);
     } else {
       cdpPort = await freePort();
       scratch = { dataDir: mkdtempSync(join(tmpdir(), "ardia-features-")), marker: randomUUID(), cdpPort };
       endpoints = await launchScratch(options, scratch);
     }
-    control = await connectFirst(endpoints);
+    control = client ? clientControl(client) : await connectFirst(endpoints);
     await waitStarted(control);
     const report = await runFeatureChecks({
       control,
@@ -1023,6 +1106,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (scratch.child && scratch.child.exitCode === null && !control) scratch.child.kill();
     }
     control?.close();
+    if (clientDir) rmSync(clientDir, { recursive: true, force: true });
     if (scratch) {
       const child = scratch.child;
       const family = (platform, marker, dataDir) => {

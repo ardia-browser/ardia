@@ -1,4 +1,4 @@
-import type { ConnectResult, PhraseCheck, SendState, SyncedDevice, SyncedProfile, SyncedView, SyncPhase, SyncStatus } from "../../platform/sync.ts";
+import type { ConnectResult, PhraseCheck, SendState, ShareSendFailure, SyncedDevice, SyncedProfile, SyncedView, SyncPhase, SyncStatus } from "../../platform/sync.ts";
 import { copy } from "../../lib/platformCopy.ts";
 import { syncWords } from "../../lib/sharedWords.ts";
 import type { BrowserTab } from "../tabs/tabModels.ts";
@@ -167,6 +167,57 @@ export function launchSpace(view: SyncedView, status: Pick<SyncStatus, "isEnable
 
 export const pickAfterView = (picked: string | null, view: SyncedView) => (picked !== null && (view.shownProfileId ?? view.selectedProfileId) === picked ? null : picked);
 
+export function spacePickSequence() {
+  let issued = 0;
+  let accepted = 0;
+  const inFlight = new Set<number>();
+  return {
+    start(current: SyncedView) {
+      issued = Math.max(issued, current.selectionSequence ?? 0) + 1;
+      inFlight.add(issued);
+      return issued;
+    },
+    settle(sequence: number, succeeded: boolean) {
+      inFlight.delete(sequence);
+      if (succeeded) accepted = Math.max(accepted, sequence);
+    },
+    isLatest: (sequence: number) => sequence === issued,
+    accepts(view: SyncedView, current: SyncedView) {
+      const sequence = view.selectionSequence ?? 0;
+      if (sequence < Math.max(accepted, current.selectionSequence ?? 0)) return false;
+      for (const pending of inFlight) if (sequence < pending) return false;
+      return true;
+    },
+  };
+}
+
+export const SPACE_SWIPE_CONFIRM_MS = 900;
+
+export function spaceSwipeConfirmation() {
+  let waiting: { id: string; sequence: number; timer: ReturnType<typeof setTimeout> | null; confirmed: (() => void) | undefined } | null = null;
+  const cancel = () => {
+    if (waiting?.timer != null) clearTimeout(waiting.timer);
+    waiting = null;
+  };
+  return {
+    cancel,
+    wait(id: string, sequence: number, confirmed: (() => void) | undefined, recover: () => void) {
+      cancel();
+      const timer = confirmed ? setTimeout(() => {
+        waiting = null;
+        recover();
+      }, SPACE_SWIPE_CONFIRM_MS) : null;
+      waiting = { id, sequence, timer, confirmed };
+    },
+    observe(view: SyncedView) {
+      if (!waiting || (view.selectionSequence ?? 0) < waiting.sequence || pickAfterView(waiting.id, view) !== null) return;
+      const { confirmed } = waiting;
+      cancel();
+      confirmed?.();
+    },
+  };
+}
+
 export const syncViewLoaded = (view: SyncedView, received: boolean) => received && view.cacheRead !== false;
 
 export function startupPatch(status: SyncStatus | null, view: SyncedView | null, seen: { status: boolean; view: boolean }): { status?: SyncStatus; view?: SyncedView } {
@@ -232,6 +283,18 @@ export function queuedSendDetail(phase: SyncPhase): string {
 }
 
 export const COULD_NOT_SEND_DETAIL = "Check your connection and try again.";
+
+export function shareFailureDetail(reason: ShareSendFailure): string {
+  switch (reason) {
+    case "syncOff": return "Turn on Sync to send pages to your Mac.";
+    case "macGone": return "This Mac isn’t syncing with this iPhone.";
+    case "notSent": return "Ardia will keep trying.";
+    case "expired": return "The send expired after a week.";
+    case "unsupported": return "Ardia only sends web pages.";
+    case "missingSpace": return "This Space is no longer synced to your Mac.";
+    case "oversized": return "This link is too large to sync.";
+  }
+}
 
 export function couldNotSendDetail(phase: SyncPhase, state: SendState | null = null): string {
   if (state === "missingSpace") return "This Space isn’t synced on your Mac anymore.";

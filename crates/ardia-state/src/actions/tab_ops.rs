@@ -39,6 +39,13 @@ impl Tx<'_> {
             .opener
             .clone()
             .filter(|_| w.kind != WindowKind::LittleArdia);
+        let inherited_container = spec.container.clone().or_else(|| {
+            spec.opener
+                .as_ref()
+                .and_then(|opener| self.s.tabs.get(opener))
+                .filter(|opener| opener.profile_id == profile)
+                .and_then(|opener| opener.container_id.clone())
+        });
         let mut tab = Tab::new(id.clone(), window.clone(), profile.clone(), "", self.now);
         tab.zoom = self.s.settings.page_zoom();
         match spec.snapshot {
@@ -58,6 +65,8 @@ impl Tx<'_> {
                 }
             }
         }
+        let container = inherited_container.or_else(|| tab.container_id.take());
+        tab.container_id = self.owned_container(&profile, container);
         if spec.pin.is_some() {
             tab.pin = spec.pin;
         }
@@ -78,6 +87,7 @@ impl Tx<'_> {
         }
         tab.opener_id = spec.opener.clone();
         tab.link_opener_id = spec.opener;
+        tab.live.opened_by_page = spec.by_page;
         tab.close_return_to = shown_top_app.filter(|_| tab.pin.is_none());
         tab.unseen = spec.background;
         let index =
@@ -873,9 +883,7 @@ impl Tx<'_> {
         } else {
             pages
         };
-        let before = self.keeps_top_apps.replace(false);
         self.close_tabs(&ids, false);
-        self.keeps_top_apps = before;
     }
 
     pub(super) fn forget_pages(&mut self, ids: &[TabId]) {

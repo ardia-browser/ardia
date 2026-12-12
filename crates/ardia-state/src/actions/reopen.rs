@@ -354,7 +354,10 @@ impl Tx<'_> {
                 .cloned()
                 .ok_or(ActionError::Invalid("Little Ardia has no page"))?;
             let snapshot = entry.tab.clone();
+            let container =
+                self.owned_container(&snapshot.profile_id, snapshot.container_id.clone());
             if let Some(t) = self.tab_mut(&first) {
+                t.container_id = container;
                 t.url = snapshot.url;
                 t.title = snapshot.title;
                 t.favicon = snapshot.favicon;
@@ -804,7 +807,13 @@ impl Tx<'_> {
             .ok_or(ActionError::Invalid("nothing was closed recently"))?;
         let closed = Arc::clone(&self.s.closed);
         let reopened = match closed.newest(|e| e.id() == &id) {
-            Some(ClosedEntry::Tab(entry)) => Reopened::Tab(self.restore_tab(entry, window)?),
+            Some(ClosedEntry::Tab(entry)) => {
+                let tab = self.restore_tab(entry, window)?;
+                self.out
+                    .reopened_tabs
+                    .extend(entry.tab_id.clone().map(|old| (old, tab.clone())));
+                Reopened::Tab(tab)
+            }
             Some(ClosedEntry::Window(entry)) => Reopened::Window(self.restore_window(entry)?),
             Some(ClosedEntry::Group(entry)) => Reopened::Group(self.restore_group(entry, window)?),
             None => return Err(ActionError::Invalid("nothing was closed recently")),

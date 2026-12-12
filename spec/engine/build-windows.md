@@ -1,7 +1,7 @@
 # Building the engine for Windows
 
-The Windows engine is the same tree as the Mac's (`spec/engine/build.md`): **Chromium 158.0.8127.88**, **Helium**
-0.22.4 (helium-chromium) with **helium-windows** 0.22.4.1 in place of helium-macos, then our patch series. **x64**
+The Windows engine is the same tree as the Mac's (`spec/engine/build.md`): **Chromium 159.0.8154.58**, **Helium**
+0.23.1 (helium-chromium) with **helium-windows** 0.23.1.1 in place of helium-macos, then our patch series. **x64**
 engines are cross-built on a **Linux host**, in **`msi`'s WSL 2 Ubuntu** ([On a Linux host](#on-a-linux-host)):
 Linux is Chromium's supported host for Windows cross builds (`docs/win_cross.md` in the tree). **ARM64** engines
 cannot safely be built on x86_64 hosts (including `msi`'s WSL) while V8's `mksnapshot` arm64 simulator produces
@@ -200,32 +200,39 @@ must not be published, and the repo is public.
 
 ## Helium for Windows
 
-helium-windows 0.22.4.1 (`4f7143d`) is Helium's Windows packaging for 0.22.4; its `helium-chromium` submodule is exactly
-the 0.22.4 tag we pin (`41a32da`), and its series is the same as 0.22.2.1's. No Windows engine has been built from it yet: the prebuilt in `prebuilt.json` is still Chromium 158.0.8127.36 (its `source` pins Helium 0.22.2, and the release source archive follows it). `prebuilt.json`'s `chromium` may lag the pins like this, never lead them (`upstream-pins.mjs --check`). The weekly Upstream pins workflow reports that lag as the Windows published engine behind ([engine-build.md](build.md#tracking-upstream)). Under 0.21.1.1 (`d6806de`) the submodule sat one commit past the tag (`42da6c5`, only `devutils/set_quilt_vars`), so
-the patches are the same. `helium-pins.ini` pins both. Over helium-chromium's series it adds:
+helium-windows 0.23.1.1 (`f7638aa`) is Helium's Windows packaging for 0.23.1; its `helium-chromium` submodule is exactly
+the 0.23.1 tag we pin (`42bc655`). No Windows engine has been built from it yet: the prebuilt in `prebuilt.json` is still Chromium 158.0.8127.107 (its `source` pins Helium 0.22.6, and the release source archive follows it). `prebuilt.json`'s `chromium` may lag the pins like this, never lead them (`upstream-pins.mjs --check`). The weekly Upstream pins workflow reports that lag as the Windows published engine behind ([engine-build.md](build.md#tracking-upstream)). Under 0.21.1.1 (`d6806de`) the submodule sat one commit past the tag (`42da6c5`, only `devutils/set_quilt_vars`), so
+the patches are the same. `helium-pins.ini` pins both. Since 0.23 the Windows patches are in helium-chromium's own
+series, which every platform applies whole (as Helium does), and helium-windows' series keeps only four WinSparkle
+patches and a clang backport. The Windows patches are:
 
 - ungoogled-chromium's Windows patches: build fixes (`windows-fix-*`, `windows-disable-reorder-fix-linking`,
   `windows-compile-mini-installer`), no RLZ in the installer, no event log, no machine id, no download-warning prompt,
   and checks against `third_party/win_build_output` turned into copies (only on a Windows host: a Mac host
   copies the checked-in MIDL and message-compiler outputs anyway);
 - Helium's Windows branding, versioning, setup migration, the elevation service in the installer, SwiftShader behind
-  its build flag, PlayReady support;
+  its build flag (on top of the Mac's `respect-swiftshader-buildflag`), PlayReady support;
 - WinSparkle as Helium's updater, and its remote build setup.
 
-`03-helium.py` runs the Mac's `03-helium.py` (imported, so the stages, the guard, the omitted downloads and the
-substitutions are the same code) with helium-windows for helium-macos. The Mac's skips of helium-macos patches are
-left out; the skips of helium-chromium patches stay, and these are added (`WINDOWS_SKIP`):
+`03-helium.py` runs the Mac's `03-helium.py` (imported, so the stages, the guard, the omitted downloads, the
+substitutions and the one skip list of helium-chromium patches are the same code) with helium-windows for
+helium-macos. The Windows patches the shared list skips:
 
 | Patch | Why |
 |---|---|
 | `ungoogled-chromium/windows/windows-disable-encryption` | a `--disable-encryption` switch that stores cookies and passwords unencrypted |
-| `helium/windows/updater/*` (8 patches) | WinSparkle; the app has its own updater |
+| `helium/windows/updater/*` (5 in helium-chromium's series) | WinSparkle; the app has its own updater |
 | `helium/windows/rbe-linux-workers` | Helium's remote build setup |
 
+and helium-windows' own series skips its four `helium/windows/updater/winsparkle-*` patches (`WINDOWS_REPO_SKIP`,
+in place of helium-macos' `sparkle-sources`).
+
 The guard also watches Windows' key storage (`os_crypt`, `DPAPI`, `app_bound`, `elevation_service`). Its reviewed hits
-(`WINDOWS_GUARD_ALLOWED`): Helium's sync backends take an `os_crypt_async::Encryptor` (no key change), the event-log
-patch edits the elevation service's build, and the installer bundles the elevation service. Tonight: 16 skips guarded,
-356 applied patches checked, 11 allowlisted hits.
+(`WINDOWS_GUARD_ALLOWED`): Helium's sync backends take an `os_crypt_async::Encryptor` (no key change; since 0.23 in
+its copied `components/sync/service/sync_client.cc`), the event-log
+patch edits the elevation service's build, the installer bundles the elevation service, and the Mac keychain patch
+(`prevent-reset-on-keychain-unavailability`, applied everywhere since 0.23) edits its Mac files inside `IS_MAC`. On
+0.23.1: 42 skips guarded, 396 applied patches and 282 Helium sources checked, 17 allowlisted hits.
 
 Resources: Helium's (its icons made with `sips`), then `ardia_resources.txt` as on the Mac, then
 `ardia_resources_win.txt`: the app's `Ardia.ico` as `chrome/app/theme/chromium/win/chromium.ico`. helium-windows'
@@ -324,7 +331,6 @@ a Windows build needs.
 | `chromium-page-prompt-hooks.patch` | applies | OS-neutral | `//ardia/win`'s `external_apps.cc` sets `g_ardia_external_protocol_dialog`, so a link to another app asks the app; the other three hooks stay null and Chrome shows its own prompts |
 | `chromium-ntp-promo-without-side-panel.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-storage-pressure-bubble-without-browser-view.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
-| `chromium-remoting-dialog-without-browser-view.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-action-open-popup-without-active-tab.patch` | applies | OS-neutral | Handles an empty strip when resolving an extension popup |
 | `chromium-initial-document-access.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-hidden-window-current-window.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
@@ -388,7 +394,6 @@ a Windows build needs.
 | `chromium-window-docked-devtools.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-window-hosted.patch` | applies | OS-neutral | Keeps the Browser that owns a hosted Windows window open with no tabs |
 | `chromium-window-hosted-mac.patch` | left out (`mac`) | Mac only | Changes AppKit hit testing in the Remote Cocoa content view |
-| `chromium-mac-secure-input-window-focus.patch` | left out (`mac`) | Mac only | Its files are `render_widget_host_view_mac.mm` and its unit test `render_widget_host_view_mac_unittest.mm`, neither of which Windows builds |
 | `chromium-linux-document-close.patch` | applies (`linux,win`) | OS-neutral | The close gate (`GateLinuxClose`, cancellation tokens) in `BrowserCloseManager`, `UnloadController` and `RenderFrameHostImpl`; its GN deps are `is_linux \|\| is_win`, and `linux-hooks.gn` gives Windows `//ardia/linux:close_hooks`. With no `g_ardia_linux_close_hooks.defer` registered, every gate answers no and closing runs as stock |
 | `chromium-linux-devtools-authority.patch` | applies (`linux,win`) | OS-neutral | Its DevTools lease code is all behind `IS_LINUX` and its GN dep is `is_linux`, so Windows compiles stock DevTools; it rides along so `-devtools-open-tab` and `chromium-win-devtools-other-clients.patch` (content, no shared file) apply on the same tree |
 | `chromium-extension-installed-bubble.patch` | applies | OS-neutral | Keeps install confirmations anchored in the hosted Windows browser |
@@ -465,9 +470,11 @@ a Windows build needs.
 | `chromium-agent-tab-interceptors.patch` | applies | OS-neutral | Shared; hooks `BrowserWebContentsDelegate` and `WebContentsImpl::RunFileChooser` for `ac_cli_tab_interceptors.cc`, which Windows builds and registers in `ardia/win/main.cc` |
 | `chromium-lean-mode-loader-hook.patch` | applies | OS-neutral | Shared; hooks `ChromeContentBrowserClient::WillCreateURLLoaderFactory` for `kDocumentSubResource` so `ardia/win/main.cc` installs `ardia::MaybeProxyLeanURLLoaderFactory` for `Ardia.setLeanMode` |
 | `chromium-page-window-drag-listeners.patch` | left out (`mac`) | OS-neutral | The macOS GPUI shell uses this Blink listener check to classify blank page-header presses |
+| `chromium-ardia-container-partitions.patch` | applies | OS-neutral | Shared; Windows refuses container tabs (`Unsupported`), so no `ardia-container-*` partition exists there and every check this patch adds is false |
+| `chromium-adaptive-dark-web-content.patch` | applies | OS-neutral | Shared; `ac_adaptive_dark.cc` is a shared `chrome/browser/ardia` source Windows builds, and the app's `ac_adaptive_dark_set` engine service sets the hook there as on the Mac and Linux |
 
-The plan (`series_win.py`) is the 113 shared lines above marked "applies", in the series' order, then the 20
-Windows-only patches (`series-win`, [below](#windows-only-patches)): 133 in all. `test_patch_docs.py` fails when a
+The plan (`series_win.py`) is the 114 shared lines above marked "applies", in the series' order, then the 20
+Windows-only patches (`series-win`, [below](#windows-only-patches)): 134 in all. `test_patch_docs.py` fails when a
 shared line has no row here or its row says otherwise than its platforms. The file classes come from paths, so a shared
 file can still call into code Windows doesn't build: `chromium-pip-overlay-window.patch` keeps Chrome's own window
 behind `#if BUILDFLAG(IS_WIN)`, and `chromium-extension-management-policy-hook.patch`'s call links against the Windows

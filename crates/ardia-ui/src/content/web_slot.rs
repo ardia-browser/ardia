@@ -554,14 +554,6 @@ impl gpui::Element for PageHoleCover {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
     fn request_layout(
         &mut self,
         _id: Option<&gpui::GlobalElementId>,
@@ -1119,6 +1111,10 @@ mod tests {
                 layout: TabLayout::Top,
             },
         );
+        browser
+            .handle
+            .update(cx, |view, _, _| view.dock.snap(view.dock.target()))
+            .expect("the window is open");
         let top = frames(cx);
         assert_ne!(top, resized);
         let second = browser.new_tab(cx, "https://second.example/");

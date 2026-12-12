@@ -28,7 +28,46 @@ pub struct SocketMethod {
     pub wait: Option<Duration>,
 }
 
+macro_rules! old_method {
+    ($name:literal, $run:expr) => {
+        $crate::control_ops::table::SocketMethod::old(
+            $name,
+            || $crate::control_ops::old::params($name),
+            $run,
+            None,
+        )
+    };
+    ($name:literal, $run:expr, $wait:expr) => {
+        $crate::control_ops::table::SocketMethod::old(
+            $name,
+            || $crate::control_ops::old::params($name),
+            $run,
+            Some($wait),
+        )
+    };
+}
+
+pub(crate) use old_method;
+
 impl SocketMethod {
+    pub const fn old(
+        name: &'static str,
+        params: fn() -> Value,
+        run: Run,
+        wait: Option<Duration>,
+    ) -> SocketMethod {
+        let spec = super::old::spec(name);
+        SocketMethod {
+            name,
+            mutates: spec.mutates,
+            description: spec.description,
+            params,
+            result: spec.result,
+            run,
+            wait,
+        }
+    }
+
     pub fn area(&self) -> &'static str {
         self.name.split('.').next().unwrap_or(self.name)
     }
@@ -88,6 +127,8 @@ const AREAS: &[&[SocketMethod]] = &[
     super::favicons::METHODS,
     super::air_traffic::METHODS,
     super::files::METHODS,
+    super::handoff::METHODS,
+    super::challenge::METHODS,
     super::page_window_drag::METHODS,
     super::features::METHODS,
 ];

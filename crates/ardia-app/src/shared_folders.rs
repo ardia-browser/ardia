@@ -223,7 +223,7 @@ impl Dir {
     }
 
     fn names(&self, budget: Option<&mut Budget>, stop_after: usize) -> Option<Vec<String>> {
-        let copy = unsafe { libc::dup(self.fd) };
+        let copy = crate::posix::listing_copy(self.fd);
         if copy < 0 {
             return None;
         }
@@ -773,7 +773,7 @@ fn parts(path: &str) -> Option<Vec<String>> {
 #[cfg(unix)]
 fn parent_of(parts: &[String], root: &Dir) -> Result<Option<Dir>, String> {
     let mut current = Dir {
-        fd: unsafe { libc::dup(root.fd) },
+        fd: crate::posix::close_on_exec_copy(root.fd),
         path: root.path.clone(),
     };
     if current.fd < 0 {
@@ -2756,20 +2756,16 @@ impl AppCoordinator {
         true
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn share_folder_url(&self, window: &ardia_state::WindowId, url: &str) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            use ardia_engine::macos::dialogs::{ShareItem, share};
-            let anchor = self
-                .engine_window(window)
-                .and_then(|w| self.engine()?.window_host_view(w).ok());
-            if let Some(anchor) = anchor {
-                let rect = ardia_engine::Rect::new(0.0, 0.0, 1.0, 1.0);
-                return share(&[ShareItem::Url(url.to_owned())], &anchor, rect).is_ok();
-            }
-        }
-        let _ = (window, url);
-        false
+        use ardia_engine::macos::dialogs::{ShareItem, share};
+        let anchor = self
+            .engine_window(window)
+            .and_then(|w| self.engine()?.window_host_view(w).ok());
+        anchor.is_some_and(|anchor| {
+            let rect = ardia_engine::Rect::new(0.0, 0.0, 1.0, 1.0);
+            share(&[ShareItem::Url(url.to_owned())], &anchor, rect).is_ok()
+        })
     }
 }
 

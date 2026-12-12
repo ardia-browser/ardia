@@ -207,7 +207,7 @@ object PhonePages {
         if (hostIsResumed()) shared?.prepareNewWebView()
     }
 
-    fun open(context: Context, pageId: String, url: String?, title: String?, isPrivate: Boolean, savedState: String?, waitForSavedState: Boolean = false): Page? {
+    fun open(context: Context, pageId: String, url: String?, title: String?, isPrivate: Boolean, savedState: String?, waitForSavedState: Boolean = false, primed: Boolean = false): Page? {
         val engine = engine(context)
         val existing = engine.existing(pageId)
         val setup = when {
@@ -216,7 +216,7 @@ object PhonePages {
             else -> setup(url, title, isPrivate, savedState)
         }
         val page = try {
-            engine.open(pageId, setup)
+            engine.open(pageId, setup, primed)
         } catch (refused: PrivatePagesUnavailableException) {
             throw privatePagesUnavailable()
         }
@@ -287,6 +287,10 @@ object PhonePages {
 
     fun dismissSummaries() {
         for (view in views.values.mapNotNull { it.get() }) view.dismissSummary(animated = true)
+    }
+
+    fun resetPinches() {
+        for (view in views.values.mapNotNull { it.get() }) view.resetPinch()
     }
 
     fun report(pageId: String, name: String, vararg fields: Pair<String, Any?>) = send(pageId, name, *fields)
@@ -522,7 +526,7 @@ object PhonePages {
         val activity = host?.get() as? androidx.lifecycle.LifecycleOwner ?: return false
         if (!activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return false
         val view = views[pageId]?.get() ?: return false
-        if (!view.isAttachedToWindow || !view.isShown || view.width <= 0 || view.height <= 0) return false
+        if (view.primed || !view.isAttachedToWindow || !view.isShown || view.width <= 0 || view.height <= 0) return false
         if (!view.getGlobalVisibleRect(onScreenRect)) return false
         return onScreenRect.width().toLong() * onScreenRect.height() * 2 >= view.width.toLong() * view.height
     }
@@ -565,10 +569,15 @@ object PhonePages {
         val id = page.id
         watchers[id] = scope.launch {
             launch {
+                var sent: Map<String, Any?>? = null
                 page.state.collect {
                     translations?.remember(it.url, page.isPrivate)
                     visuals.changed(id, PageVisuals.Change.State)
-                    send(id, "page.state", "state" to PagePayloads.state(app, it, page.isPrivate))
+                    val payload = PagePayloads.state(app, it, page.isPrivate)
+                    if (payload != sent) {
+                        sent = payload
+                        send(id, "page.state", "state" to payload)
+                    }
                 }
             }
             launch { page.find.drop(1).filter { it == null || it.isDone }.collect { send(id, "page.find", "result" to PagePayloads.find(it)) } }
@@ -593,7 +602,7 @@ object PhonePages {
     private fun event(page: Page, event: PageEvent) {
         val id = page.id
         when (event) {
-            is PageEvent.Visited -> send(id, "page.visited", "url" to event.url, "title" to event.title, "kind" to PagePayloads.visitKind(event.kind))
+            is PageEvent.Visited -> send(id, "page.visited", "url" to event.url, "title" to PagePayloads.pageTitle(event.title), "kind" to PagePayloads.visitKind(event.kind))
             is PageEvent.OpenWindow -> {
                 val popupId = UUID.randomUUID().toString()
                 popups[popupId] = event.popup

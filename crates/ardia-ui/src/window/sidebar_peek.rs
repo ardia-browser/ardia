@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use ardia_state::model::EffectiveLayout;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, BrowserState};
-use ardia_theme::motion::{ARC_PEEK_OUT_MS, PEEK_IN_MS};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{AnyElement, Context, Subscription, Task, Window};
@@ -15,7 +14,6 @@ use crate::sidebar::edge_peek::{
 };
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::layout::ChromeLayout;
-use crate::window::motion::Curve;
 
 pub(crate) struct SidebarEdge {
     pub(crate) peek: EdgePeek,
@@ -313,6 +311,7 @@ impl BrowserWindowView {
         if outcome.crossed {
             self.ui.edge = false;
             self.ui.url_hover = false;
+            self.ui.url_buttons_hover = false;
         }
         self.apply_sidebar_edge(outcome, window, cx);
     }
@@ -372,8 +371,27 @@ impl BrowserWindowView {
         self.sidebar_edge.timer = None;
         if self.sidebar_edge.peek.due(at, held) {
             self.ui.url_hover = false;
+            self.ui.url_buttons_hover = false;
             self.update_peek(window, cx);
         }
+    }
+
+    pub(crate) fn dismiss_full_screen_peek(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let page_full_screen = self.state.fullscreen_tab(self.window_id.as_str()).is_some();
+        if !page_full_screen || !self.sidebar_edge.peek.gate.is_out() {
+            return false;
+        }
+        self.sidebar_edge.timer = None;
+        self.sidebar_edge.peek.disable();
+        self.ui.url_hover = false;
+        self.ui.url_buttons_hover = false;
+        ardia_telemetry::counts::count("sidebar_full_screen_peek_dismissals");
+        self.update_peek(window, cx);
+        true
     }
 
     pub(crate) fn sidebar_dock_changed(&mut self, shown: bool) {
@@ -470,13 +488,7 @@ impl BrowserWindowView {
             let reduce = self.reduce_motion(cx);
             let arc =
                 self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;
-            let (duration, curve) = if wanted {
-                (Duration::from_millis(PEEK_IN_MS), Curve::EaseOut)
-            } else if arc {
-                (Duration::from_millis(ARC_PEEK_OUT_MS), Curve::EaseInOut)
-            } else {
-                (Duration::from_millis(PEEK_IN_MS), Curve::EaseOut)
-            };
+            let (duration, curve) = crate::window::motion::peek_move(wanted, arc);
             if !reduce {
                 window.hold_interactive_motion();
             }

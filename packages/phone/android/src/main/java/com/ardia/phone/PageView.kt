@@ -65,6 +65,19 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
     var isPrivate: Boolean = false
     var savedState: String? = null
     var waitForSavedState: Boolean = false
+    var primed = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) return
+            val opened = page ?: return
+            PhonePages.activate(opened.id)
+            if (!isAttachedToWindow) return
+            (opened as? WebViewPage)?.logins?.let { logins ->
+                logins.show(this)
+                savePrompt.update(appContext.currentActivity, logins, logins.saveAsk.value)
+            }
+        }
     private val toneResamples = MutableStateFlow(0L)
     private var toneSampleRevision = 0L
     private val countDiscardedTone = PendingCounts.counter(context, "page_tone_samples_discarded")
@@ -144,12 +157,28 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
 
     private val pinches = PagePinchWatcher(
         density = context.resources.displayMetrics.density,
-        isOn = { PageSummaryChoice.isEnabled(context) },
-        moment = ::pinchMoment,
+        isOn = { PageSummaryChoice.isEnabled(context) || (pinchesToDeck && !primed) },
+        moment = { pinchMoment(forSummary = PageSummaryChoice.isEnabled(context)) },
         measureRest = ::measureRest,
         later = { millis, run -> postDelayed({ run() }, millis) },
     ) {
-        if (summarize(PageSummarySession.Trigger.Pinch)) performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        if (PageSummaryChoice.isEnabled(context)) {
+            if (summarize(PageSummarySession.Trigger.Pinch)) performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        } else if (pinchesToDeck && !primed) {
+            performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            onPageEvent(mapOf("name" to "pinchedToDeck"))
+        }
+    }
+
+    var pinchesToDeck: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value && !PageSummaryChoice.isEnabled(context)) pinches.reset()
+        }
+
+    internal fun resetPinch() {
+        pinches.reset()
     }
 
     var swipeMode: SwipeMode
@@ -393,7 +422,7 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
         if (waitForSavedState && restoreRequestedId == id) return
         unbind()
         val opened = try {
-            PhonePages.open(context, id, initialUrl, title, isPrivate, savedState, waitForSavedState)
+            PhonePages.open(context, id, initialUrl, title, isPrivate, savedState, waitForSavedState, primed)
         } catch (error: CodedException) {
             failedId = id
             onPageEvent(mapOf("name" to "error", "code" to error.code, "message" to (error.message ?: error.code)))
@@ -405,6 +434,7 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
             return
         }
         page = opened
+        sentState = null
         document = PageDocument()
         toneSampledSinceBind = false
         gestures.page = opened
@@ -413,9 +443,11 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
         scope = running
         running.launch { opened.view.collect(::show) }
         (opened as? com.ardia.browser.WebViewPage)?.logins?.let { logins ->
-            if (isAttachedToWindow) logins.show(this) else logins.hide(this)
+            if (isAttachedToWindow && !primed) logins.show(this) else logins.hide(this)
             running.launch { logins.offer.collect { showLoginChip(logins, it) } }
-            running.launch { logins.saveAsk.collect { savePrompt.update(appContext.currentActivity, logins, it) } }
+            running.launch {
+                logins.saveAsk.collect { if (!primed) savePrompt.update(appContext.currentActivity, logins, it) }
+            }
         }
         running.launch { opened.state.collect(::sendState) }
         if (opened is WebViewPage) running.launch { opened.coverNavigationAborted.collect { releaseAbortedSwipeCover() } }
@@ -484,8 +516,10 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         waitForCoverFreeWindow()
-        page?.id?.let(PhonePages::activate)
-        (page as? com.ardia.browser.WebViewPage)?.logins?.show(this)
+        if (!primed) {
+            page?.id?.let(PhonePages::activate)
+            (page as? WebViewPage)?.logins?.show(this)
+        }
         page?.view?.value?.let { web -> if (web.parent !== host && (web.parent == null || PhonePages.parksMedia(web))) show(web) }
         viewTreeObserver.addOnPreDrawListener(asksWhenShown)
         viewTreeObserver.addOnScrollChangedListener(pageScrolled)
@@ -638,9 +672,15 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
         }
     }
 
+    private var sentState: Map<String, Any>? = null
+
     private fun sendState(state: PageState) {
         documentChanged(document.saw(state.url, state.isLoading))
-        onPageEvent(present(mapOf("name" to "state") + PagePayloads.state(context, state, page?.isPrivate ?: isPrivate) + ("document" to document.generation.toDouble())))
+        val payload = present(mapOf("name" to "state") + PagePayloads.state(context, state, page?.isPrivate ?: isPrivate) + ("document" to document.generation.toDouble()))
+        if (payload != sentState) {
+            sentState = payload
+            onPageEvent(payload)
+        }
         sendTone(state)
     }
 
@@ -737,16 +777,17 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
         dismissSummary(animated = false)
     }
 
-    private fun pinchMoment(): PagePinch.Moment? {
+    private fun pinchMoment(forSummary: Boolean = true): PagePinch.Moment? {
+        if (primed) return null
         val opened = page ?: return null
         val web = PageDrawnWatch.webViewIn(host) ?: return null
         if (opened.view.value !== web) return null
         val state = opened.state.value
         val visible = isAttachedToWindow && isShown && width > 0 && height > 0 && web.isShown && PageDrawnWatch.shownAlpha(this) > 0f &&
-            state.failure == null && state.url?.let(BrowserUrl::isWeb) == true
+            (!forSummary || (state.failure == null && state.url?.let(BrowserUrl::isWeb) == true))
         @Suppress("DEPRECATION")
         val scale = web.scale
-        return PagePinch.Moment(opened.id, document.generation, scale, visible, state.isLoading, gestures.isDragging)
+        return PagePinch.Moment(opened.id, document.generation, scale, visible, if (forSummary) state.isLoading else false, gestures.isDragging)
     }
 
     private fun measureRest(done: (Boolean, Float) -> Unit) {

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, TryRecvError};
@@ -350,11 +350,17 @@ fn evict_oldest(waiting: &mut BTreeMap<u64, (Instant, TcpStream)>) {
     }
 }
 
+pub(super) fn accept_blocking(listener: &TcpListener) -> Option<(TcpStream, SocketAddr)> {
+    let (stream, peer) = listener.accept().ok()?;
+    stream.set_nonblocking(false).ok()?;
+    Some((stream, peer))
+}
+
 fn accept_all(listener: &TcpListener, shared: &Arc<Shared>) {
     let _ = listener.set_nonblocking(true);
     while !shared.closed.load(Ordering::Acquire) {
         expire(shared);
-        let Ok((stream, peer)) = listener.accept() else {
+        let Some((stream, peer)) = accept_blocking(listener) else {
             std::thread::sleep(ACCEPT_WAIT);
             continue;
         };

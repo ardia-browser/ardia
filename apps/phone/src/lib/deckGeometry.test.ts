@@ -4,9 +4,11 @@ import {
   DECK_ARC,
   DECK_DUO_ARC,
   DECK_ARC_HEADER,
+  DECK_NEW_TAB_BUTTON,
   DECK_REDESIGN,
   deckArcHeaderPlacement,
   deckArcTitleReveal,
+  deckNewTabPosition,
   deckPileScale,
   deckHeaderReveal,
   DECK_CHROME_FROM,
@@ -36,14 +38,20 @@ import {
   deckHeaderPlacement,
   deckHeaderIconReveal,
   deckDragKind,
+  deckFlyAway,
+  deckFlyGoneLift,
+  deckFlyLift,
+  deckFlyPush,
   deckIsTap,
   deckGeometry,
   deckLeading,
+  deckLeaveGoneMs,
   deckLift,
   deckScrollDuringDrag,
   deckSettleTarget,
   deckSettleVelocity,
   deckShouldClose,
+  deckUnlift,
   deckVisibleWidth,
   focusedIndex,
   initialDeckScroll,
@@ -66,22 +74,60 @@ test("the deck geometry matches Compose's TabsDeckGeometry for a Pixel 7", () =>
   assert.equal(deckVisibleWidth(pixel7, 0, false), pixel7.spacing);
 });
 
-test("a drag that starts upward on a card lifts it; anything else scrolls the deck", () => {
+test("a drag that starts vertically on a card lifts it; anything else scrolls the deck", () => {
   assert.equal(deckDragKind(1, 3, -20), "lift");
+  assert.equal(deckDragKind(1, 3, 20), "lift");
   assert.equal(deckDragKind(1, -30, -20), "scroll");
-  assert.equal(deckDragKind(1, 2, 20), "scroll");
+  assert.equal(deckDragKind(1, 30, 20), "scroll");
+  assert.equal(deckDragKind(1, 20, 20), "scroll");
   assert.equal(deckDragKind(-1, 0, -40), "scroll");
+  assert.equal(deckDragKind(-1, 0, 40), "scroll");
   assert.equal(deckLift(-80), -80);
-  assert.equal(deckLift(50), 6);
+  assert.equal(deckLift(50), 50);
+  assert.equal(deckUnlift(-80), -80);
+  assert.equal(deckUnlift(50), 50);
 });
 
-test("a lifted card closes on a flick or past a third of its height, and not when pulled down", () => {
+test("a lifted card closes on an upward or downward flick or past a third of its height, and not when reversing or shallow", () => {
   const h = pixel7.cardHeight;
   assert.equal(deckShouldClose(-40, -900, h), true);
   assert.equal(deckShouldClose(-h / 3 - 1, 0, h), true);
   assert.equal(deckShouldClose(-h / 3 - 1, 400, h), false);
   assert.equal(deckShouldClose(-h / 4, -100, h), false);
   assert.equal(deckShouldClose(30, -900, h), false);
+  assert.equal(deckShouldClose(40, 900, h), true);
+  assert.equal(deckShouldClose(h / 3 + 1, 0, h), true);
+  assert.equal(deckShouldClose(h / 3 + 1, -400, h), false);
+  assert.equal(deckShouldClose(h / 4, 100, h), false);
+  assert.equal(deckShouldClose(-30, 900, h), false);
+  assert.equal(deckShouldClose(0, 900, h), false);
+  assert.equal(deckShouldClose(0, -900, h), false);
+});
+
+test("swiped-away cards fly off the screen in the direction they were swiped and finish once clear", () => {
+  const upAway = deckFlyAway(pixel7, 0, -1);
+  assert.ok(upAway < -pixel7.cardHeight);
+  const upPush = deckFlyPush(-900, -40, upAway);
+  assert.ok(upPush < 0);
+  assert.equal(deckFlyPush(300, -40, upAway), 0);
+  const upLeave = { at: 0, z: 0, t0: 0, lift: -40, away: upAway, push: upPush, response: 0.35, fadeMs: 0, last: true };
+  const upGone = deckFlyGoneLift(upLeave, pixel7.cardHeight);
+  assert.ok(pixel7.cardCenterY + upGone + pixel7.cardHeight / 2 < 0);
+  const upMs = deckLeaveGoneMs(upLeave, upGone);
+  assert.ok(upMs > 0 && upMs < 2000);
+  assert.ok(deckFlyLift(upLeave, upMs) <= upGone);
+
+  const downAway = deckFlyAway(pixel7, 0, 1);
+  assert.ok(downAway > pixel7.height - pixel7.cardCenterY + pixel7.cardHeight / 2);
+  const downPush = deckFlyPush(900, 40, downAway);
+  assert.ok(downPush > 0);
+  assert.equal(deckFlyPush(-300, 40, downAway), 0);
+  const downLeave = { at: 0, z: 0, t0: 0, lift: 40, away: downAway, push: downPush, response: 0.35, fadeMs: 0, last: true };
+  const downGone = deckFlyGoneLift(downLeave, pixel7.cardHeight);
+  assert.ok(pixel7.cardCenterY + downGone - pixel7.cardHeight / 2 > pixel7.height);
+  const downMs = deckLeaveGoneMs(downLeave, downGone);
+  assert.ok(downMs > 0 && downMs < 2000);
+  assert.ok(deckFlyLift(downLeave, downMs) >= downGone);
 });
 
 test("a horizontal drag scrolls a card per spacing, rubber-bands past the ends and settles to the projected card", () => {
@@ -92,6 +138,9 @@ test("a horizontal drag scrolls a card per spacing, rubber-bands past the ends a
   assert.equal(deckSettleTarget(pixel7, 1.2, -2000, 4), 3);
   assert.equal(deckSettleTarget(pixel7, 1.2, 2000, 4), 0);
   assert.equal(deckSettleTarget(pixel7, 9, 0, 4), 3);
+  assert.ok(deckSettleTarget(pixel7, 10, -3000, 40) - 10 >= 6, "a hard flick carries as far as a scroll view's deceleration would");
+  assert.equal(deckSettleTarget(pixel7, 10, -40000, 40), 18, "a flick never carries more than eight cards");
+  assert.equal(deckSettleTarget(pixel7, 10, 40000, 40), 2);
   assert.equal(deckSettleVelocity(pixel7, 2, 2, -500), 0);
   assert.ok(deckSettleVelocity(pixel7, 1.5, 2, -500) > 0);
 });
@@ -145,9 +194,9 @@ test("Android's page bar fades over the growing or shrinking card while the deck
   assert.ok(least >= 0.25, `at worst ${least.toFixed(2)} of a bar shows`);
 });
 
-test("the redesigned bars keep iPhone's place over a home indicator, and on Android sit above a gesture bar or a 3-button bar, where the browsing bar does", () => {
-  assert.equal(redesignedBarCenterFromBottom(34, "ios"), 45);
-  assert.equal(redesignedBarCenterFromBottom(48, "ios"), 59, "iPhone never lifts for a navigation bar");
+test("the redesigned bars share floatingBarCenter on iPhone and Android, so browsing, start and deck never jump vertically", () => {
+  assert.equal(redesignedBarCenterFromBottom(34, "ios"), floatingBarCenter(34, "ios"));
+  assert.equal(redesignedBarCenterFromBottom(48, "ios"), floatingBarCenter(48, "ios"), "iPhone never lifts for a navigation bar");
   assert.equal(redesignedBarCenterFromBottom(24, "android"), 52);
   assert.equal(redesignedBarCenterFromBottom(16, "android"), 45.5);
   for (const inset of [1, 16, 20, 24, 32]) assert.ok(redesignedBarCenterFromBottom(inset, "android") - 24 >= inset + 4, `a 48 point bar ends 4 points above a ${inset} point gesture bar, so its handle never sits on it`);
@@ -158,7 +207,7 @@ test("the redesigned bars keep iPhone's place over a home indicator, and on Andr
   assert.ok(redesignedBarCenterFromBottom(47.27, "android") - 24 >= 47.27, "a 48 point bar ends above the navigation bar");
   const iPhone = deckGeometry(402, 874, 62, 34, 0, "ios", "redesigned", 48);
   const lifted = deckGeometry(393, 873, 29, 48, 0, "android", "redesigned", 48);
-  assert.equal(iPhone.barCenterY, 874 - 45);
+  assert.equal(iPhone.barCenterY, 874 - floatingBarCenter(34, "ios"));
   assert.equal(lifted.barCenterY, 873 - 80);
   assert.ok(lifted.cardCenterY + lifted.cardHeight / 2 < lifted.barCenterY - 24, "the cards stay above the lifted bar");
 });
@@ -260,18 +309,18 @@ test("a tab that arrives while the deck is open takes its place in the live orde
   assert.deepEqual(mergeDeckOrder(["a", "sel"], ["x", "a", "y", "z", "sel"]), ["x", "a", "y", "z", "sel"]);
 });
 
-test("in the redesign the cards sit under main's header, about 24 points lower, and the bar centres 11 points above max(safe bottom, 20), as main's TabsDeckGeometry", () => {
+test("in the redesign the cards sit under main's header and the bar aligns with floatingBarCenter on iPhone", () => {
   const original = deckGeometry(402, 874, 62, 34, 0, "ios");
   const header = deckGeometry(402, 874, 62, 34, 0, "ios", "redesigned", 48);
-  assert.equal(header.barCenterY, 874 - 34 - 11);
-  assert.equal(header.cardCenterY, (62 + 48 + 21 + 20 + (874 - 34 - 67 + 24)) / 2);
-  assert.equal(header.cardCenterY - original.cardCenterY, 24);
+  const center = floatingBarCenter(34, "ios");
+  assert.equal(header.barCenterY, 874 - center);
+  assert.equal(header.cardCenterY, (62 + 48 + 21 + 20 + (874 - center + DECK_REDESIGN.barAboveSafeBottom - DECK_REDESIGN.barReserve + 24)) / 2);
   assert.ok(Math.abs(header.cardWidth - 402 * DECK_REDESIGN.cardWidthRatio) < 1e-9, "the redesign's cards are smaller than main's, so three or four read at once");
   assert.ok(header.cardWidth < original.cardWidth);
   const archive = deckGeometry(402, 874, 62, 34, 0, "ios", "redesigned", 100);
   assert.equal(archive.cardCenterY - header.cardCenterY, 26);
   const homeButton = deckGeometry(375, 667, 20, 0, 0, "ios", "redesigned", 48);
-  assert.equal(homeButton.barCenterY, 667 - 20 - 11);
+  assert.equal(homeButton.barCenterY, 667 - floatingBarCenter(0, "ios"));
   assert.deepEqual(deckGeometry(412, 915, 48, 24, 0, "android", "original", 48), pixel7);
 });
 
@@ -413,21 +462,21 @@ test("on a Duo the arc stack fills the band between 110 below the safe top and 4
   near(closed.width, 299.87, "closed width");
   near(closed.height, 436.28, "closed height");
   near(closed.height / closed.width, 678 / 466, "closed aspect");
-  near(closed.top, 121.36, "closed top");
-  near(closed.bottom, 557.64, "closed bottom");
+  near(closed.top, 121.11, "closed top");
+  near(closed.bottom, 557.39, "closed bottom");
   near(closed.left, 41.07, "closed left");
   near(closed.right, 340.93, "closed right");
-  near(closed.rowGap, 51.36, "closed gap to the bottom row at 609");
+  near(closed.rowGap, 51.11, "closed gap to the bottom row");
   near(382 - closed.right, closed.left, "the closed card is centred in the 382 beside the strip");
   const open = frame(DUO_OPEN());
-  near(open.width, 639.69, "open width");
-  near(open.height, 450, "open height");
+  near(open.width, 638.98, "open width");
+  near(open.height, 449.5, "open height");
   near(open.height / open.width, 669 / 951, "open aspect");
   near(open.top, 110, "open top");
-  near(open.bottom, 560, "open bottom");
-  near(open.left, 113.66, "open left");
-  near(open.right, 753.34, "open right");
-  near(open.rowGap, 40, "open gap to the bottom row at 600");
+  near(open.bottom, 559.5, "open bottom");
+  near(open.left, 114.01, "open left");
+  near(open.right, 752.99, "open right");
+  near(open.rowGap, 40, "open gap to the bottom row");
   near(867 - open.right, open.left, "the open card is centred in the 867 beside the strip");
   assert.ok(closed.top - 28 > 0 && open.top - 28 > 0, "the title row above the card stays on screen");
 });
@@ -475,7 +524,8 @@ test("with no strip the stack keeps the whole screen, so a plain iPhone upright 
   const side = deckGeometry(852, 393, 0, 21, 59, "ios", "redesigned", 48, 55, "arc");
   assert.deepEqual([upright.cardsLeft, upright.cardsRight, side.cardsLeft, side.cardsRight], [0, 402, 0, 852]);
   assert.ok(Math.abs(deckLeading(side, 0) - Math.max((852 - side.spacing) / 2 - side.cardWidth * DECK_ARC.focusNudge, 59 + side.cardWidth * DECK_ARC.peek)) < 1e-9);
-  assert.ok(Math.abs(side.cardWidth - Math.min(852 * DECK_ARC.cardWidthRatio, (393 - 21 - 11 + 11 - 67 + 24 - (48 + 21 + 20)) / (393 / 852))) < 1e-9);
+  const sideBarCenter = floatingBarCenter(21, "ios");
+  assert.ok(Math.abs(side.cardWidth - Math.min(852 * DECK_ARC.cardWidthRatio, (393 - sideBarCenter + DECK_REDESIGN.barAboveSafeBottom - DECK_REDESIGN.barReserve + 24 - (48 + 21 + 20)) / (393 / 852))) < 1e-9);
   assert.deepEqual(deckGeometry(402, 874, 62, 34, 0, "ios", "redesigned", 48, 55, "arc", null), upright);
 });
 
@@ -569,6 +619,10 @@ test("deckCloseAt follows the lifted header and disables close hits once the hea
   assert.equal(deckCloseAt(g, 2, ids, {}, 0, 1, 1, 8, 20, lifted.x, lifted.y, 1, -48), 1);
   const faded = deckCloseCenter(g, 0, true, 8, 20, -120);
   assert.equal(deckCloseAt(g, 2, ids, {}, 0, 1, 1, 8, 20, faded.x, faded.y, 1, -120), -1);
+  const pulled = deckCloseCenter(g, 0, true, 8, 20, 48);
+  assert.equal(deckCloseAt(g, 2, ids, {}, 0, 1, 1, 8, 20, pulled.x, pulled.y, 1, 48), 1);
+  const pulledFaded = deckCloseCenter(g, 0, true, 8, 20, 120);
+  assert.equal(deckCloseAt(g, 2, ids, {}, 0, 1, 1, 8, 20, pulledFaded.x, pulledFaded.y, 1, 120), -1);
 });
 
 test("deckCardAt uses the same animated gap slots as deckCloseAt so a visible close button is not occluded during rearrange", () => {
@@ -586,4 +640,45 @@ test("deckCardAt uses the same animated gap slots as deckCloseAt so a visible cl
   assert.equal(closing, 0);
   assert.equal(card, -1);
   assert.ok(closing >= card, `expected closing ${closing} >= card ${card}`);
+});
+
+test("deckNewTabPosition places a trailing + button after the last tab on arc and pile decks and hides it when empty or scrolled away", () => {
+  const iphone = deckGeometry(393, 852, 59, 34, 0, "ios", "redesigned", 48, 55, "arc");
+  const empty = deckNewTabPosition(iphone, 0, 0);
+  assert.equal(empty.visible, false);
+
+  const atLast = deckNewTabPosition(iphone, 3, 2);
+  assert.equal(atLast.visible, true);
+  assert.ok(atLast.x > iphone.focusLeading + iphone.cardWidth);
+  assert.ok(atLast.x + DECK_NEW_TAB_BUTTON <= iphone.cardsRight);
+  assert.equal(atLast.y, iphone.cardCenterY - DECK_NEW_TAB_BUTTON / 2);
+
+  const scrolledAway = deckNewTabPosition(iphone, 3, 0);
+  assert.equal(scrolledAway.visible, false);
+  assert.ok(scrolledAway.x >= iphone.cardsRight);
+
+  const single = deckNewTabPosition(iphone, 1, 0);
+  assert.equal(single.visible, true);
+  assert.equal(single.x, atLast.x);
+
+  const androidAtLast = deckNewTabPosition(pixel7, 4, 3);
+  assert.equal(androidAtLast.visible, true);
+  assert.ok(androidAtLast.x > pixel7.focusLeading + pixel7.cardWidth);
+  assert.ok(androidAtLast.x + DECK_NEW_TAB_BUTTON <= pixel7.cardsRight);
+
+  const androidEarlier = deckNewTabPosition(pixel7, 4, 1);
+  assert.equal(androidEarlier.visible, false);
+
+  const duoStrip = deckGeometry(820, 1180, 24, 20, 0, "ios", "redesigned", 0, 18, "arc", { side: "right", inset: 260 });
+  const duoAtLast = deckNewTabPosition(duoStrip, 2, 1);
+  assert.equal(duoAtLast.visible, true);
+  assert.ok(duoAtLast.x > duoStrip.focusLeading + duoStrip.cardWidth);
+  assert.ok(duoAtLast.x + DECK_NEW_TAB_BUTTON <= duoStrip.cardsRight);
+
+  const duoClosed = DUO_CLOSED();
+  const duoClosedAtLast = deckNewTabPosition(duoClosed, 2, 1);
+  assert.equal(duoClosedAtLast.visible, true);
+  assert.ok(duoClosedAtLast.x >= duoClosed.cardsLeft);
+  assert.ok(duoClosedAtLast.x + DECK_NEW_TAB_BUTTON <= duoClosed.cardsRight);
+  assert.equal(deckNewTabPosition(duoClosed, 2, 0).visible, false);
 });

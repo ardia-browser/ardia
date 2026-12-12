@@ -101,7 +101,12 @@ impl AppCoordinator {
             "windows" => self.control_windows(params),
             "commands" => match crate::control_methods::params_problem("commands", params, &[]) {
                 Some(problem) => Err(problem),
-                None => Ok(crate::control_tabs::commands_listing()),
+                None => Ok(crate::control_tabs::commands_listing_with(
+                    &self
+                        .plugins_v3()
+                        .map(|manager| manager.declared_commands())
+                        .unwrap_or_default(),
+                )),
             },
             "workspace" => self.control_workspace(params),
             "apply" => self.control_apply(params),
@@ -353,10 +358,6 @@ impl AppCoordinator {
             ));
         }
         Ok(json!({ "opened": opened }))
-    }
-
-    pub fn cap_control_waits(&self, cap: std::time::Duration) {
-        self.bridge.lock().control_wait_cap = Some(cap);
     }
 
     pub(crate) fn control_wait(&self, wait: std::time::Duration) -> std::time::Duration {
@@ -1588,13 +1589,22 @@ pub mod socket {
 
         fn answer(&self, request: u64, line: &[u8], peer: Option<&UnixStream>) -> bool {
             let _counting = crate::counted::carried().enter();
-            let peer_left = || peer.is_some_and(crate::control_doorbell::peer_left);
+            let peer_state = || match peer {
+                Some(stream) if crate::control_doorbell::peer_left(stream) => {
+                    if crate::control_doorbell::peer_hung_up(stream) {
+                        super::wire::Peer::Gone
+                    } else {
+                        super::wire::Peer::DoneWriting
+                    }
+                }
+                _ => super::wire::Peer::Here,
+            };
             let answer = answer_wire_line_with(
                 self.connection,
                 request,
                 line,
                 &self.coordinator,
-                Some(&peer_left),
+                Some(&peer_state),
             );
             if !self.live()
                 || !crate::control_events::write_permitted(&self.writer, &*self.permit, &answer)
@@ -1884,6 +1894,7 @@ pub mod socket {
             assert!(rest.len() < 4 << 20);
         }
 
+        #[cfg(target_os = "macos")]
         fn add_acl(path: &Path, entry: &str) {
             let added = std::process::Command::new("/bin/chmod")
                 .arg("+a")

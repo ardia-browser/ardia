@@ -1157,7 +1157,7 @@ impl Tx<'_> {
             .cloned()
     }
 
-    fn open_bare_window(
+    pub(super) fn open_bare_window(
         &mut self,
         kind: WindowKind,
         profile: Option<ProfileId>,

@@ -120,7 +120,7 @@ impl OpenFolder {
     }
 
     fn is_empty(&self) -> bool {
-        let copy = unsafe { libc::dup(self.0) };
+        let copy = crate::posix::listing_copy(self.0);
         if copy < 0 {
             return false;
         }
@@ -129,7 +129,6 @@ impl OpenFolder {
             unsafe { libc::close(copy) };
             return false;
         }
-        unsafe { libc::rewinddir(listing) };
         let mut empty = true;
         loop {
             clear_errno();
@@ -235,7 +234,7 @@ thread_local! {
     pub static FAIL_WRITES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 fn in_place_step(step: &str) -> Result<(), NewFolderError> {
     IN_PLACE_STEP.with(|hook| hook.borrow().as_ref().map_or(Ok(()), |hook| hook(step)))
 }
@@ -1161,14 +1160,6 @@ pub fn ubiquity() -> Arc<dyn Ubiquity> {
     {
         Arc::new(PlainFolders)
     }
-}
-
-pub fn file_age_ms(path: &Path) -> i64 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|m| SystemTime::now().duration_since(m).ok())
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 pub fn clock_now() -> i64 {

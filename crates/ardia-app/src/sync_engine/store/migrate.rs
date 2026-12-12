@@ -1379,7 +1379,7 @@ mod kept_at {
     }
 
     pub fn names(dir: RawFd) -> io::Result<Vec<String>> {
-        let copy = unsafe { libc::dup(dir) };
+        let copy = crate::posix::listing_copy(dir);
         if copy < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -1388,7 +1388,6 @@ mod kept_at {
             unsafe { libc::close(copy) };
             return Err(io::Error::last_os_error());
         }
-        unsafe { libc::rewinddir(listing) };
         let mut names = Vec::new();
         loop {
             let entry = unsafe { libc::readdir(listing) };

@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import vm from "node:vm";
 
 import {
   APPROVALS_NAME,
+  CHECK_CLIENT_METHODS,
+  CONTROL_PROTOCOL,
+  buildCheckClient,
+  clientControl,
   controlApprovalKey,
   inspectExecutable,
   seedControlApproval,
@@ -234,6 +241,7 @@ test("known gaps turn a failure showing the known symptom into XFAIL, never an u
   assert.deepEqual(knownGaps("macos", { extra: ["extensions.page"] }), { "extensions.page": "--known" });
   assert.deepEqual(knownGaps("windows"), {}, "Windows enforces every check: #7450 is fixed and chrome://extensions renders");
   assert.equal(knownGaps("linux")["copy.platform"], undefined, "#7450 is fixed, so Sync copy is enforced on Linux");
+  assert.equal(knownGaps("linux")["adblock.settings"], undefined, "#7842 is fixed, so Content Blocking settings are enforced on Linux");
 });
 
 test("a known gap that names its symptom excuses only that symptom", () => {
@@ -248,7 +256,7 @@ test("a known gap that names its symptom excuses only that symptom", () => {
   assert.equal(judgeBlockerSettings({ ...READY_BLOCKER, ready: false, error: "unavailable" }).symptom, "blocker-unavailable");
   assert.equal(judgeBlockerSettings({ ...READY_BLOCKER, enabled: false }).symptom, "blocker-off");
   assert.deepEqual(gapOf("#7450"), { issue: "#7450", symptom: null });
-  assert.deepEqual(gapOf(KNOWN_GAPS.linux["adblock.settings"]), { issue: "#7376", symptom: "blocker-unavailable" });
+  assert.deepEqual(gapOf(gaps["adblock.settings"]), { issue: "#7376", symptom: "blocker-unavailable" });
 });
 
 test("markdown lists every check and says what is enforced", () => {
@@ -971,22 +979,121 @@ test("inspectExecutable reads codesign's identity and checks the anchors the app
 test("seedControlApproval writes a private approvals file the app accepts", () => {
   const dir = mkdtempSync(join(tmpdir(), "ac-approve-"));
   try {
-    const inspect = () => ({ identifier: "node", team: "TEAM1", cdhash: null, path: "/x/node", teamAnchored: true, appleAnchored: false });
-    const approval = seedControlApproval(dir, { executable: "/x/node", inspect, now: () => 1_700_000_000_000 });
+    const inspect = () => ({ identifier: "ardia-feature-check", team: null, cdhash: "C0FFEE", path: "/x/ardia-feature-check", teamAnchored: false, appleAnchored: false });
+    const approval = seedControlApproval(dir, "/x/ardia-feature-check", { inspect, now: () => 1_700_000_000_000 });
     const file = join(dir, APPROVALS_NAME);
     assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), [approval]);
-    assert.deepEqual(approval, { key: "team:TEAM1:node", name: "node", signedBy: "TEAM1", path: "/x/node", added: 1_700_000_000 });
-    assert.throws(() => seedControlApproval(dir, { executable: "/x/node", inspect: () => ({ path: "/x/node" }) }), /can't name/);
+    assert.deepEqual(approval, { key: "code:c0ffee:/x/ardia-feature-check", name: "ardia-feature-check", signedBy: "not signed by a developer", path: "/x/ardia-feature-check", added: 1_700_000_000 });
+    assert.throws(() => seedControlApproval(dir, "/x/ardia-feature-check", { inspect: () => ({ path: "/x/ardia-feature-check" }) }), /can't name/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("--approve-self is refused unless attached on macOS", () => {
-  assert.throws(() => parseArgs(["--out", "/tmp/o", "--app", "/x/Ardia.app", "--platform", "macos", "--approve-self"]), /--approve-self needs/);
-  assert.throws(() => parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "linux", "--approve-self"]), /--approve-self needs/);
-  assert.equal(parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "macos", "--approve-self"]).approveSelf, true);
+test("--check-client is refused unless attached on macOS", () => {
+  assert.throws(() => parseArgs(["--out", "/tmp/o", "--app", "/x/Ardia.app", "--platform", "macos", "--check-client"]), /--check-client needs/);
+  assert.throws(() => parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "linux", "--check-client"]), /--check-client needs/);
+  assert.equal(parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "macos", "--check-client"]).checkClient, true);
+  assert.throws(() => parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "macos", "--approve-self"]), /unknown argument --approve-self/);
+});
+
+test("buildCheckClient bakes the one socket into an ad hoc signed client and refuses a socket it can't spell", () => {
+  const calls = [];
+  const run = (command, args) => {
+    calls.push([command, ...args]);
+    return { status: 0 };
+  };
+  assert.equal(buildCheckClient("/tmp/ac-release.x/ArdiaControl.sock", "/c", run), "/c/ardia-feature-check");
+  assert.deepEqual(calls[0].slice(0, 6), ["cc", "-O2", "-Wall", "-Werror", '-DCONTROL_SOCKET="/tmp/ac-release.x/ArdiaControl.sock"', `-DCONTROL_PROTOCOL=${CONTROL_PROTOCOL}`]);
+  assert.deepEqual(calls[1], ["codesign", "--force", "--sign", "-", "/c/ardia-feature-check"]);
+  assert.throws(() => buildCheckClient("/tmp/a\nb.sock", "/c", run), /can't be built/);
+  assert.throws(() => buildCheckClient("/s", "/c", () => ({ status: 1, stderr: "no cc" })), /cc couldn't make the check client: no cc/);
+});
+
+function fakeClient(lines, { exit = 0 } = {}) {
+  const started = [];
+  const start = (method) => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.killed = false;
+    child.kill = () => { child.killed = true; };
+    started.push({ method, child });
+    setImmediate(() => {
+      for (const line of lines(method)) child.stdout.write(`${line}\n`);
+      child.stdout.end();
+      child.stdout.once("end", () => setImmediate(() => child.emit("close", exit)));
+    });
+    return child;
+  };
+  return { start, started };
+}
+
+test("clientControl answers the allowed reads, refuses anything else unasked, and maps a refusal to closed", async () => {
+  const replies = (method) => [
+    JSON.stringify({ id: 1, result: { protocol: CONTROL_PROTOCOL } }),
+    ...(method === "hello" ? [] : [JSON.stringify({ id: 2, result: { method } })]),
+  ];
+  const { start, started } = fakeClient(replies);
+  const control = clientControl("/c/ardia-feature-check", { start });
+  assert.deepEqual(await control.call("hello", { protocol: CONTROL_PROTOCOL }), { protocol: CONTROL_PROTOCOL });
+  assert.deepEqual(await control.call("features.status", {}), { method: "features.status" });
+  assert.deepEqual(started.map((s) => s.method), ["hello", "features.status"]);
+  assert.ok(started.every((s) => s.child.killed));
+  for (const [method, params] of [["quit", {}], ["tabs.open", { url: "https://example.com" }], ["status", { all: true }], ["hello", { protocol: 1 }]]) {
+    await assert.rejects(control.call(method, params), (error) => error.code === "bad_request");
+  }
+  assert.equal(started.length, 2, "a refused request never starts the client");
+  assert.deepEqual(CHECK_CLIENT_METHODS, ["hello", "status", "features.status", "extensions.list"]);
+  const refused = clientControl("/c/ardia-feature-check", { start: fakeClient(() => []).start });
+  await assert.rejects(refused.call("hello", { protocol: CONTROL_PROTOCOL }), (error) => error.code === "closed" && /hello: closed - the control connection closed/.test(error.message));
+  const failing = clientControl("/c/ardia-feature-check", { start: fakeClient(() => [JSON.stringify({ id: 1, error: { code: "protocol", message: "too old" } })]).start });
+  await assert.rejects(failing.call("status", {}), (error) => error.code === "protocol");
+  const hung = Object.assign(new EventEmitter(), { stdout: new PassThrough(), killed: false, kill() { this.killed = true; } });
+  const quiet = clientControl("/c/ardia-feature-check", { start: () => hung });
+  await assert.rejects(quiet.call("status", {}, 20), (error) => error.code === "timeout" && /status got no answer within 0.02 s/.test(error.message));
+  assert.ok(hung.killed, "a client that never answers is killed at the deadline");
+  control.close();
+  await assert.rejects(control.call("status", {}), (error) => error.code === "closed");
+});
+
+test("the built check client sends only hello and the one read it was asked, to the socket it was built for", { skip: process.platform !== "darwin" }, async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ac-client-")));
+  const socket = join(dir, "s.sock");
+  const received = [];
+  const server = net.createServer((connection) => {
+    let buffer = "";
+    connection.setEncoding("utf8");
+    connection.on("data", (chunk) => {
+      buffer += chunk;
+      let at;
+      while ((at = buffer.indexOf("\n")) >= 0) {
+        const request = JSON.parse(buffer.slice(0, at));
+        buffer = buffer.slice(at + 1);
+        received.push(request);
+        connection.write(`${JSON.stringify({ event: "noise" })}\n${JSON.stringify({ id: request.id, result: { echoed: request.method } })}\n`);
+      }
+    });
+  });
+  await new Promise((done) => server.listen(socket, done));
+  try {
+    const client = buildCheckClient(socket, dir);
+    const control = clientControl(client);
+    assert.deepEqual(await control.call("extensions.list", {}), { echoed: "extensions.list" });
+    assert.deepEqual(received, [
+      { id: 1, method: "hello", params: { protocol: CONTROL_PROTOCOL } },
+      { id: 2, method: "extensions.list", params: {} },
+    ]);
+    const unknown = spawnSync(client, ["tabs.open"]);
+    assert.equal(unknown.status, 64);
+    assert.equal(spawnSync(client, ["status", "extra"]).status, 64);
+    assert.equal(received.length, 2, "an unknown method never reaches the socket");
+    assert.match(spawnSync("codesign", ["-dvvv", client], { encoding: "utf8" }).stderr, /CDHash=/);
+    control.close();
+  } finally {
+    await new Promise((done) => server.close(done));
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("waitForSocket waits for a socket that appears late and gives up on one that never does", async () => {

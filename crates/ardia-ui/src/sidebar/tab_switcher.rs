@@ -3,15 +3,16 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::settings::{TabSwitcherOrder, TabSwitcherView};
 use ardia_state::shortcuts::Modifiers;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{Action, BrowserState, Millis, TabId};
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, FontWeight, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent, ParentElement, Pixels,
-    ScrollEvent, SharedString, Styled, Window, div, prelude::*, rgba,
+    AnyElement, App, Bounds, Element, FontWeight, GlobalElementId, Hsla, InspectorElementId,
+    IntoElement, LayoutId, MouseButton, MouseMoveEvent, ParentElement, Pixels, ScrollEvent,
+    SharedString, Styled, Window, div, prelude::*, rgba,
 };
 
 use crate::msg::{Emit, Msg};
@@ -21,7 +22,6 @@ use crate::window::chrome::Chrome;
 pub const COMMIT_ID: &str = "tabSwitcherCommit";
 pub const CLOSE_ROW_ID: &str = "tabSwitcherCloseRow";
 pub const KEY_ID: &str = "tabSwitcherKey";
-pub const MOUNT_AFTER: Duration = Duration::from_millis(70);
 pub const SHOW_AFTER: Duration = Duration::from_millis(140);
 pub const CARD: f32 = 168.0;
 pub const SHOT_ASPECT: f32 = 1.6;
@@ -793,12 +793,15 @@ pub const PICTURE_SETTLE: Duration = Duration::from_millis(1500);
 
 type Watched = (Option<(TabId, String, bool)>, u64);
 
+crate::window::forget::window_state! {
+    static PICTURE_WATCH: HashMap<String, Watched>;
+    static CLOSE_KEY_DOWN: HashSet<String>;
+    static CLOSING_ROWS: HashMap<String, HashSet<TabId>>;
+    static SWITCHERS: HashMap<String, Switcher>;
+}
+
 thread_local! {
-    static PICTURE_WATCH: RefCell<HashMap<String, Watched>> = RefCell::new(HashMap::new());
-    static CLOSE_KEY_DOWN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-    static CLOSING_ROWS: RefCell<HashMap<String, HashSet<TabId>>> = RefCell::new(HashMap::new());
     static KEY_TARGETS: RefCell<HashMap<gpui::WindowId, (String, Emit)>> = RefCell::new(HashMap::new());
-    static SWITCHERS: RefCell<HashMap<String, Switcher>> = RefCell::new(HashMap::new());
     static SESSION_START: Millis = ardia_state::store::now_ms();
 }
 
@@ -978,10 +981,7 @@ pub fn cancel(window: &str) {
 }
 
 pub fn forget_window(window: &str) {
-    cancel(window);
-    CLOSING_ROWS.with(|rows| rows.borrow_mut().remove(window));
     KEY_TARGETS.with(|targets| targets.borrow_mut().retain(|_, (key, _)| key != window));
-    PICTURE_WATCH.with(|m| m.borrow_mut().remove(window));
 }
 
 pub fn settle_target(state: &BrowserState, window: &str) -> Option<(u64, TabId)> {
@@ -1006,25 +1006,10 @@ pub fn settle_current(window: &str, generation: u64) -> bool {
 
 #[cfg(test)]
 pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        ("tab_switcher::SWITCHERS", usize::from(is_open(window))),
-        (
-            "tab_switcher::PICTURE_WATCH",
-            PICTURE_WATCH.with(|m| usize::from(m.borrow().contains_key(window))),
-        ),
-        (
-            "tab_switcher::KEY_TARGETS",
-            KEY_TARGETS.with(|m| m.borrow().values().filter(|(key, _)| key == window).count()),
-        ),
-        (
-            "tab_switcher::CLOSING_ROWS",
-            CLOSING_ROWS.with(|m| usize::from(m.borrow().contains_key(window))),
-        ),
-        (
-            "tab_switcher::CLOSE_KEY_DOWN",
-            CLOSE_KEY_DOWN.with(|m| usize::from(m.borrow().contains(window))),
-        ),
-    ]
+    vec![(
+        "tab_switcher::KEY_TARGETS",
+        KEY_TARGETS.with(|m| m.borrow().values().filter(|(key, _)| key == window).count()),
+    )]
 }
 
 fn sync_tabs(state: &BrowserState, window: &str) {
@@ -1123,14 +1108,6 @@ impl Element for Watcher {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -1183,8 +1160,9 @@ pub fn commit_message(state: &BrowserState, window: &str, index: Option<usize>) 
     commit(state, window, index).map(|tab| Msg::Store(Action::ActivateTab { tab }))
 }
 
-fn backdrop(tab: &Tab, colors: &SwitcherColors) -> (Hsla, Hsla) {
-    let theme = tab.live.theme_color.filter(|_| !tab.url.is_empty());
+fn backdrop(c: &Chrome, tab: &Tab, colors: &SwitcherColors) -> (Hsla, Hsla) {
+    let theme = ardia_state::adaptive_dark::page_tint(c.state, tab, c.look.app_dark(c.state))
+        .filter(|_| !tab.url.is_empty());
     match theme {
         Some(color) => {
             let fill = crate::primitives::theme_bridge::hsla(color).opacity(1.0);
@@ -1312,7 +1290,7 @@ fn wheel(
             return;
         }
         cx.stop_propagation();
-        let now = Instant::now();
+        let now = motion_clock::now();
         let first = SWITCHERS.with(|s| {
             let mut s = s.borrow_mut();
             let open = s.get_mut(&key)?;
@@ -1341,7 +1319,7 @@ fn pane_shot(
     picture: Option<std::sync::Arc<gpui::RenderImage>>,
     radius: f32,
 ) -> gpui::Div {
-    let (fill, glyph_color) = backdrop(tab, colors);
+    let (fill, glyph_color) = backdrop(c, tab, colors);
     div()
         .relative()
         .flex_1()
@@ -1581,7 +1559,7 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
     let key = c.window.id.as_str().to_owned();
     sync_tabs(c.state, &key);
     let sweep = retired_picture_sweep(c);
-    let now = Instant::now();
+    let now = motion_clock::now();
     let Some(open) = SWITCHERS.with(|s| s.borrow().get(&key).cloned()) else {
         return sweep;
     };
@@ -2224,5 +2202,56 @@ mod tests {
         session.show(&b);
         assert_eq!(session.order(), ["b", "a", "x"]);
         assert_eq!(session.in_order(), ["x", "a", "b"]);
+    }
+
+    #[test]
+    fn ctrl_tab_reaches_the_tabs_kept_unloaded_at_launch() {
+        let mut session = Session::new();
+        let x = session.first_tab();
+        let a = session.open("a", None, false);
+        let b = session.open("b", None, false);
+        session.show(&a);
+        let now = session.tick();
+        session
+            .store
+            .dispatch_at(
+                Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new()
+                        .set("restoreTabsUnloaded", true),
+                    from_sync: false,
+                },
+                now,
+            )
+            .expect("the setting saves");
+        let serde_json::Value::Object(doc) = session.store.snapshot().to_session_value() else {
+            panic!("a session object");
+        };
+        let (data, _) = ardia_state::persistence::session::session_from_doc(
+            doc,
+            ardia_state::persistence::session::LoadOptions::default(),
+        );
+        let launched = BrowserState::from_session(data, session.tick());
+        let window = session.window.as_str();
+        let card = launched.active_tab(window).expect("the launch tab").clone();
+        assert!(launched.is_empty_card_tab(&card));
+        let restored = [x, a, b];
+        for order in [TabSwitcherOrder::Recent, TabSwitcherOrder::InOrder] {
+            for view in [TabSwitcherView::Thumbnails, TabSwitcherView::None] {
+                let mut state = launched.clone();
+                let settings = std::sync::Arc::make_mut(&mut state.settings);
+                settings.tab_switcher_order = order;
+                settings.tab_switcher_view = view;
+                let picked = match step(&state, window, false, Instant::now()) {
+                    Step::Activate(tab) => Some(tab),
+                    Step::Opened => commit(&state, window, None),
+                    Step::Moved | Step::Nothing => None,
+                };
+                assert!(
+                    picked.as_ref().is_some_and(|tab| restored.contains(tab)),
+                    "Ctrl+Tab ({order:?}, {view:?}) picks a restored tab, got {picked:?}"
+                );
+                forget_window(window);
+            }
+        }
     }
 }

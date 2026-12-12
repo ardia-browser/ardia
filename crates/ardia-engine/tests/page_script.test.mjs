@@ -2322,3 +2322,63 @@ test("narrow inner chat scrollers stop scheduling theme settles and scroll-direc
     "sampling a scroller after it moves into the band invalidates its prior non-band classification",
   );
 });
+
+test("a sampled modal that collapses on its first scroll still resamples the toolbar tint", () => {
+  const page = bandPage();
+  const modal = new page.env.sandbox.HTMLElement({ localName: "div" });
+  modal.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 800, width: 1280, height: 800 });
+  const panel = page.band({ height: 300, background: "rgb(3, 4, 31)", position: "fixed", parent: modal });
+  modal.contains = (el) => el === modal || el.parentElement === modal;
+  assert.deepEqual(page.resample(), { color: "#03041F", source: "header" });
+  page.env.flushTimers();
+  page.env.runIdle();
+  page.env.runFrames();
+
+  const collapsed = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+  modal.getBoundingClientRect = collapsed;
+  panel.getBoundingClientRect = collapsed;
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: modal }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(
+    page.themes().at(-1),
+    { color: "#FFFFFF", source: "background" },
+    "a scroller holding the sampled band resamples even when it has no box left at settle",
+  );
+});
+
+test("sampling a band inside a scroller cached as off-band lets its next scroll resample", () => {
+  const page = bandPage();
+  const feed = new page.env.sandbox.HTMLElement({ localName: "div" });
+  let feedTop = 50;
+  feed.getBoundingClientRect = () => ({ left: 0, right: 1280, top: feedTop, bottom: 800, width: 1280, height: 800 - feedTop });
+  feed.contains = (el) => el === feed || el.parentElement === feed;
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" });
+  page.env.flushTimers();
+  page.env.runIdle();
+  page.env.runFrames();
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: feed }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+
+  feedTop = 0;
+  const inner = page.band({ height: 64, background: "rgb(3, 4, 31)", parent: feed });
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { propertyName: "top", target: feed }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#03041F", source: "header" });
+
+  inner._style = { ...inner._style, backgroundColor: "rgb(26, 32, 129)" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: feed }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(
+    page.themes().at(-1),
+    { color: "#1A2081", source: "header" },
+    "the scroller's off-band verdict is dropped once a sample finds band content inside it",
+  );
+});

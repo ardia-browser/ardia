@@ -305,7 +305,10 @@ impl PressToDrag {
             return;
         }
         let (x, y) = crate::scale::logical_point(event.position);
-        if held.dragged || (x - held.at[0]).hypot(y - held.at[1]) < PRESS_DRAG_SLOP {
+        if held.dragged
+            || window.is_fullscreen()
+            || (x - held.at[0]).hypot(y - held.at[1]) < PRESS_DRAG_SLOP
+        {
             return;
         }
         self.0.set(Some(HeldPress {

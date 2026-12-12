@@ -894,6 +894,44 @@ fn a_click_on_every_main_window_address_field_with_jitter_still_opens_the_bar(
 }
 
 #[gpui::test]
+fn dragging_the_address_field_of_a_full_screen_window_still_opens_the_bar_on_release(
+    cx: &mut TestAppContext,
+) {
+    let sharing = sharing_on("frame-drag-main-address-full-screen");
+    for surface in [AddressSurface::ToolbarField, AddressSurface::SidebarField] {
+        let browser = surface.open(cx);
+        browser
+            .handle
+            .update(cx, |_, window, _| window.toggle_fullscreen())
+            .expect("open");
+        browser.redraw(cx);
+        let from = grab(surface.field(&browser, cx));
+        let _ = sharing.taken("window_drags_native");
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+
+        visual.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
+        travel(&mut visual, from, DRAG_TRAVEL / 2.0);
+        travel(&mut visual, from, DRAG_TRAVEL);
+        visual.simulate_mouse_up(
+            from + point(px(DRAG_TRAVEL), px(0.0)),
+            MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        visual.run_until_parked();
+
+        assert_eq!(
+            sharing.taken("window_drags_native"),
+            0,
+            "{surface:?}: a full-screen window has nowhere to move"
+        );
+        assert!(
+            main_bar_open(&browser, cx),
+            "{surface:?}: with no window move, a release on the field is a click on it"
+        );
+    }
+}
+
+#[gpui::test]
 fn dragging_from_a_button_inside_the_address_field_never_moves_the_window(cx: &mut TestAppContext) {
     let sharing = sharing_on("frame-drag-main-address-buttons");
     let toolbar: &[&'static str] = &["url-bookmark", "url-site-controls", "url-split"];

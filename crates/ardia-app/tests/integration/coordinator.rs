@@ -1820,18 +1820,18 @@ fn engine_opened_tabs_notifications_session_flush_and_imports() {
             .any(|t| t.url == "https://persist.example")
     );
 
-    let on = Arc::new(fresh_store("e2e"));
-    on.dispatch(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("cliControl", true),
+    assert_eq!(
+        Harness::new().service_args("ac_cli_control"),
+        vec![json!({ "on": true })]
+    );
+    let off = Arc::new(fresh_store("e2e"));
+    off.dispatch(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("cliControl", false),
         from_sync: false,
     })
     .unwrap();
     assert_eq!(
-        Harness::build(on, |_| {}).service_args("ac_cli_control"),
-        vec![json!({ "on": true })]
-    );
-    assert_eq!(
-        Harness::new().service_args("ac_cli_control"),
+        Harness::build(off, |_| {}).service_args("ac_cli_control"),
         vec![json!({})]
     );
 }

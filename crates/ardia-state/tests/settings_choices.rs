@@ -69,6 +69,20 @@ fn a_thin_scroll_bar_choice_from_0246_loads_and_stays_chosen() {
 }
 
 #[test]
+fn cli_control_defaults_on_and_an_explicit_off_survives_reload() {
+    let mut w = World::new();
+    w.open();
+    assert!(w.state.settings.cli_control);
+    w.act(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("cliControl", false),
+        from_sync: false,
+    });
+    let back = reloaded(&w.state, w.now);
+    assert!(!back.settings.cli_control);
+    assert!(back.settings_meta.chosen_here("cliControl"));
+}
+
+#[test]
 fn a_persons_choice_stamps_chosen_at_and_an_app_write_stays_inferred() {
     let mut w = World::new();
     w.open();

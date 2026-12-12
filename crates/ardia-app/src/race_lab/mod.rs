@@ -199,11 +199,10 @@ impl Lab {
         if let (Some(dir), Some(prepare)) = (&data, options.prepare_data) {
             prepare(dir.path());
         }
+        let mut session = SessionData::fresh(LoadOptions::default());
+        session.settings.cli_control = false;
         let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
+            BrowserState::from_session(session, 1_795_000_000_000),
             IdGen::with_launch(format!("race{serial}")),
         ));
         let engine = Arc::new(MockBrowserEngine::started());

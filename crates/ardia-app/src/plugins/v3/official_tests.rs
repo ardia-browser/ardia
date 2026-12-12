@@ -334,6 +334,7 @@ fn migration_app(bench: &mut Bench) -> Arc<crate::coordinator::AppCoordinator> {
 fn migration_bench(control: bool) -> (Bench, Arc<crate::coordinator::AppCoordinator>) {
     let mut bench = bench();
     let app = migration_app(&mut bench);
+    app.set_control_by_app(false);
     let good = archive("1.0.0", "");
     bench.manager.set_official_catalog(vec![entry(&good, None)]);
     let approval = install_v2_with_control(&bench, control);
@@ -342,6 +343,35 @@ fn migration_bench(control: bool) -> (Bench, Arc<crate::coordinator::AppCoordina
         .manager
         .set_official_transport(Some(Arc::new(Served(good))));
     (bench, app)
+}
+
+#[test]
+fn command_line_updates_restore_an_automatic_off_but_respect_stop() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    assert!(app.program_control_on());
+    for (version, stopped) in [("1.1.0", false), ("1.2.0", true)] {
+        if stopped {
+            app.stop_program_control_now();
+        } else {
+            app.set_control_by_app(false);
+        }
+        let update = archive(version, "");
+        bench.manager.set_official_catalog(vec![PinEntry {
+            version: version.into(),
+            ..entry(&update, None)
+        }]);
+        let installed = bench
+            .manager
+            .deliver_official("cli", &Served(update))
+            .unwrap()
+            .unwrap();
+        assert_eq!(installed.version, version);
+        assert!(bench.manager.is_running("cli"));
+        assert_eq!(app.program_control_on(), !stopped);
+    }
+    app.retire_plugins_v3();
 }
 
 #[test]

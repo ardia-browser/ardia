@@ -513,7 +513,8 @@ mod tests {
     #[test]
     fn a_plugin_search_finishes_while_cli_control_is_off_and_a_socket_one_does_not() {
         let c = coordinator();
-        assert!(!c.program_control_on(), "CLI control starts off");
+        c.set_control_by_user(false);
+        assert!(!c.program_control_on());
         assert!(
             still_answering(&c, 0),
             "an approved plugin's search answers without CLI control"

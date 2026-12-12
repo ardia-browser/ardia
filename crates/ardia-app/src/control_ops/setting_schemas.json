@@ -1126,7 +1126,7 @@
   "schema": {
    "type": "boolean"
   },
-  "default": false,
+  "default": true,
   "writable": false,
   "why": "cliControl is set with nothing: the ardia command can't switch its own control",
   "synced": false

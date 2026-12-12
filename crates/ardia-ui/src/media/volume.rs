@@ -48,6 +48,15 @@ pub fn volume_dragging(key: &str) -> bool {
     state_of(key).drag.is_some()
 }
 
+pub fn dragging_under(owner: &str) -> bool {
+    let prefix = format!("{owner}:");
+    VOLUMES.with(|v| {
+        v.borrow()
+            .iter()
+            .any(|(key, state)| key.starts_with(&prefix) && state.drag.is_some())
+    })
+}
+
 pub fn end_drag(key: &str) {
     VOLUMES.with(|v| {
         if let Some(state) = v.borrow_mut().get_mut(key) {
@@ -271,6 +280,7 @@ pub struct VolumePill {
     pub mute_tip: &'static str,
     pub on_mute: Box<dyn Fn(&mut Window, &mut App)>,
     pub hold: Box<dyn Fn(bool) -> bool>,
+    pub on_release: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
 impl RenderOnce for VolumePill {
@@ -339,6 +349,7 @@ impl RenderOnce for VolumePill {
         let press_tab = self.tab.clone();
         let commit_host = Arc::clone(host);
         let commit_tab = self.tab.clone();
+        let released = self.on_release.clone();
         let page_volume = self.page_volume;
         let side = look.side;
         let bar = BAR.min(side / 3.0);
@@ -359,7 +370,8 @@ impl RenderOnce for VolumePill {
                         let move_key = drag_key.clone();
                         let move_host = Arc::clone(&commit_host);
                         let move_tab = commit_tab.clone();
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+                        let move_released = released.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                             if phase != gpui::DispatchPhase::Capture {
                                 return;
                             }
@@ -373,6 +385,9 @@ impl RenderOnce for VolumePill {
                                     set_volume(&move_host, &move_tab, level, true, state.restore);
                                 }
                                 ardia_telemetry::counts::count("sidebar_player_volume_changes");
+                                if let Some(release) = &move_released {
+                                    release(window, cx);
+                                }
                                 window.refresh();
                                 return;
                             }
@@ -386,7 +401,8 @@ impl RenderOnce for VolumePill {
                         let up_key = drag_key.clone();
                         let up_host = Arc::clone(&commit_host);
                         let up_tab = commit_tab.clone();
-                        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+                        let up_released = released.clone();
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                             if phase != gpui::DispatchPhase::Capture {
                                 return;
                             }
@@ -400,6 +416,9 @@ impl RenderOnce for VolumePill {
                                 set_volume(&up_host, &up_tab, level, true, state.restore);
                             }
                             ardia_telemetry::counts::count("sidebar_player_volume_changes");
+                            if let Some(release) = &up_released {
+                                release(window, cx);
+                            }
                             window.refresh();
                         });
                     },

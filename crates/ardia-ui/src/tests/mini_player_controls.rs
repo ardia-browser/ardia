@@ -427,3 +427,61 @@ fn a_press_on_the_open_pills_edge_never_seeks_the_bar_beneath_it(cx: &mut TestAp
     );
     assert!(!tab_muted(&browser, &tab));
 }
+
+#[gpui::test]
+fn a_volume_drag_past_the_hover_players_edge_keeps_it_until_release(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    let player = open_hover_player(&browser, cx, &tab);
+    let resting = pill(&browser, cx);
+    move_to(&browser, cx, resting.center());
+    for _ in 0..16 {
+        tick(&browser, cx, 16);
+    }
+    let track = browser
+        .bounds(cx, "mini-player-volume-track")
+        .expect("the slider shows");
+    let start = point(track.left() + track.size.width * 0.4, track.center().y);
+    let outside = point(player.right() + px(80.), track.center().y);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(outside, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    for _ in 0..10 {
+        tick(&browser, cx, 16);
+    }
+    assert!(
+        browser.bounds(cx, "mini-player").is_some(),
+        "a drag that runs past the card keeps it up"
+    );
+    let sent: Vec<f64> = browser
+        .host
+        .calls()
+        .iter()
+        .filter_map(|call| match call {
+            HostCall::MediaAction {
+                action: crate::media::session::MediaAction::SetVolume(level),
+                ..
+            } => Some(*level),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent.last(), Some(&1.0), "the drag reached full volume");
+
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_up(outside, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    let mut waited = 0;
+    while browser.bounds(cx, "mini-player").is_some() {
+        tick(&browser, cx, 16);
+        waited += 16;
+        assert!(waited < 1500, "letting go off the card dismisses it");
+    }
+    assert!(!crate::media::volume::dragging_under(&format!(
+        "mini:{}",
+        browser.window
+    )));
+}

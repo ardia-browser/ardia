@@ -716,7 +716,7 @@ fn card_hover(key: String, generation: u64) -> impl Fn(&bool, &mut Window, &mut 
             }
             let was_hovered = std::mem::replace(&mut s.card_hovered, *hovered);
             was_hovered && !*hovered
-        });
+        }) && !crate::media::volume::dragging_under(&format!("mini:{key}"));
         if left {
             dismiss(&key, window, cx);
         }

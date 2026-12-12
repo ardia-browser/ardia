@@ -632,6 +632,7 @@ fn pip_button(c: &Chrome, key: &str, tab: &TabId) -> AnyElement {
 
 fn volume_pill(c: &Chrome, key: &str, tab: &Tab, session: &Session) -> AnyElement {
     let tokens = media_tokens(c);
+    let window_key = c.window.id.as_str().to_owned();
     let host = Arc::clone(c.host);
     let tab_for_press = tab.clone();
     VolumePill {
@@ -657,6 +658,16 @@ fn volume_pill(c: &Chrome, key: &str, tab: &Tab, session: &Session) -> AnyElemen
         mute_tip: mute_title(c, tab),
         on_mute: Box::new(move |_, _| toggle_mute(&host, &tab_for_press)),
         hold: Box::new(|_| false),
+        on_release: Some(std::rc::Rc::new(
+            move |window: &mut Window, cx: &mut App| {
+                if !crate::sidebar::hover_card::pointer_on_card(
+                    &window_key,
+                    window.mouse_position(),
+                ) {
+                    crate::sidebar::hover_card::dismiss(&window_key, window, cx);
+                }
+            },
+        )),
     }
     .into_any_element()
 }

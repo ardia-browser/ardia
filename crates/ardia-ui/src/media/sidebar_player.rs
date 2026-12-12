@@ -1298,6 +1298,7 @@ fn volume_pill(
         hold: Box::new(move |focused| {
             with_motion(&motion_key, |m| m.hold_row(VOLUME_HOLD, focused))
         }),
+        on_release: None,
     }
     .into_any_element()
 }

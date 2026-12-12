@@ -2135,6 +2135,9 @@ impl AppCoordinator {
         opener: Option<EngineTabId>,
         disposition: &str,
     ) {
+        if disposition == crate::screen_share::ENGINE_OPENED_POPUP {
+            return;
+        }
         self.hidden_tab_inserted(window, tab);
         let now = self.clock_now();
         self.bridge.lock().strip_follow.inserted(tab, now);
@@ -2349,6 +2352,7 @@ impl AppCoordinator {
         match engine.tab_action(tab, action) {
             Ok(true) => {
                 ardia_telemetry::counts::count("popup_windows_opened");
+                self.note_share_popup(tab, window, opener);
                 true
             }
             Ok(false) => {

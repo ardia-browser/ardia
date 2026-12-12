@@ -489,13 +489,18 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
             profile: pick(&p.profiles, *pr)?,
         },
         Op::Settings(k) => Action::UpdateSettings {
-            patch: match k % 5 {
-                0 => SettingsPatch::new()
-                    .set("newTabPosition", NewTabPosition::ALL[usize::from(*k) % 3]),
-                1 => SettingsPatch::new()
-                    .set("afterClosingTab", AfterClosingTab::ALL[usize::from(*k) % 3]),
+            patch: match k % 6 {
+                0 => SettingsPatch::new().set(
+                    "newTabPosition",
+                    NewTabPosition::ALL[usize::from(*k) / 6 % 3],
+                ),
+                1 => SettingsPatch::new().set(
+                    "afterClosingTab",
+                    AfterClosingTab::ALL[usize::from(*k) / 6 % 3],
+                ),
                 2 => SettingsPatch::new().set("autoHideTabs", k % 10 < 5),
                 3 => SettingsPatch::new().set("pinnedTabsReopenAtPinnedUrl", k % 10 < 5),
+                4 => SettingsPatch::new().set("shareTabsAcrossWindows", k % 10 < 5),
                 _ => SettingsPatch::new().set("restoreSession", k % 10 < 5),
             },
             from_sync: k % 7 == 0,
@@ -879,4 +884,19 @@ fn a_crafted_tile_naming_a_mirrored_grouped_pin_keeps_the_pinned_group_whole() {
         w.state.group_of(named.as_str()).is_some(),
         "the grouped pin stays in its mirrored group"
     );
+}
+
+#[test]
+fn with_tabs_shared_a_duplicated_folder_torn_off_and_moved_keeps_each_tab_in_one_folder_chain() {
+    use Op::*;
+    replay(&[
+        Settings(4),
+        NewTab(0, false, None, false),
+        Group(vec![35]),
+        Group(vec![1]),
+        DuplicateGroup(0),
+        NewTab(0, true, Some(32), false),
+        TearOff(vec![181]),
+        MoveGroup(127, None, false, None),
+    ]);
 }

@@ -12,6 +12,7 @@ pub mod bookmarks;
 pub mod clean_up;
 pub mod closed;
 pub mod commands;
+pub mod control_scope;
 pub mod ctrl_tab_keys;
 pub mod docks;
 pub mod downloads;

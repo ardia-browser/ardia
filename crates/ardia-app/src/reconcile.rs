@@ -406,6 +406,7 @@ impl AppCoordinator {
         self.adopt_moved_tabs(&state, &engine);
         self.close_vanished_tabs(&state, &engine);
         self.close_vanished_windows(&state, &engine);
+        self.settle_popup_shares_of_closed_tabs(&state);
         if crate::webkit::page::set_fraud_warnings(state.settings.webkit_fraud_warnings) {
             log::info!(
                 "WebKit fraud warnings are {}",

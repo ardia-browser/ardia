@@ -3,8 +3,8 @@
 The `ardia` command (github.com/ardia-browser/plugins, `plugins/cli`) drives Ardia through one Unix socket,
 `<data dir>/ArdiaControl.sock`: newline-delimited JSON, one request per line (`{"id", "method", "params"}`), one reply
 per request (`{"id", "result"}` or `{"id", "error": {"code", "message"}}`), and events on subscribed connections
-(`{"event", "time", "data"}`). The `cliControl` setting gates the socket. The official **Command Line**
-switch in Settings › Plugins sets it. Where the plugin is unavailable, **Let programs control Ardia**
+(`{"event", "time", "data"}`). The `cliControl` setting gates the socket and defaults to on. The official **Command Line**
+switch in Settings › Plugins sets it. Where the plugin is not installed, **Let programs control Ardia**
 in Settings › Advanced sets it. The contract with the command (protocol numbers, `hello`) is in
 `spec/cli.md` › The contract.
 

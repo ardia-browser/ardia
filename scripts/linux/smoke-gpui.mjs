@@ -24,6 +24,8 @@ Verifies a packaged Linux GPUI Ardia build end to end under Xvfb, or natively on
      - new_tab + list_tabs against a loopback HTTP server (title "Ardia GPUI Smoke", loading=false)
      - the page painted: at least 40000 pixels of its rgb(255,0,255) background on the X screen (without --wayland)
        (scripts/linux/screen_color.py reads the root window Ardia runs on)
+     - on X11, a right-click on the sidebar opens its context menu over the page and a click on the page closes it
+       again (x11-menu.png, x11-menu-page-click.png; scripts/linux/x11_click.py clicks through XTEST)
      - with --wayland, the page on screen: grim finds the smoke page's colour pattern filling its viewport
        (wayland-page.png beside smoke-gpui.md), swaymsg clicks its field through the seat's cursor and the
        page counts exactly one click, wtype types into it through a virtual keyboard and the page sees the
@@ -72,6 +74,7 @@ Options:
                          compositing desktop as on GNOME, KDE and XWayland and hosted pages take the frame-hint path;
                          the launch fails if no compositor comes up or the one it started goes away
   --no-features          skip the packaged feature checks (scripts/verify-packaged-features.mjs)
+  --no-menu              skip the X11 sidebar menu check
   --features-known ID    report feature check ID as a known gap on top of its KNOWN_GAPS (repeatable)
   -h, --help             show this help`;
 
@@ -80,6 +83,7 @@ export const CONTROL_PROTOCOL = 4;
 export const SMOKE_TITLE = "Ardia GPUI Smoke";
 export const PAINT_MIN_PIXELS = 40_000;
 export const SCREEN_COLOR = fileURLToPath(new URL("./screen_color.py", import.meta.url));
+export const X11_CLICK = fileURLToPath(new URL("./x11_click.py", import.meta.url));
 
 export function parseArgs(argv) {
   const options = {
@@ -97,6 +101,7 @@ export function parseArgs(argv) {
     allowUnpainted: false,
     allowChromeInputGap: false,
     features: true,
+    menu: true,
     featuresKnown: [],
     record: false,
     help: false,
@@ -127,6 +132,7 @@ export function parseArgs(argv) {
     else if (flag === "--allow-chrome-input-gap") options.allowChromeInputGap = true;
     else if (flag === "--record") options.record = true;
     else if (flag === "--no-features") options.features = false;
+    else if (flag === "--no-menu") options.menu = false;
     else if (flag === "--features-known") options.featuresKnown.push(value());
     else if (flag === "-h" || flag === "--help") options.help = true;
     else throw new Error(`unknown argument ${flag}`);
@@ -1799,13 +1805,94 @@ function markedEnvirons(marker) {
 }
 
 export function sampleScreenWithX11(display) {
+  return JSON.parse(runX11Helper(SCREEN_COLOR, ["--rgb", PAGE_COLOR.join(",")], display));
+}
+
+function x11Env(display) {
   if (!display?.DISPLAY) throw new Error("no X display found for Ardia");
   const env = { ...process.env, DISPLAY: display.DISPLAY };
   if (display.XAUTHORITY) env.XAUTHORITY = display.XAUTHORITY;
-  const res = spawnSync("python3", ["-I", SCREEN_COLOR, "--display", display.DISPLAY, "--rgb", PAGE_COLOR.join(",")], { encoding: "utf8", env, timeout: 20_000 });
+  return env;
+}
+
+function runX11Helper(script, args, display) {
+  const env = x11Env(display);
+  const res = spawnSync("python3", ["-I", script, "--display", env.DISPLAY, ...args], { encoding: "utf8", env, timeout: 20_000 });
   if (res.error) throw res.error;
-  if (res.status !== 0) throw new Error((res.stderr || `screen_color.py exited ${res.status}`).trim());
-  return JSON.parse(res.stdout);
+  if (res.status !== 0) throw new Error((res.stderr || `${basename(script)} exited ${res.status}`).trim());
+  return res.stdout;
+}
+
+export function captureX11Frame(display, path) {
+  runX11Helper(SCREEN_COLOR, ["--rgb", PAGE_COLOR.join(","), "--ppm", path], display);
+  return parsePpm(readFileSync(path));
+}
+
+export function clickX11(display, { x, y }, button) {
+  runX11Helper(X11_CLICK, ["--at", `${x},${y}`, "--button", String(button)], display);
+}
+
+export function pagePressAway(page) {
+  return { x: page.x + Math.floor((page.width * 3) / 4), y: page.y + Math.floor((page.height * 3) / 4) };
+}
+
+export const X11_MENU_SHOTS = { page: "x11-menu-page.png", open: "x11-menu.png", pageClick: "x11-menu-page-click.png" };
+
+export async function verifyX11Menu({ display, server, outRoot, exited, results, tools = {} }) {
+  const shoot = tools.capture ?? ((path) => captureX11Frame(display, path));
+  const click = tools.click ?? ((point, button) => clickX11(display, point, button));
+  const stageMs = tools.stageTimeoutMs ?? 15_000;
+  const framePath = join(outRoot, "x11-frame.ppm");
+  const capture = async (name) => {
+    const shot = await shoot(framePath);
+    if (name) writeFileSync(join(outRoot, name), encodePng(shot));
+    return shot;
+  };
+  try {
+    const viewport = await waitUntil(() => latestViewport(server.events("ready")), 20_000, "the smoke page to report a valid layout", exited);
+    let image = null;
+    let frame = { ok: false, why: "screen_color.py took no frame" };
+    const frameDeadline = Date.now() + (tools.frameTimeoutMs ?? 20_000);
+    while (Date.now() < frameDeadline) {
+      image = await capture();
+      frame = findPage(image, latestViewport(server.events("ready")));
+      if (frame.ok) break;
+      await waitTick(250);
+    }
+    if (!frame.ok) {
+      if (image) writeFileSync(join(outRoot, X11_MENU_SHOTS.page), encodePng(image));
+      throw new Error(`menu: ${frame.why} (${X11_MENU_SHOTS.page})`);
+    }
+    const { page } = frame;
+    const { cursor, box } = menuBoxOverPage(page, viewport.scale);
+    await click(cursor, 3);
+    let covered = 0;
+    const menuDeadline = Date.now() + stageMs;
+    while (Date.now() < menuDeadline) {
+      covered = 1 - pageShare(await capture(X11_MENU_SHOTS.open), box);
+      if (covered >= 0.9) break;
+      await waitTick(200);
+    }
+    if (covered < 0.9) throw new Error(`menu: a right-click on the sidebar at (${cursor.x},${cursor.y}) opened no menu over the page: only ${(covered * 100).toFixed(1)}% of the ${box.width}x${box.height} box at (${box.x},${box.y}) isn't the page (${X11_MENU_SHOTS.open})`);
+    results.push(`PASS  menu: the sidebar's context menu draws over the page on X11, covering ${(covered * 100).toFixed(1)}% of the ${box.width}x${box.height} box at (${box.x},${box.y}) (${X11_MENU_SHOTS.open})`);
+    const clicksBefore = server.events("click").length;
+    const press = pagePressAway(page);
+    await click(press, 1);
+    let shown = 0;
+    const closeDeadline = Date.now() + stageMs;
+    while (Date.now() < closeDeadline) {
+      shown = pageShare(await capture(X11_MENU_SHOTS.pageClick), box);
+      if (shown >= 0.98) break;
+      await waitTick(200);
+    }
+    if (shown < 0.98) throw new Error(`menu: a click on the page at (${press.x},${press.y}) left the sidebar's menu open: only ${(shown * 100).toFixed(1)}% of the box at (${box.x},${box.y}) shows the page (${X11_MENU_SHOTS.pageClick}, #7595)`);
+    await waitTick(300);
+    const reached = server.events("click").length - clicksBefore;
+    if (reached !== 0) throw new Error(`menu: a click on the page at (${press.x},${press.y}) closed the sidebar's menu, but the page took it too (${reached} more page clicks), so it would press whatever lay under the menu (${X11_MENU_SHOTS.pageClick})`);
+    results.push(`PASS  menu: a click on the page at (${press.x},${press.y}) closed it and the page shows through the whole box again, without the page taking that click (${X11_MENU_SHOTS.pageClick})`);
+  } finally {
+    rmSync(framePath, { force: true });
+  }
 }
 
 export async function waitForPaint(display, sample, deadline) {
@@ -2140,6 +2227,8 @@ export async function runSmoke(options) {
       const paint = await waitForPaint(display, options.sampleScreen ?? sampleScreenWithX11, Date.now() + (options.paintSeconds ?? 30) * 1000);
       if (exitInfo) throw new Error(`Ardia exited early (code=${exitInfo.code}, signal=${exitInfo.signal}) while the smoke checked its page painted`);
       results.push(paintVerdict(paint, options.allowUnpainted));
+      if (options.menu && !paint.painted) results.push("SKIP  menu: the page never reached the screen, so there is no page to open the sidebar's menu over");
+      else if (options.menu) await verifyX11Menu({ display, server, outRoot, exited: () => exitInfo, results, tools: { capture: options.captureX11, click: options.clickX11, stageTimeoutMs: options.stageTimeoutMs, frameTimeoutMs: options.frameTimeoutMs } });
     }
 
     if (options.features) {

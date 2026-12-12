@@ -251,6 +251,7 @@ pub enum When {
     NoOfficialCli,
     OfficialAi,
     GlobalShortcut,
+    MiddleClickAutoscroll,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -268,6 +269,7 @@ pub struct System {
     pub official_cli_installed: bool,
     pub official_ai: bool,
     pub global_shortcut: bool,
+    pub middle_click_autoscroll: bool,
     pub top_tabs: Option<bool>,
 }
 
@@ -333,6 +335,7 @@ impl Row {
             When::NoOfficialCli => !system.official_cli_installed,
             When::OfficialAi => system.official_ai,
             When::GlobalShortcut => system.global_shortcut,
+            When::MiddleClickAutoscroll => system.middle_click_autoscroll,
             When::Always
             | When::Sidebar
             | When::TopTabs
@@ -382,7 +385,8 @@ impl Row {
             | When::OfficialPlugins
             | When::OfficialCli
             | When::OfficialAi
-            | When::GlobalShortcut => true,
+            | When::GlobalShortcut
+            | When::MiddleClickAutoscroll => true,
             When::NoOfficialCli => !system.official_cli || settings.cli_control,
             When::Sidebar => !top,
             When::TopTabs => top,
@@ -1198,6 +1202,10 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.mouseGestures", Shortcuts, "Clicks", "Mouse gestures", Toggle("mouseGestures"))
         .explains("Hold the right button and draw on a page: ← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← and ↑→ switch tabs. A right-click without drawing still opens the menu.")
         .keys("mouse gesture gestures right click drag right drag draw edge vivaldi opera"),
+    row("shortcuts.middleClickAutoscroll", Shortcuts, "Clicks", "Middle-click autoscroll", Toggle("middleClickAutoscroll"))
+        .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
+        .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
+        .when(When::MiddleClickAutoscroll, ""),
     row("advanced.showFullUrl", Advanced, "Browsing", "Show full URL in the address bar", Toggle("showFullUrl"))
         .says("Instead of the site alone.")
         .keys("address url https"),
@@ -1752,6 +1760,7 @@ mod tests {
             official_cli_installed: false,
             official_ai: true,
             global_shortcut: true,
+            middle_click_autoscroll: true,
             top_tabs: None,
         }
     }
@@ -1782,6 +1791,59 @@ mod tests {
         search_in(row.title, settings, system)
             .iter()
             .any(|hit| hit.id == row.id)
+    }
+
+    #[test]
+    fn middle_click_autoscroll_sits_under_clicks_and_is_found_only_on_macos() {
+        let r = row("shortcuts.middleClickAutoscroll");
+        assert_eq!(
+            (r.pane, r.section, r.title),
+            (Pane::Shortcuts, "Clicks", "Middle-click autoscroll")
+        );
+        assert_eq!(
+            (r.control, r.explained),
+            (Control::Toggle("middleClickAutoscroll"), true)
+        );
+        assert!(
+            r.description
+                .ends_with("Takes effect after you quit and reopen Ardia.")
+        );
+        let place = |id: &str| ROWS.iter().position(|row| row.id == id);
+        assert_eq!(
+            place(r.id),
+            place("shortcuts.mouseGestures").map(|at| at + 1)
+        );
+        let settings = Settings::default();
+        let mac = mac_system();
+        assert!(r.shown_in(&settings, &mac));
+        for query in [
+            "autoscroll",
+            "middle click autoscroll",
+            "auto scroll",
+            "wheel click",
+            "panning",
+        ] {
+            assert!(
+                search_in(query, &settings, &mac)
+                    .iter()
+                    .any(|hit| hit.id == r.id),
+                "{query}"
+            );
+        }
+        assert_eq!(
+            search_in("autoscroll", &settings, &mac)
+                .first()
+                .map(|hit| hit.id),
+            Some(r.id)
+        );
+        for other in [linux_system(), windows_system()] {
+            assert!(!r.available_in(&other) && !r.shown_in(&settings, &other));
+            assert!(
+                search_in("autoscroll", &settings, &other)
+                    .iter()
+                    .all(|hit| hit.id != r.id)
+            );
+        }
     }
 
     #[test]

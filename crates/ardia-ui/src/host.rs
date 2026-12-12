@@ -1285,6 +1285,10 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
+    fn offers_middle_click_autoscroll(&self) -> bool {
+        false
+    }
+
     fn settings_value(
         &self,
         query: &crate::settings::data::SettingsQuery,

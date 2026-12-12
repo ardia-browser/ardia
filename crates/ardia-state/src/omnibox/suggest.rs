@@ -1280,9 +1280,14 @@ pub fn build_suggestions(
                 url,
                 title,
                 favicon,
+                bookmarked,
+                visited,
                 ..
             } = &mut row
         {
+            let at = with_root_slash(open.url);
+            *bookmarked = index.marks_at.contains_key(&at);
+            *visited = index.visits_at.get(&at).is_some_and(|v| v.visits > 0);
             *url = open.url.to_owned();
             *title = open
                 .custom_title
@@ -2868,6 +2873,8 @@ mod tests {
                 if let Suggestion::Page {
                     url,
                     tab_id: Some(tab),
+                    bookmarked,
+                    visited,
                     ..
                 } = row
                 {
@@ -2875,6 +2882,10 @@ mod tests {
                         tab != &old_board || url == old || !url.contains('#'),
                         "typed {typed}: a row shows {url} but switches to the tab at {old}: {:?}",
                         result.items
+                    );
+                    assert!(
+                        url != old || (!bookmarked && !visited),
+                        "typed {typed}: the tab's own address is neither saved nor bookmarked: {row:?}"
                     );
                 }
             }

@@ -490,10 +490,14 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
         },
         Op::Settings(k) => Action::UpdateSettings {
             patch: match k % 6 {
-                0 => SettingsPatch::new()
-                    .set("newTabPosition", NewTabPosition::ALL[usize::from(*k) % 3]),
-                1 => SettingsPatch::new()
-                    .set("afterClosingTab", AfterClosingTab::ALL[usize::from(*k) % 3]),
+                0 => SettingsPatch::new().set(
+                    "newTabPosition",
+                    NewTabPosition::ALL[usize::from(*k) / 6 % 3],
+                ),
+                1 => SettingsPatch::new().set(
+                    "afterClosingTab",
+                    AfterClosingTab::ALL[usize::from(*k) / 6 % 3],
+                ),
                 2 => SettingsPatch::new().set("autoHideTabs", k % 10 < 5),
                 3 => SettingsPatch::new().set("pinnedTabsReopenAtPinnedUrl", k % 10 < 5),
                 4 => SettingsPatch::new().set("shareTabsAcrossWindows", k % 10 < 5),

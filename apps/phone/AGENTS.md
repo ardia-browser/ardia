@@ -30,7 +30,6 @@ On iPhone, missing on Android:
 
 | Feature | Android today |
 |---|---|
-| Sync with the Mac: synced tabs, Spaces, Send to Your Mac, the Mac's tabs widget (#5710) | built, but off in release builds (`SyncOffer.kt`, lab builds only) |
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
 | Durable Share to Mac delivery with a notice for expired or rejected sends | Android saves the chosen device and selected Space. `ShareResumeWorker` still drops interrupted sends after 24 hours without a notice. |
 | Choose a Mac's Space, add the page to a Space on the phone, or pick one of several shared links (#8430) | The Android share sheet sends to the Mac's selected Space. It has no snapshot of the Mac's Spaces, Add to Phone action, or multi-link picker. |

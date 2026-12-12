@@ -48,7 +48,7 @@ export const dismissWords = {
 
 export const destinationWords = {
   spaces: "Spaces",
-  sync: "Sync With Mac",
+  sync: "Ardia Sync",
   settings: "Settings",
   archive: "Archive",
   history: "History",
@@ -57,7 +57,7 @@ export const destinationWords = {
 } as const;
 
 export const syncWords = {
-  connect: "Connect to Your Mac",
+  connect: "Connect to Ardia Sync",
   connectAgain: "Connect Again",
   scanCode: "Scan Code",
   enterRecoveryPhrase: "Enter Recovery Phrase",

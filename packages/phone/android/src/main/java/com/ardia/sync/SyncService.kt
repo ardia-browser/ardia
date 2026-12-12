@@ -2,6 +2,7 @@ package com.ardia.sync
 
 import android.content.res.AssetManager
 import com.ardia.sync.core.RecoveryPhrase
+import com.ardia.sync.core.SyncKeyRecord
 import com.ardia.sync.core.SyncKeyStore
 import com.ardia.sync.core.SyncKeys
 import com.ardia.sync.core.SyncStorage
@@ -184,7 +185,7 @@ class SyncService(
             return
         }
         isEnabled = true
-        val entropy = keyStore.load(deviceId)?.takeIf { it.size == RecoveryPhrase.ENTROPY_BYTES }
+        val entropy = keyStore.load(deviceId)?.let(SyncKeyRecord::keyMaterial)
         if (entropy == null) {
             phase = SyncPhase.Locked
             return
@@ -264,6 +265,25 @@ class SyncService(
             FolderCheck.NO_SYNC_DATA -> return ConnectResult.NoSyncData
             FolderCheck.UNAVAILABLE -> return ConnectResult.FolderUnavailable
         }
+        return activate(deviceId, entropy, grant, pendingRelaySeed, reuse, seen)
+    }
+
+    @Synchronized
+    internal fun connectPaired(client: RelaySyncClient, cdk: ByteArray, seed: ByteArray): ConnectResult {
+        if (stopping || stopRequested || meta.enabled) return ConnectResult.Busy
+        val grant = SyncFolderGrant(RelaySyncStorage(client), SyncFolderLocation.Relay(client.relayUrl))
+        return activate(client.deviceId, cdk, grant, seed, null, logins.transition(), paired = true)
+    }
+
+    private fun activate(
+        deviceId: String,
+        entropy: ByteArray,
+        grant: SyncFolderGrant,
+        pendingRelaySeed: ByteArray?,
+        reuse: String?,
+        seen: Long,
+        paired: Boolean = false,
+    ): ConnectResult {
         val previousLocation = meta.folder
         if (!folders.keep(grant.location)) return ConnectResult.FolderUnavailable
         val begun = endLoginConnection(after = seen) ?: return ConnectResult.Busy.also {
@@ -274,7 +294,8 @@ class SyncService(
         engine?.retire()
         engine = null
         val savedRelay = pendingRelaySeed?.let { keyStore.save(it, relayKeyAccount(deviceId)) } ?: true
-        if (!keyStore.save(entropy, deviceId) || !savedRelay) {
+        val secret = if (paired) SyncKeyRecord.encodeKey(entropy) else entropy
+        if (!keyStore.save(secret, deviceId) || !savedRelay) {
             keyStore.delete(deviceId)
             keyStore.delete(relayKeyAccount(deviceId))
             folders.release(grant.location, keeping = previousLocation)
@@ -327,10 +348,11 @@ class SyncService(
         val seen = logins.transition()
         if (stopping || stopRequested) return ConnectResult.Busy
         val deviceId = meta.deviceId
-        val entropy = deviceId?.let(keyStore::load)
-        if (!meta.enabled || meta.outOfSync || deviceId == null || entropy == null) return ConnectResult.KeyStoreFailed
+        val secret = deviceId?.let(keyStore::load)
+        val entropy = secret?.let(SyncKeyRecord::keyMaterial)
+        if (!meta.enabled || meta.outOfSync || deviceId == null || secret == null || entropy == null) return ConnectResult.KeyStoreFailed
         val grant = if (pick is SyncFolderPick.Relay) {
-            val opened = openRelay(pick.url, deviceId, entropy, enroll = true) ?: return ConnectResult.FolderUnavailable
+            val opened = openRelay(pick.url, deviceId, entropy, enroll = secret.size == RecoveryPhrase.ENTROPY_BYTES) ?: return ConnectResult.FolderUnavailable
             if (!keyStore.save(opened.second, relayKeyAccount(deviceId))) return ConnectResult.KeyStoreFailed
             opened.first
         } else {
@@ -629,7 +651,8 @@ class SyncService(
 
     private fun openRelay(url: String, deviceId: String, entropy: ByteArray, enroll: Boolean): Pair<SyncFolderGrant, ByteArray>? {
         if (!RelaySyncClient.isAllowedRelayUrl(url)) return null
-        val seed = keyStore.load(relayKeyAccount(deviceId))?.takeIf { it.size == 32 } ?: RelayEd25519.generateSeed()
+        val seed = keyStore.load(relayKeyAccount(deviceId))?.takeIf { it.size == 32 }
+            ?: if (enroll) RelayEd25519.generateSeed() else return null
         val keys = SyncKeys(entropy)
         val client = RelaySyncClient(baseUrl = url, chainTag = keys.chainTag, deviceId = deviceId, deviceSeed = seed, clock = now)
         if (enroll) {
@@ -647,7 +670,6 @@ class SyncService(
     private fun resolveGrant(location: SyncFolderLocation, deviceId: String, entropy: ByteArray): SyncFolderGrant? {
         if (location is SyncFolderLocation.Relay) {
             val opened = openRelay(location.url, deviceId, entropy, enroll = false) ?: return null
-            if (keyStore.load(relayKeyAccount(deviceId)) == null) keyStore.save(opened.second, relayKeyAccount(deviceId))
             return opened.first
         }
         return folders.resolve(location)
@@ -740,15 +762,16 @@ class SyncService(
     private fun startOver(broken: RunningSync, begun: Long): Boolean {
         if (stopRequested) return false
         val oldId = meta.deviceId
-        val entropy = oldId?.let(keyStore::load)
+        val secret = oldId?.let(keyStore::load)
+        val entropy = secret?.let(SyncKeyRecord::keyMaterial)
         val grant = meta.folder?.let(folders::resolve)
-        if (engine !== broken || oldId == null || entropy == null || grant == null) {
+        if (engine !== broken || oldId == null || secret == null || entropy == null || grant == null) {
             phase = SyncPhase.Stalled(STALLED_MESSAGE)
             return false
         }
         val transition = endLoginConnection(after = begun) ?: return false
         val deviceId = SyncKeys.newFileId()
-        if (!keyStore.save(entropy, deviceId)) {
+        if (!keyStore.save(secret, deviceId)) {
             phase = SyncPhase.Stalled(STALLED_MESSAGE)
             return false
         }
@@ -784,7 +807,7 @@ class SyncService(
     }
 
     private fun retireAsGhost(oldId: String) {
-        val entropy = keyStore.load(oldId) ?: return
+        val entropy = keyStore.load(oldId)?.let(SyncKeyRecord::keyMaterial) ?: return
         val grant = meta.folder?.let(folders::resolve) ?: return
         val temporary = SyncKeys.newFileId()
         val ghost = try {
@@ -804,8 +827,8 @@ class SyncService(
     private fun finishPendingRetire(giveUp: Boolean): String? {
         val deviceId = meta.retiringDeviceId ?: return null
         var landed = false
-        val entropy = keyStore.load(deviceId)
-        val grant = meta.folder?.let(folders::resolve)
+        val entropy = keyStore.load(deviceId)?.let(SyncKeyRecord::keyMaterial)
+        val grant = if (entropy == null) null else meta.folder?.let { resolveGrant(it, deviceId, entropy) }
         if (entropy != null && grant != null) {
             val retiring = runCatching { engines.open(directory, deviceId, entropy, grant.storage, false, now, folderIdentity(grant.location)) }.getOrNull()
             if (retiring != null) {
@@ -824,6 +847,7 @@ class SyncService(
         }
         if (!(landed || giveUp) || meta.retiringDeviceId != deviceId) return null
         keyStore.delete(deviceId)
+        keyStore.delete(relayKeyAccount(deviceId))
         files.removeSyncData()
         updateMeta { it.copy(retiringDeviceId = null) }
         return if (landed) null else deviceId

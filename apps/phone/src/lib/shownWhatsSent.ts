@@ -1,7 +1,7 @@
 import { notOfferedOn } from "./telemetrySchema.ts";
 import { PHONE_SHARING_COPY, PHONE_WHATS_SENT, type SentItem } from "./telemetryCopy.ts";
 
-const SYNC_ONLY_PHRASES = ["pages you pinned to your Mac, ", "tabs you sent to another device, "];
+const SYNC_ONLY_PHRASES = ["pages you pinned to your Mac, ", "tabs you sent to another device, ", "successful and failed pairing attempts, "];
 
 const APPEARANCE_WITHOUT_SYNC = "With each launch, the Appearance you chose: Glass or Classic, and Light, Dark or System";
 

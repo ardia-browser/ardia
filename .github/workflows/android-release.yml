@@ -114,7 +114,7 @@ jobs:
         uses: ./.github/actions/phonon-android
       - name: The phone app's dependencies
         run: (cd apps/phone && pnpm install --frozen-lockfile)
-      - name: Build the release APK (lab off, sync not offered)
+      - name: Build the release APK (lab off, sync opt-in)
         env:
           COMMIT: ${{ steps.plan.outputs.commit }}
           VERSION: ${{ steps.plan.outputs.version }}

@@ -729,20 +729,11 @@ Where it can be shared, it is the app's own code:
 - The R8 name check finds Room's `WorkDatabase_Impl` constructor as one `<init>` method record with a `()V`
   descriptor (998f62979).
 
-- **Sync is not offered in Android release builds** (the first Android release ships without it; lab builds keep
-  it). One value, `SyncOffer.isOffered` in `packages/phone` (true in a lab build, false in a release build), decides
-  every native entry point; JavaScript reads the same through `system.syncOffered()`. In a release build:
-  - the share sheet offers Open in Ardia and Search in Ardia only, no Send to Your Mac and no hint to turn sync on;
-  - the Your Mac's Tabs widget is not in the widget picker: its receiver is disabled by the build's
-    `@bool/ardia_sync_offered`. A Your Mac's Tabs widget placed by a Compose tester build loses its provider, and
-    the launcher shows that it can't be loaded until it is removed; no released build ever placed one;
-  - the Your Mac's Tabs launcher shortcut is disabled the same way, and an `ardia://mac-tabs` link does nothing;
-  - no sync controller is made, so nothing syncs, in front or in the background. Sync work a Compose tester left
-    queued (`ardia-sync`, `ardia-sync-flush`) is cancelled at start, and a worker that runs anyway holds;
-  - the sync code scanner reports the camera as unsupported and never opens it;
-  - a Compose tester who had sync connected keeps the sync identity on disk untouched and unused; nothing is reset,
-    so a later build that offers sync finds it as it was.
-  `apps/phone/test/r8/check-names.py` lists the components the value switches and its value in the build.
+- Android and iPhone offer Ardia Sync in Settings. A fresh install starts with sync off. To join a computer,
+  choose Enter Pairing Code, enter the six characters from Connect Another Device and approve the phone on
+  the computer. The phone checks for approval every two seconds until cancellation or expiry. Recovery Kit
+  and folder connections remain available. Android's `SyncOffer.isOffered` and `@bool/ardia_sync_offered`
+  expose the same entry points in lab and release builds. Pairing status and credentials stay on the device.
 
 #### Entry points tester script (lab build)
 
@@ -4863,7 +4854,7 @@ commit, as `release-ios` takes it.
   `.zip`.
 
 **A candidate before the workflow is on main.** The Android agent builds a release-style APK on corex:
-`corex-build <name> <commit> --store --version <release version>`, with the lab off and sync not offered. The lead
+`corex-build <name> <commit> --store --version <release version>`, with the lab off and sync opt-in. The lead
 signs a copy on the owner's Mac with the release key and runs `check-release-apk` on it, then puts it beside the build
 as `<name>-release.apk` with its stamp. The key never leaves that Mac. The phone pass runs on that file.
 - The first was `rc1-release`: 53e013c78, 0.2.47-nightly.2, 204702, every check passing.

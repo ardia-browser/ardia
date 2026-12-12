@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 
 public final class SyncModule: Module {
   @MainActor private var selectionSequence = 0
+  @MainActor private var pairingSequence = 0
   private let alive = OSAllocatedUnfairLock(initialState: true)
 
   public func definition() -> ModuleDefinition {
@@ -30,6 +31,7 @@ public final class SyncModule: Module {
       onMain { [weak self] in
         guard let self else { return }
         PhoneSyncHost.shared.stopListening(self)
+        PhoneSyncHost.shared.service.cancelPairingJoin()
         FolderPicker.shared.cancel()
         FolderPicks.shared.forgetAll()
       }
@@ -62,6 +64,23 @@ public final class SyncModule: Module {
       PageViewModule.main(promise) { () -> [String: Any] in
         let sync = await PhoneSyncHost.shared.ready()
         return SyncPayloads.object(SyncPayloads.connect(await sync.connectRelay(phrase: phrase)))
+      }
+    }
+
+    AsyncFunction("joinWithPairingCode") { (code: String, promise: Promise) in
+      PageViewModule.main(promise) {
+        self.pairingSequence += 1
+        let sequence = self.pairingSequence
+        let sync = await PhoneSyncHost.shared.ready()
+        guard sequence == self.pairingSequence, self.alive.withLock({ $0 }) else { throw CancellationError() }
+        try await sync.joinWithPairingCode(code)
+      }
+    }
+
+    AsyncFunction("cancelPairingJoin") { (promise: Promise) in
+      PageViewModule.main(promise) {
+        self.pairingSequence += 1
+        PhoneSyncHost.shared.service.cancelPairingJoin()
       }
     }
 

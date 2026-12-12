@@ -25,7 +25,8 @@ MAC_ONLY = (
 )
 LINUX_ONLY = (
     "third_party/gpui/gpui_linux/*", "*/linux/*", "*_linux.rs", "crates/ardia-engine/src/linux.rs",
-    "crates/ardia-app/src/linux_update*.rs", "scripts/linux/*", "scripts/ci/gpui-linux-*", "scripts/ci/linux-*", ".github/workflows/linux.yml",
+    "crates/ardia-app/src/linux_update*.rs", "scripts/linux/*", "scripts/ci/gpui-linux-*", "scripts/ci/linux-*",
+    ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", ".github/workflows/linux.yml",
 )
 WINDOWS_ONLY = (
     "third_party/gpui/gpui_windows/*", "*/windows/*", "*_windows.rs", "crates/ardia-engine/src/windows.rs",

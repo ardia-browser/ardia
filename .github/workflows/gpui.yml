@@ -32,6 +32,8 @@ on:
       - ".github/workflows/agent-check.yml"
       - ".github/actions/rust-env/**"
       - ".github/actions/rust-cache-save/**"
+      - ".github/actions/tune-runner/**"
+      - "scripts/ci/tune-runner.sh"
       - "scripts/gpui-checks.sh"
       - "scripts/lib/runtime-shaders.sh"
       - "scripts/lib/current-copy.sh"
@@ -178,9 +180,12 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       GPUI_CRATES: ${{ needs.plan.outputs.crates_csv }}
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/tune-runner
       - name: Free disk
         run: scripts/ci/free-disk.sh
       - id: env
@@ -229,9 +234,12 @@ jobs:
       GPUI_TEST_PROFILE: --config profile.test.package.gpui.opt-level=1 --config profile.test.package.ardia-ui.opt-level=1
       GPUI_CRATES: ${{ needs.plan.outputs.linux_crates_csv }}
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/tune-runner
       - name: Free disk
         run: scripts/ci/free-disk.sh
       - id: env
@@ -332,9 +340,12 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+      GPUI_TEST_PROFILE: --config profile.test.package.gpui.opt-level=1 --config profile.test.package.ardia-ui.opt-level=1
       GPUI_CRATES: ${{ needs.plan.outputs.macos_crates_csv }}
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -501,7 +512,9 @@ jobs:
         shell: bash
     steps:
       - name: Line endings as committed
-        run: git config --global core.autocrlf false
+        run: |
+          git config --global core.autocrlf false
+          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -549,7 +562,9 @@ jobs:
         shell: bash
     steps:
       - name: Line endings as committed
-        run: git config --global core.autocrlf false
+        run: |
+          git config --global core.autocrlf false
+          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false

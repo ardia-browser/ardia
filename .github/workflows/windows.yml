@@ -212,7 +212,9 @@ jobs:
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
-        run: git config --global core.autocrlf false
+        run: |
+          git config --global core.autocrlf false
+          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -277,10 +279,10 @@ jobs:
           mkdir -p "$work"
           profile=()
           if [ "$FAST_CODEGEN" = true ]; then
-            for crate in ardia-state ardia-ui ardia-app ardia-app-host; do
+            for crate in ardia-theme ardia-state ardia-engine ardia-import-readers ardia-fs ardia-sync ardia-webkit ardia-ui ardia-app ardia-app-host ardia-telemetry ardia-profile ardia-shell; do
               profile+=(--config "profile.release.package.$crate.opt-level=0")
             done
-            echo "Fast PR build: ardia-state, ardia-ui, ardia-app and ardia-app-host at opt-level 0, every dependency at the shipped release profile; label the PR full-ci to build and smoke test the shipped profile" >> "$GITHUB_STEP_SUMMARY"
+            echo "Fast PR build: workspace ardia-* crates at opt-level 0, every dependency at the shipped release profile; label the PR full-ci to build and smoke test the shipped profile" >> "$GITHUB_STEP_SUMMARY"
           fi
           cargo build --locked --release "${profile[@]}" -p ardia-app-host --target "$TARGET" >"$work/app.log" 2>&1 &
           app_pid=$!

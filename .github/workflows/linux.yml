@@ -40,8 +40,10 @@ on:
       - ".github/actions/linux-update-verify/**"
       - ".github/actions/rust-env/**"
       - ".github/actions/rust-cache-save/**"
+      - ".github/actions/tune-runner/**"
       - ".github/actions/ubo/**"
       - "scripts/ci/free-disk.sh"
+      - "scripts/ci/tune-runner.sh"
   push:
     branches: [main]
     paths: *linux
@@ -188,12 +190,17 @@ jobs:
         if: env.PACKAGE_BUILD != 'true'
         run: |
           echo "::notice::Linux GPUI skips the release build, packaging and smoke test: this pull request changes no Linux packaging, platform, engine or dependency file. Main and the full-ci label run the full Linux build."
+      - name: Parallel checkout
+        if: env.PACKAGE_BUILD == 'true'
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
         with:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
+      - uses: ./.github/actions/tune-runner
+        if: env.PACKAGE_BUILD == 'true'
       - name: Free disk
         if: env.PACKAGE_BUILD == 'true'
         run: scripts/ci/free-disk.sh

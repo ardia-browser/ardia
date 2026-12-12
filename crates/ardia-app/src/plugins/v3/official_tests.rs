@@ -423,6 +423,17 @@ fn command_line_migration_survives_a_failed_start_and_restores_only_once() {
     app.retire_plugins_v3();
 }
 
+fn settle(manager: &super::super::Manager) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !manager.settled() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the plugin work never settled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn command_line_start_failure_survives_rediscovery_until_disable_or_a_clean_start() {
     let _scope = crate::control_scope::ControlScope::isolated();
@@ -458,14 +469,14 @@ fn command_line_start_failure_survives_rediscovery_until_disable_or_a_clean_star
     let reviewed = bench.manager.official_detail("cli").unwrap().access_hash;
     let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
     assert!(bench.manager.set_toggle("cli", enabled, false, &reviewed));
-    bench.manager.reconcile("cli").unwrap();
+    settle(&bench.manager);
     assert!(
         !reports_storage(&bench.manager),
         "turning the plugin off in Settings drops its stale start failure"
     );
     std::fs::remove_file(&storage).unwrap();
     assert!(bench.manager.set_toggle("cli", enabled, true, &reviewed));
-    bench.manager.reconcile("cli").unwrap();
+    settle(&bench.manager);
     bench.manager.discover();
     assert!(bench.manager.is_running("cli"));
     assert!(
@@ -508,6 +519,8 @@ fn a_failed_access_save_survives_rediscovery_until_a_save_lands() {
         false,
         &reviewed,
     );
+    settle(&bench.manager);
+    assert!(!bench.manager.is_running("cli"));
     assert!(reports_unsaved(&bench.manager));
     bench.manager.discover();
     assert!(
@@ -526,6 +539,9 @@ fn a_failed_access_save_survives_rediscovery_until_a_save_lands() {
         !reports_unsaved(&bench.manager),
         "a save that lands drops the save failure"
     );
+    settle(&bench.manager);
+    assert!(bench.manager.is_running("cli"));
+    assert!(!reports_unsaved(&bench.manager));
     app.retire_plugins_v3();
 }
 

@@ -397,7 +397,11 @@ impl Manager {
                 kept
             });
             for found in found {
-                if found.manifest.is_err() {
+                if found
+                    .manifest
+                    .as_ref()
+                    .is_err_and(|problems| !problems.is_empty())
+                {
                     telemetry::failed(Failure::Manifest);
                 }
                 match plugins.get_mut(&found.id) {

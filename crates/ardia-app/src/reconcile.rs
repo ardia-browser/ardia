@@ -3312,6 +3312,84 @@ mod little_frame_tests {
         pump_settled(app);
     }
 
+    fn per_profile_downloads(
+        engine: &ardia_engine::MockBrowserEngine,
+    ) -> Arc<parking_lot::Mutex<HashMap<String, (String, bool)>>> {
+        let saved: Arc<parking_lot::Mutex<HashMap<String, (String, bool)>>> = Arc::default();
+        let read = saved.clone();
+        engine.set_service_handler("ac_downloads_settings", move |dir, _| {
+            let (folder, ask) = read
+                .lock()
+                .get(dir)
+                .cloned()
+                .unwrap_or_else(|| ("/home/someone/Downloads".to_owned(), false));
+            Ok(json!({ "folder": folder, "askWhereToSave": ask, "managed": false }))
+        });
+        let write = saved.clone();
+        engine.set_service_handler("ac_downloads_set_settings", move |dir, args| {
+            let mut saved = write.lock();
+            let entry = saved
+                .entry(dir.to_owned())
+                .or_insert_with(|| ("/home/someone/Downloads".to_owned(), false));
+            if let Some(folder) = args.get("folder").and_then(Value::as_str) {
+                entry.0 = folder.to_owned();
+            }
+            if let Some(ask) = args.get("askWhereToSave").and_then(Value::as_bool) {
+                entry.1 = ask;
+            }
+            Ok(json!({ "ok": true }))
+        });
+        saved
+    }
+
+    fn downloads_of(app: &AppCoordinator, profile: &ProfileId) -> Option<(String, bool)> {
+        let dir = app.service_profile_dir(profile)?;
+        let reply = futures::executor::block_on(
+            ardia_engine::Services::new(app.engine()?.as_ref(), &dir)
+                .downloads()
+                .settings(),
+        )
+        .ok()?;
+        crate::settings_data::download_settings_of(&reply).map(|s| (s.folder, s.ask_where_to_save))
+    }
+
+    #[test]
+    fn a_new_profile_saves_to_the_one_downloads_folder_every_profile_shares() {
+        for separate in [false, true] {
+            let (app, engine) = coordinator_with_mock();
+            let _saved = per_profile_downloads(&engine);
+            app.dispatch_action(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("separateDownloadFolders", separate),
+                from_sync: false,
+            })
+            .unwrap();
+            let window = app.store().snapshot().window_order[0].clone();
+            let default = app.store().snapshot().profile_order[0].clone();
+            app.write_download_settings(
+                vec![default.clone()],
+                Some("/home/someone/Shared Downloads".into()),
+                Some(true),
+            );
+            pump_settled(&app);
+            let shared = ("/home/someone/Shared Downloads".to_owned(), true);
+            assert_eq!(downloads_of(&app, &default), Some(shared.clone()));
+
+            let work = create_profile(&app, "Work");
+            switch_profile(&app, &window, &work);
+            pump_settled(&app);
+            let expected = if separate {
+                ("/home/someone/Downloads".to_owned(), false)
+            } else {
+                shared
+            };
+            assert_eq!(
+                downloads_of(&app, &work),
+                Some(expected),
+                "separate folders: {separate}"
+            );
+        }
+    }
+
     fn share_profile(app: &AppCoordinator, profile: &ProfileId, with: &ProfileId) {
         app.dispatch_action(Action::ShareProfileData {
             profile: profile.clone(),

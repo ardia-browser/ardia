@@ -45,6 +45,15 @@ pub fn download_settings_of(reply: &Value) -> Option<DownloadSettings> {
     })
 }
 
+pub fn shared_downloads_profile(state: &ardia_state::BrowserState) -> ProfileId {
+    let id = &state.settings.default_profile_id;
+    if state.profile(id).is_some() {
+        ProfileId::from(id.clone())
+    } else {
+        state.last_active_profile()
+    }
+}
+
 impl AppCoordinator {
     pub(crate) fn cached_download_settings(&self, profile: &ProfileId) -> Option<DownloadSettings> {
         let (cached, ask) = {
@@ -219,6 +228,92 @@ impl AppCoordinator {
         if waiting_new_tab {
             self.fetch_extensions(profile);
         }
+        self.share_downloads_with(profile);
+    }
+
+    fn share_downloads_with(&self, loaded: &ProfileId) {
+        if loaded.is_incognito() {
+            return;
+        }
+        let state = self.store().snapshot();
+        if state.settings.separate_download_folders {
+            return;
+        }
+        let main = shared_downloads_profile(&state);
+        let targets: Vec<ProfileId> = if *loaded == main {
+            state
+                .profile_order
+                .iter()
+                .filter(|p| **p != main)
+                .cloned()
+                .collect()
+        } else {
+            vec![loaded.clone()]
+        };
+        if targets.is_empty() {
+            return;
+        }
+        let me = self.weak();
+        self.spawn(async move {
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            let Some(engine) = me.engine() else {
+                return;
+            };
+            let Some(main_dir) = me.service_profile_dir(&main) else {
+                let _ = me.resolve_profile(&main);
+                return;
+            };
+            let read = |dir: String| {
+                let engine = engine.clone();
+                async move {
+                    ardia_engine::Services::new(engine.as_ref(), &dir)
+                        .downloads()
+                        .settings()
+                        .await
+                        .ok()
+                        .and_then(|reply| download_settings_of(&reply))
+                }
+            };
+            let Some(shared) = read(main_dir.clone()).await.filter(|s| !s.managed) else {
+                return;
+            };
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            let config = me.config();
+            if crate::download_watch::scratch_download_folder(
+                config.scratch,
+                config.data_dir.as_deref(),
+                home.as_deref(),
+                &shared.folder,
+            )
+            .is_some()
+            {
+                return;
+            }
+            let mut differing = Vec::new();
+            for target in targets {
+                let Some(dir) = me.service_profile_dir(&target).filter(|d| *d != main_dir) else {
+                    continue;
+                };
+                let Some(own) = read(dir).await.filter(|s| !s.managed) else {
+                    continue;
+                };
+                if own.folder != shared.folder || own.ask_where_to_save != shared.ask_where_to_save
+                {
+                    differing.push(target);
+                }
+            }
+            if differing.is_empty() || me.store().snapshot().settings.separate_download_folders {
+                return;
+            }
+            ardia_telemetry::counts::count("shared_download_folder_copied_to_profiles");
+            me.write_download_settings(
+                differing,
+                Some(shared.folder),
+                Some(shared.ask_where_to_save),
+            );
+        });
     }
 
     pub(crate) fn write_download_settings(

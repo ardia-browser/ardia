@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 
 use crate::host::{
     CastCommand, ClearBrowsingData, Confirmation, HostTabView, ImportCommand, NativeMenuItem,
-    PageCommand, PageEngineCommand, UiHost, UpdateCommand, UtilityWindowKind,
+    PageCommand, PageEngineCommand, ReplaceNote, UiHost, UpdateCommand, UtilityWindowKind,
 };
 use crate::host_data::{
     CastDeviceState, CastPanel, ExtensionItem, ExtensionList, ExtensionPopupView, HostSignal,
@@ -353,6 +353,7 @@ struct Recorded {
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
     live_selections: HashMap<TabId, String>,
+    replace_notes: HashMap<TabId, ReplaceNote>,
     hook_providers: Vec<ardia_state::omnibox::providers::PluginProvider>,
     hook_lookups: usize,
     hook_asks: Vec<HookAsk>,
@@ -690,6 +691,11 @@ impl MockUiHost {
             .lock()
             .live_selections
             .insert(tab, text.to_owned());
+    }
+
+    pub fn set_replace_note(&self, tab: TabId, note: ReplaceNote) {
+        self.recorded.lock().replace_notes.insert(tab, note);
+        self.signal.emit(HostTopics::PAGE);
     }
 
     pub fn new(store: Arc<BrowserStore>) -> Arc<Self> {
@@ -1894,6 +1900,10 @@ impl UiHost for MockUiHost {
             replacement,
             all,
         });
+    }
+
+    fn replace_note(&self, tab: &TabId) -> Option<ReplaceNote> {
+        self.recorded.lock().replace_notes.get(tab).cloned()
     }
 
     fn toggle_devtools(&self, tab: TabId) {

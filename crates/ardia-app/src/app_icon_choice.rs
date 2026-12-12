@@ -1187,6 +1187,7 @@ mod platform {
     pub struct PreparedIcon {
         pub image: Arc<image::RgbaImage>,
         pub taskbar: Option<PathBuf>,
+        pub taskbar_failed: bool,
     }
 
     type Prepared = HashMap<&'static str, Option<PreparedIcon>>;
@@ -1383,6 +1384,11 @@ mod platform {
         };
         let mut prepared = held(&PREPARED);
         match prepared.get_or_insert_with(HashMap::new).get(id) {
+            Some(Some(icon)) if icon.taskbar_failed => {
+                let icon = icon.clone();
+                prepared.get_or_insert_with(HashMap::new).remove(id);
+                Step::Apply(Some(icon))
+            }
             Some(Some(icon)) => Step::Apply(Some(icon.clone())),
             Some(None) => Step::Nothing,
             None => Step::Prepare(id),
@@ -1406,11 +1412,15 @@ mod platform {
             "ardia-app-icon-prepare",
             crate::counted::token(),
             move || {
-                let icon = window_icon(id).map(|image| PreparedIcon {
-                    image,
-                    taskbar: taskbar_dir
+                let icon = window_icon(id).map(|image| {
+                    let taskbar = taskbar_dir
                         .as_ref()
-                        .and_then(|dir| write_taskbar_icon(dir, id)),
+                        .and_then(|dir| write_taskbar_icon(dir, id));
+                    PreparedIcon {
+                        image,
+                        taskbar_failed: taskbar_dir.is_some() && taskbar.is_none(),
+                        taskbar,
+                    }
                 });
                 {
                     let mut prepared = held(&PREPARED);
@@ -1461,6 +1471,13 @@ mod platform {
         gpui_platform::windows_use_taskbar_icon_file(file);
         #[cfg(not(target_os = "windows"))]
         drop(file);
+    }
+
+    #[cfg(test)]
+    pub fn hold_prepared(id: &'static str, icon: PreparedIcon) {
+        held(&PREPARED)
+            .get_or_insert_with(HashMap::new)
+            .insert(id, Some(icon));
     }
 
     pub fn note() -> Option<&'static str> {
@@ -1694,6 +1711,58 @@ mod tests {
         );
         set("mono-flat", true);
         assert!(matches!(platform::next_step(shown()), Step::Nothing));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_taskbar_icon_that_failed_to_save_is_written_again_the_next_time_it_is_picked() {
+        use platform::{PreparedIcon, Step};
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        launch_in(data.path());
+        let image = Arc::new(image::RgbaImage::new(4, 4));
+        set("daylight", true);
+        platform::hold_prepared(
+            "daylight",
+            PreparedIcon {
+                image: Arc::clone(&image),
+                taskbar: None,
+                taskbar_failed: true,
+            },
+        );
+        match platform::next_step(shown()) {
+            Step::Apply(Some(icon)) => assert!(icon.taskbar.is_none()),
+            other => panic!("the window icon still applies at once, not {other:?}"),
+        }
+        assert!(!platform::record(shown(), Some(true)));
+        assert!(matches!(platform::next_step(shown()), Step::Nothing));
+
+        set("default", true);
+        assert!(matches!(platform::next_step(shown()), Step::Apply(None)));
+        assert!(!platform::record(shown(), Some(true)));
+        set("daylight", true);
+        assert!(
+            matches!(platform::next_step(shown()), Step::Prepare("daylight")),
+            "picking it again retries the taskbar file"
+        );
+
+        platform::hold_prepared(
+            "midnight-flat",
+            PreparedIcon {
+                image,
+                taskbar: None,
+                taskbar_failed: false,
+            },
+        );
+        set("midnight-flat", true);
+        assert!(matches!(platform::next_step(shown()), Step::Apply(Some(_))));
+        set("default", true);
+        assert!(!platform::record(shown(), Some(true)));
+        set("midnight-flat", true);
+        assert!(
+            matches!(platform::next_step(shown()), Step::Apply(Some(_))),
+            "a complete icon stays prepared"
+        );
     }
 
     #[cfg(not(target_os = "macos"))]

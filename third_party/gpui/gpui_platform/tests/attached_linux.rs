@@ -834,7 +834,7 @@ mod linux_host {
             host,
             engine,
             window.as_ref(),
-            (xid, page),
+            (xid, page, page_id),
             &inputs,
             scale,
         );
@@ -905,10 +905,14 @@ mod linux_host {
         host: &PollLoop,
         engine: &RustConnection,
         window: &dyn PlatformWindow,
-        (xid, page): (xproto::Window, xproto::Window),
+        (xid, page, page_id): (xproto::Window, xproto::Window, NativeViewId),
         inputs: &RefCell<Vec<PlatformInput>>,
         scale: f32,
     ) {
+        let present = |steps: &[NativeViewInputStep]| {
+            window.set_native_view_input(steps);
+            window.draw(&scene_with_page(page_id, scale));
+        };
         let page_bounds = Bounds::new(
             point(px(PAGE[0]), px(PAGE[1])),
             size(px(PAGE[2]), px(PAGE[3])),
@@ -926,7 +930,7 @@ mod linux_host {
                 .iter()
                 .any(|event| matches!(event, Event::ButtonPress(press) if press.event == page))
         };
-        window.set_native_view_input(&[
+        present(&[
             NativeViewInputStep::ToView(page_bounds),
             NativeViewInputStep::ToWindow(whole_window),
         ]);
@@ -943,7 +947,7 @@ mod linux_host {
             "the page under an outside-click catcher doesn't hear the click"
         );
 
-        window.set_native_view_input(&[NativeViewInputStep::ToView(page_bounds)]);
+        present(&[NativeViewInputStep::ToView(page_bounds)]);
         host.pump_for(Duration::from_millis(20));
         engine_events(engine);
         inputs.borrow_mut().clear();
@@ -956,7 +960,7 @@ mod linux_host {
             },
             "the page to take clicks again once the catcher is gone",
         );
-        window.set_native_view_input(&[]);
+        present(&[]);
         host.pump_for(Duration::from_millis(20));
         engine_events(engine);
         inputs.borrow_mut().clear();

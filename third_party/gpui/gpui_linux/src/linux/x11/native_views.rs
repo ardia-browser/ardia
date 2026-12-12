@@ -964,18 +964,7 @@ impl X11NativeViews {
     }
 
     pub(crate) fn set_input(&self, steps: &[NativeViewInputStep]) {
-        let steps = (!steps.is_empty()).then(|| steps.to_vec());
-        if *self.input.borrow() == steps {
-            return;
-        }
-        *self.input.borrow_mut() = steps;
-        let mut changed = false;
-        for attached in self.views.borrow_mut().iter_mut() {
-            changed |= self.apply_host_input(attached);
-        }
-        if changed {
-            self.xcb.flush().log_err();
-        }
+        *self.input.borrow_mut() = (!steps.is_empty()).then(|| steps.to_vec());
     }
 
     fn apply_host_input(&self, attached: &mut AttachedView) -> bool {
@@ -1052,6 +1041,7 @@ impl X11NativeViews {
         }
         let mut changed = false;
         let mut repainted = false;
+        let mut input_changed = false;
         {
             let mut views = self.views.borrow_mut();
             for attached in views.iter_mut() {
@@ -1069,8 +1059,8 @@ impl X11NativeViews {
                     changed = true;
                 } else if rescaled {
                     changed |= self.apply_container_shape(attached, false);
-                    changed |= self.apply_host_input(attached);
                 }
+                input_changed |= self.apply_host_input(attached);
             }
         }
         if *self.stacked.borrow() != shown_order {
@@ -1099,7 +1089,7 @@ impl X11NativeViews {
                 }
             }
         }
-        if changed || repainted {
+        if changed || repainted || input_changed {
             self.xcb.flush().log_err();
         }
     }
@@ -1130,7 +1120,6 @@ impl X11NativeViews {
                     )
                     .log_err();
                 self.apply_container_shape(attached, true);
-                self.apply_host_input(attached);
                 self.xcb.map_window(attached.container).log_err();
             }
             None => {

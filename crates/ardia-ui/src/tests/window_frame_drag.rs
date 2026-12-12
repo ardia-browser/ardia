@@ -584,8 +584,10 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
             );
         }
         press_left(&browser, cx, grip.center());
-        assert_eq!(sharing.taken("window_resizes_native"), 1, "{selector}");
-        assert_eq!(sharing.taken("window_drags_native"), 0, "{selector}");
+        let counts = ardia_telemetry::counts::take(sharing.on.as_ref());
+        let count = |field: &str| counts.get(field).and_then(serde_json::Value::as_u64);
+        assert_eq!(count("window_resizes_native"), Some(1), "{selector}");
+        assert_eq!(count("window_drags_native"), None, "{selector}");
         let visual = VisualTestContext::from_window(browser.handle.into(), cx);
         assert_eq!(visual.take_window_resize_edges(), vec![edge], "{selector}");
     }

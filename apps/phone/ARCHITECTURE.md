@@ -6297,7 +6297,10 @@ docked Material menu, Duo):
   Earlier versions were dropped: a drawn card that rose over the dimmed menu with a drawn Back (2026-11-28 to
   2026-12-07), a push inside the sheet's `NavigationStack` (2026-12-07 to 2026-12-12), swapping the menu sheet's
   content to Settings at the large stop, and a second SwiftUI sheet presented from the menu's (a sheet on a sheet).
-  Android's drawn sheet cross-fades to the same page, and its back returns to the menu.
+  Android's drawn sheet cross-fades to the same page, and its back returns to the menu. Its floating card fits the
+  page's measured height, as it fits the menu's rows, so a short page ends with the card instead of leaving the full
+  sheet blank below it; a page taller than the screen stops at the safe top and scrolls. Once the card has hidden it
+  returns to the menu, so a reopen never swaps the page and the card's height in the commit that starts its spring.
 - The menu's own rows follow the concentric rule on iPhone (owner, 2026-11-30 and 2026-12-07: every corner concentric
   with the sheet's, every gap equal to the 12 pt inset). The capsule's top corners are the sheet's 38 pt less the 12 pt
   inset, and the last group's bottom corners are the floating sheet's (the screen's corner radius less the sheet's 8 pt

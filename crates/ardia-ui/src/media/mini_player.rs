@@ -100,6 +100,15 @@ fn effective_rate(rate: f64) -> Option<f64> {
     Some(if rate == 0.0 { 1.0 } else { rate })
 }
 
+fn tick_after(media_seconds: f64, rate: f64) -> u64 {
+    let wall_ms = ((media_seconds / rate) * 1000.0)
+        .ceil()
+        .clamp(0.0, MAX_SECOND_TICK_MS as f64) as u64;
+    wall_ms
+        .saturating_add(SECOND_BOUNDARY_MARGIN_MS)
+        .max(MIN_SECOND_TICK_MS)
+}
+
 pub fn next_elapsed_tick_ms(
     position: f64,
     duration: Option<f64>,
@@ -112,14 +121,13 @@ pub fn next_elapsed_tick_ms(
     let rate = effective_rate(playback_rate)?;
     let pos = position.max(0.0);
     if let Some(limit) = duration
-        && (!limit.is_finite() || limit <= 0.0 || (!looping && pos >= limit))
+        && limit > 0.0
+        && !looping
+        && pos >= limit
     {
         return None;
     }
-    let until_next = (pos.floor() + 1.0 - pos).clamp(0.0, 1.0);
-    let ms =
-        (((until_next / rate) * 1000.0).ceil() as u64).saturating_add(SECOND_BOUNDARY_MARGIN_MS);
-    Some(ms.clamp(MIN_SECOND_TICK_MS, MAX_SECOND_TICK_MS))
+    Some(tick_after(pos.floor() + 1.0 - pos, rate))
 }
 
 pub fn next_remaining_tick_ms(remaining: f64, playback_rate: f64, looping: bool) -> Option<u64> {
@@ -130,10 +138,7 @@ pub fn next_remaining_tick_ms(remaining: f64, playback_rate: f64, looping: bool)
     if remaining <= 0.0 {
         return looping.then_some(MIN_SECOND_TICK_MS);
     }
-    let until_next = remaining - remaining.floor();
-    let ms =
-        (((until_next / rate) * 1000.0).ceil() as u64).saturating_add(SECOND_BOUNDARY_MARGIN_MS);
-    Some(ms.clamp(MIN_SECOND_TICK_MS, MAX_SECOND_TICK_MS))
+    Some(tick_after(remaining - remaining.floor(), rate))
 }
 
 fn register_tick(
@@ -942,21 +947,31 @@ mod tests {
     #[test]
     fn media_ticks_align_to_displayed_second_boundaries_and_stop_at_end() {
         assert_eq!(next_elapsed_tick_ms(12.25, None, 1.0, false), Some(765));
-        assert_eq!(next_elapsed_tick_ms(12.0, None, 1.0, false), Some(1000));
+        assert_eq!(next_elapsed_tick_ms(12.0, None, 1.0, false), Some(1015));
         assert_eq!(next_elapsed_tick_ms(12.25, None, 0.0, false), Some(765));
         assert_eq!(next_elapsed_tick_ms(12.25, None, 2.0, false), Some(390));
         assert_eq!(next_elapsed_tick_ms(60.0, Some(60.0), 1.0, false), None);
         assert_eq!(
             next_elapsed_tick_ms(60.0, Some(60.0), 1.0, true),
-            Some(1000)
+            Some(1015)
+        );
+        assert_eq!(
+            next_elapsed_tick_ms(12.25, None, 0.001, false),
+            Some(1015),
+            "a crawling rate still wakes once a second"
+        );
+        assert_eq!(
+            next_elapsed_tick_ms(3.5, Some(0.0), 1.0, false),
+            Some(515),
+            "position_at never clamps a zero duration, so its elapsed label keeps ticking"
         );
         assert_eq!(next_elapsed_tick_ms(f64::NAN, None, 1.0, false), None);
         assert_eq!(next_elapsed_tick_ms(1.0, None, -1.0, false), None);
 
         assert_eq!(next_remaining_tick_ms(5.75, 1.0, false), Some(765));
         assert_eq!(next_remaining_tick_ms(5.7, 1.0, false), Some(716));
-        assert_eq!(next_remaining_tick_ms(4.985, 1.0, false), Some(1000));
-        assert_eq!(next_remaining_tick_ms(4.985, 0.0, false), Some(1000));
+        assert_eq!(next_remaining_tick_ms(4.985, 1.0, false), Some(1001));
+        assert_eq!(next_remaining_tick_ms(4.985, 0.0, false), Some(1001));
         assert_eq!(next_remaining_tick_ms(4.985, 2.0, false), Some(508));
         assert_eq!(next_remaining_tick_ms(5.0, 1.0, false), Some(100));
         assert_eq!(next_remaining_tick_ms(0.0, 1.0, false), None);

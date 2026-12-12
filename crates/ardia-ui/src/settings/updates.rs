@@ -80,7 +80,11 @@ pub fn under_way(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) 
 }
 
 fn installing(state: &UpdaterState, pending: Option<&PendingUpdate>) -> bool {
-    pending.is_some() && !state.can_check && state.session_in_progress
+    let checking = matches!(
+        state.switch_check.as_ref().map(|check| check.phase),
+        Some(SwitchPhase::Waiting | SwitchPhase::Checking)
+    );
+    pending.is_some() && !state.can_check && state.session_in_progress && !checking
 }
 
 pub fn check_now(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) -> CheckNow {
@@ -540,6 +544,12 @@ mod tests {
         };
         assert!(under_way(Some(&busy), Some(&downloaded)));
         assert!(!under_way(Some(&busy), None));
+        let switching = UpdaterState {
+            can_check: false,
+            session_in_progress: true,
+            ..with_phase(SwitchPhase::Checking, None)
+        };
+        assert!(!under_way(Some(&switching), Some(&available)));
         assert!(!under_way(Some(&state()), Some(&downloaded)));
     }
 

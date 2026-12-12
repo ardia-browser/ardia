@@ -33,6 +33,11 @@ pub enum MenuTarget {
     },
     Reload(TabId),
     SplitPane(TabId),
+    PaneToolbar {
+        tab: TabId,
+        folded: bool,
+        popups: bool,
+    },
     UrlBar(TabId, Option<ardia_state::omnibox::PasteAction>),
     Site(crate::site::menus::SiteMenu),
     LittleProfile,
@@ -178,6 +183,9 @@ pub enum Msg {
     ClearUnpinned,
     UndoClear,
     DismissToast(u64),
+    RestoreMenuFocus,
+    FocusPanePage,
+    EditPaneAddress,
     OpenCommandPanel {
         new_tab: bool,
         text: Option<String>,

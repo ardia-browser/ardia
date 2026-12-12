@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::content::toolbar_menus;
 use crate::host::{NativeMenuItem, UiHost};
 use crate::look::Palette;
 use crate::msg::{Emit, MenuTarget, Msg};
@@ -486,17 +487,16 @@ pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
                 entries
             }
         }
-        MenuTarget::Reload(tab) => crate::content::toolbar_menus::reload_menu(
-            state,
+        MenuTarget::Reload(tab) => {
+            toolbar_menus::reload_menu(state, tab, crate::site::menus::reload_blocker(c, tab))
+        }
+        MenuTarget::SplitPane(tab) => toolbar_menus::split_menu(state, &window.id, tab),
+        MenuTarget::PaneToolbar {
             tab,
-            crate::site::menus::reload_blocker(c, tab),
-        ),
-        MenuTarget::SplitPane(tab) => {
-            crate::content::toolbar_menus::split_menu(state, &window.id, tab)
-        }
-        MenuTarget::UrlBar(tab, paste) => {
-            crate::content::toolbar_menus::url_bar_menu(state, tab, paste.as_ref())
-        }
+            folded,
+            popups,
+        } => toolbar_menus::pane_toolbar_menu(c, tab, *folded, *popups),
+        MenuTarget::UrlBar(tab, paste) => toolbar_menus::url_bar_menu(state, tab, paste.as_ref()),
         MenuTarget::DownloadsButton => {
             crate::popovers::downloads::downloads_button_menu(state, &window.id)
         }
@@ -785,7 +785,7 @@ pub fn entries_menu_with(
 }
 
 pub fn takes_keyboard_focus(target: &MenuTarget) -> bool {
-    *target == MenuTarget::App
+    matches!(target, MenuTarget::App | MenuTarget::PaneToolbar { .. })
 }
 
 struct CachedMenu {
@@ -866,6 +866,7 @@ fn reads_outside_state(target: &MenuTarget) -> bool {
     matches!(
         target,
         MenuTarget::Site(_)
+            | MenuTarget::PaneToolbar { .. }
             | MenuTarget::CastSource(_)
             | MenuTarget::CastRoutes
             | MenuTarget::Extensions
@@ -1349,9 +1350,7 @@ pub fn take_focus_back(window: gpui::WindowId) -> Option<FocusBack> {
 }
 
 pub fn forget_focus_back(window: gpui::WindowId) {
-    FOCUS_BACK.with_borrow_mut(|back| {
-        back.remove(&window);
-    });
+    drop(take_focus_back(window));
 }
 
 #[cfg(test)]

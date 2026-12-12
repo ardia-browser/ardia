@@ -305,6 +305,14 @@ mod mac {
         }
     }
 
+    const FAILED_WAIT_RETRY: Duration = Duration::from_millis(100);
+
+    fn retry_after_failed_wait(wait: Duration) {
+        if !crate::STOPPING.load(Ordering::Acquire) {
+            std::thread::park_timeout(wait.min(FAILED_WAIT_RETRY));
+        }
+    }
+
     fn watch(main: &mut MainThread, kq: Option<std::sync::Arc<freeze::WatchKq>>) {
         while !crate::STOPPING.load(Ordering::Acquire) {
             match freeze::turn(now_ns(), main) {
@@ -315,7 +323,9 @@ mod mac {
                     }
                     if let Some(kq) = kq.as_deref() {
                         if freeze::arm_wait(delay, kq) {
-                            let _ = kq.wait();
+                            if kq.wait().is_none() {
+                                retry_after_failed_wait(Duration::from_nanos(delay));
+                            }
                             freeze::on_woken();
                         } else if !crate::STOPPING.load(Ordering::Acquire) {
                             std::thread::park_timeout(Duration::from_nanos(delay));
@@ -327,8 +337,8 @@ mod mac {
                 Wait::Idle(done) => {
                     if !freeze::disarm(done) {
                         if let Some(kq) = kq.as_deref() {
-                            if kq.wait().is_none() && !crate::STOPPING.load(Ordering::Acquire) {
-                                std::thread::park();
+                            if kq.wait().is_none() {
+                                retry_after_failed_wait(FAILED_WAIT_RETRY);
                             }
                             freeze::on_woken();
                         } else {

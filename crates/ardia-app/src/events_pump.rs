@@ -846,7 +846,7 @@ impl AppCoordinator {
             }
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
-            self.flush_deferred_visit(&tab);
+            self.flush_deferred_visit(&tab, None);
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
             && cfg!(target_os = "macos")
@@ -893,14 +893,40 @@ impl AppCoordinator {
         }
     }
 
-    fn flush_deferred_visit(&self, tab: &TabId) {
+    pub(crate) fn flush_all_deferred_visits(&self) {
+        let updates: Vec<crate::coordinator::DeferredVisitUpdate> = {
+            let mut bridge = self.bridge.lock();
+            bridge
+                .recorded_visit_pages
+                .values_mut()
+                .filter_map(|recorded| {
+                    recorded.timer_gen = None;
+                    recorded.deferred.take()
+                })
+                .collect()
+        };
+        for update in updates {
+            self.dispatch_quietly(Action::UpdateVisit {
+                profile: update.profile,
+                url: update.url,
+                title: update.title,
+                favicon: update.favicon,
+                expected_visit: update.expected_visit,
+            });
+        }
+    }
+
+    pub(crate) fn flush_deferred_visit(&self, tab: &TabId, expected_gen: Option<u64>) {
         let deferred = {
             let mut bridge = self.bridge.lock();
             bridge
                 .recorded_visit_pages
                 .get_mut(tab)
                 .and_then(|recorded| {
-                    recorded.timer_armed = false;
+                    if expected_gen.is_some_and(|expected| recorded.timer_gen != Some(expected)) {
+                        return None;
+                    }
+                    recorded.timer_gen = None;
                     let pending = recorded.deferred.take();
                     if pending.is_some() {
                         recorded.last_meta_at = Some(Instant::now());
@@ -949,7 +975,7 @@ impl AppCoordinator {
                 UpdateNow {
                     favicon: Option<String>,
                 },
-                ArmTimer,
+                ArmTimer(u64),
                 Noop,
             }
             let decision = {
@@ -1000,13 +1026,14 @@ impl AppCoordinator {
                                 favicon: favicon.clone(),
                                 last_meta_at: None,
                                 deferred: None,
-                                timer_armed: false,
+                                timer_gen: None,
                             },
                         )
                         .and_then(|old| old.deferred);
                     VisitDecision::Record { favicon, previous }
                 } else {
                     let mut changed = false;
+                    let mut next_gen = bridge.next_visit_timer_gen;
                     let action = if let Some(recorded) =
                         bridge.recorded_visit_pages.get_mut(&tab.id)
                     {
@@ -1026,11 +1053,13 @@ impl AppCoordinator {
                             if ready {
                                 recorded.last_meta_at = Some(now);
                                 recorded.deferred = None;
+                                recorded.timer_gen = None;
                                 VisitDecision::UpdateNow {
                                     favicon: recorded.favicon.clone(),
                                 }
                             } else if current_visit.is_none() {
                                 recorded.deferred = None;
+                                recorded.timer_gen = None;
                                 VisitDecision::Noop
                             } else {
                                 recorded.deferred = Some(crate::coordinator::DeferredVisitUpdate {
@@ -1042,17 +1071,19 @@ impl AppCoordinator {
                                     favicon: recorded.favicon.clone(),
                                     expected_visit: current_visit,
                                 });
-                                if recorded.timer_armed {
+                                if recorded.timer_gen.is_some() {
                                     VisitDecision::Noop
                                 } else {
-                                    recorded.timer_armed = true;
-                                    VisitDecision::ArmTimer
+                                    next_gen = next_gen.wrapping_add(1);
+                                    recorded.timer_gen = Some(next_gen);
+                                    VisitDecision::ArmTimer(next_gen)
                                 }
                             }
                         }
                     } else {
                         VisitDecision::Noop
                     };
+                    bridge.next_visit_timer_gen = next_gen;
                     if changed {
                         cancel_sibling_deferred(
                             &mut bridge.recorded_visit_pages,
@@ -1091,16 +1122,16 @@ impl AppCoordinator {
                         expected_visit: None,
                     });
                 }
-                VisitDecision::ArmTimer => {
+                VisitDecision::ArmTimer(timer_gen) => {
                     let tab_id = tab.id.clone();
                     let armed = self.later_under(
                         "ardia-visit-title",
                         crate::counted::token(),
                         VISIT_TITLE_COALESCE,
-                        move |me| me.flush_deferred_visit(&tab_id),
+                        move |me| me.flush_deferred_visit(&tab_id, Some(timer_gen)),
                     );
                     if !armed {
-                        self.flush_deferred_visit(&tab.id);
+                        self.flush_deferred_visit(&tab.id, Some(timer_gen));
                     }
                 }
                 VisitDecision::Noop => {}

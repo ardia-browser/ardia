@@ -2456,6 +2456,8 @@
     }
     return false;
   };
+  let nonBandScrollers = new WeakMap();
+  let bandScrollers = new WeakSet();
   let sampledBandElements = new Set();
   const bandAt = (x, width, page, pinnedOnly, sampled) => {
     const layers = [];
@@ -2506,6 +2508,11 @@
       }
     }
     sampledBandElements = sampled;
+    for (const el of sampled) {
+      for (let p = el; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        nonBandScrollers.delete(p);
+      }
+    }
     const root = hex(page);
     return { color: (votes.get(root) || 0) >= most ? root : winner, root, translucentPinned };
   };
@@ -2560,8 +2567,6 @@
     for (const ms of [300, 1000, 3000]) after(() => whenIdle(scheduleTheme), ms);
   };
   onReady(startTheme);
-  let nonBandScrollers = new WeakMap();
-  let bandScrollers = new WeakSet();
   const resetScrollBandCaches = () => {
     nonBandScrollers = new WeakMap();
     bandScrollers = new WeakSet();
@@ -2583,6 +2588,13 @@
   let bandScrollPending = false;
   let pageScrollPending = false;
   let pendingUnclassifiedScrollers = new Map();
+  const isPriorityTransitionTarget = (el) => {
+    if (!el || el === document.documentElement || el === document.body) return true;
+    for (const sampled of sampledBandElements) {
+      if (sampled === el || (typeof el.contains === "function" && el.contains(sampled))) return true;
+    }
+    return false;
+  };
   const elementTouchesBand = (el, width) => {
     const box = el.getBoundingClientRect();
     if (box.width === 0 && box.height === 0) return null;
@@ -2638,7 +2650,7 @@
           needsSample = true;
           continue;
         }
-        if (target === document.body || bandScrollers.has(target)) {
+        if (target === document.body || bandScrollers.has(target) || isPriorityTransitionTarget(target)) {
           if (scrolledAt > newestClassifiedBandAt) newestClassifiedBandAt = scrolledAt;
           needsSample = true;
           continue;
@@ -2704,13 +2716,6 @@
   let transitionPriority = false;
   let lastTransitionCheck = -Infinity;
   let lastTransitionHit = true;
-  const isPriorityTransitionTarget = (el) => {
-    if (!el || el === document.documentElement || el === document.body) return true;
-    for (const sampled of sampledBandElements) {
-      if (sampled === el || (typeof el.contains === "function" && el.contains(sampled))) return true;
-    }
-    return false;
-  };
   const transitionTouchesBand = (el, width) => {
     if (!el) return false;
     if (isPriorityTransitionTarget(el)) return true;

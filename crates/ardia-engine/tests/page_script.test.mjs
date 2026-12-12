@@ -2254,4 +2254,52 @@ test("narrow inner chat scrollers stop scheduling theme settles and scroll-direc
     { color: "#FFFFFF", source: "background" },
     "dismissing a previously sampled banner that disconnects before transitionend must still resample the toolbar tint",
   );
+
+  const hidingModalPage = bandPage({ page: "rgb(255, 255, 255)" });
+  const modal = hidingModalPage.band({ height: 300, background: "rgb(180, 20, 20)", position: "fixed" });
+  assert.deepEqual(hidingModalPage.resample(), { color: "#B41414", source: "header" });
+  hidingModalPage.env.flushTimers();
+  hidingModalPage.env.runIdle();
+  hidingModalPage.env.runFrames();
+  hidingModalPage.env.sandbox.dispatchEvent(new hidingModalPage.env.sandbox.Event("scroll", { target: modal }));
+  modal.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+  hidingModalPage.env.flushTimers();
+  hidingModalPage.env.runFrames();
+  hidingModalPage.env.flushTimers();
+  assert.deepEqual(
+    hidingModalPage.themes().at(-1),
+    { color: "#FFFFFF", source: "background" },
+    "hiding a previously sampled scrollable modal before scroll settle must still resample the toolbar tint",
+  );
+
+  const slidingPage = bandPage({ page: "rgb(255, 255, 255)" });
+  const sheet = new slidingPage.env.sandbox.HTMLElement({ localName: "div" });
+  let sheetTop = 50;
+  sheet.getBoundingClientRect = () => ({ left: 0, right: 1280, top: sheetTop, bottom: sheetTop + 400, width: 1280, height: 400 });
+  const slideContent = slidingPage.band({ height: 60, background: "rgb(190, 20, 20)", position: "fixed" });
+  let contentInBand = false;
+  slideContent._parentElement = sheet;
+  slideContent.getBoundingClientRect = () =>
+    contentInBand
+      ? { left: 0, right: 1280, top: 0, bottom: 60, width: 1280, height: 60 }
+      : { left: 0, right: 1280, top: 50, bottom: 110, width: 1280, height: 60 };
+  slidingPage.resample();
+  slidingPage.env.flushTimers();
+  slidingPage.env.runIdle();
+  slidingPage.env.runFrames();
+  slidingPage.env.sandbox.dispatchEvent(new slidingPage.env.sandbox.Event("scroll", { target: sheet }));
+  slidingPage.env.flushTimers();
+  sheetTop = 0;
+  contentInBand = true;
+  assert.deepEqual(slidingPage.resample(), { color: "#BE1414", source: "header" });
+  slideContent._style = { ...slideContent._style, backgroundColor: "rgb(20, 60, 200)" };
+  slidingPage.env.sandbox.dispatchEvent(new slidingPage.env.sandbox.Event("scroll", { target: sheet }));
+  slidingPage.env.flushTimers();
+  slidingPage.env.runFrames();
+  slidingPage.env.flushTimers();
+  assert.deepEqual(
+    slidingPage.themes().at(-1),
+    { color: "#143CC8", source: "header" },
+    "sampling a scroller after it moves into the band invalidates its prior non-band classification",
+  );
 });

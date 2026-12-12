@@ -274,7 +274,7 @@ pub struct RecordedVisit {
     pub favicon: Option<String>,
     pub last_meta_at: Option<std::time::Instant>,
     pub deferred: Option<DeferredVisitUpdate>,
-    pub timer_armed: bool,
+    pub timer_gen: Option<u64>,
 }
 
 pub struct DeferredVisitUpdate {
@@ -358,6 +358,7 @@ pub struct Bridge {
     pub icon_urls: HashMap<TabId, String>,
     pub favicon_pages: HashMap<TabId, String>,
     pub recorded_visit_pages: HashMap<TabId, RecordedVisit>,
+    pub next_visit_timer_gen: u64,
     pub theme_stale: HashSet<TabId>,
     pub icons: crate::favicons::IconCache,
     pub artwork: crate::media_artwork::ArtworkCache,
@@ -812,6 +813,7 @@ impl AppCoordinator {
         let first = !self.shutting_down.swap(true, Ordering::AcqRel);
         crate::mouse_gestures::shut_down();
         crate::window_frames::flush_all();
+        self.flush_all_deferred_visits();
         if first {
             crate::control_events::emit_quitting();
         }
@@ -8296,5 +8298,107 @@ mod tests {
             .expect("visit");
         assert_eq!(entry.visits, 2);
         assert_eq!(entry.title, "Fresh Title B");
+    }
+
+    #[test]
+    fn deferred_visit_timer_generation_ignores_stale_arms_and_flushes_on_quit() {
+        use ardia_engine::EngineEvent;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = plain_app();
+        let tab = app.active_tab().expect("active tab");
+        let engine_tab = app.engine_tab(&tab).expect("bound tab");
+        let state = app.store().snapshot();
+        let profile = state.tab(tab.as_str()).expect("tab").profile_id.clone();
+        let engine_profile = state.engine_profile(&profile);
+        let url_a = "https://stream.example/a";
+        let url_b = "https://stream.example/b";
+
+        mock.emit(EngineEvent::UrlChanged {
+            tab: engine_tab,
+            url: url_a.into(),
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "A1".into(),
+        });
+        app.pump();
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "A2".into(),
+        });
+        app.pump();
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "A3".into(),
+        });
+        app.pump();
+        let gen_a = app
+            .bridge
+            .lock()
+            .recorded_visit_pages
+            .get(&tab)
+            .and_then(|r| r.timer_gen)
+            .expect("page A armed a timer");
+
+        mock.emit(EngineEvent::UrlChanged {
+            tab: engine_tab,
+            url: url_b.into(),
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "B1".into(),
+        });
+        app.pump();
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "B2".into(),
+        });
+        app.pump();
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "B3".into(),
+        });
+        app.pump();
+        let gen_b = app
+            .bridge
+            .lock()
+            .recorded_visit_pages
+            .get(&tab)
+            .and_then(|r| r.timer_gen)
+            .expect("page B armed a timer");
+        assert_ne!(gen_a, gen_b);
+
+        app.flush_deferred_visit(&tab, Some(gen_a));
+        {
+            let bridge = app.bridge.lock();
+            let recorded = bridge.recorded_visit_pages.get(&tab).expect("recorded B");
+            assert_eq!(recorded.timer_gen, Some(gen_b));
+            assert!(recorded.deferred.is_some());
+        }
+        assert_eq!(
+            app.store()
+                .snapshot()
+                .history
+                .get(&engine_profile)
+                .expect("history")
+                .get(url_b)
+                .expect("visit B")
+                .title,
+            "B2"
+        );
+
+        app.hold_for_quit();
+        assert_eq!(
+            app.store()
+                .snapshot()
+                .history
+                .get(&engine_profile)
+                .expect("history")
+                .get(url_b)
+                .expect("visit B")
+                .title,
+            "B3"
+        );
     }
 }

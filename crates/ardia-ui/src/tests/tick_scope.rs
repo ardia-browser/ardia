@@ -621,6 +621,8 @@ fn the_page_details_comparison_lets_cleared_history_go() {
         .unwrap();
     let marked = store.snapshot();
     assert!(page_details_only(&before, &after));
+    assert!(page_details_only(&before, &after));
+    assert!(!page_details_only(&after, &marked));
     assert!(!page_details_only(&after, &marked));
     assert!(page_details_only(&before, &after));
     drop((after, marked));

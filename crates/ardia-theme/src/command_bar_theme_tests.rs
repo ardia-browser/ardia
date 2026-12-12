@@ -187,11 +187,6 @@ fn a_layered_panel_moves_the_command_bar_only_while_the_bar_still_follows_the_pa
         ..stock
     };
     assert_eq!(layered(tracking).ntp_bar_solid.to_hex(), DARK_INK);
-    let chosen = ColorRoles {
-        ntp_bar_solid: RgbaColor::hex(0x0A0B0C),
-        ..stock
-    };
-    assert_eq!(layered(chosen).ntp_bar_solid.to_hex(), "#0A0B0C");
     let see_through = parse_theme_file(
         "t.json",
         r##"{"dark":{"panel":"#2E344080"},"light":{"panel":"#FFFFFF40"}}"##,
@@ -220,4 +215,50 @@ fn a_layered_panel_moves_the_command_bar_only_while_the_bar_still_follows_the_pa
     let untouched =
         crate::theme_file::layered(stock, true, &crate::theme_file::ThemeRoles::default());
     assert_eq!(untouched, stock);
+}
+
+fn plugin_setting(dark: &str, light: &str) -> crate::plugin_overlay::Overlay {
+    let text = json!({"dark": {"panel": dark}, "light": {"panel": light}}).to_string();
+    crate::plugin_overlay::Overlay {
+        roles: parse_theme_file("p.json", &text).roles.expect("roles"),
+        radii: Vec::new(),
+    }
+}
+
+#[test]
+fn a_plugin_panel_keeps_a_theme_files_chosen_ntp_bar_solid_even_when_it_matches_the_panel() {
+    let text = json!({
+        "dark": {"panel": "#101820", "ntpBarSolid": "#101820"},
+        "light": {"panel": "#E0E8F0", "ntpBarSolid": "#E0E8F0"}
+    })
+    .to_string();
+    let _here = base_theme_here(parse_theme_file("t.json", &text).roles);
+    let plugin = plugin_setting("#303030", "#C0C0C0");
+    for (dark, chosen, panel) in [(true, "#101820", "#303030"), (false, "#E0E8F0", "#C0C0C0")] {
+        let roles = plugin.roles_for(dark, crate::theme_file::base_roles(dark));
+        assert_eq!(roles.panel.to_hex(), panel, "dark={dark}");
+        assert_eq!(
+            roles.ntp_bar_solid.to_hex(),
+            chosen,
+            "the theme file chose the command bar's colour, so a plugin's panel leaves it (dark={dark})"
+        );
+    }
+}
+
+#[test]
+fn a_plugin_panel_moves_a_command_bar_the_theme_file_left_to_the_panel() {
+    for file in [
+        json!({"dark": {"panel": "#101820"}, "light": {"panel": "#E0E8F0"}}),
+        json!({
+            "dark": {"panel": "#101820", "ntpBarSolid": tokens::roles(true).ntp_bar_solid.to_hex()},
+            "light": {"panel": "#E0E8F0", "ntpBarSolid": tokens::roles(false).ntp_bar_solid.to_hex()}
+        }),
+    ] {
+        let _here = base_theme_here(parse_theme_file("t.json", &file.to_string()).roles);
+        let plugin = plugin_setting("#303030", "#C0C0C0");
+        for (dark, panel) in [(true, "#303030"), (false, "#C0C0C0")] {
+            let roles = plugin.roles_for(dark, crate::theme_file::base_roles(dark));
+            assert_eq!(roles.ntp_bar_solid.to_hex(), panel, "{file} dark={dark}");
+        }
+    }
 }

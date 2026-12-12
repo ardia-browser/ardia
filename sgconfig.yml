@@ -5,3 +5,18 @@ utilDirs:
 testConfigs:
   - testDir: tools/lint-rules/tests
     snapshotDir: tools/lint-rules/tests/__snapshots__
+languageInjections:
+  - hostLanguage: rust
+    rule:
+      all:
+        - kind: token_tree
+        - regex: ^\{
+        - pattern: $CONTENT
+        - inside:
+            kind: token_tree
+            inside:
+              kind: macro_invocation
+              has:
+                field: macro
+                regex: (^|::)define_class$
+    injected: rust

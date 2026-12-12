@@ -9,6 +9,10 @@ valid:
   - "fn f(w: &NSWindow, native: usize) -> bool { let at = w.as_ptr() as usize; at == native }"
   - "fn f(v: &mut Vec<usize>, buf: &[u8]) { let at = buf.as_ptr() as usize; v.insert(0, at); }"
   - "#[cfg(test)]\nmod tests {\n    fn t(map: &mut HashMap<usize, u8>, w: &AnyObject) { map.insert(w as *const AnyObject as usize, 1); }\n}"
+  - "fn f(v: &mut Vec<u8>, i: i32) { let n: i32 = i; v.insert(n as usize, 0); }"
+  - "fn f(v: &mut Vec<u8>, n: i32) { v.insert(n as usize, 0); }"
+  - "fn f(seen: &mut Vec<usize>) { let hit: *mut NSView = probe(); seen.insert(0, hit as usize); }"
+  - "fn f(want: usize) -> bool { let hit: *mut NSView = probe(); hit as usize == want }"
 invalid:
   - "fn f(map: &mut HashMap<usize, State>, w: &AnyObject, s: State) { map.insert(w as *const AnyObject as usize, s); }"
   - "fn f(map: &HashMap<usize, State>, v: &Retained<NSView>) -> bool { map.contains_key(&(v.as_ptr() as usize)) }"
@@ -17,3 +21,6 @@ invalid:
   - "fn f(map: &mut HashMap<usize, u8>, x: &Arc<T>) { map.insert(Arc::as_ptr(x) as usize, 1); }"
   - "impl V { fn f(&self) { let key = self as *const Self as usize; PENDING.with(|p| { p.borrow_mut().insert(key); }); } }"
   - "fn f(web: &WKWebView) { let key = web as *const WKWebView as usize; PENDING.with(|p| { p.borrow_mut().remove(&key); }); }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); seen.insert(hit as usize); }"
+  - "fn f() { let hit: *mut NSView = probe(); let fresh = SEEN.with(|seen| seen.borrow_mut().insert(hit as usize)); }"
+  - "fn f(seen: &RefCell<HashSet<usize>>) { let hit: *const NSView = probe(); let key = hit as usize; seen.borrow_mut().remove(&key); }"

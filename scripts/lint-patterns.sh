@@ -4,7 +4,8 @@
 # Warnings are printed and counted but do not fail. Findings listed in tools/lint-rules/pending.txt ("<rule> <path> <reason>")
 # are reported as pending, for code another change is replacing. Statics listed in tools/lint-rules/allow.txt
 # ("<rule> <path>::<NAME> <reason>") are accepted, and an entry no finding matches is an error, so the list stays current.
-# --test also runs each rule's valid/invalid snippets first.
+# --test also runs each rule's valid/invalid snippets first, then tools/lint-rules/define-class.test.mjs, which scans fixtures
+# to check that the rules reach inside define_class! bodies (sgconfig.yml injects them as Rust).
 # Install ast-grep with `brew install ast-grep` (or `cargo install ast-grep --locked`).
 set -euo pipefail
 
@@ -21,7 +22,7 @@ paths=()
 for arg in "$@"; do
   case "$arg" in
     --test) run_tests=1 ;;
-    -h|--help) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) paths+=("$arg") ;;
   esac
 done
@@ -30,6 +31,7 @@ scope=partial
 
 if [ "$run_tests" -eq 1 ]; then
   ast-grep test --skip-snapshot-tests >/tmp/lint-patterns-test.$$ 2>&1 || { cat /tmp/lint-patterns-test.$$; rm -f /tmp/lint-patterns-test.$$; exit 1; }
+  node --test tools/lint-rules/define-class.test.mjs >/tmp/lint-patterns-test.$$ 2>&1 || { cat /tmp/lint-patterns-test.$$; rm -f /tmp/lint-patterns-test.$$; exit 1; }
   rm -f /tmp/lint-patterns-test.$$
 fi
 

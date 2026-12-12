@@ -23,7 +23,10 @@ ast-grep is the only extra tool: `brew install ast-grep` (or `cargo install ast-
 `sgconfig.yml` at the repo root points at `tools/lint-rules/`: `rules/` (one rule per file), `utils/` (shared matchers
 such as "inside a render body" or "inside a listener closure") and `tests/` (valid and invalid snippets for every rule;
 `ast-grep test --skip-snapshot-tests` runs them). Rules scan `crates/` and ignore `third_party/`, tests and build
-scripts unless noted. Errors fail the check; warnings are printed.
+scripts unless noted. Errors fail the check; warnings are printed. ast-grep reads a macro body as an opaque token tree, so
+`sgconfig.yml` injects the `{ .. }` blocks of every `define_class!` (the `impl` bodies) as Rust and every rule reaches
+the methods written there; `tools/lint-rules/define-class.test.mjs` scans fixtures to keep that working, because
+`ast-grep test` snippets never go through injection.
 
 | Rule | Level | Catches |
 |------|-------|---------|
@@ -41,7 +44,7 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `unwrap-on-io` | warning | `unwrap`/`expect` on file, IPC or parse results in app code |
 | `no-raw-libc-dup` | error | `libc::dup`: the copy isn't close-on-exec and shares the directory's read offset; use `crate::posix::listing_copy` or `close_on_exec_copy` |
 | `no-proc-read-to-string` | error | `read_to_string("/proc/..")`: a process name that isn't UTF-8 fails the whole read; use `crate::posix::read_lossy` |
-| `no-pointer-address-map-key` | error | a pointer cast to `usize` used as a map key, directly or through a `let` in the same block: a freed object's address comes back for a new one |
+| `no-pointer-address-map-key` | error | a pointer cast to `usize` used as a map key, directly or through a `let` in the same block, including a cast of a `let x: *mut T`: a freed object's address comes back for a new one. A cast of a pointer-typed function parameter, or an address passed through a helper function, is not seen |
 | `unsafe-clamp-bound` | error | `.clamp(min, a + w - b)` with a computed `min` and no `.max(min)` floor: the bound can round an ulp below `min` and panic |
 | `lock-held-across-self-call` | error | `if let` / `while let` / `match` / `for` on `x.lock()` whose body locks it again, calls `x.method()` or runs a callback taken from it: the guard lives through the body |
 

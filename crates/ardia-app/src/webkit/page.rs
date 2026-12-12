@@ -1847,8 +1847,26 @@ mod mac {
     }
 
     thread_local! {
-        static COUNTED_OVERLAYS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+        static COUNTED_OVERLAYS: RefCell<Vec<Weak<AnyObject>>> = const { RefCell::new(Vec::new()) };
         static PLAIN_ESCAPE_PENDING: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    }
+
+    pub(super) fn first_sight_of_overlay(overlay: &AnyObject) -> bool {
+        COUNTED_OVERLAYS.with(|counted| {
+            let mut counted = counted.borrow_mut();
+            let mut known = false;
+            counted.retain(|weak| match weak.load() {
+                Some(live) => {
+                    known |= std::ptr::eq(&*live, overlay);
+                    true
+                }
+                None => false,
+            });
+            if !known {
+                counted.push(Weak::new(overlay));
+            }
+            !known
+        })
     }
 
     fn event_is_plain_escape(event: &NSEvent) -> bool {
@@ -1913,14 +1931,7 @@ mod mac {
                 if let Some(view) = unsafe { hit.as_ref() } {
                     let name = view.class().name().to_string_lossy();
                     if swallows_paused_video_click(&name) {
-                        let fresh = COUNTED_OVERLAYS.with(|seen| {
-                            let mut seen = seen.borrow_mut();
-                            if seen.len() >= 256 {
-                                seen.clear();
-                            }
-                            seen.insert(hit as usize)
-                        });
-                        if fresh {
+                        if first_sight_of_overlay(view) {
                             ardia_telemetry::counts::count(
                                 "webkit_paused_video_overlay_clicks_passed",
                             );
@@ -4076,6 +4087,28 @@ mod tests {
                 ("viewDidMoveToWindow", "v@:"),
             ],
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_new_overlay_at_a_freed_overlays_address_is_counted_again() {
+        use objc2::runtime::NSObject;
+        for _ in 0..64 {
+            let overlay = NSObject::new();
+            assert!(super::mac::first_sight_of_overlay(&overlay));
+            assert!(!super::mac::first_sight_of_overlay(&overlay));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn each_live_overlay_is_counted_once() {
+        use objc2::runtime::NSObject;
+        let (first, second) = (NSObject::new(), NSObject::new());
+        assert!(super::mac::first_sight_of_overlay(&first));
+        assert!(super::mac::first_sight_of_overlay(&second));
+        assert!(!super::mac::first_sight_of_overlay(&first));
+        assert!(!super::mac::first_sight_of_overlay(&second));
     }
 
     #[test]

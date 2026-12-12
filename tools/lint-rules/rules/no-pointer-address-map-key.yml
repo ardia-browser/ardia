@@ -14,18 +14,55 @@ ignores:
   - crates/ardia-shell/src/snapshot.rs
   - crates/ardia-ui/src/primitives/symbol_glyphs.rs
 utils:
+  pointer-binding:
+    kind: let_declaration
+    all:
+      - has:
+          field: pattern
+          pattern: $POINTER
+      - has:
+          field: type
+          kind: pointer_type
+  same-name-let:
+    kind: let_declaration
+    has:
+      field: pattern
+      pattern: $POINTER
+  pointer-in-scope:
+    any:
+      - follows:
+          matches: pointer-binding
+      - all:
+          - follows:
+              not:
+                matches: same-name-let
+          - follows:
+              matches: pointer-in-scope
+      - all:
+          - not:
+              follows:
+                regex: ""
+          - inside:
+              matches: pointer-in-scope
   address-as-usize:
     all:
       - kind: type_cast_expression
       - regex: \bas\s+usize$
-      - has:
-          stopBy: end
-          any:
-            - kind: pointer_type
-            - pattern: $P.as_ptr()
-            - pattern: Arc::as_ptr($$$)
-            - pattern: Rc::as_ptr($$$)
-            - pattern: std::ptr::from_ref($$$)
+      - any:
+          - has:
+              stopBy: end
+              any:
+                - kind: pointer_type
+                - pattern: $P.as_ptr()
+                - pattern: Arc::as_ptr($$$)
+                - pattern: Rc::as_ptr($$$)
+                - pattern: std::ptr::from_ref($$$)
+          - has:
+              field: value
+              all:
+                - kind: identifier
+                - pattern: $POINTER
+                - matches: pointer-in-scope
   key-argument:
     inside:
       kind: arguments

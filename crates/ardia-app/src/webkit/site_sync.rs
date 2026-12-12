@@ -1390,12 +1390,12 @@ mod native {
         unsafe impl WKHTTPCookieStoreObserver for CookieWatch {
             #[unsafe(method(cookiesDidChangeInCookieStore:))]
             unsafe fn changed(&self, cookie_store: &WKHTTPCookieStore) {
-                let key = cookie_store as *const WKHTTPCookieStore as usize;
                 let profiles = self
                     .ivars()
                     .stores
                     .borrow()
-                    .get(&key)
+                    .values()
+                    .find(|watched| std::ptr::eq(&*watched.store, cookie_store))
                     .map(|watched| watched.profiles.clone());
                 if let (Some(profiles), Some(coordinator)) =
                     (profiles, self.ivars().coordinator.upgrade())

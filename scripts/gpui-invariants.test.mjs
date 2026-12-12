@@ -1054,6 +1054,40 @@ test("background mode belongs to the shell open command", () => {
   assert.deepEqual(unsafeLaunches('open -g -n \\\n  --env "ARDIA_BACKGROUND=1" "$bundle"'), []);
 });
 
+function requiresTest(predicate, negated = false) {
+  if (predicate === "test") return !negated;
+  const call = /^(all|any|not)\s*(\(.*\))$/.exec(predicate);
+  if (!call) return false;
+  const args = topLevelArgs(call[2]).filter(Boolean);
+  if (call[1] === "not") return requiresTest(args[0], !negated);
+  const required = (arg) => requiresTest(arg, negated);
+  return (call[1] === "all") !== negated ? args.some(required) : args.length > 0 && args.every(required);
+}
+
+function outOfLineTestRoots(path, text, code) {
+  const dir = /\/(?:lib|main|mod)\.rs$/.test(path) ? posix.dirname(path) : path.slice(0, -3);
+  const roots = [];
+  const parents = [];
+  for (const match of code.matchAll(/\b(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?(\w+)\s*([;{])/g)) {
+    while (parents.at(-1)?.end < match.index) parents.pop();
+    const parent = parents.at(-1);
+    const attributes = attributesBefore(text.slice(0, match.index));
+    const gated = parent?.gated || attributes.some((attribute) => {
+      const cfg = /^#\[\s*cfg\s*\((.*)\)\s*\]$/.exec(attribute);
+      return cfg && requiresTest(maskLiterals(cfg[1]).replace(/,\s*$/, "").trim());
+    });
+    const file = attributes.join(" ").match(/#\[\s*path\s*=\s*"([^"]+)"\s*\]/)?.[1];
+    const base = parent?.dir ?? (file ? posix.dirname(path) : dir);
+    const target = posix.join(base, file ?? match[1]);
+    if (match[2] === "{") {
+      parents.push({ dir: target, gated, end: closingBrace(code, match.index + match[0].length - 1) });
+    } else if (gated) {
+      roots.push(target.replace(/(?:\/mod)?\.rs$/, ""));
+    }
+  }
+  return roots;
+}
+
 function checkRustStructure(paths, ceilings, source = read) {
   const changes = [];
   const testRoots = [];
@@ -1070,18 +1104,12 @@ function checkRustStructure(paths, ceilings, source = read) {
   }
   for (const path of paths) {
     const text = source(path);
-    const code = maskLiterals(withoutComments(text));
+    const uncommented = withoutComments(text);
+    const code = maskLiterals(uncommented);
     if (!/\/(?:tests|race_lab|fixtures)\/|[/_]tests?\.rs$/.test(path) && !/^\s*#!\[cfg\(test\)\]/.test(text)) {
       const lines = production(text).split("\n").filter((line) => line.trim()).length;
       if (lines > lineLimit) oversized.set(path, lines);
-      const dir = /\/(?:lib|main|mod)\.rs$/.test(path) ? posix.dirname(path) : path.slice(0, -3);
-      const gated = /^#\[cfg\((?:test|all\(test,.*\))\)\]\s*(?:#\[path = "([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))?\s+)?mod (\w+);/gm;
-      for (const match of text.matchAll(gated)) {
-        if (code[match.index] !== "#") continue;
-        const [, file, name] = match;
-        const target = file ? posix.join(posix.dirname(path), file) : posix.join(dir, name);
-        testRoots.push(target.replace(/(?:\/mod)?\.rs$/, ""));
-      }
+      testRoots.push(...outOfLineTestRoots(path, uncommented, code));
     }
     for (const match of code.matchAll(/\bstruct\s+((?:r#)?\w+)[^;{}]*\{/g)) {
       const open = match.index + match[0].length - 1;
@@ -1116,8 +1144,6 @@ test("the Rust ratchet catches new and growing files and structs at their exact 
   const large = lines + flags + " d: bool }\n";
   const ceilings = { productionLines: { [path]: 601 }, structBools: { [`${path}::Flags`]: 4 } };
   check(lines + "\n#[cfg(test)]\nmod tests { fn test() {} }");
-  const suite = "crates/demo/src/suite/case.rs";
-  checkRustStructure([suite, path], clean, (file) => file === path ? "#[cfg(test)]\nmod suite;" : lines + "fn extra() {}");
   check(flags + " nested: Option<bool>, callback: fn(arg: bool) }");
   check(`const S: &str = r#"${flags} d: bool }"#;`);
   assert.throws(() => check(lines + "fn one_more() {}"), /601 exceeds 600/);
@@ -1127,6 +1153,25 @@ test("the Rust ratchet catches new and growing files and structs at their exact 
   assert.throws(() => check(large.replace("d: bool", "d: bool, e: bool"), ceilings), /5 exceeds 4/);
   assert.throws(() => check(large, { ...ceilings, productionLines: { [path]: 602 } }), /lower baseline to 601/);
   assert.throws(() => check(lines, ceilings), /remove baseline entry/);
+});
+
+test("the Rust ratchet only exempts out-of-line modules that require test", () => {
+  const path = "crates/demo/src/lib.rs";
+  const large = "const _: () = ();\n".repeat(601);
+  const check = (text, suite) => checkRustStructure([suite, path], {}, (file) => file === path ? text : large);
+  const suite = "crates/demo/src/suite.rs";
+  check("#[cfg(test)]\nmod suite;", "crates/demo/src/suite/case.rs");
+  check("#[cfg(all(unix, test))] mod suite;", suite);
+  check("#[cfg(all(any(unix, windows), test, debug_assertions))]\npub(crate) mod suite;", suite);
+  const nested = "mod outer {\n    mod inner {\n        #[cfg(test)]\n        mod suite;\n    }\n}";
+  check(nested, "crates/demo/src/outer/inner/suite/mod.rs");
+  check(nested.replace("mod suite;", '#[path = "cases.rs"] mod suite;'), "crates/demo/src/outer/inner/cases.rs");
+  check('#[path = "cases.rs"]\n#[cfg(test)] mod suite;', "crates/demo/src/cases.rs");
+  check("#[cfg(test)] mod outer { mod suite; }", "crates/demo/src/outer/suite.rs");
+  check("mod outer {}\n#[cfg(test)] mod suite;", suite);
+  assert.throws(() => check(nested, suite), /601 exceeds 600/);
+  assert.throws(() => check("#[cfg(any(unix, test))] mod suite;", suite), /601 exceeds 600/);
+  assert.throws(() => check("#[cfg(not(test))] mod suite;", suite), /601 exceeds 600/);
 });
 
 function unwiredClippyKeys(config, manifest) {

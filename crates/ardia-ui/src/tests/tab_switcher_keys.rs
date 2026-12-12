@@ -1069,6 +1069,102 @@ fn deck_wheel_reaches_cards_past_the_depth_window_when_the_old_strip_would_fit(
     crate::sidebar::motion_clock::run_freely();
 }
 
+fn open_deck_by_hand(
+    cx: &mut TestAppContext,
+    prefix: &str,
+    extra_tabs: usize,
+) -> (Browser, String) {
+    let browser = Browser::open(cx);
+    for idx in 0..extra_tabs {
+        browser.new_tab(cx, &format!("https://{prefix}-{idx}.example/"));
+    }
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::step_by_hand();
+    let key = browser.window.as_str().to_owned();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
+    })
+    .expect("window open");
+    crate::sidebar::motion_clock::advance(
+        crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
+    );
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(1));
+    browser.redraw(cx);
+    (browser, key)
+}
+
+fn deck_scroll(browser: &Browser, cx: &mut TestAppContext, delta: gpui::ScrollDelta) {
+    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_event(gpui::ScrollEvent {
+        position: panel.center(),
+        delta,
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..gpui::ScrollEvent::default()
+    });
+    visual.run_until_parked();
+    browser.redraw(cx);
+}
+
+fn settled_focus(browser: &Browser, cx: &mut TestAppContext, key: &str) -> f32 {
+    for _ in 0..30 {
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(16));
+        browser.redraw(cx);
+    }
+    crate::sidebar::tab_switcher::motion::track(key)
+        .expect("motion track")
+        .focus
+        .value
+}
+
+#[gpui::test]
+fn a_partial_trackpad_scrub_settles_the_deck_on_a_whole_card(cx: &mut TestAppContext) {
+    let (browser, key) = open_deck_by_hand(cx, "deck-settle", 7);
+    let before = crate::sidebar::tab_switcher::peek(&key)
+        .expect("open")
+        .index;
+    let stride = crate::sidebar::tab_switcher::CARD + crate::sidebar::tab_switcher::GAP;
+    deck_scroll(
+        &browser,
+        cx,
+        gpui::ScrollDelta::Pixels(gpui::point(gpui::px(-0.3 * stride), gpui::px(0.0))),
+    );
+    let index = crate::sidebar::tab_switcher::peek(&key)
+        .expect("open")
+        .index;
+    assert_eq!(index, before, "a third of a card keeps the pick");
+    let focus = settled_focus(&browser, cx, &key);
+    assert!(
+        (focus - index as f32).abs() < 1e-3,
+        "the deck rests centered on the pick, not between cards: {focus} vs {index}"
+    );
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn each_mouse_wheel_notch_steps_the_deck_by_one_card(cx: &mut TestAppContext) {
+    let (browser, key) = open_deck_by_hand(cx, "deck-notch", 7);
+    let before = crate::sidebar::tab_switcher::peek(&key)
+        .expect("open")
+        .index;
+    deck_scroll(
+        &browser,
+        cx,
+        gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0)),
+    );
+    let after = crate::sidebar::tab_switcher::peek(&key)
+        .expect("open")
+        .index;
+    assert_eq!(after, before + 1, "one notch moves the pick one card");
+    let focus = settled_focus(&browser, cx, &key);
+    assert!((focus - after as f32).abs() < 1e-3, "{focus} vs {after}");
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}
+
 #[gpui::test]
 fn deck_entrance_starts_when_the_panel_first_shows_at_the_chosen_card(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);

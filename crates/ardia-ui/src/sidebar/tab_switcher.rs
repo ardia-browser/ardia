@@ -1439,6 +1439,13 @@ fn wheel(
             delta.y
         };
         let moved = -crate::scale::points(along);
+        if !list && event.touch_phase == gpui::TouchPhase::Started {
+            SWITCHERS.with(|s| {
+                if let Some(open) = s.borrow_mut().get_mut(key.as_ref()) {
+                    open.scrub_focus = None;
+                }
+            });
+        }
         if moved == 0.0 {
             return;
         }
@@ -1457,12 +1464,18 @@ fn wheel(
                 motion::snap_scroll(&key, open.offset);
             } else if open.ids.len() > 1 {
                 let max_index = (open.ids.len() - 1) as f32;
-                let base = open.scrub_focus.unwrap_or(open.index as f32);
-                let scrub = (base + moved / (CARD + GAP)).clamp(0.0, max_index);
+                let scrub = if matches!(event.delta, gpui::ScrollDelta::Lines(_)) {
+                    open.scrub_focus = None;
+                    (open.index as f32 + moved.signum()).clamp(0.0, max_index)
+                } else {
+                    let base = open.scrub_focus.unwrap_or(open.index as f32);
+                    let scrub = (base + moved / (CARD + GAP)).clamp(0.0, max_index);
+                    open.scrub_focus = Some(scrub);
+                    motion::snap_focus(&key, scrub);
+                    scrub
+                };
                 open.index = scrub.round() as usize;
-                open.scrub_focus = Some(scrub);
                 open.offset = (scrub * (CARD + GAP)).clamp(0.0, (content - viewport).max(0.0));
-                motion::snap_focus(&key, scrub);
             }
             open.revealed = Some((open.index, viewport));
             let first = open.visible(now) && !open.wheeled;
@@ -1659,6 +1672,8 @@ fn deck_picture_range(
             max_i = max_i.max(pose.index);
         }
     }
+    let min_i = min_i.saturating_sub(PICTURE_LOOK_AHEAD);
+    let max_i = (max_i + PICTURE_LOOK_AHEAD).min(count - 1);
     let span = max_i - min_i + 1;
     if span <= MAX_ASKED_CARDS {
         return min_i..(max_i + 1);
@@ -2024,7 +2039,6 @@ struct SwitcherSnapshot {
     offset: f32,
     drawn: bool,
     revealed: Option<(usize, f32)>,
-    scrub_focus: Option<f32>,
     content: f32,
 }
 
@@ -2053,7 +2067,6 @@ pub fn overlay_with_backdrop(
             offset: open.offset,
             drawn: open.drawn,
             revealed: open.revealed,
-            scrub_focus: open.scrub_focus,
             content: open.content(),
         })
     }) else {
@@ -2253,11 +2266,10 @@ pub fn overlay_with_backdrop(
         });
     }
 
-    let target_focus = open.scrub_focus.unwrap_or(open.index as f32);
     let frame = motion::sample_frame(
         window_id,
         open.index,
-        target_focus,
+        open.index as f32,
         offset,
         false,
         reduced_motion,

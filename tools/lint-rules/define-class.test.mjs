@@ -95,3 +95,81 @@ test("a define_class! body that keys by an id the object owns is not reported", 
 `;
   assert.deepEqual(scan("owned.rs", owned), []);
 });
+
+const keyedClass = `define_class!(
+    pub(super) struct Probe;
+
+    impl Probe {
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            let key = self as *const Self as usize;
+            PENDING.with(|pending| {
+                pending.borrow_mut().insert(key);
+            });
+        }
+    }
+);
+`;
+
+test("a define_class! body inside test code is left alone like any other test code", () => {
+  const cfgTest = `#[cfg(test)]\nmod fixtures {\n${keyedClass}}\n`;
+  const namedTests = `mod tests {\n${keyedClass}}\n`;
+  const testFunction = `#[test]\nfn builds_a_class() {\n${keyedClass}}\n`;
+  assert.deepEqual(scan("cfg_test.rs", cfgTest), []);
+  assert.deepEqual(scan("named_tests.rs", namedTests), []);
+  assert.deepEqual(scan("test_function.rs", testFunction), []);
+  const production = `mod fixtures {\n${keyedClass}}\n`;
+  assert.deepEqual(scan("production.rs", production), [lineOf(production, "let key = self as *const Self as usize")]);
+});
+
+test("a pointer-typed let in another scope does not turn a later integer cast into an address", () => {
+  const scoped = `fn closed_block(seen: &mut HashSet<usize>) {
+    {
+        let hit: *mut NSView = probe();
+    }
+    let hit: u32 = 1;
+    seen.insert(hit as usize);
+}
+
+fn later_block(seen: &mut HashSet<usize>, hit: u32) {
+    seen.insert(hit as usize);
+    {
+        let hit: *mut NSView = probe();
+    }
+}
+
+fn declared_after(seen: &mut HashSet<usize>, hit: u32) {
+    seen.insert(hit as usize);
+    let hit: *mut NSView = probe();
+}
+
+fn rebound(seen: &mut HashSet<usize>) {
+    let hit: *mut NSView = probe();
+    let hit: u32 = 1;
+    seen.insert(hit as usize);
+}
+`;
+  assert.deepEqual(scan("scoped.rs", scoped), []);
+});
+
+test("a pointer-typed let still reaches a cast written in a nested block or closure", () => {
+  const nested = `fn in_branch(seen: &mut HashSet<usize>, ok: bool) {
+    let hit: *mut NSView = probe();
+    if ok {
+        seen.insert(hit as usize);
+    }
+}
+
+fn in_closure(seen: &RefCell<HashSet<usize>>) {
+    let hit: *mut NSView = probe();
+    let count = 1;
+    SEEN.with(|slot| {
+        slot.borrow_mut().insert(hit as usize);
+    });
+}
+`;
+  assert.deepEqual(scan("nested.rs", nested), [
+    lineOf(nested, "seen.insert(hit as usize)"),
+    lineOf(nested, "slot.borrow_mut().insert(hit as usize)"),
+  ]);
+});

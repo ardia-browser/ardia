@@ -14,6 +14,15 @@ ignores:
   - crates/ardia-shell/src/snapshot.rs
   - crates/ardia-ui/src/primitives/symbol_glyphs.rs
 utils:
+  pointer-binding:
+    kind: let_declaration
+    all:
+      - has:
+          field: pattern
+          pattern: $POINTER
+      - has:
+          field: type
+          kind: pointer_type
   address-as-usize:
     all:
       - kind: type_cast_expression
@@ -34,17 +43,25 @@ utils:
                 - pattern: $POINTER
                 - inside:
                     stopBy: end
-                    kind: block
-                    has:
-                      stopBy: end
-                      kind: let_declaration
-                      all:
-                        - has:
-                            field: pattern
-                            pattern: $POINTER
-                        - has:
-                            field: type
-                            kind: pointer_type
+                    all:
+                      - follows:
+                          stopBy: end
+                          matches: pointer-binding
+                      - not:
+                          follows:
+                            stopBy: end
+                            kind: let_declaration
+                            all:
+                              - has:
+                                  field: pattern
+                                  pattern: $POINTER
+                              - not:
+                                  has:
+                                    field: type
+                                    kind: pointer_type
+                              - follows:
+                                  stopBy: end
+                                  matches: pointer-binding
   key-argument:
     inside:
       kind: arguments

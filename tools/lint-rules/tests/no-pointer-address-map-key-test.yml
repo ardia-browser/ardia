@@ -13,6 +13,10 @@ valid:
   - "fn f(v: &mut Vec<u8>, n: i32) { v.insert(n as usize, 0); }"
   - "fn f(seen: &mut Vec<usize>) { let hit: *mut NSView = probe(); seen.insert(0, hit as usize); }"
   - "fn f(want: usize) -> bool { let hit: *mut NSView = probe(); hit as usize == want }"
+  - "fn f(seen: &mut HashSet<usize>) { { let hit: *mut NSView = probe(); } let hit: u32 = 1; seen.insert(hit as usize); }"
+  - "fn f(seen: &mut HashSet<usize>, hit: u32) { seen.insert(hit as usize); { let hit: *mut NSView = probe(); } }"
+  - "fn f(seen: &mut HashSet<usize>, hit: u32) { seen.insert(hit as usize); let hit: *mut NSView = probe(); }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let hit: u32 = 1; seen.insert(hit as usize); }"
 invalid:
   - "fn f(map: &mut HashMap<usize, State>, w: &AnyObject, s: State) { map.insert(w as *const AnyObject as usize, s); }"
   - "fn f(map: &HashMap<usize, State>, v: &Retained<NSView>) -> bool { map.contains_key(&(v.as_ptr() as usize)) }"
@@ -24,3 +28,6 @@ invalid:
   - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); seen.insert(hit as usize); }"
   - "fn f() { let hit: *mut NSView = probe(); let fresh = SEEN.with(|seen| seen.borrow_mut().insert(hit as usize)); }"
   - "fn f(seen: &RefCell<HashSet<usize>>) { let hit: *const NSView = probe(); let key = hit as usize; seen.borrow_mut().remove(&key); }"
+  - "fn f(seen: &mut HashSet<usize>, ok: bool) { let hit: *mut NSView = probe(); if ok { seen.insert(hit as usize); } }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let count = 1; seen.insert(hit as usize); }"
+  - "fn f(seen: &mut HashSet<usize>) { let hit: *mut NSView = probe(); let hit: *mut NSView = probe(); seen.insert(hit as usize); }"

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -48,6 +48,7 @@ import {
   launcherOf,
   linuxFamily,
   markdown,
+  packagedResourcesHash,
   parseArgs,
   permanentControlError,
   pollUntil,
@@ -232,6 +233,35 @@ test("Settings needs the localized bundle to render its main view", () => {
   assert.equal(judgeSettingsPage({ ...rendered, main: false }).ok, false);
   assert.equal(judgeSettingsPage({ ...rendered, readyState: "loading" }).ok, false);
   assert.equal(judgeSettingsPage({ ...rendered, url: "about:blank" }).ok, false);
+});
+
+test("Linux package roots, runtimes and launchers identify the same resource pack", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "features-packs-"));
+  try {
+    for (const prefix of ["", "usr"]) {
+      const root = join(tmp, prefix || "tar");
+      const runtime = join(root, prefix, "lib", "ardia");
+      const bin = join(root, prefix, "bin");
+      mkdirSync(runtime, { recursive: true });
+      mkdirSync(bin, { recursive: true });
+      const launcher = join(runtime, "ardia-launch");
+      const wrapper = join(bin, "ardia");
+      writeFileSync(launcher, "");
+      if (prefix && process.platform !== "win32") symlinkSync("../lib/ardia/ardia-launch", wrapper);
+      else writeFileSync(wrapper, "");
+      writeFileSync(join(runtime, "resources.pak"), "fixture");
+      const paths = [root, runtime, launcher, wrapper];
+      if (!prefix) {
+        writeFileSync(join(root, "AppRun"), "");
+        paths.push(join(root, "AppRun"));
+      }
+      const digest = createHash("sha256").update("fixture").digest("hex");
+      for (const path of paths) assert.equal(packagedResourcesHash("linux", path), digest, path);
+    }
+    assert.equal(packagedResourcesHash("linux", tmp), null);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("only the published packs with the orphaned pin toggle expect the Settings crash", () => {

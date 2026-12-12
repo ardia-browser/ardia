@@ -171,10 +171,21 @@ const ORPHANED_PIN_RESOURCES_SHA256 = {
   windows: "69e7481eb97a3112d845c1255a78ecf6f34313b0b8a7c35f6c1ccfc92950fd72",
 };
 
-function packagedResourcesHash(platform, app) {
+function linuxRuntimeFolders(app) {
+  if (!existsSync(app)) return [];
+  const path = realpathSync(app);
+  if (statSync(path).isDirectory()) return [join(path, "lib/ardia"), join(path, "usr/lib/ardia"), path];
+  const folder = dirname(path);
+  if (basename(folder) === "bin") return [join(folder, "../lib/ardia")];
+  if (basename(path) === "AppRun") return [join(folder, "lib/ardia")];
+  return [folder];
+}
+
+export function packagedResourcesHash(platform, app) {
   if (!app || !ORPHANED_PIN_RESOURCES_SHA256[platform]) return null;
-  const path = join(platform === "windows" ? windowsFolder(app) : app, "resources.pak");
-  return existsSync(path) ? hash("sha256", readFileSync(path)) : null;
+  const folders = platform === "windows" ? [windowsFolder(app)] : linuxRuntimeFolders(app);
+  const pack = folders.map((folder) => join(folder, "resources.pak")).find(existsSync);
+  return pack ? hash("sha256", readFileSync(pack)) : null;
 }
 
 export function knownGaps(platform, { extra = [], enforceAll = false, resourcesHash = null } = {}) {

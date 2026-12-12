@@ -187,7 +187,7 @@ pub fn ticker(key: String, every: u64) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
-            let Some(generation) = register_tick(&key, redraw, every, Instant::now()) else {
+            let Some(generation) = register_tick(&key, redraw, every, motion_clock::now()) else {
                 return;
             };
             let key = key.clone();
@@ -976,7 +976,7 @@ mod tests {
         });
         let floating = crate::window::panes::redraw_here();
         assert_ne!(docked, floating);
-        let t0 = Instant::now();
+        let t0 = motion_clock::now();
         let g1 = register_tick(key, docked, 815, t0).expect("first tick arms");
         assert_eq!(register_tick(key, floating, 900, t0), None);
         let g2 = register_tick(key, floating, 295, t0).expect("earlier deadline replaces pending");

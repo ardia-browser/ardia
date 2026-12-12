@@ -1045,7 +1045,7 @@ impl AppCoordinator {
                             changed = true;
                             recorded.title = title.to_owned();
                             if favicon.is_some() {
-                                recorded.favicon = favicon.clone();
+                                recorded.favicon = favicon;
                             }
                             let ready = recorded.last_meta_at.is_none_or(|at| {
                                 now.saturating_duration_since(at) >= VISIT_TITLE_COALESCE

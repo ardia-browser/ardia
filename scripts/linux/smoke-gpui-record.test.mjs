@@ -56,6 +56,16 @@ setInterval(() => {}, 60000);
 `);
 }
 
+async function recorderStarted(trace) {
+  const until = Date.now() + 20_000;
+  while (!(existsSync(trace) && readFileSync(trace, "utf8").includes("recorder start")) && Date.now() < until) await new Promise((settle) => setTimeout(settle, 20));
+}
+
+const onceRecorderStarted = (trace, sample) => async (display) => {
+  await recorderStarted(trace);
+  return sample(display);
+};
+
 test("parseArgs takes --record and leaves it off by default", () => {
   assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out"]).record, false);
   assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out", "--record", "--wayland"]).record, true);
@@ -117,7 +127,7 @@ test("--record films the X11 smoke with ffmpeg on Ardia's display and finalizes 
   const trace = join(dir, "app/lib/ardia/chrome.trace");
   mkdirSync(join(dir, "app/lib/ardia"), { recursive: true });
   const ffmpeg = fakeRecorder(dir, { name: "ffmpeg", trace });
-  const res = await runSmoke(recordedX11Options(dir, out, ffmpeg));
+  const res = await runSmoke({ ...recordedX11Options(dir, out, ffmpeg), sampleScreen: onceRecorderStarted(trace, paintedScreen) });
   assert.equal(res.ok, true, res.results.join("\n"));
   const seen = JSON.parse(readFileSync(join(dir, "ffmpeg.json"), "utf8"));
   assert.deepEqual(seen.args.slice(seen.args.indexOf("-i"), seen.args.indexOf("-i") + 2), ["-i", ":42"]);
@@ -186,8 +196,9 @@ test("a recorder that won't stop on SIGINT is killed and fails the smoke, and on
     const out = join(dir, "out");
     withEnv(t, { DISPLAY: ":42" });
     const ffmpeg = fakeRecorder(dir, { name: "ffmpeg", mode });
-    const options = { ...recordedX11Options(dir, out, ffmpeg), recorderStopMs: 300 };
-    if (mode === "dies") options.sampleScreen = async () => new Promise((done) => setTimeout(() => done(paintedScreen()), 2_000));
+    const trace = join(dir, "recorder.trace");
+    const options = { ...recordedX11Options(dir, out, ffmpeg), recorderStopMs: 300, sampleScreen: onceRecorderStarted(trace, paintedScreen) };
+    if (mode === "dies") options.sampleScreen = onceRecorderStarted(trace, () => new Promise((done) => setTimeout(() => done(paintedScreen()), 2_000)));
     await assert.rejects(runSmoke(options), pattern);
     const seen = JSON.parse(readFileSync(join(dir, "ffmpeg.json"), "utf8"));
     assert.equal(alive(seen.pid), false, mode);
@@ -210,7 +221,7 @@ test("a smoke that fails mid-run still stops the recorder and keeps the finalize
   const out = join(dir, "out");
   withEnv(t, { DISPLAY: ":42" });
   const ffmpeg = fakeRecorder(dir, { name: "ffmpeg" });
-  await assert.rejects(runSmoke({ ...recordedX11Options(dir, out, ffmpeg), sampleScreen: blankScreen, paintSeconds: 1 }), /the loaded page never reached the screen/);
+  await assert.rejects(runSmoke({ ...recordedX11Options(dir, out, ffmpeg), sampleScreen: onceRecorderStarted(join(dir, "recorder.trace"), blankScreen), paintSeconds: 1 }), /the loaded page never reached the screen/);
   const seen = JSON.parse(readFileSync(join(dir, "ffmpeg.json"), "utf8"));
   assert.equal(alive(seen.pid), false);
   assert.equal(mp4Verdict(join(out, "x11-smoke.mp4")).ok, true);
@@ -225,6 +236,7 @@ test("stopping a recording twice sends one SIGINT and reports the same result", 
   const tool = fakeRecorder(dir);
   const file = join(dir, "clip.mp4");
   const recording = await startRecorder({ tool, args: ["-f", file], env: process.env, file, log: join(dir, RECORDER_LOG) });
+  await recorderStarted(trace);
   const [first, second] = await Promise.all([recording.stop(), recording.stop()]);
   assert.deepEqual(first, second);
   assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), ["recorder start", "recorder SIGINT"]);
@@ -390,6 +402,7 @@ test("a recorder that stops at once leaves no stop or startup timer keeping the 
   const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
   const before = timers();
   const recording = await startRecorder({ tool, args: ["-f", file], env: process.env, file, log: join(dir, RECORDER_LOG), settleMs: 1_000 });
+  await recorderStarted(join(dir, "recorder.trace"));
   assert.equal(await finishRecording(recording, { strict: true, graceMs: 60_000 }), "PASS  recording: recorder saved clip.mp4 (1 KB: ftyp, mdat, moov)");
   assert.equal(timers(), before);
   assert.equal(await within(Promise.resolve("done"), 60_000), "done");

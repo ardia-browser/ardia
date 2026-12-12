@@ -55,6 +55,9 @@ class UserScriptsStoreTests(unittest.TestCase):
     def test_a_scripts_folder_that_cant_be_created_reports_the_real_error(self):
         self.run_case('uncreatable')
 
+    def test_a_change_made_while_the_watch_starts_is_reported_after_it_is_armed(self):
+        self.run_case('start-window')
+
 
 if __name__ == '__main__':
     unittest.main()

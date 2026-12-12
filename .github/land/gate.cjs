@@ -130,6 +130,39 @@ const HEAD_PULLS_QUERY = `query($owner: String!, $name: String!, $sha: GitObject
   }
 }`;
 
+const IP_ALLOW_LIST = /\bIP allow list enabled\b/;
+const IP_ALLOW_LIST_TOLERANT = Symbol("ipAllowListTolerant");
+const HIDDEN_PATHS_SHOWN = 5;
+
+function isIpAllowListError(item) {
+  return Boolean(item) && item.type === "FORBIDDEN" && IP_ALLOW_LIST.test(String(item.message || ""));
+}
+
+function ipAllowListData(error) {
+  const errors = error && Array.isArray(error.errors) ? error.errors : [];
+  if (!errors.length || !error.data || typeof error.data !== "object" || !errors.every(isIpAllowListError)) return null;
+  const paths = [...new Set(errors.map((item) => (Array.isArray(item.path) && item.path.length ? item.path.join(".") : "?")))];
+  const shown = paths.slice(0, HIDDEN_PATHS_SHOWN).join(", ") + (paths.length > HIDDEN_PATHS_SHOWN ? `, and ${paths.length - HIDDEN_PATHS_SHOWN} more` : "");
+  return { data: error.data, warning: `GitHub hid ${errors.length} field(s) behind another organization's IP allow list and returned the rest: ${shown}` };
+}
+
+function tolerateIpAllowList(github, warn) {
+  if (github[IP_ALLOW_LIST_TOLERANT]) return github;
+  const tolerant = Object.create(github);
+  tolerant[IP_ALLOW_LIST_TOLERANT] = true;
+  tolerant.graphql = async (query, variables) => {
+    try {
+      return await github.graphql(query, variables);
+    } catch (error) {
+      const partial = ipAllowListData(error);
+      if (!partial) throw error;
+      if (warn) warn(partial.warning);
+      return partial.data;
+    }
+  };
+  return tolerant;
+}
+
 function normalizeContext(node) {
   if (!node) return null;
   if (node.__typename === "CheckRun") {
@@ -814,7 +847,7 @@ function toPull(node, contexts, complete) {
     isDraft: node.isDraft,
     head: node.headRefOid,
     baseOid: node.baseRefOid || "",
-    labels: node.labels.nodes.map((labelNode) => labelNode.name),
+    labels: node.labels.nodes.filter(Boolean).map((labelNode) => labelNode.name),
     labelsComplete: node.labels.totalCount === undefined || node.labels.totalCount <= node.labels.nodes.length,
     suites: suites.nodes.map(normalizeSuite).filter(Boolean),
     suitesComplete: suites.totalCount === undefined || suites.totalCount <= suites.nodes.length,
@@ -924,6 +957,12 @@ function listedNumbers(listed, sha) {
   return (listed || []).filter((item) => item && item.head && item.head.sha === sha).map((item) => item.number);
 }
 
+function pullRequestsOf(data) {
+  const connection = data && data.repository && data.repository.pullRequests;
+  if (!connection || !Array.isArray(connection.nodes) || !connection.pageInfo) throw new Error("GitHub returned no repository pull requests");
+  return connection;
+}
+
 async function sweep(github, repo, core, { now = Date.now(), dispatch }) {
   const since = now - SWEEP_DAYS * DAY_MS;
   const dispatched = [];
@@ -948,10 +987,10 @@ async function sweep(github, repo, core, { now = Date.now(), dispatch }) {
   let cursor = null;
   const byHead = new Map();
   for (let page = 0; page < 50; page += 1) {
-    const data = await github.graphql(SWEEP_QUERY, { owner: repo.owner, name: repo.repo, cursor, after: null });
-    const connection = data.repository.pullRequests;
+    const connection = pullRequestsOf(await github.graphql(SWEEP_QUERY, { owner: repo.owner, name: repo.repo, cursor, after: null }));
     let older = false;
     for (const node of connection.nodes) {
+      if (!node) continue;
       if (Date.parse(node.updatedAt) < since) {
         older = true;
         break;
@@ -970,10 +1009,9 @@ async function sweep(github, repo, core, { now = Date.now(), dispatch }) {
   }
   cursor = null;
   for (let page = 0; page < 20; page += 1) {
-    const data = await github.graphql(LIST_QUERY, { owner: repo.owner, name: repo.repo, cursor });
-    const connection = data.repository.pullRequests;
+    const connection = pullRequestsOf(await github.graphql(LIST_QUERY, { owner: repo.owner, name: repo.repo, cursor }));
     for (const node of connection.nodes) {
-      if (!node.autoMergeRequest || seenHeads.has(node.headRefOid)) continue;
+      if (!node || !node.autoMergeRequest || seenHeads.has(node.headRefOid)) continue;
       seenHeads.add(node.headRefOid);
       try {
         if (await unchanged(await readPull(github, repo, node.number, issueCache, visualCache))) continue;
@@ -1014,6 +1052,7 @@ function parseNumbers(text) {
 }
 
 async function run({ github, context, core, sha = "", numbers = "" }) {
+  github = tolerateIpAllowList(github, (message) => core && core.warning(message));
   const repo = context.repo;
   if (sha) {
     if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`"${sha.slice(0, 60)}" isn't a commit id`);
@@ -1051,6 +1090,9 @@ module.exports = {
   ISSUE_FIELDS,
   VISUAL_FIELDS,
   FACT_FIELDS,
+  isIpAllowListError,
+  tolerateIpAllowList,
+  pullRequestsOf,
   closingIssueNumbers,
   issueFacts,
   resolveIssue,

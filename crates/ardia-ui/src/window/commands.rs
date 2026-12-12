@@ -640,6 +640,15 @@ impl BrowserWindowView {
             crate::sidebar::search_tabs::open(self, window, cx);
             return;
         }
+        if crate::plugins::commands::is_action(id) {
+            let private = crate::chrome_slots::private_window(self.window_id.as_str())
+                || self
+                    .state
+                    .window(self.window_id.as_str())
+                    .is_some_and(|w| w.kind == WindowKind::Incognito);
+            crate::plugins::commands::run_action(id, private, cx);
+            return;
+        }
         if let Some(run) = crate::omnibox::organize::run(&self.state, self.window_id.as_str(), id) {
             match run {
                 crate::omnibox::organize::Run::Msgs(msgs) => {

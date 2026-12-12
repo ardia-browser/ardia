@@ -1206,3 +1206,55 @@ fn a_blank_tab_a_page_opens_is_listed_as_the_pages_tab_not_a_new_tab() {
             .is_some_and(|tab| tab.url == "https://script.example/home")
     }));
 }
+
+#[test]
+fn a_chromium_new_tab_page_an_extension_inserts_is_ardias_new_tab_with_no_back_from_history() {
+    for chromium_new_tab in ["chrome://newtab/", "chrome://new-tab-page/"] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let f = Fixture::new("extension-new-tab");
+        let opener = page_opener(&f);
+        let state = f.app.store().snapshot();
+        let window = state.tab(opener.as_str()).expect("tab").window_id.clone();
+        let engine_window = f.app.engine_window(&window).expect("engine window");
+        let engine_opener = f.app.engine_tab(&opener).expect("engine tab");
+        let inserted = f
+            .engine
+            .simulate_link_tab(engine_window, engine_opener, "foreground_tab")
+            .expect("the extension's tab");
+        f.engine
+            .set_page(inserted, chromium_new_tab, false)
+            .expect("page");
+        f.engine.emit(EngineEvent::UrlChanged {
+            tab: inserted,
+            url: chromium_new_tab.into(),
+        });
+        let shows_new_tab = || {
+            f.app.state_tab(inserted).is_some_and(|listed| {
+                f.app.shows_engine_new_tab(&listed)
+                    && f.app
+                        .store()
+                        .snapshot()
+                        .tab(listed.as_str())
+                        .is_some_and(|tab| tab.shows_new_tab())
+            })
+        };
+        assert!(
+            f.until(Duration::from_secs(3), shows_new_tab),
+            "{chromium_new_tab} inserted by Chromium is listed as Ardia's New Tab"
+        );
+        let listed = f.app.state_tab(inserted).expect("listed");
+        f.app.show_internal_page(
+            &listed,
+            &ardia_ui::InternalPage::History {
+                query: String::new(),
+            },
+        );
+        f.pump();
+        let state = f.app.store().snapshot();
+        let tab = state.tab(listed.as_str()).expect("the listed tab");
+        assert!(
+            !tab.live.can_go_back,
+            "{chromium_new_tab}: History over Ardia's New Tab has no Chromium page to go back to"
+        );
+    }
+}

@@ -482,11 +482,20 @@ pub(crate) fn tile_glyph(
     }
     let side = look.icon_points(16.);
     let tab = glyph.tab;
+    let white = white_selection
+        .filter(|_| !glyph.custom_icon)
+        .and_then(|_| crate::primitives::favicon::white_glyph(glyph.favicon, side));
+    let lift = row_look::favicon_lift(look, glyph.favicon);
+    let chip = white
+        .is_none()
+        .then(|| row_look::favicon_chip(&lift, side))
+        .flatten();
     div()
         .relative()
-        .when(glyph.dimmed, |d| d.opacity(row_look::SLEEPING_ICON_OPACITY))
+        .when(glyph.dimmed, |d| d.opacity(lift.faded_opacity))
         .child(
             div()
+                .relative()
                 .when_some(tab, |this, tab| {
                     this.debug_selector(move || format!("tile-icon:{}", tab.as_str()))
                 })
@@ -500,12 +509,8 @@ pub(crate) fn tile_glyph(
                     side,
                     crate::primitives::cap_letter::RETINA_PIXELS_PER_POINT,
                 )))
-                .child(
-                    white_selection
-                        .filter(|_| !glyph.custom_icon)
-                        .and_then(|_| crate::primitives::favicon::white_glyph(glyph.favicon, side))
-                        .unwrap_or(drawn),
-                ),
+                .children(chip)
+                .child(white.unwrap_or(drawn)),
         )
         .children(mark)
         .into_any_element()
@@ -772,7 +777,7 @@ fn tile(
     let bare = row_look::closed_top_app(c.state, tab);
     let theme = icon_theme(c, tab);
     let selection = (active && !quiet && !joined).then(|| selected_face(theme, c.look, style.mode));
-    let favicon = c.favicon(tab);
+    let favicon = c.tile_favicon(tab);
     if !active
         && !quiet
         && style.mode == SelectedTopApp::Ring
@@ -831,7 +836,7 @@ fn tile(
         ghost.art = Some(drag::GhostArt::Mosaic(
             folders::mosaic_rows(members)
                 .into_iter()
-                .map(|row| row.iter().map(|t| c.favicon(t)).collect())
+                .map(|row| row.iter().map(|t| c.tile_favicon(t)).collect())
                 .collect(),
         ));
         (
@@ -1201,7 +1206,7 @@ fn folder_tile(
         ghost.art = Some(drag::GhostArt::Mosaic(
             folders::mosaic_rows(members)
                 .into_iter()
-                .map(|row| row.iter().map(|t| c.favicon(t)).collect())
+                .map(|row| row.iter().map(|t| c.tile_favicon(t)).collect())
                 .collect(),
         ));
         (

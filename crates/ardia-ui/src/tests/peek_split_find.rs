@@ -540,9 +540,15 @@ fn little_ardia_history_actions_and_pinch_work_end_to_end(cx: &mut TestAppContex
         x(&mut v, "little-copy"),
         x(&mut v, "little-open"),
     );
-    assert_eq!(bx, crate::little_ardia::nav_left());
+    assert_eq!(
+        bx,
+        crate::little_ardia::nav_left(crate::window::caption_buttons::WindowFrame::OWN)
+    );
     assert_eq!(fx - bx, crate::little_ardia::nav_pitch());
-    assert_eq!(ax, crate::little_ardia::field_left());
+    assert_eq!(
+        ax,
+        crate::little_ardia::field_left(crate::window::caption_buttons::WindowFrame::OWN)
+    );
     assert_eq!(ox - cx_pos, 30.0);
     assert!(v.debug_bounds("little-profile").is_none() && v.debug_bounds("history-menu").is_none());
     v.simulate_mouse_down(back.center(), MouseButton::Right, Modifiers::none());

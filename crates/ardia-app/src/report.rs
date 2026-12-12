@@ -661,7 +661,8 @@ impl ReportHub {
             change(Arc::make_mut(&mut view));
         }
         self.save_draft();
-        for listener in self.notify.lock().clone() {
+        let listeners = self.notify.lock().clone();
+        for listener in listeners {
             listener();
         }
     }

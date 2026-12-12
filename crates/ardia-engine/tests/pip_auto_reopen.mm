@@ -35,6 +35,9 @@ extern "C" bool ardia_bridge_background_guard_installed(void) { return false; }
 - (void)noteShownByHost:(BOOL)shown {
   [gTabCalls addObject:shown ? @"shown" : @"hidden"];
 }
+- (void)callPage:(NSString *)kind json:(NSString *)json {
+  [gTabCalls addObject:kind];
+}
 - (void)exitPictureInPicture {
   [gTabCalls addObject:@"exit"];
 }
@@ -318,6 +321,37 @@ static void MinimizingTheLastWindowWithNoPipStillHidesTheTab() {
   TakeCalls();
 }
 
+static void VideoControlsDuringHide() {
+  NSWindow *host = Window(NSWindow.class, NSMakeRect(0, 0, 800, 600));
+  ArdiaCoreTab *tab = MeetTabIn(host);
+  ACPiPSource *source = [ACPiPSource forTab:tab];
+  NSWindow *window = Window(NSWindow.class, NSMakeRect(40, 40, 320, 180));
+  window.styleMask |= NSWindowStyleMaskResizable;
+  ArdiaPiPController *controller = [[ArdiaPiPController alloc] initWithWindow:window];
+  controller.view = source;
+  [source setInPictureInPicture:YES];
+  TakeCalls();
+  Expect([controller skipBy:10 at:NSZeroPoint clickCount:1] && [TakeCalls() isEqual:@[@"media"]], "a live video accepts skip");
+  NSEvent *press = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(20, 90) modifierFlags:0
+                                   timestamp:1 windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+  [controller dragBegan:press];
+  window.ignoresMouseEvents = YES;
+  [NSNotificationCenter.defaultCenter postNotificationName:@"ArdiaPictureInPictureWillHide" object:window];
+  Expect(![controller skipBy:10 at:NSZeroPoint clickCount:1], "the native skip is blocked before the host receives the exit");
+  Expect(![ArdiaPiPZoom zooms:window], "the fading window cannot start a resize");
+  [source setInPictureInPicture:NO];
+  window.ignoresMouseEvents = NO;
+  Expect(![controller skipBy:-10 at:NSZeroPoint clickCount:1] && !TakeCalls().count, "a visible window without a session cannot seek");
+  [source setInPictureInPicture:YES];
+  Expect(![controller skipDraggedBy:-10 at:NSZeroPoint clickCount:1] && !TakeCalls().count, "a held native press cannot skip the replacement video");
+  [controller dragBegan:press];
+  Expect([controller skipDraggedBy:-10 at:NSZeroPoint clickCount:1] && [TakeCalls() isEqual:@[@"media"]] && [ArdiaPiPZoom zooms:window],
+         "reopening the same window restores skip and resize");
+  [controller detach];
+  [gShownWindows removeObject:host];
+  [gShownWindows removeObject:window];
+}
+
 int main() {
   @autoreleasepool {
     gEmitted = [NSMutableArray array];
@@ -333,6 +367,7 @@ int main() {
     FocusPassingThroughNoKeyWindowNeverClosesThePip();
     MinimizingTheLastWindowWithNoPipStillHidesTheTab();
 
+    VideoControlsDuringHide();
     printf("%d failed\n", gFailures);
     return gFailures ? 1 : 0;
   }

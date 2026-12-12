@@ -564,12 +564,50 @@ pub enum FolderRow {
     },
 }
 
+fn stack_home_sections(items: &[LiveItem]) -> HashMap<&str, PullRequestSection> {
+    let mut bottoms: HashMap<&str, (u32, PullRequestSection)> = HashMap::new();
+    for it in items {
+        let Some(stack) = it.pr.as_ref().and_then(|p| p.stack.as_ref()) else {
+            continue;
+        };
+        let section = it.section_or_authored();
+        bottoms
+            .entry(stack.id.as_str())
+            .and_modify(|bottom| {
+                if stack.position < bottom.0 {
+                    *bottom = (stack.position, section);
+                }
+            })
+            .or_insert((stack.position, section));
+    }
+    bottoms
+        .into_iter()
+        .map(|(id, (_, section))| (id, section))
+        .collect()
+}
+
+fn listed_section(
+    it: &LiveItem,
+    stack_homes: &HashMap<&str, PullRequestSection>,
+) -> PullRequestSection {
+    it.pr
+        .as_ref()
+        .and_then(|p| p.stack.as_ref())
+        .and_then(|stack| stack_homes.get(stack.id.as_str()).copied())
+        .unwrap_or_else(|| it.section_or_authored())
+}
+
 pub fn folder_rows(
     folder: &LiveFolder,
     items: &[LiveItem],
     show_all: &BTreeMap<String, bool>,
     page: usize,
 ) -> Vec<FolderRow> {
+    let stack_homes = if folder.group_stacks && folder.kind == LiveFolderKind::PullRequests {
+        stack_home_sections(items)
+    } else {
+        HashMap::new()
+    };
     let sections: Vec<(&str, Option<&str>, Vec<&LiveItem>)> = match folder.kind {
         LiveFolderKind::PullRequests => [
             PullRequestSection::Authored,
@@ -583,7 +621,7 @@ pub fn folder_rows(
                 s.title(),
                 items
                     .iter()
-                    .filter(|it| it.section_or_authored() == s)
+                    .filter(|it| listed_section(it, &stack_homes) == s)
                     .collect(),
             )
         })

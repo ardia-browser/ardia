@@ -19,6 +19,7 @@ use parking_lot::Mutex;
 use crate::coordinator::{AppCoordinator, Owner, ShellEffect};
 use crate::favicons;
 use crate::maps::ProfileOwner;
+use crate::tab_offers::is_chromium_new_tab_page;
 use ardia_ui::UiHost;
 
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
@@ -577,7 +578,7 @@ impl AppCoordinator {
         };
         let on_new_tab = self.shows_engine_new_tab(&tab);
         match event {
-            EngineEvent::UrlChanged { url, .. } if ardia_state::tabs::is_new_tab_address(url) => {
+            EngineEvent::UrlChanged { url, .. } if is_chromium_new_tab_page(url) => {
                 self.flush_pages(batch);
                 let info = self
                     .engine()
@@ -599,14 +600,14 @@ impl AppCoordinator {
                     .engine()
                     .and_then(|engine| engine.tab_info(engine_tab).ok())
                     .unwrap_or_default();
-                if ardia_state::tabs::is_new_tab_address(&info.url) {
+                if is_chromium_new_tab_page(&info.url) {
                     self.flush_pages(batch);
                     self.arrive_on_engine_new_tab(&tab, &info);
                 }
                 false
             }
             EngineEvent::ShownTitleChanged { url, .. } => {
-                on_new_tab || ardia_state::tabs::is_new_tab_address(url)
+                on_new_tab || is_chromium_new_tab_page(url)
             }
             EngineEvent::TitleChanged { .. }
             | EngineEvent::FaviconChanged { .. }
@@ -618,7 +619,8 @@ impl AppCoordinator {
     }
 
     fn arrive_on_engine_new_tab(&self, tab: &TabId, info: &TabInfo) {
-        let fresh = !self.shows_engine_new_tab(tab)
+        let fresh = is_chromium_new_tab_page(&info.url)
+            && !self.shows_engine_new_tab(tab)
             && self
                 .store
                 .snapshot()
@@ -811,15 +813,8 @@ impl AppCoordinator {
         if let Some(update) = self.kept_behind_new_tab(&tab, event, update.clone()) {
             return update;
         }
-        if let EngineEvent::UrlChanged { url, .. } = event
-            && self.favicon_left_behind(&tab, url)
-        {
-            update.favicon = Some(None);
-            update.icon_theme = Some(None);
-            let mut bridge = self.bridge.lock();
-            bridge.icon_urls.remove(&tab);
-            bridge.favicon_pages.remove(&tab);
-            bridge.icon_themes.remove(&tab);
+        if let EngineEvent::UrlChanged { url, .. } = event {
+            self.forget_icon_left_behind(&tab, url, &mut update);
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
             && cfg!(target_os = "macos")
@@ -1777,7 +1772,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_shown_tab_closing(&self, tab: EngineTabId) {
-        let now = std::time::Instant::now();
+        let now = self.clock_now();
         let mut bridge = self.bridge.lock();
         let windows: Vec<WindowId> = bridge
             .engine_active
@@ -1794,7 +1789,7 @@ impl AppCoordinator {
         let Some(window) = self.state_window(engine_window) else {
             return;
         };
-        let now = std::time::Instant::now();
+        let now = self.clock_now();
         let state = self.store.snapshot();
         let chosen = self.state_tab(tab);
         let in_hidden_profile_strip = chosen.as_ref().is_some_and(|chosen| {
@@ -1851,13 +1846,18 @@ impl AppCoordinator {
             return;
         };
         if let Some(from) = shown {
-            let judged = {
+            let (judged, keep_click) = {
                 let mut bridge = self.bridge.lock();
-                let media = &bridge.media.pip_kinds;
-                let open = media.contains_key(&chosen);
-                bridge
-                    .strip_follow
-                    .judge(&window, &from, &chosen, now, trigger, |_| open)
+                let open = bridge.media.pip_kinds.contains_key(&chosen);
+                let judged =
+                    bridge
+                        .strip_follow
+                        .judge(&window, &from, &chosen, now, trigger, |_| open);
+                let keep_click = !open
+                    && bridge
+                        .strip_follow
+                        .undoes_click(&window, &from, &chosen, now);
+                (judged, keep_click)
             };
             if let Some(bounce) = judged {
                 bounce.count();
@@ -1870,6 +1870,15 @@ impl AppCoordinator {
                         "the tab the user had just left"
                     }
                 );
+            }
+            if keep_click
+                && !state
+                    .split_of(from.as_str())
+                    .is_some_and(|split| split.contains(chosen.as_str()))
+            {
+                self.touch(window);
+                self.mark_dirty();
+                return;
             }
         }
         self.dispatch_quietly(Action::ActivateTab { tab: chosen });
@@ -1884,10 +1893,8 @@ impl AppCoordinator {
         disposition: &str,
     ) {
         self.hidden_tab_inserted(window, tab);
-        self.bridge
-            .lock()
-            .strip_follow
-            .inserted(tab, std::time::Instant::now());
+        let now = self.clock_now();
+        self.bridge.lock().strip_follow.inserted(tab, now);
         if self.is_popup_tab(tab) {
             return;
         }
@@ -2060,7 +2067,7 @@ impl AppCoordinator {
                 if routed {
                     return;
                 }
-                let by_page = opener.is_some();
+                let by_page = opener.is_some() && !is_chromium_new_tab_page(&info.url);
                 match self.list_engine_tab(
                     &state_window,
                     LinkSpace { profile, container },
@@ -2545,7 +2552,8 @@ impl AppCoordinator {
     ) {
         let state_tab = state_tab.clone();
         self.bind_tab(&state_tab, tab, state_window);
-        if ardia_state::tabs::is_new_tab_address(&info.url) {
+        self.forget_new_tab_offer(tab);
+        if is_chromium_new_tab_page(&info.url) {
             self.arrive_on_engine_new_tab(&state_tab, &info);
         } else {
             let mut update = PageUpdate {
@@ -2755,6 +2763,18 @@ impl AppCoordinator {
             .closing_windows
             .insert(window, crate::counted::token());
         let _ = engine.close_window(window);
+    }
+
+    pub(crate) fn forget_icon_left_behind(&self, tab: &TabId, url: &str, update: &mut PageUpdate) {
+        if !self.favicon_left_behind(tab, url) {
+            return;
+        }
+        update.favicon = Some(None);
+        update.icon_theme = Some(None);
+        let mut bridge = self.bridge.lock();
+        bridge.icon_urls.remove(tab);
+        bridge.favicon_pages.remove(tab);
+        bridge.icon_themes.remove(tab);
     }
 
     fn favicon_left_behind(&self, tab: &TabId, url: &str) -> bool {
@@ -3307,7 +3327,7 @@ impl AppCoordinator {
             if info.discarded {
                 self.mark_slept(&tab);
             }
-            let engine_new_tab = ardia_state::tabs::is_new_tab_address(&info.url);
+            let engine_new_tab = is_chromium_new_tab_page(&info.url);
             let left_new_tab = !engine_new_tab && self.bridge.lock().engine_new_tabs.remove(&tab);
             let app_page = !left_new_tab && self.internal_page_of(&tab).is_some();
             if engine_new_tab {

@@ -164,8 +164,23 @@ fn copying_the_address_in_little_ardia_teaches_the_copy_url_shortcut(cx: &mut Te
     assert_eq!(taken(&sharing)("copy_url_shortcut_hints"), 1);
 }
 
+fn pass(visual: &mut gpui::VisualTestContext, ms: u64) {
+    let step = std::time::Duration::from_millis(ms);
+    crate::sidebar::motion_clock::advance(step);
+    visual.executor().advance_clock(step);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+}
+
+fn play_frames(visual: &mut gpui::VisualTestContext, ms: u64) {
+    for _ in 0..ms / 16 {
+        pass(visual, 16);
+    }
+}
+
 #[gpui::test]
 fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let sharing = sharing_on("little-copy-url-toast");
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
@@ -205,24 +220,18 @@ fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) 
         viewport.height
     );
     assert_eq!(taken(&sharing)("little_ardia_url_copies"), 1);
-    visual
-        .executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::popovers::toast::TOAST_MS as u64 + 1,
-        ));
-    visual.run_until_parked();
+    play_frames(&mut visual, 1_000);
+    pass(&mut visual, crate::popovers::toast::TOAST_MS as u64);
     assert!(
         handle
             .read_with(&visual, |view, _| view.toast_leaving_since(copied_id))
             .expect("open")
             .is_some()
     );
-    visual
-        .executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::popovers::toast_motion::LEAVE_MS as u64 + 100,
-        ));
-    visual.run_until_parked();
+    pass(
+        &mut visual,
+        crate::popovers::toast_motion::LEAVE_MS as u64 + 100,
+    );
     assert!(toasts(&host).is_empty());
 
     let reveal = format!("{}/tmp/report.pdf", crate::popovers::toast::REVEAL_ACTION);
@@ -232,7 +241,7 @@ fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) 
             "Saved report.pdf",
             ardia_state::windows::ToastKind::Info,
             Some(&reveal),
-            ardia_state::store::now_ms(),
+            crate::sidebar::motion_clock::now_ms(),
         ),
     });
     visual.run_until_parked();
@@ -320,12 +329,13 @@ fn a_little_ardia_toast_sits_below_an_open_find_bar(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn little_ardia_toast_rearms_expiry_from_first_paint(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
     let window = handle
         .read_with(cx, |view, _| view.window_id().clone())
         .expect("open");
-    let created = ardia_state::store::now_ms() - 2_000;
+    let created = crate::sidebar::motion_clock::now_ms() - 2_000;
     let delayed = crate::popovers::toast::toast(
         "Delayed toast",
         ardia_state::windows::ToastKind::Info,
@@ -337,12 +347,9 @@ fn little_ardia_toast_rearms_expiry_from_first_paint(cx: &mut TestAppContext) {
         window: window.clone(),
         toast: delayed,
     });
-    let visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
     visual.run_until_parked();
-    visual
-        .executor()
-        .advance_clock(std::time::Duration::from_millis(1_000));
-    visual.run_until_parked();
+    play_frames(&mut visual, 1_000);
     let live = host
         .store()
         .snapshot()
@@ -353,18 +360,11 @@ fn little_ardia_toast_rearms_expiry_from_first_paint(cx: &mut TestAppContext) {
         .iter()
         .any(|toast| toast.id == delayed_id);
     assert!(live, "first paint should rearm the full toast lifetime");
-    visual
-        .executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::popovers::toast::TOAST_MS as u64,
-        ));
-    visual.run_until_parked();
-    visual
-        .executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::popovers::toast_motion::LEAVE_MS as u64 + 100,
-        ));
-    visual.run_until_parked();
+    pass(&mut visual, crate::popovers::toast::TOAST_MS as u64);
+    pass(
+        &mut visual,
+        crate::popovers::toast_motion::LEAVE_MS as u64 + 100,
+    );
     assert!(
         host.store()
             .snapshot()
@@ -374,6 +374,74 @@ fn little_ardia_toast_rearms_expiry_from_first_paint(cx: &mut TestAppContext) {
             .toasts
             .is_empty()
     );
+}
+
+#[gpui::test]
+fn a_little_ardia_toast_leaves_only_once_the_motion_clock_reaches_its_deadline(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let host = MockUiHost::fresh();
+    let (handle, _) = little_ardia(cx, &host, false);
+    let window = handle
+        .read_with(cx, |view, _| view.window_id().clone())
+        .expect("open");
+    let toast = crate::popovers::toast::toast(
+        "Saved",
+        ardia_state::windows::ToastKind::Info,
+        None,
+        crate::sidebar::motion_clock::now_ms(),
+    );
+    let id = toast.id;
+    host.dispatch(Action::PushToast {
+        window: window.clone(),
+        toast,
+    });
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    play_frames(&mut visual, 1_000);
+    let shown = |host: &MockUiHost| {
+        host.store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .chrome
+            .toasts
+            .iter()
+            .any(|toast| toast.id == id)
+    };
+    let leaving = |visual: &gpui::VisualTestContext| {
+        handle
+            .read_with(visual, |view, _| view.toast_leaving_since(id))
+            .expect("open")
+    };
+    let executor_only = |visual: &mut gpui::VisualTestContext, ms: u64| {
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+    };
+    executor_only(&mut visual, 10_000);
+    assert!(
+        shown(&host) && leaving(&visual).is_none(),
+        "executor-only time leaves a Little Ardia toast in place while the motion clock holds"
+    );
+    pass(&mut visual, crate::popovers::toast::TOAST_MS as u64);
+    assert!(
+        leaving(&visual).is_some(),
+        "the toast leaves once the motion clock reaches its deadline"
+    );
+    executor_only(
+        &mut visual,
+        crate::popovers::toast_motion::LEAVE_MS as u64 + 50,
+    );
+    assert!(
+        shown(&host),
+        "the leave waits for the motion clock to finish it"
+    );
+    pass(&mut visual, crate::popovers::toast_motion::LEAVE_MS as u64);
+    assert!(!shown(&host));
 }
 
 #[gpui::test]

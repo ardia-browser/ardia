@@ -287,6 +287,27 @@ impl Browser {
         }
     }
 
+    pub fn strip_moving(&self) -> bool {
+        crate::sidebar::strip_motion::with(&self.window, |m| {
+            m.running(crate::sidebar::motion_clock::now())
+        })
+    }
+
+    pub fn settle_strip(&self, cx: &mut TestAppContext) {
+        assert!(
+            crate::sidebar::motion_clock::stepped(),
+            "settle_strip steps the motion clock; hold a SteppedClock first"
+        );
+        self.redraw(cx);
+        let mut frames = 0;
+        while self.strip_moving() {
+            assert!(frames < 120, "the top strip never came to rest");
+            crate::sidebar::motion_clock::advance(FRAME);
+            self.redraw(cx);
+            frames += 1;
+        }
+    }
+
     pub fn settle_peek(&self, cx: &mut TestAppContext) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while self.bounds(cx, "peek-overlay").is_some() && std::time::Instant::now() < deadline {

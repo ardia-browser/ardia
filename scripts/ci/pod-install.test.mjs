@@ -66,7 +66,7 @@ test("the iOS workflows cache React Native's tarballs from main only", () => {
   }
 });
 
-function stubs(t, { failures = 0, artifacts = {}, cached = {}, brokenCopy = false, blockedCache = false, ipv4 = true, userCurlrc = null, curlHomeCurlrc = null } = {}) {
+function stubs(t, { failures = 0, fallbacks = 0, fallbackLine = "", artifacts = {}, cached = {}, brokenCopy = false, blockedCache = false, ipv4 = true, userCurlrc = null, curlHomeCurlrc = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "pod-install-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
@@ -103,6 +103,7 @@ echo "$CURL_HOME" >> "$state/curl-homes"
 cat "$CURL_HOME/.curlrc" > "$state/curlrc"
 n=$(( $(cat "$state/tries" 2>/dev/null || echo 0) + 1 )); echo $n > "$state/tries"
 if [ $n -le ${failures} ]; then echo "Failed to open TCP connection to cdn.cocoapods.org:443 (execution expired)" >&2; exit 1; fi
+if [ $n -le ${fallbacks} ]; then echo ${JSON.stringify(fallbackLine)}; echo "PODS: from source" > Podfile.lock; mkdir -p "Pods/Local Podspecs" && echo source > "Pods/Local Podspecs/ReactNativeDependencies.podspec.json"; fi
 ${seed}`,
   );
   write("sleep", 'echo "$1" >> "$state/sleeps"');
@@ -196,6 +197,22 @@ test("three failures fail the step without a fourth try", (t) => {
   assert.equal(read("tries")[0], "3");
   assert.deepEqual(read("sleeps"), ["5", "15"]);
   assert.match(result.stderr, /pod install failed 3 times/);
+});
+
+test("a pod install that fell back to building React Native from source restores Podfile.lock and is retried", (t) => {
+  const lines = ["[ReactNativeCore] No prebuilt artifacts found, reverting to building from source.", "[Hermes] Using the latest commit from 250829098.0.0-stable."];
+  for (const [fallbacks, fallbackLine] of [[2, lines[0]], [3, lines[1]]]) {
+    const { run, read, ios } = stubs(t, { fallbacks, fallbackLine });
+    writeFileSync(join(ios, "Podfile.lock"), "PODS: prebuilt\n");
+    const result = run();
+    assert.equal(result.status, fallbacks === 3 ? 1 : 0, result.stderr);
+    assert.equal(read("tries")[0], "3");
+    assert.deepEqual(read("sleeps"), ["5", "15"]);
+    assert.equal(readFileSync(join(ios, "Podfile.lock"), "utf8"), "PODS: prebuilt\n", "the committed lockfile is back after every fallback");
+    assert.ok(!existsSync(join(ios, "Pods", "Local Podspecs")), "no podspec cached from the source build is left for CocoaPods to reuse");
+    assert.match(result.stderr, /fell back to building from source; put back the committed Podfile\.lock/);
+    if (fallbacks === 3) assert.match(result.stderr, /fell back to building from source 3 times .*the network .*not the lockfile/);
+  }
 });
 
 test("React Native's tarballs in Pods are kept in the shared cache, and cached ones are left alone", (t) => {

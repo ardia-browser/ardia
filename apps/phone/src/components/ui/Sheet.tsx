@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Pressable, StyleSheet, useWindowDimensions, View, type ScrollViewProps, type ViewInstance } from "react-native";
+import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type ScrollViewProps, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -21,11 +21,12 @@ import {
   trayVelocity,
 } from "../../lib/trayMotion";
 import { floatingSheetHalfRest, floatingSheetScale, floatingSheetTravel, halfSheetPosition, sheetDetentAfterDrag, sheetHalfRest } from "../../lib/sheetDetent";
+import { androidSheetLayout, GLASS_SHEET_TOP_GAP, sheetSideInsets } from "../../lib/sheetFrame";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCoverFocus } from "./coverFocus";
 import { reducedFade, reducedMotionMs, tabsMotion, trayMotion, velocityTowards } from "./motion";
 import { useTheme } from "./theme";
-import { concentricRadius, floatingSheetLayout, menuLayout, sheetInk, tabsLayout } from "./tokens";
+import { concentricRadius, floatingPanelLayout, floatingSheetLayout, menuLayout, sheetInk, tabsLayout } from "./tokens";
 import { screenCornerRadius } from "../../state/app/displayCorner";
 import { useReduceMotion, useScreenReader } from "./contrast";
 import { MenuFrostProvider } from "./Menu";
@@ -133,6 +134,7 @@ type Props = {
   halfOpen?: boolean;
   grabber?: boolean;
   floating?: boolean;
+  adaptOnWideWindows?: boolean;
   onExpand?: () => void;
   onShown?: () => void;
   catchUpPingMs?: number;
@@ -140,15 +142,18 @@ type Props = {
 };
 
 export function Sheet(props: Props) {
-  return useDesign() === "material" ? <MaterialSheet open={props.open} onDismiss={props.onDismiss} onTapAway={props.onTapAway} onBack={props.onBack} onHidden={props.onHidden}>{props.children}</MaterialSheet> : <ClassicSheet {...props} />;
+  return useDesign() === "material" ? <MaterialSheet open={props.open} onDismiss={props.onDismiss} onTapAway={props.onTapAway} onBack={props.onBack} onHidden={props.onHidden} adaptOnWideWindows={props.adaptOnWideWindows}>{props.children}</MaterialSheet> : <ClassicSheet {...props} />;
 }
 
-function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wantsHalf = false, grabber: wantsGrabber = false, floating = false, onExpand, onShown, catchUpPingMs, children }: Props) {
+function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wantsHalf = false, grabber: wantsGrabber = false, floating = false, adaptOnWideWindows = true, onExpand, onShown, catchUpPingMs, children }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
+  const { docked, compactFrame } = androidSheetLayout(width, insets.left, insets.right, floatingPanelLayout.inset);
+  const bounded = Platform.OS === "android" && adaptOnWideWindows && docked;
+  const sideInsets = bounded ? sheetSideInsets(width, compactFrame) : { left: insets.left, right: insets.right };
   const halfOpen = wantsHalf || floating;
-  const floatScale = floatingSheetScale(width - insets.left - insets.right, floatingSheetLayout.inset);
+  const floatScale = bounded ? 1 : floatingSheetScale(width - insets.left - insets.right, floatingSheetLayout.inset);
   const shown = useSharedValue(0);
   const panel = useRef<ViewInstance>(null);
   useCoverFocus(panel, open);
@@ -160,7 +165,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
   const atTop = useSharedValue(true);
   const scrolls = useSharedValue(false);
   const native = useMemo(() => Gesture.Native(), []);
-  const settled = floating ? floatingSheetMaxHeight(height, insets.top) : sheetMaxHeight(height, insets.top);
+  const settled = bounded ? Math.max(height - insets.top - GLASS_SHEET_TOP_GAP, 0) : floating ? floatingSheetMaxHeight(height, insets.top) : sheetMaxHeight(height, insets.top);
   const halfRestNow = !halfOpen || screenReader ? 0 : floating ? floatingSheetHalfRest(settled, height, floatingSheetLayout.halfShare, floatScale) : sheetHalfRest(settled, height);
   const halfRest = useSharedValue(halfRestNow);
   const rest = useSharedValue(halfRestNow);
@@ -371,7 +376,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
           reduceMotion={reduceMotion}
           scale={floatScale}
           height={settled}
-          insets={insets}
+          insets={{ ...sideInsets, bottom: insets.bottom }}
           fill={fill ?? (theme.dark ? sheetInk.fill.dark : sheetInk.fill.light)}
           handleInk={theme.tertiaryLabel}
           onEscape={open ? onDismiss : undefined}
@@ -406,8 +411,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
             {
               ...(halfOpen ? { height: settled } : { maxHeight: settled }),
               paddingTop: grabberRoom,
-              left: insets.left,
-              right: insets.right,
+              ...sideInsets,
               paddingBottom: insets.bottom,
               shadowColor: theme.trayShadow,
             },

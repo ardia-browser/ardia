@@ -3905,6 +3905,18 @@ pub(crate) fn decode_webp_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
     }
 }
 
+static IMAGE_DROPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn image_drop_count() -> u64 {
+    IMAGE_DROPS.load(std::sync::atomic::Ordering::Acquire)
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        IMAGE_DROPS.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
 impl Hash for Image {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.id);

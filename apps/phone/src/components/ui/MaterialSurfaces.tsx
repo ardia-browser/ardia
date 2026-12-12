@@ -5,7 +5,9 @@ import { GesturePressable as Pressable } from "./GesturePressable";
 import Animated, { cancelAnimation, interpolateColor, runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { predictiveBack, TRAY_BACK_TRAVEL } from "@ardia/phone-native";
+import { boundedBottomBarSide } from "../../lib/bottomBarSpan";
 import { withAlpha } from "../../lib/color";
+import { androidSheetLayout, expandingSheetFrame } from "../../lib/sheetFrame";
 import { clampedProgress, trayDragDismisses, trayDragOffset, trayExpansionTarget } from "../../lib/trayMotion";
 import { useReduceMotion } from "./contrast";
 import { useCoverFocus } from "./coverFocus";
@@ -134,12 +136,6 @@ export function MaterialSwitchTrack({ value, disabled }: { value: boolean; disab
   );
 }
 
-export const materialSheetFrame = (expanded: number, across: number, sheetWidth: number, width: number, safeLeft: number) => {
-  "worklet";
-  const centred = safeLeft + (across - sheetWidth) / 2;
-  return { left: centred * (1 - expanded), width: sheetWidth + (width - sheetWidth) * expanded };
-};
-
 export const materialSheetMs = (reduceMotion: boolean, entering: boolean) =>
   reduceMotion ? reducedMotionMs(materialDuration.short3) : entering ? materialMotion.sheetEnter.durationMs : materialMotion.sheetExit.durationMs;
 
@@ -152,14 +148,18 @@ export type MaterialSheetSearch = {
   incognito: boolean;
   onBackSwipe: () => void;
 };
-type SheetProps = { open: boolean; onDismiss: () => void; onTapAway?: () => void; onBack?: () => void; onHidden: () => void; expandableList?: ExpandableList; dockedBar?: (spread: SharedValue<number>) => ReactNode; dockedBarReserved?: boolean; dockedBarColor?: string; search?: MaterialSheetSearch; children: ReactNode };
+type SheetProps = { open: boolean; onDismiss: () => void; onTapAway?: () => void; onBack?: () => void; onHidden: () => void; expandableList?: ExpandableList; dockedBar?: (spread: SharedValue<number>) => ReactNode; dockedBarReserved?: boolean; dockedBarColor?: string; adaptOnWideWindows?: boolean; search?: MaterialSheetSearch; children: ReactNode };
 
-export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, expandableList, dockedBar, dockedBarReserved = true, dockedBarColor, search, children }: SheetProps) {
+export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, expandableList, dockedBar, dockedBarReserved = true, dockedBarColor, adaptOnWideWindows = true, search, children }: SheetProps) {
   const { scheme } = useMaterialTheme(search?.incognito);
   const insets = useSafeAreaInsets();
-  const { height, width } = useWindowDimensions();
-  const across = Math.max(width - insets.left - insets.right, 0);
-  const sheetWidth = Math.min(across, materialSize.sheetMaxWidth);
+  const { height, width: windowWidth } = useWindowDimensions();
+  const [hostWidth, setHostWidth] = useState<number | null>(null);
+  const width = adaptOnWideWindows ? windowWidth : (hostWidth ?? windowWidth);
+  const inHost = width !== windowWidth;
+  const layout = androidSheetLayout(width, inHost ? 0 : insets.left, inHost ? 0 : insets.right, adaptOnWideWindows ? undefined : 0);
+  const { compactFrame } = layout;
+  const docked = adaptOnWideWindows && layout.docked;
   const maxHeight = Math.max(0, Math.min(height - insets.top - SHEET_TOP_GAP, expandableList?.compactMaxHeight ?? height));
   const expandable = expandableList !== undefined;
   const listScrollY = expandableList?.scrollY;
@@ -188,9 +188,10 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   }, [searching, reduceMotion]);
   const compact = useDerivedValue(() => {
     if (searchHeight) return searchStartHeight.value + (searchHeight.value - searchStartHeight.value) * searchProgress.value;
-    return expansion.value > 0 ? compactHeight.value : sheetHeight.value;
+    return Math.min(expansion.value > 0 ? compactHeight.value : sheetHeight.value, maxHeight);
   });
-  const liveSheetHeight = useDerivedValue(() => compact.value + (height - compact.value) * expansion.value);
+  const expandedHeight = useDerivedValue(() => docked ? Math.max(compact.value, height - insets.top - SHEET_TOP_GAP) : height);
+  const liveSheetHeight = useDerivedValue(() => compact.value + (expandedHeight.value - compact.value) * expansion.value);
   const resizeStart = useSharedValue(0);
   const resizing = useSharedValue(false);
   const touchStart = useSharedValue({ x: 0, y: 0, inHeader: false });
@@ -249,7 +250,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
     .onTouchesDown((event) => {
       if (!expandable) return;
       const first = event.allTouches[0];
-      if (first) touchStart.value = { x: first.absoluteX, y: first.absoluteY, inHeader: first.y < headerHeight + insets.top * expansion.value };
+      if (first) touchStart.value = { x: first.absoluteX, y: first.absoluteY, inHeader: first.y < headerHeight + (docked ? 0 : insets.top * expansion.value) };
     })
     .onTouchesMove((event, manager) => {
       if (!expandable || resizing.value) return;
@@ -259,6 +260,10 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
       const dy = first.absoluteY - touchStart.value.y;
       if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) manager.fail();
       else if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+        if (docked && dy < 0 && expandedHeight.value - compact.value <= 1) {
+          manager.fail();
+          return;
+        }
         const fromTop = (listScrollY?.value ?? 0) <= 0;
         const changesSheet = touchStart.value.inHeader || (dy < 0 ? expansion.value < 0.99 : fromTop);
         if (changesSheet) manager.activate();
@@ -276,7 +281,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
     .onUpdate((event) => {
       if (expandable) {
         if (!resizing.value) return;
-        const travel = Math.max(height - compact.value, 1);
+        const travel = Math.max(expandedHeight.value - compact.value, 1);
         expansion.value = clampedProgress(resizeStart.value * travel - event.translationY, travel);
       }
       drag.value = !expandable || (resizeStart.value === 0 && event.translationY > 0) ? trayDragOffset(event.translationY) : 0;
@@ -313,32 +318,33 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   const resize = useAnimatedStyle(() => {
     if (!expandable) return {};
     const progress = expansion.value;
-    const radius = materialShape.extraLarge * (1 - progress);
+    const fullscreen = docked ? 0 : progress;
+    const radius = materialShape.extraLarge * (1 - fullscreen);
     return {
       height: searching || progress > 0 ? liveSheetHeight.value : undefined,
       maxHeight: searching || progress > 0 ? height : maxHeight,
-      ...materialSheetFrame(progress, across, sheetWidth, width, insets.left),
-      paddingTop: insets.top * progress,
-      paddingLeft: insets.left * progress,
-      paddingRight: insets.right * progress,
+      ...expandingSheetFrame(compactFrame, width, fullscreen),
+      paddingTop: insets.top * fullscreen,
+      paddingLeft: insets.left * fullscreen,
+      paddingRight: insets.right * fullscreen,
       paddingBottom: searching ? Math.max(insets.bottom, searchKeyboard?.value ?? 0) + materialBottomBar.inset : insets.bottom,
       borderTopLeftRadius: radius,
       borderTopRightRadius: radius,
     };
   });
   const dockedBarBottom = insets.bottom + materialBottomBar.inset + (materialBottomBar.height - materialBottomBar.field) / 2;
+  const dockedBarSide = search?.barSide ?? boundedBottomBarSide(width, insets, materialBottomBar.edge) + materialBottomBar.pad + materialSize.touchTarget + materialBottomBar.gap;
   const dockedBarStyle = useAnimatedStyle(() => {
-    const expanded = expansion.value;
-    const { left: panelLeft, width: panelWidth } = materialSheetFrame(expanded, across, sheetWidth, width, insets.left);
-    const barSide = search?.barSide ?? Math.max(insets.left, insets.right) + materialBottomBar.edge + materialBottomBar.pad + materialSize.touchTarget + materialBottomBar.gap;
+    const expanded = docked ? 0 : expansion.value;
+    const { left: panelLeft, width: panelWidth } = expandingSheetFrame(compactFrame, width, expanded);
     return {
       bottom: dockedBarBottom,
-      left: barSide * (1 - barSpread.value) + (panelLeft + materialBottomBar.edge + insets.left * expanded) * barSpread.value,
-      right: barSide * (1 - barSpread.value) + (width - panelLeft - panelWidth + materialBottomBar.edge + insets.right * expanded) * barSpread.value,
+      left: dockedBarSide * (1 - barSpread.value) + (panelLeft + materialBottomBar.edge + insets.left * expanded) * barSpread.value,
+      right: dockedBarSide * (1 - barSpread.value) + (width - panelLeft - panelWidth + materialBottomBar.edge + insets.right * expanded) * barSpread.value,
     };
   });
   const dockedBarLift = useAnimatedStyle(() => {
-    const dockInset = materialSize.touchTarget + insets.top * expansion.value;
+    const dockInset = materialSize.touchTarget + (docked ? 0 : insets.top * expansion.value);
     const lift = liveSheetHeight.value - dockedBarBottom - materialBottomBar.field - dockInset;
     return {
       transform: [{ translateY: drag.value - lift * (reduceMotion ? 1 : shown.value) }],
@@ -363,7 +369,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
       onLayout={(event) => {
         sheetHeight.value = event.nativeEvent.layout.height;
       }}
-      style={[styles.sheet, { left: insets.left + (across - sheetWidth) / 2, width: sheetWidth, maxHeight: searching ? height : maxHeight, paddingBottom: insets.bottom, backgroundColor: search?.incognito ? scheme.surface : scheme.surfaceContainerLow }, slide, resize]}
+      style={[styles.sheet, { ...compactFrame, maxHeight: searching ? height : maxHeight, paddingBottom: insets.bottom, backgroundColor: search?.incognito ? scheme.surface : scheme.surfaceContainerLow }, slide, resize]}
     >
       {expandable ? grip : <GestureDetector gesture={pull}>{grip}</GestureDetector>}
       {dockedBar && dockedBarReserved ? <View style={styles.dockedBarSpace} /> : null}
@@ -372,7 +378,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   );
   const dockedBarFill = dockedBarReserved ? (dockedBarColor ?? (searching ? scheme.surfaceContainerHighest : undefined)) : undefined;
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents={open ? "box-none" : "none"} collapsable={false} importantForAccessibility={open ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!open}>
+    <View style={StyleSheet.absoluteFill} pointerEvents={open ? "box-none" : "none"} collapsable={false} importantForAccessibility={open ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!open} onLayout={adaptOnWideWindows ? undefined : (event) => setHostWidth(event.nativeEvent.layout.width)}>
       {open ? <FabricCatchUp motion={sheetMotionNow} testID="materialSheetFabricCatchUp" /> : null}
       <Animated.View testID="materialScrim" style={[StyleSheet.absoluteFill, scrim]}>
         <Pressable accessibilityLabel={searching ? "Close Search" : dismissWords.close} style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(scheme.scrim, MATERIAL_STATE.scrim) }]} onPress={() => {

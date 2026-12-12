@@ -98,6 +98,8 @@ pub mod linux_page_keys;
 pub mod linux_update_kind;
 #[cfg(target_os = "linux")]
 pub mod linux_updates;
+#[cfg(test)]
+mod little_ardia_prompts_tests;
 pub mod little_handoff;
 pub mod live;
 pub mod load_focus;

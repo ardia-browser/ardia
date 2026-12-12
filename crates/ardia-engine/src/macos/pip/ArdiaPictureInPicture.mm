@@ -23,7 +23,7 @@ void InstallMenuMonitor() {
                                                   handler:^NSEvent *(NSEvent *event) {
                                                     ArdiaPiPController *controller =
                                                         event.window ? [ArdiaPiPController forWindow:event.window] : nil;
-                                                    if (!controller) return event;
+                                                    if (!controller.acceptsInput) return event;
                                                     [NSMenu popUpContextMenu:[controller menu] withEvent:event forView:controller.overlay];
                                                     return nil;
                                                   }];
@@ -90,6 +90,7 @@ void InstallDragMonitor() {
                                                     if (event.type == NSEventTypeLeftMouseDown) {
                                                       NSWindow *window = event.window;
                                                       ArdiaPiPController *pressed = window ? [ArdiaPiPController forWindow:window] : nil;
+                                                      if (pressed && !pressed.acceptsInput) return nil;
                                                       const BOOL followsCentreClick = ardia_pip_click::TakeCentreClick(gCentreClick, window.windowNumber);
                                                       if ([ArdiaPiPZoom beginEdgeResize:window event:event]) {
                                                         NotePress(window, event, @"edge resize");
@@ -117,6 +118,10 @@ void InstallDragMonitor() {
                                                     }
                                                     ArdiaPiPController *dragged = gDragged;
                                                     if (!dragged) return event;
+                                                    if (!dragged.acceptsInput) {
+                                                      gDragged = nil;
+                                                      return nil;
+                                                    }
                                                     NoteGrabTravel(event);
                                                     if (event.type == NSEventTypeLeftMouseUp) {
                                                       gDragged = nil;
@@ -330,6 +335,11 @@ void RefreshPinchesFromOtherApps() {
 }
 
 BOOL FollowsPinchesFromOtherApps() { return gOtherAppPinchMonitor != nil; }
+
+void CancelPressOn(NSWindow *window) {
+  if (gDragged.window == window) gDragged = nil;
+  if (gCentreClick.window == window.windowNumber) gCentreClick = {};
+}
 
 NSWindow *GrabbedWindow() { return gDragged.window; }
 

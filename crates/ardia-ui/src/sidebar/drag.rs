@@ -4251,7 +4251,7 @@ impl Ghost {
         Ghost {
             window: c.window.id.as_str().to_owned(),
             title: crate::window::chrome::tab_title(tab),
-            favicon: c.favicon(tab),
+            favicon: c.tile_favicon(tab),
             p: *c.p,
             tokens: row_look::tokens_of(c),
             fill: ghost_fill(c),

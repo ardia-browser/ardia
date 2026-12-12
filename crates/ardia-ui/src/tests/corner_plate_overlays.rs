@@ -496,6 +496,7 @@ fn bare_layout_on(width: f32, trailing: bool) -> crate::window::layout::ChromeLa
         peek: 0.0,
         compact: false,
         full_screen: false,
+        titled_by_desktop: false,
         page_full_screen: false,
         has_sidebar: true,
         field_hidden: false,

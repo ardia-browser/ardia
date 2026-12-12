@@ -478,8 +478,8 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn tab_preview(&self, tab_id: &TabId) -> Option<Arc<Image>> {
-        let _ = tab_id;
+    fn tab_preview(&self, tab_id: &TabId, priority: bool) -> Option<Arc<Image>> {
+        let _ = (tab_id, priority);
         None
     }
 

@@ -20,6 +20,30 @@ import org.junit.Test
 
 class RelaySyncStorageTest {
     @Test
+    fun relayUrlsAreJudgedByTheirParsedHost() {
+        for (url in listOf(
+            "https://sync.ardia.dev",
+            "https://sync.ardia.dev/",
+            "http://127.0.0.1:4321",
+            "http://localhost:4321",
+            "http://10.0.2.2:4321",
+        )) {
+            assertTrue(url, RelaySyncClient.isAllowedRelayUrl(url))
+        }
+        for (url in listOf(
+            "https://?x",
+            "https://user@sync.ardia.dev",
+            "http://127.0.0.1:@example.com",
+            "http://localhost:80@relay.example",
+            "http://localhost.example:4321",
+            "http://sync.ardia.dev",
+            "http://192.168.1.5:4321",
+        )) {
+            assertFalse(url, RelaySyncClient.isAllowedRelayUrl(url))
+        }
+    }
+
+    @Test
     fun ed25519MatchesRfc8032Vector1() {
         val seed = hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
         val expectedPub = hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")

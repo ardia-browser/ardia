@@ -101,7 +101,12 @@ impl AppCoordinator {
             "windows" => self.control_windows(params),
             "commands" => match crate::control_methods::params_problem("commands", params, &[]) {
                 Some(problem) => Err(problem),
-                None => Ok(crate::control_tabs::commands_listing()),
+                None => Ok(crate::control_tabs::commands_listing_with(
+                    &self
+                        .plugins_v3()
+                        .map(|manager| manager.declared_commands())
+                        .unwrap_or_default(),
+                )),
             },
             "workspace" => self.control_workspace(params),
             "apply" => self.control_apply(params),

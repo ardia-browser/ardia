@@ -68,6 +68,7 @@ export function useMenuModel(id: string, live = true): MenuModel {
   const tabUrl = useTabs((s) => liveTab(s, id)?.url ?? "");
   const isPrivate = useTabs((s) => liveTab(s, id)?.isPrivate === true);
   const site = usePageUi((s) => s.menuSite);
+  const openInAppUrl = usePageUi((s) => s.menuOpenInAppUrl);
   const levels = usePageUi((s) => s.zoomLevels);
   const translationLanguageName = usePageUi((s) => s.menuTranslation?.languageName ?? null);
   const browserStatus = useDefaultBrowser((s) => s.status);
@@ -89,6 +90,7 @@ export function useMenuModel(id: string, live = true): MenuModel {
     blockedRequests: state.blockedRequests,
     isDefaultBrowser: isDefault,
     canOfferDefaultBrowser: offersDefaultBrowser(browserStatus),
+    canOpenInApp: openInAppUrl !== null && openInAppUrl === url,
     translationLanguageName,
   });
 }

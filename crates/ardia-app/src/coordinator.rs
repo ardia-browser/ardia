@@ -300,6 +300,7 @@ pub struct Bridge {
     pub(crate) link_clicks: HashMap<EngineTabId, bool>,
     pub(crate) link_waits: HashSet<EngineTabId>,
     pub(crate) adopting_offers: HashSet<EngineTabId>,
+    pub(crate) new_tab_offers: HashSet<EngineTabId>,
     pub(crate) link_peeks: HashMap<TabId, std::time::Instant>,
     pub(crate) link_keys_applied: Option<(&'static str, &'static str)>,
     pub(crate) adaptive_dark_sent: Option<crate::adaptive_dark::Plan>,
@@ -1749,7 +1750,24 @@ impl AppCoordinator {
             _ => None,
         };
         let arranged = self.arrangement_before(&action);
+        let click = match &action {
+            Action::ActivateTab { tab } => self.store.read(|state| {
+                let target = state.tab(tab.as_str())?;
+                let from = state.active_tab(target.window_id.as_str())?;
+                Some((Arc::clone(from), self.clock_now()))
+            }),
+            _ => None,
+        };
         let outcome = self.store.dispatch(action)?;
+        if let Some((from, at)) = click
+            && let Some(shown) = self.store.snapshot().active_tab(from.window_id.as_str())
+            && shown.id != from.id
+        {
+            self.bridge
+                .lock()
+                .strip_follow
+                .clicked(&from.window_id, &from.id, &shown.id, at);
+        }
         if let Some(before) = arranged {
             self.remember_move(before);
         }
@@ -3731,6 +3749,7 @@ impl AppCoordinator {
         self.take_quit_attempt(|attempt| attempt.handed_to_engine);
         self.download_quit_holds.lock().clear();
         self.shutting_down.store(false, Ordering::Release);
+        crate::gpu_access::resume(self);
         self.hidden_wake();
         self.wake_lifecycle();
         self.control_quit_cancelled();
@@ -4978,8 +4997,12 @@ impl UiHost for AppCoordinator {
     fn icon_theme_for(&self, tab_id: TabId) -> Option<IconTheme> {
         let state = self.store.snapshot();
         let tab = state.tab(tab_id.as_str())?;
-        if let Some(theme) = self.resting_icon_theme(tab) {
+        let face = ardia_ui::primitives::favicon::pinned_tile_face(tab);
+        if let Some(theme) = self.resting_icon_theme(tab, face.as_ref()) {
             return Some(theme);
+        }
+        if face.is_some() {
+            return Some(IconTheme::Default);
         }
         let cached = self.bridge.lock().icon_themes.get(&tab_id).copied();
         cached.or(tab.live.icon_theme)
@@ -5671,7 +5694,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn open_download(&self, path: String) {
-        self.open_download_file(&path);
+        drop(self.open_download_file(&path));
     }
 
     fn move_to_trash(
@@ -6551,8 +6574,8 @@ impl UiHost for AppCoordinator {
         crate::app_icons::running_app_icon(pid, points)
     }
 
-    fn tab_preview(&self, tab_id: &TabId) -> Option<Arc<gpui::Image>> {
-        self.tab_preview_for(tab_id)
+    fn tab_preview(&self, tab_id: &TabId, priority: bool) -> Option<Arc<gpui::Image>> {
+        self.tab_preview_for(tab_id, priority)
     }
 
     fn safari_access(&self) -> bool {

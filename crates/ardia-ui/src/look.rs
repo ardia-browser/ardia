@@ -456,6 +456,7 @@ impl Look {
         };
         PROFILE_LOOKS.with(|cell| {
             let mut looks = cell.borrow_mut();
+            looks.retain(|id, _| state.profile(id.as_str()).is_some());
             if let Some(look) = looks.get(profile).filter(|look| look.key.same(&key)) {
                 return Rc::clone(look);
             }
@@ -748,5 +749,49 @@ mod tests {
         let look = Look::new(&state, "missing", WindowAppearance::Dark);
         assert_eq!(look.p.card, hsla(look.treatment.content_fill));
         assert!((look.p.card.a - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn deleted_profile_looks_are_pruned_even_when_other_profiles_remain() {
+        use crate::UiHost as _;
+        use ardia_state::Action;
+        PROFILE_LOOKS.with(|cell| cell.borrow_mut().clear());
+        let host = crate::mock::MockUiHost::fresh();
+        let p_a = host
+            .store()
+            .dispatch(Action::CreateProfile {
+                name: "A".into(),
+                color: None,
+                icon: None,
+            })
+            .expect("profile A")
+            .profile
+            .expect("profile A id");
+        let p_b = host
+            .store()
+            .dispatch(Action::CreateProfile {
+                name: "B".into(),
+                color: None,
+                icon: None,
+            })
+            .expect("profile B")
+            .profile
+            .expect("profile B id");
+        let state_before = host.store().snapshot();
+        let base = Look::new(&state_before, "missing", WindowAppearance::Dark);
+        let _ = base.of_profile(&state_before, &p_a);
+        let _ = base.of_profile(&state_before, &p_b);
+        host.store()
+            .dispatch(Action::DeleteProfile {
+                profile: p_a.clone(),
+            })
+            .expect("delete A");
+        let state_after = host.store().snapshot();
+        let _ = base.of_profile(&state_after, &p_b);
+        PROFILE_LOOKS.with(|cell| {
+            let looks = cell.borrow();
+            assert!(!looks.contains_key(&p_a));
+            assert!(looks.contains_key(&p_b));
+        });
     }
 }

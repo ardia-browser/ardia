@@ -15,7 +15,7 @@ import { openFromSettings,
   useBlocking,
   type FilterListInfo,
 } from "../../state/settings/actions";
-import { popSettings, pushSettings } from "../../state/settings/nav";
+import { popSettings, pushSettings, setSettingsLeaveGuard } from "../../state/settings/nav";
 import {
   formatNumber,
   listFacts,
@@ -249,7 +249,7 @@ function AddListSheet({ open, onClose, onHidden }: { open: boolean; onClose: () 
       ? { text: check.message, ink: theme.secondaryLabel }
       : { text: FILTER_LIST_ADDRESS.footer, ink: theme.secondaryLabel };
   return (
-    <Sheet open={open} onDismiss={close} onHidden={onHidden}>
+    <Sheet open={open} onDismiss={close} onHidden={onHidden} adaptOnWideWindows={false}>
       <View style={styles.sheetBar}>
         <View style={styles.sheetSide}>
           <BarButton title={dismissWords.cancel} onPress={close} />
@@ -300,6 +300,7 @@ export function MyFiltersPage() {
   const state = useBlocking((s) => s.state);
   const saved = state?.myFilters ?? "";
   const [draft, setDraft] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const text = draft ?? saved;
   const changed = draft !== null && draft !== saved;
   const [applying, setApplying] = useState(false);
@@ -330,8 +331,26 @@ export function MyFiltersPage() {
   };
   useEffect(() => {
     if (!changed) return;
+    setSettingsLeaveGuard((proceed) => {
+      dismissKeyboard();
+      setConfirmation({
+        title: "Discard filter changes?",
+        message: "Apply or revert your edits before leaving My Filters.",
+        action: "Discard",
+        destructive: true,
+        run: () => {
+          setDraft(null);
+          setSettingsLeaveGuard(null);
+          proceed();
+        },
+      });
+      return true;
+    });
     const back = BackHandler.addEventListener("hardwareBackPress", () => true);
-    return () => back.remove();
+    return () => {
+      setSettingsLeaveGuard(null);
+      back.remove();
+    };
   }, [changed]);
   return (
     <SettingsPage
@@ -371,6 +390,7 @@ export function MyFiltersPage() {
         </Press>
       </View>
       <Animated.View style={lift} />
+      {confirmation ? <ConfirmSheet confirmation={confirmation} onClose={() => setConfirmation(null)} /> : null}
     </SettingsPage>
   );
 }

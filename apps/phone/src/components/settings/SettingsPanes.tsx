@@ -13,7 +13,7 @@ import { useTabs } from "../../state/tabs/store";
 import { usePreferences } from "../../state/settings/hooks";
 import { setClearsDataOnExit } from "../../state/privacy/store";
 import { CLEAR_ON_EXIT_COPY } from "../../state/privacy/copy";
-import { popSettings, pushSettings, settingsRouteOffered, type SettingsRoute } from "../../state/settings/nav";
+import { popSettings, pushSettings, settingsRouteOffered, type SettingsCategory, type SettingsRoute } from "../../state/settings/nav";
 import { AUTO_ARCHIVE_INTERVALS, autoArchiveTitle, type AutoArchiveInterval } from "../../state/tabs/tabModels";
 import { PHONE_SHARING_COPY } from "../../lib/telemetryCopy";
 import { TABS_STYLE_FOOTER } from "../../lib/appearance";
@@ -57,13 +57,13 @@ const APP_LINKS = [
 
 const INTERVALS = (Object.keys(AUTO_ARCHIVE_INTERVALS) as AutoArchiveInterval[]).map((id) => ({ id, title: autoArchiveTitle(id) }));
 
-export function SettingsPaneList() {
+export function SettingsPaneList({ sidebar, selected, onSelect }: { sidebar: boolean; selected: SettingsCategory | null; onSelect: (page: SettingsCategory) => void }) {
   const panes = SETTINGS_PANES.filter(paneShown);
   const updateDot = useUpdateDot();
   return (
     <Group>
       {panes.map((pane, index) => (
-        <NavRow key={pane.page} title={pane.title} icon={pane.icon} tint={pane.tint} dot={pane.page === "general" && updateDot} divider={index < panes.length - 1} onPress={() => pushSettings({ page: pane.page })} />
+        <NavRow key={pane.page} title={pane.title} icon={pane.icon} tint={pane.tint} dot={pane.page === "general" && updateDot} chevron={!sidebar} selected={sidebar ? pane.page === selected : undefined} divider={index < panes.length - 1} onPress={() => onSelect(pane.page)} />
       ))}
     </Group>
   );

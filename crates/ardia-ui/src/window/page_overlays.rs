@@ -2613,6 +2613,7 @@ mod tests {
             peek,
             compact: false,
             full_screen: false,
+            titled_by_desktop: false,
             page_full_screen: false,
             has_sidebar: true,
             field_hidden: false,

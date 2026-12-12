@@ -1057,33 +1057,36 @@ fn blocked_main(start_ns: u64, end_ns: u64, us: u64, name: &'static str, period:
 
 #[cfg(target_os = "macos")]
 pub(crate) fn main_busy_began_now() {
-    main_busy_began_reading(now_ns);
+    main_busy_began_reading(now_ns, |_| now_ns());
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn main_busy_began_reading(clock: impl FnOnce() -> u64) {
+fn main_busy_began_reading(clock: impl FnOnce() -> u64, after: impl FnOnce(u64) -> u64) {
     let period = current_period();
     let at_ns = clock();
     INPUT_WAIT_NS.store(0, Relaxed);
     take_culprit();
     BUSY_PERIOD.store(period, Relaxed);
-    BUSY_SINCE_NS.store(at_ns, Relaxed);
-    freeze::busy_began();
+    BUSY_SINCE_NS.store(at_ns, SeqCst);
+    freeze::busy_began(at_ns, after(at_ns));
 }
 
 #[cfg(test)]
 pub(crate) fn main_busy_began(at_ns: u64) {
-    main_busy_began_reading(|| at_ns);
+    main_busy_began_reading(|| at_ns, |at| at);
 }
 
 #[cfg(test)]
 pub(crate) fn main_busy_began_while_a_period_begins() -> u64 {
     let mut began = 0;
-    main_busy_began_reading(|| {
-        began = now_ns();
-        period_began_at(began);
-        began
-    });
+    main_busy_began_reading(
+        || {
+            began = now_ns();
+            period_began_at(began);
+            began
+        },
+        |at| at,
+    );
     began
 }
 
@@ -1111,7 +1114,10 @@ fn action_in_flight() -> &'static str {
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn main_busy_ended(at_ns: u64) {
-    let since = BUSY_SINCE_NS.swap(0, Relaxed);
+    let since = BUSY_SINCE_NS.swap(0, SeqCst);
+    if since != 0 {
+        freeze::busy_ended(at_ns);
+    }
     if since == 0 || at_ns <= since {
         take_culprit();
         return;

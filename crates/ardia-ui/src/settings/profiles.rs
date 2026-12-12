@@ -1214,8 +1214,9 @@ impl RenderOnce for ProfileTray {
                             let raw = event.delta.pixel_delta(window.line_height());
                             let mut locked = raw;
                             if event.delta.precise() {
+                                let now = cx.background_executor().now();
                                 gesture.update(cx, |motion, _| {
-                                    motion.gesture.filter(&mut locked, event.touch_phase)
+                                    motion.gesture.filter(&mut locked, event.touch_phase, now)
                                 });
                             }
                             if scroll.max_offset().x > Pixels::ZERO && claims_sideways(raw, locked)
@@ -1420,6 +1421,7 @@ mod tests {
 
     fn claims(gesture: &[(f32, f32)]) -> Vec<bool> {
         let mut lock = OngoingScroll::default();
+        let at = motion_clock::now();
         gesture
             .iter()
             .enumerate()
@@ -1431,7 +1433,7 @@ mod tests {
                 } else {
                     gpui::TouchPhase::Moved
                 };
-                lock.filter(&mut locked, phase);
+                lock.filter(&mut locked, phase, at);
                 claims_sideways(raw, locked)
             })
             .collect()

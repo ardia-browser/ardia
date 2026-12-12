@@ -92,6 +92,8 @@ mod macos {
         }
         if std::env::args().any(|arg| arg == "--layout-cycle") {
             layout_cycle::run();
+            a11y_window_teardown_preserves_kvo_observers();
+            windows_keep_key_appearance_while_the_app_is_inactive();
             appearance_change_defers_callback_and_coalesces_repeated_notices();
             resize_places_traffic_lights_before_the_pass_commits();
             traffic_lights_hold_still_while_a_sheet_is_attached();

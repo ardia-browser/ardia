@@ -1378,10 +1378,8 @@ impl MacWindow {
         let (focus, show, fast_popup) = crate::fast::anchored_popup::prepare(&kind, focus, show);
         let fast_renderer_context = renderer_context.clone();
         autoreleasepool(|_| unsafe {
-            if let Some(host) = host_window
-                && hosted::window_state(host.window_ptr().cast()).is_some()
-            {
-                anyhow::bail!("this NSWindow already hosts a GPUI window");
+            if let Some(host) = host_window {
+                hosted::prepare(host.window_ptr().cast())?;
             }
             let renderer = renderer::new_renderer(
                 renderer_context.clone(),

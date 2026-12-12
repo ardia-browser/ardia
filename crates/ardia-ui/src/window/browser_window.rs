@@ -154,9 +154,9 @@ pub struct BrowserWindowView {
     new_tab_linger_task: Option<Task<()>>,
     glow_end_task: Option<(Instant, Task<()>)>,
     page_focus: Option<PageFocusWait>,
-    commit_refocus_after_menu: Vec<TabId>,
-    commit_refocus_in_flight: Vec<TabId>,
-    menu_overlay_active: bool,
+    pub(crate) commit_refocus_after_menu: Vec<TabId>,
+    pub(crate) commit_refocus_in_flight: Vec<TabId>,
+    pub(crate) menu_overlay_active: bool,
     extension_home_shown: Option<TabId>,
     clicked_page: Option<(TabId, String)>,
     rename_opened_by_press: bool,
@@ -172,7 +172,7 @@ pub struct BrowserWindowView {
     pane_hover: Option<TabId>,
     sidebar_state: Option<(Arc<BrowserState>, Rc<Sections>)>,
     applied_revision: u64,
-    gpui_window: gpui::WindowId,
+    pub(crate) gpui_window: gpui::WindowId,
     focus_watch: HashMap<TabId, (gpui::NativeViewId, Subscription)>,
     mounted_viewports: Vec<TabId>,
     stock_attached: Vec<TabId>,
@@ -838,11 +838,8 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("tab_switcher_menu_releases");
             self.run_command(crate::sidebar::tab_switcher::COMMIT_ID, window, cx);
         }
-        if topics.contains(HostTopics::MENU_CLOSED)
-            && !self.removed
-            && !self.commit_refocus_after_menu.is_empty()
-        {
-            self.retry_commit_refocus_after_menu(window, cx);
+        if topics.contains(HostTopics::MENU_CLOSED) && !self.removed {
+            self.retry_page_focus_after_menu(window, cx);
         }
         let switcher_only =
             HostTopics::PICTURES | HostTopics::MENU_CLOSED | HostTopics::PAGE_PRESSED;
@@ -1190,7 +1187,14 @@ impl BrowserWindowView {
                 {
                     ardia_telemetry::counts::count("page_focus_returns_after_bar");
                 }
-                self.refocus_page(window, cx);
+                if self.menu_or_prompt_holds_keys() {
+                    self.focus_tab = None;
+                    if self.panel.input.focus_handle(cx).is_focused(window) {
+                        window.focus(&self.focus, cx);
+                    }
+                } else {
+                    self.refocus_page(window, cx);
+                }
             }
         }
         self.sync_hero(window, cx);
@@ -1827,7 +1831,7 @@ impl BrowserWindowView {
                     cx.notify();
                 }
             }
-            Msg::NativeMenuClosed => self.retry_commit_refocus_after_menu(window, cx),
+            Msg::NativeMenuClosed => self.retry_page_focus_after_menu(window, cx),
             Msg::EditPinnedUrl(tab) => {
                 let state = Arc::clone(&self.state);
                 crate::popovers::pin_prompts::edit_pinned_url(
@@ -2088,6 +2092,10 @@ impl BrowserWindowView {
             && self.state.shown_peek(self.window_id.as_str()).is_none()
             && !crate::sidebar::tab_switcher::is_open(self.window_id.as_str())
         {
+            if self.menu_or_prompt_holds_keys() {
+                self.focus_tab = None;
+                return;
+            }
             ardia_telemetry::counts::count("page_focus_returns_to_page");
             self.refocus_page(window, cx);
         }
@@ -3714,57 +3722,12 @@ impl BrowserWindowView {
         }
     }
 
-    fn menu_blocks_commit_focus(&self) -> bool {
-        self.ui.menu.is_some()
-            || self.menu_overlay_active
-            || crate::window::hover_hold::native_menu_shown_in(self.gpui_window)
-            || self.host.native_menu_open()
-    }
-
-    fn defer_commit_refocus_or_leave_to_chrome(&mut self, tab: TabId) {
-        if self.removed || !self.menu_blocks_commit_focus() {
-            ardia_telemetry::counts::count("page_focus_after_commit_left_to_chrome");
-        } else if !self.commit_refocus_after_menu.contains(&tab) {
-            self.commit_refocus_after_menu.push(tab);
-        }
-    }
-
-    fn schedule_commit_refocus(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page_keeps_keys_after_commit(&tab, window, cx) {
-            self.focus_committed_page(tab, window, cx);
-        } else {
-            self.defer_commit_refocus_or_leave_to_chrome(tab);
-        }
-    }
-
-    fn retry_commit_refocus_after_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.removed
-            || self.menu_blocks_commit_focus()
-            || self.commit_refocus_after_menu.is_empty()
-        {
-            return;
-        }
-        let pending = std::mem::take(&mut self.commit_refocus_after_menu);
-        for tab in pending {
-            self.schedule_commit_refocus(tab, window, cx);
-        }
-    }
-
-    fn refocus_committed_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for tab in self.host.take_pages_to_refocus(&self.window_id) {
-            self.schedule_commit_refocus(tab, window, cx);
-        }
-    }
-
-    fn take_commit_refocus_in_flight(&mut self, tab: &TabId) -> bool {
-        let Some(index) = self.commit_refocus_in_flight.iter().position(|t| t == tab) else {
-            return false;
-        };
-        self.commit_refocus_in_flight.swap_remove(index);
-        true
-    }
-
-    fn focus_committed_page(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_committed_page(
+        &mut self,
+        tab: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.commit_refocus_in_flight.push(tab.clone());
         let view = cx.weak_entity();
         window.on_next_frame(move |window, _| {
@@ -3792,7 +3755,12 @@ impl BrowserWindowView {
         window.refresh();
     }
 
-    fn page_keeps_keys_after_commit(&self, tab: &TabId, window: &Window, cx: &App) -> bool {
+    pub(crate) fn page_keeps_keys_after_commit(
+        &self,
+        tab: &TabId,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
         let holds_focus = self
             .natives
             .focus_handle(tab, cx)
@@ -3987,9 +3955,15 @@ impl BrowserWindowView {
         }));
     }
 
-    fn restore_page_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn restore_page_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.active_tab().map(|tab| tab.id.clone());
         if active == self.focus_tab {
+            return;
+        }
+        if self.menu_or_prompt_holds_keys() {
+            if self.chrome_free_for_page(window, cx) {
+                window.focus(&self.focus, cx);
+            }
             return;
         }
         self.focus_tab = active;
@@ -5953,11 +5927,13 @@ impl BrowserWindowView {
             crate::popovers::context_menu::present_native(&chrome, &target, window, cx);
         }
         self.menu_overlay_active = self.ui.menu.is_some();
-        if !self.commit_refocus_after_menu.is_empty() && !self.menu_blocks_commit_focus() {
+        if (overlay_just_closed || !self.commit_refocus_after_menu.is_empty())
+            && !self.menu_blocks_commit_focus()
+        {
             let view = cx.weak_entity();
             window.defer(cx, move |window, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.retry_commit_refocus_after_menu(window, cx);
+                    this.retry_page_focus_after_menu(window, cx);
                 });
             });
         }

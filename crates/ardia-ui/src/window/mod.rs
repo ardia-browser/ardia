@@ -16,6 +16,7 @@ pub mod full_screen_restore;
 pub mod hover_hold;
 pub mod layout;
 pub mod leaving_key;
+pub mod menu_refocus;
 pub mod motion;
 pub mod native_views;
 pub mod new_tab_linger;

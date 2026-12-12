@@ -47,7 +47,7 @@ pub(super) fn focus_code(
     window: &mut Window,
     cx: &mut Context<SettingsWindowView>,
 ) {
-    let input = cx.new(|cx| TextInput::new("6-character code", cx));
+    let input = cx.new(|cx| TextInput::new("6-character code", cx).tab_to_next());
     let style = crate::primitives::text_input::text_field_style(&view.look);
     input.update(cx, |input, cx| input.set_style(style, cx));
     view.sync.pairing.watch = Some(cx.subscribe_in(

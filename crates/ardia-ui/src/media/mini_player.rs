@@ -697,6 +697,9 @@ pub fn mini_player(
     let controls_x = WIDTH - INSET - CONTROLS_WIDTH;
     let tracks = session.now.has_track_controls();
     let call = session.now.is_call(c.host.media_access(&tab.id));
+    if call {
+        crate::media::volume::release(&key);
+    }
     let icons = transport_icons(&session.now);
     let title = if session.now.title.is_empty() {
         tab.display_title()
@@ -713,7 +716,7 @@ pub fn mini_player(
     let video = session.now.has_video || c.host.media_pip_open(&tab.id);
     let pill_room = if video { SMALL_BUTTON + SEEK_GAP } else { 0.0 };
     prune_pills(&format!("mini:{}", c.window.id), |id| {
-        c.state.tab(id.as_str()).is_some()
+        c.state.tab(id.as_str()).is_some() && c.host.media_session(id).is_some()
     });
     let open = pill_openness(&key, &tab.id, motion_clock::now());
     let act = |action: MediaAction| {

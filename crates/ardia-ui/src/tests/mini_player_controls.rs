@@ -647,3 +647,165 @@ fn a_focused_slider_dragged_off_the_card_leaves_no_hold_after_the_card_fades(
         "a later hover still opens the card"
     );
 }
+
+fn press_slider(browser: &Browser, cx: &mut TestAppContext, level: f32) -> Bounds<Pixels> {
+    let resting = pill(browser, cx);
+    move_to(browser, cx, resting.center());
+    for _ in 0..16 {
+        tick(browser, cx, 16);
+    }
+    let track = browser
+        .bounds(cx, "mini-player-volume-track")
+        .expect("the slider shows");
+    let at = point(track.left() + track.size.width * level, track.center().y);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    track
+}
+
+fn volumes_sent(browser: &Browser) -> Vec<f64> {
+    browser
+        .host
+        .calls()
+        .iter()
+        .filter_map(|call| match call {
+            HostCall::MediaAction {
+                action: crate::media::session::MediaAction::SetVolume(level),
+                ..
+            } => Some(*level),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn turning_into_a_call_releases_the_hover_players_pill(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    open_hover_player(&browser, cx, &tab);
+    press_slider(&browser, cx, 0.5);
+    assert!(mini_held(&browser));
+    let key = key(&browser, &tab);
+    assert_eq!(crate::media::volume::kept_pills(&key), 1);
+
+    browser.host.set_media_access(
+        &tab,
+        crate::host_data::MediaCapture {
+            camera: true,
+            microphone: true,
+            screen: false,
+        },
+    );
+    tick(&browser, cx, 16);
+    assert!(
+        browser
+            .bounds(cx, leaked(format!("{key}:call-mute")))
+            .is_some(),
+        "the player switched to call controls"
+    );
+    assert!(!mini_held(&browser), "call controls drop the pill's hold");
+    assert_eq!(
+        crate::media::volume::kept_pills(&key),
+        0,
+        "and its motion, so nothing stays dimmed"
+    );
+}
+
+#[gpui::test]
+fn interrupting_the_card_mid_drag_at_zero_keeps_the_level_to_come_back_to(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    browser
+        .host
+        .set_now_playing(&tab, Some(report(true, 0.8)), now_ms());
+    rest(&browser, cx);
+    open_hover_player(&browser, cx, &tab);
+    let track = press_slider(&browser, cx, 0.3);
+    let past_left = point(track.left() - px(4.), track.center().y);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(past_left, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(tab_muted(&browser, &tab), "reaching 0 mutes the tab");
+    assert_eq!(volumes_sent(&browser), vec![0.3]);
+
+    let window = browser.window.as_str().to_owned();
+    browser
+        .handle
+        .update(cx, |_, window_ref, cx| {
+            crate::sidebar::hover_card::interrupt(&window, window_ref, cx)
+        })
+        .expect("the window is open");
+    tick(&browser, cx, 16);
+    assert_eq!(
+        volumes_sent(&browser),
+        vec![0.3, 0.8],
+        "the interrupted drag puts back the level it started from"
+    );
+    assert!(tab_muted(&browser, &tab));
+    assert!(!mini_held(&browser));
+}
+
+#[gpui::test]
+fn a_session_ending_under_a_shown_card_drops_its_pill_motion(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    open_hover_player(&browser, cx, &tab);
+    let resting = pill(&browser, cx);
+    move_to(&browser, cx, resting.center());
+    tick(&browser, cx, 16);
+    let owner = format!("mini:{}", browser.window);
+    assert_eq!(crate::media::volume::kept_pills(&owner), 1);
+    browser.host.set_now_playing(&tab, None, now_ms());
+    for _ in 0..4 {
+        tick(&browser, cx, 16);
+    }
+    assert_eq!(
+        crate::media::volume::kept_pills(&owner),
+        0,
+        "an ended session keeps no pill record"
+    );
+}
+
+#[gpui::test]
+fn a_leave_timer_started_before_the_slider_took_focus_never_dismisses_it(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    open_hover_player(&browser, cx, &tab);
+    let tile = browser
+        .bounds(cx, leaked(format!("tile:{}", tab.as_str())))
+        .expect("the tile");
+    browser
+        .handle
+        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
+        .expect("the window is open");
+    cx.run_until_parked();
+    move_to(&browser, cx, point(tile.right() + px(2.), tile.center().y));
+    let mut steps = 0;
+    while !slider_focused(&browser, cx) {
+        browser
+            .handle
+            .update(cx, |_, window, cx| window.focus_next(cx))
+            .expect("the window is open");
+        cx.run_until_parked();
+        browser.redraw(cx);
+        steps += 1;
+        assert!(steps < 300, "focus order reaches the hover player's slider");
+    }
+    browser.redraw(cx);
+    assert!(mini_held(&browser), "the focused slider holds the card");
+    for _ in 0..30 {
+        tick(&browser, cx, 16);
+    }
+    assert!(
+        browser.bounds(cx, "mini-player").is_some(),
+        "the leave timer that started before focus arrived leaves the card up"
+    );
+}

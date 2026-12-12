@@ -35,6 +35,7 @@ struct VolumeState {
 
 crate::window::forget::window_state! {
     static VOLUMES: HashMap<String, VolumeState> where owned;
+    static DRAG_HOSTS: HashMap<String, Arc<dyn UiHost>> where owned;
 }
 
 fn state_of(key: &str) -> VolumeState {
@@ -60,16 +61,38 @@ pub fn held_under(owner: &str) -> bool {
 
 pub fn release_under(owner: &str) {
     let prefix = format!("{owner}:");
-    VOLUMES.with(|v| {
-        for (key, state) in v.borrow_mut().iter_mut() {
-            if key.starts_with(&prefix) {
+    release_where(|key| key.starts_with(&prefix));
+    prune_pills(owner, |_| false);
+}
+
+pub fn release(key: &str) {
+    release_where(|at| at == key);
+    prune_pills(key, |_| false);
+}
+
+fn release_where(matches: impl Fn(&str) -> bool) {
+    let dropped: Vec<(String, VolumeState)> = VOLUMES.with(|v| {
+        v.borrow_mut()
+            .iter_mut()
+            .filter(|(key, _)| matches(key))
+            .map(|(key, state)| {
+                let held = state.clone();
                 state.drag = None;
                 state.tab = None;
                 state.restore = None;
                 state.focused = false;
-            }
-        }
+                (key.clone(), held)
+            })
+            .collect()
     });
+    for (key, held) in dropped {
+        let host = DRAG_HOSTS.with(|hosts| hosts.borrow_mut().remove(&key));
+        if let (Some(host), Some(level), Some(tab)) = (host, held.drag, held.tab)
+            && level <= 0.0
+        {
+            set_volume(&host, &tab, level, true, held.restore);
+        }
+    }
 }
 
 pub fn note_focus(key: &str, focused: bool) -> bool {
@@ -83,6 +106,7 @@ pub fn note_focus(key: &str, focused: bool) -> bool {
 }
 
 pub fn end_drag(key: &str) {
+    DRAG_HOSTS.with(|hosts| hosts.borrow_mut().remove(key));
     VOLUMES.with(|v| {
         if let Some(state) = v.borrow_mut().get_mut(key) {
             state.drag = None;
@@ -535,6 +559,11 @@ impl RenderOnce for VolumePill {
                             s.drag = Some(level);
                             s.tab = Some(press_tab.clone());
                             s.restore = page_volume.and_then(volume_level);
+                        });
+                        DRAG_HOSTS.with(|hosts| {
+                            hosts
+                                .borrow_mut()
+                                .insert(press_key.clone(), Arc::clone(&press_host))
                         });
                         set_volume(&press_host, &press_tab, level, false, page_volume);
                         window.refresh();

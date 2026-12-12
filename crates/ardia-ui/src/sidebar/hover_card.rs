@@ -580,7 +580,7 @@ fn row_hovered(
                     !pointer_in_card(s, window.mouse_position())
                         && !s.aiming
                         && s.shown.as_ref().is_some_and(|x| x.generation == generation)
-                });
+                }) && !mini_held(&key);
                 if stale {
                     dismiss(&key, window, cx);
                 }
@@ -695,7 +695,7 @@ fn hold_for_aim(
                     }
                     (current, pointer_in_card(s, window.mouse_position()))
                 });
-                if !current || on_card {
+                if !current || on_card || mini_held(&key) {
                     return;
                 }
                 ardia_telemetry::counts::count("hover_card_aim_holds_ended");

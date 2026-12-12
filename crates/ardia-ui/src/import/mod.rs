@@ -350,10 +350,21 @@ impl ImportWindowView {
             return;
         };
         let after_run = *after_run;
+        let answered = self.progress.as_ref().and_then(|progress| {
+            let notice = progress.search_engine.clone().filter(|n| !n.offered)?;
+            Some((progress.run, notice))
+        });
         self.progress = self
             .host
             .import_progress()
             .filter(|progress| Some(progress.run) != after_run);
+        if let Some((run, notice)) = answered
+            && let Some(progress) = self.progress.as_mut()
+            && progress.run == run
+            && progress.search_engine.as_ref().is_some_and(|n| n.offered)
+        {
+            progress.search_engine = Some(notice);
+        }
     }
 
     fn sync(&mut self, _: Topics, window: &mut Window, cx: &mut Context<Self>) {

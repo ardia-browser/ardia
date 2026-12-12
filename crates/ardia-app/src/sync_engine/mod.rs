@@ -20,6 +20,8 @@ mod crash_tests;
 #[cfg(all(test, unix))]
 mod growth_invariants;
 #[cfg(all(test, unix))]
+mod phone_interop_tests;
+#[cfg(all(test, unix))]
 mod rebase_tests;
 #[cfg(all(test, unix))]
 mod settings_commit_tests;

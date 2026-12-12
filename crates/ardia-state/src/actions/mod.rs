@@ -1042,7 +1042,11 @@ impl BrowserState {
         let Action::UpdatePage { tab: id, update } = action else {
             return false;
         };
-        if update.url.is_some() || update.engine_tab_id.is_some() || update.requested.is_some() {
+        if update.url.is_some()
+            || update.engine_tab_id.is_some()
+            || update.requested.is_some()
+            || update.opened_by_page.is_some()
+        {
             return false;
         }
         if self.settings.share_tabs_across_windows

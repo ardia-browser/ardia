@@ -72,6 +72,8 @@ pub trait V3Env: Send + Sync {
 
     fn changed(&self);
 
+    fn command_line_migrated(&self) {}
+
     fn theme_stale(&self) {}
 
     fn toast(&self, title: &str, message: &str);
@@ -383,6 +385,10 @@ impl V3Env for CoordinatorV3Env {
                 engine_reply(c, "ac_cli_devtools_close", profile, args, Ok, done);
             }
         });
+    }
+
+    fn command_line_migrated(&self) {
+        self.with(|c| c.restore_migrated_control());
     }
 
     fn changed(&self) {

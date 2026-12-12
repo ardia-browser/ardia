@@ -97,7 +97,16 @@ pub fn record_v2(data: &Path, approved: &str) {
 }
 
 pub fn install_v2(bench: &Bench) -> String {
-    let text = r#"{"manifest":2,"name":"cli","version":"1.0.0","official":true,"contributes":{"programs":[{"name":"ardia"}]}}"#;
+    install_v2_with_control(bench, true)
+}
+
+fn install_v2_with_control(bench: &Bench, control: bool) -> String {
+    let text = serde_json::json!({
+        "manifest": 2, "name": "cli", "version": "0.7.0", "official": true,
+        "permissions": {"control": control},
+        "contributes": {"programs": [{"name": "ardia"}]}
+    })
+    .to_string();
     let bytes = gz(&tar(&[
         Entry {
             path: "cli/",
@@ -107,7 +116,10 @@ pub fn install_v2(bench: &Bench) -> String {
         },
         file("cli/plugin.json", text.as_bytes()),
     ]));
-    let legacy = pin_entry("cli", &bytes);
+    let legacy = PinEntry {
+        version: "0.7.0".into(),
+        ..pin_entry("cli", &bytes)
+    };
     let archive = bench.scratch.root.join("cli-v2.tar.gz");
     std::fs::write(&archive, &bytes).unwrap();
     let store = Store::new(bench.data.join(OFFICIAL_FOLDER));
@@ -126,7 +138,7 @@ pub fn install_v2(bench: &Bench) -> String {
         pinned.trusted.push(legacy.sha256.clone());
     }
     bench.manager.set_official_catalog(catalog);
-    approval_hash(text, &folder_id(&legacy.sha256))
+    approval_hash(&text, &folder_id(&legacy.sha256))
 }
 
 pub fn approve_v2(bench: &Bench) {
@@ -296,6 +308,54 @@ fn updates_download_only_when_the_catalog_moves_and_verify_every_time() {
     assert_eq!(updated.version, "1.1.0");
     assert_eq!(updated.previous.as_deref(), Some("1.0.0"));
     assert!(bench.manager.is_verified_official("cli"));
+}
+
+#[test]
+fn command_line_migration_restores_control_unless_the_person_stopped_it() {
+    for (control, stopped) in [(true, true), (false, false), (true, false)] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let mut bench = bench();
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("cli-migration"),
+        ));
+        let app = crate::coordinator::AppCoordinator::new(
+            store,
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig::default(),
+        );
+        if stopped {
+            app.stop_program_control_now();
+        }
+        bench.manager = super::super::create(&app, &bench.data, true);
+        bench
+            .manager
+            .set_program_places(Ok(super::super::programs::v3_places(
+                bench.scratch.places.clone(),
+            )));
+        *app.plugins_v3.lock() = Some(Arc::clone(&bench.manager));
+        let good = archive("1.0.0", "");
+        bench.manager.set_official_catalog(vec![entry(&good, None)]);
+        let approval = install_v2_with_control(&bench, control);
+        record_v2(&bench.data, &approval);
+        bench
+            .manager
+            .set_official_transport(Some(Arc::new(Served(good))));
+        bench.manager.start();
+        assert!(bench.manager.is_running("cli"));
+        assert_eq!(app.program_control_on(), control && !stopped);
+        assert_eq!(
+            app.store()
+                .snapshot()
+                .settings_meta
+                .chosen_here(crate::program_control::CONTROL_KEY),
+            stopped
+        );
+        app.retire_plugins_v3();
+    }
 }
 
 #[test]

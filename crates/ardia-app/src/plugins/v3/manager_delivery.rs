@@ -197,7 +197,15 @@ impl Manager {
             ardia_telemetry::counts::count("plugin_v3_official_cancelled");
             return Err(CANCELLED.to_owned());
         }
-        self.migrate_official_v2(name)?;
+        match self.migrate_official_v2(name)? {
+            Migration::NeedsReview(reason) => {
+                log::warn!(target: "ardia_app::plugins::v3", "{name} didn't migrate: {reason}");
+            }
+            Migration::NotApproved if migrate::legacy_enabled(&self.config.data_dir, name) => {
+                log::warn!(target: "ardia_app::plugins::v3", "{name} needs approval again. Review it in Settings › Plugins.");
+            }
+            _ => {}
+        }
         Ok(delivered)
     }
 
@@ -234,6 +242,11 @@ impl Manager {
             || (outcome == Migration::Already && !self.is_running(name));
         if should_start && !self.refuses_in_safe_mode() {
             self.enable_locked(name)?;
+            if outcome == Migration::Migrated
+                && approved == migrate::LegacyApproval::ApprovedWithControl
+            {
+                self.env.command_line_migrated();
+            }
             self.env.changed();
         }
         Ok(outcome)

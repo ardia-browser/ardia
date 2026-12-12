@@ -956,6 +956,7 @@ impl LittleArdiaWindowView {
             &mut self.toast_hold,
             &mut self.toast_stack,
             Self::toast_deadline_reached,
+            Self::toast_left,
             cx,
         );
     }

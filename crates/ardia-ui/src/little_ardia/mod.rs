@@ -283,6 +283,7 @@ impl LittleArdiaWindowView {
             window.remove_window();
             return;
         };
+        self.sync_find(&little, cx);
         self.schedule_toasts(cx);
         let full_page = self
             .state

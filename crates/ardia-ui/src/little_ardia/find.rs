@@ -8,7 +8,9 @@ use gpui::{
 
 use super::LittleArdiaWindowView;
 use crate::HostCommand;
-use crate::content::find_bar::{FIND_TOP, FindPane, ReplaceRow, find_bar, find_font};
+use crate::content::find_bar::{
+    FIND_TOP, FindPane, ReplaceDrafts, ReplaceRow, find_bar, find_font,
+};
 use crate::msg::FindMsg;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
 use crate::scale::px;
@@ -18,6 +20,7 @@ use crate::window::layout::Rect;
 pub struct LittleFind {
     pub input: Entity<TextInput>,
     pub replace: Entity<TextInput>,
+    drafts: ReplaceDrafts,
     scroll: gpui::ScrollHandle,
 }
 
@@ -26,6 +29,7 @@ impl LittleFind {
         LittleFind {
             input: cx.new(|cx| TextInput::new(crate::content::find_bar::FIND_PLACEHOLDER, cx)),
             replace: cx.new(|cx| TextInput::new(crate::content::find_bar::REPLACE_PLACEHOLDER, cx)),
+            drafts: ReplaceDrafts::default(),
             scroll: gpui::ScrollHandle::new(),
         }
     }
@@ -73,6 +77,32 @@ pub fn little_find_bar(
 }
 
 impl LittleArdiaWindowView {
+    pub(super) fn sync_find(
+        &mut self,
+        little: &ardia_state::windows::BrowserWindow,
+        cx: &mut Context<Self>,
+    ) {
+        let live = little.active_tab();
+        let Some(draft) =
+            self.find
+                .drafts
+                .sync(self.find.replace.read(cx).text(), live, &little.tab_ids)
+        else {
+            return;
+        };
+        let query = live
+            .and_then(|id| self.state.tab(id.as_str()))
+            .map(|tab| tab.live.find.query.clone())
+            .unwrap_or_default();
+        self.find
+            .input
+            .update(cx, |input, cx| input.reset_text(query, cx));
+        self.find
+            .replace
+            .update(cx, |input, cx| input.reset_text(draft, cx));
+        self.find.scroll.set_offset(Default::default());
+    }
+
     fn find_style(&self) -> InputStyle {
         InputStyle::command(&self.look, FieldSurface::PopoverField, find_font())
     }
@@ -148,6 +178,7 @@ impl LittleArdiaWindowView {
                         forward: true,
                     });
                 }
+                self.sync(Topics::ALL, window, cx);
                 let style = self.find_style();
                 self.find
                     .replace
@@ -158,6 +189,7 @@ impl LittleArdiaWindowView {
                 });
                 self.find.scroll.set_offset(Default::default());
                 crate::primitives::text_input::focus_input(&self.find.input, window, cx);
+                return;
             }
             FindMsg::Close => {
                 self.host.send(HostCommand::StopFinding(tab.clone()));

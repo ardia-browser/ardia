@@ -1065,6 +1065,14 @@ mod tests {
     }
 
     #[test]
+    fn the_pip_glyphs_draw_without_sf_symbols() {
+        for open in [false, true] {
+            let (name, _) = pip_control(open);
+            crate::icon_picker::symbols::assert_draws_own_bundled_glyph(name);
+        }
+    }
+
+    #[test]
     fn hover_snaps_to_one_of_forty_segment_centers() {
         assert_eq!(hover_segment(0.0), 0.0125);
         assert_eq!(hover_segment(1.0), 0.9875);

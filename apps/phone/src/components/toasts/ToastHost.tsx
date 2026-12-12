@@ -12,7 +12,7 @@ import { useSurface } from "../../state/browse/hooks";
 import { useDeckBarTop, usePageBarDark, usePageBarShown, useToast } from "../../state/toasts/hooks";
 import { floatingBarClearance, floatingPillClearance, materialPillClearance, pageBarClearance, shownBarClearance, TOAST_MOTION, toastCorner, toastInnerCorner, toastMotionStyle, toastPlace, toastSideInset, type ToastPlacement } from "../../state/toasts/placement";
 import { IDLE_TOAST_TOUCH, toastTouchDown, toastTouchDrag, toastTouchMove, toastTouchUp, type ToastTouch } from "../../state/toasts/touch";
-import { FLOATING_BAR_PLACE, floatingBarCenter } from "../../lib/deckGeometry";
+import { collapsedPillCenter, FLOATING_BAR_PLACE, floatingBarCenter } from "../../lib/deckGeometry";
 import { activatesToast, dismissesToast, toastAnnouncement, toastDragReturn, toastSemantics } from "../../state/toasts/semantics";
 import { dismissToast, holdToast, noteToastHostVisible, noteToastRoom, tapToast, watchToastOutcomes, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
 import { browseLayout, chromeLayout, concentricRadius, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsLayout, tabsMotion, toastLayout, toastMotion, useDesign, useReduceMotion, useSurfaceInk, useTheme, type SymbolName } from "../ui";
@@ -65,7 +65,7 @@ function ToastLayer({ covered }: { covered: boolean }) {
   const gap = space.s;
   const floatingCenter = floatingBarCenter(insets.bottom, Platform.OS);
   const full = design === "redesigned" ? floatingBarClearance(floatingCenter, FLOATING_BAR_PLACE.control, gap, insets.bottom) : design === "material" ? pageBarClearance(materialBottomBar, 0, gap) : toastLayout.barClearance;
-  const pill = design === "redesigned" ? floatingPillClearance(floatingCenter, FLOATING_BAR_PLACE.control, hostPillLayout.height, gap, insets.bottom, Platform.OS === "ios") : design === "material" ? materialPillClearance(materialBottomBar, materialBarPill.height, gap) : null;
+  const pill = design === "redesigned" ? floatingPillClearance(collapsedPillCenter(insets.bottom, Platform.OS, hostPillLayout.height), FLOATING_BAR_PLACE.control, hostPillLayout.height, gap, insets.bottom, true) : design === "material" ? materialPillClearance(materialBottomBar, materialBarPill.height, gap) : null;
   const browsing = surface === "browsing";
   const barSide = design === "redesigned" ? chromeLayout.barSideInset : design === "material" ? materialBottomBar.edge : browseLayout.barSideInset - 4;
   const side = toastSideInset(barSide, Math.max(insets.left, insets.right));

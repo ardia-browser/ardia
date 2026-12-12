@@ -144,7 +144,15 @@ export const startMotion = { rise: 360, reduced: 200, trayScale: 0.96, pageDot: 
 
 export const deckChromeMotion = { pillScale: 0.9, keyboard: 300, archiveScale: 0.96 } as const;
 
-export const pageMenuMotion = { titleFade: 150 } as const;
+export const pageMenuMotion = {
+  titleFade: 150,
+  rowsIn: { duration: 150, easing: pressEase, reduceMotion: ReduceMotion.Never },
+  rowsOut: { duration: 100, easing: pressEase, reduceMotion: ReduceMotion.Never },
+  rowsShift: 8,
+  chevron: { duration: 200, easing: rise, reduceMotion: ReduceMotion.Never },
+  subpage: { duration: 280, easing: rise, reduceMotion: ReduceMotion.Never },
+  subpageShift: 0.3,
+} as const;
 
 export const scanMotion = { cameraStopMs: 120 } as const;
 

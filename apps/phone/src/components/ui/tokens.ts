@@ -412,7 +412,7 @@ const screen = Dimensions.get("screen");
 
 export const phoneBarInsets = Platform.OS === "ios" ? barInsetsFor(screen.width, screen.height, FLOATING_BAR_PLACE.control) : { edge: FLOATING_BAR_PLACE.bottomGap, gap: FLOATING_BAR_PLACE.gap, displayCorner: null };
 
-if (Platform.OS === "ios") settlePhoneBarEdge(phoneBarInsets.edge);
+if (Platform.OS === "ios") settlePhoneBarEdge(phoneBarInsets.edge, !Platform.isPad);
 
 export const floatingBarLayout = {
   control: FLOATING_BAR_PLACE.control,

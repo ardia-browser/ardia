@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Platform, StyleSheet, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BottomSheet, Button, ConfirmationDialog, Group, Host, NavigationStack, RNHostView, Text, Toolbar, ToolbarItem, VStack } from "@expo/ui/swift-ui";
+import { BottomSheet, Button, ConfirmationDialog, Group, Host, NavigationDestination, NavigationStack, RNHostView, Text, VStack } from "@expo/ui/swift-ui";
 import { ignoreSafeArea, presentationDetents, presentationDragIndicator, type PresentationDetent } from "@expo/ui/swift-ui/modifiers";
 import { askTranslation, closeMenuSubpageFromNative, confirmTranslation, isCurrentShowing, pageMenuHostGone, pageMenuPresentation, releaseTranslationAsk, type MenuPresentation } from "../../state/page/actions";
 import { usePageUi } from "../../state/page/store";
@@ -67,8 +67,9 @@ function SystemPageMenuContent({ tabId, scroll, token }: { tabId: string; token:
     lastMenuHeight = fitted;
     setMenuHeight((now) => (now === fitted ? now : fitted));
   };
+  const detents = siteOpen ? SITE_PAGE_DETENTS : menuDetents(menuHeight, bottomInset);
   return (
-    <Group modifiers={[presentationDetents(siteOpen ? SITE_PAGE_DETENTS : menuDetents(menuHeight, bottomInset)), presentationDragIndicator("hidden")]}>
+    <Group modifiers={[presentationDetents(detents, { selection: detents[0] }), presentationDragIndicator("hidden")]}>
       <PageMenuSheetWords tabId={tabId} scroll={scroll} token={token} siteOpen={siteOpen} onContentHeight={measured} />
     </Group>
   );
@@ -77,35 +78,42 @@ function SystemPageMenuContent({ tabId, scroll, token }: { tabId: string; token:
 const SCREEN_BOTTOM_RADIUS = Math.max(menuLayout.sheetRadius, screenCornerRadius(tabsLayout.displayCornerRadius));
 const FLOATING_SHEET_INSET = 8;
 const SITE_PAGE_DETENTS: PresentationDetent[] = ["large"];
-const SITE_BACK = { label: "Back", systemImage: "chevron.left" } as const;
+const SITE_PAGE = "siteSettings";
+const SITE_PATH = [SITE_PAGE];
+const MENU_PATH: string[] = [];
 export const SYSTEM_MENU_EDGES = { top: concentricRadius(menuLayout.sheetRadius, pageMenuCards.padding), bottom: concentricRadius(concentricRadius(SCREEN_BOTTOM_RADIUS, FLOATING_SHEET_INSET), pageMenuCards.padding) } as const;
+
+function useSitePageKept(siteOpen: boolean, siteOffered: boolean, token: number) {
+  const [keptFor, setKeptFor] = useState<number | null>(null);
+  if (siteOpen && keptFor !== token) setKeptFor(token);
+  useEffect(() => {
+    if (siteOffered) setKeptFor(token);
+  }, [siteOffered, token]);
+  return siteOpen || keptFor === token;
+}
 
 function PageMenuSheetWords({ tabId, scroll, token, siteOpen, onContentHeight }: { tabId: string; token: number; scroll: RefObject<ScrollViewInstance | null>; siteOpen: boolean; onContentHeight: (height: number) => void }) {
   const ink = usePageMenuInk();
   const model = useMenuModel(tabId);
+  const menuOpen = usePageUi((ui) => ui.menuOpen);
+  const siteKept = useSitePageKept(siteOpen, model.isWebPage && menuOpen, token);
   const ask = useTranslationAsk();
   return (
     <ConfirmationDialog title="Translate with Google?" isPresented={ask !== null} onIsPresentedChange={(presented) => (presented ? undefined : releaseTranslationAsk(ask))} titleVisibility="visible">
       <ConfirmationDialog.Trigger>
-        <NavigationStack key={token}>
-          {siteOpen ? (
-            <Toolbar>
+        <NavigationStack key={token} path={siteOpen ? SITE_PATH : MENU_PATH} onPathChange={(path) => (path.includes(SITE_PAGE) ? undefined : closeMenuSubpageFromNative(token))}>
+          <VStack spacing={0} modifiers={modifierList(ignoreSafeArea({ edges: "bottom" }), navigationBarHidden(true))}>
+            <RNHostView>
+              <View testID="systemPageMenuFill" style={[styles.fill, { backgroundColor: ink.solid }]} onLayout={contentLaidOut}>
+                <PageMenuWords tabId={tabId} model={model} onTranslate={askTranslation} nativeControls scrollRef={scroll} onContentHeight={onContentHeight} edges={SYSTEM_MENU_EDGES} />
+              </View>
+            </RNHostView>
+          </VStack>
+          {siteKept ? (
+            <NavigationDestination value={SITE_PAGE}>
               <SystemSitePage token={token} />
-              <Toolbar.Content>
-                <ToolbarItem placement="topBarLeading">
-                  <Button label={SITE_BACK.label} systemImage={SITE_BACK.systemImage} onPress={() => closeMenuSubpageFromNative(token)} />
-                </ToolbarItem>
-              </Toolbar.Content>
-            </Toolbar>
-          ) : (
-            <VStack spacing={0} modifiers={modifierList(ignoreSafeArea({ edges: "bottom" }), navigationBarHidden(true))}>
-              <RNHostView>
-                <View testID="systemPageMenuFill" style={[styles.fill, { backgroundColor: ink.solid }]} onLayout={contentLaidOut}>
-                  <PageMenuWords tabId={tabId} model={model} onTranslate={askTranslation} nativeControls scrollRef={scroll} onContentHeight={onContentHeight} edges={SYSTEM_MENU_EDGES} />
-                </View>
-              </RNHostView>
-            </VStack>
-          )}
+            </NavigationDestination>
+          ) : null}
         </NavigationStack>
       </ConfirmationDialog.Trigger>
       <ConfirmationDialog.Actions>

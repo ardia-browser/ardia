@@ -51,12 +51,15 @@ export const BUTTON_NAVIGATION_INSET = 32;
 const BAR_HALF_HEIGHT = 22;
 const BAR_GAP = 6;
 
-export const FLOATING_BAR_PLACE = { control: 48, gap: 8, gestureGap: 4, bottomGap: 21.5 } as const;
+export const FLOATING_BAR_PLACE = { control: 48, gap: 8, gestureGap: 4, bottomGap: 21.5, compactPillCenter: 30 } as const;
 
 let phoneBarEdge: number = FLOATING_BAR_PLACE.bottomGap;
 
-export const settlePhoneBarEdge = (edge: number) => {
+let phonePillCompact = true;
+
+export const settlePhoneBarEdge = (edge: number, compactPill = true) => {
   phoneBarEdge = edge;
+  phonePillCompact = compactPill;
 };
 
 export function floatingBarCenter(navigationInset: number, os: string): number {
@@ -64,6 +67,16 @@ export function floatingBarCenter(navigationInset: number, os: string): number {
   if (os !== "android" || navigationInset <= 0) return resting;
   const gap = navigationInset > BUTTON_NAVIGATION_INSET ? FLOATING_BAR_PLACE.gap : FLOATING_BAR_PLACE.gestureGap;
   return Math.max(resting, navigationInset + gap + FLOATING_BAR_PLACE.control / 2);
+}
+
+export function collapsedBarDrop(navigationInset: number, os: string): number {
+  if (os !== "ios" || !phonePillCompact) return 0;
+  return Math.max(floatingBarCenter(navigationInset, os) - FLOATING_BAR_PLACE.compactPillCenter, 0);
+}
+
+export function collapsedPillCenter(navigationInset: number, os: string, pillHeight: number): number {
+  const center = floatingBarCenter(navigationInset, os) - collapsedBarDrop(navigationInset, os);
+  return os === "ios" ? center : center - FLOATING_BAR_PLACE.control / 2 + pillHeight / 2;
 }
 
 export function deckBarCenterFromBottom(navigationInset: number, os: string = "android"): number {

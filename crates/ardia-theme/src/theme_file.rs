@@ -287,6 +287,7 @@ pub fn themed_roles(dark: bool, theme: &ThemeRoles) -> ColorRoles {
 }
 
 pub fn layered(mut roles: ColorRoles, dark: bool, theme: &ThemeRoles) -> ColorRoles {
+    let below = roles;
     let given = if dark { &theme.dark } else { &theme.light };
     for (name, value) in given {
         match (slot(&mut roles, name), value) {
@@ -295,6 +296,12 @@ pub fn layered(mut roles: ColorRoles, dark: bool, theme: &ThemeRoles) -> ColorRo
             (Some(Slot::Number(at, _, _)), RoleValue::Number(n)) => *at = *n,
             _ => {}
         }
+    }
+    let bar_tracks_panel = below.ntp_bar_solid == tokens::roles(dark).ntp_bar_solid
+        || below.ntp_bar_solid == below.panel;
+    if bar_tracks_panel && roles.ntp_bar_solid == below.ntp_bar_solid && roles.panel != below.panel
+    {
+        roles.ntp_bar_solid = roles.panel;
     }
     roles
 }

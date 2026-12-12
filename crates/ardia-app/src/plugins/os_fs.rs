@@ -71,7 +71,7 @@ impl Drop for FileLock {
     }
 }
 
-pub use ardia_import_readers::{EntryKind, EntryStamp};
+pub use ardia_fs::fs_modes::{EntryKind, EntryStamp};
 pub fn is_real_folder(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir() && !is_reparse(&meta))
 }

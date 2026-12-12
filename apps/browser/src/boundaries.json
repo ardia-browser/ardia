@@ -1846,163 +1846,163 @@
       "count": 2
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/app.rs#DeviceAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/app.rs#DeviceAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:adapters.ts#deviceAdapter: device names and kinds only",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/app.rs#impl Adapter for DeviceAdapter"
+        "crates/ardia-sync/src/adapters/app.rs#impl Adapter for DeviceAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/app.rs#SharedDataAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/app.rs#SharedDataAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:adapters.ts#sharedDataAdapter: share records decoded before use",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/app.rs#impl Adapter for SharedDataAdapter"
+        "crates/ardia-sync/src/adapters/app.rs#impl Adapter for SharedDataAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/app.rs#ProfilesAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/app.rs#ProfilesAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:profileAdapters.ts#profilesAdapter: profile records decoded before use",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/app.rs#impl Adapter for ProfilesAdapter"
+        "crates/ardia-sync/src/adapters/app.rs#impl Adapter for ProfilesAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/app.rs#ProfileThemesAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/app.rs#ProfileThemesAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:profileAdapters.ts#profileThemesAdapter: themes sanitized before use",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/app.rs#impl Adapter for ProfileThemesAdapter"
+        "crates/ardia-sync/src/adapters/app.rs#impl Adapter for ProfileThemesAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/app.rs#ProfileFlagAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/app.rs#ProfileFlagAdapter",
       "source": "sync",
       "guard": "Port of the boolean profile flags (sync-adapter:profileAdapters.ts#profileTopAppsAdapter and #profileOpenTabsAdapter): a boolean",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/app.rs#impl Adapter for ProfileFlagAdapter"
+        "crates/ardia-sync/src/adapters/app.rs#impl Adapter for ProfileFlagAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/bookmarks.rs#BookmarksAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/bookmarks.rs#BookmarksAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:adapters.ts#bookmarksAdapter: bookmark values decoded; URLs stored as bookmarks and opened only on a click",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/bookmarks.rs#impl Adapter for BookmarksAdapter"
+        "crates/ardia-sync/src/adapters/bookmarks.rs#impl Adapter for BookmarksAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/extensions.rs#ExtensionsAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/extensions.rs#ExtensionsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:extensions.ts#extensionsAdapterFor: Web Store ids, version and permission fingerprint checked before anything installs",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/extensions.rs#impl Adapter for ExtensionsAdapter"
+        "crates/ardia-sync/src/adapters/extensions.rs#impl Adapter for ExtensionsAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/history.rs#HistoryAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/history.rs#HistoryAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter: entries for web page URLs only (is_web_page_url), recorded and never opened on receipt",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/history.rs#impl Adapter for HistoryAdapter"
+        "crates/ardia-sync/src/adapters/history.rs#impl Adapter for HistoryAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/mod.rs#FromSession",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/mod.rs#FromSession",
       "source": "sync",
       "guard": "Wraps another adapter and adds no decoding of its own",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/mod.rs#impl Adapter for FromSession"
+        "crates/ardia-sync/src/adapters/mod.rs#impl Adapter for FromSession"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/mod.rs#Refreshing",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/mod.rs#Refreshing",
       "source": "sync",
       "guard": "Wraps another adapter and adds no decoding of its own",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/mod.rs#impl Adapter for Refreshing"
+        "crates/ardia-sync/src/adapters/mod.rs#impl Adapter for Refreshing"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/passwords.rs#PasswordsAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/passwords.rs#PasswordsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:adapters.ts#passwordsAdapter: sealed records unsealed with the sync key before use",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/passwords.rs#impl Adapter for PasswordsAdapter"
+        "crates/ardia-sync/src/adapters/passwords.rs#impl Adapter for PasswordsAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/pinned/mod.rs#PinnedAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/pinned/mod.rs#PinnedAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:pinned.ts#pinnedAdapter: pin records applied to sleeping tabs",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/pinned/mod.rs#impl Adapter for PinnedAdapter"
+        "crates/ardia-sync/src/adapters/pinned/mod.rs#impl Adapter for PinnedAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/pinned/open_tabs.rs#OpenTabsAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/pinned/open_tabs.rs#OpenTabsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter-set:openTabs.ts#openTabsAdapters: open tab records applied to sleeping tabs",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/pinned/open_tabs.rs#impl Adapter for OpenTabsAdapter"
+        "crates/ardia-sync/src/adapters/pinned/open_tabs.rs#impl Adapter for OpenTabsAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/pinned/small.rs#TileFoldersAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/pinned/small.rs#TileFoldersAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:tileFoldersAdapter.ts#tileFoldersAdapter: folder ids and names as strings",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/pinned/small.rs#impl Adapter for TileFoldersAdapter"
+        "crates/ardia-sync/src/adapters/pinned/small.rs#impl Adapter for TileFoldersAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/pinned/small.rs#RowsAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/pinned/small.rs#RowsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:pinnedRowsAdapter.ts#pinnedRowsAdapter: row or tile flags only",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/pinned/small.rs#impl Adapter for RowsAdapter"
+        "crates/ardia-sync/src/adapters/pinned/small.rs#impl Adapter for RowsAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/pinned/small.rs#OrderAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/pinned/small.rs#OrderAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:pinnedOrderAdapter.ts#pinnedOrderAdapter: order keys only",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/pinned/small.rs#impl Adapter for OrderAdapter"
+        "crates/ardia-sync/src/adapters/pinned/small.rs#impl Adapter for OrderAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/pinned/small.rs#GroupLooksAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/pinned/small.rs#GroupLooksAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:groupLooksAdapter.ts#groupLooksAdapter: colours and icons validated against fixed sets",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/pinned/small.rs#impl Adapter for GroupLooksAdapter"
+        "crates/ardia-sync/src/adapters/pinned/small.rs#impl Adapter for GroupLooksAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/pinned/small.rs#HomesAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/pinned/small.rs#HomesAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:pinnedHomesAdapter.ts#pinnedHomesAdapter: group home strings",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/pinned/small.rs#impl Adapter for HomesAdapter"
+        "crates/ardia-sync/src/adapters/pinned/small.rs#impl Adapter for HomesAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/pinned/small.rs#LettersAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/pinned/small.rs#LettersAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:pinnedLettersAdapter.ts#pinnedLettersAdapter: at most two visible characters",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/pinned/small.rs#impl Adapter for LettersAdapter"
+        "crates/ardia-sync/src/adapters/pinned/small.rs#impl Adapter for LettersAdapter"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/settings.rs#SettingsAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/settings.rs#SettingsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:settingsAdapter.ts#settingsAdapter: only synced settings keys, each validated against its spec before the settings writer, which checks again",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/settings.rs#impl Adapter for SettingsAdapter"
+        "crates/ardia-sync/src/adapters/settings.rs#impl Adapter for SettingsAdapter"
       ]
     },
     {
@@ -2020,26 +2020,26 @@
       "detected": false
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/tabs.rs#DeviceTabsAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/tabs.rs#DeviceTabsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:adapters.ts#deviceTabsAdapter: device tab lists decoded; a recent-device tab opens only through sendable_url (http or https, a parsed host, no leading space or BOM), in SyncAction::OpenRemoteTab; the Recent Tabs menu sends only the device and the URL it showed (syncOpenTab:), and the tab opens only while the engine's own copy of that device's list still has it, in a window of that profile",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/tabs.rs#impl Adapter for DeviceTabsAdapter",
-        "crates/ardia-app/src/sync_engine/adapters/tabs.rs#pub fn sendable_url",
-        "crates/ardia-app/src/sync_engine/actions.rs#sendable_url",
-        "crates/ardia-app/src/sync_engine/tests.rs#a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page",
+        "crates/ardia-sync/src/adapters/tabs.rs#impl Adapter for DeviceTabsAdapter",
+        "crates/ardia-sync/src/adapters/tabs.rs#pub fn sendable_url",
+        "crates/ardia-sync/src/remote_tab.rs#sendable_url",
+        "crates/ardia-sync/src/tests.rs#a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page",
         "crates/ardia-ui/src/tests/host_data.rs#a_recent_device_tab_opens_through_the_checked_sync_action"
       ]
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/tabs.rs#SentTabsAdapter",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/tabs.rs#SentTabsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:sentTabsAdapter.ts#sentTabsAdapter: send records decoded with send_record; sendable_url opens only http or https with a parsed host and no leading space or BOM (JavaScript's \\s set), at most 8192 UTF-16 units",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/tabs.rs#impl Adapter for SentTabsAdapter",
-        "crates/ardia-app/src/sync_engine/adapters/tabs.rs#pub fn sendable_url",
-        "crates/ardia-app/src/sync_engine/actions.rs#sendable_url",
-        "crates/ardia-app/src/sync_engine/tests.rs#a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page"
+        "crates/ardia-sync/src/adapters/tabs.rs#impl Adapter for SentTabsAdapter",
+        "crates/ardia-sync/src/adapters/tabs.rs#pub fn sendable_url",
+        "crates/ardia-sync/src/remote_tab.rs#sendable_url",
+        "crates/ardia-sync/src/tests.rs#a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page"
       ]
     },
     {
@@ -2560,12 +2560,12 @@
       "count": 1
     },
     {
-      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/mod.rs#InTodaysNames",
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/mod.rs#InTodaysNames",
       "source": "sync",
       "guard": "Wraps another adapter (the device tabs adapter): from_legacy renames the old app's key names and rewrites its old internal URL names to today's in every record before the wrapped adapter's own decoder runs; it adds no decoding of its own",
       "checks": [
-        "crates/ardia-app/src/sync_engine/adapters/mod.rs#impl<A: Adapter> Adapter for InTodaysNames<A>",
-        "crates/ardia-app/src/sync_engine/adapters/mod.rs#pub fn from_legacy("
+        "crates/ardia-sync/src/adapters/mod.rs#impl<A: Adapter> Adapter for InTodaysNames<A>",
+        "crates/ardia-sync/src/adapters/mod.rs#pub fn from_legacy("
       ]
     },
     {
@@ -2797,7 +2797,7 @@
       "guard": "GPUI on Linux reads connected accounts, plugin secrets and the sync key from Secret Service items any same-user process could write (schemas dev.ardia.linux.ConnectedAccount and dev.ardia.linux.SyncKey, matched by xdg:schema and account): a secret over 256 KiB is refused, connected-account and plugin values must be UTF-8, the sync key must be even-length hex that decodes to exactly 32 bytes before it is used, and a missing Secret Service is an error, never an empty or plaintext store",
       "checks": [
         "crates/ardia-app/src/os_secrets/secret_service.rs#pub fn lookup",
-        "crates/ardia-app/src/sync_engine/keys.rs#pub fn hex_decode"
+        "crates/ardia-sync/src/keys.rs#pub fn hex_decode"
       ],
       "detected": false
     },
@@ -2926,9 +2926,9 @@
       "source": "sync-drive",
       "guard": "Drive listings must complete within the byte, page and cycle bounds. Entries must match the requested sync prefix or name, MIME, and ID, size and timestamp rules before they can reach the vault or deletion.",
       "checks": [
-        "crates/ardia-app/src/sync_engine/drive.rs#fn list",
-        "crates/ardia-app/src/sync_engine/drive.rs#fn checked",
-        "crates/ardia-app/src/sync_engine/drive.rs#fn valid_name"
+        "crates/ardia-sync/src/drive.rs#fn list",
+        "crates/ardia-sync/src/drive.rs#fn checked",
+        "crates/ardia-sync/src/drive.rs#fn valid_name"
       ],
       "detected": false
     },
@@ -2937,8 +2937,8 @@
       "source": "sync-drive",
       "guard": "The download is bounded by its declared size and the transport cap. Each candidate must authenticate against the logical scope and file ID before merge.",
       "checks": [
-        "crates/ardia-app/src/sync_engine/drive.rs#fn download",
-        "crates/ardia-app/src/sync_engine/vault.rs#fn open_drive_copies"
+        "crates/ardia-sync/src/drive.rs#fn download",
+        "crates/ardia-sync/src/vault.rs#fn open_drive_copies"
       ],
       "detected": false
     },
@@ -2947,8 +2947,8 @@
       "source": "sync-drive",
       "guard": "A conflicting write is checked against the fixed HTTPS Drive API by ID, name, size and checksum.",
       "checks": [
-        "crates/ardia-app/src/sync_engine/drive.rs#fn create",
-        "crates/ardia-app/src/sync_engine/drive.rs#fn confirm"
+        "crates/ardia-sync/src/drive.rs#fn create",
+        "crates/ardia-sync/src/drive.rs#fn confirm"
       ],
       "detected": false
     },
@@ -2957,10 +2957,10 @@
       "source": "sync-drive",
       "guard": "The loopback callback accepts bounded requests to its own host and path with the matching state. PKCE binds the code exchange and the token is accepted only for the required scope and verified Drive account.",
       "checks": [
-        "crates/ardia-app/src/sync_engine/drive/oauth.rs#fn callback",
-        "crates/ardia-app/src/sync_engine/drive/oauth.rs#fn exchange",
-        "crates/ardia-app/src/sync_engine/drive/oauth.rs#fn read_account",
-        "crates/ardia-app/src/sync_engine/drive/oauth.rs#fn token"
+        "crates/ardia-sync/src/drive/oauth.rs#fn callback",
+        "crates/ardia-sync/src/drive/oauth.rs#fn exchange",
+        "crates/ardia-sync/src/drive/oauth.rs#fn read_account",
+        "crates/ardia-sync/src/drive/oauth.rs#fn token"
       ],
       "detected": false
     },
@@ -2969,9 +2969,9 @@
       "source": "plugin",
       "guard": "Linux opens descendants beneath a held folder with openat2 and refuses symbolic links and mount crossings. Windows opens plain names relative to a held handle, refuses named streams and every reparse point that can redirect (links, junctions and any tag other than a cloud-file placeholder), reopens a cloud-file placeholder through its own validated handle so reading it hydrates the same file, and applies the same size limits as the other platforms.",
       "checks": [
-        "crates/ardia-import-readers/src/beneath.rs#fn open_relative",
-        "crates/ardia-app/src/plugins/beneath_windows.rs#fn entry",
-        "crates/ardia-app/src/plugins/beneath_windows.rs#fn name_utf16"
+        "crates/ardia-fs/src/beneath.rs#fn open_relative",
+        "crates/ardia-fs/src/beneath_windows.rs#fn entry",
+        "crates/ardia-fs/src/beneath_windows.rs#fn name_utf16"
       ],
       "detected": false
     },

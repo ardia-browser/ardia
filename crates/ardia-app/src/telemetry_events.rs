@@ -861,22 +861,7 @@ pub fn note_toolbar_hidden(tab: &str) {
     }
 }
 
-pub fn top_apps_counts(state: &BrowserState) -> Map<String, Value> {
-    Map::from_iter([
-        ("profile_count".to_owned(), json!(state.profiles.len())),
-        (
-            "sharing_profiles".to_owned(),
-            json!(
-                state
-                    .profiles
-                    .values()
-                    .filter(|profile| profile.share_top_apps)
-                    .count()
-            ),
-        ),
-    ])
-}
-
+pub use ardia_sync::telemetry_events::{note_top_apps_sharing_synced, top_apps_counts};
 pub fn top_apps_at_launch(
     state: &BrowserState,
     saved: &str,
@@ -895,13 +880,6 @@ pub fn top_apps_at_launch(
     );
     props.insert("from_version".into(), json!(updated_from));
     props
-}
-
-pub fn note_top_apps_sharing_synced(state: &BrowserState, path: &'static str, on: bool) {
-    let mut props = top_apps_counts(state);
-    props.insert("path".into(), json!(path));
-    props.insert("on".into(), json!(on));
-    ardia_telemetry::capture("top_apps_sharing_synced", props);
 }
 
 fn send_top_apps_at_launch(coordinator: &AppCoordinator) {

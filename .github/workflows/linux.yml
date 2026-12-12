@@ -7,6 +7,8 @@ on:
       - "crates/ardia-app-host/**"
       - "crates/ardia-engine/**"
       - "crates/ardia-import-readers/**"
+      - "crates/ardia-fs/**"
+      - "crates/ardia-sync/**"
       - "crates/ardia-webkit/**"
       - "crates/ardia-profile/**"
       - "crates/ardia-shell/**"

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
@@ -28,8 +28,9 @@ use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::window_colors;
 
+pub use ardia_state::windows::{TOAST_ACTION_MS, next_toast_id};
 pub const TOAST_MS: i64 = 2_600;
-pub const TOAST_ACTION_MS: i64 = 4_000;
+
 pub const NEW_TAB_ACTION: &str = ardia_state::windows::NEW_TAB_TOAST_ACTION;
 pub const NEW_TAB_TITLE: &str = "New Tab Created";
 pub const NEW_TAB_LABEL: &str = "New tab opened. Go to the new tab.";
@@ -134,8 +135,6 @@ fn action_title(toast: &Toast, action: &str) -> &'static str {
         "Open"
     }
 }
-
-static NEXT_TOAST: AtomicU64 = AtomicU64::new(1);
 
 pub const UNDO_CLEAR_ACTION: &str = ardia_state::windows::UNDO_CLEAR_TOAST_ACTION;
 
@@ -297,10 +296,6 @@ pub fn icon_motion(toast: &Toast) -> Option<IconMotion> {
     } else {
         None
     }
-}
-
-pub fn next_toast_id() -> u64 {
-    NEXT_TOAST.fetch_add(1, Ordering::Relaxed)
 }
 
 pub fn toast(message: impl Into<String>, kind: ToastKind, action: Option<&str>, now: i64) -> Toast {

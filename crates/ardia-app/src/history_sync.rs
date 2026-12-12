@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
 
-pub use ardia_webkit::context_menu::is_web_page_url;
+pub use ardia_sync::adapters::history::is_web_page_url;
 
 fn text(row: &Value, key: &str) -> String {
     row.get(key)

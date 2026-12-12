@@ -512,7 +512,7 @@ It covers profiles that share another's data (tabs are each profile's own).
   within each window; sync never moves a tab between windows, so a group whose tabs sit in two windows here is two
   groups with one key.
 - **Closing.** Only a close made here goes out as a deletion: a store watcher (`closed_open_tabs` in
-  `crates/ardia-app/src/sync_engine/adapters/pinned/open_tabs.rs`) records each regular
+  `crates/ardia-sync/src/adapters/pinned/open_tabs.rs`) records each regular
   tab (whatever its page, so one that navigated to a page that doesn't sync still closes its old record) that leaves while its window stays, while another main window still shows the profile, or by ⌘W on a window's last
   tab, and keeps the list in `sync.json` (`tabCloses`) until its batch is on disk. A tab moved to another profile, or whose
   key changes, counts as closed in the profile it left. Clean Up, by hand or automatic, stays on this Mac: a tab that

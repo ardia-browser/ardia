@@ -35,6 +35,7 @@ function requireParity(wanted, actual, exceptions = {}) {
 }
 
 const rust = (dir) => files(dir, (path) => /\.rs$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
+const sync = "crates/ardia-sync/src";
 const app = "crates/ardia-app/src";
 const webkit = "crates/ardia-webkit/src";
 const counted = "crates/ardia-telemetry/src/counted.rs";
@@ -91,10 +92,10 @@ test("desktop internal URLs are routed and native routes render through the GPUI
   requireParity([...appPages, ...builtin], native);
   const exceptions = {
     "crates/ardia-ui/src/pages/history_model.rs#flags": "Chromium diagnostic WebUI",
-    "crates/ardia-app/src/sync_engine/adapters/mod.rs#game": "Legacy game URL retained for data migration",
+    "crates/ardia-sync/src/adapters/mod.rs#game": "Legacy game URL retained for data migration",
   };
   const unrouted = [];
-  for (const path of [...rust(ui), ...rust(app), ...rust(webkit)]) {
+  for (const path of [...rust(ui), ...rust(app), ...rust(webkit), ...rust(sync)]) {
     for (const url of explicitRoutes(production(read(path)))) {
       if (exceptions[`${path}#${url}`] || isDestination(url, native, destinations)) continue;
       unrouted.push(`${path} → ardia://${url}`);
@@ -261,7 +262,7 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
     "webkit/notifications.rs#show_web_notification": 1,
   };
   const found = new Map();
-  for (const path of [...rust(app), ...rust(ui), ...rust(webkit), counted]) {
+  for (const path of [...rust(app), ...rust(ui), ...rust(webkit), ...rust(sync), counted]) {
     for (const { owner, line } of threadTimers(read(path))) {
       const key = `${path.replace(/^crates\/ardia-app\/src\//, "")}#${owner}`;
       found.set(key, [...(found.get(key) ?? []), line]);
@@ -295,7 +296,7 @@ test("production code drops test modules at any indent", () => {
 });
 
 test("app and UI files that spawn threads keep their thread::sleep budget", () => {
-  const found = Object.fromEntries([...rust(app), ...rust(ui), ...rust(webkit), counted]
+  const found = Object.fromEntries([...rust(app), ...rust(ui), ...rust(webkit), ...rust(sync), counted]
     .map((path) => [path.replace(/^crates\/ardia-app\/src\//, ""), threadSleeps(read(path))])
     .filter(([, count]) => count > 0));
   assert.deepEqual(found, {
@@ -312,8 +313,8 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "scripting.rs": 1,
     "shutdown_watchdog.rs": 1,
     "symbols.rs": 1,
-    "sync_engine/drive/oauth.rs": 1,
-    "sync_engine/mod.rs": 2,
+    "crates/ardia-sync/src/drive/oauth.rs": 1,
+    "crates/ardia-sync/src/lib.rs": 2,
     "crates/ardia-webkit/src/page_safety.rs": 1,
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");
 });

@@ -17,6 +17,8 @@ pub mod sanitize;
 pub mod schema;
 pub mod scope;
 pub mod store;
+#[cfg(feature = "test-hooks")]
+pub mod test_client;
 pub mod wire;
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};

@@ -10,9 +10,9 @@ unscoped-test-counts crates/ardia-app/src/load_focus.rs moves to test_client::st
 unscoped-test-counts crates/ardia-app/src/program_control.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/shell.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/site.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
-unscoped-test-counts crates/ardia-app/src/sync_engine/adapters/pinned/tests.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
-unscoped-test-counts crates/ardia-app/src/sync_engine/mod.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
-unscoped-test-counts crates/ardia-app/src/sync_engine/store/migrate.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
+unscoped-test-counts crates/ardia-app/src/sync_engine/pinned_tests.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
+unscoped-test-counts crates/ardia-sync/src/lib.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
+unscoped-test-counts crates/ardia-sync/src/store/migrate.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/window_occlusion.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/screen_capture.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/live/tests.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
@@ -33,7 +33,7 @@ process-wide-mutable-static crates/ardia-telemetry/src/counted.rs shared timer w
 process-wide-mutable-static crates/ardia-app/src/download_hooks.rs download hooks loaded from config; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/engine_cli_counts.rs CLI engine-command tallies and a weak handle to the coordinator that reports them; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/extensions.rs extension staging and load-report bookkeeping for this run; per-coordinator, candidate for Bridge
-process-wide-mutable-static crates/ardia-app/src/file_coordination.rs file-coordination writes waiting in this process
+process-wide-mutable-static crates/ardia-fs/src/file_coordination.rs file-coordination writes waiting in this process
 process-wide-mutable-static crates/ardia-app/src/import.rs last save time per import folder; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/intro_music.rs the onboarding track playing on the process's one audio output
 process-wide-mutable-static crates/ardia-app/src/launch_journey.rs the launch timeline of this process run, reported once
@@ -53,9 +53,9 @@ process-wide-mutable-static crates/ardia-app/src/scripting/mac.rs the Apple Even
 process-wide-mutable-static crates/ardia-app/src/scroll_zoom.rs the ⌘-scroll zoom in flight and tabs the user zoomed; input state, candidate for control_scope::PerScope
 process-wide-mutable-static crates/ardia-app/src/shutdown_watchdog.rs the quit deadline of this process
 process-wide-mutable-static crates/ardia-app/src/symbols.rs rendered SF Symbol images, a read-only render cache for the process
-process-wide-mutable-static crates/ardia-app/src/sync_engine/owner_check.rs when the keychain granted sync ownership this run, process-wide by nature
+process-wide-mutable-static crates/ardia-sync/src/owner_check.rs when the keychain granted sync ownership this run, process-wide by nature
 process-wide-mutable-static crates/ardia-app/src/sync_engine/recovery_kit.rs whether the recovery kit was written this run; per-coordinator, candidate for Bridge
-process-wide-mutable-static crates/ardia-app/src/sync_engine/store/mod.rs open sync stores by folder, so no folder is opened twice in the process
+process-wide-mutable-static crates/ardia-sync/src/store/mod.rs open sync stores by folder, so no folder is opened twice in the process
 process-wide-mutable-static crates/ardia-app/src/system_permissions.rs whether location permission was asked this run, one system prompt per process
 process-wide-mutable-static crates/ardia-app/src/tab_lifecycle.rs why a menu Sleep Tab was kept, for telemetry; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/telemetry.rs the telemetry watch follower and its notice subscription for the running coordinator; candidate for Bridge

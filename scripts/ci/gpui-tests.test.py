@@ -430,10 +430,12 @@ class DiscoveryTest(unittest.TestCase):
             self.assertEqual(text.count("[[profile.ci.overrides]]"), 2 if serial_bundle_script else 1)
 
     def test_unified_package_flags_include_harness_packages_and_features(self):
-        linux_flags = gpui.package_flags(["ardia-app", "ardia-import-readers", "ardia-webkit", "ardia-state"], gpui.LINUX_HARNESSES)
+        linux_flags = gpui.package_flags(["ardia-app", "ardia-import-readers", "ardia-fs", "ardia-sync", "ardia-webkit", "ardia-state"], gpui.LINUX_HARNESSES)
         self.assertIn("gpui_platform", linux_flags)
         self.assertIn("ardia-app-host", linux_flags)
         self.assertIn("ardia-import-readers/test-hooks", linux_flags)
+        self.assertIn("ardia-fs/test-hooks", linux_flags)
+        self.assertIn("ardia-sync/test-hooks", linux_flags)
         self.assertIn("ardia-webkit/test-hooks", linux_flags)
         self.assertIn("ardia-state/test-hooks", linux_flags)
         self.assertIn("ardia-app/attached-harness", linux_flags)
@@ -443,6 +445,8 @@ class DiscoveryTest(unittest.TestCase):
         self.assertIn("ardia-app/attached-harness", win_flags)
         self.assertNotIn("gpui_platform/x11", win_flags)
         self.assertNotIn("ardia-import-readers/test-hooks", win_flags)
+        self.assertNotIn("ardia-fs/test-hooks", win_flags)
+        self.assertNotIn("ardia-sync/test-hooks", win_flags)
         self.assertNotIn("ardia-webkit/test-hooks", win_flags)
         self.assertNotIn("ardia-state/test-hooks", win_flags)
 

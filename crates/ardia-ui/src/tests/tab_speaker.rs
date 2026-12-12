@@ -31,6 +31,8 @@ fn muted(browser: &Browser, tab: &TabId) -> bool {
 fn press(browser: &Browser, cx: &mut TestAppContext, name: &'static str) {
     if name.starts_with("strip-") {
         browser.settle_strip(cx);
+    } else if name.starts_with("row-") {
+        browser.settle_rows(cx);
     }
     browser.click(cx, name);
 }
@@ -65,6 +67,7 @@ fn press_twice_and_check(
 
 #[gpui::test]
 fn a_rows_speaker_mutes_and_unmutes_a_background_tab_without_selecting_it(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let playing = browser.active();
     let shown = browser.new_tab(cx, "https://example.net/");
@@ -80,6 +83,7 @@ fn a_rows_speaker_mutes_and_unmutes_a_background_tab_without_selecting_it(cx: &m
 
 #[gpui::test]
 fn a_rows_speaker_inside_a_held_selection_does_not_pick_the_tab(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let playing = browser.active();
     let other = browser.new_tab(cx, "https://example.org/");

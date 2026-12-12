@@ -941,10 +941,8 @@ pub fn build_suggestions(
             continue;
         }
         tab_of.insert(key.clone(), tab.id.clone());
-        let listed = index.by_key.get(&key).map(|&at| &index.pages[at]);
         if let Some(&at) = index.by_key.get(&key)
             && renamed.is_none()
-            && plain_fragment(&index.pages[at].url) == plain_fragment(tab.url)
         {
             page_tabs.push((at, tab.id.clone()));
             continue;
@@ -954,21 +952,22 @@ pub fn build_suggestions(
             c.title_lower = format!("{}\n{}", name.to_lowercase(), tab.title.to_lowercase());
             c.title_words = words_of(&c.title_lower);
             c.renamed = true;
-        }
-        if let Some(listed) = listed {
-            c.visits = listed.visits;
-            c.visit_score = listed.visit_score;
-            c.last_visit = listed.last_visit;
-            c.bookmarked = listed.bookmarked;
+            if let Some(&at) = index.by_key.get(&key) {
+                let listed = &index.pages[at];
+                c.visits = listed.visits;
+                c.visit_score = listed.visit_score;
+                c.last_visit = listed.last_visit;
+                c.bookmarked = listed.bookmarked;
+            }
         }
         c.tab_id = Some(tab.id.clone());
         c.fresh = true;
         extra.push(c);
     }
     page_tabs.sort_unstable_by_key(|(at, _)| *at);
-    let tab_keys: HashSet<&str> = extra
+    let renamed_keys: HashSet<&str> = extra
         .iter()
-        .filter(|c| index.by_key.contains_key(&c.key))
+        .filter(|c| c.renamed)
         .map(|c| c.key.as_str())
         .collect();
 
@@ -986,7 +985,7 @@ pub fn build_suggestions(
     let mut segments: HashMap<&str, Segment<'_>> = HashMap::new();
     let mut segment_counted_pages: HashSet<&str> = HashSet::new();
     let mut order = 0usize;
-    let has_tab_keys = !tab_keys.is_empty();
+    let has_renamed = !renamed_keys.is_empty();
     let mut page_tab_cursor = 0usize;
     let page_tabs_len = page_tabs.len();
     for (page_idx, listed, c) in index
@@ -996,7 +995,7 @@ pub fn build_suggestions(
         .map(|(i, c)| (i, true, c))
         .chain(extra.iter().map(|c| (usize::MAX, false, c)))
     {
-        if listed && has_tab_keys && tab_keys.contains(c.key.as_str()) {
+        if listed && has_renamed && renamed_keys.contains(c.key.as_str()) {
             continue;
         }
         let m = parsed.score(c);
@@ -1272,7 +1271,29 @@ pub fn build_suggestions(
         }),
         _ => None,
     };
-    let matching_tab = |t: &Ranked<'_>| t.c.row(t.tab.as_ref());
+    let switch_row = |c: &Candidate, tab: Option<&TabId>| {
+        let mut row = c.row(tab);
+        if let Some(tab) = tab
+            && let Some(open) = tabs.iter().find(|t| t.id == tab)
+            && plain_fragment(open.url) != plain_fragment(&c.url)
+            && let Suggestion::Page {
+                url,
+                title,
+                favicon,
+                ..
+            } = &mut row
+        {
+            *url = open.url.to_owned();
+            *title = open
+                .custom_title
+                .filter(|t| !t.is_empty())
+                .unwrap_or(open.title)
+                .to_owned();
+            *favicon = open.favicon.map(str::to_owned);
+        }
+        row
+    };
+    let matching_tab = |t: &Ranked<'_>| switch_row(t.c, t.tab.as_ref());
 
     let (extension_rows, extension_exact) =
         extension_suggestions(query, options.extensions, EXTENSION_ROWS);
@@ -1404,7 +1425,7 @@ pub fn build_suggestions(
         } else {
             Some(SuggestionVia::LeadingTab)
         };
-        out.push(tag(r.c.row(r.tab.as_ref()), via));
+        out.push(tag(switch_row(r.c, r.tab.as_ref()), via));
     }
     for (url, title) in options
         .remote_sites
@@ -1441,7 +1462,7 @@ pub fn build_suggestions(
     let trailing: Vec<Suggestion> = listed
         .iter()
         .filter(|r| !lead.iter().any(|l| l.c.key == r.c.key))
-        .map(|r| tag(r.c.row(r.tab.as_ref()), renamed_tab(r.c)))
+        .map(|r| tag(switch_row(r.c, r.tab.as_ref()), renamed_tab(r.c)))
         .collect();
     let provider_rows = if options.providers.is_empty() {
         Vec::new()

@@ -55,6 +55,7 @@ mod load_and_drag_counts;
 mod media;
 mod media_sessions;
 mod menus;
+mod mini_player_controls;
 mod minimal_new_tab;
 mod motion_check;
 mod motion_check_search;

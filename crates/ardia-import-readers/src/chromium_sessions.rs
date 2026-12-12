@@ -89,9 +89,7 @@ pub fn needs_key(profile: &Path) -> bool {
 }
 
 pub fn is_complete(path: &Path) -> bool {
-    let Ok(data) =
-        crate::import_readers::read_regular(path, crate::import_readers::PROFILE_FILE_BYTES)
-    else {
+    let Ok(data) = crate::read_regular(path, crate::PROFILE_FILE_BYTES) else {
         return false;
     };
     let mut reader = Bytes::new(&data);
@@ -123,12 +121,9 @@ pub fn load(profile: &Path, key: Option<&SessionKey>) -> Result<OpenTabs, String
     }
     let mut first_error = None;
     for file in files.iter().filter(|f| key.is_some() || !f.encrypted) {
-        match crate::import_readers::read_regular(
-            &file.path,
-            crate::import_readers::PROFILE_FILE_BYTES,
-        )
-        .map_err(|e| e.to_string())
-        .and_then(|data| parse(&data, key))
+        match crate::read_regular(&file.path, crate::PROFILE_FILE_BYTES)
+            .map_err(|e| e.to_string())
+            .and_then(|data| parse(&data, key))
         {
             Ok(tabs) => return Ok(tabs),
             Err(problem) => {
@@ -560,7 +555,7 @@ impl<'a> Pickle<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     fn support(path: &str) -> PathBuf {
         fixture(&format!("home/Library/Application Support/{path}"))
@@ -617,7 +612,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn encrypted_sessions_decrypt_with_the_safe_storage_key() {
-        let key = crate::import_readers::chromium_secrets::derive_key(b"ardia-fixture-secret");
+        let key = crate::chromium_secrets::derive_key(b"ardia-fixture-secret");
         let data = std::fs::read(fixture("misc/Session_v5_encrypted")).unwrap();
         assert_eq!(parse(&data, Some(&key)).unwrap().tabs.len(), 5);
         assert!(parse(&data, None).is_err());

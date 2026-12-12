@@ -5,6 +5,7 @@ use gpui::{
     prelude::FluentBuilder,
 };
 
+use crate::HostCommand;
 use crate::site::controls::{
     hidden_elements_panel, site_button_place, site_controls_panel, zoom_panel,
 };
@@ -164,7 +165,7 @@ pub fn popover_layer(
     let element = match popover {
         Popover::SiteControls => {
             if open && ui.note_panel_open(&tab.id) {
-                c.host.refresh_site_panel(tab.id.clone());
+                c.host.send(HostCommand::RefreshSitePanel(tab.id.clone()));
             }
             let data = c.host.site_panel(&tab.id);
             site_controls_panel(c, ui, tab, &data, at(SITE_PANEL_WIDTH))
@@ -184,7 +185,7 @@ pub fn popover_layer(
         }
         Popover::Custom(name) if name == HIDDEN_ELEMENTS_POPOVER => {
             if open && ui.note_panel_open(&tab.id) {
-                c.host.refresh_site_panel(tab.id.clone());
+                c.host.send(HostCommand::RefreshSitePanel(tab.id.clone()));
             }
             let data = c.host.site_panel(&tab.id);
             hidden_elements_panel(c, tab, &data, at(HIDDEN_ELEMENTS_WIDTH))

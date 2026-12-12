@@ -4,6 +4,7 @@ use ardia_theme::FieldSurface;
 use gpui::{AnyElement, AppContext, Context, Entity, Window};
 
 use super::LittleArdiaWindowView;
+use crate::HostCommand;
 use crate::content::find_bar::{FindPane, ReplaceRow, find_bar, find_font};
 use crate::msg::FindMsg;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
@@ -136,7 +137,11 @@ impl LittleArdiaWindowView {
                     },
                 });
                 if !query.is_empty() {
-                    self.host.find_in_page(tab, query.clone(), true);
+                    self.host.send(HostCommand::FindInPage {
+                        tab,
+                        query: query.clone(),
+                        forward: true,
+                    });
                 }
                 let style = self.find_style();
                 self.find
@@ -149,7 +154,7 @@ impl LittleArdiaWindowView {
                 crate::primitives::text_input::focus_input(&self.find.input, window, cx);
             }
             FindMsg::Close => {
-                self.host.stop_finding(tab.clone());
+                self.host.send(HostCommand::StopFinding(tab.clone()));
                 self.host.dispatch(Action::SetFind {
                     tab,
                     find: FindState {
@@ -164,8 +169,12 @@ impl LittleArdiaWindowView {
             FindMsg::Replace { all } => {
                 if !state.query.is_empty() {
                     let replacement = self.find.replace.read(cx).text().to_owned();
-                    self.host
-                        .replace_in_page(tab, state.query, replacement, all);
+                    self.host.send(HostCommand::ReplaceInPage {
+                        tab,
+                        query: state.query,
+                        replacement,
+                        all,
+                    });
                 }
             }
             FindMsg::Next | FindMsg::Previous if state.query.is_empty() => {
@@ -174,8 +183,11 @@ impl LittleArdiaWindowView {
             }
             FindMsg::Next | FindMsg::Previous => {
                 ardia_telemetry::counts::count("find_steps");
-                self.host
-                    .find_in_page(tab, state.query, find == FindMsg::Next);
+                self.host.send(HostCommand::FindInPage {
+                    tab,
+                    query: state.query,
+                    forward: find == FindMsg::Next,
+                });
             }
         }
         self.sync(Topics::ALL, window, cx);
@@ -195,7 +207,7 @@ impl LittleArdiaWindowView {
                 };
                 let query = input.read(cx).text().to_owned();
                 if query.is_empty() {
-                    self.host.stop_finding(tab.clone());
+                    self.host.send(HostCommand::StopFinding(tab.clone()));
                 }
                 self.host.dispatch(Action::SetFind {
                     tab: tab.clone(),
@@ -208,7 +220,11 @@ impl LittleArdiaWindowView {
                     },
                 });
                 if !query.is_empty() {
-                    self.host.find_in_page(tab, query, true);
+                    self.host.send(HostCommand::FindInPage {
+                        tab,
+                        query,
+                        forward: true,
+                    });
                 }
                 self.sync(Topics::ALL, window, cx);
             }

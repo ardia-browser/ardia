@@ -2784,8 +2784,8 @@
       "source": "import",
       "guard": "GPUI Chromium import on Linux and Windows: Local State is read as a regular file of at most 16 MiB, its os_crypt.encrypted_key must be base64 starting with DPAPI and unseal for this user to exactly 32 bytes; v10 values on Windows open only through AES-256-GCM with a 12-byte nonce and a matching tag, v20 (app-bound) and unknown prefixes are refused, Linux v10 tries Chromium's built-in and empty keys then the keyring key and v11 only the keyring key, both as AES-128-CBC with PKCS#7 checked; a cookie's host digest must match, and keyring answers over 256 KiB are refused",
       "checks": [
-        "crates/ardia-app/src/import_readers/chromium_secrets.rs#pub fn encrypted_key_in",
-        "crates/ardia-app/src/import_readers/chromium_secrets.rs#pub fn decrypt_bytes",
+        "crates/ardia-import-readers/src/chromium_secrets.rs#pub fn encrypted_key_in",
+        "crates/ardia-import-readers/src/chromium_secrets.rs#pub fn decrypt_bytes",
         "crates/ardia-app/src/os_secrets/secret_service.rs#pub const MAX_SECRET_BYTES"
       ],
       "detected": false

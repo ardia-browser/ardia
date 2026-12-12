@@ -754,6 +754,51 @@ test("hard-coded white surfaces are caught however they reach the paint call", (
   assert.deepEqual(unthemedSurfaces("mod settings {\n    fn sheet() -> Div { div().bg(gpui::white()) }\n}\nmod ntp {\n    fn card() -> Div { div().rounded(px(6.)).bg(gpui::white()) }\n}"), [2, 5]);
 });
 
+function divChains(code) {
+  return [...code.matchAll(/\bdiv\(\)/g)].map((match) => {
+    const calls = [];
+    for (let at = match.index + match[0].length; ;) {
+      const call = /^\s*\.\s*([A-Za-z_]\w*)\s*\(/.exec(code.slice(at));
+      if (!call) break;
+      let end = at + call[0].length;
+      for (let depth = 1; end < code.length && depth; end++) {
+        if (code[end] === "(") depth++;
+        else if (code[end] === ")") depth--;
+      }
+      calls.push({ name: call[1], args: code.slice(at + call[0].length, end - 1) });
+      at = end;
+    }
+    return { at: match.index, calls };
+  });
+}
+
+function squareHoverOverlays(source) {
+  const code = blankLiterals(production(source));
+  return divChains(code).filter(({ calls }) => {
+    const names = new Set(calls.map(({ name }) => name));
+    const covers = names.has("absolute") && ["inset_0", "size", "size_full"].some((name) => names.has(name));
+    const lit = calls.some(({ name, args }) => ["hover", "group_hover"].includes(name) && /\bbg\s*\(/.test(args))
+      || (names.has("group_hover") && names.has("bg"));
+    return covers && lit && ![...names].some((name) => name.startsWith("rounded"));
+  }).map(({ at }) => code.slice(0, at).split("\n").length);
+}
+
+test("hover overlays that cover a tile round their corners with it", () => {
+  const found = rust(ui).flatMap((path) => squareHoverOverlays(read(path)).map((line) => `${path}:${line}`));
+  assert.deepEqual(found, [], "GPUI's overflow_hidden clips to a rectangle, so a hover scrim or fill over a rounded tile needs its own .rounded(...) to keep the tile's corners");
+});
+
+test("the hover overlay corner rule rejects the square scrim it targets", () => {
+  const scrim = "div()\n    .absolute()\n    .left_0()\n    .top_0()\n    .size(px(ART))\n    .bg(rgba(ART_HOVER_SCRIM))\n    .opacity(0.0)\n    .group_hover(group, |s| s.opacity(1.0))";
+  assert.deepEqual(squareHoverOverlays(scrim), [1]);
+  assert.deepEqual(squareHoverOverlays(scrim.replace(".bg(", ".rounded(px(radius::tile()))\n    .bg(")), []);
+  assert.deepEqual(squareHoverOverlays("let x = 1;\ndiv().absolute().inset_0().hover(|s| s.bg(p.toolbar_hover))"), [2]);
+  assert.deepEqual(squareHoverOverlays("div().absolute().inset_0().rounded_full().hover(|s| s.bg(p.toolbar_hover))"), []);
+  assert.deepEqual(squareHoverOverlays("div().absolute().top_0().bottom_0().w(px(2.0)).hover(|s| s.bg(p.divider))"), []);
+  assert.deepEqual(squareHoverOverlays("div().absolute().inset_0().bg(p.panel)"), []);
+  assert.deepEqual(squareHoverOverlays("#[cfg(test)]\nmod tests {\n    fn t() { div().absolute().inset_0().hover(|s| s.bg(p.row)); }\n}"), []);
+});
+
 function functionBody(code, name) {
   const start = new RegExp(`\\bfn ${name}\\b`).exec(code);
   if (!start) return null;

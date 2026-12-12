@@ -190,13 +190,17 @@ thread_local! {
     static PROGRESS_HOOK: std::cell::RefCell<Option<ProgressHook>> = const {
         std::cell::RefCell::new(None)
     };
+}
+
+#[cfg(feature = "test-hooks")]
+thread_local! {
     static STAGING_ROOT: std::cell::RefCell<Option<PathBuf>> = const {
         std::cell::RefCell::new(None)
     };
 }
 
-#[cfg(test)]
-pub(crate) fn with_staging_root<R>(root: &Path, run: impl FnOnce() -> R) -> R {
+#[cfg(feature = "test-hooks")]
+pub fn with_staging_root<R>(root: &Path, run: impl FnOnce() -> R) -> R {
     struct Reset(Option<PathBuf>);
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -346,7 +350,7 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
 }
 
 fn staging_parent() -> PathBuf {
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     if let Some(root) = STAGING_ROOT.with(|slot| slot.borrow().clone()) {
         return root;
     }
@@ -771,7 +775,7 @@ impl Drop for Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     #[test]
     fn a_snapshot_reads_a_copy_and_leaves_the_source_alone() {

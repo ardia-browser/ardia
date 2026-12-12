@@ -8,6 +8,7 @@ use ardia_state::settings::{NewTabLinksOpenIn, PeekModifier};
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, TabId, WindowId};
 use ardia_telemetry::Consent;
+use ardia_ui::{HostCommand, UiHost};
 
 use crate::coordinator::AppCoordinator;
 use crate::peek_links::{KEY_SHIFT, MouseUp};
@@ -179,20 +180,18 @@ impl AppCoordinator {
                     Some(target) => {
                         ardia_telemetry::counts::count("little_ardia_link_rewrites_kept");
                         crate::control_decide::passing_gate(|| {
-                            ardia_ui::UiHost::navigate(
-                                self,
+                            self.send(HostCommand::Navigate(
                                 window.clone(),
                                 opener.clone(),
                                 target.to_owned(),
-                            )
+                            ))
                         });
                     }
-                    None => ardia_ui::UiHost::navigate(
-                        self,
+                    None => self.send(HostCommand::Navigate(
                         window.clone(),
                         opener.clone(),
                         url.to_owned(),
-                    ),
+                    )),
                 }
                 true
             }

@@ -1851,7 +1851,8 @@ pub fn run(
         }
         "openApp" => {
             ardia_telemetry::counts::count("password_app_pairing_opened");
-            view.host.open_path(argument.to_owned())
+            view.host
+                .send(crate::HostCommand::OpenPath(argument.to_owned()))
         }
         _ => {}
     }

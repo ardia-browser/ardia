@@ -9,7 +9,7 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::NEW_TAB_ADDRESS;
 use ardia_state::windows::{CommandBarPlacementState, CommandBarState, WindowKind};
 use ardia_state::{NewTab, TabId, WindowId};
-use ardia_ui::{InternalPage, UiHost};
+use ardia_ui::{HostCommand, InternalPage, UiHost};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -782,7 +782,7 @@ fn back_forward_history_and_batch_flags_across_chromiums_new_tab_page() {
         Some(sampled),
         "on a Mac a web page's toolbar keeps what its page script sampled, even when Chromium's theme-color lands after it"
     );
-    h.app.go_back(tab.clone());
+    h.app.send(HostCommand::GoBack(tab.clone()));
     h.pump_until(|h| h.url(&tab) == NEW_TAB_ADDRESS);
     h.settle();
     let back = h.live(&tab);
@@ -792,14 +792,14 @@ fn back_forward_history_and_batch_flags_across_chromiums_new_tab_page() {
     assert!(back.live.can_go_forward);
     assert!(!back.live.can_go_back);
     assert_eq!(h.app.internal_page_of(&tab), Some(InternalPage::NewTab));
-    h.app.go_forward(tab.clone());
+    h.app.send(HostCommand::GoForward(tab.clone()));
     h.pump_until(|h| h.url(&tab) == "https://a.example/");
     h.settle();
     let forward = h.live(&tab);
     assert_eq!(forward.display_title(), "a.example");
     assert!(forward.live.can_go_back);
     assert!(!forward.live.can_go_forward);
-    h.app.go_back(tab.clone());
+    h.app.send(HostCommand::GoBack(tab.clone()));
     h.pump_until(|h| h.url(&tab) == NEW_TAB_ADDRESS);
 
     let (tinted, tinted_et) = h.engine_opens("https://a.example/");

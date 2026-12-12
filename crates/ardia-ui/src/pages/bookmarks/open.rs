@@ -105,7 +105,11 @@ pub fn open_url(host: &Arc<dyn UiHost>, window: &WindowId, url: &str, mode: Open
         }),
         OpenMode::Current if active.is_some() => {
             if let Some(active) = active {
-                host.navigate(window.clone(), active, url.to_owned());
+                host.send(crate::HostCommand::Navigate(
+                    window.clone(),
+                    active,
+                    url.to_owned(),
+                ));
             }
         }
         OpenMode::Current | OpenMode::Foreground | OpenMode::Background => {

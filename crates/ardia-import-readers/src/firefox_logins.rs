@@ -576,7 +576,7 @@ pub fn logins(profile: &Path, primary_password: &str) -> Result<Vec<Credential>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     fn profile(name: &str) -> std::path::PathBuf {
         fixture(&format!(
@@ -788,7 +788,7 @@ mod tests {
     }
 
     fn empty_logins_db(dir: &Path) {
-        crate::import_readers::sqlite::write_database(
+        crate::sqlite::write_database(
             &dir.join("logins.db"),
             "CREATE TABLE loginsL (guid TEXT, origin TEXT, httpRealm TEXT, formActionOrigin TEXT, \
              timesUsed INTEGER, timeCreated INTEGER, timeLastUsed INTEGER, secFields TEXT, \
@@ -843,7 +843,7 @@ mod tests {
     #[test]
     fn a_logins_db_without_a_logins_table_holds_no_logins() {
         let dir = tempfile::tempdir().unwrap();
-        crate::import_readers::sqlite::write_database(
+        crate::sqlite::write_database(
             &dir.path().join("logins.db"),
             "CREATE TABLE meta (key TEXT, value TEXT);",
         );

@@ -22,7 +22,7 @@ use ardia_ui::host_data::{
     CastPanel, ExtensionItem, ExtensionList, ExtensionPopupView, HostSignal, ImportProgress,
     SyncStatus,
 };
-use ardia_ui::{HostTabView, UiHost, UtilityWindowKind};
+use ardia_ui::{HostCommand, HostTabView, UiHost, UtilityWindowKind};
 use gpui::AnyWindowHandle;
 use parking_lot::Mutex;
 
@@ -4508,7 +4508,7 @@ impl AppCoordinator {
             });
             if same {
                 if outcome.is_some() {
-                    me.reload(tab.clone(), false);
+                    me.send(HostCommand::Reload(tab.clone(), false));
                 }
                 me.note_site_cleared(&tab, note);
             }
@@ -4626,6 +4626,202 @@ impl AppCoordinator {
     }
 }
 
+impl AppCoordinator {
+    fn sleep_tabs_from_menu(&self, tabs: Vec<TabId>) {
+        self.bridge.lock().lifecycle.note_menu_sleeps(
+            &tabs,
+            ardia_state::store::now_ms(),
+            crate::counted::token(),
+        );
+        self.dispatch(Action::SleepTabs { tabs });
+    }
+
+    fn go_back(&self, tab: TabId) {
+        if self.back_from_internal_page(&tab) || self.go_back_across_engines(&tab) {
+            return;
+        }
+        if self.show_new_tab_behind(&tab) {
+            return;
+        }
+        if self.webkit_go_back(&tab) {
+            return;
+        }
+        self.with_engine_tab(&tab, "go back", |engine, id| engine.go_back(id));
+    }
+
+    fn reload(&self, tab: TabId, ignore_cache: bool) {
+        if self.reload_internal_page(&tab) {
+            return;
+        }
+        self.note_reload(&tab);
+        if self.webkit_reload(&tab, ignore_cache) {
+            return;
+        }
+        let Some(engine_tab) = self.engine_tab(&tab) else {
+            self.retry_unmaterialized_tab(&tab, ignore_cache);
+            return;
+        };
+        let Some(engine) = self.engine() else {
+            log::debug!("{tab} has no page yet to reload");
+            return;
+        };
+        let result = if ignore_cache {
+            engine.reload_ignoring_cache(engine_tab)
+        } else {
+            engine.reload(engine_tab)
+        };
+        match result {
+            Ok(()) => {
+                self.bridge.lock().set_hard_reload_on_bind(&tab, false);
+            }
+            Err(ardia_engine::EngineError::Failed(message))
+                if message.contains("still opening") =>
+            {
+                self.bridge
+                    .lock()
+                    .set_hard_reload_on_bind(&tab, ignore_cache);
+            }
+            Err(problem) if problem.is_gone() => {
+                let eligible = self.store.read(|state| {
+                    state.tab(tab.as_str()).is_some_and(|listed| {
+                        !listed.page.is_asleep()
+                            && !matches!(
+                                listed.page.kind,
+                                ardia_state::model::PageKind::Frozen { .. }
+                            )
+                    })
+                });
+                self.bridge
+                    .lock()
+                    .set_hard_reload_on_bind(&tab, ignore_cache && eligible);
+            }
+            Err(problem) => {
+                log::warn!("{tab} couldn't reload: {problem}");
+            }
+        }
+    }
+
+    fn find_in_page(&self, tab: TabId, query: String, forward: bool) {
+        let state = self.store.snapshot();
+        let current = state
+            .tab(tab.as_str())
+            .map(|t| t.live.find.clone())
+            .unwrap_or_default();
+        let fresh = current.query != query;
+        self.dispatch(Action::SetFind {
+            tab: tab.clone(),
+            find: FindState {
+                open: true,
+                query: query.clone(),
+                count: if fresh { None } else { current.count },
+                ..current
+            },
+        });
+        if self.webkit_find(&tab, &query, forward) {
+        } else if query.is_empty() {
+            self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
+        } else {
+            self.with_engine_tab(&tab, "find", |engine, id| engine.find(id, &query, forward));
+        }
+    }
+
+    fn stop_finding(&self, tab: TabId) {
+        if !self.webkit_stop_finding(&tab) {
+            self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
+        }
+        self.dispatch(Action::SetFind {
+            tab,
+            find: FindState::default(),
+        });
+    }
+
+    fn toggle_devtools(&self, tab: TabId) {
+        if self.runs_in_webkit(&tab) {
+            let _ = crate::app_commands::show_web_inspector(
+                &tab,
+                crate::webkit::page_file::InspectorPanel::Toggle,
+            );
+            return;
+        }
+        let open = self.devtools_open(&tab);
+        self.with_engine_tab(&tab, "toggle DevTools", |engine, id| {
+            if open {
+                engine.close_devtools(id)
+            } else {
+                engine.show_devtools(id)
+            }
+        });
+    }
+
+    fn enter_pip(&self, tab: TabId) {
+        if self.webkit_set_pip(&tab, true, false) {
+            return;
+        }
+        let (Some(engine_tab), Some(engine)) = (self.engine_tab(&tab), self.engine()) else {
+            return;
+        };
+        let reply = engine.enter_pip(engine_tab, press_clock_seconds());
+        self.spawn(async move {
+            if let Err(problem) = reply.await {
+                log::debug!("picture in picture didn't start: {problem}");
+            }
+        });
+    }
+
+    fn share_tab(&self, tab: TabId) {
+        let state = self.store.snapshot();
+        let Some(url) = state
+            .tab(tab.as_str())
+            .map(|t| t.url.clone())
+            .filter(|url| !url.is_empty())
+        else {
+            return;
+        };
+        self.share_url(&tab, &url);
+    }
+
+    fn download_command(&self, download_id: String, command: DownloadCommand) {
+        let profile_dir = self
+            .store
+            .snapshot()
+            .downloads
+            .get(&download_id)
+            .and_then(|d| d.profile.clone())
+            .unwrap_or_default();
+        self.command_download(download_id, profile_dir, command);
+    }
+
+    fn resolve_autofill_prompt(&self, tab: TabId, prompt_id: i64, action: AutofillPromptAction) {
+        if self.webkit_resolve_autofill(&tab, prompt_id, action) {
+            return;
+        }
+        if self.engine_tab_refuses(&tab, "answer autofill", |engine, id| {
+            engine.resolve_autofill_prompt(id, prompt_id, action)
+        }) {
+            ardia_telemetry::counts::count("prompt_answers_refused");
+            return;
+        }
+        if self
+            .bridge
+            .lock()
+            .prompts
+            .clear_autofill(&tab, Some(prompt_id))
+        {
+            self.publish_prompts(&tab);
+        }
+    }
+
+    fn exit_page_full_screen(&self, tab_id: TabId) {
+        if crate::webkit::page::has(&tab_id) {
+            crate::webkit::page::exit_fullscreen(&tab_id);
+            return;
+        }
+        self.with_engine_tab(&tab_id, "leave full screen", |engine, tab| {
+            engine.tab_command(tab, ardia_engine::TabCommand::ExitFullscreen)
+        });
+    }
+}
+
 impl UiHost for AppCoordinator {
     fn store(&self) -> &Arc<BrowserStore> {
         &self.store
@@ -4660,6 +4856,125 @@ impl UiHost for AppCoordinator {
         }
     }
 
+    fn send(&self, cmd: HostCommand) {
+        match cmd {
+            HostCommand::SleepTabsFromMenu(tabs) => self.sleep_tabs_from_menu(tabs),
+            HostCommand::Navigate(_window, tab, input) => {
+                ardia_telemetry::journeys::begin_navigate(
+                    tab.as_str(),
+                    ardia_telemetry::ids::now_ms(),
+                );
+                if let Some(runtime) = self.bridge.lock().tab_runtime.get_mut(&tab) {
+                    runtime.new_tab_shown = None;
+                }
+                self.dispatch(Action::Navigate { tab, input });
+            }
+            HostCommand::GoBack(tab) => self.go_back(tab),
+            HostCommand::GoForward(tab) => {
+                if self.hide_new_tab(&tab) || self.webkit_go_forward(&tab) {
+                    return;
+                }
+                self.with_engine_tab(&tab, "go forward", |engine, id| engine.go_forward(id));
+            }
+            HostCommand::GoToOffset(tab, offset) => self.go_to_offset_in(&tab, offset),
+            HostCommand::Reload(tab, ignore_cache) => self.reload(tab, ignore_cache),
+            HostCommand::StopLoading(tab) => {
+                self.bridge.lock().set_hard_reload_on_bind(&tab, false);
+                if self.internal_page_of(&tab).is_some() || self.webkit_stop(&tab) {
+                    return;
+                }
+                self.with_engine_tab(&tab, "stop", |engine, id| engine.stop(id));
+            }
+            HostCommand::RecoverCrashedPage(tab) => {
+                self.recover_crashed(&tab);
+                self.reload(tab, false);
+            }
+            HostCommand::ResolveUnresponsive(tab, exit) => self.resolve_unresponsive_in(&tab, exit),
+            HostCommand::SetMuted(tab, muted) => self.dispatch(Action::SetMuted { tab, muted }),
+            HostCommand::SetZoom(tab, factor) => {
+                self.dispatch(Action::SetZoom { tab, zoom: factor })
+            }
+            HostCommand::ZoomStep(tab, direction) => {
+                let direction = direction.clamp(-1, 1);
+                if self.webkit_zoom_step(&tab, direction) {
+                    return;
+                }
+                self.with_engine_tab(&tab, "zoom", |engine, id| engine.zoom_step(id, direction));
+            }
+            HostCommand::FindInPage {
+                tab,
+                query,
+                forward,
+            } => self.find_in_page(tab, query, forward),
+            HostCommand::ReplaceInPage {
+                tab,
+                query,
+                replacement,
+                all,
+            } => self.replace_in_tab(tab, query, replacement, all),
+            HostCommand::StopFinding(tab) => self.stop_finding(tab),
+            HostCommand::ToggleDevTools(tab) => self.toggle_devtools(tab),
+            HostCommand::ShowDevToolsPanel(tab, panel) => {
+                if let Err(problem) = self.show_devtools_for(&tab, panel) {
+                    log::debug!("DevTools didn't open its panel: {problem}");
+                }
+            }
+            HostCommand::EnterPip(tab) => self.enter_pip(tab),
+            HostCommand::ToggleMediaPip(tab) => self.toggle_pip_for(tab),
+            HostCommand::Media(tab, action) => self.run_media_action(tab, action),
+            HostCommand::DismissPlayer(tab) => self.dismiss_media_player(&tab),
+            HostCommand::ShareTab(tab) => self.share_tab(tab),
+            HostCommand::CopyScreenshot(tab) => {
+                if let Err(why) = self.capture_visible_page_in(&tab) {
+                    log::warn!("copy screenshot refused: {why}");
+                }
+            }
+            HostCommand::Download(id, command) => self.download_command(id, command),
+            HostCommand::OpenDownload(path) => drop(self.open_download_file(&path)),
+            HostCommand::ToggleOpenWhenDone(id) => self.toggle_opening_when_done(id),
+            HostCommand::RevealPath(path) => {
+                crate::native_ui::reveal_path(&path);
+            }
+            HostCommand::OpenPath(path) => {
+                self.open_file_path(&path);
+            }
+            HostCommand::OpenFile(window) => {
+                if let Err(problem) = self.choose_files_to_open(Some(window)) {
+                    log::debug!("Open File didn't start: {problem}");
+                }
+            }
+            HostCommand::ResolvePermission {
+                request,
+                result,
+                remember,
+            } => self.resolve_request(&request, result, remember),
+            HostCommand::ResolvePasswordPrompt {
+                tab,
+                generation,
+                action,
+                username,
+                password,
+            } => self.answer_password_prompt(tab, generation, action, username, password),
+            HostCommand::ResolveAutofillPrompt {
+                tab,
+                prompt,
+                action,
+            } => self.resolve_autofill_prompt(tab, prompt, action),
+            HostCommand::Page(tab, command) => {
+                if let Err(problem) = self.run_page_command(&tab, command) {
+                    log::debug!("{command:?} didn't run: {problem}");
+                }
+            }
+            HostCommand::JumpToSelection(tab) => self.jump_to_selection_in(&tab),
+            HostCommand::ClearSiteData(tab) => self.clear_site_data_of(tab),
+            HostCommand::ExitPageFullScreen(tab) => self.exit_page_full_screen(tab),
+            HostCommand::RunBookmarklet(tab, url) => self.run_bookmarklet_in(&tab, &url),
+            HostCommand::RefreshSitePanel(tab) => self.refresh_site_panel_for(tab),
+            HostCommand::SiteAnswer(tab, answer) => self.site_answer_for(tab, answer),
+            HostCommand::ToggleReader(tab) => self.toggle_reader_in(&tab),
+        }
+    }
+
     fn note_typed_navigation(&self, tab: &TabId, url: &str) {
         self.note_typed_intent(tab, url);
     }
@@ -4670,47 +4985,6 @@ impl UiHost for AppCoordinator {
 
     fn is_launch_card(&self, tab: &TabId) -> bool {
         self.bridge.lock().runtime(tab).launch_card
-    }
-
-    fn sleep_tabs_from_menu(&self, tabs: Vec<TabId>) {
-        self.bridge.lock().lifecycle.note_menu_sleeps(
-            &tabs,
-            ardia_state::store::now_ms(),
-            crate::counted::token(),
-        );
-        self.dispatch(Action::SleepTabs { tabs });
-    }
-
-    fn navigate(&self, _window: WindowId, tab: TabId, input: String) {
-        ardia_telemetry::journeys::begin_navigate(tab.as_str(), ardia_telemetry::ids::now_ms());
-        if let Some(runtime) = self.bridge.lock().tab_runtime.get_mut(&tab) {
-            runtime.new_tab_shown = None;
-        }
-        self.dispatch(Action::Navigate { tab, input });
-    }
-
-    fn go_back(&self, tab: TabId) {
-        if self.back_from_internal_page(&tab) || self.go_back_across_engines(&tab) {
-            return;
-        }
-        if self.show_new_tab_behind(&tab) {
-            return;
-        }
-        if self.webkit_go_back(&tab) {
-            return;
-        }
-        self.with_engine_tab(&tab, "go back", |engine, id| engine.go_back(id));
-    }
-
-    fn go_forward(&self, tab: TabId) {
-        if self.hide_new_tab(&tab) || self.webkit_go_forward(&tab) {
-            return;
-        }
-        self.with_engine_tab(&tab, "go forward", |engine, id| engine.go_forward(id));
-    }
-
-    fn clear_site_data(&self, tab_id: TabId) {
-        self.clear_site_data_of(tab_id);
     }
 
     fn page_holds_pointer(&self, tab_id: &TabId) -> bool {
@@ -4727,16 +5001,6 @@ impl UiHost for AppCoordinator {
 
     fn page_full_screen_takes_window(&self, tab_id: &TabId) -> bool {
         !crate::webkit::page::has(tab_id)
-    }
-
-    fn exit_page_full_screen(&self, tab_id: TabId) {
-        if crate::webkit::page::has(&tab_id) {
-            crate::webkit::page::exit_fullscreen(&tab_id);
-            return;
-        }
-        self.with_engine_tab(&tab_id, "leave full screen", |engine, tab| {
-            engine.tab_command(tab, ardia_engine::TabCommand::ExitFullscreen)
-        });
     }
 
     fn window_transitions(&self, window_id: &WindowId) -> u64 {
@@ -4822,189 +5086,14 @@ impl UiHost for AppCoordinator {
         self.bridge.lock().runtime(tab_id).new_tab_shown.is_some()
     }
 
-    fn reload(&self, tab: TabId, ignore_cache: bool) {
-        if self.reload_internal_page(&tab) {
-            return;
-        }
-        self.note_reload(&tab);
-        if self.webkit_reload(&tab, ignore_cache) {
-            return;
-        }
-        let Some(engine_tab) = self.engine_tab(&tab) else {
-            self.retry_unmaterialized_tab(&tab, ignore_cache);
-            return;
-        };
-        let Some(engine) = self.engine() else {
-            log::debug!("{tab} has no page yet to reload");
-            return;
-        };
-        let result = if ignore_cache {
-            engine.reload_ignoring_cache(engine_tab)
-        } else {
-            engine.reload(engine_tab)
-        };
-        match result {
-            Ok(()) => {
-                self.bridge.lock().set_hard_reload_on_bind(&tab, false);
-            }
-            Err(ardia_engine::EngineError::Failed(message))
-                if message.contains("still opening") =>
-            {
-                self.bridge
-                    .lock()
-                    .set_hard_reload_on_bind(&tab, ignore_cache);
-            }
-            Err(problem) if problem.is_gone() => {
-                let eligible = self.store.read(|state| {
-                    state.tab(tab.as_str()).is_some_and(|listed| {
-                        !listed.page.is_asleep()
-                            && !matches!(
-                                listed.page.kind,
-                                ardia_state::model::PageKind::Frozen { .. }
-                            )
-                    })
-                });
-                self.bridge
-                    .lock()
-                    .set_hard_reload_on_bind(&tab, ignore_cache && eligible);
-            }
-            Err(problem) => {
-                log::warn!("{tab} couldn't reload: {problem}");
-            }
-        }
-    }
-
-    fn stop_loading(&self, tab: TabId) {
-        self.bridge.lock().set_hard_reload_on_bind(&tab, false);
-        if self.internal_page_of(&tab).is_some() || self.webkit_stop(&tab) {
-            return;
-        }
-        self.with_engine_tab(&tab, "stop", |engine, id| engine.stop(id));
-    }
-
-    fn set_muted(&self, tab: TabId, muted: bool) {
-        self.dispatch(Action::SetMuted { tab, muted });
-    }
-
-    fn set_zoom(&self, tab: TabId, factor: f64) {
-        self.dispatch(Action::SetZoom { tab, zoom: factor });
-    }
-
-    fn zoom_step(&self, tab: TabId, direction: i32) {
-        let direction = direction.clamp(-1, 1);
-        if self.webkit_zoom_step(&tab, direction) {
-            return;
-        }
-        self.with_engine_tab(&tab, "zoom", |engine, id| engine.zoom_step(id, direction));
-    }
-
-    fn find_in_page(&self, tab: TabId, query: String, forward: bool) {
-        let state = self.store.snapshot();
-        let current = state
-            .tab(tab.as_str())
-            .map(|t| t.live.find.clone())
-            .unwrap_or_default();
-        let fresh = current.query != query;
-        self.dispatch(Action::SetFind {
-            tab: tab.clone(),
-            find: FindState {
-                open: true,
-                query: query.clone(),
-                count: if fresh { None } else { current.count },
-                ..current
-            },
-        });
-        if self.webkit_find(&tab, &query, forward) {
-        } else if query.is_empty() {
-            self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
-        } else {
-            self.with_engine_tab(&tab, "find", |engine, id| engine.find(id, &query, forward));
-        }
-    }
-
-    fn replace_in_page(&self, tab: TabId, query: String, replacement: String, all: bool) {
-        self.replace_in_tab(tab, query, replacement, all);
-    }
-
     fn replace_note(&self, tab: &TabId) -> Option<ardia_ui::host::ReplaceNote> {
         self.replace_note_of(tab)
-    }
-
-    fn stop_finding(&self, tab: TabId) {
-        if !self.webkit_stop_finding(&tab) {
-            self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
-        }
-        self.dispatch(Action::SetFind {
-            tab,
-            find: FindState::default(),
-        });
-    }
-
-    fn show_devtools_panel(&self, tab: TabId, panel: ardia_ui::DevToolsPanel) {
-        if let Err(problem) = self.show_devtools_for(&tab, panel) {
-            log::debug!("DevTools didn't open its panel: {problem}");
-        }
-    }
-
-    fn jump_to_selection(&self, tab: TabId) {
-        self.jump_to_selection_in(&tab);
     }
 
     fn run_app_command(&self, window: WindowId, command: &str) {
         if let Err(problem) = self.run_command_at(command, None, Some(window), None) {
             log::debug!("{command} didn't run: {problem}");
         }
-    }
-
-    fn toggle_devtools(&self, tab: TabId) {
-        if self.runs_in_webkit(&tab) {
-            let _ = crate::app_commands::show_web_inspector(
-                &tab,
-                crate::webkit::page_file::InspectorPanel::Toggle,
-            );
-            return;
-        }
-        let open = self.devtools_open(&tab);
-        self.with_engine_tab(&tab, "toggle DevTools", |engine, id| {
-            if open {
-                engine.close_devtools(id)
-            } else {
-                engine.show_devtools(id)
-            }
-        });
-    }
-
-    fn enter_pip(&self, tab: TabId) {
-        if self.webkit_set_pip(&tab, true, false) {
-            return;
-        }
-        let (Some(engine_tab), Some(engine)) = (self.engine_tab(&tab), self.engine()) else {
-            return;
-        };
-        let reply = engine.enter_pip(engine_tab, press_clock_seconds());
-        self.spawn(async move {
-            if let Err(problem) = reply.await {
-                log::debug!("picture in picture didn't start: {problem}");
-            }
-        });
-    }
-
-    fn copy_screenshot(&self, tab: TabId) {
-        if let Err(why) = self.capture_visible_page_in(&tab) {
-            log::warn!("copy screenshot refused: {why}");
-        }
-    }
-
-    fn share_tab(&self, tab: TabId) {
-        let state = self.store.snapshot();
-        let Some(url) = state
-            .tab(tab.as_str())
-            .map(|t| t.url.clone())
-            .filter(|url| !url.is_empty())
-        else {
-            return;
-        };
-        self.share_url(&tab, &url);
     }
 
     fn page_engine_command(&self, command: ardia_ui::host::PageEngineCommand) {
@@ -5193,17 +5282,6 @@ impl UiHost for AppCoordinator {
         cached.or(tab.live.icon_theme)
     }
 
-    fn download_command(&self, download_id: String, command: DownloadCommand) {
-        let profile_dir = self
-            .store
-            .snapshot()
-            .downloads
-            .get(&download_id)
-            .and_then(|d| d.profile.clone())
-            .unwrap_or_default();
-        self.command_download(download_id, profile_dir, command);
-    }
-
     fn toast_command(&self, command: &str) -> bool {
         if command == ardia_ui::popovers::toast::ENGINE_VIDEO_SETTINGS_ACTION {
             crate::webkit::telemetry::note_engine_mode_video_notice(true);
@@ -5238,55 +5316,6 @@ impl UiHost for AppCoordinator {
                 .zip(self.engine())
                 .and_then(|(engine_tab, engine)| engine.tab_info(engine_tab).ok())
                 .is_some_and(|info| info.loading && info.committed_initial)
-    }
-
-    fn reveal_path(&self, path: String) {
-        crate::native_ui::reveal_path(&path);
-    }
-
-    fn resolve_permission(&self, request_id: String, result: PermissionResult, remember: bool) {
-        self.resolve_request(&request_id, result, remember);
-    }
-
-    fn resolve_password_prompt(
-        &self,
-        tab: TabId,
-        action: PasswordPromptAction,
-        username: Option<String>,
-        password: Option<String>,
-    ) {
-        self.answer_password_prompt(tab, None, action, username, password);
-    }
-
-    fn resolve_shown_password_prompt(
-        &self,
-        tab: TabId,
-        generation: u64,
-        action: PasswordPromptAction,
-        username: Option<String>,
-        password: Option<String>,
-    ) {
-        self.answer_password_prompt(tab, Some(generation), action, username, password);
-    }
-
-    fn resolve_autofill_prompt(&self, tab: TabId, prompt_id: i64, action: AutofillPromptAction) {
-        if self.webkit_resolve_autofill(&tab, prompt_id, action) {
-            return;
-        }
-        if self.engine_tab_refuses(&tab, "answer autofill", |engine, id| {
-            engine.resolve_autofill_prompt(id, prompt_id, action)
-        }) {
-            ardia_telemetry::counts::count("prompt_answers_refused");
-            return;
-        }
-        if self
-            .bridge
-            .lock()
-            .prompts
-            .clear_autofill(&tab, Some(prompt_id))
-        {
-            self.publish_prompts(&tab);
-        }
     }
 
     fn extension_command(&self, command: ardia_ui::host::ExtensionCommand) {
@@ -5446,22 +5475,6 @@ impl UiHost for AppCoordinator {
         request: ardia_ui::icon_picker::symbols::SymbolRequest<'_>,
     ) -> Option<Arc<gpui::Image>> {
         crate::symbols::symbol_image(request)
-    }
-
-    fn open_file(&self, window_id: WindowId) {
-        if let Err(problem) = self.choose_files_to_open(Some(window_id)) {
-            log::debug!("Open File didn't start: {problem}");
-        }
-    }
-
-    fn page_command(&self, tab_id: TabId, command: ardia_ui::PageCommand) {
-        if let Err(problem) = self.run_page_command(&tab_id, command) {
-            log::debug!("{command:?} didn't run: {problem}");
-        }
-    }
-
-    fn run_bookmarklet(&self, tab_id: TabId, url: String) {
-        self.run_bookmarklet_in(&tab_id, &url);
     }
 
     fn start_dictation(&self) {
@@ -5875,14 +5888,6 @@ impl UiHost for AppCoordinator {
         self.cached_file_icon(path, points)
     }
 
-    fn open_path(&self, path: String) {
-        self.open_file_path(&path);
-    }
-
-    fn open_download(&self, path: String) {
-        drop(self.open_download_file(&path));
-    }
-
     fn move_to_trash(
         &self,
         request: ardia_state::downloads::TrashRequest,
@@ -5892,10 +5897,6 @@ impl UiHost for AppCoordinator {
 
     fn opens_when_done(&self, download_id: &str) -> bool {
         self.opening_when_done(download_id)
-    }
-
-    fn toggle_open_when_done(&self, download_id: String) {
-        self.toggle_opening_when_done(download_id);
     }
 
     fn scrolled_down(&self, tab_id: &TabId) -> bool {
@@ -5917,14 +5918,6 @@ impl UiHost for AppCoordinator {
 
     fn media_session(&self, tab_id: &TabId) -> Option<ardia_ui::media::session::Session> {
         self.media_session_of(tab_id)
-    }
-
-    fn media_action(&self, tab_id: TabId, action: ardia_ui::media::session::MediaAction) {
-        self.run_media_action(tab_id, action);
-    }
-
-    fn dismiss_player(&self, tab_id: TabId) {
-        self.dismiss_media_player(&tab_id);
     }
 
     fn menu_bar_shown_over(&self, window: &gpui::Window) -> bool {
@@ -5990,10 +5983,6 @@ impl UiHost for AppCoordinator {
         {
             false
         }
-    }
-
-    fn toggle_media_pip(&self, tab_id: TabId) {
-        self.toggle_pip_for(tab_id);
     }
 
     fn display_request(&self, tab_id: &TabId) -> Option<ardia_ui::media::share::DisplayRequest> {
@@ -6093,14 +6082,6 @@ impl UiHost for AppCoordinator {
         self.site_panel_for(tab_id)
     }
 
-    fn refresh_site_panel(&self, tab_id: TabId) {
-        self.refresh_site_panel_for(tab_id);
-    }
-
-    fn site_answer(&self, tab_id: TabId, answer: ardia_ui::site::SiteAnswer) {
-        self.site_answer_for(tab_id, answer);
-    }
-
     fn page_selection(&self, tab_id: &TabId) -> Option<ardia_ui::site::model::PageSelection> {
         self.page_selection_for(tab_id)
     }
@@ -6126,10 +6107,6 @@ impl UiHost for AppCoordinator {
 
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {
         self.installed_app_for(tab_id).map(|app| app.name)
-    }
-
-    fn toggle_reader(&self, tab_id: TabId) {
-        self.toggle_reader_in(&tab_id);
     }
 
     fn note_system_dark(&self, dark: bool) {
@@ -6460,19 +6437,6 @@ impl UiHost for AppCoordinator {
         }
         self.with_engine_tab(&tab_id, "focus", |engine, id| engine.focus(id));
         None
-    }
-
-    fn go_to_offset(&self, tab_id: TabId, offset: i32) {
-        self.go_to_offset_in(&tab_id, offset);
-    }
-
-    fn recover_crashed_page(&self, tab_id: TabId) {
-        self.recover_crashed(&tab_id);
-        self.reload(tab_id, false);
-    }
-
-    fn resolve_unresponsive(&self, tab_id: TabId, exit: bool) {
-        self.resolve_unresponsive_in(&tab_id, exit);
     }
 
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle) {
@@ -6974,6 +6938,38 @@ mod tests {
         app.pump();
         app.take_effects();
         (app, mock)
+    }
+
+    #[test]
+    fn host_commands_route_find_to_the_bound_page_and_reset_the_tab() {
+        use ardia_engine::TabCommand;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = plain_app();
+        let tab = app.active_tab().expect("active tab");
+        let page = app.engine_tab(&tab).expect("bound page");
+        let host: &dyn UiHost = app.as_ref();
+        host.send(HostCommand::FindInPage {
+            tab: tab.clone(),
+            query: "needle".into(),
+            forward: false,
+        });
+        let find = || {
+            host.store()
+                .read(|state| state.tab(tab.as_str()).expect("tab").live.find.clone())
+        };
+        assert!(find().open);
+        let query = TabCommand::Find {
+            text: "needle".into(),
+            forward: false,
+        };
+        assert!(mock.calls().contains(&MockCall::Tab(page, query)));
+        host.send(HostCommand::StopFinding(tab.clone()));
+        assert_eq!(find(), FindState::default());
+        assert!(
+            mock.calls()
+                .contains(&MockCall::Tab(page, TabCommand::StopFinding))
+        );
     }
 
     fn open_window(

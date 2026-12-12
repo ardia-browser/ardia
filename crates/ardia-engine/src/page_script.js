@@ -394,71 +394,36 @@
     return () => observe() && (cleared || inputInEmbed());
   };
   let noteEmbedInputAge = () => {};
-  const userActivationGet = Object.getOwnPropertyDescriptor(Navigator.prototype, "userActivation")?.get;
-  const isActiveGet = window.UserActivation && Object.getOwnPropertyDescriptor(UserActivation.prototype, "isActive")?.get;
-  const isActive = () => {
-    if (!userActivationGet || !isActiveGet) return false;
-    const activation = apply(userActivationGet, navigator, []);
-    return !!activation && !!apply(isActiveGet, activation, []);
-  };
-  const focusedElementGet = Object.getOwnPropertyDescriptor(Document.prototype, "activeElement")?.get;
-  const shadowFocusedGet = window.ShadowRoot && Object.getOwnPropertyDescriptor(ShadowRoot.prototype, "activeElement")?.get;
-  const openShadowGet = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot")?.get;
-  const localNameGet = Object.getOwnPropertyDescriptor(Element.prototype, "localName")?.get;
-  const FRAME_HOLDERS = /^(iframe|frame|object|embed|fencedframe)$/;
-  const SHADOW_FOCUS_DEPTH = 32;
-  const focusInChildFrame = () => {
-    if (!focusedElementGet || !localNameGet) return false;
-    try {
-      let el = apply(focusedElementGet, document, []);
-      for (let depth = 0; el && depth < SHADOW_FOCUS_DEPTH; depth++) {
-        if (apply(matchesPattern, FRAME_HOLDERS, [apply(localNameGet, el, [])])) return true;
-        const root = openShadowGet && apply(openShadowGet, el, []);
-        el = root && shadowFocusedGet ? apply(shadowFocusedGet, root, []) : null;
-      }
-    } catch (e) {}
-    return false;
-  };
   const frameActivated = (() => {
     const nativeDateNow = Date.now;
     const nativeSetTimeout = window.setTimeout;
     const listenOn = EventTarget.prototype.addEventListener;
     const listenOff = EventTarget.prototype.removeEventListener;
+    const userActivationGet = Object.getOwnPropertyDescriptor(Navigator.prototype, "userActivation")?.get;
+    const isActiveGet = window.UserActivation && Object.getOwnPropertyDescriptor(UserActivation.prototype, "isActive")?.get;
     const now = () => apply(nativeDateNow, Date, []);
     const startedAt = now();
-    const schedule = (fn, ms) => apply(nativeSetTimeout, window, [guard(fn), ms]);
+    const isActive = () => {
+      if (!userActivationGet || !isActiveGet) return false;
+      const activation = apply(userActivationGet, navigator, []);
+      return !!activation && !!apply(isActiveGet, activation, []);
+    };
     if (isTop) {
       const eventTargetGet = Object.getOwnPropertyDescriptor(Event.prototype, "target")?.get;
+      const pressingDeviceGet = window.UIEvent && Object.getOwnPropertyDescriptor(UIEvent.prototype, "sourceCapabilities")?.get;
       const mediaPausedGet = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "paused")?.get;
-      const trustedMediaTarget = (e) => {
-        if (!e.isTrusted) return null;
-        const target = apply(eventTargetGet, e, []);
-        apply(mediaPausedGet, target, []);
-        return target;
-      };
-      let hoveredMedia = null;
-      let mediaFocusedAt = -Infinity;
-      apply(listenOn, window, [
-        "pointerover",
-        guard((e) => {
-          hoveredMedia = null;
-          hoveredMedia = trustedMediaTarget(e);
-        }),
-        true,
-      ]);
+      let mediaPressedAt = -Infinity;
       apply(listenOn, window, [
         "focusin",
         guard((e) => {
-          const media = trustedMediaTarget(e);
-          if (media && media === hoveredMedia) mediaFocusedAt = now();
+          if (!e.isTrusted || !pressingDeviceGet || !apply(pressingDeviceGet, e, [])) return;
+          apply(mediaPausedGet, apply(eventTargetGet, e, []), []);
+          mediaPressedAt = now();
         }),
         true,
       ]);
-      const pressedMediaControls = () => now() - mediaFocusedAt < TRUSTED_INPUT_LIFESPAN_MS;
-      let judged = null;
       return () => {
-        judged ??= judgeFrameActivation(true, isActive, pressedMediaControls, now, startedAt, schedule);
-        if (!judged() || focusInChildFrame()) return false;
+        if (!isActive() || now() - mediaPressedAt >= TRUSTED_INPUT_LIFESPAN_MS) return false;
         usedHere = true;
         return true;
       };
@@ -504,7 +469,7 @@
       if (age !== null) inputAt = Math.max(inputAt, now() - age);
     };
     const inputInEmbed = () => now() - inputAt < TRUSTED_INPUT_LIFESPAN_MS;
-    return judgeFrameActivation(true, isActive, inputInEmbed, now, embedStartedAt, schedule);
+    return judgeFrameActivation(true, isActive, inputInEmbed, now, embedStartedAt, (fn, ms) => apply(nativeSetTimeout, window, [guard(fn), ms]));
   })();
   const askedToPlay = () => usedHere || frameActivated();
   let autoplayBlocks = 0;

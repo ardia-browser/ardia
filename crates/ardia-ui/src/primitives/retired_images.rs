@@ -1,30 +1,32 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
-use std::sync::OnceLock;
 
 use gpui::{App, ImageSource, Resource};
-use parking_lot::Mutex;
 
-fn queue() -> &'static Mutex<HashSet<Resource>> {
-    static QUEUE: OnceLock<Mutex<HashSet<Resource>>> = OnceLock::new();
-    QUEUE.get_or_init(|| Mutex::new(HashSet::new()))
+thread_local! {
+    static QUEUE: RefCell<HashSet<Resource>> = RefCell::new(HashSet::new());
 }
 
 pub fn retire_resource(resource: Resource) {
-    queue().lock().insert(resource);
+    QUEUE.with(|queue| {
+        queue.borrow_mut().insert(resource);
+    });
 }
 
 pub fn unretire_resource(resource: &Resource) {
-    queue().lock().remove(resource);
+    QUEUE.with(|queue| {
+        queue.borrow_mut().remove(resource);
+    });
 }
 
 pub fn drain_retired(cx: &mut App) {
-    let items = {
-        let mut guard = queue().lock();
+    let items = QUEUE.with(|queue| {
+        let mut guard = queue.borrow_mut();
         if guard.is_empty() {
-            return;
+            return HashSet::new();
         }
         std::mem::take(&mut *guard)
-    };
+    });
     for resource in items {
         let _ = ImageSource::take_resource_asset(&resource, cx);
     }

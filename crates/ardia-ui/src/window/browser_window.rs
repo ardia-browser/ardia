@@ -5487,8 +5487,6 @@ impl BrowserWindowView {
         let now = crate::sidebar::motion_clock::now();
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         crate::primitives::retired_images::drain_retired(cx);
-        drop(self.host.take_retired_backdrops());
-        drop(self.host.take_retired_tab_pictures());
         if self.ui.menu.is_none()
             && let Some((menu_focus, back)) =
                 crate::popovers::context_menu::take_focus_back(window.window_handle().window_id())

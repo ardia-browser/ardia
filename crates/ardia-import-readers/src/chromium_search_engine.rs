@@ -324,7 +324,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn profiles_bring_the_engine_they_search_with() {
-        let support = crate::import_readers::fixture("home/Library/Application Support");
+        let support = crate::fixture("home/Library/Application Support");
         assert_eq!(
             read(&support.join("Arc/User Data/Default")),
             Some(duckduckgo())

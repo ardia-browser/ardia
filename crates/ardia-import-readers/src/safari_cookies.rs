@@ -153,7 +153,7 @@ pub fn parse(p: &[u8], now_ms: f64) -> Result<Vec<Cookie>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     #[test]
     fn safari_binary_cookies_read_like_the_old_importer() {

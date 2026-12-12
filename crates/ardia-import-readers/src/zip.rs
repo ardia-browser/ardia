@@ -14,7 +14,7 @@ pub struct Entry {
     pub name: String,
     method: u16,
     compressed: usize,
-    pub(crate) size: usize,
+    pub size: usize,
     crc: u32,
     data_offset: usize,
 }
@@ -186,7 +186,7 @@ impl<'a> Archive<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     #[test]
     fn the_safari_export_zip_lists_and_extracts_its_files() {

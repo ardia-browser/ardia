@@ -812,6 +812,52 @@ fn an_empty_clipboard_and_the_wrong_platform_chord_do_not_open_the_bar(cx: &mut 
 }
 
 #[gpui::test]
+fn returning_to_an_extensions_new_tab_page_keeps_typing_and_paste_on_the_omnibar(
+    cx: &mut TestAppContext,
+) {
+    let browser = extension_page(cx, Layout::Vertical);
+    let tab = browser.active();
+    browser
+        .host
+        .set_native_views(tab.clone(), Some(view_at(0x4100_7600)), None);
+    browser.redraw(cx);
+    let forced = browser
+        .handle
+        .update(cx, |view, window, cx| view.natives.focus(&tab, window, cx))
+        .expect("the window is open");
+    assert!(forced, "the page view holds GPUI focus before leaving");
+    gpui::VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    cx.run_until_parked();
+    super::support::activate(cx, browser.handle.into());
+    super::support::advance_frames(&browser, cx, 4);
+    let parked = browser
+        .handle
+        .update(cx, |view, window, _cx| view.focus.is_focused(window))
+        .expect("the window is open");
+    assert!(
+        parked,
+        "returning to the window parks the keyboard on Ardia"
+    );
+    browser.typed(cx, "h");
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        "h",
+        "typing still opens the omnibar after returning"
+    );
+    browser.keys(cx, "escape");
+    cx.write_to_clipboard(ClipboardItem::new_string(
+        "https://example.com/from-clipboard".to_owned(),
+    ));
+    browser.keys(cx, "cmd-v");
+    browser.redraw(cx);
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        "https://example.com/from-clipboard",
+        "pasting still opens the omnibar after returning"
+    );
+}
+
+#[gpui::test]
 fn pasting_on_a_normal_page_does_not_open_the_bar(cx: &mut TestAppContext) {
     let browser = browser(cx, Layout::Vertical, false);
     browser.new_tab(cx, "https://example.com/article");

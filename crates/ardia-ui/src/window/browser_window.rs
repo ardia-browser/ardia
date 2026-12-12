@@ -3983,9 +3983,16 @@ impl BrowserWindowView {
         if window.is_window_active()
             && !self.panel.is_open()
             && self.natives.holds_focus(window, cx)
-            && let Some(tab) = self.active_tab().map(|tab| tab.id.clone())
+            && let Some(tab) = self.active_tab()
         {
-            self.focus_engine_page(tab, FocusRestore::None, window, cx);
+            if self.state.shown_peek(self.window_id.as_str()).is_none() {
+                let home = self.host.extension_new_tab_page(&self.window_id, &tab.id);
+                if shows_extension_new_tab_page(Some(tab.as_ref()), home.as_deref()) {
+                    self.park_extension_focus(window, cx);
+                    return;
+                }
+            }
+            self.focus_engine_page(tab.id.clone(), FocusRestore::None, window, cx);
         }
     }
 

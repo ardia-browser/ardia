@@ -326,7 +326,7 @@ function MoreRow({ shown }: { shown: boolean }) {
   const { scheme } = useMaterialTheme();
   const ripple = useMaterialRipple();
   return (
-    <Pressable testID="pageMenuRow:More actions" accessibilityRole="button" accessibilityState={{ expanded: shown }} android_ripple={ripple} onPress={toggleMenuMore} style={styles.row}>
+    <Pressable testID={`pageMenuRow:${actionWords.moreActions}`} accessibilityRole="button" accessibilityState={{ expanded: shown }} android_ripple={ripple} onPress={toggleMenuMore} style={styles.row}>
       <RowContent icon="ellipsis" title={actionWords.moreActions} enabled trailing={<Symbol name={shown ? "chevronUp" : "chevronDown"} size={materialSize.icon} color={scheme.onSurfaceVariant} />} />
     </Pressable>
   );

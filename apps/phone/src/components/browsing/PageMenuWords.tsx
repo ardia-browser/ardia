@@ -266,7 +266,7 @@ function Row({ icon, title, enabled, pushes = false, onPress }: { icon: SymbolNa
 function MoreRow({ shown }: { shown: boolean }) {
   const theme = useTheme();
   return (
-    <Press kind="row" testID="pageMenuRow:More actions" accessibilityRole="button" accessibilityState={{ expanded: shown }} onPress={toggleMenuMore} style={styles.row}>
+    <Press kind="row" testID={`pageMenuRow:${actionWords.moreActions}`} accessibilityRole="button" accessibilityState={{ expanded: shown }} onPress={toggleMenuMore} style={styles.row}>
       <RowIcon name="ellipsis" enabled />
       <Text style={[font.body, styles.rowTitle, { color: theme.label }]}>{actionWords.moreActions}</Text>
       <Symbol name={shown ? "chevronUp" : "chevronDown"} size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} />

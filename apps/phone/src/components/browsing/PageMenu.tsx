@@ -461,7 +461,7 @@ function MoreRow({ shown }: { shown: boolean }) {
   const rowStyle = usePressStyle("row", { style: styles.row });
   return (
     <View>
-      <Pressable testID="pageMenuRow:More actions" accessibilityRole="button" accessibilityState={{ expanded: shown }} onPress={toggleMenuMore} style={rowStyle}>
+      <Pressable testID={`pageMenuRow:${actionWords.moreActions}`} accessibilityRole="button" accessibilityState={{ expanded: shown }} onPress={toggleMenuMore} style={rowStyle}>
         <View style={styles.icon}>
           <Symbol name="ellipsis" size={classicPageMenu.rowGlyph} color={theme.secondaryLabel} />
         </View>

@@ -31,6 +31,12 @@ pub struct NativeViews {
     refused: std::collections::HashSet<usize>,
 }
 
+#[derive(Default)]
+pub struct Released {
+    pub views: Vec<usize>,
+    pub held_focus: bool,
+}
+
 const RETIRED_KEPT: usize = 1024;
 
 static RETIRED_LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -376,17 +382,19 @@ impl NativeViews {
         fallback: &FocusHandle,
         window: &mut Window,
         cx: &mut App,
-    ) -> bool {
-        let released_held_focus = self
+    ) -> Released {
+        let held_focus = self
             .slots
             .iter()
             .filter(|((tab, _), _)| !keep(tab))
             .any(|(_, &pointer)| view_holds_focus(pointer, window, cx));
-        if released_held_focus {
+        if held_focus {
             window.focus(fallback, cx);
         }
-        self.retain(owner, keep, cx);
-        released_held_focus
+        Released {
+            views: self.retain(owner, keep, cx),
+            held_focus,
+        }
     }
 
     pub fn release_retired(&mut self, owner: WindowId, cx: &mut App) {

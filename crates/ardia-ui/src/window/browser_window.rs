@@ -1199,7 +1199,7 @@ impl BrowserWindowView {
         self.sync_split_empty(window, cx);
         let state = Arc::clone(&self.state);
         let own = self.window_id.clone();
-        let closed_page_held_focus = self.natives.retain_handing_focus_to(
+        let released = self.natives.retain_handing_focus_to(
             self.gpui_window,
             |tab| {
                 let tab = tab.as_str();
@@ -1211,7 +1211,7 @@ impl BrowserWindowView {
             window,
             cx,
         );
-        if closed_page_held_focus {
+        if released.held_focus {
             ardia_telemetry::counts::count("page_focus_released_by_closed_page");
             self.focus_tab = None;
         }
@@ -3910,7 +3910,7 @@ impl BrowserWindowView {
         }
     }
 
-    fn chrome_free_for_page(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn chrome_free_for_page(&self, window: &Window, cx: &App) -> bool {
         let stale_bar = (!self.panel.is_open() || self.panel.is_hero())
             && self.panel.input.focus_handle(cx).is_focused(window);
         match window.focused(cx) {
@@ -4736,32 +4736,17 @@ impl BrowserWindowView {
             return;
         }
         crate::window::viewports::open(me);
-        let frame = crate::window::viewports::begin_frame(
+        let mut frame = crate::window::viewports::begin_frame(
             me,
             browser.tab_ids.iter().cloned(),
             stock.keys().cloned().collect(),
             self.look.p.card,
             private,
         );
-        if root_replaced {
-            let detached = self.natives.retain(
-                me,
-                |tab| stock.contains_key(tab) || frame.mounted.iter().any(|(kept, _)| kept == tab),
-                cx,
-            );
-            if !detached.is_empty() {
-                ardia_telemetry::counts::add("tab_viewports_detached", detached.len() as u64);
-            }
-        } else {
-            let gone: Vec<TabId> = frame
-                .unmounted
-                .into_iter()
-                .filter(|tab| !stock.contains_key(tab))
-                .collect();
-            if !gone.is_empty() {
-                self.natives.retain(me, |tab| !gone.contains(tab), cx);
-                ardia_telemetry::counts::add("tab_viewports_detached", gone.len() as u64);
-            }
+        let released_focus =
+            self.release_detached_viewports(me, stock, &mut frame, root_replaced, window, cx);
+        if released_focus {
+            self.focus_tab = None;
         }
         self.forget_page_watches_without_a_view();
         let mounted: Vec<TabId> = frame.mounted.iter().map(|(tab, _)| tab.clone()).collect();
@@ -4860,6 +4845,9 @@ impl BrowserWindowView {
         }
         crate::window::viewports::publish(me, views);
         crate::window::viewport_devtools::publish(me, docked);
+        if released_focus {
+            self.restore_page_focus(window, cx);
+        }
     }
 
     pub fn viewport_report(&self) -> crate::window::viewports::ViewportReport {

@@ -7995,11 +7995,14 @@ impl Window {
             return;
         }
         let mut live_tiles: FxHashSet<(crate::AtlasTextureId, u32)> = FxHashSet::default();
+        let mut visited_scenes: FxHashSet<*const crate::Scene> = FxHashSet::default();
         self.rendered_frame
             .scene
-            .collect_live_atlas_tiles(&mut live_tiles);
-        self.fast_layers.collect_live_atlas_tiles(&mut live_tiles);
-        self.fast_popups.collect_live_atlas_tiles(&mut live_tiles);
+            .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
+        self.fast_layers
+            .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
+        self.fast_popups
+            .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
         let mut deferred = false;
         self.uploaded_images.retain(|_, entry| {
             if entry.image.strong_count() > 0 {

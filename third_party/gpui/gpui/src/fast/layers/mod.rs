@@ -70,17 +70,18 @@ impl WindowLayers {
     pub(crate) fn collect_live_atlas_tiles(
         &self,
         live: &mut collections::FxHashSet<(crate::AtlasTextureId, u32)>,
+        visited: &mut collections::FxHashSet<*const crate::Scene>,
     ) {
         for layer in self.layers.values() {
             if let Some(record) = &layer.record {
                 for op in record.content.operations() {
-                    crate::scene::collect_operation_atlas_tiles(op, live);
+                    crate::scene::collect_operation_atlas_tiles(op, live, visited);
                 }
                 for primitive in &*record.overlay {
-                    crate::scene::collect_primitive_atlas_tiles(primitive, live);
+                    crate::scene::collect_primitive_atlas_tiles(primitive, live, visited);
                 }
             }
-            layer.rows.collect_live_atlas_tiles(live);
+            layer.rows.collect_live_atlas_tiles(live, visited);
         }
     }
 }

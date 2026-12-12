@@ -444,9 +444,10 @@ impl WindowPopups {
     pub(crate) fn collect_live_atlas_tiles(
         &self,
         live: &mut collections::FxHashSet<(crate::AtlasTextureId, u32)>,
+        visited: &mut collections::FxHashSet<*const crate::Scene>,
     ) {
         if !self.shown.is_empty() {
-            self.scene.collect_live_atlas_tiles(live);
+            self.scene.collect_live_atlas_tiles(live, visited);
         }
     }
 

@@ -9,7 +9,7 @@ use ardia_telemetry::plugins_v3::{self as telemetry, Event, Failure, Timing};
 use ardia_ui::shell_widgets::{WidgetPolicy, plugin_widgets};
 use parking_lot::{Mutex, RwLock};
 
-use super::discovery::{self, Found, Source};
+use super::discovery::{self, Source};
 use super::env::V3Env;
 use super::grants::{self, GrantBook};
 use super::host::{self, CtxParts, PluginCtx, ThemeInfo};
@@ -35,6 +35,10 @@ mod safe;
 mod catalog;
 #[path = "manager_delivery.rs"]
 mod delivery;
+#[path = "manager_entry.rs"]
+mod entry;
+
+use entry::{Entry, still_approved};
 
 pub use ops::theme_info;
 pub use safe::Inspected;
@@ -52,39 +56,6 @@ struct Running {
     source: Source,
     dir: PathBuf,
     pillars: Option<Arc<Pillars>>,
-}
-
-struct Entry {
-    found: Found,
-    running: Option<Running>,
-    failure: Option<String>,
-    unsaved: Vec<String>,
-    announced: bool,
-}
-
-impl Entry {
-    fn problems(&self) -> Vec<String> {
-        let mut problems = self
-            .found
-            .manifest
-            .as_ref()
-            .err()
-            .cloned()
-            .unwrap_or_default();
-        problems.extend(self.failure.iter().cloned());
-        problems.extend(self.unsaved.iter().cloned());
-        problems
-    }
-
-    fn rediscovered(&mut self, found: Found) {
-        let changed = self.found.dir != found.dir
-            || self.found.source != found.source
-            || self.found.manifest != found.manifest;
-        if changed {
-            self.failure = None;
-        }
-        self.found = found;
-    }
 }
 
 #[derive(Clone, Default)]
@@ -759,13 +730,4 @@ impl Manager {
     fn closing(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
-}
-
-fn still_approved(found: &Found, running: &Running, grants: Option<&grants::Grants>) -> bool {
-    found.source == running.source
-        && found.dir == running.dir
-        && found.manifest.as_ref().is_ok_and(|manifest| {
-            manifest.capability_hash() == running.ctx.manifest.capability_hash()
-                && grants.is_some_and(|grants| grants::effective(manifest, grants).enabled)
-        })
 }

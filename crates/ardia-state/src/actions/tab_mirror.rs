@@ -678,6 +678,21 @@ impl Tx<'_> {
             g.parent_id = src.parent.as_ref().and_then(|p| group_of.get(p).cloned());
             groups.insert(id, Arc::new(g));
         }
+        let was = groups::group_index_arc(&self.s.groups);
+        for id in group_of.values() {
+            let held_for_another = |t: &TabId| {
+                !section.contains(t)
+                    && was
+                        .innermost
+                        .get(t)
+                        .is_some_and(|owner| owner != id && used_groups.contains(owner))
+            };
+            if let Some(g) = groups.get_mut(id)
+                && g.tab_ids.iter().any(held_for_another)
+            {
+                Arc::make_mut(g).tab_ids.retain(|t| !held_for_another(t));
+            }
+        }
         for id in group_of.values() {
             let held = groups[id].tab_ids.clone();
             groups::hold_in_ancestors(&mut groups, id, &held);

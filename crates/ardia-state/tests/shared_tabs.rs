@@ -5,7 +5,7 @@ use ardia_state::model::PageKind;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tab_share::{open_tabs_by_use, shared_view, tabs_handed_over};
 use ardia_state::windows::WindowKind;
-use ardia_state::{TabId, WindowId};
+use ardia_state::{GroupId, TabId, WindowId};
 use common::{World, check_invariants};
 
 fn share(w: &mut World, on: bool) {
@@ -240,11 +240,17 @@ fn shared_unpinned_tab_page_updates_propagate_to_frozen_mirror() {
     check_invariants(&w.state);
 }
 
-#[test]
-fn a_folder_nested_in_another_window_brings_its_new_tab_into_the_outer_folder() {
-    let mut w = World::new();
+struct Folders {
+    outer: GroupId,
+    inner: GroupId,
+    outer_copy: GroupId,
+    inner_copy: GroupId,
+    blank: TabId,
+}
+
+fn folders_in_two_windows(w: &mut World) -> Folders {
     let a = w.open();
-    share(&mut w, true);
+    share(w, true);
     let outer_page = w.open_tab(&a, "outer.com");
     let inner_page = w.open_tab(&a, "inner.com");
     let blank = w
@@ -277,22 +283,58 @@ fn a_folder_nested_in_another_window_brings_its_new_tab_into_the_outer_folder() 
             .id
             .clone()
     };
-    let outer_copy = copy_group(&w, "https://outer.com");
-    let inner_copy = copy_group(&w, "https://inner.com");
+    let outer_copy = copy_group(w, "https://outer.com");
+    let inner_copy = copy_group(w, "https://inner.com");
+    Folders {
+        outer,
+        inner,
+        outer_copy,
+        inner_copy,
+        blank,
+    }
+}
+
+fn move_folder(w: &mut World, group: &GroupId, parent: Option<&GroupId>) {
     w.act(Action::MoveGroup {
-        group: inner_copy,
+        group: group.clone(),
         before: None,
         pinned: false,
-        parent: Some(outer_copy),
+        parent: parent.cloned(),
     });
+}
+
+#[test]
+fn a_folder_nested_in_another_window_brings_its_new_tab_into_the_outer_folder() {
+    let mut w = World::new();
+    let f = folders_in_two_windows(&mut w);
+    move_folder(&mut w, &f.inner_copy, Some(&f.outer_copy));
     check_invariants(&w.state);
-    assert_eq!(w.state.groups[&inner].parent_id.as_ref(), Some(&outer));
-    assert!(w.state.groups[&outer].tab_ids.contains(&blank));
-    w.act(Action::CloseGroup { group: outer });
+    assert_eq!(w.state.groups[&f.inner].parent_id.as_ref(), Some(&f.outer));
+    assert!(w.state.groups[&f.outer].tab_ids.contains(&f.blank));
+    w.act(Action::CloseGroup { group: f.outer });
     assert!(
-        w.state.tab(blank.as_str()).is_none(),
+        w.state.tab(f.blank.as_str()).is_none(),
         "the New Tab closes with its folders"
     );
-    assert!(!w.state.groups.contains_key(&inner));
+    assert!(!w.state.groups.contains_key(&f.inner));
+    check_invariants(&w.state);
+}
+
+#[test]
+fn a_folder_moved_back_out_in_another_window_takes_its_new_tab_out_of_the_outer_folder() {
+    let mut w = World::new();
+    let f = folders_in_two_windows(&mut w);
+    move_folder(&mut w, &f.inner_copy, Some(&f.outer_copy));
+    move_folder(&mut w, &f.inner_copy, None);
+    check_invariants(&w.state);
+    assert_eq!(w.state.groups[&f.inner].parent_id, None);
+    assert!(!w.state.groups[&f.outer].tab_ids.contains(&f.blank));
+    assert!(w.state.groups[&f.inner].tab_ids.contains(&f.blank));
+    w.act(Action::CloseGroup { group: f.outer });
+    assert!(
+        w.state.tab(f.blank.as_str()).is_some(),
+        "the New Tab stays with its own folder"
+    );
+    assert!(w.state.groups.contains_key(&f.inner));
     check_invariants(&w.state);
 }

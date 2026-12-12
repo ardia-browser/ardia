@@ -265,8 +265,10 @@ impl Manager {
             return;
         }
         let cleared = self.book.lock().clear_pending_control(manifest);
-        if let Err(problem) = cleared {
-            self.report(&manifest.id, &problem);
+        match cleared {
+            Err(problem) => self.report(&manifest.id, &problem),
+            Ok(true) => self.saved(&manifest.id),
+            Ok(false) => {}
         }
     }
 

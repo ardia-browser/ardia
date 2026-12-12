@@ -9,7 +9,7 @@ use ardia_telemetry::plugins_v3::{self as telemetry, Event, Failure, Timing};
 use ardia_ui::shell_widgets::{WidgetPolicy, plugin_widgets};
 use parking_lot::{Mutex, RwLock};
 
-use super::discovery::{self, Found, Source};
+use super::discovery::{self, Source};
 use super::env::V3Env;
 use super::grants::{self, GrantBook};
 use super::host::{self, CtxParts, PluginCtx, ThemeInfo};
@@ -35,6 +35,10 @@ mod safe;
 mod catalog;
 #[path = "manager_delivery.rs"]
 mod delivery;
+#[path = "manager_entry.rs"]
+mod entry;
+
+use entry::{Entry, still_approved};
 
 pub use ops::theme_info;
 pub use safe::Inspected;
@@ -52,13 +56,6 @@ struct Running {
     source: Source,
     dir: PathBuf,
     pillars: Option<Arc<Pillars>>,
-}
-
-struct Entry {
-    found: Found,
-    running: Option<Running>,
-    problems: Vec<String>,
-    announced: bool,
 }
 
 #[derive(Clone, Default)]
@@ -371,8 +368,11 @@ impl Manager {
                 kept
             });
             for found in found {
-                let problems = found.manifest.as_ref().err().cloned().unwrap_or_default();
-                if !problems.is_empty() {
+                if found
+                    .manifest
+                    .as_ref()
+                    .is_err_and(|problems| !problems.is_empty())
+                {
                     telemetry::failed(Failure::Manifest);
                 }
                 match plugins.get_mut(&found.id) {
@@ -382,8 +382,7 @@ impl Manager {
                         }) {
                             stale.push(found.id.clone());
                         }
-                        entry.problems = problems;
-                        entry.found = found;
+                        entry.rediscovered(found);
                     }
                     None => {
                         telemetry::note(Event::Discovered);
@@ -403,7 +402,8 @@ impl Manager {
                             Entry {
                                 found,
                                 running: None,
-                                problems,
+                                failure: None,
+                                unsaved: Vec::new(),
                                 announced: awaiting,
                             },
                         );
@@ -496,7 +496,7 @@ impl Manager {
             if let Some(entry) = self.plugins.lock().get_mut(id)
                 && entry.found.manifest.is_ok()
             {
-                entry.problems = vec![problem.clone()];
+                entry.failure = Some(problem.clone());
             }
             self.refresh_hot();
         }
@@ -656,7 +656,8 @@ impl Manager {
         }
         let joined = (Arc::clone(&ctx), runtime.clone());
         if let Some(entry) = plugins.get_mut(id) {
-            entry.problems.clear();
+            entry.failure = None;
+            entry.unsaved.clear();
             entry.running = Some(Running {
                 ctx,
                 runtime,
@@ -729,13 +730,4 @@ impl Manager {
     fn closing(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
-}
-
-fn still_approved(found: &Found, running: &Running, grants: Option<&grants::Grants>) -> bool {
-    found.source == running.source
-        && found.dir == running.dir
-        && found.manifest.as_ref().is_ok_and(|manifest| {
-            manifest.capability_hash() == running.ctx.manifest.capability_hash()
-                && grants.is_some_and(|grants| grants::effective(manifest, grants).enabled)
-        })
 }

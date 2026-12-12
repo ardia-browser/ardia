@@ -367,6 +367,7 @@ fn source_card(
                         img(image)
                             .w(px(preview_width))
                             .h(px(preview_height))
+                            .rounded(px(radius::control()))
                             .object_fit(ObjectFit::Cover),
                     ),
                     None => this.child(card_glyph(c, &card, 32.0, 28.0)),

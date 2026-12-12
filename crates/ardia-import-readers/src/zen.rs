@@ -61,13 +61,10 @@ pub fn load(profile: &Path, profile_id: &str) -> Result<ZenSidebar, String> {
     let mut stored: Vec<Value> = Vec::new();
     for pass in 0..2 {
         for file in &files {
-            let read = crate::import_readers::read_regular(
-                file,
-                crate::import_readers::PROFILE_FILE_BYTES,
-            )
-            .map_err(|e| e.to_string())
-            .and_then(|data| decompress_mozlz4(&data))
-            .and_then(|json| parse(&json, profile_id, &stored));
+            let read = crate::read_regular(file, crate::PROFILE_FILE_BYTES)
+                .map_err(|e| e.to_string())
+                .and_then(|data| decompress_mozlz4(&data))
+                .and_then(|json| parse(&json, profile_id, &stored));
             match read {
                 Ok(mut sidebar) => {
                     parsed = true;
@@ -124,12 +121,11 @@ fn default_container_name(id: &str) -> Option<&'static str> {
 }
 
 pub fn container_names(profile: &Path) -> HashMap<i64, String> {
-    let Some(top) = crate::import_readers::read_regular(
-        &profile.join("containers.json"),
-        crate::import_readers::PROFILE_FILE_BYTES,
-    )
-    .ok()
-    .and_then(|d| serde_json::from_slice::<Value>(&d).ok()) else {
+    let Some(top) =
+        crate::read_regular(&profile.join("containers.json"), crate::PROFILE_FILE_BYTES)
+            .ok()
+            .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
+    else {
         return HashMap::new();
     };
     objects(top.get("identities"))
@@ -613,7 +609,7 @@ fn text(value: Option<&Value>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     fn profile(id: &str) -> PathBuf {
         fixture(&format!("home/Library/Application Support/zen/{id}"))

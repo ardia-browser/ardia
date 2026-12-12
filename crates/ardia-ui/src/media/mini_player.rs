@@ -12,10 +12,11 @@ use gpui::{
     Styled, StyledImage, Window, canvas, div, img, prelude::*, relative, rgba,
 };
 
-use crate::host::UiHost;
+use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::media::marquee::marquee;
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
+use crate::media::volume::{PillLook, VolumePill, pill_openness, prune_pills};
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::tooltip;
 use crate::primitives::favicon::render_favicon;
@@ -36,6 +37,10 @@ const MIN_SECOND_TICK_MS: u64 = 100;
 const MAX_SECOND_TICK_MS: u64 = 1000;
 const SECOND_BOUNDARY_MARGIN_MS: u64 = 15;
 pub const ART_HOVER_SCRIM: u32 = 0x0000_0080;
+const SEEK_TOP: f32 = 49.0;
+const SEEK_GAP: f32 = 4.0;
+const SMALL_BUTTON: f32 = 20.0;
+const SMALL_GLYPH: f32 = 11.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MediaTokens {
@@ -361,10 +366,10 @@ fn seek_bar(
                         }
                         let p = fraction_at(state.bounds, event.position.x);
                         end_seek(&up_key);
-                        host.media_action(
+                        host.send(HostCommand::Media(
                             tab.clone(),
                             MediaAction::SeekTo(f64::from(p) * duration),
-                        );
+                        ));
                         window.refresh();
                     });
                 },
@@ -569,6 +574,111 @@ fn transport(
         .into_any_element()
 }
 
+pub fn pip_control(open: bool) -> (&'static str, &'static str) {
+    if open {
+        ("pip.exit", "Exit Picture in Picture")
+    } else {
+        ("pip.enter", "Picture in Picture")
+    }
+}
+
+fn pip_button(c: &Chrome, key: &str, tab: &TabId) -> AnyElement {
+    let (icon, tip) = pip_control(c.host.media_pip_open(tab));
+    let glyph_selector = format!("{key}:{icon}");
+    let id = format!("{key}:pip");
+    let selector = id.clone();
+    let (hover, pressed) = (c.p.toolbar_hover, c.p.toolbar_pressed);
+    let host = Arc::clone(c.host);
+    let pip_tab = tab.clone();
+    div()
+        .id(gpui::SharedString::from(id))
+        .a11y_button(tip)
+        .debug_selector(move || selector)
+        .group(gpui::SharedString::from(format!("{key}:pip-hover")))
+        .flex_none()
+        .size(px(SMALL_BUTTON))
+        .rounded(px(radius::control()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| {
+            s.bg(pressed)
+                .scale(crate::primitives::tokens::press_scale::ICON)
+        })
+        .tooltip(tooltip(tip.into(), c.p))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            host.send(HostCommand::ToggleMediaPip(pip_tab.clone()));
+            window.refresh();
+        })
+        .child(
+            div()
+                .debug_selector(move || glyph_selector)
+                .opacity(0.6)
+                .group_hover(format!("{key}:pip-hover"), |s| s.opacity(1.0))
+                .child(symbol(
+                    c.host.as_ref(),
+                    icon,
+                    SMALL_GLYPH,
+                    SMALL_BUTTON,
+                    SymbolWeight::Regular,
+                    media_tokens(c).label,
+                )),
+        )
+        .into_any_element()
+}
+
+fn volume_pill(c: &Chrome, key: &str, tab: &Tab, session: &Session) -> AnyElement {
+    let tokens = media_tokens(c);
+    let window_key = c.window.id.as_str().to_owned();
+    let focus_key = key.to_owned();
+    let hold_window = c.window.id.as_str().to_owned();
+    let hold_tab = tab.id.clone();
+    let host = Arc::clone(c.host);
+    let tab_for_press = tab.clone();
+    VolumePill {
+        host: Arc::clone(c.host),
+        key: key.to_owned(),
+        selector: "mini-player",
+        tab: tab.id.clone(),
+        page_volume: session.now.volume,
+        silenced: muted(c, tab),
+        enabled: true,
+        tokens,
+        look: PillLook {
+            side: SMALL_BUTTON,
+            glyph: SMALL_GLYPH,
+            icon: tokens.label,
+            rest_alpha: 0.6,
+            surface: c.p.toolbar_hover,
+            pressed: c.p.toolbar_pressed,
+            ring: c.p.form_accent,
+        },
+        palette: *c.p,
+        mute_id: format!("{key}:mute"),
+        mute_tip: mute_title(c, tab),
+        on_mute: Box::new(move |_, _| toggle_mute(&host, &tab_for_press)),
+        hold: Box::new(move |focused| {
+            let shown =
+                crate::sidebar::hover_card::shown_tab(&hold_window).as_ref() == Some(&hold_tab);
+            crate::media::volume::note_focus(&focus_key, focused && shown)
+        }),
+        on_release: Some(std::rc::Rc::new(
+            move |window: &mut Window, cx: &mut App| {
+                if !crate::sidebar::hover_card::pointer_on_card(
+                    &window_key,
+                    window.mouse_position(),
+                ) {
+                    crate::sidebar::hover_card::dismiss(&window_key, window, cx);
+                }
+            },
+        )),
+    }
+    .into_any_element()
+}
+
 pub fn mini_player(
     c: &Chrome,
     tab: &Tab,
@@ -577,6 +687,8 @@ pub fn mini_player(
     let key = format!("mini:{}:{}", c.window.id, tab.id);
     let Some(session) = c.host.media_session(&tab.id) else {
         end_seek(&format!("{key}:seek"));
+        crate::media::volume::end_drag(&key);
+        prune_pills(&key, |_| false);
         return None;
     };
     let tokens = media_tokens(c);
@@ -585,6 +697,9 @@ pub fn mini_player(
     let controls_x = WIDTH - INSET - CONTROLS_WIDTH;
     let tracks = session.now.has_track_controls();
     let call = session.now.is_call(c.host.media_access(&tab.id));
+    if call {
+        crate::media::volume::release(&key);
+    }
     let icons = transport_icons(&session.now);
     let title = if session.now.title.is_empty() {
         tab.display_title()
@@ -598,10 +713,16 @@ pub fn mini_player(
     };
     let reset = format!("{}|{}", session.now.title, session.now.artist);
     let side_size = if tracks { 14.0 } else { 15.0 };
+    let video = session.now.has_video || c.host.media_pip_open(&tab.id);
+    let pill_room = if video { SMALL_BUTTON + SEEK_GAP } else { 0.0 };
+    prune_pills(&format!("mini:{}", c.window.id), |id| {
+        c.state.tab(id.as_str()).is_some() && c.host.media_session(id).is_some()
+    });
+    let open = pill_openness(&key, &tab.id, motion_clock::now());
     let act = |action: MediaAction| {
         let host = Arc::clone(c.host);
         let id = tab.id.clone();
-        move |_: &mut Window, _: &mut App| host.media_action(id.clone(), action)
+        move |_: &mut Window, _: &mut App| host.send(HostCommand::Media(id.clone(), action))
     };
     let tick_ms = playing
         .then(|| {
@@ -726,17 +847,43 @@ pub fn mini_player(
                     .absolute()
                     .left(px(TEXT_X))
                     .right(px(INSET))
-                    .top(px(50.0))
-                    .h(px(18.0))
+                    .top(px(SEEK_TOP))
+                    .h(px(SMALL_BUTTON))
                     .flex()
-                    .child(time_bar(
-                        c.host,
-                        format!("{key}:seek"),
-                        &tab.id,
-                        &session,
-                        tokens,
-                        false,
-                    )),
+                    .flex_row()
+                    .items_center()
+                    .gap(px(SEEK_GAP))
+                    .when(!call, |this| {
+                        this.child(div().flex_none().size(px(SMALL_BUTTON)))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(18.0))
+                            .flex()
+                            .opacity(1.0 - open)
+                            .child(time_bar(
+                                c.host,
+                                format!("{key}:seek"),
+                                &tab.id,
+                                &session,
+                                tokens,
+                                false,
+                            )),
+                    )
+                    .when(video, |this| this.child(pip_button(c, &key, &tab.id)))
+                    .when(!call, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right(px(pill_room))
+                                .top_0()
+                                .h(px(SMALL_BUTTON))
+                                .child(volume_pill(c, &key, tab, &session)),
+                        )
+                    }),
             )
             .into_any_element(),
     )
@@ -849,6 +996,7 @@ fn album_art(
                         .left_0()
                         .top_0()
                         .size(px(ART))
+                        .rounded(px(radius::tile()))
                         .bg(rgba(ART_HOVER_SCRIM))
                         .flex()
                         .items_center()
@@ -935,6 +1083,14 @@ mod tests {
         assert_eq!(TEXT_X, 78.0);
         assert_eq!(WIDTH - TEXT_X - CONTROLS_WIDTH - 8.0 - INSET, 136.0);
         assert_eq!(WIDTH - INSET - CONTROLS_WIDTH, 222.0);
+    }
+
+    #[test]
+    fn the_pip_glyphs_draw_without_sf_symbols() {
+        for open in [false, true] {
+            let (name, _) = pip_control(open);
+            crate::icon_picker::symbols::assert_draws_own_bundled_glyph(name);
+        }
     }
 
     #[test]

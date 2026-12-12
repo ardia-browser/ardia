@@ -2,7 +2,8 @@ use ardia_engine::Services;
 use serde_json::{Value, json};
 
 use super::kit::{EngineTarget, didnt, engine_failed, engine_target, failed, later, now};
-use super::table::{Done, Run, SocketMethod, old_method};
+use super::schema;
+use super::table::{Done, Run, SocketMethod};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -164,7 +165,40 @@ fn autofill_list(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    old_method!("passwords.list", Run::Later(passwords_list)),
-    old_method!("passwords.remove", Run::Later(passwords_remove)),
-    old_method!("autofill.list", Run::Later(autofill_list)),
+    SocketMethod {
+        name: "passwords.list",
+        mutates: false,
+        description: "Saved logins: origin and username only, never the password",
+        params: schema::optional_profile,
+        result: "[{origin, username, created, modified}]",
+        run: Run::Later(passwords_list),
+        wait: None,
+    },
+    SocketMethod {
+        name: "passwords.remove",
+        mutates: true,
+        description: "Delete a saved login",
+        params: || {
+            schema::obj(
+                json!({
+                    "profile": schema::profile(),
+                    "origin": schema::text("Its origin, as passwords.list gives it"),
+                    "username": schema::text("Its username")
+                }),
+                &["origin", "username"],
+            )
+        },
+        result: "{ok}",
+        run: Run::Later(passwords_remove),
+        wait: None,
+    },
+    SocketMethod {
+        name: "autofill.list",
+        mutates: false,
+        description: "Saved addresses, and cards by network, last four digits and expiry, never the number",
+        params: schema::optional_profile,
+        result: "{addresses, cards}",
+        run: Run::Later(autofill_list),
+        wait: None,
+    },
 ];

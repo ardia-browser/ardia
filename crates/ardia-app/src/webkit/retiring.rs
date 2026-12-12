@@ -273,7 +273,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn retiring_visible(&self, tab: &TabId) -> bool {
-        let new_tab_shown = self.bridge.lock().new_tab_shown.contains_key(tab);
+        let new_tab_shown = self.bridge.lock().runtime(tab).new_tab_shown.is_some();
         let url = self
             .store()
             .snapshot()

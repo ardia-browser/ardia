@@ -13,7 +13,7 @@ use gpui::{
     TestAppContext, VisualTestContext, Window, WindowHandle, point, px,
 };
 
-use super::support::{SteppedClock, chord};
+use super::support::{Browser, SteppedClock, chord, default_profile};
 use crate::host::{DownloadSettings, OfficialPlugin, OfficialPluginState};
 use crate::host_data::{
     HostTopics, ImportBrowser, ImportBrowserProfile, ImportProgress, ImportStage, StageState,
@@ -35,6 +35,59 @@ use crate::{
     OpenWindowTarget, UiHost, bind_global_keybindings, keybindings, open_import_window,
     open_little_ardia_window, open_onboarding_window, open_settings_window,
 };
+
+fn with_live_folder(cx: &mut TestAppContext) -> Browser {
+    Browser::open_with(cx, |host| {
+        let mut live = ardia_state::live::LiveState::default();
+        live.create_folder(
+            "lf".into(),
+            default_profile(host).as_str(),
+            ardia_state::live::LiveFolderKind::PullRequests,
+            None,
+            0,
+        );
+        host.set_live(live);
+    })
+}
+
+#[gpui::test]
+fn live_folders_follow_the_host_even_when_profiles_match(cx: &mut TestAppContext) {
+    let first = with_live_folder(cx);
+    assert!(first.bounds(cx, "live-folder-header").is_some());
+    let second = Browser::open(cx);
+    assert!(second.bounds(cx, "live-folder-header").is_none());
+    first.redraw(cx);
+    assert!(first.bounds(cx, "live-folder-header").is_some());
+    first.host.stage(|staged| staged.live = None);
+    first.redraw(cx);
+    assert!(first.bounds(cx, "live-folder-header").is_none());
+}
+
+#[gpui::test]
+fn live_folder_parts_survive_another_app_rendering_the_same_folder(cx: &mut TestAppContext) {
+    let first = with_live_folder(cx);
+    let mut other = cx.new_app();
+    let second = with_live_folder(&mut other);
+    assert!(second.bounds(&mut other, "live-folder-header").is_some());
+    second.host.set_live(Default::default());
+    second.redraw(&mut other);
+    assert!(second.bounds(&mut other, "live-folder-header").is_none());
+    other.quit();
+    first.click(cx, "live-folder-header");
+    assert!(first.host.calls().contains(&HostCall::Live(
+        ardia_state::live::LiveCommand::SetCollapsed {
+            folder: "lf".into(),
+            collapsed: true
+        }
+    )));
+    first
+        .handle
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("close");
+    cx.run_until_parked();
+    let reopened = Browser::open(cx);
+    assert!(reopened.bounds(cx, "live-folder-header").is_none());
+}
 
 struct Win<'a, V: 'static> {
     host: Arc<MockUiHost>,

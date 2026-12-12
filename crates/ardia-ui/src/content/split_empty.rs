@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::HostCommand;
 use crate::scale::px;
 use ardia_state::omnibox::suggest::Suggestion;
 use ardia_state::tabs::Tab;
@@ -331,8 +332,11 @@ impl BrowserWindowView {
             if let Some(pick) = items.get(index).or(all.first()).cloned() {
                 self.split_empty_choose(tab, pick, window, cx);
             } else {
-                self.host
-                    .navigate(self.window_id.clone(), tab.clone(), typed);
+                self.host.send(HostCommand::Navigate(
+                    self.window_id.clone(),
+                    tab.clone(),
+                    typed,
+                ));
             }
             return;
         }
@@ -368,7 +372,11 @@ impl BrowserWindowView {
                 } else if self.state.tab(target.as_str()).is_some() {
                     crate::switch_tab::switch_to_tab(self.host.as_ref(), target);
                 } else {
-                    self.host.navigate(self.window_id.clone(), tab.clone(), url);
+                    self.host.send(HostCommand::Navigate(
+                        self.window_id.clone(),
+                        tab.clone(),
+                        url,
+                    ));
                 }
             }
             Suggestion::Calc { value, .. } => {
@@ -386,8 +394,11 @@ impl BrowserWindowView {
             }
             other => {
                 if let Some(url) = other.url() {
-                    self.host
-                        .navigate(self.window_id.clone(), tab.clone(), url.to_owned());
+                    self.host.send(HostCommand::Navigate(
+                        self.window_id.clone(),
+                        tab.clone(),
+                        url.to_owned(),
+                    ));
                 }
             }
         }

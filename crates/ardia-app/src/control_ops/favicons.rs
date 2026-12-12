@@ -2,7 +2,8 @@ use ardia_engine::Services;
 use serde_json::{Value, json};
 
 use super::kit::{bad, engine_failed, engine_target, later};
-use super::table::{Done, Run, SocketMethod, old_method};
+use super::schema;
+use super::table::{Done, Run, SocketMethod};
 use crate::coordinator::AppCoordinator;
 
 const ICON_SIZE: u32 = 32;
@@ -48,4 +49,20 @@ fn get(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     });
 }
 
-pub const METHODS: &[SocketMethod] = &[old_method!("favicons.get", Run::Later(get))];
+pub const METHODS: &[SocketMethod] = &[SocketMethod {
+    name: "favicons.get",
+    mutates: false,
+    description: "A page's icon as Ardia keeps it: the image as base64, from the app's cache or the profile's icon database",
+    params: || {
+        schema::obj(
+            json!({
+                "url": schema::text("A page address like https://example.com/"),
+                "profile": schema::profile()
+            }),
+            &["url"],
+        )
+    },
+    result: "{url, profile, found, mime, data}",
+    run: Run::Later(get),
+    wait: None,
+}];

@@ -345,7 +345,7 @@ pub fn load_database(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     fn chrome() -> std::path::PathBuf {
         fixture("home/Library/Application Support/Google/Chrome/Default")

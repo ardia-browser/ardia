@@ -35,6 +35,7 @@ const GUARDED = [
   "scripts/ci/promises.mjs",
   "scripts/ci/cache-trust.mjs",
   "scripts/ci/prune-caches.mjs",
+  "scripts/ci/linux-fixture-scope.mjs",
   "scripts/lib/worktree-deps.mjs",
   "scripts/linux/drm-check.mjs",
   "scripts/verify-packaged-features.mjs",

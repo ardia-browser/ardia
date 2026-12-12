@@ -154,7 +154,7 @@ fn the_sidebar_speaks_its_rows_tiles_and_folders(cx: &mut TestAppContext) {
     browser.act(
         cx,
         Action::CreateGroup {
-            tabs: vec![first, second],
+            tabs: vec![first.clone(), second.clone()],
             name: "Kyrra".into(),
         },
     );
@@ -174,6 +174,20 @@ fn the_sidebar_speaks_its_rows_tiles_and_folders(cx: &mut TestAppContext) {
     let third = find(&tree, Role::Button, "Third Page");
     assert_eq!(third.selected, Some(true), "the active row says so");
     assert!(third.presses, "rows answer AXPress");
+
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![first, second],
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    browser.settle_rows(cx);
+    let tree = spoken(cx, browser.handle.into());
+    assert_spoken(
+        &tree,
+        &[(Role::Button, "First Page"), (Role::Button, "Second Page")],
+    );
 }
 
 #[gpui::test]

@@ -16,6 +16,7 @@ use ardia_ui::media::session::{
     can_report_media, resume_commands,
 };
 
+use ardia_ui::{HostCommand, UiHost};
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
@@ -193,12 +194,7 @@ impl AppCoordinator {
         let tab = {
             let bridge = self.bridge.lock();
             let tab = bridge.tabs.by_right(&engine_tab)?;
-            if bridge
-                .applied
-                .get(tab)
-                .is_some_and(|applied| applied.asleep)
-                || bridge.media.waiting_for_wake.contains(tab)
-            {
+            if bridge.runtime(tab).asleep() || bridge.media.waiting_for_wake.contains(tab) {
                 return None;
             }
             tab.clone()
@@ -427,7 +423,15 @@ impl AppCoordinator {
             media.pip_kinds.remove(tab);
             let pip = media.book.pip_open.contains(tab);
             let card = media.book.forget(tab);
-            (card, pip, bridge.media_access.remove(tab).is_some())
+            (
+                card,
+                pip,
+                bridge
+                    .tab_runtime
+                    .get_mut(tab)
+                    .and_then(|runtime| runtime.media_access.take())
+                    .is_some(),
+            )
         };
         if self
             .store
@@ -474,7 +478,11 @@ impl AppCoordinator {
             if !bridge.media.waiting_for_wake.remove(tab) {
                 return false;
             }
-            if let Some(applied) = bridge.applied.get_mut(tab) {
+            if let Some(applied) = bridge
+                .tab_runtime
+                .get_mut(tab)
+                .and_then(|runtime| runtime.engine.applied.as_mut())
+            {
                 applied.asleep = false;
             }
         }
@@ -601,7 +609,7 @@ impl AppCoordinator {
             );
             generation
         };
-        ardia_ui::UiHost::reload(self, tab.clone(), false);
+        self.send(HostCommand::Reload(tab.clone(), false));
         self.media_after(WAKE_TO_PLAY, move |me| {
             let mut bridge = me.bridge.lock();
             if bridge
@@ -738,7 +746,7 @@ impl AppCoordinator {
 
     pub(crate) fn toggle_pip_for(&self, tab: TabId) {
         if !self.media_pip_open_for(&tab) {
-            ardia_ui::UiHost::enter_pip(self, tab);
+            self.send(HostCommand::EnterPip(tab));
             return;
         }
         if self.webkit_set_pip(&tab, false, false) {

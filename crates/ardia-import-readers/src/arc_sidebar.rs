@@ -458,7 +458,7 @@ pub fn parse(data: &[u8]) -> Result<ArcSidebar, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     fn sidebar() -> ArcSidebar {
         parse(&std::fs::read(fixture("arc-sidebar/StorableSidebar.json")).unwrap()).unwrap()

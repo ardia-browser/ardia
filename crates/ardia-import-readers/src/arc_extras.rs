@@ -672,7 +672,7 @@ pub fn bounded_theme(value: Option<&Value>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     fn spaces() -> HashMap<String, String> {
         [

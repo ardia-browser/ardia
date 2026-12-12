@@ -3,7 +3,7 @@ pub use ardia_state::plist::{COCOA_EPOCH_SECONDS, Plist, parse_binary};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     #[test]
     fn safari_bookmarks_parse_with_unicode_titles_and_dates() {

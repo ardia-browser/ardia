@@ -66,6 +66,9 @@ function runner(t) {
   put("engine/ardiacore-linux/tests/test_ok.py", "import unittest\nimport helper\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertEqual(helper.VALUE, 1)\n");
   put("engine/patches/build/tests/test_fails.py", "import unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.fail('boom')\n");
   put("engine/ardiacore-linux/tests/ok.test.mjs", "import test from 'node:test';\ntest('ok', () => {});\n");
+  for (const name of ["a", "b", "c"]) {
+    put(`engine/ardiacore-linux/tests/test_alone_${name}.py`, "import os, pathlib, time, unittest\nLOCK = pathlib.Path(__file__).parent / 'running'\nclass T(unittest.TestCase):\n    def test_alone(self):\n        os.close(os.open(LOCK, os.O_CREAT | os.O_EXCL))\n        time.sleep(0.4)\n        LOCK.unlink()\n");
+  }
   return (...args) => spawnSync("bash", [join(root, "scripts/engine/linux-fixtures.sh"), "--jobs", "2", "--logs", join(root, "logs"), ...args], { encoding: "utf8" });
 }
 
@@ -78,4 +81,14 @@ test("linux-fixtures.sh --only runs just the listed modules, from the directory 
   assert.equal(failed.status, 1, failed.stdout + failed.stderr);
   assert.match(failed.stdout, /^failed: engine-patches-build-tests-test_fails\.py$/m);
   assert.equal(run("--only", "engine/ardiacore-linux/tests/missing.py").status, 64);
+});
+
+test("linux-fixtures.sh --only never runs more modules at once than --jobs allows", (t) => {
+  const run = runner(t);
+  const alone = ["a", "b", "c"].map((name) => `engine/ardiacore-linux/tests/test_alone_${name}.py`).join(",");
+  const serial = run("--jobs", "1", "--only", alone);
+  assert.equal(serial.status, 0, serial.stdout + serial.stderr);
+  assert.match(serial.stdout, /the 3 Linux engine fixture modules this change reaches passed/);
+  const together = run("--jobs", "3", "--only", alone);
+  assert.equal(together.status, 1, "the probe modules do collide when three run at once, so the serial pass above proves the limit");
 });

@@ -62,8 +62,10 @@ mine() {
 if [ -n "$only" ]; then
   IFS=, read -ra picked <<<"$only"
   for file in "${picked[@]}"; do
+    [ "${#names[@]}" -lt "$jobs" ] || report
     [ -f "$file" ] || { echo "no fixture module $file" >&2; exit 64; }
     name=${file//\//-}
+    # shellcheck disable=SC2016
     case "$file" in
       engine/ardiacore-linux/tests/*.py) start "$name" bash -c 'cd "$1" && exec python3 -m unittest "$2"' bash "$(dirname "$file")" "$(basename "$file" .py)" ;;
       *.py) start "$name" python3 -m unittest discover -s "$(dirname "$file")" -p "$(basename "$file")" ;;

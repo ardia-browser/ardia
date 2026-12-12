@@ -130,6 +130,9 @@ jobs:
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -137,9 +140,19 @@ jobs:
           fetch-depth: 2
       - id: scope
         name: Fixture modules this change reaches
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        if: github.event_name == 'pull_request'
         continue-on-error: true
-        run: node scripts/ci/linux-fixture-scope.mjs --base HEAD^1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          labels=$LABELS
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]') || exit 1
+          fi
+          case "$labels" in *'"full-ci"'*) echo "::notice::full-ci runs every Linux engine fixture"; exit 0 ;; esac
+          node scripts/ci/linux-fixture-scope.mjs --base HEAD^1
       - id: linux-setup
         uses: ./.github/actions/linux-setup
       - name: The Rust sync core the host tests link

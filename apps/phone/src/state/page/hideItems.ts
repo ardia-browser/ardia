@@ -122,7 +122,7 @@ function findPickerSection(lines: readonly string[]): { start: number; end: numb
   for (let i = start + 1; i < lines.length; i++) {
     if (lines[i]!.trim() === PICKER_SECTION_END) return { start, end: i };
   }
-  return { start, end: lines.length };
+  return null;
 }
 
 export function hiddenSelectorsForHost(myFilters: string, host: string | null | undefined): string[] {
@@ -171,12 +171,7 @@ export function addHiddenFilters(myFilters: string, host: string | null | undefi
   const section = findPickerSection(existingLines);
   if (section) {
     const next = [...existingLines];
-    if (section.end < next.length) {
-      next.splice(section.end, 0, ...additions);
-    } else {
-      while (next.length > section.start + 1 && next[next.length - 1] === "") next.pop();
-      next.push(...additions, PICKER_SECTION_END);
-    }
+    next.splice(section.end, 0, ...additions);
     return { text: next.join("\n"), added: additions.length, existing, rejected };
   }
   const block = [PICKER_SECTION_START, ...additions, PICKER_SECTION_END].join("\n");
@@ -201,7 +196,7 @@ export function removeHiddenFiltersForHost(myFilters: string, host: string | nul
   }
   if (!removedSelectors.length) return { text: myFilters, removedSelectors: [] };
   const before = lines.slice(0, section.start);
-  const after = section.end < lines.length ? lines.slice(section.end + 1) : [];
+  const after = lines.slice(section.end + 1);
   const hasRemaining = keptSection.some((line) => line.trim().length > 0);
   const combined = hasRemaining ? [...before, PICKER_SECTION_START, ...keptSection, PICKER_SECTION_END, ...after] : [...before, ...after];
   return { text: combined.join("\n").replace(/(?:\r?\n)+$/, ""), removedSelectors };

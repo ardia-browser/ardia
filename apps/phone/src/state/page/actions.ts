@@ -1021,16 +1021,18 @@ export function showHiddenItems() {
       return;
     }
     await serializeMyFilters(async () => {
+      const latestEntry = pageUi().sessionHidden?.[tab.id];
+      const latestSession = latestEntry && latestEntry.url === baseUrl ? latestEntry.selectors : [];
       const state = await settled(() => blocking.state(), null);
       const currentFilters = state?.myFilters;
       if (currentFilters === undefined) {
-        if (sessionSelectors.length > 0) {
-          const unhid = await evaluatePicker<boolean>(tab.id, pickerUnhideScript(sessionSelectors));
+        if (latestSession.length > 0) {
+          const unhid = await evaluatePicker<boolean>(tab.id, pickerUnhideScript(latestSession));
           if (unhid === true) {
             clearSessionHidden(tab.id);
             countUsage("hide_items_restored");
             haptic("success");
-            showToast({ title: sessionSelectors.length === 1 ? "Showed 1 Hidden Item" : `Showed ${sessionSelectors.length} Hidden Items`, icon: "checkmark" });
+            showToast({ title: latestSession.length === 1 ? "Showed 1 Hidden Item" : `Showed ${latestSession.length} Hidden Items`, icon: "checkmark" });
             return;
           }
         }
@@ -1039,7 +1041,7 @@ export function showHiddenItems() {
         return;
       }
       const { text, removedSelectors } = removeHiddenFiltersForHost(currentFilters, host);
-      if (!removedSelectors.length && !sessionSelectors.length) return;
+      if (!removedSelectors.length && !latestSession.length) return;
       if (removedSelectors.length > 0) {
         const saved = await applyMyFilters(text, { silent: true });
         if (!saved || saved.isTooLarge) {
@@ -1048,12 +1050,24 @@ export function showHiddenItems() {
           return;
         }
       }
-      clearSessionHidden(tab.id);
-      const restored = [...new Set([...removedSelectors, ...sessionSelectors])];
+      const restored = [...new Set([...removedSelectors, ...latestSession])];
       const now = findTab(currentTabs(), tab.id);
-      if (now && stripFragment(tabUrl(now)) === baseUrl) {
-        await evaluatePicker(tab.id, pickerUnhideScript(restored));
-        if (removedSelectors.length > 0) {
+      if (removedSelectors.length === 0) {
+        if (!now || stripFragment(tabUrl(now)) !== baseUrl) {
+          clearSessionHidden(tab.id);
+          return;
+        }
+        const unhid = await evaluatePicker<boolean>(tab.id, pickerUnhideScript(restored));
+        if (unhid !== true) {
+          countUsage("hide_items_failed");
+          showToast({ title: "Couldn’t Show Hidden Items", icon: "warning", outcome: "error" });
+          return;
+        }
+        clearSessionHidden(tab.id);
+      } else {
+        clearSessionHidden(tab.id);
+        if (now && stripFragment(tabUrl(now)) === baseUrl) {
+          await evaluatePicker(tab.id, pickerUnhideScript(restored));
           const after = findTab(currentTabs(), tab.id);
           if (after && stripFragment(tabUrl(after)) === baseUrl) await pageHandle(tab.id)?.reload();
         }

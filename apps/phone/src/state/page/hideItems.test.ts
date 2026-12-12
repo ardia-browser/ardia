@@ -111,6 +111,10 @@ test("hiddenSelectorsForHost and removeHiddenFiltersForHost count and remove onl
   const removedLast = removeHiddenFiltersForHost(removed.text, "other.com");
   assert.deepEqual(removedLast.removedSelectors, [".banner"]);
   assert.equal(removedLast.text, ["! Comment", "||tracker.example^", "example.com#@#.keep", "example.com##.hand-written"].join("\n"));
+
+  const malformed = `${PICKER_SECTION_START}\nexample.com##.hand-written`;
+  assert.deepEqual(hiddenSelectorsForHost(malformed, "example.com"), []);
+  assert.deepEqual(removeHiddenFiltersForHost(malformed, "example.com"), { text: malformed, removedSelectors: [] });
 });
 
 test("hideItemsBarStacked stacks on 320pt narrow screens and enlarged text so controls never overlap", () => {

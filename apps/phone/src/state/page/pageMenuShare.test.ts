@@ -853,3 +853,30 @@ test("overlapping finishHidingItems and showHiddenItems serialize My Filters edi
     dismissToast();
   }
 });
+
+test("session-only restore on a regular host retains selectors if DOM unhide fails", async () => {
+  const ctx = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".banner"] });
+      if (script.includes(".unhide(")) return null;
+      return "true";
+    },
+    onSaveFilters: async () => null,
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
+
+    ctx.actions.showHiddenItems();
+    await flush();
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
+    assert.equal(useToasts.getState().toast?.title, "Couldn’t Show Hidden Items");
+  } finally {
+    dismissToast();
+  }
+});

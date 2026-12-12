@@ -132,6 +132,7 @@ struct Stored {
 pub struct GrantBook {
     path: Option<PathBuf>,
     plugins: BTreeMap<String, Grants>,
+    landed: u64,
 }
 
 impl GrantBook {
@@ -139,6 +140,7 @@ impl GrantBook {
         GrantBook {
             path: None,
             plugins: BTreeMap::new(),
+            landed: 0,
         }
     }
 
@@ -155,7 +157,12 @@ impl GrantBook {
         GrantBook {
             path: Some(path),
             plugins,
+            landed: 0,
         }
+    }
+
+    pub fn landed(&self) -> u64 {
+        self.landed
     }
 
     pub fn get(&self, id: &str) -> Option<&Grants> {
@@ -257,8 +264,9 @@ impl GrantBook {
         Ok(())
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn save(&mut self) -> Result<(), String> {
         let Some(path) = self.path.as_ref() else {
+            self.landed += 1;
             return Ok(());
         };
         let stored = Stored {
@@ -275,6 +283,9 @@ impl GrantBook {
                         std::fs::write(&staged, bytes).and_then(|()| std::fs::rename(&staged, path))
                     })
             });
+        if written.is_ok() {
+            self.landed += 1;
+        }
         written.map_err(|error| {
             log::warn!(target: "ardia_app::plugins::v3", "couldn't save plugin grants: {error}");
             ardia_telemetry::plugins_v3::failed(ardia_telemetry::plugins_v3::Failure::Grant);

@@ -408,20 +408,21 @@ impl Manager {
         let enabled = self
             .effective(name)
             .is_some_and(|effective| effective.enabled);
+        let safe_mode = self.refuses_in_safe_mode();
         let mut problems = self
             .plugins
             .lock()
             .get(name)
-            .map(super::Entry::problems)
+            .map(|entry| entry.problems_while(safe_mode))
             .unwrap_or_default();
         if !self.intact_cached(name, &receipt) && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
             problems.push(TAMPERED_OFFICIAL.to_owned());
         }
         if !running
-            && problems.is_empty()
+            && (safe_mode || problems.is_empty())
             && let Some(reason) = self.start_problem(name)
         {
-            problems.push(reason.to_owned());
+            problems.insert(0, reason.to_owned());
         }
         Some(PluginDetail {
             name: name.to_owned(),

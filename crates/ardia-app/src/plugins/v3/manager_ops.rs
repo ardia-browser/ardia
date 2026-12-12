@@ -31,29 +31,29 @@ impl Manager {
         on: bool,
         reviewed: Option<&str>,
     ) -> Result<bool, String> {
-        let mut book = self.book.lock();
-        let manifest = self.manifest(id);
-        if on && let Some(reviewed) = reviewed {
-            let matches = |manifest: &super::super::manifest::ManifestV3| {
-                manifest.capability_hash() == reviewed
-            };
-            let on_disk = self
-                .folder(id)
-                .and_then(|dir| discovery::load(&dir, id))
-                .and_then(Result::ok);
-            if !manifest.as_ref().is_some_and(matches) || !on_disk.as_ref().is_some_and(matches) {
-                return Err(super::STALE_REVIEW.to_owned());
+        let changed = self.write_book(|book| {
+            let manifest = self.manifest(id);
+            if on && let Some(reviewed) = reviewed {
+                let matches = |manifest: &super::super::manifest::ManifestV3| {
+                    manifest.capability_hash() == reviewed
+                };
+                let on_disk = self
+                    .folder(id)
+                    .and_then(|dir| discovery::load(&dir, id))
+                    .and_then(Result::ok);
+                if !manifest.as_ref().is_some_and(matches) || !on_disk.as_ref().is_some_and(matches)
+                {
+                    return Err(super::STALE_REVIEW.to_owned());
+                }
             }
-        }
-        let changed = match manifest {
-            Some(manifest) => book.set(&manifest, toggle, on),
-            None if toggle == AccessToggle::Enabled && !on => book.turn_off(id),
-            None => Ok(false),
-        };
-        drop(book);
+            match manifest {
+                Some(manifest) => book.set(&manifest, toggle, on),
+                None if toggle == AccessToggle::Enabled && !on => book.turn_off(id),
+                None => Ok(false),
+            }
+        });
         if changed == Ok(true) {
             telemetry::note(Event::GrantChanged);
-            self.saved(id);
         }
         changed
     }
@@ -185,7 +185,7 @@ impl Manager {
         if installed.is_dir() {
             std::fs::remove_dir_all(&installed).map_err(|error| error.to_string())?;
         }
-        let forgotten = self.book.lock().forget(id);
+        let forgotten = self.write_book(|book| book.forget(id));
         self.plugins.lock().remove(id);
         self.discover_locked();
         self.env.changed();
@@ -495,13 +495,10 @@ impl Manager {
             self.refresh_in_background();
             return false;
         }
-        let saved = self.book.lock().turn_on_with_access(&manifest);
+        let saved = self.write_book(|book| book.turn_on_with_access(&manifest));
         match &saved {
             Err(problem) => self.report(id, problem),
-            Ok(true) => {
-                self.saved(id);
-                telemetry::note(Event::GrantChanged);
-            }
+            Ok(true) => telemetry::note(Event::GrantChanged),
             Ok(false) => {}
         }
         if saved.is_err() {
@@ -539,12 +536,6 @@ impl Manager {
             });
         if spawned.is_err() {
             log::warn!(target: "ardia_app::plugins::v3", "couldn't refresh plugin manifests");
-        }
-    }
-
-    pub(super) fn saved(&self, id: &str) {
-        if let Some(entry) = self.plugins.lock().get_mut(id) {
-            entry.unsaved.clear();
         }
     }
 

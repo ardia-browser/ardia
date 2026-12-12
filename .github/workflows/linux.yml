@@ -224,7 +224,7 @@ jobs:
       - id: apt-meta
         if: env.PACKAGE_BUILD == 'true'
         run: |
-          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "key=apt-v1-ubuntu-24.04-x86_64-linux-gpui-$(date -u +%G-%V)-$FULL-$RELEASE_MODE-rpmsign1" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
           echo "ARDIA_FLATPAK_STATE_DIR=$HOME/.cache/ardia-flatpak-state" >> "$GITHUB_ENV"
       - id: apt-cache
@@ -232,7 +232,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-linux-gpui-${{ steps.apt-meta.outputs.week }}-${{ env.FULL }}-${{ env.RELEASE_MODE }}
+          key: ${{ steps.apt-meta.outputs.key }}
           restore-keys: apt-v1-ubuntu-24.04-x86_64-linux-gpui-
       - id: tools-cache
         if: env.PACKAGE_BUILD == 'true'
@@ -341,9 +341,9 @@ jobs:
           engine_pid=$!
           pull_pids=()
           if [ "$RELEASE_MODE" = true ] || [ "$FULL" = true ]; then
-            for img in debian:13 ubuntu:24.04 fedora:43 almalinux:9 opensuse/tumbleweed; do
+            for img in debian:13 ubuntu:24.04 fedora:43 almalinux:9 opensuse/tumbleweed python:3.13-alpine; do
               docker pull -q "$img" >/dev/null 2>&1 &
-              pull_pids+=($!)
+              pull_pids+=("$!:$img")
             done
           fi
           failed=0
@@ -357,9 +357,11 @@ jobs:
             echo "::endgroup::"
             [ "$rc" = 0 ] || failed=1
           done
-          for pid in ${pull_pids[@]+"${pull_pids[@]}"}; do
-            wait "$pid" || true
+          prefetched=()
+          for entry in ${pull_pids[@]+"${pull_pids[@]}"}; do
+            if wait "${entry%%:*}"; then prefetched+=("${entry#*:}"); fi
           done
+          echo "ARDIA_PREFETCHED_IMAGES=${prefetched[*]}" >> "$GITHUB_ENV"
           [ "$failed" = 0 ] || exit 1
           app_lib=$(cat "$work/app-lib.path")
           update_verify=$(cat "$work/update-verify.path")
@@ -667,7 +669,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-linux-gpui-${{ steps.apt-meta.outputs.week }}-${{ env.FULL }}-${{ env.RELEASE_MODE }}
+          key: ${{ steps.apt-meta.outputs.key }}
       - if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || (runner.environment != 'github-hosted' && github.event.pull_request.head.repo.full_name == github.repository && steps.tools-cache.outputs.cache-matched-key != format('linux-tools-v1-main-{0}-{1}', (env.FULL == 'true' || env.RELEASE_MODE == 'true') && 'full' || 'fast', hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh')))) }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

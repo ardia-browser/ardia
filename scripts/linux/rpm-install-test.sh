@@ -57,7 +57,9 @@ covers the profile. dnf retries each download 5
 times, zypper each repository refresh 5 times 30 s apart, from the third try on
 from downloadcontent.opensuse.org rather than a mirror (a Tumbleweed mirror can lag
 a new snapshot), and each install 3 times, and each image pull is tried 3 times,
-so one network flake does not fail the test. It needs openssl on the host.'
+so one network flake does not fail the test. Images named in
+ARDIA_PREFETCHED_IMAGES (space-separated, set by CI after it pulls them) are
+not pulled again. It needs openssl on the host.'
 
 rpm_file=""
 older=""
@@ -84,6 +86,7 @@ tag="ardia-rpm-test-$$"
 
 pull() {
   local attempt
+  [[ " ${ARDIA_PREFETCHED_IMAGES:-} " != *" $1 "* ]] || return 0
   for attempt in 1 2 3; do
     if "$engine" pull -q "$1" >/dev/null; then return 0; fi
     echo "pull $1 failed (attempt $attempt of 3)"

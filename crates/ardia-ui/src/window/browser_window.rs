@@ -1355,7 +1355,12 @@ impl BrowserWindowView {
             .chain(self.shown_peek_tab().filter(|tab| tab.live.find.open))
             .map(|tab| tab.id.clone())
             .collect();
-        self.find_scrolls.retain(|tab, _| shown.contains(tab));
+        let state = &self.state;
+        self.find_scrolls.retain(|tab, _| {
+            state
+                .tab(tab.as_str())
+                .is_some_and(|tab| tab.live.find.open)
+        });
         let live = self
             .find_target()
             .map(|tab| tab.id.clone())

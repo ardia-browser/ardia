@@ -386,6 +386,43 @@ fn little_ardia_keeps_the_copy_toast_visible_with_replace_at_minimum_size(cx: &m
 }
 
 #[gpui::test]
+fn a_long_notice_never_squeezes_little_ardia_find_out_of_view(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let host = MockUiHost::fresh();
+    host.dispatch(Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new().set("interfaceScale", 1.5),
+        from_sync: false,
+    });
+    let (handle, _) = little_ardia(cx, &host, false);
+    let window = handle
+        .read_with(cx, |view, _| view.window_id().clone())
+        .expect("open");
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    let [width, height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
+    visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+    visual.simulate_keystrokes(&super::support::chord("alt-cmd-f"));
+    visual.simulate_input("docs");
+    let detail = "a plugin explains itself at length ".repeat(28);
+    host.dispatch(Action::PushToast {
+        window,
+        toast: crate::popovers::toast::toast(
+            format!("Plugin notice\n{detail}"),
+            ardia_state::windows::ToastKind::Info,
+            None,
+            crate::sidebar::motion_clock::now_ms(),
+        ),
+    });
+    visual.run_until_parked();
+    let bar = visual.debug_bounds("find-bar").expect("find and replace");
+    let query = visual.debug_bounds("find-input").expect("query");
+    let notice = visual.debug_bounds("toasts").expect("notice");
+    assert!(
+        bar.size.height >= crate::scale::px(26.) && query.intersects(&bar),
+        "bar={bar:?} query={query:?} notice={notice:?}"
+    );
+}
+
+#[gpui::test]
 fn switching_little_ardia_tabs_restores_the_query_draft_and_scroll(cx: &mut TestAppContext) {
     use super::support::{bounds, chord};
     use gpui::{Modifiers, ScrollDelta, ScrollEvent, point, px, size};
@@ -486,6 +523,72 @@ fn switching_little_ardia_tabs_restores_the_query_draft_and_scroll(cx: &mut Test
         replacement: "roads".into(),
         all: true,
     }));
+}
+
+#[gpui::test]
+fn each_little_ardia_tab_keeps_its_own_find_scroll(cx: &mut TestAppContext) {
+    use super::support::{bounds, chord};
+    use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let host = MockUiHost::fresh();
+    host.dispatch(Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new().set("interfaceScale", 1.5),
+        from_sync: false,
+    });
+    let (handle, first) = little_ardia(cx, &host, false);
+    let window = handle
+        .read_with(cx, |view, _| view.window_id().clone())
+        .expect("open");
+    host.dispatch(Action::NewTab {
+        window: window.clone(),
+        tab: ardia_state::actions::NewTab {
+            url: Some("https://second.example/page".into()),
+            background: true,
+            ..Default::default()
+        },
+    });
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    let [width, height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
+    visual.simulate_resize(size(px(width), px(height)));
+    let switch = |v: &mut gpui::VisualTestContext, url: &str| {
+        v.simulate_keystrokes(&chord("cmd-l"));
+        v.simulate_input(url);
+        v.simulate_keystrokes("down enter");
+        v.run_until_parked();
+        let state = host.store().snapshot();
+        state
+            .active_tab(window.as_str())
+            .expect("active tab")
+            .id
+            .clone()
+    };
+    visual.simulate_keystrokes(&chord("alt-cmd-f"));
+    visual.simulate_input("docs");
+    visual.simulate_keystrokes(&chord("shift-cmd-c"));
+    visual.run_until_parked();
+    let bar = bounds(&mut visual, "find-bar");
+    visual.simulate_event(ScrollEvent {
+        position: bar.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    let scrolled = |v: &mut gpui::VisualTestContext| {
+        let bar = bounds(v, "find-bar");
+        v.debug_bounds("find-input")
+            .is_none_or(|field| !field.is_contained_within(&bar))
+    };
+    assert!(scrolled(&mut visual), "the first tab's panel scrolled");
+    switch(&mut visual, "https://second.example/page");
+    visual.simulate_keystrokes(&chord("alt-cmd-f"));
+    visual.simulate_input("cars");
+    assert!(!scrolled(&mut visual), "the second tab starts at its query");
+    assert_eq!(switch(&mut visual, "https://news.example/story"), first);
+    assert!(
+        scrolled(&mut visual),
+        "the first tab comes back where it was scrolled"
+    );
 }
 
 #[gpui::test]

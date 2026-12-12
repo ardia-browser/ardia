@@ -717,6 +717,52 @@ fn a_short_find_panel_keeps_its_glass_and_reveals_the_refocused_query(cx: &mut T
 }
 
 #[gpui::test]
+fn a_tab_keeps_its_find_scroll_while_another_tab_is_shown(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut h = Harness::open(cx);
+    let first = h.active();
+    for url in ["https://b.example", "https://c.example"] {
+        h.send(Msg::Store(Action::OpenSplitPane {
+            window: h.window.clone(),
+            side: SplitSide::Bottom,
+            url: Some(url.into()),
+        }));
+    }
+    h.activate(&first);
+    h.act(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("interfaceScale", 1.5),
+        from_sync: false,
+    });
+    let mut visual = h.visual();
+    visual.simulate_resize(gpui::size(gpui::px(600.), gpui::px(480.)));
+    h.keys("alt-cmd-f");
+    h.typed("docs");
+    let bar = h.bounds("find-bar").expect("short bar");
+    visual.simulate_event(gpui::ScrollEvent {
+        position: bar.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-200.))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    h.b.redraw(h.cx);
+    let scrolled = |h: &mut Harness<'_>| {
+        let bar = h.bounds("find-bar").expect("bar");
+        h.bounds("find-input")
+            .is_none_or(|field| !field.is_contained_within(&bar))
+    };
+    assert!(scrolled(&mut h), "the panel scrolled to Replace");
+    let other = h.new_tab("https://elsewhere.example");
+    h.activate(&other);
+    assert!(h.find_of(&first).open);
+    h.activate(&first);
+    h.b.redraw(h.cx);
+    assert!(
+        scrolled(&mut h),
+        "the tab's Find panel comes back where it was scrolled"
+    );
+}
+
+#[gpui::test]
 fn peek_bar_scrim_corners_and_click_origin_work_end_to_end(cx: &mut TestAppContext) {
     let mut h = Harness::open(cx);
     let source = h.active();

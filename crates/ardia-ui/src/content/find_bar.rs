@@ -321,22 +321,7 @@ fn fit_row_of_bars(page: Rect, bars: &mut [&mut Rect]) {
     bars.sort_by(|a, b| a.x.total_cmp(&b.x));
     let same_column = |a: &&mut Rect, b: &&mut Rect| a.x == b.x;
     let columns = bars.chunk_by(same_column).count();
-    let spans: Vec<(f32, f32)> = bars
-        .chunk_by(same_column)
-        .map(|column| (column[0].x, column[0].x + column[0].w / 2.))
-        .collect();
-    let minimum = spans
-        .iter()
-        .enumerate()
-        .flat_map(|(k, &(_, center))| {
-            spans[..k]
-                .iter()
-                .enumerate()
-                .map(move |(j, &(left, _))| (center - left) / (k - j) as f32)
-        })
-        .fold(MIN_FIND_PANE, f32::min)
-        .max(BUTTON_BOX + PANE_INSETS)
-        .min(page.w / columns as f32);
+    let minimum = MIN_FIND_PANE.min(page.w / columns as f32);
     let mut left = page.x;
     for (i, column) in bars.chunk_by_mut(same_column).enumerate() {
         let limit = page.right() - minimum * (columns - i - 1) as f32;
@@ -551,7 +536,11 @@ pub fn find_bar(
     .when(!pane.in_flow, |this| {
         this.absolute().max_h(px((page.bottom() - top).max(0.)))
     })
-    .min_h_0()
+    .min_h(px(if pane.in_flow {
+        BUTTON_BOX + 2. * POPOVER_BORDER
+    } else {
+        0.
+    }))
     .left(px(left))
     .w(px(width))
     .flex()
@@ -635,6 +624,29 @@ mod tests {
             assert!(pair[0].right() <= pair[1].x, "{pair:?}");
         }
         assert!(bars[2].right() <= page.right());
+    }
+
+    #[test]
+    fn a_whole_query_field_wins_over_covering_a_pane_centre_when_both_cannot_fit() {
+        let page = Rect::new(0., 0., 200., 400.);
+        let gap = 4.;
+        let room = page.w - 2. * gap;
+        let shares = [0.73, 0.15, 0.12];
+        let mut x = page.x;
+        let mut bars = shares.map(|share| {
+            let pane = Rect::new(x, 0., room * share, page.h);
+            x = pane.right() + gap;
+            pane
+        });
+        fit_split_bars(page, bars.iter_mut());
+        for (index, bar) in bars.iter().enumerate() {
+            let field = find_bar_rect(*bar, None).w - ROW_INSETS;
+            assert!(field >= MIN_FIELD, "bar {index}: {bar:?} leaves {field}");
+        }
+        for pair in bars.windows(2) {
+            assert!(pair[0].right() <= pair[1].x, "{pair:?}");
+        }
+        assert!(bars[0].x >= page.x && bars[2].right() <= page.right());
     }
 
     #[test]

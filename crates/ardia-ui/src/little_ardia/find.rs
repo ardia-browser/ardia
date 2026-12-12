@@ -21,7 +21,7 @@ pub struct LittleFind {
     pub input: Entity<TextInput>,
     pub replace: Entity<TextInput>,
     drafts: ReplaceDrafts,
-    scroll: gpui::ScrollHandle,
+    scrolls: std::collections::HashMap<TabId, gpui::ScrollHandle>,
 }
 
 impl LittleFind {
@@ -30,7 +30,7 @@ impl LittleFind {
             input: cx.new(|cx| TextInput::new(crate::content::find_bar::FIND_PLACEHOLDER, cx)),
             replace: cx.new(|cx| TextInput::new(crate::content::find_bar::REPLACE_PLACEHOLDER, cx)),
             drafts: ReplaceDrafts::default(),
-            scroll: gpui::ScrollHandle::new(),
+            scrolls: Default::default(),
         }
     }
 }
@@ -50,7 +50,7 @@ pub fn little_find_bar(
             rect: page,
             corner_plate,
             input: Some(&find.input),
-            scroll: Some(&find.scroll),
+            scroll: find.scrolls.get(&tab.id),
             in_flow: toasts.is_some(),
         },
         &tab.live.find,
@@ -85,6 +85,16 @@ impl LittleArdiaWindowView {
         cx: &mut Context<Self>,
     ) {
         let live = little.active_tab();
+        let state = &self.state;
+        self.find.scrolls.retain(|tab, _| {
+            little.tab_ids.contains(tab)
+                && state
+                    .tab(tab.as_str())
+                    .is_some_and(|tab| tab.live.find.open)
+        });
+        if let Some(live) = live {
+            self.find.scrolls.entry(live.clone()).or_default();
+        }
         let Some(draft) =
             self.find
                 .drafts
@@ -102,7 +112,6 @@ impl LittleArdiaWindowView {
         self.find
             .replace
             .update(cx, |input, cx| input.reset_text(draft, cx));
-        self.find.scroll.set_offset(Default::default());
     }
 
     fn find_style(&self) -> InputStyle {
@@ -173,6 +182,11 @@ impl LittleArdiaWindowView {
                         query: query.clone(),
                     },
                 });
+                self.find
+                    .scrolls
+                    .entry(tab.clone())
+                    .or_default()
+                    .set_offset(Default::default());
                 if !query.is_empty() {
                     self.host.send(HostCommand::FindInPage {
                         tab,
@@ -189,7 +203,6 @@ impl LittleArdiaWindowView {
                     input.set_style(style, cx);
                     input.set_text(query, true, cx);
                 });
-                self.find.scroll.set_offset(Default::default());
                 crate::primitives::text_input::focus_input(&self.find.input, window, cx);
                 return;
             }

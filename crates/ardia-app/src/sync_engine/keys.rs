@@ -7,7 +7,32 @@ use zeroize::Zeroizing;
 
 pub const KEYCHAIN_SERVICE: &str = "Ardia Sync Key";
 pub const ENTROPY_BYTES: usize = 32;
+pub const CDK_RECORD_MAGIC: &[u8; 4] = b"CDK1";
 pub const MAX_KEY_FILE: u64 = 64 * 1024;
+
+pub fn encode_cdk_secret(cdk: &[u8; ENTROPY_BYTES]) -> Zeroizing<Vec<u8>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(CDK_RECORD_MAGIC.len() + ENTROPY_BYTES));
+    out.extend_from_slice(CDK_RECORD_MAGIC);
+    out.extend_from_slice(cdk);
+    out
+}
+
+pub fn decode_sync_keys(bytes: &[u8]) -> Option<std::sync::Arc<SyncKeys>> {
+    if bytes.len() == CDK_RECORD_MAGIC.len() + ENTROPY_BYTES
+        && &bytes[..CDK_RECORD_MAGIC.len()] == CDK_RECORD_MAGIC
+    {
+        let cdk: [u8; 32] = bytes[CDK_RECORD_MAGIC.len()..].try_into().ok()?;
+        return Some(std::sync::Arc::new(SyncKeys::from_cdk(&cdk)));
+    }
+    if bytes.len() == ENTROPY_BYTES {
+        return Some(std::sync::Arc::new(SyncKeys::new(bytes)));
+    }
+    None
+}
+
+pub fn is_valid_key_secret(bytes: &[u8]) -> bool {
+    decode_sync_keys(bytes).is_some()
+}
 
 pub fn plain_account(account: &str) -> bool {
     !account.is_empty()
@@ -438,6 +463,7 @@ pub fn store_for(data_dir: &Path, scratch: bool) -> Box<dyn KeyStore> {
 #[derive(Default)]
 struct Held {
     entropy: Option<Zeroizing<[u8; ENTROPY_BYTES]>>,
+    cdk: Option<Zeroizing<[u8; ENTROPY_BYTES]>>,
     keys: Option<std::sync::Arc<SyncKeys>>,
     local_unreadable: bool,
 }
@@ -448,22 +474,53 @@ pub struct KeyState {
 }
 
 impl KeyState {
-    pub fn set(&self, entropy: Option<&[u8]>) {
+    pub fn set(&self, secret: Option<&[u8]>) {
         let mut held = self.held.lock();
         held.local_unreadable = false;
-        let Some(bytes) = entropy.filter(|b| b.len() == ENTROPY_BYTES) else {
+        let Some(bytes) = secret else {
             held.entropy = None;
+            held.cdk = None;
             held.keys = None;
             return;
         };
+        if bytes.len() == CDK_RECORD_MAGIC.len() + ENTROPY_BYTES
+            && &bytes[..CDK_RECORD_MAGIC.len()] == CDK_RECORD_MAGIC
+        {
+            let mut fixed = Zeroizing::new([0u8; ENTROPY_BYTES]);
+            fixed.copy_from_slice(&bytes[CDK_RECORD_MAGIC.len()..]);
+            held.keys = Some(std::sync::Arc::new(SyncKeys::from_cdk(&fixed)));
+            held.cdk = Some(fixed);
+            held.entropy = None;
+            return;
+        }
+        if bytes.len() != ENTROPY_BYTES {
+            held.entropy = None;
+            held.cdk = None;
+            held.keys = None;
+            return;
+        }
         let mut fixed = Zeroizing::new([0u8; ENTROPY_BYTES]);
         fixed.copy_from_slice(bytes);
         held.keys = Some(std::sync::Arc::new(SyncKeys::new(&fixed[..])));
+        held.cdk = Some(Zeroizing::new(*fixed));
         held.entropy = Some(fixed);
+    }
+
+    pub fn cdk(&self) -> Option<Zeroizing<[u8; ENTROPY_BYTES]>> {
+        self.held.lock().cdk.as_ref().map(|c| Zeroizing::new(**c))
     }
 
     pub fn keys(&self) -> Option<std::sync::Arc<SyncKeys>> {
         self.held.lock().keys.clone()
+    }
+
+    pub fn phrase_availability(&self) -> ardia_ui::sync_api::PhraseAvailability {
+        let held = self.held.lock();
+        if held.cdk.is_some() && held.entropy.is_none() {
+            ardia_ui::sync_api::PhraseAvailability::PairedWithoutPhrase
+        } else {
+            ardia_ui::sync_api::PhraseAvailability::Available
+        }
     }
 
     pub fn words(&self) -> Option<Vec<String>> {

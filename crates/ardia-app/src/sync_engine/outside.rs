@@ -7,7 +7,7 @@ use ardia_state::sync_engine::sync_core::SyncKeys;
 use parking_lot::Mutex;
 
 use super::host::SyncHost;
-use super::keys::{ENTROPY_BYTES, KeyState, KeyStore};
+use super::keys::{KeyState, KeyStore, decode_sync_keys};
 use super::store::{Effect, EffectOutcome, Outside};
 use super::vault::{Ubiquity, Vault, is_dir};
 
@@ -57,8 +57,8 @@ impl EngineOutside {
     }
 
     pub fn key_for(&self, device: &str) -> Option<Arc<SyncKeys>> {
-        let entropy = self.key_store.load(device)?;
-        (entropy.len() == ENTROPY_BYTES).then(|| Arc::new(SyncKeys::new(&entropy[..])))
+        let secret = self.key_store.load(device)?;
+        decode_sync_keys(&secret)
     }
 
     fn forget_key(&self, device: &str) -> EffectOutcome {

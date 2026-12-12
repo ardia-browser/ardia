@@ -1717,3 +1717,63 @@ fn relay_two_devices_sync_instantly_over_live_relay() {
     b.engine.stop(false);
     a.engine.stop(false);
 }
+
+#[cfg(unix)]
+#[test]
+fn relay_six_char_pairing_enrolls_cdk_only_device_without_phrase() {
+    let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
+        return;
+    };
+    let loc = ardia_ui::sync_api::relay_location(&url);
+    let a = mac("Owner MacBook");
+    let b = mac("Paired Linux");
+
+    a.engine.turn_on(&loc).expect("turn_on");
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "dark"),
+            from_sync: false,
+        })
+        .unwrap();
+    a.cycles(2);
+
+    let session = Arc::new(());
+    let live = Arc::downgrade(&session);
+    let slot = a.engine.open_pairing(&live).expect("open 6-char pairing");
+    assert_eq!(slot.code.len(), 6);
+
+    let joined = b
+        .engine
+        .join_with_pairing_code(&url, &slot.code, &live)
+        .expect("join with 6-char code");
+    assert_eq!(joined.slot_id, slot.slot_id);
+
+    let polled = a.engine.poll_pairing(&slot.slot_id).expect("poll pairing");
+    assert_eq!(polled.status, "joined");
+    assert_eq!(polled.joiner_device_name.as_deref(), Some("Paired Linux"));
+
+    a.engine
+        .confirm_pairing(&slot.slot_id)
+        .expect("confirm pairing");
+    let finished = b
+        .engine
+        .complete_pairing_join(&slot.slot_id, &live)
+        .expect("complete pairing join");
+    assert_eq!(finished.status, "confirmed");
+    assert!(
+        b.engine.recovery_words().is_none(),
+        "paired device must hold CDK only and never store the 24-word recovery phrase"
+    );
+
+    b.cycles(2);
+    assert_eq!(
+        b.store.snapshot().settings.appearance,
+        ardia_state::settings::Appearance::Dark
+    );
+
+    let b_id = b.dev_id();
+    a.cycles(2);
+    assert!(a.engine.remove_device(&b_id));
+    b.engine.stop(false);
+    a.engine.stop(false);
+}

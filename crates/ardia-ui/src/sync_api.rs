@@ -160,6 +160,19 @@ pub struct SendTarget {
     pub kind: DeviceKind,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PhraseAvailability {
+    #[default]
+    Available,
+    PairedWithoutPhrase,
+}
+
+impl PhraseAvailability {
+    pub fn is_available(self) -> bool {
+        self == Self::Available
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncEngineView {
     pub state: SyncState,
@@ -168,6 +181,7 @@ pub struct SyncEngineView {
     pub data_missing: bool,
     pub reseeding: bool,
     pub first_sync: bool,
+    pub phrase: PhraseAvailability,
     pub skipped_oversized: BTreeMap<&'static str, u64>,
     pub folder_info: Option<FolderInfo>,
     pub devices: Vec<SyncedDevice>,
@@ -259,6 +273,31 @@ pub enum SyncAction {
         group: ardia_state::GroupId,
     },
     RecreateFolder,
+    OpenPairing(std::sync::Weak<()>),
+    PollPairing(String),
+    ConfirmPairing(String),
+    JoinWithPairingCode {
+        relay_url: String,
+        code: PhraseText,
+        session: std::sync::Weak<()>,
+    },
+    CompletePairingJoin {
+        slot_id: String,
+        session: std::sync::Weak<()>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairingSlotView {
+    pub slot_id: String,
+    pub code: String,
+    pub expires_at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairingPollView {
+    pub status: String,
+    pub joiner_device_name: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -272,6 +311,8 @@ pub enum SyncAnswer {
     Folder(Option<FolderInfo>),
     Flag(bool),
     Recreated(FolderRecreateResult),
+    PairingOpened(PairingSlotView),
+    PairingState(PairingPollView),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

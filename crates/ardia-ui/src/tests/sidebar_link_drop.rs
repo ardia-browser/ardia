@@ -24,6 +24,7 @@ fn enter_link_at(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) 
             position: at,
             items: gpui::ExternalItems {
                 urls: vec![DROPPED.into()],
+                text: Some(DROPPED.into()),
                 ..Default::default()
             },
         },

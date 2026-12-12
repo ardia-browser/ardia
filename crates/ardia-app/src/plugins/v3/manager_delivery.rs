@@ -328,11 +328,14 @@ impl Manager {
             return Err(format!("couldn't remove {}: {problem}", folder.display()));
         }
         official::forget_receipt(&self.config.data_dir, name)?;
+        let mut warnings = Vec::new();
         if let Err(problem) = self.book.lock().forget(name) {
             log::warn!(target: "ardia_app::plugins::v3", "{name}'s access couldn't be forgotten: {problem}");
+            warnings.push(format!(
+                "Its approval couldn't be cleared, so installing it again may turn it on without asking. {problem}"
+            ));
         }
         self.unlink_programs(name, true);
-        let mut warnings = Vec::new();
         let legacy_store = crate::plugins::official::Store::new(
             self.config
                 .data_dir

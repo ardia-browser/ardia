@@ -160,6 +160,34 @@ fn manager_at(bench: &Bench) -> Arc<Manager> {
 }
 
 #[test]
+fn a_removal_that_cannot_forget_the_approval_says_so_instead_of_calling_it_clean() {
+    let bench = bench();
+    let good = archive("1.0.0", "");
+    let manager = manager_at(&bench);
+    manager.set_official_catalog(vec![entry(&good, None)]);
+    manager
+        .install_official_archive("cli", &saved(&bench, &good))
+        .unwrap();
+    manager
+        .set_grant("cli", AccessToggle::Enabled, true)
+        .unwrap();
+    let grants = bench.data.join(super::grants::GRANTS_FOLDER);
+    std::fs::create_dir_all(grants.join("grants.json.tmp")).unwrap();
+
+    let identity = manager.removal_identity("cli").unwrap();
+    let removal = manager.remove_confirmed_official("cli", &identity);
+
+    assert!(removal.removed, "{removal:?}");
+    let said = removal.reason.unwrap_or_default();
+    assert!(said.contains("approval couldn't be cleared"), "{said:?}");
+    assert!(
+        GrantBook::load(&bench.data).get("cli").is_some(),
+        "the approval is still on disk, which is what the person is told"
+    );
+    manager.shutdown();
+}
+
+#[test]
 fn startup_withdraws_commands_of_plugins_removed_or_changed_while_closed() {
     let bench = bench();
     let first = manager_at(&bench);

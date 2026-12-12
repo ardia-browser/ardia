@@ -438,10 +438,16 @@ export function closeMenuSubpageFromNative(token: number) {
 
 export const siteSettingsInMenu = (ui: { menuOpen: boolean; menuPage: string } = pageUi()) => ui.menuOpen && ui.menuPage === "siteSettings";
 
-export function openAllSiteSettings(token: number, siteOpening: number) {
+export function openAllSiteSettings(token: number, siteOpening: number, route: SettingsRoute | null = null) {
   const ui = pageUi();
   if (opening?.id !== token || !siteSettingsInMenu(ui) || ui.siteSettingsOpening !== siteOpening) return;
-  afterPageMenu(() => openSettingsPage({ page: "siteSettings" }), { sameDocument: false, waitForDismissal: true });
+  afterPageMenu(
+    () => {
+      openSettingsPage({ page: "siteSettings" });
+      if (route) pushSettings(route);
+    },
+    { sameDocument: false, waitForDismissal: true },
+  );
 }
 
 export function openSiteSettingsRoute(route: SettingsRoute) {

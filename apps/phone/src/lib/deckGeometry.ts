@@ -182,29 +182,6 @@ export function deckVisibleWidth(g: DeckGeometry, relative: number, isLast: bool
   return g.rightReach > 0 || g.stack === "arc" ? Math.min(covered, Math.max(0, g.cardsRight - leading)) : covered;
 }
 
-export const DECK_NEW_TAB_BUTTON = 44;
-
-export function deckNewTabPosition(
-  g: DeckGeometry,
-  count: number,
-  scroll: number,
-  lastSlot = count - 1,
-  size?: number,
-): { x: number; y: number; visible: boolean } {
-  "worklet";
-  const buttonSize = size ?? DECK_NEW_TAB_BUTTON;
-  const y = g.cardCenterY - buttonSize / 2;
-  if (count <= 0) return { x: g.cardsRight, y, visible: false };
-  const trailingInset = g.cardsRight < g.width ? 0 : g.safeSide;
-  const trailingEdge = g.cardsRight - trailingInset;
-  const room = trailingEdge - (g.focusLeading + g.cardWidth);
-  const gap = Math.min(16, Math.max(4, (room - buttonSize) / 2));
-  const afterCard = Math.min(g.cardWidth + gap, trailingEdge - buttonSize - g.focusLeading);
-  const x = deckLeading(g, lastSlot - scroll) + afterCard;
-  const visible = x < g.cardsRight && x + buttonSize > g.cardsLeft;
-  return { x, y, visible };
-}
-
 export function swiftRound(value: number): number {
   "worklet";
   const magnitude = Math.floor(Math.abs(value) + 0.5);

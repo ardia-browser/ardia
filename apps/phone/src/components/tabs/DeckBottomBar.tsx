@@ -14,7 +14,7 @@ import { useSyncEnabled } from "../../state/sync/hooks";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import { countUsage } from "../../state/telemetry/telemetry";
 import { noteDeckBarTop, watchDeckBar } from "../../state/toasts/store";
-import { capsule, chromeLayout, controlSize, deckChromeLayout, deckChromeMotion, FieldAccessory, font, iconRoles, iPhoneOr, PlateInk, ToggleIconButton, tabsCurve, tabsLayout, tabsMotion, useBackdropDark, useReduceMotion, type MenuItem, SystemGlyph } from "../ui";
+import { capsule, controlSize, deckChromeLayout, deckChromeMotion, FieldAccessory, font, iconRoles, iPhoneOr, PlateInk, ToggleIconButton, tabsCurve, tabsLayout, tabsMotion, useBackdropDark, useReduceMotion, type MenuItem, SystemGlyph } from "../ui";
 import { MenuTrigger } from "../ui/MenuTrigger";
 import { PressedGlyph } from "../ui/PressInPlace";
 import { FabricCatchUp } from "../ui/FabricCatchUp";
@@ -267,7 +267,7 @@ export function DeckBottomBar({ spaceSwipe, spaceSwipeActive, searchOpener, more
   const { strip } = layout;
   const stripped = strip !== null;
   useLayoutEffect(() => (shown && !stripped ? reportBarPill("deckPlus") : undefined), [shown, stripped]);
-  const span = deckBarSpan(width, layout, safeArea, chromeLayout.barSideInset);
+  const span = deckBarSpan(width, layout, safeArea, deckChromeLayout.edge);
   const rowHits = hits && !strip;
   const rowTop = centerY - controlSize.bar / 2;
   const groupNative = useBarGlassGroup();

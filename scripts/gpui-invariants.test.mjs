@@ -353,6 +353,23 @@ function unsettledStripClicks(code) {
     .map((click) => click[0]);
 }
 
+function attributesBefore(text) {
+  const attributes = [];
+  let rest = text.trimEnd();
+  while (rest.endsWith("]")) {
+    let depth = 0;
+    let at = rest.length - 1;
+    for (; at >= 0; at -= 1) {
+      if (rest[at] === "]") depth += 1;
+      if (rest[at] === "[" && (depth -= 1) === 0) break;
+    }
+    if (at < 1 || rest[at - 1] !== "#") break;
+    attributes.push(rest.slice(at - 1).replace(/\s+/g, " "));
+    rest = rest.slice(0, at - 1).trimEnd();
+  }
+  return attributes;
+}
+
 function rustFns(code) {
   const lines = code.split("\n");
   const starts = lines.flatMap((line, at) => {
@@ -360,10 +377,7 @@ function rustFns(code) {
     return named ? [{ name: named[1], at }] : [];
   });
   return starts.map(({ name, at }, index) => {
-    const attributes = [];
-    for (let above = at - 1; above >= 0 && /^\s*(?:#\[.*)?$/.test(lines[above]); above -= 1) {
-      if (lines[above].trim()) attributes.push(lines[above].trim());
-    }
+    const attributes = attributesBefore(lines.slice(index ? starts[index - 1].at + 1 : 0, at).join("\n"));
     const body = lines.slice(at, index + 1 < starts.length ? starts[index + 1].at : lines.length).join("\n");
     return { name, body, test: attributes.some((attribute) => /^#\[(?:gpui::)?test\b/.test(attribute)) };
   });
@@ -381,8 +395,11 @@ function clocklessStripTests(code) {
     return found(fn.body) || calls(fn).some((callee) => reaches(callee, found, seen));
   };
   const presses = (body) => new RegExp(stripClick.source).test(body);
+  const forwardsAStripSelector = (fn) => /"strip-/.test(fn.body) && reaches(fn, (body) => /\.click(?:_with)?\(\s*cx\s*,\s*[a-z_]\w*\s*[,)]/.test(body));
   const steps = (body) => /\bSteppedClock::start\(\)/.test(body);
-  return fns.filter((fn) => fn.test && reaches(fn, presses) && !reaches(fn, steps)).map((fn) => `${fn.name}: no SteppedClock`);
+  return fns
+    .filter((fn) => fn.test && (reaches(fn, presses) || forwardsAStripSelector(fn)) && !reaches(fn, steps))
+    .map((fn) => `${fn.name}: no SteppedClock`);
 }
 
 const stripClickProblems = (code) => [...unsettledStripClicks(code), ...clocklessStripTests(code)];
@@ -409,6 +426,10 @@ test("the strip clock check wants each pressing test to start its own SteppedClo
   const spaced = `#[gpui::test]\n\nfn presses_after_a_blank_line(cx: &mut TestAppContext) {\n${press}}\n`;
   assert.deepEqual(clocklessStripTests(spaced), ["presses_after_a_blank_line: no SteppedClock"]);
   assert.deepEqual(clocklessStripTests(`#[gpui::test]\n\n#[cfg(target_os = "macos")]\n\nfn steps_after_blank_lines(cx: &mut TestAppContext) {\n    let _clock = SteppedClock::start();\n${press}}\n`), []);
+  const multiline = `#[gpui::test]\n#[cfg(any(\n    target_os = "macos",\n    target_os = "linux"\n))]\nfn presses_under_a_multiline_cfg(cx: &mut TestAppContext) {\n${press}}\n`;
+  assert.deepEqual(clocklessStripTests(multiline), ["presses_under_a_multiline_cfg: no SteppedClock"]);
+  const forwarded = `fn mute_through(browser: &Browser, cx: &mut TestAppContext, name: &'static str) {\n    browser.click(cx, name);\n}\n\n#[gpui::test]\nfn forwards_a_strip_selector(cx: &mut TestAppContext) {\n    mute_through(&browser, cx, selector("strip-pin-mute", &tab));\n}\n\n#[gpui::test]\nfn forwards_a_tile_selector(cx: &mut TestAppContext) {\n    mute_through(&browser, cx, selector("tile-mute", &tab));\n}\n`;
+  assert.deepEqual(clocklessStripTests(forwarded), ["forwards_a_strip_selector: no SteppedClock"]);
   assert.deepEqual(clocklessStripTests(`#[test]\nfn presses_nothing() {\n    browser.click(cx, \"group-close\");\n}\n`), []);
 });
 

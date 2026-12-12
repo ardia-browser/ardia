@@ -388,7 +388,6 @@ fn capture_takes_the_pinned_speakers_corner(
     cx: &mut TestAppContext,
     name: &'static str,
 ) {
-    use crate::sidebar::motion_clock;
     use crate::sidebar::tab_badge_motion::{BADGE_MS, speaker};
     let playing = browser.active();
     pinned_tile(browser, cx, &playing);
@@ -399,7 +398,7 @@ fn capture_takes_the_pinned_speakers_corner(
         "a playing pinned tab shows its speaker"
     );
     let badge = selector("capture-badge", &playing);
-    motion_clock::step_by_hand();
+    let _clock = SteppedClock::start();
     let window = browser.window.as_str().to_owned();
 
     share(browser, &playing, &capturer);
@@ -450,7 +449,7 @@ fn capture_takes_the_pinned_speakers_corner(
     );
     assert!(back.muted, "the returned speaker shows the mute");
     step(browser, cx, BADGE_MS);
-    browser.click(cx, name);
+    press(browser, cx, name);
     assert!(!muted(browser, &playing), "the returned speaker unmutes");
     assert_eq!(browser.active(), capturer, "unmuting selects nothing");
 
@@ -467,7 +466,6 @@ fn capture_takes_the_pinned_speakers_corner(
         !shows(browser, cx, name),
         "a tab that went quiet during capture comes back without a speaker"
     );
-    motion_clock::run_freely();
 }
 
 #[gpui::test]

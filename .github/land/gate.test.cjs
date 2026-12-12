@@ -1309,3 +1309,110 @@ test("short file totals, drifting totals and check-page base drift fail closed",
   assert.equal(shifted.complete, false);
   assert.equal(shifted.visual.state, "unknown");
 });
+
+const IP_ALLOW_LIST_MESSAGE = "Although you appear to have the correct authorization credentials, the `cursor` organization has an IP allow list enabled, and your IP address is not permitted to access this resource.";
+
+function graphqlResponseError(data, errors) {
+  return Object.assign(new Error(`Request failed due to following response errors:\n${errors.map((item) => ` - ${item.message}`).join("\n")}`), { name: "GraphqlResponseError", data, errors, response: { data, errors } });
+}
+
+function hideAppsBehindIpAllowList(github, extraErrors = () => []) {
+  const answer = github.graphql;
+  github.graphql = async (query, variables) => {
+    const data = structuredClone(await answer(query, variables));
+    const errors = [];
+    const hide = (value, at) => {
+      if (!value || typeof value !== "object") return;
+      if (value.app && value.app.slug === "cursor") {
+        value.app = null;
+        errors.push({ type: "FORBIDDEN", path: [...at, "app"], message: IP_ALLOW_LIST_MESSAGE });
+      }
+      for (const [key, child] of Object.entries(value)) hide(child, [...at, Array.isArray(value) ? Number(key) : key]);
+    };
+    hide(data, []);
+    errors.push(...extraErrors(query));
+    if (errors.length) throw graphqlResponseError(data, errors);
+    return data;
+  };
+  return github;
+}
+
+const cursorRunNode = { __typename: "CheckRun", databaseId: 6, name: "Cursor Bugbot", status: "COMPLETED", conclusion: "NEUTRAL", title: "", checkSuite: { databaseId: 61, app: { slug: "cursor" }, workflowRun: null } };
+const cursorSuiteNode = { databaseId: 61, status: "COMPLETED", conclusion: "NEUTRAL", app: { slug: "cursor" }, workflowRun: null };
+const reviewedByCursor = (options = {}) => graphNode({ contexts: [conventionsNode, greptileNode, cursorRunNode], suites: [cursorSuiteNode], ...options });
+
+function recordingCore() {
+  const warnings = [];
+  return { warnings, info() {}, warning: (message) => warnings.push(String(message)) };
+}
+
+test("tolerateIpAllowList returns the data GitHub could read when only another organization's IP allow list hid fields", async () => {
+  const data = { repository: { pullRequest: { number: 5, commits: { nodes: [{ commit: { checkSuites: { nodes: [{ app: null }] } } }] } } } };
+  const hidden = { type: "FORBIDDEN", path: ["repository", "pullRequest", "commits", "nodes", 0, "commit", "checkSuites", "nodes", 0, "app"], message: IP_ALLOW_LIST_MESSAGE };
+  const warnings = [];
+  const github = gate.tolerateIpAllowList({ graphql: async () => { throw graphqlResponseError(data, [hidden, hidden]); } }, (message) => warnings.push(message));
+  assert.equal(await github.graphql("q", {}), data);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /2 field\(s\) .*IP allow list.*repository\.pullRequest\.commits\.nodes\.0\.commit\.checkSuites\.nodes\.0\.app/);
+  assert.equal(gate.tolerateIpAllowList(github, () => {}), github, "wrapping twice keeps one wrapper");
+});
+
+test("tolerateIpAllowList rethrows every other GraphQL error unchanged", async () => {
+  const data = { repository: {} };
+  const ip = { type: "FORBIDDEN", path: ["repository", "x"], message: IP_ALLOW_LIST_MESSAGE };
+  const rejected = {
+    "another FORBIDDEN": graphqlResponseError(data, [{ type: "FORBIDDEN", path: ["repository"], message: "Resource not accessible by integration" }]),
+    "an IP allow list beside a NOT_FOUND": graphqlResponseError(data, [ip, { type: "NOT_FOUND", path: ["repository", "y"], message: "Could not resolve" }]),
+    "no data": graphqlResponseError(undefined, [ip]),
+    "null data": graphqlResponseError(null, [ip]),
+    "no errors": graphqlResponseError(data, []),
+    "an IP allow list message without its type": graphqlResponseError(data, [{ path: ["repository"], message: IP_ALLOW_LIST_MESSAGE }]),
+    "a network error": Object.assign(new Error("socket hang up"), { status: 502 }),
+  };
+  for (const [name, error] of Object.entries(rejected)) {
+    const warnings = [];
+    const github = gate.tolerateIpAllowList({ graphql: async () => { throw error; } }, (message) => warnings.push(message));
+    await assert.rejects(github.graphql("q", {}), (thrown) => thrown === error, name);
+    assert.deepEqual(warnings, [], name);
+  }
+});
+
+test("a pull request event still gates a head when another organization's IP allow list hides a review app's check suite", async () => {
+  const github = hideAppsBehindIpAllowList(fakeGithub({ pulls: { 5: reviewedByCursor({ number: 5 }) }, issues: { 12: "Issue" } }));
+  const recorder = recordingCore();
+  await gate.run({ github, context: { repo: REPO, eventName: "pull_request_target", payload: { pull_request: { number: 5, head: { sha: sha(5) } } } }, core: recorder });
+  const [create] = writes(github);
+  assert.equal(create.params.head_sha, sha(5));
+  assert.equal(create.params.conclusion, "success");
+  assert.match(recorder.warnings.join("\n"), /IP allow list/);
+});
+
+test("the sweep reads past another organization's IP allow list and skips pull requests GitHub nulled", async () => {
+  const github = hideAppsBehindIpAllowList(fakeGithub({ sweepPages: [{ nodes: [null, reviewedByCursor({ number: 2, labels: ["hold"] })] }], listPages: [[null]], issues: { 12: "Issue" } }));
+  const dispatches = [];
+  github.rest.actions = { createWorkflowDispatch: async (params) => dispatches.push(params) };
+  const recorder = recordingCore();
+  await gate.run({ github, context: { repo: REPO, eventName: "schedule", payload: { repository: { default_branch: "main" } } }, core: recorder });
+  assert.deepEqual(dispatches.map((params) => params.inputs), [{ sha: sha(2), numbers: "2" }]);
+  assert.match(recorder.warnings.join("\n"), /IP allow list/);
+});
+
+test("the gate holds a head pending, never green, when GitHub answers with any other GraphQL error", async () => {
+  const github = hideAppsBehindIpAllowList(fakeGithub({ pulls: { 5: reviewedByCursor({ number: 5 }) }, search: { [sha(5)]: [5] }, issues: { 12: "Issue" } }), (query) => (query.includes("pullRequest(number") ? [{ type: "FORBIDDEN", path: ["repository"], message: "Resource not accessible by integration" }] : []));
+  await assert.rejects(gate.run({ github, context: { repo: REPO, eventName: "pull_request_target", payload: { pull_request: { number: 5, head: { sha: sha(5) } } } }, core: recordingCore() }), (error) => error.name === "GraphqlResponseError");
+  assert.deepEqual(writes(github).map((call) => call.params.status), ["in_progress"]);
+});
+
+test("a check run, check suite or label GitHub nulled holds the verdict pending instead of reading as passed", () => {
+  const cases = {
+    "check run": graphNode({ contexts: [conventionsNode, greptileNode, null] }),
+    "check suite": graphNode({ suites: [null] }),
+    label: graphNode(),
+  };
+  cases.label.labels.nodes.push(null);
+  for (const [name, pull] of Object.entries(cases)) {
+    const verdict = gate.evaluate(gate.pullFromSweepNode(pull));
+    assert.equal(verdict.state, "pending", name);
+  }
+  assert.equal(gate.evaluate(gate.pullFromSweepNode(graphNode())).state, "success");
+});

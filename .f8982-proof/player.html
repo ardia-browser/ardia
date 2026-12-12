@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>PAUSED 0</title>
+<style>body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font:600 64px -apple-system;background:#3a1010;color:#fff}body.on{background:#0f4a1c}small{font:400 28px -apple-system;opacity:.8;margin-top:24px}</style>
+<body><div id=s>⏸ PAUSED</div><div id=c>toggles: 0</div><small id=k>Space / K toggles playback</small>
+<script>
+let on=false,n=0,seen='';
+addEventListener('keydown',e=>{seen=(e.ctrlKey?'C':'')+(e.shiftKey?'S':'')+e.key;document.title=(on?'PLAYING ':'PAUSED ')+n+' ['+seen+']'},true);
+addEventListener('keydown',e=>{if(e.key===' '||e.key==='k'||e.key==='K'){e.preventDefault();on=!on;n++;document.body.className=on?'on':'';s.textContent=on?'▶ PLAYING':'⏸ PAUSED';c.textContent='toggles: '+n;k.textContent='last key: '+(e.key===' '?'Space':'K');document.title=(on?'PLAYING ':'PAUSED ')+n+' ['+seen+']'}});
+</script>

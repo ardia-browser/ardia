@@ -974,6 +974,7 @@ impl AppCoordinator {
                 },
                 UpdateNow {
                     favicon: Option<String>,
+                    expected_visit: Option<(u32, ardia_state::model::Millis)>,
                 },
                 ArmTimer(u64),
                 Noop,
@@ -1024,6 +1025,7 @@ impl AppCoordinator {
                                 url: url.to_owned(),
                                 title: title.to_owned(),
                                 favicon: favicon.clone(),
+                                visit: None,
                                 last_meta_at: None,
                                 deferred: None,
                                 timer_gen: None,
@@ -1039,7 +1041,17 @@ impl AppCoordinator {
                     {
                         let title_changed = recorded.title != title;
                         let icon_changed = favicon.is_some() && recorded.favicon != favicon;
+                        let visit_matches =
+                            recorded.visit.is_some() && current_visit == recorded.visit;
                         if !title_changed && !icon_changed {
+                            VisitDecision::Noop
+                        } else if !visit_matches {
+                            recorded.title = title.to_owned();
+                            if favicon.is_some() {
+                                recorded.favicon = favicon;
+                            }
+                            recorded.deferred = None;
+                            recorded.timer_gen = None;
                             VisitDecision::Noop
                         } else {
                             changed = true;
@@ -1056,11 +1068,8 @@ impl AppCoordinator {
                                 recorded.timer_gen = None;
                                 VisitDecision::UpdateNow {
                                     favicon: recorded.favicon.clone(),
+                                    expected_visit: recorded.visit,
                                 }
-                            } else if current_visit.is_none() {
-                                recorded.deferred = None;
-                                recorded.timer_gen = None;
-                                VisitDecision::Noop
                             } else {
                                 recorded.deferred = Some(crate::coordinator::DeferredVisitUpdate {
                                     profile: tab.profile_id.clone(),
@@ -1069,7 +1078,7 @@ impl AppCoordinator {
                                     url: url.to_owned(),
                                     title: title.to_owned(),
                                     favicon: recorded.favicon.clone(),
-                                    expected_visit: current_visit,
+                                    expected_visit: recorded.visit,
                                 });
                                 if recorded.timer_gen.is_some() {
                                     VisitDecision::Noop
@@ -1112,14 +1121,29 @@ impl AppCoordinator {
                         title: title.to_owned(),
                         favicon,
                     });
+                    let recorded_visit = self
+                        .store
+                        .snapshot()
+                        .history
+                        .get(&engine_profile)
+                        .and_then(|history| history.get(url))
+                        .map(|entry| (entry.visits, entry.last_visit));
+                    if let Some(entry) = self.bridge.lock().recorded_visit_pages.get_mut(&tab.id)
+                        && entry.url == url
+                    {
+                        entry.visit = recorded_visit;
+                    }
                 }
-                VisitDecision::UpdateNow { favicon } => {
+                VisitDecision::UpdateNow {
+                    favicon,
+                    expected_visit,
+                } => {
                     self.dispatch_quietly(Action::UpdateVisit {
                         profile: tab.profile_id.clone(),
                         url: url.to_owned(),
                         title: title.to_owned(),
                         favicon,
-                        expected_visit: None,
+                        expected_visit,
                     });
                 }
                 VisitDecision::ArmTimer(timer_gen) => {

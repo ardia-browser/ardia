@@ -1451,14 +1451,14 @@ class ScopeTest(unittest.TestCase):
         }
         every = "ardia-app,gpui,gpui_platform,gpui_windows"
         for paths, windows_code, expected in (
-            ((), False, ("all", every, [1, 2])),
-            (("crates/ardia-app/src/windows_updates.rs",), False, ("all", "ardia-app", [1, 2])),
-            (("third_party/gpui/gpui_windows/src/window.rs",), False, ("all", every, [1, 2])),
-            (("Cargo.lock",), False, ("all", every, [1, 2])),
-            (("crates/ardia-app/src/ipc.rs",), True, ("all", "ardia-app", [1, 2])),
+            ((), False, ("all", every, [1, 2, 3, 4])),
+            (("crates/ardia-app/src/windows_updates.rs",), False, ("all", "ardia-app", [1, 2, 3, 4])),
+            (("third_party/gpui/gpui_windows/src/window.rs",), False, ("all", every, [1, 2, 3, 4])),
+            (("Cargo.lock",), False, ("all", every, [1, 2, 3, 4])),
+            (("crates/ardia-app/src/ipc.rs",), True, ("all", "ardia-app", [1, 2, 3, 4])),
             (("third_party/gpui/gpui/src/app.rs",), False, ("platform", "gpui_windows", [1])),
-            ((".github/workflows/gpui.yml",), False, ("all", every, [1, 2])),
-            (("scripts/ci/gpui-tests.py",), False, ("all", every, [1, 2])),
+            ((".github/workflows/gpui.yml",), False, ("all", every, [1, 2, 3, 4])),
+            (("scripts/ci/gpui-tests.py",), False, ("all", every, [1, 2, 3, 4])),
             ((".github/workflows/linux.yml",), False, ("platform", "gpui_windows", [1])),
             (("crates/ardia-app/src/ipc.rs",), False, ("none", "", [1])),
         ):

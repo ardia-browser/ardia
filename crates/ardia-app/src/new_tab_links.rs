@@ -156,10 +156,7 @@ impl AppCoordinator {
                 match opened.ok().and_then(|outcome| outcome.tab) {
                     Some(peek) => {
                         log::info!("a {disposition} link from {opener} opens in a peek");
-                        self.bridge
-                            .lock()
-                            .link_peeks
-                            .insert(peek.clone(), Instant::now());
+                        self.bridge.lock().set_link_peek(&peek, Instant::now());
                         if disposition == "window" {
                             ardia_telemetry::counts::count("shift_click_window_peeks");
                         }

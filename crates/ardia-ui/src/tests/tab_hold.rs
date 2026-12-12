@@ -217,7 +217,7 @@ impl<'a> Hold<'a> {
     }
 
     fn spot(&self) -> Option<DropSpot> {
-        with_drag(self.window.as_str(), |s| s.spot.clone())
+        with_drag(self.window.as_str(), |s| s.aim.spot.clone())
     }
 
     fn splits(&self) -> bool {
@@ -290,7 +290,7 @@ impl<'a> Hold<'a> {
         self.step_frame(SPLIT_HOLD_MS + 10);
         self.step_frame(STAGE_DELTA_MS + 10);
         assert!(with_drag(self.window.as_str(), |s| {
-            matches!(&s.spot, Some(DropSpot::Split(id, _)) if id == target)
+            matches!(&s.aim.spot, Some(DropSpot::Split(id, _)) if id == target)
         }));
     }
 }
@@ -314,7 +314,7 @@ fn holding_tabs_groups_or_reorders_and_handles_active_and_pinned_rows(cx: &mut T
     let win = h.window.as_str().to_owned();
     h.hold_drop_pts(from, down(12.), onto, |v| {
         assert!(v.debug_bounds("group-drop-ring").is_some());
-        assert!(with_drag(&win, |s| s.preview.is_none()));
+        assert!(with_drag(&win, |s| s.aim.preview.is_none()));
     });
     let state = h.state();
     let group = state.group_of(t[1].as_str()).expect("grouped");
@@ -386,7 +386,7 @@ fn holding_with_splits_groups_whole_splits_or_opens_a_split(cx: &mut TestAppCont
     let win = h.window.as_str().to_owned();
     h.hold_drop_pts(from, down(-12.), right, |v| {
         assert!(v.debug_bounds("group-drop-ring").is_none());
-        assert!(with_drag(&win, |s| s.preview.is_some()));
+        assert!(with_drag(&win, |s| s.aim.preview.is_some()));
     });
     assert!(h.group_id(&t[0]).is_none());
     assert_eq!(h.panes(&t[0]), Some(vec![t[0].clone(), t[2].clone()]));
@@ -402,7 +402,9 @@ fn dragging_pane_chips_reorders_or_pulls_panes_out_of_splits(cx: &mut TestAppCon
     h.drag_pts(a.center(), point(px(14.), px(0.)), b.center(), |d| {
         assert!(d.0.debug_bounds("split-pane-room").is_some());
         assert!(d.0.debug_bounds(sel("split-pane", t[0].as_str())).is_none());
-        let chip_w = with_drag(&win, |s| s.ghost.as_ref().and_then(|g| g.chip.map(|c| c.0)));
+        let chip_w = with_drag(&win, |s| {
+            s.grip.ghost.as_ref().and_then(|g| g.chip.map(|c| c.0))
+        });
         assert_eq!(chip_w, Some(f32::from(a.size.width)));
     });
     assert_eq!(h.panes(&t[1]), Some(vec![t[1].clone(), t[0].clone()]));
@@ -497,7 +499,7 @@ fn clicking_and_option_dragging_a_pane_chip_follow_modifiers(cx: &mut TestAppCon
     d.lift(a, point(px(3.), px(0.)));
     d.drop_at(a + point(px(3.), px(0.)));
     assert_eq!((h.active(), h.panes(&t[0])), (t[0].clone(), Some(t)));
-    assert!(!with_drag(h.window.as_str(), |s| s.dragging.is_some()));
+    assert!(crate::sidebar::drag::live_drag(h.window.as_str()).is_none());
 
     for one_tick in [false, true] {
         let (mut h, t) = Hold::open(cx, 4);
@@ -625,8 +627,8 @@ fn holding_past_the_group_stage_hands_over_to_a_split_and_leaving_disarms_it(
     d.hold_split(right);
     let (preview, ring) = with_drag(h.window.as_str(), |s| {
         (
-            s.preview.as_ref().map(|p| p.tab.clone()),
-            s.group_preview.as_ref().map(|p| p.shown.target_value()),
+            s.aim.preview.as_ref().map(|p| p.tab.clone()),
+            s.aim.group_preview.as_ref().map(|p| p.shown.target_value()),
         )
     });
     assert_eq!((preview, ring), (Some(t[0].clone()), Some(0.0)));

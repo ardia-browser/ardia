@@ -175,6 +175,66 @@ test("Linux engine fixtures start on every repository file its fixture suites re
   assert.match(workflow("linux-engine-fixtures.yml"), /^  push:\n    branches: \[main\]\n    paths: \*linux$/m);
 });
 
+test("Linux engine fixtures start on every crate source a fixture module reads, named literally so a crate-only change can be scoped", () => {
+  const suites = ["engine/ardiacore-linux/tests", "engine/patches/build/tests", "engine/chromium/src/chrome/browser/ardia/tests", "engine/ardiacore-desktop/tests"];
+  const triggers = triggerPaths(workflow("linux-engine-fixtures.yml"), "pull_request");
+  const named = new Set();
+  for (const file of suites.flatMap((dir) => filesUnder(dir, () => true))) {
+    for (const [path] of readFileSync(join(REPO, file), "latin1").matchAll(/(?<![\w/-])crates\/[A-Za-z0-9_.@/-]*[A-Za-z0-9_]/g)) named.add(path);
+  }
+  assert.ok(named.size > 20, "the fixture modules still read crate sources");
+  for (const path of named) {
+    assert.ok(existsSync(join(REPO, path)), `${path}, which a fixture module names, exists, so the scope reads every crate dependency literally`);
+    const probe = statSync(join(REPO, path)).isDirectory() ? `${path}/any.rs` : path;
+    assert.ok(matched(triggers, probe), `a change to ${path} starts linux-engine-fixtures.yml`);
+  }
+  for (const path of ["crates/ardia-ui/src/sidebar/mod.rs", "crates/ardia-app/src/download.rs", "apps/phone/src/lib/probe.ts", "scripts/agent/land"]) {
+    assert.ok(!matched(triggers, path), `${path} is read by no fixture, so it leaves linux-engine-fixtures.yml alone`);
+  }
+});
+
+test("Linux engine fixtures scope a pull request's run to the modules it reaches and run everything on main, by hand and with full-ci", () => {
+  const text = workflow("linux-engine-fixtures.yml");
+  const job = text.match(/^  checks:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
+  assert.ok(job, "the workflow has its checks job");
+  assert.match(job, /^    name: Linux engine fixtures$/m, "the check keeps its name");
+  assert.match(job, /^          persist-credentials: false\n          fetch-depth: 2$/m, "the merge commit's first parent is there to diff against");
+  assert.match(job, /^    permissions:\n      contents: read\n      pull-requests: read$/m, "a re-run can read the pull request's labels as they are now");
+  const step = job.match(/^      - id: scope\n((?: {8}[^\n]*\n)+)/m)?.[1];
+  assert.ok(step, "the checks job has a scope step");
+  assert.match(step, /^        if: github\.event_name == 'pull_request'\n        continue-on-error: true\n/m);
+  const script = step.match(/^        run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1].replace(/^ {10}/gm, "");
+  assert.ok(script, "the scope step runs a script");
+  const scope = (env) => {
+    const dir = mkdtempSync(join(tmpdir(), "fixture-scope-"));
+    try {
+      const output = join(dir, "output");
+      writeFileSync(output, "");
+      const stubs = [
+        'gh() { printf "%s\\n" "gh $*" >>"$CALLS"; printf "%s\\n" "$LIVE_LABELS"; }',
+        'node() { printf "%s\\n" "node $*" >>"$CALLS"; echo "only=engine/ardiacore-linux/tests/test_cast.py" >>"$GITHUB_OUTPUT"; }',
+      ].join("\n");
+      const calls = join(dir, "calls");
+      writeFileSync(calls, "");
+      const run = spawnSync("bash", ["-c", `${stubs}\n${script}`], { encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: output, CALLS: calls, GITHUB_REPOSITORY: "o/r", PR: "7", ...env } });
+      assert.equal(run.status, 0, run.stdout + run.stderr);
+      return { only: readFileSync(output, "utf8").trim(), calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const scoped = scope({ GITHUB_RUN_ATTEMPT: "1", LABELS: '["bug"]', LIVE_LABELS: '["full-ci"]' });
+  assert.deepEqual(scoped, { only: "only=engine/ardiacore-linux/tests/test_cast.py", calls: ["node scripts/ci/linux-fixture-scope.mjs --base HEAD^1"] }, "a first attempt reads the event's labels without an API call");
+  assert.deepEqual(scope({ GITHUB_RUN_ATTEMPT: "1", LABELS: '["full-ci"]', LIVE_LABELS: "[]" }), { only: "", calls: [] }, "full-ci in the event runs everything");
+  assert.deepEqual(scope({ GITHUB_RUN_ATTEMPT: "2", LABELS: '["bug"]', LIVE_LABELS: '["bug","full-ci"]' }), { only: "", calls: ["gh api repos/o/r/pulls/7 --jq [.labels[].name]"] }, "full-ci added before a re-run runs everything");
+  assert.equal(scope({ GITHUB_RUN_ATTEMPT: "2", LABELS: '["full-ci"]', LIVE_LABELS: '["bug"]' }).only, "only=engine/ardiacore-linux/tests/test_cast.py", "full-ci taken off before a re-run scopes again");
+  assert.match(job, /^      - env:\n          ONLY: \$\{\{ steps\.scope\.outputs\.only \}\}\n        run: scripts\/engine\/linux-fixtures\.sh --logs "\$RUNNER_TEMP\/checks" \$\{ONLY:\+--only "\$ONLY"\}$/m, "an empty or failed scope runs every fixture");
+  const triggers = triggerPaths(text, "pull_request");
+  for (const path of ["scripts/ci/linux-fixture-scope.mjs", "scripts/engine/linux-fixtures.sh", ".github/workflows/linux-engine-fixtures.yml", "packages/ardiacore/prebuilt-engines-linux.tsv", "packages/ardiacore/prebuilt-engines-linux-arm64.tsv", "engine/chromium/src/chrome/browser/ardia/probe.cc", "engine/ardiacore-linux/src/probe.cc", "engine/patches/series", "scripts/linux/package.py"]) {
+    assert.ok(matched(triggers, path), `${path} starts linux-engine-fixtures.yml`);
+  }
+});
+
 test("linux.yml skips a change made only of macOS sources, and still starts on code every platform compiles", () => {
   const triggers = triggerPaths(workflow("linux.yml"), "pull_request");
   for (const path of ["crates/ardia-engine/src/macos/probe.mm", "crates/ardia-app/swift/translate/Probe.swift", "crates/ardia-app/src/probe_macos.rs", "crates/ardia-app/tests/macos_integration/probe.rs", "third_party/gpui/gpui_macos/src/probe.rs"]) {
@@ -245,6 +305,7 @@ test("gpui.yml runs Windows tests by the plan's scope, every Windows-only check 
   assert.ok(windows, "gpui.yml has a windows job");
   assert.match(windows, /&& needs\.plan\.outputs\.windows_tests != 'none' \}\}$/m, "a pull request with no Windows tests in scope starts no Windows runner");
   assert.match(windows, /^        shard: \$\{\{ fromJSON\(needs\.plan\.outputs\.windows_shards\) \}\}$/m);
+  assert.match(windows, /^      WINDOWS_CHECKS: \$\{\{ \(matrix\.shard == 2 \|\| strategy\.job-total == 1\) && /m, "the one-off gpui_windows checks run beside the second shard, not the first that also runs the doctests");
   assert.match(windows, /^      GPUI_CRATES: \$\{\{ needs\.plan\.outputs\.windows_test_crates_csv \}\}$/m);
   assert.match(windows, /^      HARNESSES: \$\{\{ needs\.plan\.outputs\.windows_tests \}\}$/m, "all runs every Windows harness, platform only gpui_platform's attached window");
   assert.match(windows, /--crates "\$GPUI_CRATES" --harnesses "\$HARNESSES" --shard "\$SHARD"/);

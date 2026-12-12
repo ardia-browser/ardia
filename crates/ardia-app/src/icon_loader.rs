@@ -217,9 +217,9 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             bridge.icons.settle(url, entry, Instant::now());
             bridge
-                .icon_urls
+                .tab_icons
                 .iter()
-                .filter(|(_, wanted)| wanted.as_str() == url)
+                .filter(|(_, icon)| icon.url.as_deref() == Some(url))
                 .map(|(tab, _)| tab.clone())
                 .collect()
         };

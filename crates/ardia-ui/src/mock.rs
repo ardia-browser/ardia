@@ -315,6 +315,8 @@ pub struct Staged {
     pub frozen_picture: Option<Arc<gpui::Image>>,
     pub frozen_tab_pictures: HashMap<TabId, Arc<gpui::Image>>,
     pub live: Option<Arc<ardia_state::live::LiveState>>,
+    #[cfg(test)]
+    pub live_feed: Option<Arc<crate::sidebar::live_folders::LiveFeed>>,
 }
 
 #[derive(Default)]
@@ -843,6 +845,20 @@ impl MockUiHost {
 
     pub fn set_live(&self, live: ardia_state::live::LiveState) {
         self.stage(|staged| staged.live = Some(Arc::new(live)));
+    }
+
+    #[cfg(test)]
+    pub fn set_live_folder(
+        &self,
+        folder: crate::sidebar::live_folders::rows::Folder,
+        data: crate::sidebar::live_folders::rows::FolderData,
+    ) {
+        self.stage(|staged| {
+            staged.live_feed = Some(Arc::new(crate::sidebar::live_folders::LiveFeed {
+                folders: vec![(folder, data)],
+                ..Default::default()
+            }));
+        });
     }
 
     pub fn calls(&self) -> Vec<HostCall> {
@@ -1491,6 +1507,11 @@ impl UiHost for MockUiHost {
 
     fn live(&self) -> Option<Arc<ardia_state::live::LiveState>> {
         self.staged().live
+    }
+
+    #[cfg(test)]
+    fn staged_live_feed(&self) -> Option<Arc<crate::sidebar::live_folders::LiveFeed>> {
+        self.recorded.lock().staged.live_feed.clone()
     }
 
     fn update_command(&self, command: UpdateCommand) {

@@ -638,12 +638,9 @@ pub fn group_row_key(group: &GroupId) -> TabId {
 
 pub fn rows_in_motion(window: &str) -> Vec<TabId> {
     let mut rows = with_drag(window, |s| {
-        let Some(dragging) = s.dragging.as_ref() else {
-            return Vec::new();
-        };
-        let mut rows = vec![dragging.clone()];
-        rows.extend(s.room.rows().cloned());
-        rows.extend(s.preview.as_ref().map(|p| p.tab.clone()));
+        let mut rows = vec![s.tab.clone()];
+        rows.extend(s.aim.room.rows().cloned());
+        rows.extend(s.aim.preview.as_ref().map(|p| p.tab.clone()));
         rows.extend(s.subject.group_id().map(group_row_key));
         rows
     });
@@ -658,7 +655,7 @@ pub fn rows_in_motion(window: &str) -> Vec<TabId> {
 }
 
 pub fn busy(window: &str) -> bool {
-    with_drag(window, |s| s.dragging.is_some() && s.lift.is_lifted())
+    with_drag(window, |s| s.grip.lift.is_lifted())
         || SETTLES.with(|s| s.borrow().contains_key(window))
 }
 
@@ -698,14 +695,13 @@ pub struct GroupRoom {
 
 pub fn group_room(window: &str, group: &ardia_state::GroupId) -> Option<GroupRoom> {
     let live = with_drag(window, |s| {
-        s.dragging.as_ref()?;
-        if !s.lift.is_lifted() || s.subject.group_id() != Some(group) {
+        if !s.grip.lift.is_lifted() || s.subject.group_id() != Some(group) {
             return None;
         }
         let now = crate::sidebar::motion_clock::now();
         Some(GroupRoom {
-            height: Some(s.room.value(&RoomKey::Source, now)),
-            moving: s.room.moving(now),
+            height: Some(s.aim.room.value(&RoomKey::Source, now)),
+            moving: s.aim.room.moving(now),
         })
     });
     if live.is_some() {
@@ -735,15 +731,14 @@ pub fn group_room(window: &str, group: &ardia_state::GroupId) -> Option<GroupRoo
 
 pub fn row_room(window: &str, tab: &TabId) -> Option<RowRoom> {
     let live = with_drag(window, |s| {
-        s.dragging.as_ref()?;
         let now = crate::sidebar::motion_clock::now();
-        let mine = s.lift.is_lifted() && s.dragging.as_ref() == Some(tab);
-        let source = mine && s.room.has(&RoomKey::Source);
+        let mine = s.grip.lift.is_lifted() && &s.tab == tab;
+        let source = mine && s.aim.room.has(&RoomKey::Source);
         Some(RowRoom {
-            above: s.room.value(&RoomKey::Above(tab.clone()), now),
-            below: s.room.value(&RoomKey::Below(tab.clone()), now),
-            collapse: source.then(|| s.room.value(&RoomKey::Source, now)),
-            moving: s.room.moving(now) || s.preview_moving(now),
+            above: s.aim.room.value(&RoomKey::Above(tab.clone()), now),
+            below: s.aim.room.value(&RoomKey::Below(tab.clone()), now),
+            collapse: source.then(|| s.aim.room.value(&RoomKey::Source, now)),
+            moving: s.aim.room.moving(now) || s.preview_moving(now),
             hidden: mine,
         })
     });
@@ -790,9 +785,7 @@ fn open_room(window: &str, key: &RoomKey) -> Option<(f32, bool)> {
             .map_or((0.0, false), |slide| (slide.value(now), slide.moving(now)))
     };
     let live = with_drag(window, |s| {
-        s.dragging
-            .as_ref()
-            .map(|_| at(&s.room, crate::sidebar::motion_clock::now()))
+        Some(at(&s.aim.room, crate::sidebar::motion_clock::now()))
     });
     live.or_else(|| {
         with_settle(window, |settle, now| {

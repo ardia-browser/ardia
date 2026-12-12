@@ -103,7 +103,7 @@ fn drag_to(
         visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
         visual.run_until_parked();
     }
-    let aimed = with_drag(browser.window.as_str(), |s| s.spot.clone());
+    let aimed = with_drag(browser.window.as_str(), |s| s.aim.spot.clone());
     release(&mut visual, to);
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -136,7 +136,7 @@ fn drag_to_drawn_header_bottom(
         visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
         visual.run_until_parked();
     }
-    let aimed = with_drag(browser.window.as_str(), |s| s.spot.clone());
+    let aimed = with_drag(browser.window.as_str(), |s| s.aim.spot.clone());
     release(&mut visual, to);
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -841,7 +841,7 @@ fn dragging_a_tile_folder_to_lower_edge_of_collapsed_folder_with_active_tab_keep
         visual.simulate_mouse_move(lower_edge, MouseButton::Left, Modifiers::none());
         visual.run_until_parked();
     }
-    let aimed = with_drag(browser.window.as_str(), |s| s.spot.clone());
+    let aimed = with_drag(browser.window.as_str(), |s| s.aim.spot.clone());
     release(&mut visual, lower_edge);
     browser.redraw(cx);
     browser.settle_rows(cx);

@@ -51,7 +51,7 @@ fn drop_link_at(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
 }
 
 fn row_spot_held(browser: &Browser) -> bool {
-    crate::sidebar::drag::with_drag(browser.window.as_str(), |s| s.spot.is_some())
+    crate::sidebar::drag::live_spot(browser.window.as_str()).is_some()
 }
 
 fn two_tabs_first_shown(cx: &mut TestAppContext) -> (Browser, TabId) {

@@ -424,7 +424,7 @@ fn closing_tabs(c: &AppCoordinator, window: &WindowId) -> bool {
     let engine_window = c.engine_window(window);
     let bridge = c.bridge.lock();
     engine_window.is_some_and(|e| bridge.closing_windows.contains_key(&e))
-        || w.tab_ids.iter().any(|t| bridge.closing_rows.contains(t))
+        || w.tab_ids.iter().any(|t| bridge.runtime(t).closing)
 }
 
 fn watch_close(c: &AppCoordinator, window: WindowId, serving: Serving, done: Done) {

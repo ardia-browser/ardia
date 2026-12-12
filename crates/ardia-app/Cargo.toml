@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 ardia-theme.workspace = true
 ardia-state.workspace = true
+ardia-content-rules.workspace = true
 ardia-crypto = { workspace = true, features = ["rustcrypto", "ed25519"] }
 ardia-update-core = { workspace = true, features = ["rustcrypto"] }
 ardia-engine.workspace = true
@@ -89,6 +90,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+ardia-mobile-sync = { path = "../ardia-mobile-sync" }
 ed25519-dalek = { version = "2", default-features = false }
 proptest = "1"
 ardia-state = { workspace = true, features = ["test-hooks"] }
@@ -96,7 +98,7 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-libsqlite3-sys = { version = "0.36", features = ["bundled"] }
+libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 notify = { version = "8", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]

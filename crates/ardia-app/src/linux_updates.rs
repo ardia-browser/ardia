@@ -9,7 +9,7 @@ use ardia_crypto::RustCrypto;
 use ardia_ui::host::UpdateChannel;
 use ardia_update_core::{
     Channel, LINUX_UPDATE_PUBLIC_KEY, MAX_MANIFEST_BYTES, PUBLIC_KEY_BYTES, Package, PackageKind,
-    SIGNATURE_BYTES, UpdateError, Version, verify_linux_manifest,
+    SIGNATURE_BYTES, UpdateCpu, UpdateError, Version, verify_linux_manifest,
 };
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -98,8 +98,17 @@ impl Feed {
     }
 }
 
+const CPU: UpdateCpu = if cfg!(target_arch = "aarch64") {
+    UpdateCpu::Arm64
+} else {
+    UpdateCpu::X64
+};
+
 pub fn manifest_name(version: &str) -> String {
-    format!("Ardia-{version}-linux-update.txt")
+    match CPU {
+        UpdateCpu::X64 => format!("Ardia-{version}-linux-update.txt"),
+        UpdateCpu::Arm64 => format!("Ardia-{version}-linux-arm64-update.txt"),
+    }
 }
 
 pub fn signature_name(version: &str) -> String {
@@ -230,7 +239,7 @@ pub fn check(
         else {
             continue;
         };
-        let verified = verify_linux_manifest::<RustCrypto>(&feed.key, &manifest, &signature)
+        let verified = verify_linux_manifest::<RustCrypto>(&feed.key, &manifest, &signature, CPU)
             .map_err(Failure::Refused)?;
         if verified.version != version.as_str() {
             return Err(Failure::Refused(UpdateError::Manifest));
@@ -347,7 +356,7 @@ pub fn download(
     let folder = version_folder(root, &offer.version).map_err(io)?;
     write_whole(&folder, &manifest_name(&offer.version), &offer.manifest).map_err(io)?;
     write_whole(&folder, &signature_name(&offer.version), &offer.signature).map_err(io)?;
-    let name = package.kind.package_name(&offer.version);
+    let name = package.kind.package_name_for(&offer.version, CPU);
     let path = folder.join(&name);
     if !holds(&path, &package) {
         use std::os::unix::fs::OpenOptionsExt;

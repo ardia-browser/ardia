@@ -195,3 +195,20 @@ test("a history missing a pinned release fails the check, and a malformed one is
   writeFileSync(join(dir, "bad.json"), JSON.stringify({ version: 1, plugins: { cli: [{ release: "v0.0.1", version: "0.0.1", artifact: "nope" }] } }));
   assert.match(run(["--history", join(dir, "bad.json"), "signed-pin"], { ok: false }), /artifact must be a SHA-256/);
 });
+
+test("arm64 Linux requires its own standalone command pin", () => {
+  const { dir, artifacts, pin } = scratch();
+  const out = join(dir, "ardia-cli-0.2.48-linux-arm64.tar.gz");
+  const args = ["--pin", pin, "--from", artifacts];
+  run([...args, "pin", "cli", "0.3.0"]);
+  run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", out], { ok: false });
+  assert.equal(existsSync(out), false);
+  const data = JSON.parse(readFileSync(pin));
+  const file = "ardia-cli-0.3.0-linux-arm64.tar.gz";
+  tarball(artifacts, file, "ardia-cli-0.3.0", { "bin/ardia": "arm64" });
+  data.plugins[0].artifacts["linux-arm64-standalone"] = { file, sha256: null };
+  writeFileSync(pin, JSON.stringify(data));
+  run([...args, "pin", "cli", "0.3.0"]);
+  run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", out]);
+  assert.equal(execFileSync("tar", ["-xOzf", out, "ardia-cli-0.2.48/bin/ardia"], { encoding: "utf8" }), "arm64");
+});

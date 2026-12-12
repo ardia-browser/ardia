@@ -1619,3 +1619,38 @@ fn the_transport_takes_presses_again_as_soon_as_the_pill_starts_folding(cx: &mut
         "an uncovered play button works while the pill is still folding"
     );
 }
+
+#[gpui::test]
+fn a_keyboard_opened_pill_leaves_the_transport_enabled_for_assistive_tech(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
+    browser
+        .host
+        .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
+    browser.redraw(cx);
+    browser
+        .handle
+        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
+        .expect("the window is open");
+    cx.run_until_parked();
+    assert!(tab_to(&browser, cx, "sidebar-player-volume"));
+    step_frames(&browser, cx, 40);
+    let key = player_key(&browser);
+    assert_eq!(
+        crate::media::volume::pill_openness(&key, &tab, crate::sidebar::motion_clock::now()),
+        1.0,
+        "focus opens the pill"
+    );
+    assert!(
+        !crate::media::volume::pill_held(&key, &tab),
+        "only a pointer on the pill or a drag holds the transport"
+    );
+    let nodes = super::a11y_scenes::tree(cx, browser.handle.into());
+    assert!(
+        nodes
+            .iter()
+            .any(|node| node.label == "Pause" && node.presses),
+        "Pause stays pressable for assistive tech while the slider has focus"
+    );
+}

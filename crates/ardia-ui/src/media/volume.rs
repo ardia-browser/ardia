@@ -209,7 +209,8 @@ pub fn pill_openness(key: &str, tab: &TabId, now: Instant) -> f32 {
 }
 
 pub fn pill_held(key: &str, tab: &TabId) -> bool {
-    pill_motion(key, tab).to >= 1.0
+    let state = state_of(key);
+    pill_motion(key, tab).hovered || (state.drag.is_some() && state.tab.as_ref() == Some(tab))
 }
 
 pub fn hover_pill(key: &str, tab: &TabId, hovered: bool, now: Instant) {

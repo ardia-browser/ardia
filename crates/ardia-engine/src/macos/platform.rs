@@ -19,6 +19,12 @@ fn checked(status: ffi::Status) -> EngineResult<()> {
     }
 }
 
+pub fn prepare_little_link_window(window: &NativeWindow) {
+    if let Some(object) = window.live_object() {
+        unsafe { ffi::ardia_bridge_prepare_little_link_window(object) };
+    }
+}
+
 pub fn close_foreign_window(window: crate::types::NativeWindowHandle) -> bool {
     unsafe { ffi::ardia_bridge_close_foreign_window(window.0) }
 }

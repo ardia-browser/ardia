@@ -610,7 +610,7 @@ fn pip_button(c: &Chrome, key: &str, tab: &TabId) -> AnyElement {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            host.toggle_media_pip(pip_tab.clone());
+            host.send(HostCommand::ToggleMediaPip(pip_tab.clone()));
             window.refresh();
         })
         .child(

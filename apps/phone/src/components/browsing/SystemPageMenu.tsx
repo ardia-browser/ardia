@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Animated, Easing, Platform, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
+import { Animated, Easing, Platform, PlatformColor, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomSheet, Button, ConfirmationDialog, Group, Host, NavigationStack, RNHostView, Text, Toolbar, ToolbarItem, VStack, ZStack } from "@expo/ui/swift-ui";
-import { accessibilityHidden, disabled, ignoreSafeArea, opacity, presentationDetents, presentationDragIndicator, type PresentationDetent } from "@expo/ui/swift-ui/modifiers";
+import { accessibilityHidden, animation, Animation, background, disabled, ignoreSafeArea, offset, opacity, presentationDetents, presentationDragIndicator, type PresentationDetent } from "@expo/ui/swift-ui/modifiers";
 import { askTranslation, closeMenuSubpageFromNative, confirmTranslation, isCurrentShowing, pageMenuHostGone, pageMenuPresentation, releaseTranslationAsk, type MenuPresentation } from "../../state/page/actions";
 import { usePageUi } from "../../state/page/store";
 import { useMenuModel, useMenuOpen, useMenuOpening, useMenuPage, usePageQuiet, useTranslationAsk } from "../../state/page/hooks";
@@ -72,7 +72,7 @@ function MenuDetents({ siteOpen, menuHeight, children, site }: { siteOpen: boole
       return;
     }
     const listener = progress.addListener(({ value }) => setAmount(value));
-    const resize = Animated.timing(progress, { toValue: target, duration: pageMenuMotion.siteSeconds * 1000, easing: Easing.out(Easing.cubic), useNativeDriver: false });
+    const resize = Animated.timing(progress, { toValue: target, duration: pageMenuMotion.siteSeconds * 1000, easing: Easing.inOut(Easing.quad), useNativeDriver: false });
     resize.start();
     return () => {
       resize.stop();
@@ -83,12 +83,18 @@ function MenuDetents({ siteOpen, menuHeight, children, site }: { siteOpen: boole
   const large = useWindowDimensions().height - top;
   const height = menuHeight === null ? null : menuHeight + (large - menuHeight) * amount;
   const detents = amount === 1 ? SITE_PAGE_DETENTS : menuDetents(height, bottom);
-  const layer = (visible: boolean, alpha: number) => [opacity(alpha), disabled(!visible), accessibilityHidden(!visible)];
+  const layer = (visible: boolean, shift: number) => [
+    opacity(visible ? 1 : 0),
+    offset({ y: visible || reduceMotion ? 0 : shift }),
+    animation(Animation.easeOut({ duration: visible ? pageMenuMotion.siteSeconds : pageMenuMotion.siteFadeOut }), visible),
+    disabled(!visible),
+    accessibilityHidden(!visible),
+  ];
   return (
     <Group modifiers={[presentationDetents(detents, { selection: detents[0] }), presentationDragIndicator("hidden")]}>
-      <ZStack>
-        <NavigationStack modifiers={layer(!siteOpen, 1 - amount)}>{children}</NavigationStack>
-        <NavigationStack modifiers={layer(siteOpen, amount)}>{site}</NavigationStack>
+      <ZStack modifiers={[background(PlatformColor("systemGroupedBackground"))]}>
+        <NavigationStack modifiers={layer(!siteOpen, -pageMenuMotion.siteShift)}>{children}</NavigationStack>
+        <NavigationStack modifiers={layer(siteOpen, pageMenuMotion.siteShift)}>{site}</NavigationStack>
       </ZStack>
     </Group>
   );

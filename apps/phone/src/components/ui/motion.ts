@@ -148,7 +148,9 @@ export const pageMenuMotion = {
   titleFade: 150,
   rowsIn: { duration: 220, easing: pressEase, reduceMotion: ReduceMotion.Never },
   rowsOut: { duration: 180, easing: pressEase, reduceMotion: ReduceMotion.Never },
-  siteSeconds: 0.25,
+  siteSeconds: 0.28,
+  siteFadeOut: 0.1,
+  siteShift: 16,
   chevron: { duration: 200, easing: rise, reduceMotion: ReduceMotion.Never },
 } as const;
 

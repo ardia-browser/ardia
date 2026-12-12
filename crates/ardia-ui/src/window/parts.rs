@@ -67,6 +67,18 @@ impl PaneParts {
         live
     }
 
+    fn prune(&self, stamp: u64) {
+        let mut removed_parts = Vec::new();
+        self.slots.borrow_mut().retain(|_, slot| {
+            let keep = slot.used + KEEP_RENDERS >= stamp;
+            if !keep {
+                removed_parts.push(slot.entity.entity_id());
+            }
+            keep
+        });
+        forget_holes(removed_parts);
+    }
+
     pub(super) fn invalidate(&self, cx: &mut App) {
         for slot in self.slots.borrow().values() {
             cx.notify(slot.entity.entity_id());
@@ -113,15 +125,7 @@ pub(super) fn building_in<R>(
     f: impl FnOnce() -> R,
 ) -> R {
     if stamp.is_multiple_of(KEEP_RENDERS) {
-        let mut removed_parts = Vec::new();
-        parts.slots.borrow_mut().retain(|_, slot| {
-            let keep = slot.used + KEEP_RENDERS >= stamp;
-            if !keep {
-                removed_parts.push(slot.entity.entity_id());
-            }
-            keep
-        });
-        forget_holes(removed_parts);
+        parts.prune(stamp);
     }
     let previous = BUILDING.with(|cell| {
         cell.replace(Some(Building {
@@ -558,20 +562,28 @@ mod hole_tests {
             "until a later frame draws the hole again"
         );
         let parts = Rc::new(PaneParts::default());
-        let entity = cx.new(|_| Part::new(Rc::downgrade(&parts)));
-        let part_id = entity.entity_id();
-        let sub = cx.update(|cx| cx.observe(&entity, |_, _| {}));
-        parts.slots.borrow_mut().insert(
-            "row".into(),
-            Slot {
+        let slot = |used: u64, cx: &mut gpui::TestAppContext| {
+            let entity = cx.new(|_| Part::new(Rc::downgrade(&parts)));
+            let id = entity.entity_id();
+            let _stir_watch = cx.update(|cx| cx.observe(&entity, |_, _| {}));
+            let slot = Slot {
                 entity,
-                used: 1,
-                _stir_watch: sub,
-            },
-        );
-        note_hole_in(&[part_id, inner]);
+                used,
+                _stir_watch,
+            };
+            (id, slot)
+        };
+        let (stale, stale_slot) = slot(1, cx);
+        let (fresh, fresh_slot) = slot(KEEP_RENDERS, cx);
+        parts.slots.borrow_mut().insert("stale".into(), stale_slot);
+        parts.slots.borrow_mut().insert("fresh".into(), fresh_slot);
+        note_hole_in(&[stale, fresh, inner]);
+        parts.prune(KEEP_RENDERS * 2);
+        assert!(!take_holed_part(stale), "a pruned part leaves no hole mark");
+        assert!(take_holed_part(fresh), "a kept part keeps its mark");
+        note_hole_in(&[fresh]);
         drop(parts);
-        assert!(!take_holed_part(part_id));
+        assert!(!take_holed_part(fresh), "nor does a part of a dropped pane");
         assert!(take_holed_part(inner));
     }
 }

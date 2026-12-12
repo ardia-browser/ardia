@@ -1361,6 +1361,9 @@ impl BrowserWindowView {
                 .tab(tab.as_str())
                 .is_some_and(|tab| tab.live.find.open)
         });
+        for tab in &shown {
+            self.find_scrolls.entry(tab.clone()).or_default();
+        }
         let live = self
             .find_target()
             .map(|tab| tab.id.clone())

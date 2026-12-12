@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMiniPlayerRoom } from "../../state/media/store";
+import { useMiniPlayerBeside, useMiniPlayerRoom } from "../../state/media/store";
 import { AccessibilityInfo, Keyboard, Platform, StyleSheet, Text, useWindowDimensions, View, type AccessibilityActionEvent, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, ReduceMotion, runOnJS, useAnimatedKeyboard, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
@@ -52,7 +52,7 @@ export function ToastHost({ covered = false }: { covered?: boolean }) {
   );
 }
 
-type ToastSpot = ToastPlacement & { safeTop: number; side: number; corner: number };
+type ToastSpot = ToastPlacement & { foldClearance: number; safeTop: number; side: number; corner: number };
 
 function ToastLayer({ covered }: { covered: boolean }) {
   const insets = useSafeAreaInsets();
@@ -71,6 +71,7 @@ function ToastLayer({ covered }: { covered: boolean }) {
   const side = toastSideInset(barSide, Math.max(insets.left, insets.right));
   const miniPlayer = useMiniPlayerRoom((s) => s.room);
   const spot: ToastSpot = {
+    foldClearance: browsing && !covered && pageBar === "pill" && miniPlayer === 0 && pill !== null ? full - pill : 0,
     safeTop: insets.top,
     keyboardLift: null,
     safeBottom: insets.bottom,
@@ -98,12 +99,17 @@ function ToastLayer({ covered }: { covered: boolean }) {
 
 function useKeyboardRide(spot: ToastSpot, resting: number, arrivedOverKeyboard: boolean, keyboardHeight: SharedValue<number>) {
   const screenHeight = useWindowDimensions().height;
+  const fold = useMiniPlayerBeside((s) => s.fold);
+  const reduceMotion = useReduceMotion();
+  const clearance = spot.foldClearance;
   const belowHost = spot.hostBottomY > 0 ? Math.max(0, screenHeight - spot.hostBottomY) : 0;
   return useAnimatedStyle(() => {
     if (arrivedOverKeyboard) return { transform: [{ translateY: 0 }] };
     const above = keyboardHeight.value - belowHost + spot.gap;
-    return { transform: [{ translateY: -Math.max(0, above - resting) }] };
-  }, [arrivedOverKeyboard, belowHost, resting, spot.gap]);
+    const progress = fold ? Math.max(0, Math.min(1, fold.value)) : 1;
+    const lift = clearance * (reduceMotion ? Number(progress < 0.5) : 1 - progress);
+    return { transform: [{ translateY: -Math.max(lift, above - resting) }] };
+  }, [arrivedOverKeyboard, belowHost, resting, spot.gap, fold, reduceMotion, clearance]);
 }
 
 type PlaceProps = { spot: ToastSpot; toastId: number; children: ReactNode };

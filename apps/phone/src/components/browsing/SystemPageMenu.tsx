@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Platform, StyleSheet, View, type ScrollViewInstance } from "react-native";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Animated, Easing, Platform, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomSheet, Button, ConfirmationDialog, Group, Host, NavigationStack, RNHostView, Text, Toolbar, ToolbarItem, VStack } from "@expo/ui/swift-ui";
 import { animation, Animation, ignoreSafeArea, presentationDetents, presentationDragIndicator, type PresentationDetent } from "@expo/ui/swift-ui/modifiers";
@@ -57,23 +57,53 @@ export function SystemPageMenu({ tabId, open, shownToken, onPresentation }: Syst
   );
 }
 
-function SystemPageMenuContent({ tabId, scroll, token }: { tabId: string; token: number; scroll: RefObject<ScrollViewInstance | null> }) {
+function MenuDetents({ siteOpen, menuHeight, children }: { siteOpen: boolean; menuHeight: number | null; children: ReactNode }) {
   const reduceMotion = useReduceMotion();
+  const [amount, setAmount] = useState(0);
+  const [progress] = useState(() => new Animated.Value(0));
+  const lastTarget = useRef(0);
+  useLayoutEffect(() => {
+    const target = siteOpen ? 1 : 0;
+    if (lastTarget.current === target && !reduceMotion) return;
+    lastTarget.current = target;
+    if (reduceMotion) {
+      progress.setValue(target);
+      setAmount(target);
+      return;
+    }
+    const listener = progress.addListener(({ value }) => setAmount(value));
+    const resize = Animated.timing(progress, { toValue: target, duration: pageMenuMotion.siteSeconds * 1000, easing: Easing.out(Easing.cubic), useNativeDriver: false });
+    resize.start();
+    return () => {
+      resize.stop();
+      progress.removeListener(listener);
+    };
+  }, [siteOpen, progress, reduceMotion]);
+  const { top, bottom } = useSafeAreaInsets();
+  const large = useWindowDimensions().height - top;
+  const height = menuHeight === null ? null : menuHeight + (large - menuHeight) * amount;
+  const detents = amount === 1 ? SITE_PAGE_DETENTS : menuDetents(height, bottom);
+  const resize = Animation.easeInOut({ duration: reduceMotion ? 0 : pageMenuMotion.siteSeconds });
+  return (
+    <Group modifiers={[presentationDetents(detents, { selection: detents[0] }), presentationDragIndicator("hidden"), animation(resize, siteOpen)]}>
+      {children}
+    </Group>
+  );
+}
+
+function SystemPageMenuContent({ tabId, scroll, token }: { tabId: string; token: number; scroll: RefObject<ScrollViewInstance | null> }) {
   const siteOpen = useMenuPage() === "siteSettings";
   const [menuHeight, setMenuHeight] = useState(lastMenuHeight);
-  const bottomInset = useSafeAreaInsets().bottom;
   const measured = (height: number) => {
     if (height <= 0) return;
     const fitted = Math.ceil(height);
     lastMenuHeight = fitted;
     setMenuHeight((now) => (now === fitted ? now : fitted));
   };
-  const detents = siteOpen ? SITE_PAGE_DETENTS : menuDetents(menuHeight, bottomInset);
-  const resize = Animation.easeInOut({ duration: reduceMotion ? 0 : pageMenuMotion.siteSeconds });
   return (
-    <Group modifiers={[presentationDetents(detents, { selection: detents[0] }), presentationDragIndicator("hidden"), animation(resize, siteOpen)]}>
+    <MenuDetents key={token} siteOpen={siteOpen} menuHeight={menuHeight}>
       <PageMenuSheetWords tabId={tabId} scroll={scroll} token={token} siteOpen={siteOpen} onContentHeight={measured} />
-    </Group>
+    </MenuDetents>
   );
 }
 
@@ -90,7 +120,7 @@ function PageMenuSheetWords({ tabId, scroll, token, siteOpen, onContentHeight }:
   return (
     <ConfirmationDialog title="Translate with Google?" isPresented={ask !== null} onIsPresentedChange={(presented) => (presented ? undefined : releaseTranslationAsk(ask))} titleVisibility="visible">
       <ConfirmationDialog.Trigger>
-        <NavigationStack key={token}>
+        <NavigationStack>
           {siteOpen ? (
             <Toolbar>
               <SystemSitePage token={token} />

@@ -1500,13 +1500,7 @@ pub fn pane_controls_width(shape: PaneShape) -> f32 {
     PANE_LEADING + shape.close_box + PANE_CLOSE_INSET * 2.0
 }
 
-pub fn pane_leads(
-    pane_width: f32,
-    icon: f32,
-    speaker: bool,
-    closes: bool,
-    shape: PaneShape,
-) -> PaneLeads {
+pub fn pane_leads(pane_width: f32, icon: f32, speaker: bool, shape: PaneShape) -> PaneLeads {
     let room = pane_width - pane_controls_width(shape);
     let favicon = pane_favicon_width(icon);
     if speaker {
@@ -1525,13 +1519,13 @@ pub fn pane_leads(
         }
     }
     PaneLeads {
-        favicon: !closes || room >= favicon,
+        favicon: room >= favicon,
         speaker: false,
     }
 }
 
 pub fn pane_icon_gives_way(pane_width: f32, icon: f32, shape: PaneShape) -> bool {
-    !pane_leads(pane_width, icon, false, true, shape).favicon
+    !pane_leads(pane_width, icon, false, shape).favicon
 }
 
 pub fn split_pane_hover_key(window: &str) -> String {
@@ -1738,13 +1732,7 @@ fn split_pane(
         speaker_shown,
         mute.is_some(),
     );
-    let leads = pane_leads(
-        pane_width,
-        icon_size,
-        speaker_frame.visible(),
-        closes,
-        shape,
-    );
+    let leads = pane_leads(pane_width, icon_size, speaker_frame.visible(), shape);
     let fill = split_pane_fill(tones, row_active, current);
     let (fade, fading) = if fill.hover.is_some() {
         row_look::hover_fade(&hover_key, &item)
@@ -2494,69 +2482,6 @@ mod split_row_tests {
         assert!(three < two);
         assert!(!pane_icon_gives_way(two, PANE_ICON, shape));
         assert!(pane_icon_gives_way(40.0, PANE_ICON, shape));
-    }
-
-    #[test]
-    fn a_narrow_pane_drops_its_favicon_for_the_speaker_whether_hovered_or_not() {
-        let shape = split_pane_shape();
-        let used = |leads: PaneLeads| {
-            pane_controls_width(shape)
-                + if leads.favicon {
-                    pane_favicon_width(PANE_ICON)
-                } else {
-                    0.0
-                }
-                + if leads.speaker {
-                    pane_speaker_width(PANE_ICON)
-                } else {
-                    0.0
-                }
-        };
-        let everything = pane_controls_width(shape)
-            + pane_favicon_width(PANE_ICON)
-            + pane_speaker_width(PANE_ICON);
-        let narrow = 65.0;
-        assert!(
-            everything > narrow,
-            "a 65 pt pane cannot hold the favicon, the speaker and the close button together"
-        );
-        for closes in [false, true] {
-            let leads = pane_leads(narrow, PANE_ICON, true, closes, shape);
-            assert_eq!(
-                leads,
-                PaneLeads {
-                    favicon: false,
-                    speaker: true
-                },
-                "hovered {closes}"
-            );
-            assert!(used(leads) <= narrow, "{} > {narrow}", used(leads));
-        }
-        for closes in [false, true] {
-            assert_eq!(
-                pane_leads(everything, PANE_ICON, true, closes, shape),
-                PaneLeads {
-                    favicon: true,
-                    speaker: true
-                }
-            );
-        }
-        assert_eq!(
-            pane_leads(everything - 0.5, PANE_ICON, true, true, shape),
-            PaneLeads {
-                favicon: false,
-                speaker: true
-            },
-            "the favicon's 6 pt margin counts, so the close button never overflows just above the cutoff"
-        );
-        let tiny = pane_controls_width(shape) + pane_favicon_width(PANE_ICON);
-        for closes in [false, true] {
-            let squeezed = pane_leads(tiny, PANE_ICON, true, closes, shape);
-            assert!(!squeezed.speaker, "hovered {closes}");
-            assert!(used(squeezed) <= tiny);
-        }
-        assert!(!pane_icon_gives_way(tiny, PANE_ICON, shape));
-        assert!(pane_icon_gives_way(tiny - 0.5, PANE_ICON, shape));
     }
 }
 

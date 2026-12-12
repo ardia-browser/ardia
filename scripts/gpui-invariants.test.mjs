@@ -325,8 +325,8 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
   assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
 });
 
-test("the tour and onboarding motion tests step the motion clock instead of the wall clock", () => {
-  const paths = [`${ui}/onboarding/tour.rs`, `${ui}/tests/tool_tour.rs`, `${ui}/tests/onboarding_swipe.rs`];
+test("the tour, onboarding and top-strip motion tests step the motion clock instead of the wall clock", () => {
+  const paths = [`${ui}/onboarding/tour.rs`, `${ui}/tests/tool_tour.rs`, `${ui}/tests/onboarding_swipe.rs`, `${ui}/tests/pinned_folder_minus.rs`, `${ui}/tests/strip_modes.rs`];
   const offenders = paths.filter((path) => wallClock.test(withoutComments(read(path))));
   assert.deepEqual(offenders, [], "use motion_clock::step_by_hand and motion_clock::advance so a loaded machine cannot move the card between a click's aim and its press");
 });
@@ -342,6 +342,101 @@ test("the gesture clock rule rejects the wall-clock wrappers it targets", () => 
   const wrapper = "pub fn filter(&mut self, delta: &mut Point<Pixels>) {\n    self.filter_at(delta, Instant::now())\n}\n#[cfg(test)]\nmod tests {\n    fn t() { let now = Instant::now(); }\n}\n";
   assert.match(production(wrapper), wallClock);
   assert.doesNotMatch(production(wrapper.replace("Instant::now()", "now")), wallClock);
+});
+
+const stripClick = /\.click(?:_with)?\(\s*cx\s*,[^;]*?"strip-[^"]*"/g;
+
+function unsettledStripClicks(code) {
+  const settles = /\bsettle_strip\(\s*cx\s*\)\s*;\s*$/;
+  return [...code.matchAll(stripClick)]
+    .filter((click) => !settles.test(code.slice(0, click.index).replace(/[\w.]*$/, "")))
+    .map((click) => click[0]);
+}
+
+function attributesBefore(text) {
+  const attributes = [];
+  let rest = text.trimEnd();
+  while (rest.endsWith("]")) {
+    let depth = 0;
+    let at = rest.length - 1;
+    for (; at >= 0; at -= 1) {
+      if (rest[at] === "]") depth += 1;
+      if (rest[at] === "[" && (depth -= 1) === 0) break;
+    }
+    if (at < 1 || rest[at - 1] !== "#") break;
+    attributes.push(rest.slice(at - 1).replace(/\s+/g, " "));
+    rest = rest.slice(0, at - 1).trimEnd();
+  }
+  return attributes;
+}
+
+function rustFns(code) {
+  const lines = code.split("\n");
+  const starts = lines.flatMap((line, at) => {
+    const named = /^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)/.exec(line);
+    return named ? [{ name: named[1], at }] : [];
+  });
+  return starts.map(({ name, at }, index) => {
+    const attributes = attributesBefore(lines.slice(index ? starts[index - 1].at + 1 : 0, at).join("\n"));
+    const body = lines.slice(at, index + 1 < starts.length ? starts[index + 1].at : lines.length).join("\n");
+    return { name, body, test: attributes.some((attribute) => /^#\[(?:gpui::)?test\b/.test(attribute)) };
+  });
+}
+
+function clocklessStripTests(code) {
+  const fns = rustFns(code);
+  const byName = new Map(fns.map((fn) => [fn.name, fn]));
+  const calls = (fn) => [...fn.body.slice(fn.body.indexOf("(")).matchAll(/\b(\w+)\s*\(/g)]
+    .map((call) => byName.get(call[1]))
+    .filter((callee) => callee && callee !== fn);
+  const reaches = (fn, found, seen = new Set()) => {
+    if (seen.has(fn)) return false;
+    seen.add(fn);
+    return found(fn.body) || calls(fn).some((callee) => reaches(callee, found, seen));
+  };
+  const presses = (body) => new RegExp(stripClick.source).test(body);
+  const forwardsAStripSelector = (fn) => /"strip-/.test(fn.body) && reaches(fn, (body) => /\.click(?:_with)?\(\s*cx\s*,\s*[a-z_]\w*\s*[,)]/.test(body));
+  const steps = (body) => /\bSteppedClock::start\(\)/.test(body);
+  return fns
+    .filter((fn) => fn.test && (reaches(fn, presses) || forwardsAStripSelector(fn)) && !reaches(fn, steps))
+    .map((fn) => `${fn.name}: no SteppedClock`);
+}
+
+const stripClickProblems = (code) => [...unsettledStripClicks(code), ...clocklessStripTests(code)];
+
+test("the unsettled strip click check wants a settled strip right before the press", () => {
+  assert.deepEqual(unsettledStripClicks("browser.settle_strip(cx);\n    browser.click(cx, \"strip-tab-count\");"), []);
+  assert.deepEqual(unsettledStripClicks("f.browser.click(cx, \"strip-group-close\");"), [".click(cx, \"strip-group-close\""]);
+  assert.deepEqual(unsettledStripClicks("browser.click(cx, selector(\"strip-close\", &playing));"), [".click(cx, selector(\"strip-close\""]);
+  assert.deepEqual(unsettledStripClicks("b.click(cx, &format!(\"strip-tab:{tab}\"));"), [".click(cx, &format!(\"strip-tab:{tab}\""]);
+  assert.deepEqual(unsettledStripClicks("browser.settle_strip(cx);\nbrowser.click(cx, key(\"strip-tab\", &t));"), []);
+  assert.deepEqual(unsettledStripClicks("browser.settle_strip(cx);\nbrowser.click_with(cx, \"strip-tab\", m);"), []);
+  assert.deepEqual(unsettledStripClicks("browser.click(cx, name);\nlet s = \"strip-tab\";"), []);
+  assert.deepEqual(unsettledStripClicks("browser.click(cx, \"group-close\");"), []);
+});
+
+test("the strip clock check wants each pressing test to start its own SteppedClock", () => {
+  const press = "    browser.settle_strip(cx);\n    browser.click(cx, \"strip-tab-count\");\n";
+  const borrowed = `#[gpui::test]\nfn steps_but_never_presses(cx: &mut TestAppContext) {\n    let _clock = SteppedClock::start();\n}\n\n#[gpui::test]\nfn presses_without_a_clock(cx: &mut TestAppContext) {\n${press}}\n`;
+  assert.deepEqual(clocklessStripTests(borrowed), ["presses_without_a_clock: no SteppedClock"]);
+  const own = `#[gpui::test]\nfn presses_on_its_clock(cx: &mut TestAppContext) {\n    let _clock = SteppedClock::start();\n${press}}\n`;
+  assert.deepEqual(clocklessStripTests(own), []);
+  const helpers = `fn open(cx: &mut TestAppContext) -> World {\n    let clock = SteppedClock::start();\n    World { clock }\n}\n\nimpl World {\n    fn press_count(&self, cx: &mut TestAppContext) {\n    ${press.trim()}\n    }\n}\n\n#[gpui::test]\nfn presses_through_helpers(cx: &mut TestAppContext) {\n    let w = open(cx);\n    w.press_count(cx);\n}\n\n#[gpui::test]\nfn presses_through_a_helper_without_open(cx: &mut TestAppContext) {\n    let w = World::default();\n    w.press_count(cx);\n}\n`;
+  assert.deepEqual(clocklessStripTests(helpers), ["presses_through_a_helper_without_open: no SteppedClock"]);
+  const spaced = `#[gpui::test]\n\nfn presses_after_a_blank_line(cx: &mut TestAppContext) {\n${press}}\n`;
+  assert.deepEqual(clocklessStripTests(spaced), ["presses_after_a_blank_line: no SteppedClock"]);
+  assert.deepEqual(clocklessStripTests(`#[gpui::test]\n\n#[cfg(target_os = "macos")]\n\nfn steps_after_blank_lines(cx: &mut TestAppContext) {\n    let _clock = SteppedClock::start();\n${press}}\n`), []);
+  const multiline = `#[gpui::test]\n#[cfg(any(\n    target_os = "macos",\n    target_os = "linux"\n))]\nfn presses_under_a_multiline_cfg(cx: &mut TestAppContext) {\n${press}}\n`;
+  assert.deepEqual(clocklessStripTests(multiline), ["presses_under_a_multiline_cfg: no SteppedClock"]);
+  const forwarded = `fn mute_through(browser: &Browser, cx: &mut TestAppContext, name: &'static str) {\n    browser.click(cx, name);\n}\n\n#[gpui::test]\nfn forwards_a_strip_selector(cx: &mut TestAppContext) {\n    mute_through(&browser, cx, selector("strip-pin-mute", &tab));\n}\n\n#[gpui::test]\nfn forwards_a_tile_selector(cx: &mut TestAppContext) {\n    mute_through(&browser, cx, selector("tile-mute", &tab));\n}\n`;
+  assert.deepEqual(clocklessStripTests(forwarded), ["forwards_a_strip_selector: no SteppedClock"]);
+  assert.deepEqual(clocklessStripTests(`#[test]\nfn presses_nothing() {\n    browser.click(cx, \"group-close\");\n}\n`), []);
+});
+
+test("UI tests press top-strip controls only once the strip rests on a stepped clock", () => {
+  const offenders = files(`${ui}/tests`, (path) => path.endsWith(".rs"))
+    .flatMap((path) => stripClickProblems(withoutComments(read(path))).map((problem) => `${path}: ${problem}`));
+  assert.deepEqual(offenders, [], "start a SteppedClock in each test that presses a strip-* control (directly or through a helper it calls) and call browser.settle_strip(cx) right before the click, so a loaded machine cannot glide the strip between the click's aim and its press");
 });
 
 test("UI window-rect hit tests never pick from an unordered HashMap", () => {

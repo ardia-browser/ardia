@@ -31,6 +31,7 @@ mod drop_cases;
 mod email_site;
 mod escape_fresh_tab;
 mod extension_corners;
+mod favicon_contrast;
 mod full_screen_peek_dismiss;
 mod glass_material;
 mod go_button_theme;

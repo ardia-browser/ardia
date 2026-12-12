@@ -4428,6 +4428,7 @@ impl BrowserWindowView {
             peek: self.peek.value(now),
             compact: self.state.settings.compact_toolbar,
             full_screen: self.window_full_screen(window),
+            titled_by_desktop: crate::window::caption_buttons::titled_by_desktop(window),
             page_full_screen: self.full_screen_page().is_some(),
             has_sidebar: if layout == EffectiveLayout::TopStrip {
                 self.state
@@ -6234,7 +6235,8 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("linux_wayland_page_resize_waits_gave_up");
         }
         let control_platform = crate::window::caption_buttons::platform();
-        let (maximized, full_screen) = (window.is_maximized(), window.is_fullscreen());
+        let maximized = window.is_maximized();
+        let frame = layout.window_frame.with_full_screen(window.is_fullscreen());
         let peek_controls = layout
             .peek
             .map(|rect| {
@@ -6242,7 +6244,7 @@ impl BrowserWindowView {
                     &chrome,
                     control_platform,
                     maximized,
-                    full_screen,
+                    frame,
                     [rect.x, rect.y],
                     window,
                     cx,
@@ -6254,7 +6256,7 @@ impl BrowserWindowView {
                 &chrome,
                 control_platform,
                 maximized,
-                full_screen,
+                frame,
                 [0.0, 0.0],
                 window,
                 cx,
@@ -6266,17 +6268,17 @@ impl BrowserWindowView {
             &chrome,
             control_platform,
             maximized,
-            full_screen,
+            frame,
             window,
             cx,
         );
         let strip_peek_controls = if strip_peek {
             crate::window::caption_buttons::strip_peek_window_controls(
                 &chrome,
-                tab_strip::peek_controls_first(),
+                tab_strip::peek_controls_first(frame),
                 control_platform,
                 maximized,
-                full_screen,
+                frame,
                 {
                     let rest = layout.resting_strip_peek();
                     [rest.x, rest.y]

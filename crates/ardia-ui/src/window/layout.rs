@@ -1,3 +1,4 @@
+use crate::window::caption_buttons::WindowFrame;
 use ardia_state::model::EffectiveLayout;
 use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
 
@@ -48,6 +49,7 @@ pub struct LayoutInput {
     pub peek: f32,
     pub compact: bool,
     pub full_screen: bool,
+    pub titled_by_desktop: bool,
     pub page_full_screen: bool,
     pub has_sidebar: bool,
     pub field_hidden: bool,
@@ -75,6 +77,7 @@ pub struct ChromeLayout {
     pub toolbar_row: f32,
     pub custom_bar: bool,
     pub page_full_screen: bool,
+    pub window_frame: WindowFrame,
     pub strip: Option<Rect>,
     pub lights: Option<[f32; 2]>,
     pub controls: Option<[f32; 2]>,
@@ -283,14 +286,14 @@ pub fn window_corner_in(measured: Option<crate::host::WindowCorner>) -> crate::h
     }
 }
 
-fn wants_corner(spot: crate::window::caption_buttons::Spot, full_screen: bool) -> bool {
+fn wants_corner(spot: crate::window::caption_buttons::Spot, frame: WindowFrame) -> bool {
     let platform = crate::window::caption_buttons::platform();
-    crate::window::caption_buttons::wants_corner(platform, spot, full_screen)
+    crate::window::caption_buttons::wants_corner(platform, spot, frame)
 }
 
-pub fn caption_row_height(arc: bool, full_screen: bool) -> f32 {
+pub fn caption_row_height(arc: bool, frame: WindowFrame) -> f32 {
     use crate::window::caption_buttons::{CAPTION_ROW_HEIGHT, Spot, caption_row, platform};
-    if arc && caption_row(platform(), Spot::ArcSidebar, full_screen) {
+    if arc && caption_row(platform(), Spot::ArcSidebar, frame) {
         CAPTION_ROW_HEIGHT
     } else {
         0.0
@@ -380,7 +383,11 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
     let arc = input.layout == EffectiveLayout::ArcSidebar;
     let sidebar_field = arc && !input.field_hidden;
     let lights_y = lights::center(inset, input.compact)[1];
-    let caption_row = caption_row_height(arc, input.full_screen);
+    let window_frame = WindowFrame {
+        full_screen: input.full_screen,
+        titled_by_desktop: input.titled_by_desktop,
+    };
+    let caption_row = caption_row_height(arc, window_frame);
     let header = if arc {
         sidebar::HEADER + caption_row
     } else {
@@ -429,6 +436,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             toolbar_row: row.height,
             custom_bar: false,
             page_full_screen: false,
+            window_frame,
             strip,
             lights: strip_spot.filter(|_| !input.full_screen),
             controls: strip_spot,
@@ -440,7 +448,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
                 } else {
                     crate::window::caption_buttons::Spot::BareToolbar
                 },
-                input.full_screen,
+                window_frame,
             )
             .then(|| match strip {
                 Some(rect) if !input.full_screen => {
@@ -525,7 +533,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             } else {
                 crate::window::caption_buttons::Spot::DiaSidebar
             },
-            input.full_screen,
+            window_frame,
         )
     });
     ChromeLayout {
@@ -547,6 +555,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         toolbar_row: if arc { 0.0 } else { row.height },
         custom_bar: false,
         page_full_screen: false,
+        window_frame,
         strip: None,
         lights: visible_lights,
         controls: on_screen_spot,
@@ -557,7 +566,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
                 Some(_) if arc => crate::window::caption_buttons::Spot::ArcSidebar,
                 Some(_) => crate::window::caption_buttons::Spot::DiaSidebar,
             },
-            input.full_screen,
+            window_frame,
         )
         .then(|| caption_corner(card, row, input.full_screen))
         .flatten(),
@@ -709,6 +718,7 @@ pub(crate) fn floating_for_tests(trailing: bool, peek: f32) -> ChromeLayout {
         peek,
         compact: false,
         full_screen: false,
+        titled_by_desktop: false,
         page_full_screen: false,
         has_sidebar: true,
         field_hidden: false,
@@ -789,6 +799,7 @@ mod tests {
             peek: 0.0,
             compact: false,
             full_screen: false,
+            titled_by_desktop: false,
             page_full_screen: false,
             has_sidebar: true,
             field_hidden: false,

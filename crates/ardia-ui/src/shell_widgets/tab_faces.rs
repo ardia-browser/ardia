@@ -300,6 +300,7 @@ impl NativeWidget for TabRowWidget {
         };
         let marks = row_look::marks_for(&kit.settings, face.unloaded, face.sleeping, false)
             .lifted(face.active);
+        let lift = row_look::favicon_lift(look, &face.favicon);
         let ink = if face.active {
             look.p.text_selected
         } else {
@@ -325,8 +326,9 @@ impl NativeWidget for TabRowWidget {
                 .flex_none()
                 .relative()
                 .when(marks.icon_dimmed(), |this| {
-                    this.opacity(marks.icon_opacity())
+                    this.opacity(marks.icon_opacity(&lift))
                 })
+                .children(row_look::favicon_chip(&lift, side))
                 .child(face_glyph(&face, look, side, &cx)),
         )
         .children(face.speaker().map(|glyph| {
@@ -404,6 +406,11 @@ impl NativeWidget for StripTabWidget {
         let compact = tab_strip::chip_compact(face.active, width);
         let marks = row_look::marks_for(&kit.settings, face.unloaded, face.sleeping, false)
             .lifted(face.active);
+        let lift = if face.active {
+            tab_strip::selected_chip_lift(look, &face.favicon, None, None, tab_strip::floating())
+        } else {
+            row_look::favicon_lift(look, &face.favicon)
+        };
         let ink = marks.title_ink(if face.active {
             p.tab_selected_text
         } else {
@@ -420,8 +427,9 @@ impl NativeWidget for StripTabWidget {
                 .flex_none()
                 .relative()
                 .when(marks.icon_dimmed(), |this| {
-                    this.opacity(marks.icon_opacity())
+                    this.opacity(marks.icon_opacity(&lift))
                 })
+                .children(row_look::favicon_chip(&lift, strip_layout::FAVICON))
                 .child(face_glyph(&face, look, strip_layout::FAVICON, &cx))
                 .when_some(face.speaker().filter(|_| compact), |this, glyph| {
                     this.child(

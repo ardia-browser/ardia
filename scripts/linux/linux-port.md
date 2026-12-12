@@ -1369,25 +1369,20 @@ longer reached from the GPUI app.
     sidebar, where both groups sit in the controls row, and while a full-screen page hides them.
     With the address bar in a left sidebar and both groups, the right group sits at the sidebar's right end of the row
     atop it (`windowControlsInset`). A change wakes every window-settings hook (`onWindowChromeChange`). Traffic
-    lights and Hidden ignore the layout. The daily settings snapshot carries `window_buttons_side` (right, left, both,
-    none), `window_buttons_count`, `window_buttons_from_desktop` and `window_buttons_tiling_desktop`.
-  - **Tiling desktops.** On a tiling compositor or window manager the native buttons are not drawn and the `…` sits
-    alone at the right, where the layout rule puts it when no buttons are left: those desktops draw no titlebars and
-    close, move and float windows from the keyboard, and Omarchy leaves GTK's layout at GNOME's default. The engine's
-    `desktop` (the browser's `XDG_CURRENT_DESKTOP`) decides, a colon list read without case: Hyprland, sway, niri, i3,
-    river, dwl, bspwm, awesome, qtile, xmonad, dwm, herbstluftwm and Regolith (`Regolith:GNOME`, i3 or sway inside)
-    (`apps/desktop/src/platform/linux/tilingDesktop.ts`). There the effective layout is empty (`desktopButtonLayout` in
-    `state/windows/windowButtons.ts`, from the `tiling` flag `desktopButtonLayout.ts` sets and remembers), whatever
-    GTK reports, and floating windows follow it too, as Hyprland draws no titlebar on them either. The window's
-    `tiled` state can't decide it: Hyprland 0.56 reports every window, half-width and floating ones included, as
-    maximized and tiled on all four edges, and mutter tiles a maximized window on all four. GNOME, KDE, Cinnamon, XFCE
-    and the rest keep the desktop's layout, maximized or not. Traffic lights and Hidden apply as chosen. An unset or
-    unlisted `XDG_CURRENT_DESKTOP` (sway, dwm or xmonad started from a TTY or `startx`, SwayFX) keeps the desktop's
-    layout; Window buttons › Hidden is the way out there, and the snapshot sends the desktop's own side and count with
-    `window_buttons_tiling_desktop: false`. On a listed tiling desktop it sends `window_buttons_side: none`,
-    `window_buttons_count: 0` and `window_buttons_tiling_desktop: true`; watch the share of Linux snapshots with it
-    against those whose `setting_windowButtons` is `hidden`, which should fall as tiling users stop needing the
-    setting.
+    lights and Hidden ignore the layout.
+  - **Who draws the title bar.** In the GPUI app Ardia's minimize, maximize and close follow each window's own
+    decoration mode (`WindowFrame` in `crates/ardia-ui/src/window/caption_buttons.rs`, from GPUI's
+    `window_decorations()`). Where the desktop decorates the window (GPUI reports `Decorations::Server`: KWin and a
+    floating Sway window draw a title bar, while Hyprland, a tiled Sway window and a KWin "no titlebar" rule answer
+    server-side but draw no buttons, and on X11 it is the request itself, or no compositor at all), Ardia draws none
+    of the three, as with Hidden, and the `…` stays where Hidden
+    puts it, so a window never shows two rows of controls (#8768, #7352). Where Ardia draws the frame (GNOME on Wayland,
+    which has no xdg-decoration, so GPUI falls back to client-side) they follow the setting and the desktop's layout. There
+    is no list of desktop names: the old web UI's `XDG_CURRENT_DESKTOP` tiling list and its
+    `window_buttons_tiling_desktop` snapshot field are gone, and on Hyprland, i3 and other tiling desktops the buttons
+    are hidden because those desktops decorate the window. Each window reads its own mode when it draws and redraws
+    when the compositor's answer changes it (the decoration configure fires GPUI's appearance callback). On Wayland,
+    GPUI reports the requested mode until the compositor's first answer arrives.
   - **Traffic lights.** Settings › Appearance › Window buttons (`windowButtons`: `native` by default, `trafficLights`
     or `hidden`; kept on this device, in the config file and in the daily settings snapshot) brings back the
     Mac's lights at the top left instead, with the Mac's layouts: no `…` (the hamburger stays in the header), the

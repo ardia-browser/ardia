@@ -3106,7 +3106,7 @@ every look (#4721, from the owner's approved mockup):
   progress and Cancel, isn't used: it can't run in the Simulator, so nothing here could prove it.
 - **Downloads alone.** Opened from the download slot (ring, check or warning), the Library shows only Downloads
   (`openLibrary("downloads", { alone: true })`): titled Downloads, with no History / Bookmarks / Downloads switcher
-  (the drawn segments, Material You's tabs, iPhone's segmented toolbar picker) and no way to switch from there (the
+  (the drawn `LibrarySwitcher` on iPhone and Android, Material You's tabs) and no way to switch from there (the
   owner: "why we show all of this thing … only download"). The deck menu's History, Bookmarks and Downloads keep the
   switcher. All three lists (`LibraryView`, `MaterialLibrary`, iPhone's `ExpoLibrary`) show the same groups:
   - **In progress** first: the file name, "44% · 1.2 MB of 2.7 MB" (or "Waiting", "Downloading…", "512 KB so far"),
@@ -3122,6 +3122,19 @@ every look (#4721, from the owner's approved mockup):
     newest first; Incognito ones go when the private session ends. A failure that lands while Downloads is open
     counts as seen and raises no warning.
   - **Downloaded** last: the finished files, opened with a tap as before, reloaded when a download lands.
+- **Library cards and switcher** (owner, 2026-12-12). Every group is an inset rounded card with dividers between its
+  rows and the page's own background around it, never an edge-to-edge band: one card per History day, per Bookmarks
+  folder group (search matches and a folder's page are one card), and per Downloads group. On iPhone `ExpoLibrary`
+  is an `insetGrouped` List with one `Section` per group, its header the group's title; on Android `LibraryView`
+  wraps each row in a `CardCell` (16 pt in from the sides, the settings group radius on the first and last rows, a
+  hairline divider from the title's edge). Material You keeps its own lists and tabs.
+  The History / Bookmarks / Downloads switcher is `LibrarySwitcher` on both phones (in the iPhone's toolbar through
+  `RNHostView`, under Android's top row): the selected segment shows its icon and name, the others only their icon,
+  and it follows a tap or a finger dragged across it, like a segmented control, with a selection haptic per change.
+  Every segment keeps a 44 pt touch target and is a screen-reader tab with the section's name and selected state.
+  The name shows only when the switcher still fits its width (`librarySwitcherShowsName`): in the iPhone toolbar that
+  is the screen less the edges, ··· and Done (`libraryToolbarSwitcherBudget`), so the menu and Done never crowd on a
+  narrow phone; the name's text scale stops at 1.3, and past the fit the selected segment shows its icon alone.
 
 ## Capture more on Android
 

@@ -1391,8 +1391,8 @@ longer reached from the GPUI app.
     don't block hover, so the top strip still reveals from the window's top edge. The default page frame (9 pt)
     keeps pages clear of them. A page frame under 5 pt sits wholly inside the band, so the window's margin then
     resizes rather than moves it (the toolbar and sidebar still move it). With the page frame at 0, Wayland gives the
-    outer 5 pt of the page to the edges, because GPUI's input region takes every hitbox drawn above a page. On X11 the page's own child window still takes a press on the edges it
-    touches. There is no shadow or outside margin yet (`set_client_inset`).
+    outer 5 pt of the page to the edges, because GPUI's input region takes every hitbox drawn above a page. X11 does the same: the page container's input
+    shape follows the same input steps, so the edges take the press there too (#7595). There is no shadow or outside margin yet (`set_client_inset`).
   - **Traffic lights.** Settings › Appearance › Window buttons (`windowButtons`: `native` by default, `trafficLights`
     or `hidden`; kept on this device, in the config file and in the daily settings snapshot) brings back the
     Mac's lights at the top left instead, with the Mac's layouts: no `…` (the hamburger stays in the header), the

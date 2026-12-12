@@ -64,6 +64,7 @@ mod native_retire;
 mod nav_history_menu;
 mod nested_fold;
 mod new_tab_bar_swipes;
+mod ntp_beside_peek;
 mod ntp_placement;
 mod omnibox_hooks;
 mod onboarding_swipe;

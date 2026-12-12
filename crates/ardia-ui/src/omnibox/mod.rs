@@ -948,6 +948,9 @@ impl CommandPanel {
         self.waiting_rows = None;
         if !rows.completion.is_empty() {
             ardia_telemetry::counts::count("command_bar_inline_completions");
+            if rows.result.action_yielded {
+                ardia_telemetry::counts::count("command_bar_inline_completions_over_actions");
+            }
         }
         if self.scope.is_none()
             && rows.result.items.iter().any(|item| {
@@ -1953,6 +1956,7 @@ pub fn open_tab_start(state: &BrowserState, window: &WindowId) -> SuggestionResu
             .collect(),
         completion: String::new(),
         via: Vec::new(),
+        action_yielded: false,
     }
 }
 

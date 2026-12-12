@@ -763,6 +763,12 @@ impl LittleArdiaWindowView {
                 self.menu = menu;
                 cx.notify();
             }
+            Msg::RefineMenu { open, into } => {
+                if self.menu.as_ref() == Some(&open) {
+                    self.menu = Some(into);
+                    cx.notify();
+                }
+            }
             Msg::Command(id) => self.run_command(&id, window, cx),
             Msg::Find(find) | Msg::FindIn(_, find) => self.find(find, window, cx),
             Msg::Site(msg) => self.site_msg(msg, window, cx),

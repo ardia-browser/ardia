@@ -1734,3 +1734,76 @@ fn toast_rise_out_updates_and_unpainted_deadline(cx: &mut TestAppContext) {
     motion_clock::run_freely();
     assert!(ok);
 }
+
+#[gpui::test]
+fn the_url_bar_menu_opens_at_once_and_a_late_clipboard_answer_never_reopens_it(
+    cx: &mut TestAppContext,
+) {
+    type Answers =
+        std::rc::Rc<std::cell::RefCell<Vec<futures::channel::oneshot::Sender<Option<String>>>>>;
+    let answers: Answers = Default::default();
+    let pending = answers.clone();
+    cx.update(|cx| {
+        cx.set_global(crate::primitives::text_input::EngineClipboard(
+            std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            }),
+        ))
+    });
+    let answer = |text: &str| {
+        let send = answers.borrow_mut().remove(0);
+        send.send(Some(text.to_owned())).ok();
+    };
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://news.example/story");
+    let at = point(px(40.), px(12.));
+    let right_click = |browser: &Browser, cx: &mut TestAppContext| {
+        let emit = browser.view(cx, |view| view.emit.clone());
+        let tab = tab.clone();
+        gpui::AppContext::update_window(cx, browser.handle.into(), move |_, window, cx| {
+            emit.open_url_bar_menu(tab, at, window, cx)
+        })
+        .expect("the window is open");
+        cx.run_until_parked();
+    };
+    let menu =
+        |browser: &Browser, cx: &mut TestAppContext| browser.view(cx, |view| view.ui.menu.clone());
+    let offers_paste = |menu: Option<(MenuTarget, gpui::Point<Pixels>)>| match menu {
+        Some((MenuTarget::UrlBar(_, paste), _)) => Some(paste.is_some()),
+        _ => None,
+    };
+
+    right_click(&browser, cx);
+    assert_eq!(
+        offers_paste(menu(&browser, cx)),
+        Some(false),
+        "the menu opens before the clipboard answers"
+    );
+    answer("https://ardia.dev/");
+    cx.run_until_parked();
+    assert_eq!(
+        offers_paste(menu(&browser, cx)),
+        Some(true),
+        "the answer adds Paste and Go to the open menu"
+    );
+
+    super::support::send_and_park(&browser, cx, Msg::Menu(None));
+    right_click(&browser, cx);
+    super::support::send_and_park(&browser, cx, Msg::Menu(None));
+    answer("https://ardia.dev/");
+    cx.run_until_parked();
+    assert_eq!(menu(&browser, cx), None, "a dismissed menu stays closed");
+
+    right_click(&browser, cx);
+    let other = (MenuTarget::Tab(tab.clone()), point(px(5.), px(5.)));
+    super::support::send_and_park(&browser, cx, Msg::Menu(Some(other.clone())));
+    answer("https://ardia.dev/");
+    cx.run_until_parked();
+    assert_eq!(
+        menu(&browser, cx),
+        Some(other),
+        "a newer menu is never replaced"
+    );
+}

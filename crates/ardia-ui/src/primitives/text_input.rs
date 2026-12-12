@@ -4849,13 +4849,19 @@ mod tests {
                 cx,
             )
         });
-        assert!(sent.borrow().is_empty());
+        assert!(matches!(
+            sent.borrow().as_slice(),
+            [crate::msg::Msg::Menu(Some((crate::msg::MenuTarget::UrlBar(tab, None), _)))]
+                if tab.as_str() == "a"
+        ));
         answer(&answers, Some("https://ardia.dev/"));
         cx.run_until_parked();
         assert!(matches!(
-            sent.borrow().as_slice(),
-            [crate::msg::Msg::Menu(Some((crate::msg::MenuTarget::UrlBar(tab, Some(_)), _)))]
-                if tab.as_str() == "a"
+            &sent.borrow()[1..],
+            [crate::msg::Msg::RefineMenu {
+                open: (crate::msg::MenuTarget::UrlBar(_, None), _),
+                into: (crate::msg::MenuTarget::UrlBar(tab, Some(_)), _),
+            }] if tab.as_str() == "a"
         ));
     }
 

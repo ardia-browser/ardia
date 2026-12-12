@@ -412,7 +412,7 @@ impl Manager {
             .plugins
             .lock()
             .get(name)
-            .map(|entry| entry.problems.clone())
+            .map(super::Entry::problems)
             .unwrap_or_default();
         if !self.intact_cached(name, &receipt) && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
             problems.push(TAMPERED_OFFICIAL.to_owned());
@@ -488,23 +488,16 @@ impl Manager {
         if self.owns_official(id) {
             return None;
         }
-        let (found, running, mut problems) = {
+        let (found, running, problems) = {
             let plugins = self.plugins.lock();
             let entry = plugins.get(id)?;
             (
                 entry.found.clone(),
                 entry.running.is_some(),
-                entry.problems.clone(),
+                entry.problems(),
             )
         };
         let manifest = found.manifest.as_ref().ok();
-        if let Err(broken) = &found.manifest {
-            for problem in broken {
-                if !problems.contains(problem) {
-                    problems.push(problem.clone());
-                }
-            }
-        }
         let grants = self.book.lock().get(id).cloned();
         let enabled = manifest
             .zip(grants.as_ref())

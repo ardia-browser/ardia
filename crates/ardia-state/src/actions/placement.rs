@@ -194,8 +194,13 @@ impl Tx<'_> {
             return;
         };
         if lead.pin.as_ref().is_some_and(TabPin::is_tile) {
-            if let Some(lane) = self.lane_beside_tile(anchor, newcomers) {
-                self.join_lane(&lane, newcomers);
+            let regular: Vec<TabId> = newcomers
+                .iter()
+                .filter(|t| self.lane_of(t) != 0)
+                .cloned()
+                .collect();
+            if let Some(lane) = self.lane_beside_tile(anchor, &regular) {
+                self.join_lane(&lane, &regular);
             }
             return;
         }
@@ -235,12 +240,7 @@ impl Tx<'_> {
         held.iter()
             .filter(|p| !newcomers.contains(p))
             .chain(newcomers)
-            .find(|t| {
-                self.s
-                    .tabs
-                    .get(*t)
-                    .is_some_and(|t| !t.pin.as_ref().is_some_and(TabPin::is_tile))
-            })
+            .find(|t| self.s.tabs.contains_key(*t) && self.lane_of(t) != 0)
             .cloned()
     }
 

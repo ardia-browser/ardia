@@ -386,6 +386,12 @@ fn adding_a_loose_tab_to_a_top_app_split_beside_a_grouped_tab_keeps_the_group_wh
     let (low, high) = (spots.iter().min().unwrap(), spots.iter().max().unwrap());
     assert!(group.tab_ids.contains(&loose), "{order:?}");
     assert_eq!(high - low + 1, spots.len(), "{order:?}");
-    assert!(is_tile(&w, &mail));
+    let chat = top_app(&mut w, &win, "https://chat.test/");
+    w.act(Action::DropIntoSplit {
+        tab: chat.clone(),
+        anchor: mail.clone(),
+        side: SplitSide::Bottom,
+    });
+    assert!(is_tile(&w, &mail) && is_tile(&w, &chat));
     check_invariants(&w.state);
 }

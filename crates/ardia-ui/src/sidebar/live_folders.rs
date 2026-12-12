@@ -1,3 +1,4 @@
+pub mod glyphs;
 pub mod rows;
 
 use crate::sidebar::group_list::panel::now_millis;
@@ -12,8 +13,8 @@ use ardia_theme::RgbaColor;
 use ardia_theme::layout::sidebar;
 use ardia_theme::motion::{CubicBezier, ease_out_cubic};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, FontWeight, Global, Hsla, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, div, prelude::*,
+    AnyElement, App, FontWeight, Global, Hsla, IntoElement, MouseButton, ParentElement, Pixels,
+    Point, RenderOnce, SharedString, Styled, Window, div, prelude::*,
 };
 
 use crate::icon_picker::symbols::SymbolWeight;
@@ -22,7 +23,7 @@ use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{IconButton, badge};
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::{favicon_of, render_favicon};
-use crate::primitives::icons::{Icon, symbol_icon};
+use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
 use crate::sidebar::group_list::motion::group_ui;
@@ -34,10 +35,14 @@ use crate::sidebar::motion_clock;
 use crate::sidebar::row_look;
 use crate::sidebar::tab_row::{row_id, tab_row};
 use crate::window::chrome::Chrome;
+pub use glyphs::{
+    Glyph, REFRESH_ARROW_RING_OFFSET, SPINNER_BOX, SPINNER_GLYPH, badge_look, completion_glyph,
+    glyph, refresh_arrow_spinner, refresh_spinner, sf,
+};
 use rows::{
-    Completion, Folder, FolderData, Item, Note, PrBadge, Row, active_live_tab, entry_anchor,
-    folder_note, folder_rows, item_tab, keep_key, place_live, pr_badge, service_icon,
-    stack_tab_open, status_text, strays, updating,
+    Completion, Folder, FolderData, Item, Note, Row, active_live_tab, entry_anchor, folder_note,
+    folder_rows, item_tab, keep_key, place_live, pr_badge, service_icon, stack_tab_open,
+    status_text, strays, updating,
 };
 
 pub const PAD: f32 = 2.0;
@@ -129,110 +134,6 @@ pub fn live_colors(c: &Chrome) -> LiveColors {
         success: c.p.success,
         failure: c.p.destructive,
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Glyph {
-    pub symbol: &'static str,
-    pub fallback: Icon,
-}
-
-pub const fn sf(symbol: &'static str, fallback: Icon) -> Glyph {
-    Glyph { symbol, fallback }
-}
-
-pub fn completion_glyph(state: Completion, colors: &LiveColors) -> (Glyph, Hsla) {
-    match state {
-        Completion::Merged => (
-            sf("checkmark.circle.fill", Icon::CheckCircleFill),
-            colors.merged,
-        ),
-        Completion::Reviewed => (
-            sf("checkmark.circle.fill", Icon::CheckCircleFill),
-            colors.success,
-        ),
-        Completion::Closed => (sf("xmark.circle.fill", Icon::XMark), colors.draft),
-    }
-}
-
-pub fn badge_look(badge: PrBadge, colors: &LiveColors) -> (Option<Glyph>, Hsla) {
-    match badge {
-        PrBadge::Conflict => (
-            Some(sf("exclamationmark.triangle.fill", Icon::WarningFill)),
-            colors.conflict,
-        ),
-        PrBadge::Failing => (Some(sf("xmark.circle.fill", Icon::XMark)), colors.failure),
-        PrBadge::ChangesRequested => (
-            Some(sf("arrow.uturn.backward.circle.fill", Icon::Undo)),
-            colors.failure,
-        ),
-        PrBadge::Pending => (None, colors.pending),
-        PrBadge::Approved => (
-            Some(sf("checkmark.circle.fill", Icon::CheckCircleFill)),
-            colors.success,
-        ),
-        PrBadge::Passed => (Some(sf("checkmark", Icon::Check)), colors.success),
-    }
-}
-
-pub fn glyph(g: Glyph, side: f32, box_side: f32, color: Hsla, weight: SymbolWeight) -> AnyElement {
-    div()
-        .flex_none()
-        .size(px(box_side))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(symbol_icon(g.symbol, g.fallback, side, color).weight(weight))
-        .into_any_element()
-}
-
-pub const REFRESH_ARROW_RING_OFFSET: (f32, f32) = (-0.25, 1.3);
-pub const SPINNER_BOX: f32 = 14.0;
-pub const SPINNER_GLYPH: f32 = 10.0;
-
-pub fn refresh_spinner(g: Glyph, weight: SymbolWeight, color: Hsla) -> AnyElement {
-    div()
-        .flex_none()
-        .size(px(SPINNER_BOX))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            symbol_icon(g.symbol, g.fallback, SPINNER_GLYPH, color)
-                .weight(weight)
-                .spinning(Duration::from_millis(SPINNER_PERIOD_MS)),
-        )
-        .into_any_element()
-}
-
-pub fn refresh_arrow_spinner(color: Hsla) -> AnyElement {
-    let (dx, dy) = REFRESH_ARROW_RING_OFFSET;
-    div()
-        .flex_none()
-        .size(px(SPINNER_BOX))
-        .relative()
-        .left(px(dx))
-        .top(px(dy))
-        .child(
-            div()
-                .absolute()
-                .left(px(-dx))
-                .top(px(-dy))
-                .size(px(SPINNER_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    symbol_icon("arrow.clockwise", Icon::Reload, SPINNER_GLYPH, color)
-                        .weight(SymbolWeight::Semibold),
-                ),
-        )
-        .with_animation(
-            "live-refresh-spin",
-            Animation::new(Duration::from_millis(SPINNER_PERIOD_MS)).repeat(),
-            |this, t| this.rotate(gpui::radians(t * std::f32::consts::TAU)),
-        )
-        .into_any_element()
 }
 
 fn dot(size: f32, color: Hsla) -> AnyElement {
@@ -1451,7 +1352,7 @@ pub fn pinned_list(
 #[cfg(test)]
 mod ui_tests {
     use super::rows::fixtures::{folder, pr};
-    use super::rows::{FetchState, FolderKind, Section, Status};
+    use super::rows::{FetchState, FolderKind, PrBadge, Section, Status};
     use super::*;
     use crate::tests::support::Browser;
     use gpui::TestAppContext;

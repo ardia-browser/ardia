@@ -2899,6 +2899,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn unbind_tab(&self, tab: &TabId) {
+        let closed = self.store().snapshot().tab(tab.as_str()).is_none();
         let (engine_tab, share_idle) = {
             let mut bridge = self.bridge.lock();
             let engine_tab = bridge.tabs.remove_left(tab);
@@ -2934,7 +2935,7 @@ impl AppCoordinator {
             }
             bridge.tab_switches.retain(|_, open| open.tab != *tab);
             let mut share_idle = false;
-            if self.store().snapshot().tab(tab.as_str()).is_none() {
+            if closed {
                 bridge.lifecycle.forget_tab(tab);
                 share_idle = bridge.share.forget_tab(tab);
             }

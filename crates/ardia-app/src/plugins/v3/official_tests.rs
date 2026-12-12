@@ -850,14 +850,41 @@ fn a_save_failure_reported_after_a_newer_save_landed_leaves_no_unsaved_problem()
     let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
     let blocked = block_grants(&bench);
     let late = bench.manager.set_grant("cli", enabled, false).unwrap_err();
+    let failed_at = bench.manager.grants_landed();
     unblock_grants(blocked);
     assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
     let on_disk = super::super::grants::GrantBook::load(&bench.data);
     assert!(!on_disk.get("cli").unwrap().enabled);
-    bench.manager.report("cli", &late);
+    bench.manager.report("cli", &late, failed_at);
     assert!(
         !listed(&bench.manager, UNSAVED),
         "a newer save already put cli's change on disk: {:?}",
+        shown(&bench.manager)
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn a_late_save_failure_report_stays_clear_after_a_landed_save_and_a_newer_failure() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    add_alpha(&bench);
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    let blocked = block_grants(&bench);
+    let late = bench.manager.set_grant("cli", enabled, false).unwrap_err();
+    let failed_at = bench.manager.grants_landed();
+    unblock_grants(blocked);
+    assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
+    let blocked = block_grants(&bench);
+    assert!(bench.manager.set_grant("alpha", enabled, false).is_err());
+    unblock_grants(blocked);
+    let on_disk = super::super::grants::GrantBook::load(&bench.data);
+    assert!(!on_disk.get("cli").unwrap().enabled);
+    bench.manager.report("cli", &late, failed_at);
+    assert!(
+        !listed(&bench.manager, UNSAVED),
+        "cli's change reached disk with alpha's save, even though a later save failed: {:?}",
         shown(&bench.manager)
     );
     app.retire_plugins_v3();

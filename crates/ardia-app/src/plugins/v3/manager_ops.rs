@@ -21,7 +21,7 @@ use super::{
 
 impl Manager {
     pub fn set_grant(&self, id: &str, toggle: AccessToggle, on: bool) -> Result<bool, String> {
-        self.grant(id, toggle, on, None)
+        self.grant(id, toggle, on, None).0
     }
 
     pub(super) fn grant(
@@ -30,8 +30,8 @@ impl Manager {
         toggle: AccessToggle,
         on: bool,
         reviewed: Option<&str>,
-    ) -> Result<bool, String> {
-        let changed = self.write_book(|book| {
+    ) -> (Result<bool, String>, u64) {
+        let (changed, landed) = self.write_book_at(|book| {
             let manifest = self.manifest(id);
             if on && let Some(reviewed) = reviewed {
                 let matches = |manifest: &super::super::manifest::ManifestV3| {
@@ -55,7 +55,7 @@ impl Manager {
         if changed == Ok(true) {
             telemetry::note(Event::GrantChanged);
         }
-        changed
+        (changed, landed)
     }
 
     pub(super) fn watched_paths(&self) -> Vec<String> {
@@ -457,7 +457,7 @@ impl Manager {
         on: bool,
         reviewed: &str,
     ) -> bool {
-        let saved = self.grant(id, toggle, on, Some(reviewed));
+        let (saved, landed) = self.grant(id, toggle, on, Some(reviewed));
         match &saved {
             Err(problem) if problem == STALE_REVIEW => {
                 self.env.toast("Plugin access wasn't saved", STALE_REVIEW);
@@ -465,7 +465,7 @@ impl Manager {
                 self.refresh_in_background();
                 return false;
             }
-            Err(problem) => self.report(id, problem),
+            Err(problem) => self.report(id, problem, landed),
             Ok(_) => {}
         }
         let stops_a_running_one = toggle == AccessToggle::Enabled && !on && self.is_running(id);
@@ -495,9 +495,9 @@ impl Manager {
             self.refresh_in_background();
             return false;
         }
-        let saved = self.write_book(|book| book.turn_on_with_access(&manifest));
+        let (saved, landed) = self.write_book_at(|book| book.turn_on_with_access(&manifest));
         match &saved {
-            Err(problem) => self.report(id, problem),
+            Err(problem) => self.report(id, problem, landed),
             Ok(true) => telemetry::note(Event::GrantChanged),
             Ok(false) => {}
         }
@@ -539,10 +539,10 @@ impl Manager {
         }
     }
 
-    pub(in super::super) fn report(&self, id: &str, problem: &str) {
+    pub(in super::super) fn report(&self, id: &str, problem: &str, failed_at: u64) {
         log::warn!(target: "ardia_app::plugins::v3", "{id}: couldn't save access: {problem}");
         let book = self.book.lock();
-        if book.behind()
+        if book.landed() == failed_at
             && let Some(entry) = self.plugins.lock().get_mut(id)
             && !entry.unsaved.iter().any(|known| known == problem)
         {

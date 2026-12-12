@@ -272,8 +272,9 @@ impl Manager {
             log::warn!("Command Line: couldn't restore control: {problem}");
             return;
         }
-        if let Err(problem) = self.write_book(|book| book.clear_pending_control(manifest)) {
-            self.report(&manifest.id, &problem);
+        let (cleared, landed) = self.write_book_at(|book| book.clear_pending_control(manifest));
+        if let Err(problem) = cleared {
+            self.report(&manifest.id, &problem, landed);
         }
     }
 

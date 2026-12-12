@@ -248,6 +248,11 @@ pub fn sample_frame(
     })
 }
 
+#[cfg(test)]
+pub fn track(window: &str) -> Option<MotionTrack> {
+    MOTION_TRACKS.with(|tracks| tracks.borrow().get(window).cloned())
+}
+
 pub fn snap_scroll(window: &str, scroll: f32) {
     MOTION_TRACKS.with(|tracks| {
         if let Some(track) = tracks.borrow_mut().get_mut(window) {

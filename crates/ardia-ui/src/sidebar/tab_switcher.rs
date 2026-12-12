@@ -2087,8 +2087,13 @@ pub fn overlay_with_backdrop(
         }
         return Some(div().child(watcher).children(sweep).into_any_element());
     }
-    let overflows = size.count < open.len;
+    let overflows = if list {
+        size.count < open.len
+    } else {
+        deck::hides_cards(open.len)
+    };
     if !open.drawn {
+        motion::begin_track(window_id, open.index);
         SWITCHERS.with(|s| {
             if let Some(shown) = s.borrow_mut().get_mut(window_id) {
                 shown.drawn = true;

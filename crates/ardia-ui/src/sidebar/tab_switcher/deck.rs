@@ -93,6 +93,10 @@ pub struct DeckRenderArgs<'a> {
     pub scroll_viewport: f32,
 }
 
+pub fn hides_cards(count: usize) -> bool {
+    count as f32 - 1.0 >= MAX_VISIBLE_DIST - 0.001
+}
+
 pub fn pill_width(viewport_width: f32) -> f32 {
     PILL_WIDTH.min(viewport_width)
 }

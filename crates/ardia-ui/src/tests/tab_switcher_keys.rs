@@ -18,10 +18,13 @@ fn browser_with_tabs(cx: &mut TestAppContext) -> Browser {
 }
 
 fn open(browser: &Browser, cx: &mut TestAppContext) {
+    crate::sidebar::motion_clock::step_by_hand();
     browser.keys(cx, "ctrl-tab");
-    std::thread::sleep(
+    crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(1));
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "tab-switcher").is_some(),
@@ -1002,6 +1005,104 @@ fn deck_wheel_scrolls_to_last_tab_and_does_not_snap_back_from_tail(cx: &mut Test
         stepped_back.index,
         total - 2,
         "scrolling back from the tail should step by one instead of snapping to the old strip offset"
+    );
+
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn deck_wheel_reaches_cards_past_the_depth_window_when_the_old_strip_would_fit(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px};
+
+    let browser = Browser::open(cx);
+    for idx in 0..4 {
+        browser.new_tab(cx, &format!("https://deck-five-{idx}.example/"));
+    }
+    browser.redraw(cx);
+
+    crate::sidebar::motion_clock::step_by_hand();
+    let key = browser.window.as_str().to_owned();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
+    })
+    .expect("window open");
+    crate::sidebar::motion_clock::advance(
+        crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
+    );
+    browser.redraw(cx);
+
+    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let total = crate::sidebar::tab_switcher::peek(&key)
+        .expect("open")
+        .ids
+        .len();
+    assert_eq!(total, 5);
+    assert!(crate::sidebar::tab_switcher::deck::hides_cards(total));
+
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    for direction in [-1.0f32, 1.0] {
+        for _ in 0..12 {
+            visual.simulate_event(ScrollEvent {
+                position: panel.center(),
+                delta: ScrollDelta::Pixels(point(px(172.0 * direction), px(0.0))),
+                modifiers: Modifiers::none(),
+                touch_phase: TouchPhase::Moved,
+                ..ScrollEvent::default()
+            });
+            visual.run_until_parked();
+            browser.redraw(cx);
+        }
+        let expected = if direction < 0.0 { total - 1 } else { 0 };
+        assert_eq!(
+            crate::sidebar::tab_switcher::peek(&key)
+                .expect("open")
+                .index,
+            expected,
+            "wheel scrubbing reaches every card in a five-tab deck"
+        );
+    }
+
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn deck_entrance_starts_when_the_panel_first_shows_at_the_chosen_card(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for idx in 0..5 {
+        browser.new_tab(cx, &format!("https://deck-entrance-{idx}.example/"));
+    }
+    browser.redraw(cx);
+
+    crate::sidebar::motion_clock::step_by_hand();
+    let key = browser.window.as_str().to_owned();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
+    })
+    .expect("window open");
+    crate::sidebar::tab_switcher::move_focus(&key, 1);
+    crate::sidebar::tab_switcher::move_focus(&key, 1);
+    crate::sidebar::motion_clock::advance(
+        crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
+    );
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "tab-switcher").is_some());
+
+    let index = crate::sidebar::tab_switcher::peek(&key)
+        .expect("open")
+        .index;
+    let track = crate::sidebar::tab_switcher::motion::track(&key).expect("motion track");
+    assert_eq!(
+        track.focus.value, index as f32,
+        "the deck appears on the chosen card instead of sweeping from the opening one"
+    );
+    assert!(
+        track.open.value < 0.05,
+        "the entrance starts on the first shown frame, got {}",
+        track.open.value
     );
 
     crate::sidebar::tab_switcher::cancel(&key);

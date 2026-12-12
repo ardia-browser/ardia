@@ -182,6 +182,14 @@ mod tests {
     const CLASS: PCWSTR = w!("gpui_taskbar_icon_fixture");
     const APP_ID: &str = "Ardia.TaskbarIconTest";
 
+    static GLOBALS: Mutex<()> = Mutex::new(());
+
+    fn globals() -> std::sync::MutexGuard<'static, ()> {
+        GLOBALS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     unsafe extern "system" fn fixture_proc(
         hwnd: HWND,
         message: u32,
@@ -247,6 +255,7 @@ mod tests {
 
     #[test]
     fn the_relaunch_details_name_the_executable_and_the_first_icon_in_the_file() {
+        let _globals = globals();
         let relaunch = Relaunch::new(
             "Ardia.Browser".into(),
             Path::new(r"C:\Program Files\Ardia\Ardia.exe"),
@@ -263,6 +272,7 @@ mod tests {
 
     #[test]
     fn a_picked_icon_becomes_the_windows_taskbar_icon_and_the_default_gives_it_back() {
+        let _globals = globals();
         with_process_app_id();
         let window = AppWindow::new();
         let file = std::env::temp_dir().join("gpui-taskbar-icon-test.ico");
@@ -291,6 +301,7 @@ mod tests {
 
     #[test]
     fn without_an_app_id_a_picked_icon_leaves_the_windows_taskbar_details_alone() {
+        let _globals = globals();
         let window = AppWindow::new();
         let first = std::env::temp_dir().join("gpui-taskbar-icon-first.ico");
         show_file(window.0, Some(&first), Some(APP_ID.to_owned()));
@@ -305,6 +316,7 @@ mod tests {
 
     #[test]
     fn the_app_id_is_written_after_the_relaunch_details_and_cleared_last() {
+        let _globals = globals();
         let relaunch = Relaunch::new(
             APP_ID.to_owned(),
             Path::new(r"C:\Ardia\Ardia.exe"),
@@ -328,6 +340,7 @@ mod tests {
 
     #[test]
     fn the_identity_the_app_claims_names_the_taskbar_icon() {
+        let _globals = globals();
         use_app_id("Ardia.Claimed");
         assert_eq!(app_id().as_deref(), Some("Ardia.Claimed"));
         let window = AppWindow::new();
@@ -339,6 +352,7 @@ mod tests {
 
     #[test]
     fn closing_a_window_with_a_picked_icon_clears_its_taskbar_details() {
+        let _globals = globals();
         with_process_app_id();
         let window = AppWindow::new();
         let file = std::env::temp_dir().join("gpui-taskbar-icon-closing.ico");
@@ -366,6 +380,7 @@ mod tests {
 
     #[test]
     fn a_new_window_picks_up_the_icon_through_the_window_icon() {
+        let _globals = globals();
         with_process_app_id();
         let file = std::env::temp_dir().join("gpui-taskbar-icon-new-window.ico");
         use_taskbar_icon_file(Some(file.clone()));

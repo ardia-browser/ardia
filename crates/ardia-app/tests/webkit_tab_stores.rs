@@ -35,6 +35,7 @@ mod macos {
     const SITE: &str = "http://127.0.0.1:9/";
     const PINNED: &str = "http://127.0.0.1:9/home";
     const CHROMIUM: &str = "http://localhost:9/";
+    const LIVE_PAGE: &str = "<title>Live</title><script>const load = Number(sessionStorage.load || 0) + 1; sessionStorage.load = load; let n = 0; const tick = setInterval(() => { n += 1; document.title = `(${n}) Live ${load}`; if (n >= 8) clearInterval(tick); }, 120);</script>";
 
     struct Harness {
         app: Arc<AppCoordinator>,
@@ -568,6 +569,7 @@ mod macos {
                         "/opener" => {
                             "<title>opener</title><script>window.open(\"/popup\");</script>"
                         }
+                        "/live" => LIVE_PAGE,
                         _ => "<title>page</title>",
                     };
                     let head = format!(
@@ -666,6 +668,37 @@ mod macos {
             "a private tab's history is never written to disk, even after its page closed",
             written.is_empty(),
         );
+    }
+
+    fn a_webkit_page_that_retitles_itself_keeps_one_history_visit_per_load(run: &mut Run) {
+        let h = Harness::new();
+        let base = serve();
+        h.app
+            .set_website_engine(&format!("{base}/"), Some(PageEngine::Webkit));
+        let url = format!("{base}/live");
+        let tab = h.new_tab(&url);
+        let state = h.state();
+        let profile = state.engine_profile(&state.tab(tab.as_str()).expect("tab").profile_id);
+        let visits = || {
+            h.state()
+                .history
+                .get(&profile)
+                .and_then(|history| history.get(&url).map(|entry| entry.row().visits))
+        };
+        let retitled = until(&h, 15, || title_of(&tab).as_deref() == Some("(8) Live 1"));
+        h.pump();
+        run.check(
+            "a WebKit page that retitles itself eight times keeps one History visit",
+            retitled && visits() == Some(1),
+        );
+        page::reload(&tab, false);
+        let reloaded = until(&h, 15, || title_of(&tab).as_deref() == Some("(8) Live 2"));
+        h.pump();
+        run.check(
+            "reloading the WebKit page adds exactly one more History visit",
+            reloaded && visits() == Some(2),
+        );
+        page::close(&tab);
     }
 
     fn a_close_the_webkit_page_queued_before_a_switch_to_chromium_leaves_the_tab_open(
@@ -812,6 +845,7 @@ mod macos {
         a_close_the_webkit_page_queued_before_a_switch_to_chromium_leaves_the_tab_open(&mut run);
         a_closing_page_answers_its_waiting_popup_decision(&mut run);
         a_private_tab_closed_right_after_loading_writes_no_tab_history(&mut run);
+        a_webkit_page_that_retitles_itself_keeps_one_history_visit_per_load(&mut run);
         eprintln!("{} passed, {} failed", run.passed, run.failures.len());
         i32::from(!run.failures.is_empty())
     }

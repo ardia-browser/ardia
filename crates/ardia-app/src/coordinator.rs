@@ -6556,8 +6556,8 @@ impl UiHost for AppCoordinator {
         crate::app_icons::running_app_icon(pid, points)
     }
 
-    fn tab_preview(&self, tab_id: &TabId) -> Option<Arc<gpui::Image>> {
-        self.tab_preview_for(tab_id)
+    fn tab_preview(&self, tab_id: &TabId, priority: bool) -> Option<Arc<gpui::Image>> {
+        self.tab_preview_for(tab_id, priority)
     }
 
     fn safari_access(&self) -> bool {

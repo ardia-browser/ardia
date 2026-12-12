@@ -1,27 +1,30 @@
-use std::collections::{BTreeMap, HashMap};
-use std::io::{Read, Write};
-use std::net::TcpStream;
+mod chain;
+mod scope_log;
+mod stream;
+
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ardia_state::sync_engine::scope::TransportError;
-use ardia_state::sync_engine::sync_core::SyncKeys;
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer, SigningKey};
 use parking_lot::Mutex;
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tungstenite::Message;
-use tungstenite::client::IntoClientRequest;
-use tungstenite::http::HeaderValue;
 use url::Url;
 use zeroize::Zeroizing;
 
 use super::keys::KeyStore;
+
+pub use chain::{HelloReply, ScopeHead};
+use scope_log::Upload;
+pub use scope_log::{PullReply, PullResult, PulledOp};
+pub use stream::StreamGuard;
 
 pub const RELAY_MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
@@ -40,11 +43,6 @@ static HTTP: LazyLock<Option<(tokio::runtime::Runtime, reqwest::Client)>> = Lazy
         .ok()?;
     Some((runtime, client))
 });
-
-pub struct PullResult {
-    pub fetched: Vec<(String, Vec<u8>)>,
-    pub present: Vec<String>,
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum RelayError {
@@ -91,57 +89,6 @@ impl From<RelayError> for TransportError {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct ScopeHead {
-    pub head_seq: i64,
-    pub floor_seq: i64,
-    pub snapshot_id: Option<String>,
-    pub snapshot_seq: i64,
-    pub cutoff_hlc: Option<String>,
-    pub device_highest_seq: i64,
-    pub device_highest_hash: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct HelloReply {
-    pub relay_url: String,
-    pub server_time_ms: i64,
-    pub log_epoch: i64,
-    pub key_epoch: i64,
-    pub quota_bytes: i64,
-    pub used_bytes: i64,
-    pub retention_days: u64,
-    pub wrapped_cdk: Option<String>,
-    #[serde(default)]
-    pub scopes: BTreeMap<String, ScopeHead>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PulledOp {
-    pub server_seq: i64,
-    pub file_id: String,
-    pub device_id: String,
-    pub client_seq: i64,
-    pub sha256: String,
-    pub size_bytes: i64,
-    pub key_epoch: i64,
-    pub created_at_ms: i64,
-    pub inline_b64: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PullReply {
-    pub log_epoch: i64,
-    pub head_seq: i64,
-    pub floor_seq: i64,
-    pub snapshot_id: Option<String>,
-    pub snapshot_seq: i64,
-    pub cutoff_hlc: Option<String>,
-    pub server_time_ms: i64,
-    pub has_more: bool,
-    pub ops: Vec<PulledOp>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
 pub struct PushReply {
     pub already_have: bool,
     pub server_seq: i64,
@@ -185,14 +132,6 @@ pub enum StreamEvent {
     Pong {
         server_time_ms: i64,
     },
-}
-
-#[derive(Clone)]
-struct Upload {
-    payload_sha: String,
-    client_seq: i64,
-    file_id: String,
-    sealed: Arc<Vec<u8>>,
 }
 
 struct CursorState {
@@ -291,266 +230,6 @@ impl Relay {
         }
     }
 
-    pub fn bootstrap(&self, recovery_entropy: &[u8]) -> Result<(), RelayError> {
-        let recovery_seed = SyncKeys::derive_recovery_seed(recovery_entropy);
-        let recovery_key = SigningKey::from_bytes(&recovery_seed);
-        let recovery_pub = URL_SAFE_NO_PAD.encode(recovery_key.verifying_key().to_bytes());
-        let body = serde_json::to_vec(&json!({
-            "device_id": self.device_id,
-            "ed25519_pub": self.public_key_b64(),
-            "recovery_pub": recovery_pub,
-        }))
-        .map_err(|_| RelayError::Invalid)?;
-        let path = format!("/v1/chains/{}/bootstrap", self.chain_tag);
-        let resp = self.signed_request(Method::POST, &path, "", body, &[], None)?;
-        if resp.status.is_success() {
-            Ok(())
-        } else {
-            Err(classify_error(resp.status, &resp.body, &resp.retry_after))
-        }
-    }
-
-    pub fn recover_with_entropy(&self, recovery_entropy: &[u8]) -> Result<(), RelayError> {
-        let recovery_seed = SyncKeys::derive_recovery_seed(recovery_entropy);
-        let recovery_key = SigningKey::from_bytes(&recovery_seed);
-        let body = serde_json::to_vec(&json!({
-            "device_id": self.device_id,
-            "ed25519_pub": self.public_key_b64(),
-        }))
-        .map_err(|_| RelayError::Invalid)?;
-        let path = format!("/v1/chains/{}/recover", self.chain_tag);
-        let resp = self.signed_request(Method::POST, &path, "", body, &[], Some(&recovery_key))?;
-        if resp.status.is_success() {
-            Ok(())
-        } else {
-            Err(classify_error(resp.status, &resp.body, &resp.retry_after))
-        }
-    }
-
-    pub fn probe_health(base_url: &str) -> bool {
-        let Some((runtime, client)) = HTTP.as_ref() else {
-            return false;
-        };
-        let url = format!("{}/healthz", base_url.trim_end_matches('/'));
-        runtime.block_on(async {
-            client
-                .get(url)
-                .timeout(Duration::from_secs(4))
-                .send()
-                .await
-                .is_ok_and(|r| r.status().is_success())
-        })
-    }
-
-    pub fn hello(&self) -> Result<HelloReply, RelayError> {
-        let path = format!("/v1/chains/{}/hello", self.chain_tag);
-        let resp = self.signed_request(Method::GET, &path, "", Vec::new(), &[], None)?;
-        if !resp.status.is_success() {
-            return Err(classify_error(resp.status, &resp.body, &resp.retry_after));
-        }
-        let reply: HelloReply =
-            serde_json::from_slice(&resp.body).map_err(|_| RelayError::Invalid)?;
-        let mut st = self.state.lock();
-        if let Some(prev) = st.log_epoch
-            && prev != reply.log_epoch
-        {
-            st.scope_cursors.clear();
-        }
-        st.log_epoch = Some(reply.log_epoch);
-        st.key_epoch = reply.key_epoch;
-        if !reply.relay_url.is_empty()
-            && ardia_ui::sync_api::relay_url(&format!("ardia-relay:{}", reply.relay_url)).is_some()
-        {
-            st.relay_url = reply.relay_url.trim_end_matches('/').to_owned();
-        }
-        for (scope_tag, head) in &reply.scopes {
-            let entry = st.client_seqs.entry(scope_tag.clone()).or_insert(0);
-            if head.device_highest_seq > *entry {
-                *entry = head.device_highest_seq;
-            }
-        }
-        Ok(reply)
-    }
-
-    pub fn upload(
-        &self,
-        scope_tag: &str,
-        payload: &[u8],
-        seal: impl FnOnce(&str) -> Result<Vec<u8>, RelayError>,
-    ) -> Result<String, RelayError> {
-        let payload_sha = sha256_hex(payload);
-        let unresolved = self
-            .state
-            .lock()
-            .unresolved_uploads
-            .get(scope_tag)
-            .filter(|upload| upload.payload_sha == payload_sha)
-            .cloned();
-        let upload = match unresolved {
-            Some(upload) => upload,
-            None => {
-                let file_id = ardia_state::sync_engine::sync_core::new_file_id()
-                    .map_err(|_| RelayError::Unavailable)?;
-                let sealed = Arc::new(seal(&file_id)?);
-                let mut st = self.state.lock();
-                let seq = st.client_seqs.entry(scope_tag.to_owned()).or_insert(0);
-                *seq += 1;
-                let upload = Upload {
-                    payload_sha,
-                    client_seq: *seq,
-                    file_id,
-                    sealed,
-                };
-                st.unresolved_uploads
-                    .insert(scope_tag.to_owned(), upload.clone());
-                upload
-            }
-        };
-        let pushed = self.push_sealed(scope_tag, &upload);
-        if matches!(pushed, Ok(_) | Err(RelayError::SeqReused { .. })) {
-            self.state.lock().unresolved_uploads.remove(scope_tag);
-        }
-        pushed.map(|reply| reply.file_id)
-    }
-
-    fn push_sealed(&self, scope_tag: &str, upload: &Upload) -> Result<PushReply, RelayError> {
-        let (key_epoch, cursor) = {
-            let st = self.state.lock();
-            (st.key_epoch, st.scope_cursors.get(scope_tag).copied())
-        };
-        let sha = sha256_hex(&upload.sealed);
-        let path = format!("/v1/chains/{}/scopes/{scope_tag}/ops", self.chain_tag);
-        let seq_str = upload.client_seq.to_string();
-        let epoch_str = key_epoch.to_string();
-        let cursor_str = cursor.map(|c| c.to_string());
-        let mut extra = vec![
-            ("x-ardia-file-id", upload.file_id.as_str()),
-            ("x-ardia-client-seq", seq_str.as_str()),
-            ("x-ardia-key-epoch", epoch_str.as_str()),
-            ("x-ardia-sha256", sha.as_str()),
-        ];
-        if let Some(c) = cursor_str.as_deref() {
-            extra.push(("x-ardia-cursor-seq", c));
-        }
-        let resp = self.signed_request(
-            Method::POST,
-            &path,
-            "",
-            upload.sealed.to_vec(),
-            &extra,
-            None,
-        )?;
-        if resp.status.is_success() {
-            return serde_json::from_slice(&resp.body).map_err(|_| RelayError::Invalid);
-        }
-        let err = classify_error(resp.status, &resp.body, &resp.retry_after);
-        if let RelayError::SeqReused { highest_seq, .. } = &err {
-            let mut st = self.state.lock();
-            st.client_seqs
-                .insert(scope_tag.to_owned(), *highest_seq as i64);
-        }
-        Err(err)
-    }
-
-    pub fn pull_scope(
-        &self,
-        scope_tag: &str,
-        known_ids: &std::collections::HashSet<String>,
-    ) -> Result<PullResult, RelayError> {
-        let mut since = 0i64;
-        let mut epoch = self.state.lock().log_epoch;
-        let mut fetched: Vec<(String, Vec<u8>)> = Vec::new();
-        let mut present: Vec<String> = Vec::new();
-        let path = format!("/v1/chains/{}/scopes/{scope_tag}/ops", self.chain_tag);
-
-        loop {
-            let query = match epoch {
-                Some(ep) => format!("since={since}&epoch={ep}&limit=200"),
-                None => format!("since={since}&limit=200"),
-            };
-            let resp = self.signed_request(Method::GET, &path, &query, Vec::new(), &[], None)?;
-            if !resp.status.is_success() {
-                let err = classify_error(resp.status, &resp.body, &resp.retry_after);
-                match err {
-                    RelayError::EpochChanged { log_epoch } => {
-                        self.state.lock().log_epoch = Some(log_epoch);
-                        self.state.lock().scope_cursors.remove(scope_tag);
-                        epoch = Some(log_epoch);
-                        since = 0;
-                        fetched.clear();
-                        present.clear();
-                        continue;
-                    }
-                    RelayError::CatchUpRequired {
-                        snapshot_id: Some(snap_id),
-                        floor_seq,
-                        ..
-                    } => {
-                        if !known_ids.contains(&snap_id) {
-                            let bytes = self.get_blob(scope_tag, &snap_id)?;
-                            fetched.push((snap_id.clone(), bytes));
-                        }
-                        present.push(snap_id);
-                        since = floor_seq as i64;
-                        continue;
-                    }
-                    other => return Err(other),
-                }
-            }
-            let reply: PullReply =
-                serde_json::from_slice(&resp.body).map_err(|_| RelayError::Invalid)?;
-            self.state.lock().log_epoch = Some(reply.log_epoch);
-            if let Some(snap_id) = reply.snapshot_id.as_ref() {
-                present.push(snap_id.clone());
-                if !known_ids.contains(snap_id) && !fetched.iter().any(|(id, _)| id == snap_id) {
-                    let bytes = self.get_blob(scope_tag, snap_id)?;
-                    fetched.push((snap_id.clone(), bytes));
-                }
-            }
-            for op in &reply.ops {
-                present.push(op.file_id.clone());
-                since = since.max(op.server_seq);
-                if known_ids.contains(&op.file_id) {
-                    continue;
-                }
-                let cached = self
-                    .state
-                    .lock()
-                    .inline_cache
-                    .remove(&(scope_tag.to_owned(), op.file_id.clone()));
-                let bytes = if let Some(b) = cached {
-                    b
-                } else if let Some(b64) = &op.inline_b64 {
-                    STANDARD.decode(b64).map_err(|_| RelayError::Invalid)?
-                } else {
-                    self.get_blob(scope_tag, &op.file_id)?
-                };
-                fetched.push((op.file_id.clone(), bytes));
-            }
-            if !reply.has_more {
-                self.state
-                    .lock()
-                    .scope_cursors
-                    .insert(scope_tag.to_owned(), reply.head_seq.max(since));
-                break;
-            }
-        }
-        Ok(PullResult { fetched, present })
-    }
-
-    pub fn get_blob(&self, scope_tag: &str, file_id: &str) -> Result<Vec<u8>, RelayError> {
-        let path = format!(
-            "/v1/chains/{}/scopes/{scope_tag}/blobs/{file_id}",
-            self.chain_tag
-        );
-        let resp = self.signed_request(Method::GET, &path, "", Vec::new(), &[], None)?;
-        if resp.status.is_success() {
-            Ok(resp.body)
-        } else {
-            Err(classify_error(resp.status, &resp.body, &resp.retry_after))
-        }
-    }
-
     pub fn remove_files(&self, scope_tag: &str, ids: &[String]) -> Result<(), RelayError> {
         if ids.is_empty() {
             return Ok(());
@@ -588,46 +267,7 @@ impl Relay {
     pub fn spawn_stream(self: &Arc<Self>, on_wake: Arc<dyn Fn() + Send + Sync>) -> StreamGuard {
         let stop = Arc::new(AtomicBool::new(false));
         let notify = Arc::new(tokio::sync::Notify::new());
-        let Some((runtime, _)) = HTTP.as_ref() else {
-            return StreamGuard { stop, notify };
-        };
-        let stop_bg = Arc::clone(&stop);
-        let notify_bg = Arc::clone(&notify);
-        let relay = Arc::clone(self);
-        runtime.spawn(async move {
-            let mut backoff_ms = 500u64;
-            while !stop_bg.load(Ordering::Acquire) {
-                let relay_step = Arc::clone(&relay);
-                let stop_step = Arc::clone(&stop_bg);
-                let wake_step = Arc::clone(&on_wake);
-                let session_step = uuid::Uuid::new_v4().to_string();
-                let outcome = tokio::task::spawn_blocking(move || {
-                    run_ws_session(&relay_step, &stop_step, &wake_step, &session_step)
-                })
-                .await;
-                match outcome {
-                    Ok(WsOutcome::Revoked) => return,
-                    Ok(WsOutcome::Goaway(jitter_ms)) => {
-                        backoff_ms = 500;
-                        wait_or_stop(
-                            &notify_bg,
-                            &stop_bg,
-                            Duration::from_millis(jitter_ms.min(5_000)),
-                        )
-                        .await;
-                    }
-                    Ok(WsOutcome::ClosedAfterConnect) => {
-                        backoff_ms = 500;
-                        wait_or_stop(&notify_bg, &stop_bg, Duration::from_millis(250)).await;
-                    }
-                    Ok(WsOutcome::ConnectFailed) | Err(_) => {
-                        wait_or_stop(&notify_bg, &stop_bg, Duration::from_millis(backoff_ms)).await;
-                        backoff_ms = (backoff_ms * 2).min(15_000);
-                    }
-                }
-            }
-        });
-        StreamGuard { stop, notify }
+        stream::spawn(self, on_wake, stop, notify)
     }
 
     fn sign(
@@ -710,214 +350,10 @@ impl Relay {
     }
 }
 
-pub struct StreamGuard {
-    stop: Arc<AtomicBool>,
-    notify: Arc<tokio::sync::Notify>,
-}
-
-impl Drop for StreamGuard {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.notify.notify_waiters();
-    }
-}
-
-enum WsOutcome {
-    Revoked,
-    Goaway(u64),
-    ClosedAfterConnect,
-    ConnectFailed,
-}
-
-async fn wait_or_stop(notify: &tokio::sync::Notify, stop: &AtomicBool, duration: Duration) {
-    let mut notified = std::pin::pin!(notify.notified());
-    notified.as_mut().enable();
-    if stop.load(Ordering::Acquire) {
-        return;
-    }
-    let _ = tokio::time::timeout(duration, notified).await;
-}
-
-struct ConnectedGuard<'a>(&'a AtomicBool);
-
-impl Drop for ConnectedGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
-fn run_ws_session(
-    relay: &Relay,
-    stop: &AtomicBool,
-    on_wake: &Arc<dyn Fn() + Send + Sync>,
-    session_id: &str,
-) -> WsOutcome {
-    let base = relay.base_url();
-    let path = format!("/v1/chains/{}/stream", relay.chain_tag);
-    let query = format!("session_id={session_id}&replace=true");
-    let Ok(mut ws) = connect_ws(relay, &base, &path, &query) else {
-        return WsOutcome::ConnectFailed;
-    };
-    relay.ws_connected.store(true, Ordering::Release);
-    let _connected = ConnectedGuard(&relay.ws_connected);
-    let mut last_ping = Instant::now();
-    while !stop.load(Ordering::Acquire) {
-        match ws.read() {
-            Ok(Message::Text(text)) => {
-                if let Ok(event) = serde_json::from_str::<StreamEvent>(text.as_str()) {
-                    match event {
-                        StreamEvent::Op {
-                            scope_tag,
-                            file_id,
-                            inline_b64,
-                            ..
-                        } => {
-                            if let Some(b64) = inline_b64
-                                && let Ok(bytes) = STANDARD.decode(&b64)
-                            {
-                                let mut st = relay.state.lock();
-                                if st.inline_cache.len() < 128 {
-                                    st.inline_cache.insert((scope_tag, file_id), bytes);
-                                }
-                            }
-                            on_wake();
-                        }
-                        StreamEvent::Compacted { .. } | StreamEvent::KeyRotated { .. } => {
-                            on_wake();
-                        }
-                        StreamEvent::Revoked => {
-                            on_wake();
-                            let _ = ws.close(None);
-                            return WsOutcome::Revoked;
-                        }
-                        StreamEvent::Goaway { jitter_ms } => {
-                            let _ = ws.close(None);
-                            return WsOutcome::Goaway(jitter_ms);
-                        }
-                        StreamEvent::Hello { .. } => on_wake(),
-                        StreamEvent::Pong { .. } => {}
-                    }
-                }
-            }
-            Ok(Message::Ping(p)) => {
-                let _ = ws.send(Message::Pong(p));
-            }
-            Ok(Message::Close(_)) => break,
-            Ok(_) => {}
-            Err(tungstenite::Error::Io(ref err))
-                if err.kind() == std::io::ErrorKind::WouldBlock
-                    || err.kind() == std::io::ErrorKind::TimedOut =>
-            {
-                if last_ping.elapsed() >= Duration::from_secs(25) {
-                    last_ping = Instant::now();
-                    if ws
-                        .send(Message::Text("{\"type\":\"ping\"}".into()))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }
-            Err(_) => break,
-        }
-    }
-    let _ = ws.close(None);
-    WsOutcome::ClosedAfterConnect
-}
-
 struct RawResponse {
     status: StatusCode,
     body: Vec<u8>,
     retry_after: Option<u64>,
-}
-
-enum WsStream {
-    Plain(TcpStream),
-    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
-}
-
-impl Read for WsStream {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            WsStream::Plain(s) => s.read(buf),
-            WsStream::Tls(s) => s.read(buf),
-        }
-    }
-}
-
-impl Write for WsStream {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            WsStream::Plain(s) => s.write(buf),
-            WsStream::Tls(s) => s.write(buf),
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            WsStream::Plain(s) => s.flush(),
-            WsStream::Tls(s) => s.flush(),
-        }
-    }
-}
-
-fn connect_ws(
-    relay: &Relay,
-    base_url: &str,
-    path: &str,
-    query: &str,
-) -> Result<tungstenite::WebSocket<WsStream>, RelayError> {
-    let ws_base = if let Some(rest) = base_url.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if let Some(rest) = base_url.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else {
-        return Err(RelayError::Invalid);
-    };
-    let full = format!("{ws_base}{path}?{query}");
-    let url = Url::parse(&full).map_err(|_| RelayError::Invalid)?;
-    let host = url.host_str().ok_or(RelayError::Invalid)?.to_owned();
-    let port = url.port_or_known_default().ok_or(RelayError::Invalid)?;
-    let tcp = TcpStream::connect((host.as_str(), port)).map_err(|_| RelayError::Unavailable)?;
-    let _ = tcp.set_read_timeout(Some(Duration::from_secs(2)));
-    let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
-
-    let stream = if url.scheme() == "wss" {
-        let mut root_store = rustls::RootCertStore::empty();
-        for cert in rustls_native_certs::load_native_certs().certs {
-            let _ = root_store.add(cert);
-        }
-        let cfg = rustls::ClientConfig::builder()
-            .with_root_certificates(root_store)
-            .with_no_client_auth();
-        let server_name =
-            rustls::pki_types::ServerName::try_from(host).map_err(|_| RelayError::Invalid)?;
-        let conn = rustls::ClientConnection::new(Arc::new(cfg), server_name)
-            .map_err(|_| RelayError::Unavailable)?;
-        WsStream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp)))
-    } else {
-        WsStream::Plain(tcp)
-    };
-
-    let ts = now_ms();
-    let sig = relay.sign("GET", path, ts, &[], None);
-    let mut req = full
-        .into_client_request()
-        .map_err(|_| RelayError::Invalid)?;
-    req.headers_mut().insert(
-        "x-ardia-device",
-        HeaderValue::from_str(&relay.device_id).map_err(|_| RelayError::Invalid)?,
-    );
-    req.headers_mut().insert(
-        "x-ardia-timestamp",
-        HeaderValue::from_str(&ts.to_string()).map_err(|_| RelayError::Invalid)?,
-    );
-    req.headers_mut().insert(
-        "x-ardia-signature",
-        HeaderValue::from_str(&sig).map_err(|_| RelayError::Invalid)?,
-    );
-    let (ws, _) = tungstenite::client(req, stream).map_err(|_| RelayError::Unavailable)?;
-    Ok(ws)
 }
 
 fn classify_error(status: StatusCode, body: &[u8], retry_after: &Option<u64>) -> RelayError {
@@ -1266,9 +702,12 @@ pub(super) mod stub {
 
 #[cfg(test)]
 mod tests {
+    use super::stream::{WsOutcome, run_ws_session, wait_or_stop};
     use super::stub::{Reply, StubRelay};
     use super::*;
     use std::sync::atomic::AtomicUsize;
+    use std::time::Instant;
+    use tungstenite::Message;
 
     const SCOPE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbb";
 

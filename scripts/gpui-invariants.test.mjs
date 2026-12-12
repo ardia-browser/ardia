@@ -311,7 +311,8 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "shutdown_watchdog.rs": 1,
     "symbols.rs": 1,
     "sync_engine/drive/oauth.rs": 1,
-    "sync_engine/mod.rs": 2,
+    "sync_engine/engine_thread.rs": 1,
+    "sync_engine/mod.rs": 1,
     "webkit/page_safety.rs": 1,
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");
 });

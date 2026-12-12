@@ -219,6 +219,51 @@ fn split_with_focus_on_the_inactive_pane(
 }
 
 #[gpui::test]
+fn a_page_view_at_a_freed_views_address_still_activates_its_pane_on_focus(cx: &mut TestAppContext) {
+    let (browser, tabs) = pages_with_views(cx, 3);
+    focused_on(&browser, cx, &tabs[1]);
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![tabs[0].clone(), tabs[1].clone()],
+            orientation: Orientation::Horizontal,
+        },
+    );
+    frames(&browser, cx, retry_frames());
+    let active = browser.active();
+    let (other_index, other) = tabs
+        .iter()
+        .enumerate()
+        .take(2)
+        .find(|(_, tab)| **tab != active)
+        .map(|(index, tab)| (index, tab.clone()))
+        .expect("the split has an inactive pane");
+    let address =
+        ardia_engine::NativeViewHandle((0x1000 * (other_index + 1)) as *mut std::ffi::c_void);
+    browser.host.set_native_views(other.clone(), None, None);
+    browser.redraw(cx);
+    browser
+        .host
+        .set_native_views(other.clone(), Some(address), None);
+    browser.redraw(cx);
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            assert!(
+                view.natives.focus(&other, window, cx),
+                "the pane's new page view takes keyboard focus"
+            );
+        })
+        .expect("the window is open");
+    frames(&browser, cx, retry_frames());
+    assert_eq!(
+        browser.active(),
+        other,
+        "focusing the pane's new page view activates its tab"
+    );
+}
+
+#[gpui::test]
 fn a_closed_page_that_held_focus_without_becoming_active_returns_focus_to_the_active_page(
     cx: &mut TestAppContext,
 ) {

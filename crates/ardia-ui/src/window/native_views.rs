@@ -422,11 +422,11 @@ impl NativeViews {
         }
     }
 
-    pub fn attached(&self) -> impl Iterator<Item = (&TabId, usize)> {
+    pub fn attached(&self) -> impl Iterator<Item = &TabId> {
         self.slots
             .iter()
             .filter(|((_, devtools), _)| !devtools)
-            .map(|((tab, _), pointer)| (tab, *pointer))
+            .map(|((tab, _), _)| tab)
     }
 
     pub fn len(&self) -> usize {

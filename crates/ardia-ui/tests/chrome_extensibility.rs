@@ -1581,10 +1581,11 @@ fn an_idle_plugin_dropping_a_viewport_releases_the_page_and_remounts_with_a_fres
         )
     });
     opened.settle(cx);
+    let watched = second.clone();
     let watches = |cx: &mut TestAppContext| {
         opened
             .handle
-            .read_with(cx, |view, _| view.watches_page_focus(handle_of(PAGE_B)))
+            .read_with(cx, |view, cx| view.watches_page_focus(&watched, cx))
             .expect("the window is open")
     };
     assert_eq!(owner_of(cx, PAGE_B), Some(me));

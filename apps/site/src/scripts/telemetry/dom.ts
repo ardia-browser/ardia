@@ -4,7 +4,7 @@ export function isDeniedNodeAccess(error: unknown): boolean {
   return error instanceof Error && error.message === 'Permission denied to access property "nodeType"';
 }
 
-export function nodeTypeOf(node: { readonly nodeType: number }): number | null {
+export function nodeTypeOf(node: Pick<Node, "nodeType">): number | null {
   try {
     return node.nodeType;
   } catch (error) {

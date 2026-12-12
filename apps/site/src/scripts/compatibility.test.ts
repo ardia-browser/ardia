@@ -6,23 +6,23 @@ import { popoverChecks } from "./popovers.ts";
 import { isDeniedNodeAccess, targetOf } from "./telemetry/dom.ts";
 
 test("unsupported popover selectors are probed once, even across repeated glass updates", () => {
-  let probes = 0;
-  const unsupported = () => {
-    probes++;
+  const probes: string[] = [];
+  function unsupported(selector: string) {
+    probes.push(selector);
     throw new DOMException("The string did not match the expected pattern.", "SyntaxError");
-  };
-  const host = { matches: unsupported, closest: unsupported };
+  }
+  const host = { matches: unsupported, closest: unsupported } as Pick<Element, "matches" | "closest">;
   const { isPopoverOpen, inOpenPopover } = popoverChecks(host);
   for (let i = 0; i < 3; i++) {
     assert.equal(isPopoverOpen(host), false);
     assert.equal(inOpenPopover(host), false);
   }
-  assert.equal(probes, 1);
+  assert.deepEqual(probes, [":popover-open"]);
 });
 
 test("native popovers and nested info cards follow the current open state", () => {
   let open = false;
-  const host = { matches: (selector: string) => selector === ":popover-open" && open };
+  const host = { matches: (selector: string) => selector === ":popover-open" && open } as Element;
   const card = { closest: (selector: string) => selector === "[popover]:popover-open" && open ? host : null };
   const { isPopoverOpen, inOpenPopover } = popoverChecks(host);
   for (open of [false, true, false]) {

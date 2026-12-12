@@ -2884,10 +2884,11 @@ mod tests {
             _ => false,
         };
         assert!(!searches_typed(panel.chosen()), "{:?}", panel.chosen());
+        panel.pointer_over_rows = true;
         cx.update(|cx| panel.escape(&s, &win, 20_000, cx));
         assert!(
-            searches_typed(panel.chosen()),
-            "Enter right after Esc: {:?}",
+            searches_typed(panel.chosen()) && !panel.rows_held(),
+            "Enter right after Esc with the pointer on the rows: {:?}",
             panel.chosen()
         );
         let ask = panel.begin_remote(&s, &win).expect("an engine request");

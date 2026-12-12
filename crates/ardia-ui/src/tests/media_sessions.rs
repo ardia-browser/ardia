@@ -1516,7 +1516,7 @@ fn each_sessions_pill_opens_alone_and_a_closed_tab_drops_its_pill(cx: &mut TestA
     browser.act(
         cx,
         Action::CloseTabs {
-            tabs: vec![lead.clone()],
+            tabs: vec![lead],
             last_closes_window: false,
         },
     );

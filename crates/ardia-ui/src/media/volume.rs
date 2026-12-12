@@ -265,6 +265,8 @@ pub struct PillLook {
     pub ring: Hsla,
 }
 
+pub type PillAction = dyn Fn(&mut Window, &mut App);
+
 #[derive(IntoElement)]
 pub struct VolumePill {
     pub host: Arc<dyn UiHost>,
@@ -279,9 +281,9 @@ pub struct VolumePill {
     pub palette: Palette,
     pub mute_id: String,
     pub mute_tip: &'static str,
-    pub on_mute: Box<dyn Fn(&mut Window, &mut App)>,
+    pub on_mute: Box<PillAction>,
     pub hold: Box<dyn Fn(bool) -> bool>,
-    pub on_release: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>,
+    pub on_release: Option<std::rc::Rc<PillAction>>,
 }
 
 impl RenderOnce for VolumePill {

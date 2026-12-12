@@ -883,13 +883,7 @@ impl AppCoordinator {
             .remove(tab)
             .and_then(|recorded| recorded.deferred);
         if let Some(update) = deferred {
-            self.dispatch_quietly(Action::UpdateVisit {
-                profile: update.profile,
-                url: update.url,
-                title: update.title,
-                favicon: update.favicon,
-                expected_visit: update.expected_visit,
-            });
+            self.dispatch_deferred_visit(update);
         }
     }
 
@@ -906,13 +900,7 @@ impl AppCoordinator {
                 .collect()
         };
         for update in updates {
-            self.dispatch_quietly(Action::UpdateVisit {
-                profile: update.profile,
-                url: update.url,
-                title: update.title,
-                favicon: update.favicon,
-                expected_visit: update.expected_visit,
-            });
+            self.dispatch_deferred_visit(update);
         }
     }
 
@@ -935,13 +923,7 @@ impl AppCoordinator {
                 })
         };
         if let Some(update) = deferred {
-            self.dispatch_quietly(Action::UpdateVisit {
-                profile: update.profile,
-                url: update.url,
-                title: update.title,
-                favicon: update.favicon,
-                expected_visit: update.expected_visit,
-            });
+            self.dispatch_deferred_visit(update);
         }
     }
 
@@ -958,209 +940,141 @@ impl AppCoordinator {
         };
         let url = waiting_url.unwrap_or(&tab.url);
         let web = url.starts_with("https://") || url.starts_with("http://");
-        if web && !tab.is_incognito() && !title.is_empty() {
-            let now = Instant::now();
-            let engine_profile = state.engine_profile(&tab.profile_id);
-            let page_key = ardia_state::omnibox::suggest::page_key(url);
-            let current_visit = state
-                .history
-                .get(&engine_profile)
-                .and_then(|history| history.get(url))
-                .map(|entry| (entry.visits, entry.last_visit));
-            enum VisitDecision {
-                Record {
-                    favicon: Option<String>,
-                    previous: Option<crate::coordinator::DeferredVisitUpdate>,
-                },
-                UpdateNow {
-                    favicon: Option<String>,
-                    expected_visit: Option<(u32, ardia_state::model::Millis)>,
-                },
-                ArmTimer(u64),
-                Noop,
-            }
-            let decision = {
-                let mut bridge = self.bridge.lock();
-                let own_icon = bridge
-                    .favicon_pages
-                    .get(&tab.id)
-                    .is_some_and(|page| page == url);
-                let favicon = waiting_icon
-                    .map(str::to_owned)
-                    .or_else(|| tab.favicon.clone())
-                    .filter(|_| own_icon);
-                let same_url = bridge
-                    .recorded_visit_pages
-                    .get(&tab.id)
-                    .is_some_and(|recorded| recorded.url == url);
-                let cancel_sibling_deferred =
-                    |pages: &mut HashMap<TabId, crate::coordinator::RecordedVisit>,
-                     skip: &TabId,
-                     engine_profile: &str,
-                     page_key: &str| {
-                        for (other, entry) in pages.iter_mut() {
-                            if other == skip {
-                                continue;
-                            }
-                            if entry.deferred.as_ref().is_some_and(|deferred| {
-                                deferred.engine_profile == engine_profile
-                                    && deferred.page_key == page_key
-                            }) {
-                                entry.deferred = None;
-                            }
-                        }
-                    };
-                if !same_url {
-                    cancel_sibling_deferred(
-                        &mut bridge.recorded_visit_pages,
-                        &tab.id,
-                        &engine_profile,
-                        &page_key,
-                    );
-                    let previous = bridge
-                        .recorded_visit_pages
-                        .insert(
-                            tab.id.clone(),
-                            crate::coordinator::RecordedVisit {
-                                url: url.to_owned(),
-                                title: title.to_owned(),
-                                favicon: favicon.clone(),
-                                visit: None,
-                                last_meta_at: None,
-                                deferred: None,
-                                timer_gen: None,
-                            },
-                        )
-                        .and_then(|old| old.deferred);
-                    VisitDecision::Record { favicon, previous }
+        if !web || tab.is_incognito() || title.is_empty() {
+            return;
+        }
+        let page = format!(
+            "{}\n{}",
+            state.engine_profile(&tab.profile_id),
+            ardia_state::omnibox::suggest::page_key(url)
+        );
+        enum VisitDecision {
+            Record {
+                favicon: Option<String>,
+                previous: Option<crate::coordinator::DeferredVisitUpdate>,
+            },
+            UpdateNow(crate::coordinator::DeferredVisitUpdate),
+            ArmTimer(u64),
+            Noop,
+        }
+        let decision = {
+            let mut bridge = self.bridge.lock();
+            let own_icon = bridge
+                .favicon_pages
+                .get(&tab.id)
+                .is_some_and(|shown| shown == url);
+            let favicon = waiting_icon
+                .map(str::to_owned)
+                .or_else(|| tab.favicon.clone())
+                .filter(|_| own_icon);
+            let next_gen = bridge.next_visit_timer_gen.wrapping_add(1);
+            let decision = if let Some(recorded) = bridge
+                .recorded_visit_pages
+                .get_mut(&tab.id)
+                .filter(|recorded| recorded.url == url)
+            {
+                let title_changed = recorded.title != title;
+                let icon_changed = favicon.is_some() && recorded.favicon != favicon;
+                if !title_changed && !icon_changed {
+                    VisitDecision::Noop
                 } else {
-                    let mut changed = false;
-                    let mut next_gen = bridge.next_visit_timer_gen;
-                    let action = if let Some(recorded) =
-                        bridge.recorded_visit_pages.get_mut(&tab.id)
-                    {
-                        let title_changed = recorded.title != title;
-                        let icon_changed = favicon.is_some() && recorded.favicon != favicon;
-                        let visit_matches =
-                            recorded.visit.is_some() && current_visit == recorded.visit;
-                        if !title_changed && !icon_changed {
-                            VisitDecision::Noop
-                        } else if !visit_matches {
-                            recorded.title = title.to_owned();
-                            if favicon.is_some() {
-                                recorded.favicon = favicon;
-                            }
-                            recorded.deferred = None;
-                            recorded.timer_gen = None;
+                    recorded.title = title.to_owned();
+                    if favicon.is_some() {
+                        recorded.favicon = favicon;
+                    }
+                    let update = crate::coordinator::DeferredVisitUpdate {
+                        profile: tab.profile_id.clone(),
+                        url: url.to_owned(),
+                        title: title.to_owned(),
+                        favicon: recorded.favicon.clone(),
+                    };
+                    let now = Instant::now();
+                    let ready = recorded
+                        .last_meta_at
+                        .is_none_or(|at| now.saturating_duration_since(at) >= VISIT_TITLE_COALESCE);
+                    if recorded.superseded {
+                        VisitDecision::Noop
+                    } else if ready {
+                        recorded.last_meta_at = Some(now);
+                        recorded.deferred = None;
+                        recorded.timer_gen = None;
+                        VisitDecision::UpdateNow(update)
+                    } else {
+                        recorded.deferred = Some(update);
+                        if recorded.timer_gen.is_some() {
                             VisitDecision::Noop
                         } else {
-                            changed = true;
-                            recorded.title = title.to_owned();
-                            if favicon.is_some() {
-                                recorded.favicon = favicon;
-                            }
-                            let ready = recorded.last_meta_at.is_none_or(|at| {
-                                now.saturating_duration_since(at) >= VISIT_TITLE_COALESCE
-                            });
-                            if ready {
-                                recorded.last_meta_at = Some(now);
-                                recorded.deferred = None;
-                                recorded.timer_gen = None;
-                                VisitDecision::UpdateNow {
-                                    favicon: recorded.favicon.clone(),
-                                    expected_visit: recorded.visit,
-                                }
-                            } else {
-                                recorded.deferred = Some(crate::coordinator::DeferredVisitUpdate {
-                                    profile: tab.profile_id.clone(),
-                                    engine_profile: engine_profile.clone(),
-                                    page_key: page_key.clone(),
-                                    url: url.to_owned(),
-                                    title: title.to_owned(),
-                                    favicon: recorded.favicon.clone(),
-                                    expected_visit: recorded.visit,
-                                });
-                                if recorded.timer_gen.is_some() {
-                                    VisitDecision::Noop
-                                } else {
-                                    next_gen = next_gen.wrapping_add(1);
-                                    recorded.timer_gen = Some(next_gen);
-                                    VisitDecision::ArmTimer(next_gen)
-                                }
-                            }
+                            recorded.timer_gen = Some(next_gen);
+                            VisitDecision::ArmTimer(next_gen)
                         }
-                    } else {
-                        VisitDecision::Noop
-                    };
-                    bridge.next_visit_timer_gen = next_gen;
-                    if changed {
-                        cancel_sibling_deferred(
-                            &mut bridge.recorded_visit_pages,
-                            &tab.id,
-                            &engine_profile,
-                            &page_key,
-                        );
                     }
-                    action
                 }
+            } else {
+                for (other, recorded) in bridge.recorded_visit_pages.iter_mut() {
+                    if *other != tab.id && recorded.page == page {
+                        recorded.superseded = true;
+                        recorded.deferred = None;
+                    }
+                }
+                let previous = bridge
+                    .recorded_visit_pages
+                    .insert(
+                        tab.id.clone(),
+                        crate::coordinator::RecordedVisit {
+                            url: url.to_owned(),
+                            page,
+                            title: title.to_owned(),
+                            favicon: favicon.clone(),
+                            superseded: false,
+                            last_meta_at: None,
+                            deferred: None,
+                            timer_gen: None,
+                        },
+                    )
+                    .and_then(|old| old.deferred);
+                VisitDecision::Record { favicon, previous }
             };
-            match decision {
-                VisitDecision::Record { favicon, previous } => {
-                    if let Some(prev) = previous {
-                        self.dispatch_quietly(Action::UpdateVisit {
-                            profile: prev.profile,
-                            url: prev.url,
-                            title: prev.title,
-                            favicon: prev.favicon,
-                            expected_visit: prev.expected_visit,
-                        });
-                    }
-                    self.dispatch_quietly(Action::RecordVisit {
-                        profile: tab.profile_id.clone(),
-                        url: url.to_owned(),
-                        title: title.to_owned(),
-                        favicon,
-                    });
-                    let recorded_visit = self
-                        .store
-                        .snapshot()
-                        .history
-                        .get(&engine_profile)
-                        .and_then(|history| history.get(url))
-                        .map(|entry| (entry.visits, entry.last_visit));
-                    if let Some(entry) = self.bridge.lock().recorded_visit_pages.get_mut(&tab.id)
-                        && entry.url == url
-                    {
-                        entry.visit = recorded_visit;
-                    }
-                }
-                VisitDecision::UpdateNow {
-                    favicon,
-                    expected_visit,
-                } => {
-                    self.dispatch_quietly(Action::UpdateVisit {
-                        profile: tab.profile_id.clone(),
-                        url: url.to_owned(),
-                        title: title.to_owned(),
-                        favicon,
-                        expected_visit,
-                    });
-                }
-                VisitDecision::ArmTimer(timer_gen) => {
-                    let tab_id = tab.id.clone();
-                    let armed = self.later_under(
-                        "ardia-visit-title",
-                        crate::counted::token(),
-                        VISIT_TITLE_COALESCE,
-                        move |me| me.flush_deferred_visit(&tab_id, Some(timer_gen)),
-                    );
-                    if !armed {
-                        self.flush_deferred_visit(&tab.id, Some(timer_gen));
-                    }
-                }
-                VisitDecision::Noop => {}
+            if matches!(decision, VisitDecision::ArmTimer(_)) {
+                bridge.next_visit_timer_gen = next_gen;
             }
+            decision
+        };
+        match decision {
+            VisitDecision::Record { favicon, previous } => {
+                if let Some(previous) = previous {
+                    self.dispatch_deferred_visit(previous);
+                }
+                self.dispatch_quietly(Action::RecordVisit {
+                    profile: tab.profile_id.clone(),
+                    url: url.to_owned(),
+                    title: title.to_owned(),
+                    favicon,
+                });
+            }
+            VisitDecision::UpdateNow(update) => self.dispatch_deferred_visit(update),
+            VisitDecision::ArmTimer(timer_gen) => {
+                let tab_id = tab.id.clone();
+                let armed = self.later_under(
+                    "ardia-visit-title",
+                    crate::counted::token(),
+                    VISIT_TITLE_COALESCE,
+                    move |me| me.flush_deferred_visit(&tab_id, Some(timer_gen)),
+                );
+                if !armed {
+                    self.flush_deferred_visit(&tab.id, Some(timer_gen));
+                }
+            }
+            VisitDecision::Noop => {}
         }
+    }
+
+    fn dispatch_deferred_visit(&self, update: crate::coordinator::DeferredVisitUpdate) {
+        self.dispatch_quietly(Action::UpdateVisit {
+            profile: update.profile,
+            url: update.url,
+            title: update.title,
+            favicon: update.favicon,
+        });
     }
 
     fn apply_event(&self, event: EngineEvent) {

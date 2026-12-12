@@ -605,7 +605,6 @@ pub enum Action {
         url: String,
         title: String,
         favicon: Option<String>,
-        expected_visit: Option<(u32, Millis)>,
     },
     RemoveHistory {
         profile: ProfileId,

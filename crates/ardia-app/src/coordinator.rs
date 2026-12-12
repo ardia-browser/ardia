@@ -270,9 +270,10 @@ pub enum SyncRefreshState {
 
 pub struct RecordedVisit {
     pub url: String,
+    pub page: String,
     pub title: String,
     pub favicon: Option<String>,
-    pub visit: Option<(u32, ardia_state::model::Millis)>,
+    pub superseded: bool,
     pub last_meta_at: Option<std::time::Instant>,
     pub deferred: Option<DeferredVisitUpdate>,
     pub timer_gen: Option<u64>,
@@ -280,12 +281,9 @@ pub struct RecordedVisit {
 
 pub struct DeferredVisitUpdate {
     pub profile: ProfileId,
-    pub engine_profile: String,
-    pub page_key: String,
     pub url: String,
     pub title: String,
     pub favicon: Option<String>,
-    pub expected_visit: Option<(u32, ardia_state::model::Millis)>,
 }
 
 #[derive(Default)]
@@ -8486,5 +8484,58 @@ mod tests {
                 .title,
             "B3"
         );
+    }
+
+    #[test]
+    fn a_tab_keeps_retitling_its_history_entry_after_a_merged_visit_lands_for_the_same_page() {
+        use ardia_engine::EngineEvent;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = plain_app();
+        let tab = app.active_tab().expect("active tab");
+        let engine_tab = app.engine_tab(&tab).expect("bound tab");
+        let state = app.store().snapshot();
+        let profile = state.tab(tab.as_str()).expect("tab").profile_id.clone();
+        let engine_profile = state.engine_profile(&profile);
+        let url = "https://stream.example/live";
+        let entry = |app: &AppCoordinator| {
+            app.store()
+                .snapshot()
+                .history
+                .get(&engine_profile)
+                .and_then(|history| history.get(url).cloned())
+                .expect("visit")
+        };
+
+        mock.emit(EngineEvent::UrlChanged {
+            tab: engine_tab,
+            url: url.into(),
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "Loading channel...".into(),
+        });
+        app.pump();
+        app.store()
+            .dispatch(Action::RecordVisit {
+                profile,
+                url: url.into(),
+                title: String::new(),
+                favicon: None,
+            })
+            .expect("merged visit");
+        assert_eq!(entry(&app).visits, 2);
+
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "Streamer - Live".into(),
+        });
+        app.pump();
+        assert_eq!(
+            entry(&app).title,
+            "Streamer - Live",
+            "a visit merged in from the engine or sync doesn't freeze the tab's title"
+        );
+        assert_eq!(entry(&app).visits, 2);
     }
 }

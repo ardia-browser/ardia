@@ -5663,6 +5663,17 @@ mod tests {
             distinct_urls(vec!["same".into(); MAX_DROPPED_TABS + 5]).len(),
             1
         );
+        let numbered = |n: usize| format!("https://x.test/{n}");
+        let mixed: Vec<String> = [0, 0, 1, 0, 1]
+            .into_iter()
+            .chain(0..MAX_DROPPED_TABS + 10)
+            .map(numbered)
+            .collect();
+        assert_eq!(
+            distinct_urls(mixed),
+            (0..MAX_DROPPED_TABS).map(numbered).collect::<Vec<_>>(),
+            "the cap keeps the first MAX_DROPPED_TABS distinct URLs, counted after repeats go"
+        );
         let window = ardia_state::WindowId::from("w");
         let Some(Msg::Stores(actions)) = urls_drop(
             &window,

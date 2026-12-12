@@ -15,18 +15,18 @@ fn any_page_holds_focus(browser: &Browser, cx: &mut TestAppContext) -> bool {
         .expect("the window is open")
 }
 
+fn page_view_of(index: usize) -> ardia_engine::NativeViewHandle {
+    ardia_engine::NativeViewHandle((0x1000 * (index + 1)) as *mut std::ffi::c_void)
+}
+
 fn pages_with_views(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabId>) {
     let browser = Browser::open(cx);
     let tabs: Vec<TabId> = (0..count)
         .map(|i| {
             let tab = browser.new_tab(cx, &format!("https://closed{i}.test/page"));
-            browser.host.set_native_views(
-                tab.clone(),
-                Some(ardia_engine::NativeViewHandle(
-                    (0x1000 * (i + 1)) as *mut std::ffi::c_void,
-                )),
-                None,
-            );
+            browser
+                .host
+                .set_native_views(tab.clone(), Some(page_view_of(i)), None);
             tab
         })
         .collect();
@@ -238,13 +238,12 @@ fn a_page_view_at_a_freed_views_address_still_activates_its_pane_on_focus(cx: &m
         .find(|(_, tab)| **tab != active)
         .map(|(index, tab)| (index, tab.clone()))
         .expect("the split has an inactive pane");
-    let address =
-        ardia_engine::NativeViewHandle((0x1000 * (other_index + 1)) as *mut std::ffi::c_void);
+    let freed_address = page_view_of(other_index);
     browser.host.set_native_views(other.clone(), None, None);
     browser.redraw(cx);
     browser
         .host
-        .set_native_views(other.clone(), Some(address), None);
+        .set_native_views(other.clone(), Some(freed_address), None);
     browser.redraw(cx);
     browser
         .handle

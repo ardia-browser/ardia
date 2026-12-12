@@ -679,24 +679,22 @@ impl Tx<'_> {
             groups.insert(id, Arc::new(g));
         }
         let was = groups::group_index_arc(&self.s.groups);
-        let rebuilt_owner = |owner: &GroupId| -> Option<GroupId> {
-            std::iter::once(owner.clone())
-                .chain(groups::ancestors(&self.s.groups, owner.as_str()))
-                .find(|g| used_groups.contains(g))
+        let held_for_another = |holder: &GroupId, t: &TabId| {
+            !section.contains(t)
+                && was.innermost.get(t).is_some_and(|owner| {
+                    std::iter::once(owner.clone())
+                        .chain(groups::ancestors(&self.s.groups, owner.as_str()))
+                        .find(|g| g == holder || used_groups.contains(g))
+                        .is_some_and(|g| g != *holder)
+                })
         };
         for id in group_of.values() {
-            let held_for_another = |t: &TabId| {
-                !section.contains(t)
-                    && was
-                        .innermost
-                        .get(t)
-                        .and_then(rebuilt_owner)
-                        .is_some_and(|owner| owner != *id)
-            };
             if let Some(g) = groups.get_mut(id)
-                && g.tab_ids.iter().any(held_for_another)
+                && g.tab_ids.iter().any(|t| held_for_another(id, t))
             {
-                Arc::make_mut(g).tab_ids.retain(|t| !held_for_another(t));
+                Arc::make_mut(g)
+                    .tab_ids
+                    .retain(|t| !held_for_another(id, t));
             }
         }
         for id in group_of.values() {
@@ -711,7 +709,11 @@ impl Tx<'_> {
             let left: Vec<TabId> = g
                 .tab_ids
                 .iter()
-                .filter(|x| (!section.contains(*x) || demoted.contains(*x)) && ids.contains(*x))
+                .filter(|x| {
+                    (!section.contains(*x) || demoted.contains(*x))
+                        && ids.contains(*x)
+                        && !held_for_another(&g.id, x)
+                })
                 .cloned()
                 .collect();
             if left.is_empty() {

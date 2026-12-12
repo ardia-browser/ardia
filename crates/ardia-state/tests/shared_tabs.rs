@@ -373,3 +373,17 @@ fn a_folder_moved_back_out_in_another_window_takes_out_a_new_tab_held_by_its_bla
     assert!(w.state.groups.contains_key(&child));
     check_invariants(&w.state);
 }
+
+#[test]
+fn an_outer_folder_ungrouped_in_another_window_lets_go_of_the_nested_folder_s_new_tab() {
+    let mut w = World::new();
+    let f = folders_in_two_windows(&mut w);
+    move_folder(&mut w, &f.inner_copy, Some(&f.outer_copy));
+    w.act(Action::Ungroup {
+        group: f.outer_copy.clone(),
+    });
+    check_invariants(&w.state);
+    assert!(!w.state.groups.contains_key(&f.outer));
+    assert_eq!(w.state.groups[&f.inner].parent_id, None);
+    assert!(w.state.groups[&f.inner].tab_ids.contains(&f.blank));
+}

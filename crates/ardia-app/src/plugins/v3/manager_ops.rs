@@ -53,6 +53,7 @@ impl Manager {
         drop(book);
         if changed == Ok(true) {
             telemetry::note(Event::GrantChanged);
+            self.saved(id);
         }
         changed
     }
@@ -465,8 +466,7 @@ impl Manager {
                 return false;
             }
             Err(problem) => self.report(id, problem),
-            Ok(true) => self.saved(id),
-            Ok(false) => {}
+            Ok(_) => {}
         }
         let stops_a_running_one = toggle == AccessToggle::Enabled && !on && self.is_running(id);
         if saved == Ok(false) && !stops_a_running_one {

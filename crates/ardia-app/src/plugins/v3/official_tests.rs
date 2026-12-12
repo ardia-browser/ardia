@@ -546,6 +546,44 @@ fn a_failed_access_save_survives_rediscovery_until_a_save_lands() {
 }
 
 #[test]
+fn an_inspector_grant_write_that_lands_clears_an_earlier_unsaved_warning() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    assert!(bench.manager.is_running("cli"));
+    let unsaved = |manager: &super::super::Manager| {
+        manager
+            .official_detail("cli")
+            .unwrap()
+            .problems
+            .iter()
+            .any(|p| p.contains("couldn't save plugin access"))
+    };
+    let grants = bench
+        .data
+        .join(super::super::grants::GRANTS_FOLDER)
+        .join(super::super::grants::GRANTS_FILE);
+    let kept = std::fs::read(&grants).unwrap();
+    std::fs::remove_file(&grants).unwrap();
+    std::fs::create_dir_all(grants.join("blocked")).unwrap();
+    let reviewed = bench.manager.official_detail("cli").unwrap().access_hash;
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    bench.manager.set_toggle("cli", enabled, false, &reviewed);
+    settle(&bench.manager);
+    assert!(unsaved(&bench.manager));
+    std::fs::remove_dir_all(&grants).unwrap();
+    std::fs::write(&grants, kept).unwrap();
+    assert_eq!(bench.manager.set_grant("cli", enabled, true), Ok(true));
+    assert!(
+        !unsaved(&bench.manager),
+        "a grant write from the Inspector that lands drops the unsaved warning"
+    );
+    bench.manager.discover();
+    assert!(!unsaved(&bench.manager));
+    app.retire_plugins_v3();
+}
+
+#[test]
 fn command_line_migration_restores_control_unless_the_person_stopped_it() {
     for (control, stopped) in [(true, true), (false, false), (true, false)] {
         let _scope = crate::control_scope::ControlScope::isolated();

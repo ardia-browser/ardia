@@ -2132,7 +2132,7 @@ async function run() {
   const saved: any = layout();
   let refused = "";
   try {
-    await restoreLayout({ tabs: [{ url: "https://ok.example/" }, { url: "file:///etc/passwd" }] });
+    await restoreLayout({ tabs: [{ url: "https://ok.example/" }, { url: "javascript:alert(1)" }] });
   } catch (error: any) {
     refused = String(error?.message ?? error);
   }

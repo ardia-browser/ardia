@@ -886,14 +886,7 @@ fn the_arc_sidebar_shows_as_fast_as_it_hides_and_turns_back_mid_slide(cx: &mut T
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct PageFrame {
-    width: f32,
-    bounds: [f32; 2],
-    shown: [f32; 2],
-    vis: [f32; 2],
-    clip: bool,
-    corners: [f32; 4],
-}
+struct PageFrame(f32, [f32; 2], [f32; 2], [f32; 2], bool, [f32; 4]);
 
 struct BlankDock;
 impl gpui::Render for BlankDock {
@@ -913,165 +906,159 @@ impl Drop for ResetScale {
     }
 }
 
-fn snap_dev(value: gpui::Pixels, scale: f32) -> f32 {
-    let scaled = f32::from(value) * scale;
-    (scaled.abs() - 0.5).ceil().copysign(scaled)
+fn snap_dev(v: gpui::Pixels, s: f32) -> f32 {
+    let x = f32::from(v) * s;
+    (x.abs() - 0.5).ceil().copysign(x)
+}
+
+fn radii(r: gpui::Corners<gpui::ScaledPixels>) -> [f32; 4] {
+    let (a, b) = (r.top_left.0, r.top_right.0);
+    [a, b, r.bottom_right.0, r.bottom_left.0]
 }
 
 fn tick(ms: u64) {
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(ms));
 }
 
-fn setup_layout(b: &Browser, layout: TabLayout, patch: Patch, cx: &mut TestAppContext) {
-    let window = Some(b.window.clone());
-    b.act(cx, Action::SetTabLayout { window, layout });
-    b.act(
-        cx,
-        Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        },
-    );
+fn apply_patch(b: &Browser, patch: Patch, cx: &mut TestAppContext) {
+    let from_sync = false;
+    b.act(cx, Action::UpdateSettings { patch, from_sync });
 }
 
-fn resize_win(b: &Browser, w: f32, scale: Option<f32>, cx: &mut TestAppContext) {
-    cx.simulate_window_resize(b.handle.into(), gpui::size(px(w), px(820.0)));
-    if let Some(s) = scale {
+fn set_win(b: &Browser, w: Option<f32>, sc: Option<f32>, cx: &mut TestAppContext) {
+    if let Some(w) = w {
+        cx.simulate_window_resize(b.handle.into(), gpui::size(px(w), px(820.0)));
+    }
+    if let Some(s) = sc {
         cx.simulate_window_scale_factor_change(b.handle.into(), s);
     }
 }
 
+pub(crate) fn set_side_panel_open(b: &Browser, open: bool) {
+    let view = open.then(|| crate::host_data::SidePanelView {
+        extension_id: "reading-notes".into(),
+        title: "Reading Notes".into(),
+        icon: None,
+        view: Some(handle_of(0x4500_0200)),
+    });
+    b.host.set_side_panel(b.window.clone(), view);
+}
+
+pub(crate) fn with_split_browser(
+    (win_w, sc, ui, ratios, rail): (f32, f32, f64, Option<[f64; 2]>, Option<f32>),
+    cx: &mut TestAppContext,
+    body: impl FnOnce(&Browser, &TabId, &TabId, &mut TestAppContext),
+) {
+    let (_reset, b) = (ResetScale, Browser::open(cx));
+    let (t0, t1) = (b.active(), b.new_tab(cx, "https://second-side-panel.test/"));
+    let (window, layout) = (Some(b.window.clone()), TabLayout::Top);
+    b.act(cx, Action::SetTabLayout { window, layout });
+    apply_patch(&b, Patch::new().set("interfaceScale", json!(ui)), cx);
+    let (h0, h1) = (Some(handle_of(0x4500_0300)), Some(handle_of(0x4500_0320)));
+    b.host.set_native_views(t0.clone(), h0, None);
+    b.host.set_native_views(t1.clone(), h1, None);
+    let orientation = ardia_state::model::Orientation::Horizontal;
+    let tabs = vec![t0.clone(), t1.clone()];
+    b.act(cx, Action::SplitTabs { tabs, orientation });
+    if let Some(r) = ratios {
+        let split = b.state().split_of(t0.as_str()).unwrap().id.clone();
+        let sizes = r.to_vec();
+        b.act(cx, Action::ResizeSplit { split, sizes });
+    }
+    let dock = rail.map(|s| open_dock(&b, DockEdge::Left, "t.split", s, cx));
+    set_win(&b, Some(win_w), Some(sc), cx);
+    body(&b, &t0, &t1, cx);
+    if let Some(h) = dock {
+        cx.update(|cx| h.dispose(cx));
+    }
+    let close = b.handle.update(cx, |_, w, _| w.remove_window());
+    close.expect("open");
+}
+
 fn set_dt(b: &Browser, tab: &TabId, kind: u8, span: f64, (w, h): (f64, f64)) {
     let r = EngineRect::new;
-    let dt = match kind {
-        0 => DevToolsLayout {
-            page: r(0.0, 0.0, w, h - span),
-            devtools: r(0.0, h - span, w, span),
-        },
-        1 => DevToolsLayout {
-            page: r(0.0, 0.0, w - span, h),
-            devtools: r(w - span, 0.0, span, h),
-        },
-        _ => DevToolsLayout {
-            devtools: r(0.0, 0.0, span, h),
-            page: r(span, 0.0, w - span, h),
-        },
+    let (page, devtools) = match kind {
+        0 => (r(0., 0., w, h - span), r(0., h - span, w, span)),
+        1 => (r(0., 0., w - span, h), r(w - span, 0., span, h)),
+        _ => (r(span, 0., w - span, h), r(0., 0., span, h)),
     };
+    let dt = DevToolsLayout { page, devtools };
     b.host.set_devtools_layout(tab.clone(), Some(dt));
 }
 
-fn open_test_dock(
+fn open_dock(
     b: &Browser,
-    edge: DockEdge,
-    id: &'static str,
-    size: f32,
+    e: DockEdge,
+    id: &str,
+    sz: f32,
     cx: &mut TestAppContext,
 ) -> crate::chrome_slots::SlotHandle {
     let h = cx.update(|cx| {
+        let view = cx.new(|_| BlankDock).into();
         let p = crate::chrome_slots::DockPanel {
             id: id.into(),
             title: id.into(),
             owner: "plugin:test".into(),
-            view: cx.new(|_| BlankDock).into(),
+            view,
         };
-        crate::chrome_slots::register_dock_panel(edge, p, cx)
+        crate::chrome_slots::register_dock_panel(e, p, cx)
     });
-    let op = DockOp::Resize { edge, size };
-    b.act(
-        cx,
-        Action::Dock {
-            window: b.window.clone(),
-            op,
-        },
-    );
+    let (window, op) = (b.window.clone(), DockOp::Resize { edge: e, size: sz });
+    b.act(cx, Action::Dock { window, op });
     h
 }
 
-struct PanelProbe<'a> {
-    browser: &'a Browser,
-    targets: &'a [(&'a TabId, String)],
-    overlay: Option<(usize, usize)>,
-}
+type Targets<'a> = &'a [(&'a TabId, String)];
+struct PanelProbe<'a>(&'a Browser, Targets<'a>, Option<(usize, usize)>);
 
 impl<'a> PanelProbe<'a> {
     fn read(&mut self, cx: &mut TestAppContext) -> Vec<PageFrame> {
-        self.browser.redraw(cx);
-        let wid = self.browser.handle.window_id();
-        let (mut checked, watch) = (0usize, self.overlay.map(|(i, _)| i));
-        let frames = self
-            .browser
-            .handle
-            .update(cx, |view, window, cx| {
-                let scale = window.scale_factor();
-                let scene = window.rendered_scene().flatten_groups();
-                self.targets
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, (tab, sel))| {
-                        let id = view.natives.view_of(*tab, wid, cx).expect("native").id();
-                        let vis = window.debug_bounds(sel.as_str()).expect(sel);
-                        let v = [snap_dev(vis.left(), scale), snap_dev(vis.right(), scale)];
-                        let nv = scene
-                            .attached_native_views()
-                            .find(|n| n.id == id)
-                            .expect("nv");
-                        if watch == Some(idx) && nv.round_visible_clip {
-                            let e = window.debug_bounds("agent-edge").expect("agent-edge");
-                            let eb = [snap_dev(e.left(), scale), snap_dev(e.right(), scale)];
-                            assert_eq!(eb, v, "{sel}: agent-edge drifted");
-                            checked += 1;
-                        }
-                        let s = nv.bounds.intersect(&nv.content_mask.bounds);
-                        let (l, sl, r) = (nv.bounds.origin.x.0, s.origin.x.0, nv.hole_corner_radii);
-                        PageFrame {
-                            width: nv.layout_size.width.0,
-                            bounds: [l, l + nv.bounds.size.width.0],
-                            shown: [sl, sl + s.size.width.0],
-                            vis: v,
-                            clip: nv.round_visible_clip,
-                            corners: [
-                                r.top_left.0,
-                                r.top_right.0,
-                                r.bottom_right.0,
-                                r.bottom_left.0,
-                            ],
-                        }
-                    })
-                    .collect()
-            })
-            .expect("open");
-        if let Some((_, hits)) = &mut self.overlay {
-            *hits += checked;
+        self.0.redraw(cx);
+        let (wid, watch, mut hit) = (self.0.handle.window_id(), self.2.map(|(i, _)| i), 0usize);
+        let out = self.0.handle.update(cx, |v, w, cx| {
+            let (sc, scene) = (w.scale_factor(), w.rendered_scene().flatten_groups());
+            let mut frames = Vec::with_capacity(self.1.len());
+            for (i, (t, sel)) in self.1.iter().enumerate() {
+                let id = v.natives.view_of(*t, wid, cx).unwrap().id();
+                let vis = w.debug_bounds(sel.as_str()).expect(sel);
+                let vb = [snap_dev(vis.left(), sc), snap_dev(vis.right(), sc)];
+                let nv = scene.attached_native_views().find(|n| n.id == id).unwrap();
+                if watch == Some(i) && nv.round_visible_clip {
+                    let e = w.debug_bounds("agent-edge").expect("agent-edge");
+                    let eb = [snap_dev(e.left(), sc), snap_dev(e.right(), sc)];
+                    assert_eq!(eb, vb, "{sel}");
+                    hit += 1;
+                }
+                let s = nv.bounds.intersect(&nv.content_mask.bounds);
+                let (l, sl) = (nv.bounds.origin.x.0, s.origin.x.0);
+                let (b, sh) = ([l, l + nv.bounds.size.width.0], [sl, sl + s.size.width.0]);
+                let c = radii(nv.hole_corner_radii);
+                let f = PageFrame(nv.layout_size.width.0, b, sh, vb, nv.round_visible_clip, c);
+                frames.push(f);
+            }
+            frames
+        });
+        if let Some((_, n)) = &mut self.2 {
+            *n += hit;
         }
-        frames
+        out.expect("open")
     }
 
     fn pair(&self, tab: &TabId, cx: &mut TestAppContext) -> ((bool, [f32; 4]), (bool, [f32; 4])) {
-        self.browser.redraw(cx);
-        let wid = self.browser.handle.window_id();
-        self.browser
-            .handle
-            .update(cx, |v, window, cx| {
-                let pid = v.natives.view_of(tab, wid, cx).expect("page").id();
-                let scene = window.rendered_scene().flatten_groups();
-                let views: Vec<_> = scene.attached_native_views().collect();
-                assert_eq!(views.len(), 2);
-                let pick = |is_pg| {
-                    let nv = views.iter().find(|n| (n.id == pid) == is_pg).expect("nv");
-                    let r = nv.hole_corner_radii;
-                    (
-                        nv.round_visible_clip,
-                        [
-                            r.top_left.0,
-                            r.top_right.0,
-                            r.bottom_right.0,
-                            r.bottom_left.0,
-                        ],
-                    )
-                };
-                (pick(true), pick(false))
-            })
-            .expect("open")
+        self.0.redraw(cx);
+        let wid = self.0.handle.window_id();
+        let out = self.0.handle.update(cx, |v, w, cx| {
+            let pid = v.natives.view_of(tab, wid, cx).unwrap().id();
+            let sc = w.rendered_scene().flatten_groups();
+            let vs: Vec<_> = sc.attached_native_views().collect();
+            assert_eq!(vs.len(), 2);
+            let pick = |pg| {
+                let nv = vs.iter().find(|n| (n.id == pid) == pg).unwrap();
+                (nv.round_visible_clip, radii(nv.hole_corner_radii))
+            };
+            (pick(true), pick(false))
+        });
+        out.expect("open")
     }
 
     fn step(&mut self, ms: u64, cx: &mut TestAppContext) -> Vec<PageFrame> {
@@ -1080,244 +1067,145 @@ impl<'a> PanelProbe<'a> {
     }
 
     fn slide(&mut self, open: bool, steps: &[u64], cx: &mut TestAppContext) -> Vec<Vec<PageFrame>> {
-        self.browser.host.set_side_panel(
-            self.browser.window.clone(),
-            open.then(|| crate::host_data::SidePanelView {
-                extension_id: "reading-notes".into(),
-                title: "Reading Notes".into(),
-                icon: None,
-                view: Some(handle_of(0x4500_0200)),
-            }),
-        );
-        let mut frames = vec![self.read(cx)];
+        set_side_panel_open(self.0, open);
+        let mut out = vec![self.read(cx)];
         for &ms in steps {
-            frames.push(self.step(ms, cx));
+            out.push(self.step(ms, cx));
         }
-        frames
+        out
     }
 
     fn set_agent(&mut self, idx: Option<usize>) {
-        self.overlay = idx.map(|i| (i, 0));
-        if self.targets.len() > 1 {
-            for (i, (tab, _)) in self.targets.iter().enumerate() {
-                let ov = crate::window::page_overlays::PageOverlay {
-                    agent: idx == Some(i),
-                    ..Default::default()
-                };
-                self.browser.host.set_page_overlay((*tab).clone(), ov);
+        self.2 = idx.map(|i| (i, 0));
+        if self.1.len() > 1 {
+            for (i, (t, _)) in self.1.iter().enumerate() {
+                let mut ov = crate::window::page_overlays::PageOverlay::default();
+                ov.agent = idx == Some(i);
+                self.0.host.set_page_overlay((*t).clone(), ov);
             }
         }
     }
 
     fn hit_edge(&self, cx: &mut TestAppContext, right: bool, top: bool, case: &str) {
-        let b = self.browser.bounds(cx, "page").expect("page");
-        let hits = |x, y| {
-            cx.hit_test_native_view(self.browser.handle.into(), point(x, y))
-                .is_some()
-        };
-        let (edge, dir) = if right {
-            (b.right(), 1.0)
-        } else {
-            (b.left(), -1.0)
-        };
-        assert!(!hits(edge + px(5.0 * dir), b.center().y), "{case}");
-        assert!(hits(edge - px(5.0 * dir), b.center().y), "{case}");
-        assert!(!hits(edge - px(dir), b.bottom() - px(1.0)), "{case}");
-        assert!(!top || !hits(edge - px(dir), b.top() + px(1.0)), "{case}");
+        let b = self.0.bounds(cx, "page").expect("page");
+        let w = self.0.handle.into();
+        let h = |x, y| cx.hit_test_native_view(w, point(x, y)).is_some();
+        let d = if right { 1.0 } else { -1.0 };
+        let e = if right { b.right() } else { b.left() };
+        let ok = !h(e + px(5. * d), b.center().y) && h(e - px(5. * d), b.center().y);
+        let c = !h(e - px(d), b.bottom() - px(1.)) && (!top || !h(e - px(d), b.top() + px(1.)));
+        assert!(ok && c, "{case}");
     }
 
-    fn cycle(
-        &mut self,
-        steps: &[u64],
-        fixed_left: bool,
-        full: Option<bool>,
-        case: &str,
-        cx: &mut TestAppContext,
-    ) {
-        let (is_split, sw) = (self.targets.len() > 1, |f: PageFrame| {
-            f.shown[1] - f.shown[0]
-        });
-        self.set_agent(is_split.then_some(0));
+    fn cycle(&mut self, s: &[u64], fx: bool, fl: Option<bool>, cs: &str, cx: &mut TestAppContext) {
+        let (split, sw) = (self.1.len() > 1, |f: PageFrame| f.2[1] - f.2[0]);
+        self.set_agent(split.then_some(0));
         let closed = self.read(cx);
-        assert!(
-            closed.iter().all(|f| !f.clip && sw(*f) == f.width),
-            "{case}"
-        );
-        if full.is_some() {
-            assert_eq!(closed[0].bounds[0], closed[0].shown[0], "{case}");
+        assert!(closed.iter().all(|f| !f.4 && sw(*f) == f.0), "{cs}");
+        assert!(fl.is_none() || closed[0].1[0] == closed[0].2[0], "{cs}");
+        let open_r = self.slide(true, s, cx);
+        let open = open_r.last().unwrap().clone();
+        for (c, o) in closed.iter().zip(&open) {
+            assert!(o.0 < c.0 && !o.4 && sw(*o) == o.0, "{cs}");
         }
-        let open_rows = self.slide(true, steps, cx);
-        let open = open_rows.last().expect("open").clone();
-        assert!(
-            closed
-                .iter()
-                .zip(&open)
-                .all(|(c, o)| o.width < c.width && !o.clip && sw(*o) == o.width),
-            "{case}"
-        );
         let mut all = Vec::new();
-        let mut check = |head: Option<&[PageFrame]>,
-                         rows: Vec<Vec<PageFrame>>,
-                         seq: &[usize],
-                         end: &[PageFrame]| {
-            for (i, (&c, &o)) in closed.iter().zip(&open).enumerate() {
-                let pair = [c.width, o.width];
-                let mut got: Vec<f32> = head
-                    .into_iter()
-                    .map(|r| r[i].width)
-                    .chain(rows.iter().map(|r| r[i].width))
-                    .collect();
-                got.dedup();
-                assert_eq!(
-                    got,
-                    seq.iter().map(|&k| pair[k]).collect::<Vec<_>>(),
-                    "{case} p{i}"
-                );
-            }
-            assert_eq!(rows.last().expect("end").as_slice(), end, "{case}");
-            all.extend(rows);
-        };
-        if full.is_some() {
-            let (o, c) = (open[0], closed[0]);
-            assert_eq!((o.width, o.bounds[0]), (sw(o), c.bounds[0]), "{case}");
-            assert!(
-                open_rows.iter().any(|r| sw(r[0]) < r[0].width - 1.0),
-                "{case}"
-            );
-            let (wid, sp) = (
-                self.browser.handle.window_id(),
-                TabId::new("extension-side-panel"),
-            );
-            assert!(
-                self.browser
-                    .handle
-                    .read_with(cx, |v, cx| v.popup_natives.view_of(&sp, wid, cx).is_some())
-                    .expect("open"),
-                "{case}"
-            );
-            for (w, narrow) in [(440.0, true), (360.0, false)] {
-                let patch = Patch::new().set("extensionSidePanelWidth", json!(w));
-                self.browser.act(
-                    cx,
-                    Action::UpdateSettings {
-                        patch,
-                        from_sync: false,
-                    },
-                );
-                let f = self.read(cx);
-                if narrow {
-                    assert!(f[0].width == sw(f[0]) && f[0].width < o.width, "{case}");
-                } else {
-                    assert_eq!(f, open, "{case}");
+        let mut chk =
+            |h: Option<&[PageFrame]>, rs: Vec<Vec<PageFrame>>, q: &[usize], e: &[PageFrame]| {
+                for (i, (&c, &o)) in closed.iter().zip(&open).enumerate() {
+                    let (p, mut g) = ([c.0, o.0], Vec::new());
+                    for r in h.into_iter().chain(rs.iter().map(Vec::as_slice)) {
+                        g.push(r[i].0);
+                    }
+                    g.dedup();
+                    let want: Vec<f32> = q.iter().map(|&k| p[k]).collect();
+                    assert_eq!(g, want, "{cs} p{i}");
                 }
+                assert_eq!(rs.last().unwrap().as_slice(), e, "{cs}");
+                all.extend(rs);
+            };
+        if fl.is_some() {
+            let (o, c) = (open[0], closed[0]);
+            let clipped = open_r.iter().any(|r| sw(r[0]) < r[0].0 - 1.);
+            assert!(o.0 == sw(o) && o.1[0] == c.1[0] && clipped, "{cs}");
+            let wid = self.0.handle.window_id();
+            let sp = TabId::new("extension-side-panel");
+            let bh = self.0.handle;
+            let has = bh.read_with(cx, |v, c| v.popup_natives.view_of(&sp, wid, c).is_some());
+            assert!(has.unwrap(), "{cs}");
+            for (w, narrow) in [(440.0, true), (360.0, false)] {
+                let p = Patch::new().set("extensionSidePanelWidth", json!(w));
+                apply_patch(self.0, p, cx);
+                let f = self.read(cx);
+                let ok = (narrow && f[0].0 == sw(f[0]) && f[0].0 < o.0) || (!narrow && f == open);
+                assert!(ok, "{cs}");
             }
         }
-        check(Some(&closed), open_rows, &[0, 1], &open);
-
-        if full.is_some() || is_split {
-            let mut rows = self.slide(false, &[25, 25], cx);
-            let mid = rows.last().expect("mid");
-            assert!(
-                mid.iter()
-                    .zip(&closed)
-                    .all(|(m, c)| m.width == c.width && sw(*m) < c.width - 1.0 && m.clip),
-                "{case}"
-            );
-            if let Some(top) = full {
-                self.hit_edge(cx, true, top, case);
+        chk(Some(&closed), open_r, &[0, 1], &open);
+        if fl.is_some() || split {
+            let mut rs = self.slide(false, &[25, 25], cx);
+            for (m, c) in rs.last().unwrap().iter().zip(&closed) {
+                assert!(m.0 == c.0 && sw(*m) < c.0 - 1. && m.4, "{cs}");
             }
-            rows.extend(self.slide(true, steps, cx));
-            check(Some(&open), rows, &[1, 0, 1], &open);
+            if let Some(top) = fl {
+                self.hit_edge(cx, true, top, cs);
+            }
+            rs.extend(self.slide(true, s, cx));
+            chk(Some(&open), rs, &[1, 0, 1], &open);
         }
-        assert!(
-            self.overlay.is_none_or(|(_, n)| n > 0),
-            "{case}: first overlay"
-        );
-
-        self.set_agent(is_split.then_some(1));
-        let close_rows = self.slide(false, steps, cx);
-        check(Some(&open), close_rows, &[1, 0], &closed);
-
-        let mut ro_rows = self.slide(true, &[25, 25], cx);
-        assert!(
-            full.is_none() || sw(ro_rows.last().expect("mid")[0]) < closed[0].width - 1.0,
-            "{case}"
-        );
-        ro_rows.extend(self.slide(false, steps, cx));
-        check(None, ro_rows, &[0], &closed);
-        assert!(
-            self.overlay.is_none_or(|(_, n)| n > 0),
-            "{case}: second overlay"
-        );
-
+        assert!(self.2.is_none_or(|(_, n)| n > 0), "{cs}: first overlay");
+        self.set_agent(split.then_some(1));
+        let close_r = self.slide(false, s, cx);
+        chk(Some(&open), close_r, &[1, 0], &closed);
+        let mut ro = self.slide(true, &[25, 25], cx);
+        let ok = fl.is_none() || sw(ro.last().unwrap()[0]) < closed[0].0 - 1.0;
+        assert!(ok, "{cs}");
+        ro.extend(self.slide(false, s, cx));
+        chk(None, ro, &[0], &closed);
+        assert!(self.2.is_none_or(|(_, n)| n > 0), "{cs}: second overlay");
         for row in &all {
             for (&f, &c) in row.iter().zip(&closed) {
-                assert!(!fixed_left || f.bounds[0] == c.bounds[0], "{case}: {f:?}");
-                assert!(
-                    f.bounds[0] <= f.vis[0] && f.bounds[1] >= f.vis[1],
-                    "{case}: {f:?}"
-                );
-                assert_eq!(f.shown, f.vis, "{case}: {f:?}");
-                assert!(sw(f) >= f.width - 0.5 || f.clip, "{case}: {f:?}");
+                let ok = (!fx || f.1[0] == c.1[0]) && f.1[0] <= f.3[0] && f.1[1] >= f.3[1];
+                let shown = f.2 == f.3 && (sw(f) >= f.0 - 0.5 || f.4);
+                assert!(ok && shown, "{cs}: {f:?}");
             }
         }
     }
 }
 
-fn check_devtools_docking(
-    probe: &mut PanelProbe<'_>,
-    tab: &TabId,
-    bar: &str,
-    cx: &mut TestAppContext,
-) {
-    let b = probe.browser;
+fn check_devtools_docking(p: &mut PanelProbe<'_>, t: &TabId, bar: &str, cx: &mut TestAppContext) {
+    let b = p.0;
     let toggle = |cx: &mut TestAppContext| {
         let window = b.window.clone();
         b.act(cx, Action::ToggleSidebar { window });
         b.redraw(cx);
     };
     let psize = |cx: &mut TestAppContext| {
-        let s = b.bounds(cx, "page").expect("page").size;
+        let s = b.bounds(cx, "page").unwrap().size;
         (f32::from(s.width).into(), f32::from(s.height).into())
     };
     let (ph, dh) = (Some(handle_of(0x4500_0100)), Some(handle_of(0x4500_0101)));
-    b.host.set_native_views(tab.clone(), ph, dh);
-    b.host
-        .set_resize_ack_latency(tab.clone(), Some(std::time::Duration::from_millis(450)));
+    b.host.set_native_views(t.clone(), ph, dh);
+    let lat = Some(std::time::Duration::from_millis(450));
+    b.host.set_resize_ack_latency(t.clone(), lat);
     if bar == "toolbar" {
-        set_dt(b, tab, 1, 200.0, psize(cx));
-        let p = probe.slide(true, &[10], cx).pop().expect("dt")[0];
-        let c = probe.step(65, cx)[0];
-        assert!(
-            p.clip && p.corners[2] == 0.0 && p.corners[3] > 0.0 && c.clip && c.corners[2] > 0.0
-        );
-        probe.hit_edge(cx, true, false, "right-dt");
-        let _ = probe.step(100, cx);
-        let _ = probe.slide(false, &[160], cx);
-
+        set_dt(b, t, 1, 200.0, psize(cx));
+        let f0 = p.slide(true, &[10], cx).pop().unwrap()[0];
+        let f1 = p.step(65, cx)[0];
+        assert!(f0.4 && f0.5[2] == 0. && f0.5[3] > 0. && f1.4 && f1.5[2] > 0.);
+        p.hit_edge(cx, true, false, "right-dt");
+        let _ = (p.step(100, cx), p.slide(false, &[160], cx));
         toggle(cx);
-        let _ = probe.step(300, cx);
-        set_dt(b, tab, 2, 120.0, psize(cx));
+        let _ = p.step(300, cx);
+        set_dt(b, t, 2, 120.0, psize(cx));
         toggle(cx);
-        let p = probe.step(40, cx)[0];
-        let c = probe.step(110, cx)[0];
-        assert!(
-            p.clip && p.corners[3] == 0.0 && p.corners[2] > 0.0 && c.clip && c.corners[3] > 0.0
-        );
-        probe.hit_edge(cx, false, false, "left-dt");
-        let _ = probe.step(150, cx);
+        let (f0, f1) = (p.step(40, cx)[0], p.step(110, cx)[0]);
+        assert!(f0.4 && f0.5[3] == 0. && f0.5[2] > 0. && f1.4 && f1.5[3] > 0.);
+        p.hit_edge(cx, false, false, "left-dt");
+        let _ = p.step(150, cx);
     }
-    let patch = Patch::new()
-        .set("sidebarWidth", json!(190.0))
-        .set("interfaceScale", json!(0.9));
-    b.act(
-        cx,
-        Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        },
-    );
-    resize_win(b, 1280.0, Some(2.0), cx);
+    let pt = Patch::new().set("sidebarWidth", json!(190.0));
+    apply_patch(b, pt.set("interfaceScale", json!(0.9)), cx);
+    set_win(b, Some(1280.0), Some(2.0), cx);
     let (steps, modes): (&[u64], &[(u8, f64)]) = if bar == "toolbar" {
         (&[8, 40, 48, 4, 4, 48], &[(0, 240.0), (1, 200.0)])
     } else {
@@ -1326,38 +1214,26 @@ fn check_devtools_docking(
     for &(mode, span) in modes {
         toggle(cx);
         tick(300);
-        let _ = probe.pair(tab, cx);
-        let p = b
-            .handle
-            .read_with(cx, |v, _| v.layout.expect("layout").page())
-            .expect("open");
+        let _ = p.pair(t, cx);
+        let bh = b.handle;
+        let pg_r = bh.read_with(cx, |v, _| v.layout.unwrap().page()).unwrap();
         let sz = |v: f32| f64::from((v * crate::scale::current()).max(0.0).trunc());
-        set_dt(b, tab, mode, span, (sz(p.w), sz(p.h)));
+        set_dt(b, t, mode, span, (sz(pg_r.w), sz(pg_r.h)));
         toggle(cx);
         for &ms in steps {
             tick(ms);
-            let ((pg_clip, pg), (dt_clip, dt)) = probe.pair(tab, cx);
+            let ((pc, pg), (dc, dt)) = p.pair(t, cx);
+            let top = bar != "sidebar" || (pg[0] > 0. && pg[1] > 0.);
             let ok = match mode {
-                0 => {
-                    dt[0] == 0.0
-                        && dt[1] == 0.0
-                        && dt[2] > 0.0
-                        && dt[3] > 0.0
-                        && pg[2] == 0.0
-                        && pg[3] == 0.0
-                        && (bar != "sidebar" || (pg[0] > 0.0 && pg[1] > 0.0))
-                }
-                1 => dt[2] > 0.0 && dt[3] == 0.0 && pg[2] == 0.0 && pg[3] > 0.0,
-                _ => pg[1] > 0.0 && pg[2] > 0.0 && pg[0] == 0.0 && pg[3] == 0.0,
+                0 => dt[..2] == [0., 0.] && dt[2] > 0. && dt[3] > 0. && pg[2..] == [0., 0.] && top,
+                1 => dt[2] > 0. && dt[3] == 0. && pg[2] == 0. && pg[3] > 0.,
+                _ => pg[1] > 0. && pg[2] > 0. && pg[0] == 0. && pg[3] == 0.,
             };
-            assert!(
-                pg_clip && dt_clip && ok,
-                "{bar} m={mode} ms={ms}: pg={pg:?} dt={dt:?}"
-            );
+            assert!(pc && dc && ok, "{bar} m={mode} ms={ms}: {pg:?} {dt:?}");
         }
         tick(300);
-        let ((pg_clip, _), (dt_clip, _)) = probe.pair(tab, cx);
-        assert!(!pg_clip && !dt_clip, "{bar} m={mode} settled");
+        let ((pc, _), (dc, _)) = p.pair(t, cx);
+        assert!(!pc && !dc, "{bar} m={mode} settled");
     }
     crate::scale::set(1.0);
 }
@@ -1374,96 +1250,58 @@ fn side_panel_slide_holds_page_width_and_clips_from_left_across_layouts(cx: &mut
         (TabLayout::Sidebar, SidebarSide::Right, "toolbar"),
         (TabLayout::Top, SidebarSide::Left, "toolbar"),
     ] {
-        let case = format!("{layout:?} {side:?} {bar}");
-        let browser = Browser::open(cx);
-        let tab = browser.active();
+        let (case, b) = (format!("{layout:?} {side:?} {bar}"), Browser::open(cx));
+        let (tab, window) = (b.active(), Some(b.window.clone()));
+        b.act(cx, Action::SetTabLayout { window, layout });
         let patch = Patch::new().set("sidebarSide", side).set("addressBar", bar);
-        setup_layout(&browser, layout, patch, cx);
-        browser.host.set_native_views(tab.clone(), page_h, None);
+        apply_patch(&b, patch, cx);
+        b.host.set_native_views(tab.clone(), page_h, None);
         let targets = [(&tab, "page".to_owned())];
-        let mut probe = PanelProbe {
-            browser: &browser,
-            targets: &targets,
-            overlay: None,
-        };
+        let mut probe = PanelProbe(&b, &targets, None);
         probe.cycle(&full_steps, true, Some(bar == "sidebar"), &case, cx);
         if layout == TabLayout::Sidebar && side == SidebarSide::Left {
             check_devtools_docking(&mut probe, &tab, bar, cx);
         }
         if layout == TabLayout::Top {
-            let ld = open_test_dock(&browser, DockEdge::Left, "t.left", 280.0, cx);
-            let rd = open_test_dock(&browser, DockEdge::Right, "t.right", 422.0, cx);
-            resize_win(&browser, 1018.0, Some(2.0), cx);
-            browser.host.set_native_views(tab.clone(), page_h, dt_h);
-            set_dt(&browser, &tab, 1, 200.0, (400.0, 728.0));
-            assert!(!probe.read(cx)[0].clip);
-            browser.host.set_native_views(tab.clone(), page_h, None);
-            browser.host.set_devtools_layout(tab.clone(), None);
-            resize_win(&browser, 1020.0, None, cx);
+            let ld = open_dock(&b, DockEdge::Left, "t.left", 280.0, cx);
+            let rd = open_dock(&b, DockEdge::Right, "t.right", 422.0, cx);
+            set_win(&b, Some(1018.0), Some(2.0), cx);
+            b.host.set_native_views(tab.clone(), page_h, dt_h);
+            set_dt(&b, &tab, 1, 200.0, (400.0, 728.0));
+            assert!(!probe.read(cx)[0].4);
+            b.host.set_native_views(tab.clone(), page_h, None);
+            b.host.set_devtools_layout(tab.clone(), None);
+            set_win(&b, Some(1020.0), None, cx);
             probe.cycle(&full_steps, false, None, "top 1020 rails 280/422 @2x", cx);
             cx.update(|cx| {
                 ld.dispose(cx);
                 rd.dispose(cx);
             });
-            resize_win(&browser, 1151.0, Some(1.5), cx);
+            set_win(&b, Some(1151.0), Some(1.5), cx);
             probe.cycle(&full_steps, true, None, "top 1151 @1.5x", cx);
         }
-        browser
-            .handle
-            .update(cx, |_, w, _| w.remove_window())
-            .expect("open");
+        let close = b.handle.update(cx, |_, w, _| w.remove_window());
+        close.expect("open");
     }
 }
 
 #[gpui::test]
 fn side_panel_slide_holds_split_panes_at_their_closed_widths(cx: &mut TestAppContext) {
-    let (_clock, _reset) = (SteppedClock::start(), ResetScale);
-    let steps = [5, 10, 10, 15, 25, 10, 25, 10, 15, 10, 5, 5, 5, 15];
-    for (win_w, scale, ui_scale, left_rail) in [
+    let _clock = SteppedClock::start();
+    let steps = [5, 12, 16, 17, 17, 16, 17, 17, 16, 17, 16];
+    for (w, sc, ui, rail) in [
         (1150.0_f32, 2.0_f32, 1.0_f64, None),
         (1152.0, 1.5, 1.0, None),
+        (1366.0, 1.5, 1.0, None),
         (821.0, 2.0, 1.0, Some(480.0)),
         (803.0 * 1.1, 2.0, 1.1, None),
         (1280.0, 2.0, 0.9, None),
         (1127.0 * 1.1, 1.5, 1.1, None),
     ] {
-        let case = format!("w={win_w} scale={scale} ui={ui_scale} rail={left_rail:?}");
-        let browser = Browser::open(cx);
-        let first = browser.active();
-        let second = browser.new_tab(cx, "https://second-side-panel.test/");
-        let patch = Patch::new().set("interfaceScale", json!(ui_scale));
-        setup_layout(&browser, TabLayout::Top, patch, cx);
-        for (i, tab) in [&first, &second].into_iter().enumerate() {
-            browser
-                .host
-                .set_native_views(tab.clone(), Some(handle_of(0x4500_0300 + i * 32)), None);
-        }
-        let tabs = vec![first.clone(), second.clone()];
-        browser.act(
-            cx,
-            Action::SplitTabs {
-                tabs,
-                orientation: ardia_state::model::Orientation::Horizontal,
-            },
-        );
-        let dock = left_rail.map(|s| open_test_dock(&browser, DockEdge::Left, "t.split", s, cx));
-        resize_win(&browser, win_w, Some(scale), cx);
-        let targets = [
-            (&first, format!("pane:{first}")),
-            (&second, format!("pane:{second}")),
-        ];
-        PanelProbe {
-            browser: &browser,
-            targets: &targets,
-            overlay: None,
-        }
-        .cycle(&steps, false, None, &case, cx);
-        if let Some(handle) = dock {
-            cx.update(|cx| handle.dispose(cx));
-        }
-        browser
-            .handle
-            .update(cx, |_, w, _| w.remove_window())
-            .expect("open");
+        let case = format!("w={w} scale={sc} ui={ui} rail={rail:?}");
+        with_split_browser((w, sc, ui, None, rail), cx, |b, t0, t1, cx| {
+            let targets = [(t0, format!("pane:{t0}")), (t1, format!("pane:{t1}"))];
+            PanelProbe(b, &targets, None).cycle(&steps, false, None, &case, cx);
+        });
     }
 }

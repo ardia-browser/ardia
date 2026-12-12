@@ -1970,75 +1970,50 @@ mod tests {
 
     #[test]
     fn held_split_geometry_never_widens_any_pane_past_its_held_bounds() {
-        let gap = 9.0;
-        let splits = [
-            two(),
-            shared(&[1.0 / 3.0; 3], Orientation::Horizontal),
-            stacked(false, Orientation::Vertical),
-        ];
-        let r = |x, w| Rect::new(x, 83.0, w, 728.0);
-        let cases: &[(Rect, &[Rect])] = &[
+        let s3 = shared(&[1.0 / 3.0; 3], Orientation::Horizontal);
+        let splits = [two(), s3, stacked(false, Orientation::Vertical)];
+        let (gap, r) = (9.0, |x, w| Rect::new(x, 83.0, w, 728.0));
+        let loc = |rect: Rect| Rect::new(0., 0., rect.w, rect.h);
+        let cases: &[((f32, f32), &[(f32, f32)])] = &[
+            ((9., 1132.), &[(9., 1131.95), (9., 1131.89), (9., 1130.9)]),
+            ((9., 1132.), &[(9.5, 1131.), (9., 763.)]),
+            ((9., 1133.), &[(9., 1132.89), (9., 764.)]),
+            ((9., 1134.), &[(9., 1133.89), (9., 765.)]),
             (
-                r(9.0, 1132.0),
-                &[
-                    r(9.0, 1131.95),
-                    r(9.0, 1131.89),
-                    r(9.0, 1130.9),
-                    r(9.5, 1131.0),
-                    r(9.0, 763.0),
-                ],
+                (490.8, 321.2),
+                &[(490.734, 321.156), (460.8, 301.2), (269.4, 173.6)],
             ),
-            (r(9.0, 1133.0), &[r(9.0, 1132.89), r(9.0, 764.0)]),
-            (r(9.0, 1134.0), &[r(9.0, 1133.89), r(9.0, 765.0)]),
-            (
-                r(490.8, 321.2),
-                &[r(490.734, 321.156), r(460.8, 301.2), r(269.4, 173.6)],
-            ),
-            (r(250.315, 400.8), &[r(250.25, 400.69), r(161.6, 253.2)]),
-            (r(9.0, 785.0), &[r(9.0, 784.89), r(9.0, 416.0)]),
+            ((250.315, 400.8), &[(250.25, 400.69), (161.6, 253.2)]),
+            ((9., 785.), &[(9., 784.89), (9., 416.)]),
         ];
-        let local = |rect: Rect| Rect::new(0.0, 0.0, rect.w, rect.h);
         for spec in RASTERS {
-            let raster = raster(spec);
-            for &(native, pages) in cases {
-                for &raw in pages {
-                    let single = quantize_held_card(raw, native, None, gap, raster);
-                    let placed =
-                        place_held_pane(single.x, local(single), native.x, local(native), raster);
-                    assert_eq!(placed.vp_width, raster.snap_pane(0.0, 0.0, native.w).1);
-                    assert!(placed.vis_right - placed.vis_left <= placed.vp_width);
+            let ras = raster(spec);
+            for &((nx, nw), pages) in cases {
+                let nat = r(nx, nw);
+                for &(rx, rw) in pages {
+                    let raw = r(rx, rw);
+                    let s = quantize_held_card(raw, nat, None, gap, ras);
+                    let p = place_held_pane(s.x, loc(s), nat.x, loc(nat), ras);
+                    let nw_d = ras.snap_pane(0., 0., nat.w).1;
+                    assert!(p.vp_width == nw_d && p.vis_right - p.vis_left <= p.vp_width);
                     for split in &splits {
-                        let page = quantize_held_card(raw, native, Some(split), gap, raster);
-                        let held = held_split_geometry(split, page, Some(native), gap, raster);
+                        let pg = quantize_held_card(raw, nat, Some(split), gap, ras);
+                        let held = held_split_geometry(split, pg, Some(nat), gap, ras);
                         assert_eq!(held.panes.len(), held.viewports.len());
                         for ((id, pane), (vid, vp)) in held.panes.iter().zip(&held.viewports) {
-                            assert_eq!(id, vid);
-                            let placed = place_held_pane(page.x, *pane, native.x, *vp, raster);
-                            assert_eq!(
-                                placed.vp_width,
-                                raster.snap_pane(0.0, 0.0, vp.w).1,
-                                "{spec:?} {raw:?} {id:?}"
-                            );
-                            assert!(
-                                placed.vis_right - placed.vis_left <= placed.vp_width,
-                                "{spec:?} {raw:?} {id:?}: {placed:?}"
-                            );
+                            let p = place_held_pane(pg.x, *pane, nat.x, *vp, ras);
+                            let want = ras.snap_pane(0., 0., vp.w).1;
+                            let ok = p.vp_width == want && p.vis_right - p.vis_left <= p.vp_width;
+                            assert!(id == vid && ok, "{spec:?} {id:?}");
                         }
                     }
                 }
             }
         }
         let s = 600.0_f32 / 720.0;
-        let settled = r(9.0 + 289.0 * s, 1000.0 - 289.0 * s - 431.0 * s);
-        assert!(settled.right() - settled.w > settled.x);
-        let placed = place_held_pane(
-            settled.x,
-            local(settled),
-            settled.x,
-            local(settled),
-            raster((1.0, 2.0)),
-        );
-        assert!(!placed.clipped && placed.placed_left == placed.vis_left);
+        let st = r(9.0 + 289.0 * s, 1000.0 - 289.0 * s - 431.0 * s);
+        let p = place_held_pane(st.x, loc(st), st.x, loc(st), raster((1., 2.)));
+        assert!(st.right() - st.w > st.x && !p.clipped && p.placed_left == p.vis_left);
     }
 
     #[test]

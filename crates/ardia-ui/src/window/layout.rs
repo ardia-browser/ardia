@@ -1257,47 +1257,38 @@ mod tests {
 
     #[test]
     fn held_side_panel_viewport_keeps_the_unpaneled_page_through_the_slide() {
-        for layout in [
-            EffectiveLayout::Sidebar,
-            EffectiveLayout::ArcSidebar,
-            EffectiveLayout::TopStrip,
-        ] {
+        use EffectiveLayout::{ArcSidebar, Sidebar, TopStrip};
+        for layout in [Sidebar, ArcSidebar, TopStrip] {
             for trailing in [false, true] {
                 for width in [1512.0, 1240.0, 600.0] {
-                    for rails in [[0.0, 0.0], [400.0, 300.0], [700.0, 0.0], [0.0, 520.0]] {
+                    for [l_rail, r_rail] in [[0., 0.], [400., 300.], [700., 0.], [0., 520.]] {
                         let base = LayoutInput {
                             width,
                             trailing,
                             ..input(layout, 9.0)
                         };
                         let frame = |dock, room| {
-                            let mut laid = chrome_layout(LayoutInput { dock, ..base });
-                            laid.reserve_docks_and_side_panels(
-                                [rails[0], rails[1], 0.0, 0.0],
-                                room,
-                            );
-                            laid
+                            let mut l = chrome_layout(LayoutInput { dock, ..base });
+                            l.reserve_docks_and_side_panels([l_rail, r_rail, 0., 0.], room);
+                            l
                         };
-                        let unpaneled = frame(1.0, 0.0).page();
-                        let both = if layout == EffectiveLayout::TopStrip {
-                            unpaneled
+                        let unp = frame(1.0, 0.0).page();
+                        let both = if layout == TopStrip {
+                            unp
                         } else {
                             frame(0.0, 0.0).page()
                         };
                         for step in (0..=100).chain((0..100).rev()) {
-                            let appear = step as f32 / 100.0;
-                            let room = 369.0 * appear;
-                            let laid = frame(1.0, room);
-                            let case = format!("{layout:?} {appear} {trailing} {width} {rails:?}");
-                            let check = |l: ChromeLayout, dock, exp: Rect| {
-                                let want = if l.page().w < exp.w { exp } else { l.page() };
-                                assert_eq!(l.native_page(dock, true), want, "{case}");
+                            let a = step as f32 / 100.0;
+                            let (laid, comb) = (frame(1.0, 369. * a), frame(1.0 - a, 369. * a));
+                            let chk = |l: ChromeLayout, d, e: Rect| {
+                                let w = if l.page().w < e.w { e } else { l.page() };
+                                assert_eq!(l.native_page(d, true), w, "{layout:?} {a}");
                             };
-                            assert_eq!(laid.native_page(false, false), laid.page(), "{case}");
-                            check(laid, false, unpaneled);
-                            let comb = frame(1.0 - appear, room);
-                            let p = comb.page();
-                            check(comb, true, Rect::new(both.x, p.y, both.w, p.h));
+                            assert_eq!(laid.native_page(false, false), laid.page());
+                            chk(laid, false, unp);
+                            let cp = comb.page();
+                            chk(comb, true, Rect::new(both.x, cp.y, both.w, cp.h));
                         }
                     }
                 }

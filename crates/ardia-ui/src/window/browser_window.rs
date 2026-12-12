@@ -4830,11 +4830,13 @@ impl BrowserWindowView {
                 continue;
             };
             view.set_round_visible_clip(true);
+            view.set_resting_offset(gpui::Point::default());
             let shape = gpui::Corners::all(crate::scale::px(radius));
             let layout = layout.map(|(_, layout, container)| (layout, container));
             match (devtools, layout) {
                 (Some(devtools), Some((layout, container))) => {
                     devtools.set_round_visible_clip(true);
+                    devtools.set_resting_offset(gpui::Point::default());
                     self.natives.round(
                         &tab,
                         false,
@@ -4949,10 +4951,8 @@ impl BrowserWindowView {
                 page_overhang,
                 raster,
             );
-            let clipped_viewport = !is_peek && pane.clipped;
-            if let Some(view) = &page {
-                view.set_round_visible_clip(clipped_viewport);
-            }
+            let hold = !is_peek && self.full_screen_page().is_none() && held_page.is_some();
+            pane.configure(&page, !is_peek, hold);
             let hole = if is_peek {
                 self.peek_motion
                     .frame()
@@ -4992,8 +4992,8 @@ impl BrowserWindowView {
                     .attach(&retiring_slot, false, retiring, background, window, cx);
             if let Some(view) = &retiring {
                 view.set_scales_by_layer(tab.live.peek);
-                view.set_round_visible_clip(clipped_viewport);
             }
+            pane.configure(&retiring, !is_peek, hold);
             if retiring.is_some() {
                 self.natives.round(&retiring_slot, false, shape, window, cx);
                 self.natives.hole(&retiring_slot, hole, window, cx);
@@ -5002,9 +5002,7 @@ impl BrowserWindowView {
             let devtools = self
                 .natives
                 .attach(&tab.id, true, devtools, background, window, cx);
-            if let Some(view) = &devtools {
-                view.set_round_visible_clip(clipped_viewport);
-            }
+            pane.configure(&devtools, !is_peek, hold);
             let dt_size = self.devtools_container_size(pane.vp);
             let dt_layout = devtools
                 .as_ref()
@@ -5044,9 +5042,7 @@ impl BrowserWindowView {
                     .as_ref()
                     .and_then(|outgoing| self.natives.view_of(outgoing, self.gpui_window, cx));
                 if outgoing.is_none() || kept.is_some() {
-                    if let Some(view) = &kept {
-                        view.set_round_visible_clip(clipped_viewport);
-                    }
+                    pane.configure(&kept, !is_peek, hold);
                     out.insert(crate::window::switch_hold::held_slot(&tab.id), (kept, None));
                 }
             }

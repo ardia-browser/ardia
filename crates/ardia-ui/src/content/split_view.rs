@@ -250,7 +250,6 @@ pub fn separator_rects(
     if framed {
         return Vec::new();
     }
-    let dots = raster.dots_per_point();
     let thickness = separator_dots(raster);
     let snap = |points: f32| raster.device_dots(points);
     let strokes: Vec<(f32, f32)> = dividers
@@ -283,7 +282,7 @@ pub fn separator_rects(
                     end = other_near;
                 }
             }
-            let points = |value: f32| value / dots;
+            let points = |value: f32| raster.points(value);
             let rect = if divider.vertical {
                 Rect::new(
                     points(near),

@@ -25,12 +25,9 @@ impl Raster {
         let ok = |s: f32| if s.is_finite() && s > 0.0 { s } else { 1.0 };
         (ok(self.interface), ok(self.device))
     }
-    pub fn dots_per_point(self) -> f32 {
-        let (i, d) = self.sane();
-        i * d
-    }
     pub fn device_dots(self, points: f32) -> f32 {
-        let dots = points * self.dots_per_point();
+        let (i, d) = self.sane();
+        let dots = points * i * d;
         (dots.abs() - 0.5).ceil().copysign(dots)
     }
     pub fn points(self, dots: f32) -> f32 {
@@ -311,7 +308,7 @@ impl BrowserWindowView {
         if let Some(h) = held {
             let sp = active.and_then(|t| self.state.split_of(t.as_str()));
             let (g, r) = (layout.frame.split_gap, Raster::new(sc));
-            layout.card = quantize_held_card(layout.card, h, sp.as_deref(), g, r);
+            layout.card = quantize_held_card(layout.card, h, sp.map(std::sync::Arc::as_ref), g, r);
         }
         self.layout = Some(*layout);
         held
@@ -358,6 +355,7 @@ mod tests {
             (1366.0_f32, 1.5_f32, 1.0_f64, None, true),
             (1366.0, 1.5, 1.0, Some([0.8_f64, 0.2]), false),
             (1365.0, 1.75, 1.0, None, false),
+            (1127.0 * 1.1, 1.5, 1.1, None, false),
             (1151.0, 2.0, 1.1, Some([0.8, 0.2]), false),
         ] {
             with_split_browser((w, sc, ui, ratios, None), cx, |b, t0, t1, cx| {

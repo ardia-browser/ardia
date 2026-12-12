@@ -5100,7 +5100,7 @@ impl BrowserWindowView {
                     chrome,
                     Rect::new(0.0, 0.0, rect.w, rect.h),
                     tab,
-                    self.panel.is_hero() && self.panel.hero_tab.as_ref() == Some(&tab.id),
+                    Some(&self.panel),
                 ),
                 &tab.id,
                 chrome.emit,
@@ -5334,7 +5334,7 @@ impl BrowserWindowView {
                         let card = if shows_empty_card(chrome.state, from) {
                             div().size_full().into_any_element()
                         } else {
-                            new_tab_page(chrome, Rect::new(0.0, 0.0, page.w, page.h), from, false)
+                            new_tab_page(chrome, Rect::new(0.0, 0.0, page.w, page.h), from, None)
                         };
                         this.child(
                             div()
@@ -5910,9 +5910,8 @@ impl BrowserWindowView {
             self.ui.overlay_closed_epoch =
                 crate::primitives::hover_fill::note_overlay_closed(self.gpui_window);
         }
-        let mut ui = self.ui.clone();
+        let mut ui = self.ui.clone().with_scale(window);
         ui.zoom_bubble = self.site.zoom_bubble;
-        ui.scale_bits = window.scale_factor().to_bits();
         ui.snapshot_epoch = window.scene_snapshot_epoch();
         ui.a11y_active = window.is_a11y_active();
         let kept = self.sidebar_state.clone().filter(|_| !layout.sidebar_field);

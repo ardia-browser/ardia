@@ -145,16 +145,17 @@ function DrawnPageMenu({ tabId, model, open, onHidden, onToneCoverage }: PageMen
     />
   ) : null;
   const tappedAway = isPrivate ? undefined : () => countUsage("page_menu_tapped_away");
+  const [wordsHeight, setWordsHeight] = useState<number | null>(null);
   if (design === "material" && docked) {
     return <DockedPageMenu tabId={tabId} tab={tab} model={model} page={page} open={open} onHidden={hidden} onTranslate={translate} onToneCoverage={onToneCoverage}>{confirmation}</DockedPageMenu>;
   }
   if (redesigned) {
     return (
-      <Sheet open={open} onDismiss={closePageMenu} onHidden={hidden} onShown={menuArrived} fill={ink.solid} onTapAway={tappedAway} grabber floating={FLOATING_MENU} catchUpPingMs={MENU_CATCH_UP_PING_MS}>
+      <Sheet open={open} onDismiss={closePageMenu} onHidden={hidden} onShown={menuArrived} fill={ink.solid} onTapAway={tappedAway} grabber floating={FLOATING_MENU} catchUpPingMs={MENU_CATCH_UP_PING_MS} contentHeight={page === "siteSettings" ? undefined : (wordsHeight ?? undefined)}>
         {confirmation}
         <LayoutAnimationConfig skipEntering>
           <Animated.View key={page} entering={FadeIn.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} exiting={FadeOut.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} style={styles.subpageSwap}>
-            {page === "siteSettings" ? <MenuSiteSettings /> : <PageMenuWords tabId={tabId} model={model} onTranslate={translate} showing={opening} edges={SHEET_MENU_EDGES} />}
+            {page === "siteSettings" ? <MenuSiteSettings /> : <PageMenuWords tabId={tabId} model={model} onTranslate={translate} showing={opening} edges={SHEET_MENU_EDGES} onContentHeight={setWordsHeight} />}
           </Animated.View>
         </LayoutAnimationConfig>
       </Sheet>
@@ -210,6 +211,8 @@ function DockedPageMenu({ tabId, tab, model, page, open, onHidden, onTranslate, 
   const listHeight = Math.max(0, (height - top - bottom) * PAGE_MENU_LIST_HEIGHT_RATIO);
   const addressHeight = tab ? materialBottomBar.field + materialBottomBar.inset : 0;
   const compactMaxHeight = listHeight + materialSize.touchTarget + addressHeight + bottom;
+  const [mainItemsHeight, setMainItemsHeight] = useState<number | null>(null);
+  const fitHeight = !searching && page !== "siteSettings" && mainItemsHeight !== null ? mainItemsHeight + materialSize.touchTarget + addressHeight + bottom : undefined;
   return (
     <MaterialSheet
       open={sheetOpen}
@@ -217,7 +220,7 @@ function DockedPageMenu({ tabId, tab, model, page, open, onHidden, onTranslate, 
       onBack={!searching && page === "siteSettings" ? closeMenuSubpage : undefined}
       onHidden={hidden}
       search={searching ? search : undefined}
-      expandableList={{ scrollY, compactMaxHeight, onExpand: searching ? countSearchExpansion : tab?.isPrivate ? undefined : countPageMenuExpansion }}
+      expandableList={{ scrollY, compactMaxHeight, fitHeight, onExpand: searching ? countSearchExpansion : tab?.isPrivate ? undefined : countPageMenuExpansion }}
       dockedBar={tab ? (spread) => searching ? <MaterialSearchField key={session} open={searchOpen} dockedMenu spread={spread} /> : <DockedMainPageMenuBar tab={tab} model={model} spread={spread} /> : undefined}
       dockedBarReserved={searching || page !== "siteSettings"}
       dockedBarColor={!searching && page !== "siteSettings" ? (lightIncognitoBar ? sheetScheme.surfaceContainerLow : scheme.surfaceContainerHigh) : undefined}
@@ -231,7 +234,7 @@ function DockedPageMenu({ tabId, tab, model, page, open, onHidden, onTranslate, 
           </Animated.ScrollView>
         </>
       ) : (
-        <Animated.ScrollView key="main" testID="dockedPageMenuList" onScroll={onScroll} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockedMenuItems} bounces={false}>
+        <Animated.ScrollView key="main" testID="dockedPageMenuList" onScroll={onScroll} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockedMenuItems} bounces={false} onContentSizeChange={(_width, itemsHeight) => setMainItemsHeight(itemsHeight)}>
           <MaterialPageMenuItems tabId={tabId} model={model} onTranslate={onTranslate} onFind={showDockedFind} />
         </Animated.ScrollView>
       )}

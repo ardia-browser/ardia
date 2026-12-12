@@ -185,6 +185,16 @@ class FakeDevice(var enabledOnStart: Boolean = true) : SyncDevice {
         return !fromPrivateTab
     }
 
+    override fun saveReadingListItem(url: String, title: String, addedAt: Long, readAt: Long?, profileSyncId: String?, fromPrivateTab: Boolean): Boolean {
+        record("readingListSave")
+        return !fromPrivateTab
+    }
+
+    override fun removeReadingListItem(url: String, profileSyncId: String?): Boolean {
+        record("readingListRemove")
+        return true
+    }
+
     override fun takeReceived(): List<ReceivedTab> = pendingReceived.also { pendingReceived = emptyList() }
 
     override fun close() = record("close")
@@ -247,6 +257,10 @@ class FakeEngine(private val engines: FakeEngines, override var storage: SyncSto
     override fun acknowledgeRemovals(removals: List<HistoryRemoval>) = Unit
 
     override fun addBookmark(url: String, title: String, profileSyncId: String): String = url
+
+    override fun saveReadingListItem(url: String, title: String, addedAt: Long, readAt: Long?, profileSyncId: String): SyncSnapshot? = null
+
+    override fun removeReadingListItem(url: String, profileSyncId: String): SyncSnapshot? = null
 
     override fun stop(local: LocalBrowsing): Boolean {
         if (retired) throw SyncError.Retired

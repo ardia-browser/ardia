@@ -6,6 +6,7 @@ use crate::json::{self, Fields};
 use crate::model::Millis;
 use crate::omnibox::typed_redirects::{self, TypedRedirects};
 use crate::persistence::{DataDir, Limits, PersistError, version_field, versioned};
+use crate::reading_list::{ReadingList, ReadingListItem};
 use crate::settings::SettingsPatch;
 use crate::shortcuts::{Platform, Shortcut};
 use crate::sync::{self, SyncDoc};
@@ -22,6 +23,8 @@ pub const LINK_SOURCES_VERSION: u64 = 1;
 pub const MAX_RECENT_APPS: usize = 20;
 pub const BOOKMARKS_CACHE: &str = "bookmarks-cache.json";
 pub const BOOKMARKS_CACHE_VERSION: u64 = 1;
+pub const READING_LIST: &str = "reading-list.json";
+pub const READING_LIST_VERSION: u64 = 1;
 pub const SHARED_FOLDERS: &str = "shared-folders.json";
 pub const SHARED_FOLDERS_VERSION: u64 = 1;
 pub const PINS_BACKUP: &str = "pins-backup.json";
@@ -478,6 +481,49 @@ pub fn save_bookmarks<'a>(
         &body,
     )
     .map(|written| written.is_some())
+}
+
+pub fn load_reading_list(dir: &DataDir) -> IndexMap<String, ReadingList> {
+    let Some(doc) = usable(read_versioned(
+        dir,
+        READING_LIST,
+        "version",
+        READING_LIST_VERSION,
+    )) else {
+        return IndexMap::new();
+    };
+    doc.get("lists")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(profile, items)| {
+            let entries: Vec<ReadingListItem> = items
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| ReadingListItem::deserialize(item).ok())
+                .collect();
+            (profile.clone(), ReadingList::from_items(entries))
+        })
+        .collect()
+}
+
+pub fn save_reading_list<'a>(
+    dir: &DataDir,
+    lists: impl IntoIterator<Item = (&'a String, &'a ReadingList)>,
+) -> Result<bool, PersistError> {
+    let mut map: IndexMap<&'a str, Vec<ReadingListItem>> = IndexMap::new();
+    for (k, list) in lists {
+        if !list.is_empty() {
+            map.insert(k.as_str(), list.sorted());
+        }
+    }
+    let body = serde_json::json!({
+        "lists": map,
+        "version": READING_LIST_VERSION,
+    });
+    write_versioned_serializable(dir, READING_LIST, "version", READING_LIST_VERSION, &body)
+        .map(|written| written.is_some())
 }
 
 pub fn load_sync(dir: &DataDir) -> SyncDoc {

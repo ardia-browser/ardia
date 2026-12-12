@@ -765,6 +765,7 @@ fn watch_store(coordinator: &AppCoordinator, engine: &Arc<SyncEngine>) {
     let shared = shared_folders(coordinator).map(|s| Arc::downgrade(&s));
     let topics = Topics::TABS
         | Topics::BOOKMARKS
+        | Topics::READING_LIST
         | Topics::SETTINGS
         | Topics::PROFILES
         | Topics::GROUPS
@@ -797,7 +798,11 @@ fn watch_store(coordinator: &AppCoordinator, engine: &Arc<SyncEngine>) {
                 );
                 engine.record_open_tab_closes(&closes);
                 let edited = update.changes.topics.intersects(
-                    Topics::BOOKMARKS | Topics::SETTINGS | Topics::PROFILES | Topics::GROUPS,
+                    Topics::BOOKMARKS
+                        | Topics::READING_LIST
+                        | Topics::SETTINGS
+                        | Topics::PROFILES
+                        | Topics::GROUPS,
                 );
                 if edited {
                     engine.note_store_edit();

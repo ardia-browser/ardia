@@ -41,7 +41,9 @@ import {
   askTranslation,
   cancelTranslationAsk,
   confirmTranslation,
+  toggleCurrentInReadingList,
 } from "../../state/page/actions";
+import { useIsInReadingList } from "../../state/library/readingListStore";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
 import { useMenuDocked, useMenuModel, useMenuOpen, useMenuOpening, useMenuPage, usePageQuiet, useTitleFeedback, useTranslationAsk } from "../../state/page/hooks";
 import { endMenuTiming, markMenuPhase } from "../../state/page/menuTiming";
@@ -308,6 +310,8 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
   const offersSummary = usePageSummariesEnabled() && canSummarizePages();
   const isPrivate = useTab(tabId)?.isPrivate ?? false;
   const addsToHomeScreen = model.isWebPage && !isPrivate && canAddPagesToHomeScreen();
+  const addsToReadingList = model.isWebPage && !isPrivate;
+  const inReadingList = useIsInReadingList(tabId);
   const offersPasswords = usePasswordFillOffered(tabId);
   return (
     <ScrollView contentContainerStyle={styles.column} bounces={false}>
@@ -326,7 +330,8 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
         </View>
       )}
       <Group>
-        <Row icon="textMagnifyingglass" title="Find on Page" enabled={model.find} divider={offersPasswords || offersSummary || model.pageRows} onPress={showFind} />
+        <Row icon="textMagnifyingglass" title="Find on Page" enabled={model.find} divider={addsToReadingList || offersPasswords || offersSummary || model.pageRows} onPress={showFind} />
+        {addsToReadingList ? <Row icon="eyeglasses" title={inReadingList ? "Remove from Reading List" : "Add to Reading List"} enabled={model.isWebPage} divider={offersPasswords || offersSummary || model.pageRows} onPress={toggleCurrentInReadingList} /> : null}
         {offersPasswords ? <Row icon="lockFill" title="Fill Password" enabled divider={offersSummary || model.pageRows} onPress={fillCurrentPassword} /> : null}
         {offersSummary ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} divider={model.pageRows} onPress={summarizeCurrentPage} /> : null}
         {model.pageRows ? <SendRow tabId={tabId} enabled={model.isWebPage} /> : null}

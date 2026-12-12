@@ -22,6 +22,8 @@ __define("packages/sync/src/companion/index.ts", function (exports, __require) {
   __exportAll(exports, __require("packages/sync/src/companion/cycle.ts"));
   __exportAll(exports, __require("packages/sync/src/companion/sendState.ts"));
   __export(exports, "companionSaveLogin", () => __require("packages/sync/src/companion/saves.ts")["companionSaveLogin"]);
+  __export(exports, "companionRemoveReadingListItem", () => __require("packages/sync/src/companion/readingList.ts")["companionRemoveReadingListItem"]);
+  __export(exports, "companionSaveReadingListItem", () => __require("packages/sync/src/companion/readingList.ts")["companionSaveReadingListItem"]);
   __export(exports, "buildView", () => __require("packages/sync/src/companion/view.ts")["buildView"]);
   __export(exports, "escapedBytes", () => __require("packages/sync/src/companion/logins.ts")["escapedBytes"]);
   __export(exports, "fillableOrigin", () => __require("packages/sync/src/companion/logins.ts")["fillableOrigin"]);
@@ -34,6 +36,7 @@ __define("packages/sync/src/companion/index.ts", function (exports, __require) {
   __export(exports, "MOST_LOGIN_BYTES", () => __require("packages/sync/src/companion/logins.ts")["MOST_LOGIN_BYTES"]);
   __export(exports, "MOST_LOGINS", () => __require("packages/sync/src/companion/logins.ts")["MOST_LOGINS"]);
   __export(exports, "ROW_OVERHEAD", () => __require("packages/sync/src/companion/logins.ts")["ROW_OVERHEAD"]);
+
 
 
 
@@ -1770,7 +1773,7 @@ const { canonical } = __require("packages/sync/src/canon.ts");
 const { restoreJournal } = __require("packages/sync/src/scope.ts");
 const { dropBase, putBase, putRecord } = __require("packages/sync/src/scopeKeys.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
-                                                                                
+                                                                                               
 
                     
                  
@@ -1791,6 +1794,7 @@ const { emptyScope } = __require("packages/sync/src/scopeState.ts");
                        
               
                           
+                                
                           
                                                  
                                
@@ -1824,7 +1828,7 @@ function loaded()                 {
   return companion;
 }
 
-const freshState = (device        )                 => ({ v: 1, device, clock: null, scopes: {}, sends: [], acks: [], bookmarks: [], floors: {}, pulled: {} });
+const freshState = (device        )                 => ({ v: 1, device, clock: null, scopes: {}, sends: [], acks: [], bookmarks: [], readingList: [], floors: {}, pulled: {} });
 
 function companionLoad(input                                                                                                                                                    ) {
   if (!input.state && !input.fresh) throw new Error("no saved state for this device");
@@ -1835,6 +1839,7 @@ function companionLoad(input                                                    
   state.sends ??= [];
   state.acks ??= [];
   state.bookmarks ??= [];
+  state.readingList ??= [];
   state.logins ??= [];
   state.floors ??= {};
   state.pulled ??= {};
@@ -1951,7 +1956,7 @@ function fingerprint(c                )         {
         s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, s.vv, s.extra, s.seen, s.skippedOversized,
       ];
     });
-  return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);
+  return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.readingList, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);
 }
 
 function save(force = false)          {
@@ -1993,6 +1998,7 @@ const { syncScope, visible } = __require("packages/sync/src/scope.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
 const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, sendDeadline } = __require("packages/sync/src/companion/adapters.ts");
 const { fromLegacyUrl } = __require("packages/sync/src/companion/legacy.ts");
+const { dropReadingList, readingListAdapter } = __require("packages/sync/src/companion/readingList.ts");
 const { pruneQueuedLogins, queuedLogins } = __require("packages/sync/src/companion/saves.ts");
 const { buildView, dataOwner, defaultProfileId, liveProfiles } = __require("packages/sync/src/companion/view.ts");
 const { host, loaded, readCarrier, save, viewIsNew } = __require("packages/sync/src/companion/state.ts");
@@ -2034,6 +2040,7 @@ const oversizedKinds = new Map([
   ["tabs", "tab list"],
   ["h", "history item"],
   ["bm", "bookmark"],
+  ["rl", "reading list item"],
   ["send", "sent tab"],
   ["dev", "device"],
 ]);
@@ -2216,6 +2223,13 @@ async function runCompanionCycle(input            )                       {
                   c.bookmarks = dropFrom(c.bookmarks, s, keys);
                 },
               }),
+              readingListAdapter({
+                scope,
+                ops: () => c.readingList ?? [],
+                drop: (s, urls) => {
+                  c.readingList = dropReadingList(c.readingList ?? [], s, urls);
+                },
+              }),
               queuedLogins(c, scope),
             ]
           : []),
@@ -2278,7 +2292,7 @@ async function runCompanionCycle(input            )                       {
     saved: save(recovered || published > 0 || changed > 0),
   };
   if (!retiring) {
-    const view = buildView(c.scopes, device);
+    const view = buildView(c.scopes, device, c.readingList ?? []);
     if (viewIsNew(JSON.stringify(view))) out.view = view;
   }
   return out;
@@ -2286,7 +2300,7 @@ async function runCompanionCycle(input            )                       {
 
 function companionView()       {
   const c = loaded();
-  const view = buildView(c.scopes, c.device);
+  const view = buildView(c.scopes, c.device, c.readingList ?? []);
   viewIsNew(JSON.stringify(view));
   return view;
 }
@@ -2381,10 +2395,10 @@ __define("packages/sync/src/companion/adapters.ts", function (exports, __require
 const { assignPositions } = __require("packages/sync/src/order.ts");
 const { hlcWall } = __require("packages/sync/src/hlc.ts");
 const { visible } = __require("packages/sync/src/scope.ts");
-                                                                                         
+                                                                                                           
                                                             
 
-                                                                    
+                                                                                      
 
 const DAY_MS = 86_400_000;
 const HISTORY_WINDOW_MS = 90 * DAY_MS;
@@ -2402,6 +2416,9 @@ const SAME_VISIT_MS = 1;
                                                  
                         
                                                                                                    
+                                                 
+                           
+                                                                       
                                                  
                                                              
                                                                                                                                
@@ -2729,166 +2746,154 @@ function fromLegacy   (value   )    {
 }
 
 });
-__define("packages/sync/src/companion/saves.ts", function (exports, __require) {
-  __export(exports, "queuedLogins", () => queuedLogins);
-  __export(exports, "pruneQueuedLogins", () => pruneQueuedLogins);
-  __export(exports, "companionSaveLogin", () => companionSaveLogin);
-                                                   
-const { loginsAdapter } = __require("packages/sync/src/companion/adapters.ts");
-const { escapedBytes, fillableOrigin, isSeal, LOGIN_SAVE_LIFETIME_MS, LONGEST_USERNAME, MOST_PENDING_LOGINS } = __require("packages/sync/src/companion/logins.ts");
+__define("packages/sync/src/companion/readingList.ts", function (exports, __require) {
+  __export(exports, "MAX_READING_LIST_ITEMS", () => MAX_READING_LIST_ITEMS);
+  __export(exports, "MAX_READING_LIST_URL_CHARS", () => MAX_READING_LIST_URL_CHARS);
+  __export(exports, "dropReadingList", () => dropReadingList);
+  __export(exports, "readingListItems", () => readingListItems);
+  __export(exports, "readingListAdapter", () => readingListAdapter);
+  __export(exports, "companionSaveReadingListItem", () => companionSaveReadingListItem);
+  __export(exports, "companionRemoveReadingListItem", () => companionRemoveReadingListItem);
+const { visible } = __require("packages/sync/src/scope.ts");
+                                                            
+const { isWebUrl } = __require("packages/sync/src/companion/adapters.ts");
+const { fromLegacy } = __require("packages/sync/src/companion/legacy.ts");
 const { loaded, save } = __require("packages/sync/src/companion/state.ts");
 const { dataOwner, liveProfiles } = __require("packages/sync/src/companion/view.ts");
 
-const ownerScope = (syncId        ) => `p:${syncId}`;
+const MAX_READING_LIST_ITEMS = 2_000;
+const MAX_READING_LIST_URL_CHARS = 2_048;
+
+                                                                                                         
+
+const str = (v         , fallback = "") => (typeof v === "string" ? v : fallback);
+const isReadingListUrl = (url        ) => isWebUrl(url) && url.trim() === url && [...url].length <= MAX_READING_LIST_URL_CHARS;
+const sameValue = (a         , b                  ) => {
+  if (!a || typeof a !== "object") return false;
+  const record = a                           ;
+  return record.t === b.t && record.a === b.a && (record.r ?? null) === b.r;
+};
+const profileScope = (syncId        ) => `p:${syncId}`;
 const refused = { saved: false, refused: true }         ;
 
-const queuedLogins = (c                , scope        ) =>
-  loginsAdapter({
-    scope,
-    saves: () => c.logins ?? [],
-    drop: (s, keys) => {
-      c.logins = (c.logins ?? []).filter((l) => l.scope !== s || !keys.has(l.key));
-    },
-  });
-
-function pruneQueuedLogins(c                , app            , now        ) {
-  const profiles = liveProfiles(app);
-  c.logins = (c.logins ?? []).filter(
-    (l) => now - l.at < LOGIN_SAVE_LIFETIME_MS && typeof l.profile === "string" && profiles.has(l.profile) && ownerScope(dataOwner(app, l.profile)) === l.scope,
-  );
+function dropReadingList(list                 , scope        , urls             )                  {
+  return urls.size ? list.filter((x) => x.scope !== scope || !urls.has(x.url)) : list;
 }
 
-function companionSaveLogin(input                                                                                                   ) {
-  const c = loaded();
-  const app = c.scopes.app;
-  if (!liveProfiles(app).has(input.profile)) return refused;
-  const { owner, origin, username, sealed } = input;
-  if (typeof owner !== "string" || typeof origin !== "string" || typeof username !== "string" || typeof sealed !== "string") return refused;
-  if (!fillableOrigin(origin) || escapedBytes(username) > LONGEST_USERNAME || !isSeal(sealed)) return refused;
-  const scope = ownerScope(dataOwner(app, input.profile));
-  if (scope !== ownerScope(owner)) return refused;
-  const key = `pws:${origin}\n${username}`;
-  const others = (c.logins ?? []).filter((l) => l.scope !== scope || l.key !== key);
-  if (others.length >= MOST_PENDING_LOGINS) return refused;
-  const previous = c.logins;
-  const at = typeof input.at === "number" && Number.isFinite(input.at) ? input.at : Date.now();
-  const seen = c.scopes[scope]?.records[key]?.h ?? null;
-  c.logins = [...others, { profile: input.profile, scope, key, value: { o: origin, u: username, s: sealed }, seen, at }];
-  let saved = false;
-  try {
-    saved = save(true);
-  } finally {
-    if (!saved) c.logins = previous;
-  }
-  return { saved };
-}
-
-});
-__define("packages/sync/src/companion/logins.ts", function (exports, __require) {
-  __export(exports, "LONGEST_SEALED", () => LONGEST_SEALED);
-  __export(exports, "LONGEST_USERNAME", () => LONGEST_USERNAME);
-  __export(exports, "LONGEST_PROFILE_ESCAPED_BYTES", () => LONGEST_PROFILE_ESCAPED_BYTES);
-  __export(exports, "LONGEST_OWNER_ESCAPED_BYTES", () => LONGEST_OWNER_ESCAPED_BYTES);
-  __export(exports, "MOST_LOGINS", () => MOST_LOGINS);
-  __export(exports, "MOST_LOGIN_BYTES", () => MOST_LOGIN_BYTES);
-  __export(exports, "ROW_OVERHEAD", () => ROW_OVERHEAD);
-  __export(exports, "INDEX_HEADER_BYTES", () => INDEX_HEADER_BYTES);
-  __export(exports, "MOST_INDEX_BYTES", () => MOST_INDEX_BYTES);
-  __export(exports, "escapedBytes", () => escapedBytes);
-  __export(exports, "isSeal", () => isSeal);
-  __export(exports, "fillableOrigin", () => fillableOrigin);
-  __export(exports, "MOST_PENDING_LOGINS", () => MOST_PENDING_LOGINS);
-  __export(exports, "LOGIN_SAVE_LIFETIME_MS", () => LOGIN_SAVE_LIFETIME_MS);
-  __export(exports, "viewLogins", () => viewLogins);
-const { visible } = __require("packages/sync/src/scope.ts");
-                                                   
-
-                                                                             
-                                                                    
-                                                                          
-
-const LONGEST_SEALED = 8192;
-const LONGEST_USERNAME = 512;
-const LONGEST_PROFILE_ESCAPED_BYTES = 384;
-const LONGEST_OWNER_ESCAPED_BYTES = 128;
-const MOST_LOGINS = 5000;
-const MOST_LOGIN_BYTES = 4 * 1024 * 1024;
-const ROW_OVERHEAD = 640;
-const INDEX_HEADER_BYTES = 1024;
-const MOST_INDEX_BYTES = MOST_LOGIN_BYTES + MOST_LOGINS * ROW_OVERHEAD + INDEX_HEADER_BYTES;
-
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-
-function escapedBytes(text        )         {
-  let bytes = 0;
-  for (let i = 0; i < text.length; i++) {
-    const unit = text.charCodeAt(i);
-    if (unit === 0x22 || unit === 0x5c || unit === 0x2f) bytes += 2;
-    else if (unit < 0x20 || unit === 0x2028 || unit === 0x2029) bytes += 6;
-    else if (unit < 0x80) bytes += 1;
-    else if (unit < 0x800) bytes += 2;
-    else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
-      bytes += 4;
-      i += 1;
-    } else if (unit >= 0xd800 && unit <= 0xdfff) bytes += 6;
-    else bytes += 3;
-  }
-  return bytes;
-}
-
-const isSeal = (s        ) => s.length >= 4 && s.length <= LONGEST_SEALED && s.length % 4 === 0 && BASE64.test(s);
-
-const HOST_LABEL = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/;
-const DOTTED_QUAD = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/;
-const HTTPS_ORIGIN = /^https:\/\/([^/:@\s]{1,253})(?::([1-9]\d{0,4}))?$/;
-
-function fillableOrigin(origin        )          {
-  const match = HTTPS_ORIGIN.exec(origin);
-  if (!match) return false;
-  const [, host, port] = match                                                   ;
-  if (port !== undefined && (Number(port) > 65535 || port === "443")) return false;
-  const labels = (host.endsWith(".") ? host.slice(0, -1) : host).split(".");
-  if (!labels.every((label) => HOST_LABEL.test(label))) return false;
-  if (/^\d+$/.test(labels[labels.length - 1] ) || /^0x[0-9a-f]*$/.test(labels[labels.length - 1] )) return DOTTED_QUAD.test(host) && labels.every((label) => Number(label) <= 255);
-  return true;
-}
-
-const byKey = (a           , z           ) => (a.origin < z.origin ? -1 : a.origin > z.origin ? 1 : a.username < z.username ? -1 : a.username > z.username ? 1 : 0);
-
-function ownerLogins(scope                        )              {
-  const sealed              = [];
-  for (const [k, v] of scope ? visible(scope, "pws:") : []) {
-    const { o, u, s } = (v && typeof v === "object" ? v : {})                                             ;
-    if (typeof o !== "string" || typeof u !== "string" || typeof s !== "string" || !isSeal(s)) continue;
-    if (k !== `pws:${o}\n${u}` || !fillableOrigin(o) || escapedBytes(u) > LONGEST_USERNAME) continue;
-    sealed.push({ origin: o, username: u, sealed: s });
-  }
-  return sealed.sort(byKey);
-}
-
-const MOST_PENDING_LOGINS = 64;
-const LOGIN_SAVE_LIFETIME_MS = 10 * 60_000;
-
-function viewLogins(owners          , scopes                            )             {
-  let count = 0;
-  let bytes = 0;
-  let truncated = false;
-  const listed = [...new Set(owners)].sort().map((owner) => {
-    const logins              = [];
-    if (escapedBytes(owner) > LONGEST_OWNER_ESCAPED_BYTES) return { owner, logins };
-    for (const login of ownerLogins(scopes[`p:${owner}`])) {
-      const charge = escapedBytes(login.origin) + escapedBytes(login.username) + escapedBytes(login.sealed);
-      if (count >= MOST_LOGINS || bytes + charge > MOST_LOGIN_BYTES) {
-        truncated = true;
-        continue;
-      }
-      count += 1;
-      bytes += charge;
-      logins.push(login);
+function readingListItems(scope                        , pending                           = [], scopeName         )                        {
+  const byUrl = new Map                             ();
+  if (scope) {
+    for (const [k, v] of visible(scope, "rl:")) {
+      const item = v                    ;
+      const url = fromLegacy(k.slice(3));
+      if (!item || typeof item !== "object" || !isReadingListUrl(url)) continue;
+      const addedAt = typeof item.a === "number" && Number.isFinite(item.a) ? item.a : 0;
+      const readAt = typeof item.r === "number" && Number.isFinite(item.r) ? item.r : null;
+      byUrl.set(url, { url, title: str(item.t), addedAt, readAt });
     }
-    return { owner, logins };
-  });
-  return { owners: listed, truncated };
+  }
+  if (scopeName) {
+    for (const op of pending) {
+      if (op.scope !== scopeName) continue;
+      if (op.op === "remove") {
+        byUrl.delete(op.url);
+      } else if (isReadingListUrl(op.url)) {
+        const addedAt = typeof op.value.a === "number" && Number.isFinite(op.value.a) ? op.value.a : 0;
+        const readAt = typeof op.value.r === "number" && Number.isFinite(op.value.r) ? op.value.r : null;
+        byUrl.set(op.url, { url: op.url, title: str(op.value.t), addedAt, readAt });
+      }
+    }
+  }
+  return [...byUrl.values()]
+    .sort((a, z) => z.addedAt - a.addedAt || (a.url < z.url ? -1 : a.url > z.url ? 1 : 0))
+    .slice(0, MAX_READING_LIST_ITEMS);
+}
+
+                           
+                
+                             
+                                                   
+  
+
+function readingListAdapter(ctx                    )          {
+  return {
+    prefix: "rl:",
+    extract: (base, _queued, _now, _known, remote) => {
+      const ops = ctx.ops().filter((o) => o.scope === ctx.scope);
+      if (!ops.length) return { values: new Map(), ignore: () => true };
+      const values = new Map                 ();
+      const deletes = new Set        ();
+      const settled = new Set        ();
+      for (const o of ops) {
+        const key = `rl:${o.url}`;
+        if (o.op === "save") {
+          if (!isReadingListUrl(o.url)) {
+            settled.add(o.url);
+            continue;
+          }
+          const record = remote(key);
+          if (record !== null && record !== undefined && sameValue(record, o.value)) {
+            settled.add(o.url);
+            continue;
+          }
+          values.set(key, o.value);
+        } else {
+          if (remote(key) === null || remote(key) === undefined || base(key) === undefined) {
+            settled.add(o.url);
+            continue;
+          }
+          deletes.add(key);
+        }
+      }
+      for (const k of deletes) values.delete(k);
+      if (settled.size) ctx.drop(ctx.scope, settled);
+      return {
+        values,
+        republish: (k) => values.has(k),
+        ignore: (k) => !values.has(k) && !deletes.has(k),
+        published: (keys) => ctx.drop(ctx.scope, new Set([...keys].map((k) => k.slice(3)))),
+      };
+    },
+    apply: () => true,
+  };
+}
+
+function companionSaveReadingListItem(input                                                                         ) {
+  const c = loaded();
+  if (!liveProfiles(c.scopes.app).has(input.profile) || typeof input.u !== "string" || !isReadingListUrl(input.u)) return refused;
+  const scope = profileScope(dataOwner(c.scopes.app, input.profile));
+  const previous = c.readingList;
+  const list = (previous ?? []).filter((o) => !(o.scope === scope && o.url === input.u));
+  const addedAt = typeof input.a === "number" && Number.isFinite(input.a) ? input.a : Date.now();
+  const readAt = typeof input.r === "number" && Number.isFinite(input.r) ? input.r : null;
+  list.push({ scope, op: "save", url: input.u, value: { t: typeof input.t === "string" ? input.t : "", a: addedAt, r: readAt } });
+  c.readingList = list;
+  try {
+    const saved = save(true);
+    if (!saved) c.readingList = previous;
+    return { saved };
+  } catch (error) {
+    c.readingList = previous;
+    throw error;
+  }
+}
+
+function companionRemoveReadingListItem(input                                ) {
+  const c = loaded();
+  if (!liveProfiles(c.scopes.app).has(input.profile) || typeof input.u !== "string" || !isReadingListUrl(input.u)) return refused;
+  const scope = profileScope(dataOwner(c.scopes.app, input.profile));
+  const previous = c.readingList;
+  const list = (previous ?? []).filter((o) => !(o.scope === scope && o.url === input.u));
+  list.push({ scope, op: "remove", url: input.u });
+  c.readingList = list;
+  try {
+    const saved = save(true);
+    if (!saved) c.readingList = previous;
+    return { saved };
+  } catch (error) {
+    c.readingList = previous;
+    throw error;
+  }
 }
 
 });
@@ -2907,6 +2912,7 @@ const { fromLegacy } = __require("packages/sync/src/companion/legacy.ts");
 const { folderChildren } = __require("packages/sync/src/folders.ts");
 const { lastVisitOf } = __require("packages/sync/src/companion/adapters.ts");
 const { viewLogins } = __require("packages/sync/src/companion/logins.ts");
+const { readingListItems } = __require("packages/sync/src/companion/readingList.ts");
 const { themeOf } = __require("packages/sync/src/companion/theme.ts");
 
                                             
@@ -2937,6 +2943,7 @@ const MAX_BOOKMARK_DEPTH = 100;
                                                                      
                             
                          
+                                     
                       
   
                                                                                                                                               
@@ -3234,7 +3241,7 @@ function spaceOrder(app            , me        )           {
   return newest?.order ?? [];
 }
 
-function buildView(scopes                            , me        )       {
+function buildView(scopes                            , me        , pendingReadingList                           = [])       {
   const app = scopes.app;
   if (!app) return { devices: [], profiles: [], logins: [], loginsTruncated: false, search: null, look: null };
   const lastSeen = new Map                ();
@@ -3259,7 +3266,9 @@ function buildView(scopes                            , me        )       {
   const defaultId = defaultProfileId(profiles);
   const profileList                = [...profiles].map(([syncId, p]) => {
     const own = scopes[`p:${syncId}`];
-    const data = scopes[`p:${dataOwner(app, syncId)}`];
+    const owner = dataOwner(app, syncId);
+    const dataScope = `p:${owner}`;
+    const data = scopes[dataScope];
     return {
       syncId,
       name: str(p.n) || "Profile",
@@ -3272,7 +3281,8 @@ function buildView(scopes                            , me        )       {
       pinned: pinnedArea(own),
       bookmarks: bookmarkTree(data),
       history: historyList(data),
-      loginsOwner: dataOwner(app, syncId),
+      readingList: readingListItems(data, pendingReadingList, dataScope),
+      loginsOwner: owner,
     };
   });
   const rank = new Map(spaceOrder(app, me).map((id, i) => [id, i]));
@@ -3321,6 +3331,114 @@ function folderChildren(parentOf                     , keys          , fallback 
     else children.set(parentOf.get(key) , [key]);
   }
   return children;
+}
+
+});
+__define("packages/sync/src/companion/logins.ts", function (exports, __require) {
+  __export(exports, "LONGEST_SEALED", () => LONGEST_SEALED);
+  __export(exports, "LONGEST_USERNAME", () => LONGEST_USERNAME);
+  __export(exports, "LONGEST_PROFILE_ESCAPED_BYTES", () => LONGEST_PROFILE_ESCAPED_BYTES);
+  __export(exports, "LONGEST_OWNER_ESCAPED_BYTES", () => LONGEST_OWNER_ESCAPED_BYTES);
+  __export(exports, "MOST_LOGINS", () => MOST_LOGINS);
+  __export(exports, "MOST_LOGIN_BYTES", () => MOST_LOGIN_BYTES);
+  __export(exports, "ROW_OVERHEAD", () => ROW_OVERHEAD);
+  __export(exports, "INDEX_HEADER_BYTES", () => INDEX_HEADER_BYTES);
+  __export(exports, "MOST_INDEX_BYTES", () => MOST_INDEX_BYTES);
+  __export(exports, "escapedBytes", () => escapedBytes);
+  __export(exports, "isSeal", () => isSeal);
+  __export(exports, "fillableOrigin", () => fillableOrigin);
+  __export(exports, "MOST_PENDING_LOGINS", () => MOST_PENDING_LOGINS);
+  __export(exports, "LOGIN_SAVE_LIFETIME_MS", () => LOGIN_SAVE_LIFETIME_MS);
+  __export(exports, "viewLogins", () => viewLogins);
+const { visible } = __require("packages/sync/src/scope.ts");
+                                                   
+
+                                                                             
+                                                                    
+                                                                          
+
+const LONGEST_SEALED = 8192;
+const LONGEST_USERNAME = 512;
+const LONGEST_PROFILE_ESCAPED_BYTES = 384;
+const LONGEST_OWNER_ESCAPED_BYTES = 128;
+const MOST_LOGINS = 5000;
+const MOST_LOGIN_BYTES = 4 * 1024 * 1024;
+const ROW_OVERHEAD = 640;
+const INDEX_HEADER_BYTES = 1024;
+const MOST_INDEX_BYTES = MOST_LOGIN_BYTES + MOST_LOGINS * ROW_OVERHEAD + INDEX_HEADER_BYTES;
+
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function escapedBytes(text        )         {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit === 0x22 || unit === 0x5c || unit === 0x2f) bytes += 2;
+    else if (unit < 0x20 || unit === 0x2028 || unit === 0x2029) bytes += 6;
+    else if (unit < 0x80) bytes += 1;
+    else if (unit < 0x800) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      bytes += 4;
+      i += 1;
+    } else if (unit >= 0xd800 && unit <= 0xdfff) bytes += 6;
+    else bytes += 3;
+  }
+  return bytes;
+}
+
+const isSeal = (s        ) => s.length >= 4 && s.length <= LONGEST_SEALED && s.length % 4 === 0 && BASE64.test(s);
+
+const HOST_LABEL = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/;
+const DOTTED_QUAD = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/;
+const HTTPS_ORIGIN = /^https:\/\/([^/:@\s]{1,253})(?::([1-9]\d{0,4}))?$/;
+
+function fillableOrigin(origin        )          {
+  const match = HTTPS_ORIGIN.exec(origin);
+  if (!match) return false;
+  const [, host, port] = match                                                   ;
+  if (port !== undefined && (Number(port) > 65535 || port === "443")) return false;
+  const labels = (host.endsWith(".") ? host.slice(0, -1) : host).split(".");
+  if (!labels.every((label) => HOST_LABEL.test(label))) return false;
+  if (/^\d+$/.test(labels[labels.length - 1] ) || /^0x[0-9a-f]*$/.test(labels[labels.length - 1] )) return DOTTED_QUAD.test(host) && labels.every((label) => Number(label) <= 255);
+  return true;
+}
+
+const byKey = (a           , z           ) => (a.origin < z.origin ? -1 : a.origin > z.origin ? 1 : a.username < z.username ? -1 : a.username > z.username ? 1 : 0);
+
+function ownerLogins(scope                        )              {
+  const sealed              = [];
+  for (const [k, v] of scope ? visible(scope, "pws:") : []) {
+    const { o, u, s } = (v && typeof v === "object" ? v : {})                                             ;
+    if (typeof o !== "string" || typeof u !== "string" || typeof s !== "string" || !isSeal(s)) continue;
+    if (k !== `pws:${o}\n${u}` || !fillableOrigin(o) || escapedBytes(u) > LONGEST_USERNAME) continue;
+    sealed.push({ origin: o, username: u, sealed: s });
+  }
+  return sealed.sort(byKey);
+}
+
+const MOST_PENDING_LOGINS = 64;
+const LOGIN_SAVE_LIFETIME_MS = 10 * 60_000;
+
+function viewLogins(owners          , scopes                            )             {
+  let count = 0;
+  let bytes = 0;
+  let truncated = false;
+  const listed = [...new Set(owners)].sort().map((owner) => {
+    const logins              = [];
+    if (escapedBytes(owner) > LONGEST_OWNER_ESCAPED_BYTES) return { owner, logins };
+    for (const login of ownerLogins(scopes[`p:${owner}`])) {
+      const charge = escapedBytes(login.origin) + escapedBytes(login.username) + escapedBytes(login.sealed);
+      if (count >= MOST_LOGINS || bytes + charge > MOST_LOGIN_BYTES) {
+        truncated = true;
+        continue;
+      }
+      count += 1;
+      bytes += charge;
+      logins.push(login);
+    }
+    return { owner, logins };
+  });
+  return { owners: listed, truncated };
 }
 
 });
@@ -3391,6 +3509,61 @@ function themeOf(app            , syncId        , profileTheme         )        
   const dark = themeLookOf(t.dark, angles?.d ?? (t.dark                                       )?.angle ?? lightAngle);
   const mode = t.mode === "light" || t.mode === "dark" ? t.mode : "auto";
   return { colors, darkColors: colorsOf(t.dark), mode, look, dark };
+}
+
+});
+__define("packages/sync/src/companion/saves.ts", function (exports, __require) {
+  __export(exports, "queuedLogins", () => queuedLogins);
+  __export(exports, "pruneQueuedLogins", () => pruneQueuedLogins);
+  __export(exports, "companionSaveLogin", () => companionSaveLogin);
+                                                   
+const { loginsAdapter } = __require("packages/sync/src/companion/adapters.ts");
+const { escapedBytes, fillableOrigin, isSeal, LOGIN_SAVE_LIFETIME_MS, LONGEST_USERNAME, MOST_PENDING_LOGINS } = __require("packages/sync/src/companion/logins.ts");
+const { loaded, save } = __require("packages/sync/src/companion/state.ts");
+const { dataOwner, liveProfiles } = __require("packages/sync/src/companion/view.ts");
+
+const ownerScope = (syncId        ) => `p:${syncId}`;
+const refused = { saved: false, refused: true }         ;
+
+const queuedLogins = (c                , scope        ) =>
+  loginsAdapter({
+    scope,
+    saves: () => c.logins ?? [],
+    drop: (s, keys) => {
+      c.logins = (c.logins ?? []).filter((l) => l.scope !== s || !keys.has(l.key));
+    },
+  });
+
+function pruneQueuedLogins(c                , app            , now        ) {
+  const profiles = liveProfiles(app);
+  c.logins = (c.logins ?? []).filter(
+    (l) => now - l.at < LOGIN_SAVE_LIFETIME_MS && typeof l.profile === "string" && profiles.has(l.profile) && ownerScope(dataOwner(app, l.profile)) === l.scope,
+  );
+}
+
+function companionSaveLogin(input                                                                                                   ) {
+  const c = loaded();
+  const app = c.scopes.app;
+  if (!liveProfiles(app).has(input.profile)) return refused;
+  const { owner, origin, username, sealed } = input;
+  if (typeof owner !== "string" || typeof origin !== "string" || typeof username !== "string" || typeof sealed !== "string") return refused;
+  if (!fillableOrigin(origin) || escapedBytes(username) > LONGEST_USERNAME || !isSeal(sealed)) return refused;
+  const scope = ownerScope(dataOwner(app, input.profile));
+  if (scope !== ownerScope(owner)) return refused;
+  const key = `pws:${origin}\n${username}`;
+  const others = (c.logins ?? []).filter((l) => l.scope !== scope || l.key !== key);
+  if (others.length >= MOST_PENDING_LOGINS) return refused;
+  const previous = c.logins;
+  const at = typeof input.at === "number" && Number.isFinite(input.at) ? input.at : Date.now();
+  const seen = c.scopes[scope]?.records[key]?.h ?? null;
+  c.logins = [...others, { profile: input.profile, scope, key, value: { o: origin, u: username, s: sealed }, seen, at }];
+  let saved = false;
+  try {
+    saved = save(true);
+  } finally {
+    if (!saved) c.logins = previous;
+  }
+  return { saved };
 }
 
 });

@@ -1,4 +1,4 @@
-import { clampText, LONGEST_TITLE } from "../../lib/inputLimits.ts";
+import { clampText, LONGEST_TITLE, LONGEST_URL } from "../../lib/inputLimits.ts";
 import { TAB_ORIGINS, type BrowserTab, type TabOrigin } from "../tabs/tabModels.ts";
 import type { SqlDatabase, SqlValue } from "../../lib/sqlDatabase.ts";
 import { PENDING_CRASH_KEY } from "../../lib/crashReports.ts";
@@ -6,6 +6,22 @@ import { PENDING_CRASH_KEY } from "../../lib/crashReports.ts";
 export type VisitTransition = "typed" | "link" | "backForward" | "formSubmit" | "restored" | "other";
 
 export type Visit = { id: number; url: string; title: string; visitedAt: number; profileSyncId: string | null; transition: VisitTransition };
+
+export type ReadingListSyncState = "local" | "synced" | "pendingSave" | "pendingDelete";
+
+export type ReadingListRow = { url: string; profileScope: string; title: string; addedAt: number; readAt: number | null; syncState: ReadingListSyncState };
+
+const READING_LIST_SYNC_STATES: readonly ReadingListSyncState[] = ["local", "synced", "pendingSave", "pendingDelete"];
+
+const READING_LIST_COLUMNS = "url, profileScope, title, addedAt, readAt, syncState";
+
+const readingListSyncStateOf = (raw: string): ReadingListSyncState =>
+  (READING_LIST_SYNC_STATES as readonly string[]).includes(raw) ? (raw as ReadingListSyncState) : "local";
+
+const readingListRowOf = (row: Omit<ReadingListRow, "syncState"> & { syncState: string }): ReadingListRow => ({
+  ...row,
+  syncState: readingListSyncStateOf(row.syncState),
+});
 
 const TAB_COLUMNS =
   "id, url, title, created, lastActive, archivedAt, position, profileSyncId, faviconUrl, themeColorHex, snapshotFileName, origin, receivedKey, receivedFromDevice, pinnedKey";
@@ -332,4 +348,39 @@ export function readPreferences(db: SqlDatabase): Record<string, string> {
 export function writePreference(db: SqlDatabase, key: string, value: string | null) {
   if (value === null) db.run("DELETE FROM preferences WHERE key = ?", [key]);
   else db.run("INSERT OR REPLACE INTO preferences (key, value) VALUES (?, ?)", [key, value]);
+}
+
+export const readReadingListRows = (db: SqlDatabase, profileScope: string): ReadingListRow[] =>
+  db
+    .all<Omit<ReadingListRow, "syncState"> & { syncState: string }>(
+      `SELECT ${READING_LIST_COLUMNS} FROM reading_list WHERE profileScope = ? ORDER BY addedAt DESC, url ASC`,
+      [profileScope],
+    )
+    .map(readingListRowOf);
+
+export const upsertReadingListRow = (db: SqlDatabase, row: ReadingListRow) =>
+  db.run(`INSERT OR REPLACE INTO reading_list (${READING_LIST_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`, [
+    clampText(row.url, LONGEST_URL),
+    row.profileScope,
+    clampText(row.title, LONGEST_TITLE),
+    row.addedAt,
+    row.readAt,
+    row.syncState,
+  ]);
+
+export const deleteReadingListRow = (db: SqlDatabase, profileScope: string, url: string) =>
+  db.run("DELETE FROM reading_list WHERE profileScope = ? AND url = ?", [profileScope, url]);
+
+export function adoptUnassignedReadingList(db: SqlDatabase, profileScope: string): boolean {
+  if (!profileScope) return false;
+  const count = db.first<{ n: number }>("SELECT count(*) AS n FROM reading_list WHERE profileScope = ''")?.n ?? 0;
+  if (!count) return false;
+  db.transaction(() => {
+    db.run(
+      `INSERT OR IGNORE INTO reading_list (${READING_LIST_COLUMNS}) SELECT url, ?, title, addedAt, readAt, syncState FROM reading_list WHERE profileScope = ''`,
+      [profileScope],
+    );
+    db.run("DELETE FROM reading_list WHERE profileScope = ''");
+  });
+  return true;
 }

@@ -177,6 +177,26 @@ public final class SyncModule: Module {
       }
     }
 
+    AsyncFunction("saveReadingListItem") { (url: String, title: String, addedAt: Double, readAt: Double?, profileSyncId: String?, fromPrivateTab: Bool, promise: Promise) in
+      PageViewModule.main(promise) { () -> Bool in
+        guard !fromPrivateTab, PhoneBrowsingSource.isSyncable(url), let page = URL(string: url) else { return false }
+        return await PhoneSyncHost.shared.ready().saveReadingListItem(
+          url: page,
+          title: title,
+          addedAt: Date(timeIntervalSince1970: addedAt / 1000),
+          readAt: readAt.map { Date(timeIntervalSince1970: $0 / 1000) },
+          profileSyncId: profileSyncId
+        )
+      }
+    }
+
+    AsyncFunction("removeReadingListItem") { (url: String, profileSyncId: String?, promise: Promise) in
+      PageViewModule.main(promise) { () -> Bool in
+        guard PhoneBrowsingSource.isSyncable(url), let page = URL(string: url) else { return false }
+        return await PhoneSyncHost.shared.ready().removeReadingListItem(url: page, profileSyncId: profileSyncId)
+      }
+    }
+
     AsyncFunction("clearIncoming") {
       MainActor.assumeIsolated { PhoneSyncHost.shared.clearIncoming() }
     }.runOnQueue(.main)

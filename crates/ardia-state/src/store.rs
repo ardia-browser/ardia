@@ -77,6 +77,7 @@ struct Dirty {
     session: bool,
     downloads: bool,
     bookmarks: bool,
+    reading_list: bool,
     air_traffic: bool,
     typed_redirects: bool,
 }
@@ -87,13 +88,19 @@ impl Dirty {
             session: changes.persists_session(),
             downloads: changes.topics.intersects(Topics::DOWNLOADS),
             bookmarks: changes.topics.intersects(Topics::BOOKMARKS),
+            reading_list: changes.topics.intersects(Topics::READING_LIST),
             air_traffic: changes.topics.intersects(Topics::AIR_TRAFFIC),
             typed_redirects: changes.topics.intersects(Topics::TYPED_REDIRECTS),
         }
     }
 
     fn any(self) -> bool {
-        self.session || self.downloads || self.bookmarks || self.air_traffic || self.typed_redirects
+        self.session
+            || self.downloads
+            || self.bookmarks
+            || self.reading_list
+            || self.air_traffic
+            || self.typed_redirects
     }
 
     fn union(self, other: Dirty) -> Dirty {
@@ -101,6 +108,7 @@ impl Dirty {
             session: self.session || other.session,
             downloads: self.downloads || other.downloads,
             bookmarks: self.bookmarks || other.bookmarks,
+            reading_list: self.reading_list || other.reading_list,
             air_traffic: self.air_traffic || other.air_traffic,
             typed_redirects: self.typed_redirects || other.typed_redirects,
         }
@@ -184,7 +192,7 @@ pub fn load_state(
     options: LoadOptions,
     now: Millis,
 ) -> (BrowserState, LoadReport, SessionFiles) {
-    let (loaded, (downloads, refused), air_traffic, typed_redirects, bookmarks) =
+    let (loaded, (downloads, refused), air_traffic, typed_redirects, bookmarks, reading_list) =
         std::thread::scope(|scope| {
             let downloads = std::thread::Builder::new()
                 .name("ardia-load-downloads".into())
@@ -204,6 +212,15 @@ pub fn load_state(
                     documents::load_bookmarks(dir, now)
                         .into_iter()
                         .map(|(k, t)| (k, Arc::new(t)))
+                        .collect()
+                })
+                .ok();
+            let reading_list = std::thread::Builder::new()
+                .name("ardia-load-reading-list".into())
+                .spawn_scoped(scope, || {
+                    documents::load_reading_list(dir)
+                        .into_iter()
+                        .map(|(k, list)| (k, Arc::new(list)))
                         .collect()
                 })
                 .ok();
@@ -235,13 +252,30 @@ pub fn load_state(
                     .map(|(k, t)| (k, Arc::new(t)))
                     .collect(),
             };
-            (loaded, downloads, air_traffic, typed_redirects, bookmarks)
+            let reading_list = match reading_list {
+                Some(handle) => handle
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                None => documents::load_reading_list(dir)
+                    .into_iter()
+                    .map(|(k, list)| (k, Arc::new(list)))
+                    .collect(),
+            };
+            (
+                loaded,
+                downloads,
+                air_traffic,
+                typed_redirects,
+                bookmarks,
+                reading_list,
+            )
         });
     let mut state = loaded.value;
     state.downloads = Arc::new(downloads);
     state.air_traffic = Arc::new(air_traffic);
     state.typed_redirects = Arc::new(typed_redirects);
     state.bookmarks = Arc::new(bookmarks);
+    state.reading_list = Arc::new(reading_list);
     let mut files = loaded.files;
     files.downloads_aside = refused;
     (state, loaded.report, files)
@@ -575,6 +609,7 @@ impl BrowserStore {
                 session: true,
                 downloads: true,
                 bookmarks: true,
+                reading_list: true,
                 air_traffic: true,
                 typed_redirects: true,
             },
@@ -595,6 +630,7 @@ impl BrowserStore {
             && changes.cosmetic_only
             && !dirty.downloads
             && !dirty.bookmarks
+            && !dirty.reading_list
             && !dirty.air_traffic
             && !dirty.typed_redirects
         {
@@ -912,6 +948,17 @@ fn save_dirty(
                 .map(|_| ())
                 .map_err(|e| format!("bookmarks: {e}")),
             &mut failed.bookmarks,
+        );
+    }
+    if dirty.reading_list {
+        note(
+            documents::save_reading_list(
+                dir,
+                state.reading_list.iter().map(|(k, list)| (k, &**list)),
+            )
+            .map(|_| ())
+            .map_err(|e| format!("reading list: {e}")),
+            &mut failed.reading_list,
         );
     }
     if dirty.air_traffic {
@@ -1510,6 +1557,7 @@ mod fence_tests {
                 session: true,
                 downloads: true,
                 bookmarks: false,
+                reading_list: false,
                 air_traffic: false,
                 typed_redirects: false,
             },

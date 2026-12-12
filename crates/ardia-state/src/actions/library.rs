@@ -189,6 +189,97 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn save_reading_list_item(
+        &mut self,
+        profile: ProfileId,
+        url: String,
+        title: String,
+        added_at: Option<Millis>,
+        read_at: Option<Millis>,
+    ) -> Result<(), ActionError> {
+        if profile.is_incognito() {
+            return Ok(());
+        }
+        let added = added_at.unwrap_or(self.now);
+        if self
+            .s
+            .reading_list_of(&profile)
+            .and_then(|list| list.get(&url))
+            .is_some_and(|existing| {
+                let candidate =
+                    crate::reading_list::ReadingListItem::sanitized(&url, &title, added, read_at);
+                candidate.as_ref() == Some(existing)
+            })
+        {
+            return Ok(());
+        }
+        if crate::reading_list::is_web_url(&url) {
+            self.reading_list_mut(&profile)
+                .save(&url, &title, added, read_at);
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_reading_list_item(
+        &mut self,
+        profile: ProfileId,
+        url: String,
+    ) -> Result<(), ActionError> {
+        if profile.is_incognito() {
+            return Ok(());
+        }
+        if self
+            .s
+            .reading_list_of(&profile)
+            .is_none_or(|list| !list.contains(&url))
+        {
+            return Ok(());
+        }
+        self.reading_list_mut(&profile).remove(&url);
+        Ok(())
+    }
+
+    pub(super) fn set_reading_list_read(
+        &mut self,
+        profile: ProfileId,
+        url: String,
+        read_at: Option<Millis>,
+    ) -> Result<(), ActionError> {
+        if profile.is_incognito() {
+            return Ok(());
+        }
+        if self
+            .s
+            .reading_list_of(&profile)
+            .and_then(|list| list.get(&url))
+            .is_none_or(|existing| existing.read_at == read_at.map(|v| v.max(0)))
+        {
+            return Ok(());
+        }
+        self.reading_list_mut(&profile).set_read(&url, read_at);
+        Ok(())
+    }
+
+    pub(super) fn replace_reading_list(
+        &mut self,
+        profile: ProfileId,
+        items: Vec<crate::reading_list::ReadingListItem>,
+    ) -> Result<(), ActionError> {
+        if profile.is_incognito() {
+            return Ok(());
+        }
+        let next = crate::reading_list::ReadingList::from_items(items);
+        if self
+            .s
+            .reading_list_of(&profile)
+            .is_some_and(|existing| **existing == next)
+        {
+            return Ok(());
+        }
+        *self.reading_list_mut(&profile) = next;
+        Ok(())
+    }
+
     pub(super) fn clear_history(
         &mut self,
         profile: ProfileId,

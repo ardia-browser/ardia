@@ -13,6 +13,7 @@ use crate::omnibox::typed_redirects::{TypedRedirect, TypedRedirects};
 use crate::persistence::migrations::WRITTEN_SESSION_VERSION;
 use crate::persistence::session::SessionData;
 use crate::profiles::Profile;
+use crate::reading_list::ReadingList;
 use crate::settings::{AddressBar, Appearance, OnLaunch, Settings, SettingsMeta};
 use crate::shortcuts::{Platform, ShortcutMap, default_sources};
 use crate::splits::{MAX_SPLIT_PANES, SplitView};
@@ -76,6 +77,7 @@ pub struct BrowserState {
     pub downloads: Arc<DownloadList>,
     pub history: Arc<IndexMap<String, Arc<History>>>,
     pub bookmarks: Arc<IndexMap<String, Arc<BookmarkTree>>>,
+    pub reading_list: Arc<IndexMap<String, Arc<ReadingList>>>,
     pub typed_redirects: Arc<TypedRedirects>,
     pub air_traffic: Arc<AirTrafficConfig>,
     pub cleared: Arc<IndexMap<WindowId, ClearedTabs>>,
@@ -231,6 +233,7 @@ impl BrowserState {
             downloads: _,
             history: _,
             bookmarks,
+            reading_list,
             typed_redirects: _,
             air_traffic: _,
             cleared,
@@ -252,6 +255,7 @@ impl BrowserState {
             && Arc::ptr_eq(settings_meta, &other.settings_meta)
             && *last_profile_id == other.last_profile_id
             && Arc::ptr_eq(bookmarks, &other.bookmarks)
+            && Arc::ptr_eq(reading_list, &other.reading_list)
             && Arc::ptr_eq(cleared, &other.cleared)
             && Arc::ptr_eq(private_site_mutes, &other.private_site_mutes)
             && Arc::ptr_eq(persisted, &other.persisted)
@@ -1070,6 +1074,10 @@ impl BrowserState {
 
     pub fn bookmarks_of(&self, profile: &ProfileId) -> Option<&Arc<BookmarkTree>> {
         self.bookmarks.get(&self.engine_profile(profile))
+    }
+
+    pub fn reading_list_of(&self, profile: &ProfileId) -> Option<&Arc<ReadingList>> {
+        self.reading_list.get(&self.engine_profile(profile))
     }
 
     pub fn suggestion_history(&self, profile: &ProfileId) -> Option<&Arc<History>> {

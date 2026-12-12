@@ -2,7 +2,7 @@ import type { SqlDatabase } from "../../lib/sqlDatabase.ts";
 
 export const DATABASE_FILE = "browser.db";
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 const MIGRATIONS: Record<number, string[]> = {
   0: [
@@ -27,6 +27,10 @@ const MIGRATIONS: Record<number, string[]> = {
       "INSERT OR IGNORE INTO share_add_acknowledgements (key) VALUES (OLD.receivedKey); END",
   ],
   3: ["ALTER TABLE share_add_acknowledgements ADD COLUMN acknowledgedAt INTEGER"],
+  4: [
+    "CREATE TABLE reading_list (url TEXT NOT NULL, profileScope TEXT NOT NULL, title TEXT NOT NULL, addedAt INTEGER NOT NULL, readAt INTEGER, syncState TEXT NOT NULL DEFAULT 'local', PRIMARY KEY (profileScope, url))",
+    "CREATE INDEX reading_list_profile_addedAt ON reading_list(profileScope, addedAt DESC)",
+  ],
 };
 
 export type MigrationResult = { from: number; to: number } | { refused: number };

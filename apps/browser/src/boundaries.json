@@ -1909,6 +1909,14 @@
       ]
     },
     {
+      "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/reading_list.rs#ReadingListAdapter",
+      "source": "sync",
+      "guard": "Accepts http/https URLs up to MAX_URL_CHARS via is_web_url, clamps title length, validates finite timestamps, and stores in ReadingList without opening pages on receipt",
+      "checks": [
+        "crates/ardia-app/src/sync_engine/adapters/reading_list.rs#impl Adapter for ReadingListAdapter"
+      ]
+    },
+    {
       "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/mod.rs#FromSession",
       "source": "sync",
       "guard": "Wraps another adapter and adds no decoding of its own",

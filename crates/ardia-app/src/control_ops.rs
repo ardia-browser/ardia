@@ -382,6 +382,7 @@ fn internal_page(url: &str) -> bool {
         Some(
             ardia_ui::pages::InternalPage::History { .. }
                 | ardia_ui::pages::InternalPage::Bookmarks { .. }
+                | ardia_ui::pages::InternalPage::ReadingList { .. }
                 | ardia_ui::pages::InternalPage::Downloads
         )
     )
@@ -859,6 +860,7 @@ pub(crate) mod tests {
             || url == "about:blank"
             || url.starts_with("ardia://history")
             || url.starts_with("ardia://bookmarks")
+            || url.starts_with("ardia://reading-list")
             || url.starts_with("ardia://downloads")
             || ["http:", "https:", "file:"]
                 .iter()

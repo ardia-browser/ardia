@@ -52,6 +52,7 @@ pub fn app_menu(state: &BrowserState, window: &BrowserWindow) -> Vec<MenuEntry> 
         item(state, Command::NewIncognitoWindow, "eyeglasses"),
         MenuEntry::Separator,
         item(state, Command::ShowHistory, "clock"),
+        item(state, Command::ShowReadingList, "eyeglasses"),
         item(state, Command::Downloads, "arrow.down.circle"),
         item(state, Command::ManageExtensions, "puzzlepiece.extension"),
         MenuEntry::Separator,

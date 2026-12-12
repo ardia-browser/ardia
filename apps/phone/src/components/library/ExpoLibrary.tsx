@@ -32,6 +32,8 @@ import {
 import type { BookmarkItem } from "../../platform/sync";
 import { copyLink } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
+import { readingListMatches, readingListSections, type ReadingListItem } from "../../state/library/readingList";
+import { openReadingListItem, removeFromReadingList, toggleReadingListRead, useReadingListItems } from "../../state/library/readingListStore";
 import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
 import { clockTime, downloadSubtitle, FILE_SYMBOLS } from "../../state/library/libraryText";
 import { eagerSections, LIST_PAGE_ROWS, sectionOverscan, sectionsWithin, sheetWasSlow } from "../../lib/sectionWindow";
@@ -111,7 +113,16 @@ export function LibraryNavigation() {
     section === "history" ? null : bouncesWhenLong(),
     prompt ? searchable(searchText, { placement: "navigationBarDrawer", prompt, onChange: setQuery }) : null,
   );
-  const content = section === "history" ? <HistoryContent query={query} page={page} /> : section === "bookmarks" ? <BookmarksContent query={query} page={page} /> : <DownloadsContent page={page} />;
+  const content =
+    section === "history" ? (
+      <HistoryContent query={query} page={page} />
+    ) : section === "bookmarks" ? (
+      <BookmarksContent query={query} page={page} />
+    ) : section === "readingList" ? (
+      <ReadingListContent query={query} page={page} />
+    ) : (
+      <DownloadsContent page={page} />
+    );
   return (
     <NavigationStack path={path} onPathChange={followLibraryPath}>
       <Toolbar>
@@ -360,6 +371,67 @@ function BookmarkFolderPage({ folderKey }: { folderKey: string }) {
     <List modifiers={listModifiers(page)}>
       <BookmarkGroup title={null} items={children} />
     </List>
+  );
+}
+
+function ReadingListContent({ query, page }: { query: string; page: PageModifiers }) {
+  const items = useReadingListItems();
+  const trimmed = query.trim();
+  const matches = useMemo(() => (trimmed ? readingListMatches(items, trimmed) : null), [items, trimmed]);
+  const sections = useMemo(() => readingListSections(items), [items]);
+  if (!items.length) return <ContentUnavailableView title="Reading List is Empty" systemImage="eyeglasses" description="Pages you add to your Reading List show up here." modifiers={page} />;
+  if (matches && !matches.length) return noResults(trimmed, page);
+  return (
+    <List modifiers={listModifiers(page)}>
+      {matches ? (
+        <ReadingListGroup title={null} items={matches} />
+      ) : (
+        sections.map((section) => <ReadingListGroup key={section.id} title={section.title} items={section.items} />)
+      )}
+    </List>
+  );
+}
+
+function ReadingListGroup({ title, items }: { title: string | null; items: readonly ReadingListItem[] }) {
+  return (
+    <LibraryCard title={title}>
+      {items.map((item) => (
+        <ReadingListRow key={item.url} item={item} />
+      ))}
+    </LibraryCard>
+  );
+}
+
+function ReadingListRow({ item }: { item: ReadingListItem }) {
+  const unread = item.readAt === null;
+  const toggleRead = () => toggleReadingListRead(item);
+  const remove = () => removeFromReadingList(item.url);
+  return (
+    <SwipeActions modifiers={ROW_CHROME}>
+      <ContextMenu>
+        <ContextMenu.Trigger>
+          <ListRow
+            title={item.title || item.url}
+            subtitle={historyHost(item.url)}
+            leading={{ favicon: { url: item.url } }}
+            hint="Opens the page."
+            rowModifiers={[padding({ vertical: L.rowPadding })]}
+            onPress={opensPage(() => openReadingListItem(item.url, item.title))}
+          />
+        </ContextMenu.Trigger>
+        <ContextMenu.Items>
+          <Button label={unread ? "Mark as Read" : "Mark as Unread"} systemImage={unread ? "checkmark.circle" : "eyeglasses"} onPress={toggleRead} />
+          {shareable(item.url) ? <LinkMenuItems url={item.url} onCopy={() => copyLink(item.url)} /> : null}
+          <Button label="Delete" systemImage="trash" role="destructive" onPress={remove} />
+        </ContextMenu.Items>
+      </ContextMenu>
+      <SwipeActions.Actions edge="leading">
+        <Button label={unread ? "Read" : "Unread"} onPress={toggleRead} modifiers={[tint(PlatformColor("systemBlue"))]} />
+      </SwipeActions.Actions>
+      <SwipeActions.Actions edge="trailing">
+        <Button label="Delete" role="destructive" onPress={remove} />
+      </SwipeActions.Actions>
+    </SwipeActions>
   );
 }
 

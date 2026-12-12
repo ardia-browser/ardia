@@ -631,6 +631,26 @@ pub enum Action {
         profile: ProfileId,
         entries: Vec<crate::history::HistoryEntry>,
     },
+    SaveReadingListItem {
+        profile: ProfileId,
+        url: String,
+        title: String,
+        added_at: Option<Millis>,
+        read_at: Option<Millis>,
+    },
+    RemoveReadingListItem {
+        profile: ProfileId,
+        url: String,
+    },
+    SetReadingListRead {
+        profile: ProfileId,
+        url: String,
+        read_at: Option<Millis>,
+    },
+    ReplaceReadingList {
+        profile: ProfileId,
+        items: Vec<crate::reading_list::ReadingListItem>,
+    },
     AddBookmark {
         profile: ProfileId,
         parent: Option<BookmarkId>,

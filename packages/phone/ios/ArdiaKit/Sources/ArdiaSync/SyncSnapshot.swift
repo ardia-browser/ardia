@@ -62,12 +62,13 @@ public struct SyncedProfile: Codable, Equatable, Hashable, Identifiable, Sendabl
   public var pinned: PinnedArea
   public var bookmarks: [BookmarkItem]
   public var history: [HistoryItem]
+  public var readingList: [ReadingListItem]
   public var sendTargets: [String]?
   public var loginsOwner: String?
 
   public var id: String { syncId }
 
-  public init(syncId: String, name: String, color: String?, icon: String?, isDefault: Bool, theme: SyncedTheme?, deviceTabs: [DeviceTabs], pinned: PinnedArea, bookmarks: [BookmarkItem], history: [HistoryItem], sendTargets: [String]? = nil, loginsOwner: String? = nil) {
+  public init(syncId: String, name: String, color: String?, icon: String?, isDefault: Bool, theme: SyncedTheme?, deviceTabs: [DeviceTabs], pinned: PinnedArea, bookmarks: [BookmarkItem], history: [HistoryItem], readingList: [ReadingListItem] = [], sendTargets: [String]? = nil, loginsOwner: String? = nil) {
     self.syncId = syncId
     self.name = name
     self.color = color
@@ -78,8 +79,30 @@ public struct SyncedProfile: Codable, Equatable, Hashable, Identifiable, Sendabl
     self.pinned = pinned
     self.bookmarks = bookmarks
     self.history = history
+    self.readingList = readingList
     self.sendTargets = sendTargets
     self.loginsOwner = loginsOwner
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case syncId, name, color, icon, isDefault, theme, deviceTabs, pinned, bookmarks, history, readingList, sendTargets, loginsOwner
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    syncId = try container.decode(String.self, forKey: .syncId)
+    name = try container.decode(String.self, forKey: .name)
+    color = try container.decodeIfPresent(String.self, forKey: .color)
+    icon = try container.decodeIfPresent(String.self, forKey: .icon)
+    isDefault = try container.decode(Bool.self, forKey: .isDefault)
+    theme = try container.decodeIfPresent(SyncedTheme.self, forKey: .theme)
+    deviceTabs = try container.decode([DeviceTabs].self, forKey: .deviceTabs)
+    pinned = try container.decode(PinnedArea.self, forKey: .pinned)
+    bookmarks = try container.decode([BookmarkItem].self, forKey: .bookmarks)
+    history = try container.decode([HistoryItem].self, forKey: .history)
+    readingList = try container.decodeIfPresent([ReadingListItem].self, forKey: .readingList) ?? []
+    sendTargets = try container.decodeIfPresent([String].self, forKey: .sendTargets)
+    loginsOwner = try container.decodeIfPresent(String.self, forKey: .loginsOwner)
   }
 }
 
@@ -314,6 +337,22 @@ public struct HistoryItem: Codable, Equatable, Hashable, Identifiable, Sendable 
     self.title = title
     self.visits = visits
     self.lastVisit = lastVisit
+  }
+}
+
+public struct ReadingListItem: Codable, Equatable, Hashable, Identifiable, Sendable {
+  public var url: String
+  public var title: String
+  public var addedAt: Date
+  public var readAt: Date?
+
+  public var id: String { url }
+
+  public init(url: String, title: String, addedAt: Date, readAt: Date? = nil) {
+    self.url = url
+    self.title = title
+    self.addedAt = addedAt
+    self.readAt = readAt
   }
 }
 

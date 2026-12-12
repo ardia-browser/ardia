@@ -807,6 +807,7 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
     }
     tab_items.extend([
         sep(),
+        command("Add to Reading List", "addToReadingList").item(),
         command("Rename…", "renameTab").item(),
         command("Change Icon…", "changeTabIcon").item(),
         command("Mute Tab", "toggleMute").item(),
@@ -826,6 +827,9 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
                 .key("b", OPT | CMD)
                 .item(),
             command("Export Bookmarks…", "exportBookmarks").item(),
+            sep(),
+            command("Add to Reading List", "addToReadingList").item(),
+            command("Show Reading List", "showReadingList").item(),
         ]
         .into_iter()
         .chain(bookmark_lists(&context.bookmarks))
@@ -840,9 +844,11 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
         command("Clear Browsing Data…", "clearBrowsingData")
             .key(BACKSPACE, SHIFT | CMD)
             .item(),
-        sep(),
-        header("Recently Closed"),
     ];
+    if context.bookmarks_hidden {
+        history_items.push(command("Show Reading List", "showReadingList").item());
+    }
+    history_items.extend([sep(), header("Recently Closed")]);
     if context.recently_closed.is_empty() {
         history_items.push(header("Empty"));
     } else {

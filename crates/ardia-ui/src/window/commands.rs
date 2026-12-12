@@ -1313,6 +1313,23 @@ impl BrowserWindowView {
                 crate::pages::history::request_search_focus(&self.window_id);
             }
             Command::ManageBookmarks => self.open_internal(PageKind::Bookmarks, window, cx),
+            Command::ShowReadingList => {
+                self.open_internal(PageKind::ReadingList, window, cx);
+                crate::pages::reading_list::request_search_focus(&self.window_id);
+            }
+            Command::AddToReadingList => {
+                let Some(tab) = self.state.active_tab(window_id.as_str()).cloned() else {
+                    return;
+                };
+                for action in crate::pages::reading_list::toggle_actions(
+                    &self.state,
+                    window_id,
+                    &tab,
+                    ardia_state::store::now_ms(),
+                ) {
+                    self.dispatch(action, window, cx);
+                }
+            }
             Command::ToggleSidebar => {
                 if !self.dismiss_full_screen_peek(window, cx) {
                     self.dispatch(Action::ToggleSidebar { window: window_id }, window, cx)

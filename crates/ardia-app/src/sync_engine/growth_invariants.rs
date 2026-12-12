@@ -1674,6 +1674,7 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         "otab:",
         "bm:",
         "h:",
+        "rl:",
         "tabs:",
         "send:",
         "pws:",
@@ -1710,6 +1711,15 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         .dispatch(Action::UpdateSettings {
             patch: SettingsPatch::new().set("searchEngine", "duckduckgo"),
             from_sync: false,
+        })
+        .unwrap();
+    a.store
+        .dispatch(Action::SaveReadingListItem {
+            profile: default.clone(),
+            url: "https://read-local.example.com/".into(),
+            title: "Local Read".into(),
+            added_at: None,
+            read_at: None,
         })
         .unwrap();
     let window = a
@@ -1818,6 +1828,10 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         (
             "h:https://hist99.example.com/".into(),
             json!({ "t": "H99", "n": 1, "vt": [now_ts] }),
+        ),
+        (
+            "rl:https://read99.example.com/".into(),
+            json!({ "t": "R99", "a": now_ts, "r": null }),
         ),
         ("tabs:REMOTE".into(), json!({ "n": "Remote", "tabs": [] })),
         (

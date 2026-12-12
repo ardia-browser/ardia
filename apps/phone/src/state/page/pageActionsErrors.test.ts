@@ -24,6 +24,9 @@ function loadActions({
   const storedRequests: Array<{ pageId: string; request: unknown }> = [];
   const reloads: string[] = [];
   const visitCalls: Array<{ pageId: string; token: string }> = [];
+  const savedReadingList = new Set<string>();
+  const toasts: Array<{ title: string; icon?: string; action?: { label: string; run: () => void } }> = [];
+  const openedLibrary: string[] = [];
   let onlineListener: (() => void) | null = null;
   let activeRequest: { id: string } | null = initialRequest ?? null;
 
@@ -53,7 +56,7 @@ function loadActions({
       supportsHomeScreenPinning: () => false,
     },
     "../../lib/sharedWords": {
-      actionWords: {},
+      actionWords: { show: "Show" },
       blockingWords: { enabledToast: () => "", disabledToast: () => "" },
     },
     "../app/haptics": { haptic: () => undefined },
@@ -76,8 +79,19 @@ function loadActions({
       closeLibrary: () => undefined,
       hasBookmark: () => false,
       libraryBack: () => false,
+      openLibrary: (section: string) => openedLibrary.push(section),
       removeBookmarkByUrl: () => undefined,
       useLibrary: { getState: () => ({ open: false }) },
+    },
+    "../library/readingListStore": {
+      addToReadingList: (url: string, _title: string, isPrivate: boolean) => {
+        if (isPrivate) return "invalid";
+        if (savedReadingList.has(url)) return "alreadySaved";
+        savedReadingList.add(url);
+        return "added";
+      },
+      isUrlInReadingList: (url: string) => savedReadingList.has(url),
+      removeFromReadingList: (url: string) => savedReadingList.delete(url),
     },
     "../pages/store": {
       listenToPages: () => () => undefined,
@@ -116,7 +130,10 @@ function loadActions({
     },
     "../tabs/tabsState": { findTab: (state: { open: typeof tabs; privates: typeof tabs }, id: string) => [...state.open, ...state.privates].find((t) => t.id === id) },
     "../tabs/tabModels": { isSyncableUrl: () => true },
-    "../toasts/store": { showToast: () => undefined },
+    "../toasts/store": {
+      showToast: (card: string | { title: string; icon?: string; action?: { label: string; run: () => void } }, icon?: string, _duration?: number, action?: { label: string; run: () => void }) =>
+        toasts.push(typeof card === "string" ? { title: card, icon, action } : card),
+    },
     "./linkCopy": { linkToCopy: () => ({ text: "", acknowledgement: "" }) },
     "./menuTiming": { endMenuTiming: () => undefined, markMenuPhase: () => undefined, markMenuPressed: () => undefined },
     "./findTiming": { markFindPhase: () => undefined, markFindPressed: () => undefined },
@@ -173,11 +190,15 @@ function loadActions({
       visitDespiteCertificate: (tabId: string, token: string) => void;
       retryPageByPerson: (tabId: string) => void;
       retryWhenOnline: (tabId: string) => () => void;
+      toggleCurrentInReadingList: () => void;
     },
     counts,
     storedRequests,
     reloads,
     visitCalls,
+    savedReadingList,
+    toasts,
+    openedLibrary,
     triggerOnline: () => onlineListener?.(),
     getActiveRequest: () => activeRequest,
   };
@@ -244,4 +265,25 @@ test("visitDespiteCertificate and retryPageByPerson count only non-private accep
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(refused.visitCalls, [{ pageId: normal.id, token: "tok-stale" }]);
   assert.deepEqual(refused.counts, []);
+});
+
+test("toggleCurrentInReadingList adds and removes normal pages with toasts and ignores private tabs", () => {
+  const normal = { id: "t1", url: "https://read.example/post", title: "Post", isPrivate: false };
+  const h = loadActions({ tabs: [normal] });
+  h.actions.toggleCurrentInReadingList();
+  assert.equal(h.savedReadingList.has(normal.url), true);
+  assert.equal(h.toasts[0]?.title, "Added to Reading List");
+  assert.equal(h.toasts[0]?.action?.label, "Show");
+  h.toasts[0]?.action?.run();
+  assert.deepEqual(h.openedLibrary, ["readingList"]);
+
+  h.actions.toggleCurrentInReadingList();
+  assert.equal(h.savedReadingList.has(normal.url), false);
+  assert.equal(h.toasts[1]?.title, "Removed from Reading List");
+
+  const priv = { id: "p1", url: "https://read.example/secret", title: "Secret", isPrivate: true };
+  const privateHarness = loadActions({ tabs: [priv] });
+  privateHarness.actions.toggleCurrentInReadingList();
+  assert.equal(privateHarness.savedReadingList.size, 0);
+  assert.deepEqual(privateHarness.toasts, []);
 });

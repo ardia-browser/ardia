@@ -791,7 +791,7 @@ test("high-frequency deck, start, Reader, mini player and Duo chrome controls di
     react,
     "react-native": { StyleSheet: { create: <T,>(s: T) => s }, View },
     "react-native-reanimated": { __esModule: true, default: { View: AnimatedView } },
-    "../../lib/sharedWords": { actionWords: { more: "More" }, destinationWords: { archive: "Archive", bookmarks: "Bookmarks", downloads: "Downloads", history: "History", settings: "Settings", spaces: "Spaces" } },
+    "../../lib/sharedWords": { actionWords: { more: "More" }, destinationWords: { archive: "Archive", bookmarks: "Bookmarks", readingList: "Reading List", downloads: "Downloads", history: "History", settings: "Settings", spaces: "Spaces" } },
     "../../state/app/haptics": { haptics: { barPress: () => undefined } },
     "../../state/browse/store": { openArchive: () => undefined, openSpaces: () => undefined },
     "../../state/library/store": { openLibraryFromDeck: () => undefined },

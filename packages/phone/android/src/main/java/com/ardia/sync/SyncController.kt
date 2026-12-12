@@ -252,6 +252,24 @@ class SyncController(
         pinned
     }
 
+    suspend fun saveReadingListItem(url: String, title: String, addedAt: Long, readAt: Long?, profileSyncId: String? = null, fromPrivateTab: Boolean = false): Boolean = onSyncThread { current ->
+        val saved = current.saveReadingListItem(url, title, addedAt, readAt, profileSyncId, fromPrivateTab)
+        if (saved) {
+            publish()
+            if (!current.isDemo) requestCycle()
+        }
+        saved
+    }
+
+    suspend fun removeReadingListItem(url: String, profileSyncId: String? = null): Boolean = onSyncThread { current ->
+        val removed = current.removeReadingListItem(url, profileSyncId)
+        if (removed) {
+            publish()
+            if (!current.isDemo) requestCycle()
+        }
+        removed
+    }
+
     suspend fun backgroundCycle(): Boolean = onSyncThread(onCancel = SyncDevice::cancelCoordination) { current ->
         val updated = running { current.backgroundCycle() }
         announce(current.takeReceived())

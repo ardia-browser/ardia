@@ -8,7 +8,7 @@ import { NativeGlyph } from "../ui/Symbol";
 import { screenReaderActions } from "../ui/screenReaderActions";
 import { libraryLayout as L, librarySegmentAt, librarySwitcherShowsName, type LibrarySwitcherFrame } from "./listSheetTokens";
 
-export const LIBRARY_SECTION_SYMBOLS: Record<LibrarySection, SymbolName> = { history: "clockArrow", bookmarks: "star", downloads: "arrowDownCircle" };
+export const LIBRARY_SECTION_SYMBOLS: Record<LibrarySection, SymbolName> = { history: "clockArrow", bookmarks: "star", readingList: "eyeglasses", downloads: "arrowDownCircle" };
 
 export type LibrarySwitcherChrome = "toolbar" | "drawn";
 

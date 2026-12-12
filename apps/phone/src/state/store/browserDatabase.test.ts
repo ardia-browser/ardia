@@ -7,15 +7,19 @@ import { createHistoryLog } from "../history/historyLog.ts";
 import { parsePreferences } from "../settings/preferences.ts";
 import type { BrowserTab } from "../tabs/tabModels.ts";
 import {
+  adoptUnassignedReadingList,
   countArchivedTabs,
   deleteArchivedTabs,
+  deleteReadingListRow,
   expiredArchivedIds,
   knownReceivedKeys,
   readArchivedTabs,
   readOpenTabs,
   readPreference,
   readPreferences,
+  readReadingListRows,
   readTabState,
+  upsertReadingListRow,
   writeTabState,
   searchArchivedTabs,
   writePreference,
@@ -52,7 +56,7 @@ function fresh() {
 test("both phones use the same browser tables, and migrating twice is a no-op", () => {
   const db = fresh();
   const tables = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((r) => r.name);
-  assert.deepEqual(tables, ["preferences", "share_add_acknowledgements", "tab_state", "tabs", "visits"]);
+  assert.deepEqual(tables, ["preferences", "reading_list", "share_add_acknowledgements", "tab_state", "tabs", "visits"]);
   assert.deepEqual(migrate(db), { from: SCHEMA_VERSION, to: SCHEMA_VERSION });
 });
 
@@ -218,4 +222,26 @@ test("forgetting a search that matches more urls than one delete statement binds
   assert.equal(log.forget((url) => url.includes("otters")), 1201);
   assert.equal(log.search("otters", 2000).length, 0);
   assert.deepEqual(log.search("", 2000).map((visit) => visit.url), ["https://site.example/"]);
+});
+
+test("reading list rows migrate from v2, clamp titles, round-trip, and adopt unassigned local rows", () => {
+  const old = nodeDatabase();
+  old.exec("CREATE TABLE tabs (id TEXT PRIMARY KEY NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, created INTEGER NOT NULL, lastActive INTEGER NOT NULL, archivedAt INTEGER, position REAL NOT NULL, profileSyncId TEXT, faviconUrl TEXT, themeColorHex TEXT, snapshotFileName TEXT, origin TEXT NOT NULL, receivedKey TEXT, receivedFromDevice TEXT, pinnedKey TEXT)");
+  old.exec("PRAGMA user_version = 2");
+  assert.deepEqual(migrate(old), { from: 2, to: SCHEMA_VERSION });
+
+  upsertReadingListRow(old, { url: "https://a.example/", profileScope: "", title: "t".repeat(2000), addedAt: 100, readAt: null, syncState: "local" });
+  upsertReadingListRow(old, { url: "https://b.example/", profileScope: "", title: "Second", addedAt: 200, readAt: 250, syncState: "local" });
+  upsertReadingListRow(old, { url: "https://b.example/", profileScope: "p1", title: "Remote Second", addedAt: 300, readAt: null, syncState: "synced" });
+  assert.equal(readReadingListRows(old, "").find((row) => row.url === "https://a.example/")!.title.length, 1024);
+
+  assert.equal(adoptUnassignedReadingList(old, "p1"), true);
+  assert.equal(adoptUnassignedReadingList(old, "p1"), false);
+  assert.deepEqual(readReadingListRows(old, ""), []);
+  assert.deepEqual(
+    readReadingListRows(old, "p1").map((row) => [row.url, row.title.slice(0, 6), row.syncState]),
+    [["https://b.example/", "Remote", "synced"], ["https://a.example/", "tttttt", "local"]],
+  );
+  deleteReadingListRow(old, "p1", "https://a.example/");
+  assert.deepEqual(readReadingListRows(old, "p1").map((row) => row.url), ["https://b.example/"]);
 });

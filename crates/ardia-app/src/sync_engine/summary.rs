@@ -210,6 +210,7 @@ pub(super) fn oversized_by_kind(doc: &SyncDoc, scopes: &Scopes) -> BTreeMap<&'st
                 (Some("prof" | "pth" | "pta" | "ptab"), _) => "space",
                 (Some("bm"), _) => "bookmark",
                 (Some("h"), _) => "history item",
+                (Some("rl"), _) => "reading list item",
                 (Some("pin" | "pinn"), _) => "pinned item",
                 (Some("send"), _) => "sent tab",
                 (Some("dev"), _) => "device",

@@ -5050,6 +5050,81 @@ export default function Faces(_props: any, _cx: any) {
     const STRIP_FRAME: (u32, u32) = (1280, 120);
     const LEGIBLE_FAVICON: f32 = 2.0;
 
+    fn shoot_reading_list() {
+        let profile = ardia_state::ProfileId::default_profile();
+        let seed_items = [
+            (
+                "https://www.rust-lang.org/learn",
+                "Learn Rust — Systems Programming",
+                1_700_000_300_000,
+                None,
+            ),
+            (
+                "https://developer.apple.com/design/human-interface-guidelines/",
+                "Human Interface Guidelines",
+                1_700_000_200_000,
+                None,
+            ),
+            (
+                "https://webkit.org/blog/",
+                "WebKit Feature Status and Release Notes",
+                1_700_000_100_000,
+                Some(1_700_000_150_000),
+            ),
+            (
+                "https://developer.android.com/design/ui/mobile",
+                "Material 3 Mobile Design Guidelines",
+                1_700_000_050_000,
+                Some(1_700_000_090_000),
+            ),
+        ];
+
+        for (name, appearance, populate) in [
+            ("reading-list-light", "light", true),
+            ("reading-list-dark", "dark", true),
+            ("reading-list-empty", "light", false),
+        ] {
+            let mut shot = Shot::open(|host, window| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", appearance),
+                    from_sync: false,
+                });
+                if populate {
+                    for (url, title, added_at, read_at) in seed_items {
+                        host.dispatch(Action::SaveReadingListItem {
+                            profile: profile.clone(),
+                            url: url.into(),
+                            title: title.into(),
+                            added_at: Some(added_at),
+                            read_at,
+                        });
+                    }
+                }
+                let tab = host
+                    .store()
+                    .dispatch(Action::NewTab {
+                        window: window.clone(),
+                        tab: NewTab {
+                            url: Some("ardia://reading-list".into()),
+                            ..NewTab::default()
+                        },
+                    })
+                    .expect("reading list tab")
+                    .tab
+                    .expect("tab id");
+                host.dispatch(Action::UpdatePage {
+                    tab: tab.clone(),
+                    update: ardia_state::actions::PageUpdate {
+                        title: Some("Reading List".into()),
+                        ..Default::default()
+                    },
+                });
+                host.dispatch(Action::ActivateTab { tab });
+            });
+            shot.save(name, 0, 760);
+        }
+    }
+
     pub fn main() {
         if std::env::var_os("ARDIA_SHOTS").is_none() {
             eprintln!("shots: set ARDIA_SHOTS=<dir> and ARDIA_SHOT_LABEL=<label> to render them");
@@ -5230,6 +5305,7 @@ export default function Faces(_props: any, _cx: any) {
                 "classic-strip-peek",
                 film_the_classic_strip_peeking_from_the_top_edge,
             ),
+            ("reading-list", shoot_reading_list),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
             for &(name, film) in films {

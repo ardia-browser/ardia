@@ -595,7 +595,7 @@ test("DeckHeader registers screen hit bounds accurately in native BarGlassGroup 
       react: runtime.react,
       "react-native": { StyleSheet: { create: <T,>(s: T) => s }, View },
       "react-native-reanimated": { __esModule: true, default: { View: Stub("Animated.View") } },
-      "../../lib/sharedWords": { actionWords: { more: "More" }, destinationWords: { archive: "Archive", spaces: "Spaces", history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings" } },
+      "../../lib/sharedWords": { actionWords: { more: "More" }, destinationWords: { archive: "Archive", spaces: "Spaces", history: "History", bookmarks: "Bookmarks", readingList: "Reading List", downloads: "Downloads", settings: "Settings" } },
       "../../state/app/haptics": { haptics: { barPress: () => undefined, selection: () => undefined } },
       "../../state/browse/store": { openArchive: () => undefined, openSpaces: () => undefined },
       "../../state/library/store": { openLibraryFromDeck: () => undefined },

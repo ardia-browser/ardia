@@ -41,9 +41,11 @@ import { dismissArchiveCard } from "../browse/archiveCard";
 import { copy } from "../../lib/platformCopy";
 import { launchValues } from "../../platform/launch";
 import { syncData } from "../sync/store";
-import { libraryBack } from "../library/store";
+import { libraryBack, openLibrary } from "../library/store";
+import { addToReadingList, isUrlInReadingList, removeFromReadingList } from "../library/readingListStore";
 import { showToast } from "../toasts/store";
 import { syncOffered } from "../../platform/system";
+import { actionWords } from "../../lib/sharedWords";
 
 const TITLE_FEEDBACK_MS = 1000;
 const NO_APP_FOR_LINK = "No App Can Open This Link";
@@ -407,6 +409,33 @@ export function pinCurrentToMac() {
   const inTitle = copy().pinFeedbackInMenu && syncData().status.isEnabled;
   if (!inTitle) closePageMenu();
   void pinToMac(tab, () => openSettings({ page: "sync" }), inTitle ? showTitleFeedback : null);
+}
+
+export function toggleCurrentInReadingList() {
+  const tab = selectedTab();
+  const url = tab ? tabUrl(tab) : null;
+  if (!tab || tab.isPrivate || !url || !isSyncableUrl(url)) return;
+  closePageMenu();
+  if (isUrlInReadingList(url)) {
+    if (removeFromReadingList(url)) {
+      haptic("detent");
+      showToast("Removed from Reading List", "checkmark");
+    } else {
+      showToast("Couldn't update Reading List", "warning");
+    }
+    return;
+  }
+  const outcome = addToReadingList(url, tab.title, tab.isPrivate);
+  if (outcome === "added") {
+    haptic("success");
+    showToast({
+      title: "Added to Reading List",
+      icon: "checkmark",
+      action: { label: actionWords.show, run: () => openLibrary("readingList") },
+    });
+  } else if (outcome === "invalid") {
+    showToast("Couldn't save to Reading List", "warning");
+  }
 }
 
 export function sendCurrentTab(device: SyncedDevice) {

@@ -142,7 +142,7 @@ async function runLaunchHooks(args: LaunchArguments) {
   if (page) openSettings(page);
   if (args.openSheet === "archive") openArchive();
   if (args.openSheet === "spaces") openSpaces();
-  if (args.openSheet === "history" || args.openSheet === "bookmarks" || args.openSheet === "downloads") openLibrary(args.openSheet);
+  if (args.openSheet === "history" || args.openSheet === "bookmarks" || args.openSheet === "readingList" || args.openSheet === "downloads") openLibrary(args.openSheet);
   if (args.toast === null) return;
   await wait(LAUNCH_TIMING.toastMs - LAUNCH_TIMING.sheetMs);
   const toast = sampleToast(args.toast);

@@ -30,7 +30,9 @@ import {
   showFind,
   showReader,
   summarizeCurrentPage,
+  toggleCurrentInReadingList,
 } from "../../state/page/actions";
+import { useIsInReadingList } from "../../state/library/readingListStore";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
 import { useTitleFeedback } from "../../state/page/hooks";
 import type { MenuPage } from "../../state/page/store";
@@ -100,6 +102,7 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
   const devices = useSendTargets(tabId);
   const offersSummary = usePageSummariesEnabled() && canSummarizePages();
   const tab = useTab(tabId);
+  const inReadingList = useIsInReadingList(tabId);
   const actions: PageAction[] = [
     { icon: "docPlaintext", title: "Reader", onPress: showReader },
     { icon: iconRoles.copyLink, title: actionWords.copyLink, onPress: copyCurrentLink },
@@ -121,6 +124,7 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
       <Groups>
         <Group>
           <ListRow icon="textMagnifyingglass" title="Find on Page" enabled={model.find} onPress={onFind} />
+          {model.isWebPage && !tab?.isPrivate ? <ListRow icon="eyeglasses" title={inReadingList ? "Remove from Reading List" : "Add to Reading List"} enabled={model.isWebPage} onPress={toggleCurrentInReadingList} /> : null}
           {offersSummary ? <ListRow icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
           {model.isWebPage && devices.length ? <SendRow devices={devices} /> : null}
           {canPrintPages() ? <ListRow icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}

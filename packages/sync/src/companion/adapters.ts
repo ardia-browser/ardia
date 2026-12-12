@@ -1,10 +1,10 @@
 import { assignPositions } from "../order.ts";
 import { hlcWall } from "../hlc.ts";
 import { visible } from "../scope.ts";
-import type { BookmarkValue, DeviceTabs, HistoryValue, SendRecord } from "../records.ts";
+import type { BookmarkValue, DeviceTabs, HistoryValue, ReadingListValue, SendRecord } from "../records.ts";
 import type { Adapter, ScopeState } from "../scopeState.ts";
 
-export type { BookmarkValue, DeviceTabs, HistoryValue, SendRecord };
+export type { BookmarkValue, DeviceTabs, HistoryValue, ReadingListValue, SendRecord };
 
 export const DAY_MS = 86_400_000;
 export const HISTORY_WINDOW_MS = 90 * DAY_MS;
@@ -23,6 +23,9 @@ export type Ack = { scope: string; key: string };
 export type BookmarkOp =
   | { scope: string; op: "add"; key: string; value: Omit<BookmarkValue, "pos"> & { pos?: string } }
   | { scope: string; op: "remove"; key: string };
+export type ReadingListOp =
+  | { scope: string; op: "save"; url: string; value: ReadingListValue }
+  | { scope: string; op: "remove"; url: string };
 export type LoginValue = { o: string; u: string; s: string };
 export type PendingLogin = { profile: string; scope: string; key: string; value: LoginValue; seen: string | null; at: number };
 

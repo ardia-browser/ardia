@@ -206,6 +206,16 @@ class SyncModule : Module() {
             pinned
         }
 
+        AsyncFunction("saveReadingListItem") Coroutine { url: String, title: String, addedAt: Double, readAt: Double?, profileSyncId: String?, fromPrivateTab: Boolean ->
+            if (fromPrivateTab || !PhoneBrowsingSource.isSyncable(url)) return@Coroutine false
+            controller.saveReadingListItem(url, title, addedAt.toLong(), readAt?.toLong(), profileSyncId, fromPrivateTab)
+        }
+
+        AsyncFunction("removeReadingListItem") Coroutine { url: String, profileSyncId: String? ->
+            if (!PhoneBrowsingSource.isSyncable(url)) return@Coroutine false
+            controller.removeReadingListItem(url, profileSyncId)
+        }
+
         AsyncFunction("clearIncoming") { -> controller.clearIncoming() }
 
         Function("localDidChange") { PhoneSync.current()?.localDidChange() }

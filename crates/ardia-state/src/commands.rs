@@ -70,6 +70,7 @@ string_enum!(Command {
     MoveTabToProfile = "moveTabToProfile",
     MoveTabToWindow = "moveTabToWindow",
     BookmarkPage = "bookmarkPage",
+    AddToReadingList = "addToReadingList",
     AddBookmarkToFolder = "addBookmarkToFolder",
     OpenBookmark = "openBookmark",
     AddFolderToSidebar = "addFolderToSidebar",
@@ -90,6 +91,7 @@ string_enum!(Command {
     ShowHistory = "showHistory",
     ClearBrowsingData = "clearBrowsingData",
     ManageBookmarks = "manageBookmarks",
+    ShowReadingList = "showReadingList",
     ExportBookmarks = "exportBookmarks",
     BookmarkAllTabs = "bookmarkAllTabs",
     SetBookmarksBar = "setBookmarksBar",
@@ -622,6 +624,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         .keys(&["⌘D"])
         .page()
         .internal(),
+    spec(Command::AddToReadingList, "Add to Reading List")
+        .symbol("eyeglasses")
+        .page()
+        .internal(),
     spec(Command::AddBookmarkToFolder, "Add Bookmark to Folder")
         .page()
         .internal(),
@@ -683,6 +689,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         .bar("Bookmarks")
         .symbol("book")
         .keys(&["⌥⌘B"]),
+    spec(Command::ShowReadingList, "Show Reading List")
+        .bar("Reading List")
+        .symbol("eyeglasses"),
     spec(Command::ExportBookmarks, "Export Bookmarks…").symbol("square.and.arrow.up"),
     spec(Command::BookmarkAllTabs, "Bookmark All Tabs…")
         .keys(&["⇧⌘D"])

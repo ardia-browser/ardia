@@ -19,15 +19,30 @@ import { destinationWords } from "../../lib/sharedWords";
 
 export type DownloadedFile = Awaited<ReturnType<typeof downloads.files>>[number];
 
-export type LibrarySection = "history" | "bookmarks" | "downloads";
+export type LibrarySection = "history" | "bookmarks" | "readingList" | "downloads";
 
-export const LIBRARY_SECTIONS: readonly LibrarySection[] = ["history", "bookmarks", "downloads"];
+export const LIBRARY_SECTIONS: readonly LibrarySection[] = ["history", "bookmarks", "readingList", "downloads"];
 
-export const LIBRARY_NAMES: Record<LibrarySection, string> = { history: destinationWords.history, bookmarks: destinationWords.bookmarks, downloads: destinationWords.downloads };
+export const LIBRARY_NAMES: Record<LibrarySection, string> = {
+  history: destinationWords.history,
+  bookmarks: destinationWords.bookmarks,
+  readingList: destinationWords.readingList,
+  downloads: destinationWords.downloads,
+};
 
-export const LIBRARY_SYMBOLS: Record<LibrarySection, string> = { history: "clock", bookmarks: "book", downloads: "arrow.down.circle" };
+export const LIBRARY_SYMBOLS: Record<LibrarySection, string> = {
+  history: "clock",
+  bookmarks: "book",
+  readingList: "eyeglasses",
+  downloads: "arrow.down.circle",
+};
 
-export const LIBRARY_SEARCH_PROMPTS: Record<LibrarySection, string | null> = { history: "Search History", bookmarks: "Search Bookmarks", downloads: null };
+export const LIBRARY_SEARCH_PROMPTS: Record<LibrarySection, string | null> = {
+  history: "Search History",
+  bookmarks: "Search Bookmarks",
+  readingList: "Search Reading List",
+  downloads: null,
+};
 export const LIBRARY_CLEAR_DATA = "clearData";
 
 export const HIDDEN_HISTORY_KEY = "library.hiddenHistory";
@@ -58,7 +73,12 @@ export function openLibrary(section: LibrarySection, { alone = false }: { alone?
   if (!useTabs.getState().incognito) countUsage("library_opened");
 }
 
-const DECK_MENU_COUNTS = { history: "deck_menu_history_opened", bookmarks: "deck_menu_bookmarks_opened", downloads: "deck_menu_downloads_opened" } as const;
+const DECK_MENU_COUNTS = {
+  history: "deck_menu_history_opened",
+  bookmarks: "deck_menu_bookmarks_opened",
+  readingList: "deck_menu_reading_list_opened",
+  downloads: "deck_menu_downloads_opened",
+} as const;
 
 export function openLibraryFromDeck(section: keyof typeof DECK_MENU_COUNTS) {
   if (!useTabs.getState().incognito) countUsage(DECK_MENU_COUNTS[section]);

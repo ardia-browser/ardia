@@ -4,6 +4,7 @@ pub mod history;
 pub mod history_model;
 pub mod links;
 pub mod reader;
+pub mod reading_list;
 mod shell;
 
 use ardia_state::omnibox::url::encode_uri_component;
@@ -21,6 +22,7 @@ pub enum InternalPage {
     NewTab,
     History { query: String },
     Bookmarks { query: String },
+    ReadingList { query: String },
     Downloads,
 }
 
@@ -29,6 +31,7 @@ pub enum PageKind {
     NewTab,
     History,
     Bookmarks,
+    ReadingList,
     Downloads,
 }
 
@@ -88,6 +91,8 @@ impl InternalPage {
             "newtab" => InternalPage::NewTab,
             "history" => InternalPage::History { query: text("q") },
             "bookmarks" => InternalPage::Bookmarks { query: text("q") },
+            "reading-list" => InternalPage::ReadingList { query: text("q") },
+            "readinglist" => InternalPage::ReadingList { query: text("q") },
             "downloads" => InternalPage::Downloads,
             _ => return None,
         })
@@ -98,6 +103,7 @@ impl InternalPage {
             InternalPage::NewTab => PageKind::NewTab,
             InternalPage::History { .. } => PageKind::History,
             InternalPage::Bookmarks { .. } => PageKind::Bookmarks,
+            InternalPage::ReadingList { .. } => PageKind::ReadingList,
             InternalPage::Downloads => PageKind::Downloads,
         }
     }
@@ -121,6 +127,12 @@ impl InternalPage {
             InternalPage::Bookmarks { query } => {
                 format!("ardia://bookmarks?q={}", encode_uri_component(query))
             }
+            InternalPage::ReadingList { query } if query.is_empty() => {
+                "ardia://reading-list".into()
+            }
+            InternalPage::ReadingList { query } => {
+                format!("ardia://reading-list?q={}", encode_uri_component(query))
+            }
             InternalPage::Downloads => "ardia://downloads".into(),
         }
     }
@@ -132,6 +144,7 @@ impl PageKind {
             PageKind::NewTab => "New Tab",
             PageKind::History => "History",
             PageKind::Bookmarks => "Bookmarks",
+            PageKind::ReadingList => "Reading List",
             PageKind::Downloads => "Downloads",
         }
     }
@@ -141,6 +154,7 @@ impl PageKind {
             PageKind::NewTab => Icon::ArdiaMark,
             PageKind::History => Icon::History,
             PageKind::Bookmarks => Icon::Bookmark,
+            PageKind::ReadingList => Icon::Incognito,
             PageKind::Downloads => Icon::ArrowDownCircle,
         }
     }
@@ -152,6 +166,9 @@ impl PageKind {
                 query: String::new(),
             },
             PageKind::Bookmarks => InternalPage::Bookmarks {
+                query: String::new(),
+            },
+            PageKind::ReadingList => InternalPage::ReadingList {
                 query: String::new(),
             },
             PageKind::Downloads => InternalPage::Downloads,
@@ -202,6 +219,9 @@ pub fn internal_page(
         InternalPage::Bookmarks { query } => {
             bookmarks::BookmarksPage::new(c, tab, query).into_any_element()
         }
+        InternalPage::ReadingList { query } => {
+            reading_list::ReadingListPage::new(c, tab, query).into_any_element()
+        }
         InternalPage::Downloads => downloads::DownloadsPage::new(c, tab).into_any_element(),
     })
 }
@@ -238,6 +258,19 @@ mod tests {
             Some(InternalPage::Bookmarks {
                 query: String::new()
             })
+        );
+        assert_eq!(
+            InternalPage::of("ardia://reading-list?q=sync"),
+            Some(InternalPage::ReadingList {
+                query: "sync".into()
+            })
+        );
+        assert_eq!(
+            InternalPage::ReadingList {
+                query: String::new()
+            }
+            .url(),
+            "ardia://reading-list"
         );
         assert_eq!(InternalPage::of("ardia://settings"), None);
         assert_eq!(

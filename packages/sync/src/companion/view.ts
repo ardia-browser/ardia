@@ -2,8 +2,9 @@ import { visible } from "../scope.ts";
 import { has, own as ownOf, type ScopeState } from "../scopeState.ts";
 import { fromLegacy } from "./legacy.ts";
 import { folderChildren } from "../folders.ts";
-import { lastVisitOf, type BookmarkValue, type DeviceTabs, type DeviceValue, type HistoryValue } from "./adapters.ts";
+import { lastVisitOf, type BookmarkValue, type DeviceTabs, type DeviceValue, type HistoryValue, type ReadingListOp } from "./adapters.ts";
 import { viewLogins, type ViewLoginOwner } from "./logins.ts";
+import { readingListItems, type ViewReadingListItem } from "./readingList.ts";
 import { themeOf, type ViewTheme } from "./theme.ts";
 
 export type { ViewTheme } from "./theme.ts";
@@ -34,6 +35,7 @@ type ViewProfile = {
   pinned: { tiles: ViewPinnedTile[]; sections: ViewPinnedSection[] };
   bookmarks: ViewBookmark[];
   history: ViewHistory[];
+  readingList: ViewReadingListItem[];
   loginsOwner: string;
 };
 type ViewSearch = { engineId: string; customURL: string | null; customEngines: { id: string; name: string; keyword: string; url: string }[] };
@@ -331,7 +333,7 @@ function spaceOrder(app: ScopeState, me: string): string[] {
   return newest?.order ?? [];
 }
 
-export function buildView(scopes: Record<string, ScopeState>, me: string): View {
+export function buildView(scopes: Record<string, ScopeState>, me: string, pendingReadingList: readonly ReadingListOp[] = []): View {
   const app = scopes.app;
   if (!app) return { devices: [], profiles: [], logins: [], loginsTruncated: false, search: null, look: null };
   const lastSeen = new Map<string, number>();
@@ -356,7 +358,9 @@ export function buildView(scopes: Record<string, ScopeState>, me: string): View 
   const defaultId = defaultProfileId(profiles);
   const profileList: ViewProfile[] = [...profiles].map(([syncId, p]) => {
     const own = scopes[`p:${syncId}`];
-    const data = scopes[`p:${dataOwner(app, syncId)}`];
+    const owner = dataOwner(app, syncId);
+    const dataScope = `p:${owner}`;
+    const data = scopes[dataScope];
     return {
       syncId,
       name: str(p.n) || "Profile",
@@ -369,7 +373,8 @@ export function buildView(scopes: Record<string, ScopeState>, me: string): View 
       pinned: pinnedArea(own),
       bookmarks: bookmarkTree(data),
       history: historyList(data),
-      loginsOwner: dataOwner(app, syncId),
+      readingList: readingListItems(data, pendingReadingList, dataScope),
+      loginsOwner: owner,
     };
   });
   const rank = new Map(spaceOrder(app, me).map((id, i) => [id, i]));

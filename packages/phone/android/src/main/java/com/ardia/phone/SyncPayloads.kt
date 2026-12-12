@@ -5,6 +5,7 @@ import com.ardia.sync.ConnectResult
 import com.ardia.sync.PhraseCheck
 import com.ardia.sync.PinnedSection
 import com.ardia.sync.PinnedTab
+import com.ardia.sync.ReadingListItem
 import com.ardia.sync.ReceivedTab
 import com.ardia.sync.SyncPhase
 import com.ardia.sync.SyncSnapshot
@@ -150,6 +151,7 @@ object SyncPayloads {
         ),
         "bookmarks" to profile.bookmarks.map(::bookmark),
         "history" to profile.history.map { mapOf("url" to it.url, "title" to it.title, "visits" to it.visits, "lastVisit" to it.lastVisit) },
+        "readingList" to profile.readingList.map(::readingListItem),
         "sendTargets" to profile.sendTargets,
     )
 
@@ -169,6 +171,13 @@ object SyncPayloads {
         "added" to item.added,
         "root" to item.root,
         "children" to item.children?.map(::bookmark),
+    )
+
+    private fun readingListItem(item: ReadingListItem): Map<String, Any?> = mapOf(
+        "url" to item.url,
+        "title" to item.title,
+        "addedAt" to item.addedAt,
+        "readAt" to item.readAt,
     )
 
     fun received(tab: ReceivedTab): Map<String, Any?> = mapOf(

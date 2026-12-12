@@ -571,7 +571,13 @@ jobs:
         run: |
           read -ra profile <<<"$GPUI_TEST_PROFILE"
           cargo test --locked "${profile[@]}" -p gpui_windows --lib window_frame:: -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/window-frame.log"
-          grep -q "test result: ok. 6 passed" "$RUNNER_TEMP/window-frame.log"
+          grep -q "test result: ok. 7 passed" "$RUNNER_TEMP/window-frame.log"
+      - name: Windows taskbar icon
+        if: env.WINDOWS_CHECKS == 'true'
+        run: |
+          read -ra profile <<<"$GPUI_TEST_PROFILE"
+          cargo test --locked "${profile[@]}" -p gpui_windows --lib taskbar_icon:: -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/taskbar-icon.log"
+          grep -q "test result: ok. 7 passed" "$RUNNER_TEMP/taskbar-icon.log"
       - name: Windows file dialogs
         if: env.WINDOWS_CHECKS == 'true'
         run: |

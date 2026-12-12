@@ -315,9 +315,9 @@ test("gpui.yml runs Windows tests by the plan's scope, every Windows-only check 
     assert.equal(job.match(/^      GPUI_TEST_PROFILE: (.+)$/m)?.[1], overrides, "the one-off cargo test steps reuse the binaries gpui-tests.py built");
   }
   const checks = [...windows.matchAll(/^          (.+)\n          cargo test --locked (\S+) -p gpui_windows /gm)];
-  assert.equal(checks.length, 5);
+  assert.equal(checks.length, 6);
   for (const [, read, profile] of checks) assert.deepEqual([read, profile], ['read -ra profile <<<"$GPUI_TEST_PROFILE"', '"${profile[@]}"']);
-  assert.equal(windows.match(/^        if: env\.WINDOWS_CHECKS == 'true'$/gm)?.length, 5);
+  assert.equal(windows.match(/^        if: env\.WINDOWS_CHECKS == 'true'$/gm)?.length, 6);
   const shards = text.match(/^  windows-shards:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.match(shards, /if \[ "\$WINDOWS_TESTS" = none \]; then\n[^\n]*\n {12}exit 0\n/);
   assert.equal(shards.match(/^        if: needs\.plan\.outputs\.windows_tests != 'none'$/gm)?.length, 3);

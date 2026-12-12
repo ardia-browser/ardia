@@ -1054,6 +1054,156 @@ test("background mode belongs to the shell open command", () => {
   assert.deepEqual(unsafeLaunches('open -g -n \\\n  --env "ARDIA_BACKGROUND=1" "$bundle"'), []);
 });
 
+function requiresTest(predicate, negated = false) {
+  if (predicate === "test") return !negated;
+  const call = /^(all|any|not)\s*(\(.*\))$/.exec(predicate);
+  if (!call) return false;
+  const args = topLevelArgs(call[2]).filter(Boolean);
+  if (call[1] === "not") return requiresTest(args[0], !negated);
+  const required = (arg) => requiresTest(arg, negated);
+  return (call[1] === "all") !== negated ? args.some(required) : args.length > 0 && args.every(required);
+}
+
+function outOfLineTestRoots(path, text, code) {
+  const dir = /\/(?:lib|main|mod)\.rs$/.test(path) ? posix.dirname(path) : path.slice(0, -3);
+  const roots = [];
+  const parents = [];
+  for (const match of code.matchAll(/\b(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?(\w+)\s*([;{])/g)) {
+    while (parents.at(-1)?.end < match.index) parents.pop();
+    const parent = parents.at(-1);
+    const attributes = attributesBefore(text.slice(0, match.index));
+    const gated = parent?.gated || attributes.some((attribute) => {
+      const cfg = /^#\[\s*cfg\s*\((.*)\)\s*\]$/.exec(attribute);
+      return cfg && requiresTest(maskLiterals(cfg[1]).replace(/,\s*$/, "").trim());
+    });
+    const file = attributes.join(" ").match(/#\[\s*path\s*=\s*"([^"]+)"\s*\]/)?.[1];
+    const base = parent?.dir ?? (file ? posix.dirname(path) : dir);
+    const target = posix.join(base, file ?? match[1]);
+    if (match[2] === "{") {
+      parents.push({ dir: target, gated, end: closingBrace(code, match.index + match[0].length - 1) });
+    } else if (gated) {
+      roots.push(target.replace(/(?:\/mod)?\.rs$/, ""));
+    }
+  }
+  return roots;
+}
+
+function structBodyStart(code, from) {
+  let angle = 0;
+  for (let at = from; at < code.length; at++) {
+    const ch = code[at];
+    if (ch === "<") angle++;
+    else if (ch === ">") angle = Math.max(0, angle - 1);
+    else if (angle === 0 && ch === "{") return at;
+    else if (angle === 0 && ch === ";") return -1;
+  }
+  return -1;
+}
+
+function checkRustStructure(paths, ceilings, source = read) {
+  const changes = [];
+  const testRoots = [];
+  const lineLimit = 600;
+  const oversized = new Map();
+  const productionLines = { ...ceilings.productionLines };
+  const structBools = { ...ceilings.structBools };
+  function check(remaining, key, count, limit) {
+    if (count <= limit) return;
+    const allowed = remaining[key] ?? limit;
+    if (count > allowed) changes.push(`${key} ${count} exceeds ${allowed}`);
+  }
+  for (const path of paths) {
+    const text = source(path);
+    const uncommented = withoutComments(text);
+    const code = maskLiterals(uncommented);
+    if (!/\/(?:tests|race_lab|fixtures)\/|[/_]tests?\.rs$/.test(path) && !/^\s*#!\[cfg\(test\)\]/.test(text)) {
+      const lines = production(text).split("\n").filter((line) => line.trim()).length;
+      if (lines > lineLimit) oversized.set(path, lines);
+      testRoots.push(...outOfLineTestRoots(path, uncommented, code));
+    }
+    for (const match of code.matchAll(/\bstruct\s+((?:r#)?\w+)/g)) {
+      const open = structBodyStart(code, match.index + match[0].length);
+      if (open < 0) continue;
+      const fields = topLevelArgs(code.slice(open, closingBrace(code, open) + 1));
+      const bools = fields.filter((field) => /\b\w+\s*:\s*bool$/.test(field)).length;
+      check(structBools, `${path}::${match[1]}`, bools, 3);
+    }
+  }
+  for (const [path, lines] of oversized) {
+    if (!testRoots.some((root) => path === `${root}.rs` || path.startsWith(`${root}/`))) {
+      check(productionLines, path, lines, lineLimit);
+    }
+  }
+  assert.deepEqual(changes, [], "split growing files or structs so they stay within scripts/gpui-structure-baseline.json");
+}
+
+test("Rust files stay within 600 production lines and structs within three bool fields", () => {
+  const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter(Boolean).sort();
+  checkRustStructure(paths, JSON.parse(read("scripts/gpui-structure-baseline.json")));
+});
+
+test("the Rust ratchet catches new and growing files and structs at their exact boundaries", () => {
+  const path = "crates/demo/src/lib.rs";
+  const clean = { productionLines: {}, structBools: {} };
+  const check = (text, ceilings = clean) => checkRustStructure([path], ceilings, () => text);
+  const lines = "const _: () = ();\n".repeat(600);
+  const flags = "struct Flags<'a> { label: &'a str, pub a: bool, pub(crate) b: bool, c: bool,";
+  const large = lines + flags + " d: bool }\n";
+  const ceilings = { productionLines: { [path]: 601 }, structBools: { [`${path}::Flags`]: 4 } };
+  check(lines + "\n#[cfg(test)]\nmod tests { fn test() {} }");
+  check(flags + " nested: Option<bool>, callback: fn(arg: bool) }");
+  check(`const S: &str = r#"${flags} d: bool }"#;`);
+  assert.throws(() => check(lines + "fn one_more() {}"), /601 exceeds 600/);
+  assert.throws(() => check(flags + " d: bool }"), /4 exceeds 3/);
+  assert.throws(() => check("struct Flags<const N: usize = { 1 }> { a: bool, b: bool, c: bool, d: bool }"), /4 exceeds 3/);
+  check(large, ceilings);
+  assert.throws(() => check(large + "fn one_more() {}", ceilings), /602 exceeds 601/);
+  assert.throws(() => check(large.replace("d: bool", "d: bool, e: bool"), ceilings), /5 exceeds 4/);
+  check(large, { ...ceilings, productionLines: { [path]: 602 } });
+  check(lines, ceilings);
+});
+
+test("the Rust ratchet only exempts out-of-line modules that require test", () => {
+  const path = "crates/demo/src/lib.rs";
+  const large = "const _: () = ();\n".repeat(601);
+  const check = (text, suite) => checkRustStructure([suite, path], {}, (file) => file === path ? text : large);
+  const suite = "crates/demo/src/suite.rs";
+  check("#[cfg(test)]\nmod suite;", "crates/demo/src/suite/case.rs");
+  check("#[path = \"custom.rs\"]\n#[cfg(test)]\nmod suite;", "crates/demo/src/custom.rs");
+  check("#[cfg(all(unix, test))] mod suite;", suite);
+  check("#[cfg(all(any(unix, windows), test, debug_assertions))]\npub(crate) mod suite;", suite);
+  const nested = "mod outer {\n    mod inner {\n        #[cfg(test)]\n        mod suite;\n    }\n}";
+  check(nested, "crates/demo/src/outer/inner/suite/mod.rs");
+  check(nested.replace("mod suite;", '#[path = "cases.rs"] mod suite;'), "crates/demo/src/outer/inner/cases.rs");
+  check('#[path = "cases.rs"]\n#[cfg(test)] mod suite;', "crates/demo/src/cases.rs");
+  check("#[cfg(test)] mod outer { mod suite; }", "crates/demo/src/outer/suite.rs");
+  check("mod outer {}\n#[cfg(test)] mod suite;", suite);
+  assert.throws(() => check(nested, suite), /601 exceeds 600/);
+  assert.throws(() => check("#[cfg(any(unix, test))] mod suite;", suite), /601 exceeds 600/);
+  assert.throws(() => check("#[cfg(not(test))] mod suite;", suite), /601 exceeds 600/);
+});
+
+function unwiredClippyKeys(config, manifest) {
+  const lints = block(manifest, /^\[workspace\.lints\.clippy\]\s*\n([^[]+)/m, "workspace Clippy lints");
+  const enabled = new Set(matches(lints, /^\s*(\w+)\s*=\s*(?:\{\s*level\s*=\s*)?"(?:warn|deny|forbid)"/gm));
+  const lintFor = new Map([
+    ["too-many-arguments-threshold", "too_many_arguments"],
+    ["type-complexity-threshold", "type_complexity"],
+  ]);
+  return config.split("\n").map((line) => line.trim().split("=")[0].trim()).filter((key) => key && !enabled.has(lintFor.get(key)));
+}
+
+test("every clippy.toml key configures an enabled workspace lint", () => {
+  assert.deepEqual(unwiredClippyKeys(read("clippy.toml"), read("Cargo.toml")), []);
+});
+
+test("unknown thresholds and disabled or missing Clippy lints fail the wiring check", () => {
+  const manifest = '[workspace.lints.clippy]\ntype_complexity = "allow"\n[other]\ntoo_many_arguments = "warn"';
+  const keys = ["type-complexity-threshold", "too-many-arguments-threshold", "max-struct-bools"];
+  assert.deepEqual(unwiredClippyKeys(keys.map((key) => `${key} = 1`).join("\n"), manifest), keys);
+});
+
 const tracked = (...paths) => execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
 const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?\b(?:allow|expect))\s*\([^)\]]*\bdead_code\b/.test(withoutComments(text));
 const publicItem = /^[ \t]*pub(?:\((?:crate|super)\))?\s+(?:(?:const|async|unsafe)\s+)*(?:fn|struct|enum|const|static|type|trait)\s+([A-Za-z_]\w*)/gm;

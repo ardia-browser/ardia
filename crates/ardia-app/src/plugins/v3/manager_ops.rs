@@ -53,6 +53,7 @@ impl Manager {
         drop(book);
         if changed == Ok(true) {
             telemetry::note(Event::GrantChanged);
+            self.saved(id);
         }
         changed
     }
@@ -364,7 +365,7 @@ impl Manager {
                         running: entry.running.is_some(),
                         needs_review: (entry.announced && book.get(&manifest.id).is_none())
                             || grants::needs_review(manifest, book.get(&manifest.id)),
-                        problems: entry.problems.clone(),
+                        problems: entry.problems(),
                         capability_hash: manifest.capability_hash(),
                     },
                     Err(problems) => AccessDisclosure {
@@ -497,7 +498,10 @@ impl Manager {
         let saved = self.book.lock().turn_on_with_access(&manifest);
         match &saved {
             Err(problem) => self.report(id, problem),
-            Ok(true) => telemetry::note(Event::GrantChanged),
+            Ok(true) => {
+                self.saved(id);
+                telemetry::note(Event::GrantChanged);
+            }
             Ok(false) => {}
         }
         if saved.is_err() {
@@ -538,12 +542,18 @@ impl Manager {
         }
     }
 
+    pub(super) fn saved(&self, id: &str) {
+        if let Some(entry) = self.plugins.lock().get_mut(id) {
+            entry.unsaved.clear();
+        }
+    }
+
     pub(super) fn report(&self, id: &str, problem: &str) {
         log::warn!(target: "ardia_app::plugins::v3", "{id}: couldn't save access: {problem}");
         if let Some(entry) = self.plugins.lock().get_mut(id)
-            && !entry.problems.iter().any(|known| known == problem)
+            && !entry.unsaved.iter().any(|known| known == problem)
         {
-            entry.problems.push(problem.to_owned());
+            entry.unsaved.push(problem.to_owned());
         }
         self.env.toast("Plugin access wasn't saved", problem);
         self.env.changed();

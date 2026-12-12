@@ -1447,16 +1447,20 @@ mod platform {
             Step::Nothing => {}
             Step::Prepare(id) => prepare(id, again),
             Step::Apply(icon) => {
-                #[cfg(target_os = "windows")]
-                gpui_platform::windows_use_taskbar_icon_file(
-                    icon.as_ref().and_then(|icon| icon.taskbar.clone()),
-                );
+                show_on_taskbar(icon.as_ref().and_then(|icon| icon.taskbar.clone()));
                 if record(shown, cx.set_window_icon(icon.map(|icon| icon.image))) {
                     ardia_telemetry::counts::count("app_icon_window_icon_refusals");
                     cx.refresh_windows();
                 }
             }
         }
+    }
+
+    fn show_on_taskbar(file: Option<PathBuf>) {
+        #[cfg(target_os = "windows")]
+        gpui_platform::windows_use_taskbar_icon_file(file);
+        #[cfg(not(target_os = "windows"))]
+        drop(file);
     }
 
     pub fn note() -> Option<&'static str> {

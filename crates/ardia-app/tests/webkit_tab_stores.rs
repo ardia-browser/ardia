@@ -35,7 +35,7 @@ mod macos {
     const SITE: &str = "http://127.0.0.1:9/";
     const PINNED: &str = "http://127.0.0.1:9/home";
     const CHROMIUM: &str = "http://localhost:9/";
-    const LIVE_PAGE: &str = "<title>Live</title><script>const load = Number(sessionStorage.load || 0) + 1; sessionStorage.load = load; let n = 0; const tick = setInterval(() => { n += 1; document.title = `(${n}) Live ${load}`; if (n >= 8) clearInterval(tick); }, 120);</script>";
+    const LIVE_PAGE: &str = "<title>Live</title><script>const load = Number(sessionStorage.load || 0) + 1; sessionStorage.load = load; let n = 0; const tick = setInterval(() => { n += 1; document.title = `(${n}) Live ${load}`; if (n >= 8) { clearInterval(tick); const icon = document.createElement(\"link\"); icon.rel = \"icon\"; icon.href = \"/live.png\"; document.head.appendChild(icon); } }, 120);</script>";
 
     struct Harness {
         app: Arc<AppCoordinator>,
@@ -679,17 +679,32 @@ mod macos {
         let tab = h.new_tab(&url);
         let state = h.state();
         let profile = state.engine_profile(&state.tab(tab.as_str()).expect("tab").profile_id);
-        let visits = || {
-            h.state()
-                .history
-                .get(&profile)
-                .and_then(|history| history.get(&url).map(|entry| entry.row().visits))
+        let row = || {
+            h.state().history.get(&profile).and_then(|history| {
+                history.get(&url).map(|entry| {
+                    let row = entry.row();
+                    (
+                        row.visits,
+                        row.title.to_owned(),
+                        row.favicon.map(str::to_owned),
+                    )
+                })
+            })
         };
+        let visits = || row().map(|(visits, _, _)| visits);
         let retitled = until(&h, 15, || title_of(&tab).as_deref() == Some("(8) Live 1"));
         h.pump();
         run.check(
             "a WebKit page that retitles itself eight times keeps one History visit",
             retitled && visits() == Some(1),
+        );
+        let icon = format!("{base}/live.png");
+        let refined = until(&h, 15, || {
+            row() == Some((1, "(8) Live 1".into(), Some(icon.clone())))
+        });
+        run.check(
+            "the WebKit visit takes the page's last title and its own icon without a new visit",
+            refined,
         );
         page::reload(&tab, false);
         let reloaded = until(&h, 15, || title_of(&tab).as_deref() == Some("(8) Live 2"));

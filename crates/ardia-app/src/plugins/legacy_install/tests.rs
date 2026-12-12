@@ -1,4 +1,4 @@
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::*;
@@ -36,6 +36,21 @@ fn old_home(root: &Path, versions: &[&str], current: Option<&str>) -> LegacyInst
 fn link_old_launcher(s: &crate::plugins::programs::tests::Scratch, entry: &LegacyInstall) {
     std::fs::create_dir_all(&s.places.bin_dir).unwrap();
     symlink(entry.launcher(), s.places.bin_dir.join("ardia")).unwrap();
+}
+
+struct ChildGate {
+    pid: libc::pid_t,
+    write_fd: std::os::fd::OwnedFd,
+}
+
+impl Drop for ChildGate {
+    fn drop(&mut self) {
+        let byte = 1_u8;
+        unsafe {
+            libc::write(self.write_fd.as_raw_fd(), &byte as *const u8 as *const _, 1);
+            libc::waitpid(self.pid, std::ptr::null_mut(), 0);
+        }
+    }
 }
 
 fn install_cli(
@@ -308,4 +323,35 @@ fn each_platform_adopts_the_folder_its_old_installer_used() {
     let (base, relative) =
         legacy_root_for(std::env::consts::OS, Some(home), xdg.as_deref()).unwrap();
     assert_eq!(resolved.folder(), base.join(relative));
+}
+
+#[test]
+fn a_lock_is_free_once_its_holder_drops_it_even_when_a_child_was_forked_meanwhile() {
+    let s = scratch();
+    let entry = old_home(&s.root, &["0.6.0"], Some("0.6.0"));
+    link_old_launcher(&s, &entry);
+    let managed = s.places.plugin_store("cli").join(CURRENT);
+    let held = lock(&entry, &managed);
+    assert!(held.held());
+    let mut pipe = [-1; 2];
+    assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0);
+    let child = unsafe { libc::fork() };
+    if child == 0 {
+        unsafe {
+            libc::close(pipe[1]);
+            let mut byte = 0_u8;
+            libc::read(pipe[0], &mut byte as *mut u8 as *mut _, 1);
+            libc::_exit(0);
+        }
+    }
+    assert!(child > 0);
+    unsafe { libc::close(pipe[0]) };
+    let child = ChildGate {
+        pid: child,
+        write_fd: unsafe { std::os::fd::OwnedFd::from_raw_fd(pipe[1]) },
+    };
+    drop(held);
+    let outcome = lock(&entry, &managed).outcome;
+    drop(child);
+    assert_ne!(outcome, Adoption::Busy, "the forked child kept the lock");
 }

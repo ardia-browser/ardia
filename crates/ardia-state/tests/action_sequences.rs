@@ -489,13 +489,14 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
             profile: pick(&p.profiles, *pr)?,
         },
         Op::Settings(k) => Action::UpdateSettings {
-            patch: match k % 5 {
+            patch: match k % 6 {
                 0 => SettingsPatch::new()
                     .set("newTabPosition", NewTabPosition::ALL[usize::from(*k) % 3]),
                 1 => SettingsPatch::new()
                     .set("afterClosingTab", AfterClosingTab::ALL[usize::from(*k) % 3]),
                 2 => SettingsPatch::new().set("autoHideTabs", k % 10 < 5),
                 3 => SettingsPatch::new().set("pinnedTabsReopenAtPinnedUrl", k % 10 < 5),
+                4 => SettingsPatch::new().set("cmdClickCreatesTabGroup", k % 10 < 5),
                 _ => SettingsPatch::new().set("restoreSession", k % 10 < 5),
             },
             from_sync: k % 7 == 0,
@@ -736,6 +737,21 @@ fn replay(ops: &[Op]) {
             check_invariants(&w.state);
         }
     }
+}
+
+#[test]
+fn forgetting_a_tab_after_duplicating_a_pinned_automatic_group_keeps_pins_on_top() {
+    use Op::*;
+    replay(&[
+        Settings(4),
+        Close(vec![0], true),
+        OpenWindow(0, false),
+        NewTab(0, false, Some(0), true),
+        OpenWindow(1, false),
+        MoveGroup(0, None, true, None),
+        DuplicateGroup(0),
+        ForgetTabs(vec![5]),
+    ]);
 }
 
 #[test]

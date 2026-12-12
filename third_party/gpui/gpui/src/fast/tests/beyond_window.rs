@@ -1655,9 +1655,12 @@ fn closing_a_submenu_while_parent_stays_open_evicts_submenu_atlas_tiles(cx: &mut
     let parent_id = parent_img.id;
     let submenu_id = submenu_img.id;
 
-    let window = cx.add_window(|_, _| MenuWithSubmenu {
-        parent_img,
-        submenu_img: Some(submenu_img),
+    let window = cx.add_window(|window, _| {
+        window.simulate_popup_room(Some(room()));
+        MenuWithSubmenu {
+            parent_img,
+            submenu_img: Some(submenu_img),
+        }
     });
     let any: AnyWindowHandle = window.into();
     let entity = window.entity(cx).unwrap();
@@ -1675,6 +1678,10 @@ fn closing_a_submenu_while_parent_stays_open_evicts_submenu_atlas_tiles(cx: &mut
     cx.update_window(any, |_, window, cx| {
         window.draw(cx).clear(cx);
         crate::fast::composition::present(window);
+        with_host(window, |host| {
+            assert_eq!(host.shown.len(), 2);
+            assert!(host.presents >= 2);
+        });
         assert!(window.fast_popups.scene.paint_operations.is_empty());
         assert!(window.fast_popups.scene.polychrome_sprites.is_empty());
     })
@@ -1689,6 +1696,7 @@ fn closing_a_submenu_while_parent_stays_open_evicts_submenu_atlas_tiles(cx: &mut
     cx.update_window(any, |_, window, cx| {
         window.draw(cx).clear(cx);
         crate::fast::composition::present(window);
+        with_host(window, |host| assert_eq!(host.shown.len(), 1));
         window.sweep_unused_atlas_images();
         assert!(!window.has_deferred_atlas_drops);
     })

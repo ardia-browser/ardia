@@ -6269,19 +6269,24 @@ docked Material menu, Duo):
   opening Settings › Site settings › that page (`openAllSiteSettings` with a route), so Settings stays one back away.
   Android's drawn menu lists `SiteSettingsGroups` under the site's rows. It is offered only on a web page
   (`menuPage: "siteSettings"`, `openSiteSettings`).
-  On iPhone it is a page pushed inside the menu sheet's own SwiftUI `NavigationStack` (owner, 2026-12-07: never a
-  card or a sheet over the sheet, push inside it), with the system back button, the site's host as an inline title,
-  and the system edge swipe back. The menu's rows are the stack's root with its navigation bar hidden
-  (`navigationBarHidden`, an `ardia.` modifier in `SettingsUIModule.swift`); the page is a SwiftUI `Form`
-  (`SystemSitePage.tsx`) with system `Toggle`s, a system `Stepper` for Page Zoom (one adjustable element whose value
-  reads the percentage; the percentage beside it resets to 100%). The stack's path follows
-  `menuPage` (`openSiteSettings` pushes, a native pop applies only to the presentation that sent it). A URL change in the same tab returns the sheet to the
-  menu. The sheet
-  grows to the large detent for the push so the whole page shows at once, and going back returns to the menu's height. The
-  Form's corners and insets are the system's own.
+  On iPhone the page replaces the menu's content in the same sheet, with no sideways push (owner, 2026-12-12: no
+  slide from the right; this replaces 2026-12-07's push inside the sheet's `NavigationStack`). The sheet's pathless
+  `NavigationStack` shows either the menu's rows, with its navigation bar hidden (`navigationBarHidden`, an `ardia.`
+  modifier in `SettingsUIModule.swift`), or the site page, a SwiftUI `Form` (`SystemSitePage.tsx`) with the site's
+  host as an inline title, a toolbar Back (`chevron.left`, `topBarLeading`) that returns to the menu, system
+  `Toggle`s, and a system `Stepper` for Page Zoom (one adjustable element whose value reads the percentage; the
+  percentage beside it resets to 100%). Which one shows follows `menuPage` (`openSiteSettings` opens it; Back calls
+  `closeMenuSubpageFromNative`, which applies only to the presentation that sent it). A URL change in the same tab
+  returns the sheet to the menu. The sheet grows to the large detent for the site page so the whole page shows at
+  once, and going back returns to the menu's height. The Form's corners and insets are the system's own.
+  When the site's rows show, the every-site sections are titled "Content blocking on all sites" and "Browsing on all
+  sites", and their Night Shade picker reads "Default Night Shade" so it is not mistaken for the site's switch
+  (`everySiteTitles` in `SitePages.tsx`, on both phones); Settings › Site settings keeps the plain titles. As before
+  #7744, the page lists only this site's permissions; every site's grants stay in Settings › Site settings.
   Earlier versions were dropped: a drawn card that rose over the dimmed menu with a drawn Back (2026-11-28 to
-  2026-12-07), swapping the menu sheet's content to Settings at the large stop, and a second SwiftUI sheet presented
-  from the menu's (a sheet on a sheet). Android's drawn sheet cross-fades to the same page, and its back returns to the menu.
+  2026-12-07), a push inside the sheet's `NavigationStack` (2026-12-07 to 2026-12-12), swapping the menu sheet's
+  content to Settings at the large stop, and a second SwiftUI sheet presented from the menu's (a sheet on a sheet).
+  Android's drawn sheet cross-fades to the same page, and its back returns to the menu.
 - The menu's own rows follow the concentric rule on iPhone (owner, 2026-11-30 and 2026-12-07: every corner concentric
   with the sheet's, every gap equal to the 12 pt inset). The capsule's top corners are the sheet's 38 pt less the 12 pt
   inset, and the last group's bottom corners are the floating sheet's (the screen's corner radius less the sheet's 8 pt

@@ -77,7 +77,7 @@ export function SystemSitePage({ token }: { token: number }) {
         </Section>
       ) : null}
       {site?.origin && !isPrivate ? <SitePermissions origin={site.origin} /> : null}
-      <ExpoSiteSettingsSections key={siteOpening} openRoute={(route) => openAllSiteSettings(token, siteOpening, route)} />
+      <ExpoSiteSettingsSections key={siteOpening} besideSite={Boolean(model)} openRoute={(route) => openAllSiteSettings(token, siteOpening, route)} />
     </Form>
   );
 }

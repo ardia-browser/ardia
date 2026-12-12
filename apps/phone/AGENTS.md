@@ -45,7 +45,7 @@ On iPhone, missing on Android:
 | Pull to refresh ends when the reload commits, with the system's grey spinner | the spinner waits for the load to finish, with an 8 s fallback (`pull_refresh_timeouts`), in the accent blue |
 | Grid tiles zoom open into the page and the page zooms back into its tile | the grid cuts to the page and back (`tabSwitchCuts()`), like the Android stack |
 | Grid tiles reorder by dragging, and drag out to other apps as links | grid order follows tab position, with no drag; long press opens the menu |
-| Page menu system switches, adjustable Page Zoom stepper, and Site Settings pushed inside the sheet ([#8608](https://github.com/ardia-browser/ardia/issues/8608)) | drawn switches and separate zoom buttons, with Site Settings swapping in place |
+| Page menu system switches and adjustable Page Zoom stepper ([#8608](https://github.com/ardia-browser/ardia/issues/8608)) | drawn switches and separate zoom buttons |
 
 On Android, missing on iPhone:
 

@@ -50,7 +50,7 @@ export function ThisSiteSections() {
     <>
       <ThisSiteGroup />
       {isPrivate || !site.origin ? null : <AllowedSites origin={site.origin} />}
-      <SiteSettingsGroups openRoute={openSiteSettingsRoute} />
+      <SiteSettingsGroups openRoute={openSiteSettingsRoute} besideSite />
     </>
   );
 }

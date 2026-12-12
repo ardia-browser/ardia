@@ -12,7 +12,7 @@ import { refreshSitePermissions, revokeSiteAccess, useSitePermissions } from "..
 import type { SitePermissionGrant } from "../../platform/pages";
 import { contentMargins, Favicon, modifierList, neverBounces, settingsChrome, settingsLayout, settingsSwitchStyle, useDesign } from "../ui";
 import { ExpoRowText } from "./ExpoRowLabel";
-import { NIGHT_SHADE, SWIPE_NAVIGATION } from "./SitePages";
+import { everySiteTitles, NIGHT_SHADE, SWIPE_NAVIGATION } from "./SitePages";
 import { SettingsPageOpenedContext, useWhenOpened } from "./settingsOpened";
 
 const SECONDARY = { type: "hierarchical", style: "secondary" } as const;
@@ -29,7 +29,8 @@ export function ExpoSiteSettingsPage() {
   );
 }
 
-export function ExpoSiteSettingsSections({ openRoute }: { openRoute?: (route: SettingsRoute) => void }) {
+export function ExpoSiteSettingsSections({ openRoute, besideSite = false }: { openRoute?: (route: SettingsRoute) => void; besideSite?: boolean }) {
+  const titles = everySiteTitles(besideSite);
   const design = useDesign();
   const state = useBlocking((s) => s.state);
   const nightShade = useEngines((s) => s.nightShade);
@@ -39,7 +40,7 @@ export function ExpoSiteSettingsSections({ openRoute }: { openRoute?: (route: Se
   const trusted = state?.exemptHosts.length ?? 0;
   return (
     <>
-      <Section title="Content blocking">
+      <Section title={titles.blocking ?? "Content blocking"}>
         <Toggle isOn={state?.blocksAds ?? true} onIsOnChange={(on) => setBlockingCategory("ads", on)} modifiers={modifierList(settingsSwitchStyle())}>
           <ExpoRowText title="Block ads" />
         </Toggle>
@@ -52,8 +53,8 @@ export function ExpoSiteSettingsSections({ openRoute }: { openRoute?: (route: Se
         <RouteRow route={{ page: "filterLists" }} title="Filter lists" value={formatNumber(enabledLists)} openRoute={openRoute} />
         <RouteRow route={{ page: "trustedSites" }} title="Trusted sites" value={trusted ? formatNumber(trusted) : "None"} openRoute={openRoute} />
       </Section>
-      <Section title="Browsing">
-        <Picker label={<ExpoRowText title="Night Shade" />} selection={nightShade} onSelectionChange={setDefaultNightShade} modifiers={[pickerStyle("menu"), tint("secondary")]}>
+      <Section title={titles.browsing ?? "Browsing"}>
+        <Picker label={<ExpoRowText title={titles.nightShade} />} selection={nightShade} onSelectionChange={setDefaultNightShade} modifiers={[pickerStyle("menu"), tint("secondary")]}>
           {NIGHT_SHADE.map((option) => (
             <Text key={option.id} modifiers={[tag(option.id)]}>
               {option.title}

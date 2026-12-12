@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const publish = join(root, ".claude/skills/release/scripts/publish.sh");
+const createRelease = join(root, ".claude/skills/release/scripts/create-release.sh");
 const releases = "https://github.com/ardia-browser/ardia/releases/download";
 const realGit = execFileSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 
@@ -144,7 +145,7 @@ test("publish.sh --dry-run of an Apple Silicon nightly makes the release, Ardia-
   const result = run(["--dry-run"]);
   assert.equal(result.status, 0, result.err + result.out);
   assert.deepEqual(result.commands, [
-    `+ gh release create v${version} -R ardia-browser/ardia --prerelease --latest=false --verify-tag --title Ardia ${version} --notes-file <dist>/release-notes.md <dist>/Ardia-${version}.dmg <dist>/Ardia-${version}.zip <dist>/appcast.xml <dist>/Ardia-${version}-symbols.tar.xz <dist>/Ardia-${version}-uuids.txt`,
+    `+ ${createRelease} ardia-browser/ardia v${version} <dist>/Ardia-${version}.dmg <dist>/Ardia-${version}.zip <dist>/appcast.xml <dist>/Ardia-${version}-symbols.tar.xz <dist>/Ardia-${version}-uuids.txt -- --prerelease --latest=false --verify-tag --title Ardia ${version} --notes-file <dist>/release-notes.md`,
     "+ gh release upload nightly -R ardia-browser/ardia --clobber <work>/Ardia-Nightly.dmg",
     `+ gh release edit nightly -R ardia-browser/ardia --notes The newest nightly, always as Ardia-Nightly.dmg (https://ardia.dev/nightly). Now ${version}: its notes and source are at https://github.com/ardia-browser/ardia/releases/tag/v${version}. Every nightly's notes: https://ardia.dev/release-notes`,
     "+ gh release upload v0.2.50 -R ardia-browser/ardia --clobber <work>/appcast.xml",
@@ -220,7 +221,7 @@ test("an Apple Silicon stable goes on when the latest release's appcast-x86_64.x
   const result = run(["--dry-run"]);
   assert.equal(result.status, 0, result.err + result.out);
   assert.match(result.err, /warning: v0\.2\.50 lists appcast-x86_64\.xml but it couldn't be read, so it doesn't carry over to v0\.2\.52/);
-  const create = result.commands.find((line) => line.startsWith(`+ gh release create v${stable} `));
+  const create = result.commands.find((line) => line.startsWith(`+ ${createRelease} ardia-browser/ardia v${stable} `));
   assert.ok(create && !create.includes("appcast-x86_64.xml"), create);
   assert.match(result.out, /merged onto the published feed/);
 });
@@ -290,16 +291,16 @@ test("a retried Intel publish stops when v<version> already has a different asse
 test("an Apple Silicon stable carries the latest release's appcast-x86_64.xml into its own assets, and adds nothing when there is none", (t) => {
   const stable = "0.2.52";
   const intelFeed = feed([item("0.2.51-nightly.4", 29, "nightly", "Ardia-0.2.51-nightly.4-x86_64.zip")]);
-  const create = (result) => result.commands.find((line) => line.startsWith(`+ gh release create v${stable} `));
+  const create = (result) => result.commands.find((line) => line.startsWith(`+ ${createRelease} ardia-browser/ardia v${stable} `));
 
   const carried = setup(t, { arch: "arm64", version: stable, releasesWith: { "v0.2.50": { "appcast.xml": armFeed, "appcast-x86_64.xml": intelFeed } } }).run(["--dry-run"]);
   assert.equal(carried.status, 0, carried.err + carried.out);
-  assert.match(create(carried), / <work>\/intel-feed\/appcast-x86_64\.xml$/);
+  assert.match(create(carried), / <work>\/intel-feed\/appcast-x86_64\.xml -- /);
   assert.match(carried.out, /PASS {2}v0\.2\.50's appcast-x86_64\.xml carries over to v0\.2\.52/);
 
   const none = setup(t, { arch: "arm64", version: stable, releasesWith: { "v0.2.50": { "appcast.xml": armFeed } } }).run(["--dry-run"]);
   assert.equal(none.status, 0, none.err + none.out);
-  assert.equal(create(none), `+ gh release create v${stable} -R ardia-browser/ardia --latest --verify-tag --title Ardia ${stable} --notes-file <dist>/release-notes.md <dist>/Ardia-${stable}.dmg <dist>/Ardia-${stable}.zip <dist>/appcast.xml <dist>/Ardia-${stable}-symbols.tar.xz <dist>/Ardia-${stable}-uuids.txt`);
+  assert.equal(create(none), `+ ${createRelease} ardia-browser/ardia v${stable} <dist>/Ardia-${stable}.dmg <dist>/Ardia-${stable}.zip <dist>/appcast.xml <dist>/Ardia-${stable}-symbols.tar.xz <dist>/Ardia-${stable}-uuids.txt -- --latest --verify-tag --title Ardia ${stable} --notes-file <dist>/release-notes.md`);
   assert.doesNotMatch(none.out, /x86_64/);
   assert.deepEqual(none.commands.filter((line) => line !== create(none)), []);
 });

@@ -901,7 +901,7 @@ fn address(
         };
         show_capture = reserve(show_capture, 1);
         shown.popups = reserve(shown.popups, 1);
-        overflow.popups_inline = shown.popups;
+        overflow.popups = Some(inputs.popups > 0 && !shown.popups);
         shown.zoom = reserve(shown.zoom && !hover_zoom, 1);
         shown.translate = reserve(shown.translate && !hover_translate, 1);
         shown.reader = reserve(shown.reader && !hover_reader, 1);

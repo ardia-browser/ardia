@@ -9,7 +9,7 @@ use super::{
     capture_icon, capture_tooltip, insecure, pane_owns_incognito, send_all,
 };
 use crate::host_data::MediaCapture;
-use crate::msg::Msg;
+use crate::msg::{MenuTarget, Msg};
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::IconButton;
 use crate::primitives::icons::{Icon, icon};
@@ -141,7 +141,7 @@ pub fn toolbar_width(
 pub struct PaneOverflow {
     pub folded: Option<MediaCapture>,
     pub site_controls: bool,
-    pub popups_inline: bool,
+    pub popups: Option<bool>,
 }
 
 pub(super) fn pane_buttons(
@@ -226,18 +226,33 @@ pub fn pane_controls(
     let glyph_size = toolbar::GLYPH.min(look.square);
     let split_emit = c.emit.clone();
     let menu = if folded || look.overflow.site_controls {
-        crate::msg::MenuTarget::PaneToolbar {
+        MenuTarget::PaneToolbar {
             tab: tab.id.clone(),
             folded,
-            popups_inline: look.overflow.popups_inline,
+            popups: look
+                .overflow
+                .popups
+                .unwrap_or_else(|| !crate::site::render::site_page_of(c, tab).popups.is_empty()),
         }
     } else {
-        crate::msg::MenuTarget::SplitPane(tab.id.clone())
+        MenuTarget::SplitPane(tab.id.clone())
     };
+    let stale = c.ui.menu.as_ref().is_some_and(|(open, _)| match open {
+        MenuTarget::PaneToolbar { tab: id, .. } | MenuTarget::SplitPane(id) => {
+            id == &tab.id && open != &menu
+        }
+        _ => false,
+    });
     let split_selector = tab.id.clone();
     let close_selector = tab.id.clone();
     let (hover, pressed) = (ink.hover, ink.pressed);
     let split = div()
+        .when(stale, |button| {
+            let emit = c.emit.clone();
+            button.on_children_prepainted(move |_, window, cx| {
+                emit.defer(Msg::Menu(None), window, cx);
+            })
+        })
         .id(split_id)
         .debug_selector(move || format!("{split_id}:{split_selector}"))
         .a11y_button(title.clone())

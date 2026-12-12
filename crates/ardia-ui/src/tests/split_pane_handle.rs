@@ -360,72 +360,49 @@ fn check_toolbar(b: &Browser, cx: &mut TestAppContext) {
                 layout.card.y
             };
             let mut targets = Vec::new();
-            let mut field = None;
+            let bar = gpui::Bounds::new(point(left, top), size(rect.w, layout.toolbar));
+            let handle = w
+                .debug_bounds(&format!("pane-handle:{tab}"))
+                .map(|b| b.map(crate::scale::points));
             if let Some(close) = w.debug_bounds(&format!("toolbar-pane-close:{tab}")) {
-                let [x, y, end, bottom] =
-                    [close.left(), close.top(), close.right(), close.bottom()]
-                        .map(crate::scale::points);
+                let row = gpui::Bounds::new(bar.origin, size(rect.w, layout.toolbar_row));
+                let close = close.map(crate::scale::points);
                 assert!(
-                    x >= left - tolerance && end <= right + tolerance && x < end,
-                    "{tab}"
-                );
-                assert!(
-                    y >= top - tolerance
-                        && bottom <= top + layout.toolbar_row + tolerance
-                        && y < bottom,
+                    !close.is_empty() && close.is_contained_within(&row.dilate(tolerance)),
                     "{tab}"
                 );
             }
             for (_, node) in &tree.nodes {
                 let label = node.label().unwrap_or_default().split(" (").next().unwrap();
-                let in_field = matches!(
-                    label,
+                let in_field = match label {
                     "Connection is not secure"
-                        | "Site Controls"
-                        | "Show Original"
-                        | "Hide Reader"
-                        | "Open in Example"
-                        | "Copy URL"
-                        | "Bookmark This Page"
-                        | "Pop-ups blocked on this page"
-                        | "This page is using your camera"
-                );
-                if node.role() != Role::Button
-                    || !(in_field
-                        || matches!(
-                            label,
-                            "Go Back"
-                                | "Go Forward"
-                                | "Refresh"
-                                | "Edit Address"
-                                | "Split View"
-                                | "Close Pane"
-                                | "Pane Actions"
-                                | "Hide Tabs"
-                                | "Show Tabs"
-                        ))
-                {
-                    continue;
-                }
-                let Some(bounds) = node.bounds() else {
+                    | "Site Controls"
+                    | "Show Original"
+                    | "Hide Reader"
+                    | "Open in Example"
+                    | "Copy URL"
+                    | "Bookmark This Page"
+                    | "Pop-ups blocked on this page"
+                    | "This page is using your camera" => true,
+                    "Go Back" | "Go Forward" | "Refresh" | "Edit Address" | "Split View"
+                    | "Close Pane" | "Pane Actions" | "Hide Tabs" | "Show Tabs" => false,
+                    _ => continue,
+                };
+                let Some(bounds) = node.bounds().filter(|_| node.role() == Role::Button) else {
                     continue;
                 };
                 let [x, y, end, bottom] =
                     [bounds.x0, bounds.y0, bounds.x1, bounds.y1].map(|n| n as f32 / scale);
-                if !(top..top + layout.toolbar).contains(&((y + bottom) / 2.0))
-                    || !(left..right).contains(&((x + end) / 2.0))
-                {
+                let area = gpui::Bounds::from_corners(point(x, y), point(end, bottom));
+                let center = area.center();
+                if !bar.contains(&center) && handle.is_none_or(|plate| !plate.contains(&center)) {
                     continue;
                 }
                 assert!(
-                    x >= left - tolerance && end <= right + tolerance && end > x,
+                    x >= left - tolerance && end <= right + tolerance && !area.is_empty(),
                     "{label} at {x}..{end} in {tab} at {left}..{right}"
                 );
-                if label == "Edit Address" {
-                    field = Some((x, end));
-                } else {
-                    targets.push((x, end, label, in_field));
-                }
+                targets.push((label, area, in_field));
             }
             let action = w
                 .debug_bounds(&format!("toolbar-pane-split:{tab}"))
@@ -433,27 +410,18 @@ fn check_toolbar(b: &Browser, cx: &mut TestAppContext) {
                 .expect("every pane keeps its menu");
             assert!(crate::scale::points(action.left()) >= left - tolerance);
             assert!(crate::scale::points(action.right()) <= right + tolerance);
-            if let Some((start, end)) = field {
-                for &(x, right, label, in_field) in &targets {
-                    if in_field {
-                        assert!(
-                            x >= start - tolerance && right <= end + tolerance,
-                            "{tab}: {label} outside field"
-                        );
+            for (i, &(label, area, inside)) in targets.iter().enumerate() {
+                for &(other, rect, child) in &targets[..i] {
+                    let valid = if label == "Edit Address" && child {
+                        rect.is_contained_within(&area.dilate(tolerance))
+                    } else if other == "Edit Address" && inside {
+                        area.is_contained_within(&rect.dilate(tolerance))
                     } else {
-                        assert!(
-                            right <= start + tolerance || x >= end - tolerance,
-                            "{tab}: {label} overlaps field"
-                        );
-                    }
+                        let overlap = area.intersect(&rect).size;
+                        overlap.width <= tolerance || overlap.height <= tolerance
+                    };
+                    assert!(valid, "{tab}: {label} {area:?} and {other} {rect:?}");
                 }
-            }
-            targets.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for pair in targets.windows(2) {
-                assert!(
-                    pair[0].1 <= pair[1].0 + tolerance,
-                    "{tab}: overlapping targets {pair:?}"
-                );
             }
         }
     });
@@ -805,17 +773,21 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
             ..Default::default()
         }),
     );
-    b.host.set_media_access(
-        tab,
-        MediaCapture {
-            camera: true,
-            ..Default::default()
-        },
-    );
+    let camera = MediaCapture {
+        camera: true,
+        ..Default::default()
+    };
+    b.host.set_media_access(tab, camera);
     let menu = selector("toolbar-pane-split", tab);
+    resize(&b, cx, 943., 600.);
     for width in [967., 1018., 967., 943., 500., 943., 967.] {
         select_pane(&b, cx, &tabs[0]);
+        b.click(cx, menu);
+        b.keys(cx, "down");
+        assert!(b.bounds(cx, "context-menu").is_some());
         resize(&b, cx, width, 600.);
+        assert!(b.bounds(cx, "context-menu").is_none());
+        assert!(page_holds_focus(&b, cx, &tabs[0]));
         check_toolbar(&b, cx);
         let inline = pane_button(&b, cx, tab, "Pop-ups blocked on this page");
         assert_eq!(inline.is_some(), width == 1018. || width == 943.);
@@ -846,6 +818,16 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
         assert_eq!(popover(&b), None);
         assert_eq!(panes(&b, &tabs[0]), tabs);
     }
+    for access in [MediaCapture::default(), camera] {
+        b.click(cx, menu);
+        assert!(b.bounds(cx, "context-menu").is_some());
+        assert_eq!(b.bounds(cx, "menu-popups").is_some(), !access.any());
+        b.host.set_media_access(tab, access);
+        b.redraw(cx);
+        assert!(b.bounds(cx, "context-menu").is_none());
+        let inline = pane_button(&b, cx, tab, "Pop-ups blocked on this page");
+        assert_eq!(inline.is_some(), !access.any());
+    }
     let split = b.state().split_of(tab.as_str()).unwrap().id.clone();
     b.act(
         cx,
@@ -863,8 +845,11 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
     assert!(b.bounds(cx, "popups-once").is_some());
     b.keys(cx, "escape");
     assert_eq!(popover(&b), None);
+    b.click(cx, handle);
+    assert!(b.bounds(cx, "menu-popups").is_some());
     b.host.set_site_page(tab.clone(), None);
     b.redraw(cx);
+    assert!(b.bounds(cx, "context-menu").is_none());
     b.click(cx, handle);
     assert!(b.bounds(cx, "menu-popups").is_none());
     b.keys(cx, "escape");
@@ -1228,6 +1213,7 @@ fn a_stacked_pane_gives_the_empty_toolbar_row_back_to_the_page(cx: &mut TestAppC
         let pane = b.bounds(cx, selector("pane", &lower)).unwrap();
         let scale = with_win(&b, cx, |w, _| w.scale_factor());
         let inset = page_slot(&b, &lower).y - f64::from(f32::from(pane.top()) * scale);
+        check_toolbar(&b, cx);
         if share == 0.12 {
             assert!(inset.abs() <= 1.0);
             assert_handle_hole(&b, cx, &lower);

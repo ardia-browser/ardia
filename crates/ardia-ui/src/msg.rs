@@ -36,7 +36,7 @@ pub enum MenuTarget {
     PaneToolbar {
         tab: TabId,
         folded: bool,
-        popups_inline: bool,
+        popups: bool,
     },
     UrlBar(TabId, Option<ardia_state::omnibox::PasteAction>),
     Site(crate::site::menus::SiteMenu),

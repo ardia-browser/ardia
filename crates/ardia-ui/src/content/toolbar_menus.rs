@@ -165,7 +165,7 @@ pub fn pane_toolbar_menu(
     c: &crate::window::chrome::Chrome,
     id: &TabId,
     folded: bool,
-    popups_inline: bool,
+    popups: bool,
 ) -> Vec<MenuEntry> {
     use crate::content::nav_buttons;
     use ardia_state::windows::Popover;
@@ -201,7 +201,7 @@ pub fn pane_toolbar_menu(
                 .entry(),
         );
     }
-    if !popups_inline && !crate::site::render::site_page_of(c, tab).popups.is_empty() {
+    if popups {
         page.push(
             page_item(
                 "popups",

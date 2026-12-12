@@ -158,7 +158,12 @@ pub fn candidates(state: &BrowserState, window: &str) -> (Vec<Row>, Vec<Row>) {
             )
         })
         .collect();
-    closed.extend(state.closed.groups.iter().map(|g| {
+    let own_profile_groups = state
+        .closed
+        .groups
+        .iter()
+        .filter(|g| state.lists_closed_group_in(w, g));
+    closed.extend(own_profile_groups.map(|g| {
         let first = g.tabs.first();
         (
             g.closed_at,
@@ -1156,6 +1161,88 @@ mod tests {
         let (s, _, window, _) = strip_world("classic", 3);
         assert_eq!(titles(&s, &window), ["Open Tabs"]);
         assert_eq!(first_selected(&s, &window), 0);
+    }
+
+    #[test]
+    fn recently_closed_lists_only_the_closed_groups_of_the_windows_own_profile() {
+        use ardia_state::actions::NewTab;
+        use ardia_state::windows::WindowKind;
+        let (mut s, ids, home, home_tabs) = strip_world("classic", 3);
+        let act = |s: &mut BrowserState, action: Action| s.apply(action, 3, &ids).expect("acts");
+        let work = act(
+            &mut s,
+            Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            },
+        )
+        .profile
+        .expect("a profile");
+        let open = |s: &mut BrowserState, kind: WindowKind, profile, url: &str| {
+            act(
+                s,
+                Action::OpenWindow {
+                    kind,
+                    profile,
+                    url: Some(url.into()),
+                    frame: None,
+                },
+            )
+            .window
+            .expect("a window")
+        };
+        let elsewhere = open(
+            &mut s,
+            WindowKind::Main,
+            Some(work),
+            "https://secret-a.example/",
+        );
+        let second = act(
+            &mut s,
+            Action::NewTab {
+                window: elsewhere.clone(),
+                tab: NewTab {
+                    url: Some("https://secret-b.example/".into()),
+                    background: true,
+                    ..NewTab::default()
+                },
+            },
+        )
+        .tab
+        .expect("a tab");
+        let close_group = |s: &mut BrowserState, tabs: Vec<TabId>, name: &str| {
+            let group = act(
+                s,
+                Action::CreateGroup {
+                    tabs,
+                    name: name.into(),
+                },
+            )
+            .group
+            .expect("a group");
+            act(s, Action::CloseGroup { group });
+        };
+        let secret_tabs = vec![s.windows[&elsewhere].tab_ids[0].clone(), second];
+        close_group(&mut s, secret_tabs, "Secret");
+        close_group(&mut s, home_tabs[..2].to_vec(), "Mine");
+        let private = open(
+            &mut s,
+            WindowKind::Incognito,
+            None,
+            "https://private.example/",
+        );
+        let closed_groups = |window: &str| -> Vec<String> {
+            candidates(&s, window)
+                .1
+                .into_iter()
+                .filter(|r| matches!(r.kind, RowKind::Closed { group: Some(_), .. }))
+                .map(|r| r.title)
+                .collect()
+        };
+        assert_eq!(closed_groups(&home), ["Mine"]);
+        assert_eq!(closed_groups(elsewhere.as_str()), ["Secret"]);
+        assert_eq!(closed_groups(private.as_str()), Vec::<String>::new());
     }
 
     #[test]

@@ -660,7 +660,7 @@ impl AppCoordinator {
             && let Some(native) = self.hosted_native_window(engine_window)
         {
             #[cfg(target_os = "macos")]
-            if !self.config.background && crate::little_handoff::is_link_opening(window) {
+            if crate::little_handoff::opens_link_over_other_spaces(window, self.config.background) {
                 ardia_engine::macos::platform::prepare_little_link_window(&native);
             }
             crate::acted_full_screen::join_full_screen_spaces(native.handle());

@@ -165,8 +165,8 @@ pub fn forget_opening(window: &WindowId) {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn is_link_opening(window: &WindowId) -> bool {
-    PENDING.with(|p| p.borrow().link_opens.contains_key(window))
+pub(crate) fn opens_link_over_other_spaces(window: &WindowId, background: bool) -> bool {
+    !background && PENDING.with(|p| p.borrow().link_opens.contains_key(window))
 }
 
 pub fn take_opening(window: &WindowId) -> Opening {
@@ -878,10 +878,11 @@ mod tests {
     fn preparing_a_link_window_never_consumes_the_handoff_or_marks_a_shortcut() {
         link_opened(&id("link"), None);
         summon_opened(&id("shortcut"));
-        assert!(is_link_opening(&id("link")));
-        assert!(!is_link_opening(&id("shortcut")));
+        assert!(opens_link_over_other_spaces(&id("link"), false));
+        assert!(!opens_link_over_other_spaces(&id("link"), true));
+        assert!(!opens_link_over_other_spaces(&id("shortcut"), false));
         assert!(take_opening(&id("link")).from_link);
-        assert!(!is_link_opening(&id("link")));
+        assert!(!opens_link_over_other_spaces(&id("link"), false));
         assert!(take_opening(&id("shortcut")).summoned);
     }
 

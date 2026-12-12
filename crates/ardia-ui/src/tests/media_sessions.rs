@@ -1530,3 +1530,44 @@ fn each_sessions_pill_opens_alone_and_a_closed_tab_drops_its_pill(cx: &mut TestA
     step_frames(&browser, cx, 2);
     assert_eq!(crate::media::volume::kept_pills(&key), 0);
 }
+
+#[gpui::test]
+fn a_pointer_resting_where_the_hidden_pill_sits_never_opens_it_as_the_card_grows(
+    cx: &mut TestAppContext,
+) {
+    let _clock = super::support::SteppedClock::start();
+    let sharing = super::page_chrome_counts::sharing_on("pill-rest");
+    let browser = Browser::open(cx);
+    let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
+    browser
+        .host
+        .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
+    browser.redraw(cx);
+    let hidden = volume_pill(&browser, cx);
+    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    assert!(
+        hidden.top() >= card.top() && hidden.bottom() <= card.bottom(),
+        "the resting pill sits under the resting card"
+    );
+    hover(&browser, cx, hidden.center());
+    step_frames(&browser, cx, 20);
+    assert!(
+        near(
+            height(browser.bounds(cx, "sidebar-player").expect("card")),
+            EXPANDED_HEIGHT
+        ),
+        "the card opens under the pointer"
+    );
+    let key = player_key(&browser);
+    assert_eq!(
+        crate::media::volume::pill_openness(&key, &tab, crate::sidebar::motion_clock::now()),
+        0.0,
+        "the pill moved away from the still pointer, so it stays shut"
+    );
+    assert!(near(width(volume_pill(&browser, cx)), 24.0));
+    let taken = super::page_chrome_counts::taken(&sharing);
+    assert_eq!(taken("media_volume_pill_opens"), 0);
+    open_volume(&browser, cx);
+    let taken = super::page_chrome_counts::taken(&sharing);
+    assert_eq!(taken("media_volume_pill_opens"), 1, "a real hover counts once");
+}

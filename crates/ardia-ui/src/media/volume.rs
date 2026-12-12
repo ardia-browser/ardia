@@ -114,6 +114,7 @@ const PILL_SLIDER_FROM: f32 = 0.25;
 pub struct PillMotion {
     tab: Option<TabId>,
     hovered: bool,
+    bounds: Bounds<Pixels>,
     from: f32,
     to: f32,
     started: Option<Instant>,
@@ -201,6 +202,9 @@ pub fn pill_openness(key: &str, tab: &TabId, now: Instant) -> f32 {
 pub fn hover_pill(key: &str, tab: &TabId, hovered: bool, now: Instant) {
     with_pill(key, tab, |motion| {
         motion.hovered = hovered;
+        if hovered && motion.to < 1.0 {
+            ardia_telemetry::counts::count("media_volume_pill_opens");
+        }
         motion.aim(hovered, now);
     });
 }
@@ -283,7 +287,9 @@ impl RenderOnce for VolumePill {
         }
         let now = crate::sidebar::motion_clock::now();
         release_other_pills(&key, &self.tab, now);
+        let pointer = window.mouse_position();
         let (open, moving, hovered) = with_pill(&key, &self.tab, |motion| {
+            motion.hovered = motion.hovered && motion.bounds.contains(&pointer);
             let want = (self.enabled && motion.hovered) || dragging_here || focused;
             motion.aim(want, now);
             (
@@ -508,7 +514,9 @@ impl RenderOnce for VolumePill {
                         window.refresh();
                     })
             })
-            .tooltip(tooltip(self.mute_tip.into(), &self.palette))
+            .when(self.enabled, |this| {
+                this.tooltip(tooltip(self.mute_tip.into(), &self.palette))
+            })
             .child(div().opacity(glyph_alpha).child(symbol(
                 host.as_ref(),
                 if self.silenced {
@@ -521,8 +529,14 @@ impl RenderOnce for VolumePill {
                 SymbolWeight::Regular,
                 look.icon,
             )));
+        let enabled = self.enabled;
+        let bounds_key = key.clone();
+        let bounds_tab = self.tab.clone();
         div()
-            .id(gpui::SharedString::from(format!("{key}:volume-pill")))
+            .id(gpui::SharedString::from(format!(
+                "{key}:volume-pill:{}",
+                self.tab
+            )))
             .debug_selector(move || format!("{selector}-volume-pill"))
             .absolute()
             .left_0()
@@ -536,14 +550,22 @@ impl RenderOnce for VolumePill {
             .flex_row()
             .items_center()
             .on_hover(move |hovered, window, _| {
-                hover_pill(
-                    &hover_key,
-                    &hover_tab,
-                    *hovered,
-                    crate::sidebar::motion_clock::now(),
-                );
+                let now = crate::sidebar::motion_clock::now();
+                if enabled || !*hovered {
+                    hover_pill(&hover_key, &hover_tab, *hovered, now);
+                } else {
+                    with_pill(&hover_key, &hover_tab, |motion| motion.hovered = true);
+                }
                 window.refresh();
             })
+            .child(
+                canvas(
+                    move |bounds, _, _| with_pill(&bounds_key, &bounds_tab, |m| m.bounds = bounds),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .child(mute)
             .child(slider)
     }

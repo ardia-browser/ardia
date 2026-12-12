@@ -35,6 +35,7 @@ mod group_moves;
 mod group_ops;
 mod layout_restore;
 mod library;
+mod move_tabs;
 mod peek;
 mod pin_homes;
 mod pin_mirror;

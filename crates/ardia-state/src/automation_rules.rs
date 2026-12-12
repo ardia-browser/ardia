@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 use sha2::Digest;
 
 use crate::air_traffic::parse_match_pattern;
+use crate::sync_engine::canonical;
 
 pub const HOOKS_FILE: &str = "hooks.json";
 pub const APPROVALS_DOC: &str = "automation-approvals.json";
@@ -171,40 +172,6 @@ pub struct ApprovalRule {
     pub summary: String,
 }
 
-pub fn canonical_json(value: &Value) -> String {
-    match value {
-        Value::Array(items) => format!(
-            "[{}]",
-            items
-                .iter()
-                .map(canonical_json)
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-            let body: Vec<String> = keys
-                .into_iter()
-                .map(|k| {
-                    format!(
-                        "{}:{}",
-                        serde_json::to_string(k).unwrap_or_default(),
-                        canonical_json(&map[k])
-                    )
-                })
-                .collect();
-            format!("{{{}}}", body.join(","))
-        }
-        Value::Number(number) => match number.as_f64() {
-            Some(f) if number.is_f64() && f == 0.0 => "0".into(),
-            Some(f) if number.is_f64() && f.fract() == 0.0 && f.abs() < 1e21 => format!("{f}"),
-            _ => number.to_string(),
-        },
-        other => serde_json::to_string(other).unwrap_or_else(|_| "null".into()),
-    }
-}
-
 fn sha256_hex(text: &str) -> String {
     sha2::Sha256::digest(text.as_bytes())
         .iter()
@@ -213,7 +180,7 @@ fn sha256_hex(text: &str) -> String {
 }
 
 pub fn hook_revision(raw: &Value) -> String {
-    sha256_hex(&canonical_json(raw))[..32].to_owned()
+    sha256_hex(&canonical(raw))[..32].to_owned()
 }
 
 pub fn parse_duration(value: &Value) -> Option<u64> {
@@ -1066,25 +1033,44 @@ mod tests {
             hook_revision(&json!({"a": [true, "x"], "b": 1.0}))
         );
         assert_eq!(
-            canonical_json(&json!({"b": 1, "a": "é"})),
-            "{\"a\":\"é\",\"b\":1}"
+            hook_revision(&json!({"b": 1, "a": "é"})),
+            sha256_hex("{\"a\":\"é\",\"b\":1}")[..32]
         );
     }
 
     #[test]
-    fn large_and_negative_zero_floats_keep_their_javascript_text() {
-        assert_ne!(
-            hook_revision(&json!({"a": 1e19})),
-            hook_revision(&json!({"a": 1e20}))
-        );
-        assert_eq!(canonical_json(&json!(1e19)), "10000000000000000000");
-        assert_eq!(canonical_json(&json!(1e20)), "100000000000000000000");
-        assert_eq!(
-            canonical_json(&json!(2f64.powi(64))),
-            "18446744073709552000"
-        );
-        assert_eq!(canonical_json(&json!(-0.0)), "0");
-        assert_eq!(canonical_json(&json!(-3.0)), "-3");
+    fn revisions_hash_numbers_as_json_stringify_prints_them() {
+        for (value, js) in [
+            (json!(-0.0), "0"),
+            (json!(0.0), "0"),
+            (json!(1.0), "1"),
+            (json!(-3.0), "-3"),
+            (json!(1e-6), "0.000001"),
+            (json!(1.5e-6), "0.0000015"),
+            (json!(1e-7), "1e-7"),
+            (json!(-1.5e-9), "-1.5e-9"),
+            (json!(0.1), "0.1"),
+            (json!(123.456), "123.456"),
+            (json!(1e19), "10000000000000000000"),
+            (json!(1e20), "100000000000000000000"),
+            (json!(2f64.powi(63)), "9223372036854776000"),
+            (json!(2f64.powi(64)), "18446744073709552000"),
+            (json!(1.2345678901234568e20), "123456789012345680000"),
+            (json!(1e21), "1e+21"),
+            (json!(2f64.powi(-25)), "2.9802322387695312e-8"),
+            (json!(1.5e300), "1.5e+300"),
+            (json!(-42), "-42"),
+            (json!(9_007_199_254_740_993u64), "9007199254740992"),
+            (json!(-9_007_199_254_740_993i64), "-9007199254740992"),
+            (json!(i64::MIN), "-9223372036854776000"),
+            (json!(u64::MAX), "18446744073709552000"),
+        ] {
+            assert_eq!(
+                hook_revision(&json!({ "a": value })),
+                sha256_hex(&format!("{{\"a\":{js}}}"))[..32],
+                "{value:?}"
+            );
+        }
     }
 
     #[test]

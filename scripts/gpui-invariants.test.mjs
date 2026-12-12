@@ -1088,6 +1088,18 @@ function outOfLineTestRoots(path, text, code) {
   return roots;
 }
 
+function structBodyStart(code, from) {
+  let angle = 0;
+  for (let at = from; at < code.length; at++) {
+    const ch = code[at];
+    if (ch === "<") angle++;
+    else if (ch === ">") angle = Math.max(0, angle - 1);
+    else if (angle === 0 && ch === "{") return at;
+    else if (angle === 0 && ch === ";") return -1;
+  }
+  return -1;
+}
+
 function checkRustStructure(paths, ceilings, source = read) {
   const changes = [];
   const testRoots = [];
@@ -1111,8 +1123,9 @@ function checkRustStructure(paths, ceilings, source = read) {
       if (lines > lineLimit) oversized.set(path, lines);
       testRoots.push(...outOfLineTestRoots(path, uncommented, code));
     }
-    for (const match of code.matchAll(/\bstruct\s+((?:r#)?\w+)[^;{}]*\{/g)) {
-      const open = match.index + match[0].length - 1;
+    for (const match of code.matchAll(/\bstruct\s+((?:r#)?\w+)/g)) {
+      const open = structBodyStart(code, match.index + match[0].length);
+      if (open < 0) continue;
       const fields = topLevelArgs(code.slice(open, closingBrace(code, open) + 1));
       const bools = fields.filter((field) => /\b\w+\s*:\s*bool$/.test(field)).length;
       check(structBools, `${path}::${match[1]}`, bools, 3);
@@ -1148,6 +1161,7 @@ test("the Rust ratchet catches new and growing files and structs at their exact 
   check(`const S: &str = r#"${flags} d: bool }"#;`);
   assert.throws(() => check(lines + "fn one_more() {}"), /601 exceeds 600/);
   assert.throws(() => check(flags + " d: bool }"), /4 exceeds 3/);
+  assert.throws(() => check("struct Flags<const N: usize = { 1 }> { a: bool, b: bool, c: bool, d: bool }"), /4 exceeds 3/);
   check(large, ceilings);
   assert.throws(() => check(large + "fn one_more() {}", ceilings), /602 exceeds 601/);
   assert.throws(() => check(large.replace("d: bool", "d: bool, e: bool"), ceilings), /5 exceeds 4/);
@@ -1161,6 +1175,7 @@ test("the Rust ratchet only exempts out-of-line modules that require test", () =
   const check = (text, suite) => checkRustStructure([suite, path], {}, (file) => file === path ? text : large);
   const suite = "crates/demo/src/suite.rs";
   check("#[cfg(test)]\nmod suite;", "crates/demo/src/suite/case.rs");
+  check("#[path = \"custom.rs\"]\n#[cfg(test)]\nmod suite;", "crates/demo/src/custom.rs");
   check("#[cfg(all(unix, test))] mod suite;", suite);
   check("#[cfg(all(any(unix, windows), test, debug_assertions))]\npub(crate) mod suite;", suite);
   const nested = "mod outer {\n    mod inner {\n        #[cfg(test)]\n        mod suite;\n    }\n}";

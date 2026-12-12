@@ -807,7 +807,7 @@ fn resize_across_boundary(
             (page_slot(b, tab).width, inline, expanded)
         })
     };
-    let steps = [0., 1., 2., 3.].map(|offset| measure(cx, start + offset));
+    let steps = [0., 1., 2., 3., 4.].map(|offset| measure(cx, start + offset));
     for pair in steps.windows(2) {
         for ((before, row, close), (after, next_row, next_close)) in
             pair[0].into_iter().zip(pair[1])
@@ -822,8 +822,16 @@ fn resize_across_boundary(
     let (_, last_inline, last_close) = steps[3][2];
     assert_eq!((first_inline, first_close), (expands, false));
     assert_eq!((last_inline, last_close), (true, expands));
+    assert_eq!(measure(cx, start + 3.), steps[3]);
+    click_last_pane_menu(b, cx, tabs, expands);
+    for i in (0..3).rev() {
+        assert_eq!(measure(cx, start + i as f32), steps[i]);
+    }
+}
+
+fn click_last_pane_menu(b: &Browser, cx: &mut TestAppContext, tabs: &[TabId; 3], expanded: bool) {
     b.click(cx, selector("toolbar-pane-split", &tabs[2]));
-    if expands {
+    if expanded {
         let menu = b.view(cx, |view| view.ui().menu.clone()).unwrap().0;
         assert_eq!(menu, MenuTarget::SplitPane(tabs[2].clone()));
         b.keys(cx, "escape");
@@ -838,8 +846,56 @@ fn resize_across_boundary(
             },
         );
     }
-    for i in (0..3).rev() {
-        assert_eq!(measure(cx, start + i as f32), steps[i]);
+}
+
+#[gpui::test]
+fn dragging_the_first_divider_keeps_the_last_pane_and_its_controls_still(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, true);
+    for (tab, name) in tabs.iter().zip(["amber", "birch", "coral"]) {
+        b.act(
+            cx,
+            Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    url: Some(format!("http://{name}.test/")),
+                    security: Some(SecurityState::Insecure),
+                    ..Default::default()
+                },
+            },
+        );
+    }
+    resize_across_boundary(&b, cx, &tabs, 1006., 792., true);
+    let menu = selector("toolbar-pane-split", &tabs[2]);
+    let close = selector("toolbar-pane-close", &tabs[2]);
+    let coral = |cx: &mut TestAppContext| {
+        (
+            page_slot(&b, &tabs[2]),
+            b.bounds(cx, menu).unwrap(),
+            b.bounds(cx, close),
+        )
+    };
+    let divider = |cx: &mut TestAppContext| b.bounds(cx, "split-handle-0").unwrap().center();
+    let left = MouseButton::Left;
+    for (width, delta) in [(1007., -1.), (1008., 1.), (1009., -1.)] {
+        resize(&b, cx, width, 792.);
+        let before = coral(cx);
+        for dx in [delta, -delta] {
+            let start = divider(cx);
+            let grab = point(start.x + px(10.), start.y);
+            let end = point(grab.x + px(dx), grab.y);
+            move_to(&b, cx, start, None);
+            visual(&b, cx).simulate_mouse_down(start, left, Modifiers::none());
+            move_to(&b, cx, grab, Some(left));
+            move_to(&b, cx, end, Some(left));
+            assert_eq!(divider(cx).x, start.x + px(dx));
+            assert_eq!(coral(cx), before);
+            visual(&b, cx).simulate_mouse_up(end, left, Modifiers::none());
+            b.redraw(cx);
+            assert_eq!(divider(cx).x, start.x + px(dx));
+            assert_eq!(coral(cx), before);
+            click_last_pane_menu(&b, cx, &tabs, before.2.is_some());
+            assert_eq!(panes(&b, &tabs[0]), tabs);
+        }
     }
 }
 

@@ -11,6 +11,7 @@ use ardia_telemetry::{Consent, counts};
 use base64::Engine;
 use serde_json::{Map, Value, json};
 
+use super::super::{APP_SCOPE, history_scope, profile_scope};
 use super::durable::{Barrier, Durable, MAX_READ, flush_dir_barrier, write_atomic};
 use super::model::{
     CommitError, Effect, Generation, HeadId, OpenError, Scopes, Txn, new_setup, new_sgen,
@@ -26,7 +27,6 @@ pub const MIGRATIONS: &str = "sync_store_migrations";
 pub const MIGRATION_FAILURES: &str = "sync_store_migration_failures";
 pub const MIGRATION_OVERSIZED: &str = "sync_store_migration_oversized";
 pub const MAX_LEGACY_JOURNAL: u64 = 1_000_000_000;
-const APP_SCOPE: &str = "app";
 const LOCAL_FILE_ID: &str = "state";
 const CHECKPOINT_VERSION: u64 = 1;
 const PART_VERSION: u64 = 1;
@@ -519,14 +519,6 @@ fn each_part(
         n += 1;
     }
     Ok(decrypted)
-}
-
-fn profile_scope(sync_id: &str) -> String {
-    format!("p:{sync_id}")
-}
-
-fn history_scope(sync_id: &str) -> String {
-    format!("p:{sync_id}:h")
 }
 
 fn live_scopes(doc: &SyncDoc) -> HashSet<String> {

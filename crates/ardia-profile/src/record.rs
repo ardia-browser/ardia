@@ -435,6 +435,19 @@ pub fn record_since(span: Span, start: Instant) {
     finish(span, start, clock_now(), None, true);
 }
 
+pub fn trace_named_since(name: &'static str, start: Instant) {
+    if !ENABLED {
+        return;
+    }
+    if trace::on() {
+        trace::push(
+            name,
+            ns_at(start),
+            clock_now().saturating_duration_since(start),
+        );
+    }
+}
+
 #[inline]
 pub fn record_latency_since(span: Span, start: Instant) {
     if !ENABLED {

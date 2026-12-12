@@ -1470,7 +1470,7 @@ impl LittleArdiaWindowView {
         let ui = ChromeUi {
             profile_alpha: 1.0,
             toast_hold: self.toast_hold,
-            ..ChromeUi::default()
+            ..ChromeUi::default().with_scale(window)
         };
         let native_menu = if self.host.native_menus() {
             self.menu.take()

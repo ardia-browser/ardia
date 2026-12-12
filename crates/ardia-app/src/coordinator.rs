@@ -5676,7 +5676,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn open_download(&self, path: String) {
-        self.open_download_file(&path);
+        drop(self.open_download_file(&path));
     }
 
     fn move_to_trash(

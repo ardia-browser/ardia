@@ -3575,16 +3575,11 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             let mut landed_shown: Vec<(String, f32)> = Vec::new();
             if let Some(landed) = &landed {
                 for (key, delta) in &landed.offsets {
-                    if let Some(base) = m
-                        .drawn_xs
-                        .get(key)
-                        .copied()
-                        .or_else(|| m.xs.get(key).map(|(x, _)| *x))
+                    if let Some(&(base, width)) = m.drawn_bounds.get(key).or_else(|| m.xs.get(key))
                     {
                         let shown_x = base + *delta;
-                        m.drawn_xs.insert(key.clone(), shown_x);
-                        let existing = m.slides.get(key).map_or(0.0, |s| s.offset(now));
-                        landed_shown.push((key.clone(), shown_x + existing));
+                        m.drawn_bounds.insert(key.clone(), (shown_x, width));
+                        landed_shown.push((key.clone(), shown_x + m.offset(key, now)));
                     }
                 }
             }
@@ -3820,7 +3815,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let active_tab_id = c.active.map(|t| &t.id);
     let mut active_strip_span: Option<(f32, f32, Option<GroupId>)> = None;
     let mut active_group_at: Option<f32> = None;
-    let drawn_xs: HashMap<String, f32> = {
+    let drawn_bounds = {
         let mut shift = 0.0;
         entries
             .iter()
@@ -3863,7 +3858,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                         _ => {}
                     }
                 }
-                top_key(e).map(|key| (key, at))
+                top_key(e).map(|key| (key, (at, *width)))
             })
             .collect()
     };
@@ -3902,7 +3897,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         }
         (None, _) => None,
     };
-    crate::sidebar::strip_motion::with(&c.window.id, |m| m.drawn_xs = drawn_xs);
+    crate::sidebar::strip_motion::with(&c.window.id, |m| m.drawn_bounds = drawn_bounds);
     let mut items: Vec<AnyElement> = Vec::new();
     let mut slot_index = 0usize;
     let reach = crate::primitives::virtual_list::OVERSCAN;

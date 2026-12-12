@@ -6,7 +6,7 @@ use ardia_state::downloads::{
 };
 use serde_json::{Value, json};
 
-use super::kit::{bad, didnt, failed, now, page, profile_arg, refused, shown};
+use super::kit::{bad, didnt, failed, later, now, page, profile_arg, refused, shown};
 use super::table::{Done, Run, SocketMethod, old_method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -174,7 +174,7 @@ fn keep(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     );
 }
 
-fn open_or_reveal(c: &AppCoordinator, p: &Value, reveal: bool) -> Result<Value, ControlError> {
+fn finished_file(c: &AppCoordinator, p: &Value, reveal: bool) -> Result<Download, ControlError> {
     let s = now(c);
     let d = download_of(&s, p.get("id"))?;
     if d.state != DownloadState::Finished {
@@ -197,33 +197,41 @@ fn open_or_reveal(c: &AppCoordinator, p: &Value, reveal: bool) -> Result<Value, 
             )
         }));
     }
-    let verb = if reveal { "revealing" } else { "opening" };
-    let gone = || {
-        didnt(format!(
-            "{verb} {} failed (the file may be gone).",
-            d.filename
-        ))
-    };
     if d.path.is_empty() || !std::path::Path::new(&d.path).exists() {
-        return Err(gone());
+        return Err(gone(&d, reveal));
     }
-    let opened = if reveal {
-        crate::native_ui::reveal_path(&d.path)
-    } else {
-        c.open_download_file(&d.path)
-    };
-    if !opened {
-        return Err(gone());
-    }
-    Ok(json!({ "ok": true }))
+    Ok(d)
 }
 
-fn open(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
-    open_or_reveal(c, p, false)
+fn gone(d: &Download, reveal: bool) -> ControlError {
+    let verb = if reveal { "revealing" } else { "opening" };
+    didnt(format!(
+        "{verb} {} failed (the file may be gone).",
+        d.filename
+    ))
+}
+
+fn open(c: &AppCoordinator, _: u64, p: Value, done: Done) {
+    let d = match finished_file(c, &p, false) {
+        Ok(d) => d,
+        Err(e) => return done(Err(e)),
+    };
+    let opened = c.open_download_file(&d.path);
+    later(c, done, async move {
+        if opened.await.unwrap_or(false) {
+            Ok(json!({ "ok": true }))
+        } else {
+            Err(gone(&d, false))
+        }
+    });
 }
 
 fn reveal(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
-    open_or_reveal(c, p, true)
+    let d = finished_file(c, p, true)?;
+    if !crate::native_ui::reveal_path(&d.path) {
+        return Err(gone(&d, true));
+    }
+    Ok(json!({ "ok": true }))
 }
 
 fn remove(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
@@ -345,7 +353,11 @@ pub const METHODS: &[SocketMethod] = &[
     old_method!("downloads.resume", Run::Later(resume)),
     old_method!("downloads.cancel", Run::Later(cancel)),
     old_method!("downloads.keep", Run::Later(keep)),
-    old_method!("downloads.open", Run::Now(open)),
+    old_method!(
+        "downloads.open",
+        Run::Later(open),
+        super::table::A_PERSON_ANSWERS
+    ),
     old_method!("downloads.reveal", Run::Now(reveal)),
     old_method!("downloads.remove", Run::Now(remove)),
     old_method!("downloads.clear", Run::Now(clear)),

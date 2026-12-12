@@ -234,6 +234,21 @@ test("Settings needs the localized bundle to render its main view", () => {
   assert.equal(judgeSettingsPage({ ...rendered, url: "about:blank" }).ok, false);
 });
 
+test("only the published packs with the orphaned pin toggle expect the Settings crash", () => {
+  const crash = { id: "settings.page", status: "FAIL", symptom: "renderer-crashed", detail: "renderer crashed" };
+  for (const [platform, resourcesHash] of [
+    ["linux", "f058718fd682121bbe3883800e8d944d58dd655da4cbd1220198642135a4c955"],
+    ["windows", "69e7481eb97a3112d845c1255a78ecf6f34313b0b8a7c35f6c1ccfc92950fd72"],
+  ]) {
+    const gaps = knownGaps(platform, { resourcesHash });
+    assert.equal(classify([crash], gaps)[0].status, "XFAIL");
+    assert.equal(classify([{ ...crash, symptom: null }], gaps)[0].status, "FAIL");
+    assert.equal(classify([{ ...crash, status: "PASS" }], gaps)[0].status, "XPASS");
+    assert.equal(classify([crash], knownGaps(platform, { resourcesHash, enforceAll: true }))[0].status, "FAIL");
+    assert.equal(classify([crash], knownGaps(platform, { resourcesHash: "0".repeat(64) }))[0].status, "FAIL");
+  }
+});
+
 test("known gaps turn a failure showing the known symptom into XFAIL, never an unanswered probe, and a pass into an XPASS", () => {
   const results = [
     { id: "copy.platform", status: "FAIL", symptom: "wrong-platform", detail: "iCloud" },
@@ -686,7 +701,7 @@ function readFrames(buffer) {
   return { messages, rest: buffer.subarray(at) };
 }
 
-async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about:blank" }], answers = {}, crashOnNavigate = false } = {}) {
+async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about:blank" }], answers = {}, crashOn = null } = {}) {
   const seen = [];
   const sockets = new Set();
   const server = http.createServer((req, res) => {
@@ -709,7 +724,8 @@ async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about
       for (const text of messages) {
         const { id, method } = JSON.parse(text);
         seen.push(method);
-        if (crashOnNavigate && method === "Page.navigate") {
+        if (method === crashOn) {
+          crashOn = null;
           socket.end(frame(JSON.stringify({ method: "Inspector.targetCrashed" })));
           continue;
         }
@@ -906,19 +922,23 @@ test("uboReady and DevTools sends leave no timer holding Node open until their d
   assert.equal(liveTimers(), before, `uboReady and send left ${liveTimers() - before} timers running, so a smoke that awaits them lingers until their 20 s deadline`);
 });
 
-test("a Settings renderer crash fails the packaged check without reloading the page", async () => {
-  const devtools = await silentDevtools({ crashOnNavigate: true });
-  const out = mkdtempSync(join(tmpdir(), "features-out-"));
-  try {
-    const report = await runFeatureChecks({ cdpPort: devtools.port, platform: "macos", out, only: ["settings.page"], timeoutSeconds: 5 });
-    assert.equal(report.ok, false);
-    assert.equal(report.results[0].detail, "chrome://settings renderer crashed");
-    assert.equal(devtools.seen.filter((method) => method === "Page.navigate").length, 1);
-  } finally {
-    await devtools.close();
-    rmSync(out, { recursive: true, force: true });
-  }
-});
+for (const crashOn of ["Inspector.enable", "Page.navigate", "Runtime.evaluate"]) {
+  test(`a Settings renderer crash during ${crashOn} fails even if a retry would pass`, async () => {
+    const rendered = { url: "chrome://settings/", readyState: "complete", main: true };
+    const devtools = await silentDevtools({ crashOn, answers: { "Runtime.evaluate": { result: { value: rendered } } } });
+    const out = mkdtempSync(join(tmpdir(), "features-out-"));
+    try {
+      const report = await runFeatureChecks({ cdpPort: devtools.port, platform: "macos", out, only: ["settings.page"], timeoutSeconds: 5 });
+      assert.equal(report.ok, false);
+      assert.equal(report.results[0].detail, "chrome://settings renderer crashed");
+      assert.equal(report.results[0].symptom, crashOn === "Inspector.enable" ? null : "renderer-crashed");
+      assert.equal(devtools.seen.filter((method) => method === "Target.createTarget").length, 1);
+    } finally {
+      await devtools.close();
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+}
 
 test("a connected DevTools page that stops answering Runtime.evaluate can't hold a probe past the shared deadline", async () => {
   const devtools = await silentDevtools();

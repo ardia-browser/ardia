@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { hash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -24,12 +24,12 @@ features.md and a screenshot of any page check that failed to --out:
   extensions.listed  extensions.list answers, and the built-in uBlock Origin is a loaded extension
   extensions.page    chrome://extensions finishes loading and renders its extensions manager
   settings.page      chrome://settings loads its localized JavaScript and renders the main settings view
-A check named in KNOWN_GAPS for the platform (an open issue) that fails while the probe got an answer is reported
-as XFAIL and doesn't fail the run; a probe that got no answer (a closed socket, a timeout, no DevTools) is a FAIL
-even then. A known gap that passes is XPASS and fails the run until it leaves KNOWN_GAPS, so a fix can't go
-unnoticed. Every probe shares one deadline (--timeout-seconds) and retries transient DevTools and control errors
-within it; a control error that can't change (unknown_method, bad_request, refused, a closed connection) ends the
-probe at once.
+A known gap that fails with its expected symptom is reported as XFAIL and doesn't fail the run. The Settings
+crash in #8813 is expected only with the affected Linux and Windows resources.pak files. A probe that got no
+answer (a closed socket, a timeout, no DevTools) is a FAIL. A known gap that passes is XPASS and fails the run
+until the expectation is removed. Every probe shares one deadline (--timeout-seconds) and retries transient
+DevTools and control errors within it. A control error that can't change (unknown_method, bad_request, refused,
+a closed connection) ends the probe at once.
 
 Launch mode starts a hidden scratch instance of --app (ARDIA_BACKGROUND=1, a scratch ARDIA_DATA_DIR, and on Linux a
 scratch HOME and XDG folders so no launcher can open the real profile; the debugging port is ARDIA_REMOTE_DEBUGGING_PORT
@@ -166,8 +166,22 @@ function port(value) {
   return n;
 }
 
-export function knownGaps(platform, { extra = [], enforceAll = false } = {}) {
+const ORPHANED_PIN_RESOURCES_SHA256 = {
+  linux: "f058718fd682121bbe3883800e8d944d58dd655da4cbd1220198642135a4c955",
+  windows: "69e7481eb97a3112d845c1255a78ecf6f34313b0b8a7c35f6c1ccfc92950fd72",
+};
+
+function packagedResourcesHash(platform, app) {
+  if (!app || !ORPHANED_PIN_RESOURCES_SHA256[platform]) return null;
+  const path = join(platform === "windows" ? windowsFolder(app) : app, "resources.pak");
+  return existsSync(path) ? hash("sha256", readFileSync(path)) : null;
+}
+
+export function knownGaps(platform, { extra = [], enforceAll = false, resourcesHash = null } = {}) {
   const gaps = enforceAll ? {} : { ...(KNOWN_GAPS[platform] ?? {}) };
+  if (!enforceAll && resourcesHash && resourcesHash === ORPHANED_PIN_RESOURCES_SHA256[platform]) {
+    gaps["settings.page"] = { issue: "#8813", symptom: "renderer-crashed" };
+  }
   for (const id of extra) gaps[id] ??= "--known";
   return gaps;
 }
@@ -652,28 +666,33 @@ async function checkWebUIPage({ cdpPort, out, deadline, open = openPage }, host,
   const url = `chrome://${host}`;
   return attempt(deadline, 1000, async () => {
     const page = await open(cdpPort, deadline);
-    let crashed = false;
+    let crash = null;
+    let navigating = false;
     try {
       page.session.on("Inspector.targetCrashed", () => {
-        crashed = true;
+        crash = { ok: false, final: true, symptom: navigating ? "renderer-crashed" : null, detail: `${url} renderer crashed` };
         page.session.close();
       });
       await page.session.send("Inspector.enable", {}, { timeout: left(deadline, 5000) });
-      await page.navigate(url).catch((error) => {
-        if (!crashed) throw error;
-      });
+      if (crash) return crash;
+      navigating = true;
+      await page.navigate(url);
+      if (crash) return crash;
       const probe = await pollUntil(() => page.evaluate(expression), {
         timeoutMs: left(deadline, 20_000),
         everyMs: 250,
         settled: (value) => value?.readyState === "complete" && judge(value).ok,
-        fatal: () => crashed,
+        fatal: () => Boolean(crash),
       });
-      if (crashed) return { ...unanswered(`${url} renderer crashed`), final: true };
+      if (crash) return crash;
       if (probe.value === undefined) return unanswered(`${url} ${probe.error ? `lost DevTools: ${probe.error.message}` : "never answered DevTools"}`);
       const verdict = judge(probe.value);
       if (verdict.ok) return verdict;
       const file = await screenshot(page.session, join(out, `features-${host}.page.png`), deadline);
-      return { ...verdict, final: true, screenshot: file };
+      return crash ?? { ...verdict, final: true, screenshot: file };
+    } catch (error) {
+      if (crash) return crash;
+      throw error;
     } finally {
       await page.close();
     }
@@ -701,7 +720,8 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
   const started = Date.now();
   const deadline = started + timeoutSeconds * 1000;
   const wanted = (id) => !only || only.includes(id);
-  const gaps = knownGaps(platform, { extra: known, enforceAll });
+  const resourcesHash = wanted("settings.page") && !enforceAll ? packagedResourcesHash(platform, app) : null;
+  const gaps = knownGaps(platform, { extra: known, enforceAll, resourcesHash });
   const verdicts = new Map();
   const settle = (id, run) => (wanted(id)
     ? Promise.resolve().then(run).catch((error) => unanswered(error.message)).then((verdict) => verdicts.set(id, verdict))

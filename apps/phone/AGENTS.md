@@ -3,6 +3,9 @@
 Rules for `apps/phone` and `packages/phone`. The root `AGENTS.md` still applies; the phone's architecture and
 tooling are in `apps/phone/ARCHITECTURE.md`.
 
+The native SwiftUI iPhone app that will replace the Expo iPhone build lives in `apps/iphone`; its rules are in
+`apps/iphone/AGENTS.md`. Android stays on Expo.
+
 ## Platform capabilities
 
 Before adding an entitlement or a release signing requirement, read the vendor's documented platform availability.

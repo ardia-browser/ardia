@@ -12,13 +12,20 @@ utils:
     any:
       - pattern: $R.$F.$L.lock()
       - pattern: $R.$L.lock()
+      - all:
+          - not:
+              kind: block
+          - has:
+              stopBy:
+                kind: block
+              any:
+                - pattern: $R.$F.$L.lock()
+                - pattern: $R.$L.lock()
+      - matches: block-hands-out-its-guard
       - has:
-          stopBy:
-            matches: statement-drops-its-guard
-          any:
-            - pattern: $R.$F.$L.lock()
-            - pattern: $R.$L.lock()
-  binds-a-guard:
+          stopBy: end
+          matches: block-hands-out-its-guard
+  guard-chain:
     any:
       - pattern: $_.$_.lock()
       - pattern: $_.$_.$_.lock()
@@ -26,16 +33,47 @@ utils:
       - pattern: $_.$_.$_.lock().unwrap()
       - pattern: $_.$_.lock().expect($$$)
       - pattern: $_.$_.$_.lock().expect($$$)
-  statement-drops-its-guard:
+  binds-a-guard:
     any:
-      - kind: expression_statement
-        regex: ;$
-      - all:
-          - kind: let_declaration
-          - not:
-              has:
-                field: value
-                matches: binds-a-guard
+      - matches: guard-chain
+      - kind: parenthesized_expression
+        has:
+          matches: guard-chain
+      - kind: parenthesized_expression
+        has:
+          kind: parenthesized_expression
+          has:
+            matches: guard-chain
+  block-hands-out-its-guard:
+    all:
+      - kind: block
+      - any:
+          - has:
+              nthChild:
+                position: 1
+                reverse: true
+              matches: binds-a-guard
+          - all:
+              - has:
+                  nthChild:
+                    position: 1
+                    reverse: true
+                  kind: identifier
+                  pattern: $HELD
+              - has:
+                  kind: let_declaration
+                  all:
+                    - has:
+                        field: pattern
+                        pattern: $HELD
+                    - has:
+                        field: value
+                        matches: binds-a-guard
+      - has:
+          stopBy: end
+          any:
+            - pattern: $R.$F.$L.lock()
+            - pattern: $R.$L.lock()
   body-calls-owner:
     has:
       stopBy: end

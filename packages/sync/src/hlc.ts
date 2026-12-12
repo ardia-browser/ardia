@@ -5,6 +5,7 @@ const WALL_MAX = 36 ** WALL_DIGITS - 1;
 const COUNTER_DIGITS = 4;
 const COUNTER_MAX = 36 ** COUNTER_DIGITS - 1;
 const OLDEST_COUNTER_DIGITS = 12;
+export const MOST_CLOCK_LEAD = 30 * 86_400_000;
 
 const clamp = (n: number, max: number) => Math.min(Math.max(0, Math.floor(n)), max);
 
@@ -57,13 +58,22 @@ export class Clock {
 
   observe(h: HLC) {
     const parsed = parseHLC(h);
-    if (!parsed) return;
+    if (!parsed || !this.withinLead(parsed.wall)) return;
     let { wall, counter } = parsed;
     if (counter > COUNTER_MAX) [wall, counter] = wall >= WALL_MAX ? [WALL_MAX, COUNTER_MAX] : [wall + 1, 0];
     if (wall > this.wall || (wall === this.wall && counter > this.counter)) {
       this.wall = wall;
       this.counter = counter;
     }
+  }
+
+  accepts(h: HLC): boolean {
+    const parsed = parseHLC(h);
+    return parsed !== null && this.withinLead(parsed.wall);
+  }
+
+  private withinLead(wall: number): boolean {
+    return wall <= Math.max(this.now(), 0) + MOST_CLOCK_LEAD;
   }
 
   get last(): HLC {

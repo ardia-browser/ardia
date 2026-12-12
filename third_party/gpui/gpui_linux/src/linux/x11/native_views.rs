@@ -256,7 +256,7 @@ enum HostInput {
 
 fn host_input(steps: &[NativeViewInputStep], container: [i32; 4], scale: f32) -> Vec<HostInput> {
     let [left, top, width, height] = container;
-    let whole_pixel_drift = scale.ceil() as i32 / 2;
+    let whole_pixel_drift = (scale / 2.).ceil() as i32;
     let host_edges = [0, 0, width, height];
     let outward = [-1, -1, 1, 1];
     let edges_in_host = |[x, y, w, h]: [i32; 4]| [x - left, y - top, x + w - left, y + h - top];
@@ -1698,6 +1698,39 @@ mod tests {
             ]),
             [page],
             "a catcher beside the page leaves it whole"
+        );
+    }
+
+    #[test]
+    fn host_input_snaps_a_two_pixel_drift_at_a_fractional_scale() {
+        let logical = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(width), px(height)))
+        };
+        let scale = 2.75;
+        let painted_host = device_rect(logical(8.515625, 10., 400., 300.).scale(scale));
+        assert_eq!(painted_host, [23, 28, 1100, 825]);
+        let page_in_whole_pixels = logical(9., 10., 400., 300.);
+        assert_eq!(
+            device_rect(page_in_whole_pixels.scale(scale))[0] - painted_host[0],
+            2,
+            "whole-pixel rounding puts the page's input two device pixels inside its painted edge"
+        );
+        assert_eq!(
+            host_input(
+                &[
+                    NativeViewInputStep::ToView(page_in_whole_pixels),
+                    NativeViewInputStep::ToWindow(page_in_whole_pixels),
+                    NativeViewInputStep::ToWindow(logical(300., 200., 10., 10.)),
+                ],
+                painted_host,
+                scale
+            ),
+            [
+                HostInput::ToView([0, 0, 1100, 825]),
+                HostInput::ToWindow([0, 0, 1100, 825]),
+                HostInput::ToWindow([802, 522, 28, 28]),
+            ],
+            "the page takes its painted edge columns, a catcher over it covers them, and a catcher inside keeps its own pixels"
         );
     }
 

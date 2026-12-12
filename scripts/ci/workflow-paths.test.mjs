@@ -235,32 +235,32 @@ test("Linux engine fixtures scope a pull request's run to the modules it reaches
   }
 });
 
-test("linux.yml skips a change made only of macOS sources, and still starts on code every platform compiles", () => {
-  const triggers = triggerPaths(workflow("linux.yml"), "pull_request");
-  for (const path of ["crates/ardia-engine/src/macos/probe.mm", "crates/ardia-app/swift/translate/Probe.swift", "crates/ardia-app/src/probe_macos.rs", "crates/ardia-app/tests/macos_integration/probe.rs", "third_party/gpui/gpui_macos/src/probe.rs"]) {
-    assert.ok(!matched(triggers, path), `${path} is macOS-only, so it doesn't start linux.yml`);
+test("desktop packaging plans even for foreign OS sources so skipped builds can report success", () => {
+  for (const name of ["linux.yml", "windows.yml"]) {
+    const text = workflow(name);
+    const triggers = triggerPaths(text, "pull_request");
+    for (const path of ["crates/ardia-engine/src/macos/probe.mm", "crates/ardia-app/swift/translate/Probe.swift", "crates/ardia-app/src/probe_macos.rs", "crates/ardia-app/tests/macos_integration/probe.rs", "third_party/gpui/gpui_macos/src/probe.rs", "crates/ardia-app/src/probe.rs", "third_party/gpui/gpui_linux/src/probe.rs", "third_party/gpui/gpui_windows/src/probe.rs", "scripts/ci/gpui-plan.py"]) {
+      assert.ok(matched(triggers, path), path);
+    }
+    assert.match(text, /sparse-checkout: \|\n +version.env\n +scripts\/ci\/gpui-plan.py/);
+    assert.ok(text.includes('"--package", "' + name.split(".")[0] + '", "--base", process.env.BASE'));
   }
-  for (const path of ["crates/ardia-app/src/webkit/probe.rs", "crates/ardia-webkit/src/probe.rs", "crates/ardia-app/src/probe.rs", "third_party/gpui/gpui_linux/src/probe.rs", "scripts/ci/free-disk.sh"]) {
-    assert.ok(matched(triggers, path), `${path} builds into the Linux app, so it starts linux.yml`);
-  }
-  assert.match(workflow("linux.yml"), /^  push:\n    branches: \[main\]\n    paths: \*linux$/m);
 });
 
-test("gpui.yml skips its Blacksmith macOS jobs on a draft unless it's labelled full-ci or land, and runs them once it's ready", () => {
+test("gpui.yml combines the draft policy and independent macOS scopes", () => {
   const text = workflow("gpui.yml");
   assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
-  for (const [name, runner] of [["GPUI macOS \\(native\\)", "blacksmith-12vcpu-macos-27"], ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27"]]) {
-    assert.match(text, new RegExp(`name: ${name}\\n    needs: plan\\n    if: \\$\\{\\{ [^\\n]*needs\\.plan\\.outputs\\.macos == 'true' \\}\\}\\n    runs-on: ${runner}\\n`));
+  for (const [name, runner, output] of [["GPUI macOS \\(native\\)", "blacksmith-12vcpu-macos-27", "run_macos"], ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27", "run_macos_bundle"]]) {
+    assert.match(text, new RegExp('name: ' + name + '\\n    needs: plan\\n    if: [^\\n]*outputs\\.' + output + " == 'true' [^\\n]*\\n    runs-on: " + runner));
+    assert.ok(text.includes(output + ": $" + "{{ steps.draft.outputs.macos == 'true' && steps.scope.outputs." + output + " == 'true' }}"));
   }
   assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) ;; \*\) macos=false ;; esac/);
-  assert.match(text, /if \[ "\$NEED_MACOS" = true \]; then\n {12}\[ "\$MACOS_RESULT" = success \]/, "GPUI crates still requires macOS whenever the plan runs it");
 });
 
-test("gpui.yml uploads a dmg of every ready pull request's macOS bundle and GPUI crates requires it", () => {
+test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requires it", () => {
   const text = workflow("gpui.yml");
   const bundle = text.match(/^  bundle:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(bundle, "gpui.yml has a bundle job");
-  assert.match(bundle, /^    if: \$\{\{ !cancelled\(\) && needs\.plan\.result == 'success' && needs\.plan\.outputs\.macos == 'true' \}\}$/m, "the bundle runs for every non-draft change, a macOS-only one too");
   assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" -srcfolder "\$readme" -ov -format UDZO "\$DMG"/);
   assert.match(bundle, /^          volume="Ardia-PR-\$PR"$/m);
   assert.match(bundle, /^          built=\$\(git rev-parse HEAD\)\n/m, "the README names the merge commit the checkout built, not only the head");
@@ -272,8 +272,6 @@ test("gpui.yml uploads a dmg of every ready pull request's macOS bundle and GPUI
   assert.match(bundle, /^          name: Ardia-\$\{\{ github\.event\.pull_request\.head\.sha \}\}-macos-dmg$/m);
   assert.match(bundle, /^          if-no-files-found: error\n          overwrite: true\n          compression-level: 0\n          retention-days: 14$/m, "a re-run replaces the first attempt's dmg instead of failing on its name");
   assert.equal(bundle.match(/^      - (?:name: Package the app as a dmg\n {8})?if: github\.event_name == 'pull_request'$/gm)?.length, 2, "only a pull request packages and uploads the dmg");
-  assert.match(text, /if \[ "\$NEED_MACOS" = true \]; then\n {12}\[ "\$MACOS_RESULT" = success \][^\n]*\n {12}\[ "\$BUNDLE_RESULT" = success \]/, "GPUI crates requires the bundle whenever macOS runs");
-  assert.doesNotMatch(text, /outputs\.bundle|NEED_BUNDLE/);
 });
 
 test("gpui.yml builds GPUI Linux once on a 32-vCPU Blacksmith runner with mold, saves its cache and gates GPUI crates", () => {
@@ -284,7 +282,7 @@ test("gpui.yml builds GPUI Linux once on a 32-vCPU Blacksmith runner with mold, 
   assert.match(linux, /^    runs-on: blacksmith-32vcpu-ubuntu-2404$/m);
   assert.doesNotMatch(linux, /matrix/, "one job builds the test binaries once instead of every shard building them");
   assert.match(linux, /^          use_mold: "true"$/m);
-  assert.match(linux, /--harnesses --shard 1\/1'/);
+  assert.match(linux, /run_linux_os == 'true' && '--harnesses'/);
   assert.match(linux, /^          save: \$\{\{ steps\.env\.outputs\.save \}\}$/m);
   assert.match(linux, /^          name: gpui-report-linux-1$/m);
   const lint = text.match(/^  lint:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
@@ -292,8 +290,7 @@ test("gpui.yml builds GPUI Linux once on a 32-vCPU Blacksmith runner with mold, 
   assert.match(lint, /^          use_mold: "true"$/m);
   assert.match(text, /^    name: GPUI Linux shards\n    needs: \[plan, linux\]$/m);
   assert.match(text, /verify-linux "\$RUNNER_TEMP"\/gpui-linux-reports\/linux-\*\.json/);
-  assert.match(text, /^    name: GPUI crates\n    needs: \[plan, lint, linux, linux-shards, macos, bundle\]$/m);
-  assert.match(text, /if \[ "\$NEED_LINUX" = true \] && \[ "\$LINUX_SHARDS_RESULT" != success \]; then/, "GPUI crates fails when the Linux report check fails");
+  assert.match(text, /^    name: GPUI crates\n    needs: \[plan, lint, linux, linux-shards, macos, bundle, windows-lint, windows-shards\]$/m);
   assert.match(text, /args\+=\(--linux "\$RUNNER_TEMP"\/gpui-reports\/linux-\*\.json\)/);
   assert.match(repoFile(".github/actions/rust-env/action.yml"), /linker=mold/);
   assert.match(repoFile("scripts/ci/gpui-linux-dev-packages.sh"), / mold /, "the dev packages install mold");
@@ -303,11 +300,11 @@ test("gpui.yml runs Windows tests by the plan's scope, every Windows-only check 
   const text = workflow("gpui.yml");
   const windows = text.match(/^  windows:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(windows, "gpui.yml has a windows job");
-  assert.match(windows, /&& needs\.plan\.outputs\.windows_tests != 'none' \}\}$/m, "a pull request with no Windows tests in scope starts no Windows runner");
+  assert.match(windows, /&& needs\.plan\.outputs\.run_windows_tests == 'true' \}\}$/m, "a pull request with no Windows tests in scope starts no Windows runner");
   assert.match(windows, /^        shard: \$\{\{ fromJSON\(needs\.plan\.outputs\.windows_shards\) \}\}$/m);
   assert.match(windows, /^      WINDOWS_CHECKS: \$\{\{ \(matrix\.shard == 2 \|\| strategy\.job-total == 1\) && /m, "the one-off gpui_windows checks run beside the second shard, not the first that also runs the doctests");
   assert.match(windows, /^      GPUI_CRATES: \$\{\{ needs\.plan\.outputs\.windows_test_crates_csv \}\}$/m);
-  assert.match(windows, /^      HARNESSES: \$\{\{ needs\.plan\.outputs\.windows_tests \}\}$/m, "all runs every Windows harness, platform only gpui_platform's attached window");
+  assert.match(windows, /^      HARNESSES: \$\{\{ needs\.plan\.outputs\.windows_tests \}\}$/m, "all runs every Windows harness, focused runs the affected harnesses");
   assert.match(windows, /--crates "\$GPUI_CRATES" --harnesses "\$HARNESSES" --shard "\$SHARD"/);
   const overrides = [...repoFile("scripts/ci/gpui-tests.py").matchAll(/"--config", "(profile\.test\.package\.[\w-]+\.opt-level=\d+)"/g)].map(([, flag]) => `--config ${flag}`).join(" ");
   assert.ok(overrides, "gpui-tests.py raises some packages' test opt-level");
@@ -325,10 +322,36 @@ test("gpui.yml runs Windows tests by the plan's scope, every Windows-only check 
   assert.ok(plan.indexOf("      - id: draft\n") < plan.indexOf("      - id: scope\n"), "the label step runs before the plan reads it");
   assert.match(plan, /case "\$labels" in \*'"full-ci"'\*\) full_ci=true ;; esac/);
   assert.match(plan, /^          FULL_CI: \$\{\{ steps\.draft\.outputs\.full_ci \}\}$/m);
-  assert.match(plan, /if \[ "\$FULL_CI" = true \]; then windows=\(--all-windows-tests\); fi\n {12}python3 -I scripts\/ci\/gpui-plan\.py --base HEAD\^1 "\$\{windows\[@\]\}"/, "full-ci runs every Windows test");
+  assert.match(plan, /if \[ "\$GITHUB_EVENT_NAME" = pull_request \] && \[ "\$FULL_CI" != true \]; then\n +git rev-parse [^\n]+\n +python3 -I scripts\/ci\/gpui-plan.py --base HEAD\^1\n +else\n +python3 -I scripts\/ci\/gpui-plan.py --full/);
   for (const output of ["windows_tests", "windows_test_crates_csv", "windows_shards"]) {
     assert.match(text, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.scope\\.outputs\\.${output} \\}\\}$`, "m"));
   }
+});
+
+test("GPUI aggregators allow planned skips and reject missing jobs and failed reports", () => {
+  const text = workflow("gpui.yml");
+  const check = (job, env, success) => {
+    const step = text.split("\n  " + job + ":\n")[1].match(/        run: \|\n((?: {10}[^\n]*\n)+)/)[1];
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", step], { env: { ...process.env, ...env }, encoding: "utf8" });
+    assert.equal(result.status, success ? 0 : 1, result.stdout + result.stderr);
+    return result.stdout;
+  };
+  for (const [job, flags] of [["linux-shards", { NEED_LINUX: "false", LINUX_RESULT: "skipped" }], ["windows-shards", { WINDOWS_TESTS: "none", WINDOWS_RESULT: "skipped" }]]) {
+    const block = text.split("\n  " + job + ":\n")[1].split("\n\n")[0];
+    assert.match(block, /if: \$\{\{ always\(\) && !cancelled\(\) && needs.plan.result == 'success' \}\}/);
+    assert.match(check(job, flags, true), /::notice::/);
+    check(job, { NEED_LINUX: "true", WINDOWS_TESTS: "focused", LINUX_RESULT: "skipped", WINDOWS_RESULT: "failure" }, false);
+  }
+  const env = {
+    NEED_LINUX: "true", LINT_RESULT: "success", LINUX_RESULT: "success", LINUX_SHARDS_RESULT: "success",
+    NEED_MACOS: "false", MACOS_RESULT: "skipped", NEED_BUNDLE: "false", BUNDLE_RESULT: "skipped",
+    NEED_WINDOWS_LINT: "false", WINDOWS_LINT_RESULT: "skipped", WINDOWS_SHARDS_RESULT: "success",
+  };
+  assert.match(check("coverage", env, true), /::notice::/);
+  check("coverage", { ...env, NEED_MACOS: "true", MACOS_RESULT: "success" }, true);
+  check("coverage", { ...env, NEED_BUNDLE: "true", BUNDLE_RESULT: "success" }, true);
+  for (const name of ["NEED_MACOS", "NEED_BUNDLE", "NEED_WINDOWS_LINT"]) check("coverage", { ...env, [name]: "true" }, false);
+  for (const name of ["LINUX_SHARDS_RESULT", "WINDOWS_SHARDS_RESULT", "LINT_RESULT", "LINUX_RESULT"]) check("coverage", { ...env, [name]: "failure" }, false);
 });
 
 test("linux.yml and windows.yml skip the package build of a regular pull request on a free runner and keep the job green", () => {
@@ -341,11 +364,6 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
     assert.match(text, /core\.setOutput\("package_build", build \? "true" : "false"\);/);
     assert.match(text, /full = build = \(pr\.labels \|\| \[\]\)\.some\(\(label\) => label\.name === "full-ci"\);/, `${name}: full-ci runs everything`);
     assert.match(text, /full = build = true;\n/, `${name}: a diff that fails runs everything`);
-    assert.match(text, /const FULL = \[[^\]]*"engine"\];/, `${name}: an engine change runs the full packaging`);
-    const buildPaths = text.match(/const BUILD = \[\n((?: {14}[^\n]*\n)+) {12}\];/)?.[1] ?? "";
-    for (const path of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "version.env", "crates/ardia-engine", "crates/ardia-app-host"]) {
-      assert.match(buildPaths, new RegExp(`^ {14}"${path.replace(/\./g, "\\.")}",$`, "m"), `${name}: a change to ${path}, such as [profile.release], builds and smoke tests the packages`);
-    }
     for (const id of jobs) {
       const job = text.match(new RegExp(`^  ${id}:\\n((?: {4}[^\\n]*\\n|\\n)+)`, "m"))?.[1];
       assert.ok(job, `${name} has a ${id} job`);
@@ -742,7 +760,7 @@ function plannedScopes(packages, queries) {
     "spec.loader.exec_module(planner)",
     "data = json.load(sys.stdin)",
     "plans = [planner.plan(data['packages'], [path]) for path in data['paths']]",
-    "print(json.dumps([{key: plan[key] for key in ('crates', 'desktop', 'linux_crates_csv', 'windows_crates_csv')} for plan in plans]))",
+    "print(json.dumps([{key: plan[key] for key in ('crates', 'run_linux_portable', 'linux_crates_csv', 'windows_test_crates_csv')} for plan in plans]))",
   ].join("\n");
   const run = spawnSync("python3", ["-I", "-c", script, join(REPO, "scripts/ci/gpui-plan.py")], {
     input: JSON.stringify({ packages: Object.fromEntries(Object.entries(packages).map(([dir, { name, dependencies }]) => [dir, { name, dependencies: dependencies.map((dep) => ({ path: join(REPO, dep) })) }])), paths: queries }),
@@ -766,9 +784,9 @@ function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: trig
       misses.add(`${from}, but gpui-plan.py doesn't select ${name ?? `every crate that compiles ${input.crate}`} when it changes`);
     }
     const consumer = byPath.get(input.file);
-    const offMacos = consumer.desktop && [consumer.linux_crates_csv, consumer.windows_crates_csv].some((csv) => !name || csv.split(",").includes(name));
+    const offMacos = consumer.run_linux_portable && [consumer.linux_crates_csv, consumer.windows_test_crates_csv].some((csv) => !name || csv.split(",").includes(name));
     if (offMacos && !input.macos) {
-      for (const read of input.reads.filter((read) => !byPath.get(read).desktop)) {
+      for (const read of input.reads.filter((read) => !byPath.get(read).run_linux_portable && !byPath.get(read).windows_test_crates_csv.split(",").includes(name))) {
         misses.add(`${input.file} reads ${read} on Linux and Windows, but gpui-plan.py skips the Linux and Windows tests when only it changes`);
       }
     }

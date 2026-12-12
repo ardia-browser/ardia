@@ -26,11 +26,6 @@ SUMMARY = re.compile(
     r"(\d+) measured; (\d+) filtered out;",
     re.MULTILINE,
 )
-MACOS_CFG_ATTR = re.compile(r'#(!?)\[cfg\((?!not\()[^\]]*target_os\s*=\s*"macos"[^\]]*\)\]')
-MOD_DECL = re.compile(
-    r'#\[cfg\((?!not\()[^\]]*target_os\s*=\s*"macos"[^\]]*\)\]\s*'
-    r'(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z0-9_]+)\s*([;{])'
-)
 PATH_MOD_DECL = re.compile(
     r'#\[path\s*=\s*"([^"]+)"\]\s*'
     r'(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z0-9_]+)\s*;'
@@ -70,7 +65,6 @@ WINDOWS_HARNESSES = (
     ("ardia-app", "refusal_dialog_attached"),
     ("ardia-app-host", "fake_engine"),
 )
-WINDOWS_PLATFORM_HARNESSES = (("gpui_platform", "attached_windows"),)
 MACOS_HEADLESS_HARNESSES = frozenset({("ardia-ui", "scale"), ("ardia-ui", "shots")})
 MACOS_OWN_LANE_HARNESSES = frozenset({("ardia-app", "webkit_native"), ("ardia-app", "webkit_tab_stores")})
 MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
@@ -432,61 +426,64 @@ def resolve_mod_prefixes(root, files):
     return prefixes
 
 
-def scan_macos_source_tree(root):
+def scan_source_tree(root, platform):
+    predicate = r'\bwindows\b' if platform == "windows" else r'target_os\s*=\s*"macos"'
+    cfg = re.compile(r'#(!?)\[cfg\((?!not\()[^\]]*' + predicate + r'[^\]]*\)\]')
+    module = re.compile(cfg.pattern + r'\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
+    branch = re.compile(r'\bcfg!?\([^;{}\]]*' + predicate)
     prefixes = set()
     direct_tests = set()
     if not root.exists():
         return prefixes, direct_tests
-    files = sorted(root.rglob("*.rs"))
-    mod_prefixes = resolve_mod_prefixes(root, files)
+    files = [root] if root.is_file() else sorted(root.rglob("*.rs"))
+    mod_prefixes = {root.resolve(): ""} if root.is_file() else resolve_mod_prefixes(root, files)
     for filepath in files:
         text = filepath.read_text(encoding="utf-8")
-        if 'target_os = "macos"' not in text:
+        if platform not in text:
             continue
         base_mod = mod_prefixes[filepath.resolve()]
         spans = inline_mod_spans(text)
-        for match in MACOS_CFG_ATTR.finditer(text):
+        for match in cfg.finditer(text):
             if match.group(1) == "!":
                 prefixes.add(f"{base_mod}::" if base_mod else "")
                 break
-        for match in MOD_DECL.finditer(text):
-            name = match.group(1)
+        for match in module.finditer(text):
+            name = match.group(2)
             owner = enclosing_mod_prefix(base_mod, spans, match.start())
             sub = f"{owner}::{name}::" if owner else f"{name}::"
             prefixes.add(sub)
-        if 'cfg!(target_os = "macos")' in text and "macro_rules!" in text:
+        if "macro_rules!" in text and f'cfg!(target_os = "{platform}")' in text:
             prefixes.add(f"{base_mod}::" if base_mod else "")
         for match in TEST_FN.finditer(text):
             attrs, fn_name = match.group(1), match.group(2)
             if not TEST_ATTR.search(attrs):
                 continue
             owner = enclosing_mod_prefix(base_mod, spans, match.start())
-            if MACOS_CFG_ATTR.search(attrs):
+            if cfg.search(attrs):
                 direct_tests.add((owner, fn_name))
                 continue
             open_pos = text.find("{", match.end())
-            if open_pos != -1 and 'target_os = "macos"' in brace_body(text, open_pos):
+            body = brace_body(text, open_pos) if open_pos != -1 else ""
+            if branch.search(body) or (platform == "windows" and re.search(r'include_str!\("[^"]*scripts/(windows/|release/windows-)', body)):
                 direct_tests.add((owner, fn_name))
     return prefixes, direct_tests
 
 
-def discover_macos_selectors(package, root=REPO):
+def discover_selectors(package, root=REPO, *, platform="macos"):
     crate_dir = package_dir(package, root)
-    src_prefixes, src_tests = scan_macos_source_tree(crate_dir / "src")
+    src_prefixes, src_tests = scan_source_tree(crate_dir / "src", platform)
     targets = {package.replace("-", "_"): (src_prefixes, src_tests)}
     tests_dir = crate_dir / "tests"
     if tests_dir.exists():
         for entry in sorted(tests_dir.iterdir()):
             if entry.is_dir() and (entry / "main.rs").exists():
-                targets[entry.name] = scan_macos_source_tree(entry)
+                targets[entry.name] = scan_source_tree(entry, platform)
             elif entry.is_file() and entry.suffix == ".rs":
-                text = entry.read_text(encoding="utf-8")
-                if 'target_os = "macos"' in text:
-                    targets[entry.stem] = ({""}, set())
+                targets[entry.stem] = scan_source_tree(entry, platform)
     return targets
 
 
-def is_macos_selected(target_selectors, target, test_name):
+def is_selected(target_selectors, target, test_name):
     if target not in target_selectors:
         return False
     prefixes, direct_tests = target_selectors[target]
@@ -704,7 +701,10 @@ def libtest_chunks(names, size, max_chars=LIBTEST_CHUNK_CHARS):
         count += 1
 
 
-def windows_libtest_jobs(standard, packages):
+def windows_libtest_jobs(standard, packages, *, focused=False):
+    selectors = {
+        pkg: discover_selectors(pkg, platform="windows") for pkg in packages if focused and pkg != "gpui_windows"
+    }
     allowed = set(packages)
     custom = {(pkg, target) for pkg in packages for target in manifest_custom_harnesses(pkg)}
     jobs, expected, ignored = [], set(), set()
@@ -716,6 +716,9 @@ def windows_libtest_jobs(standard, packages):
         runnable += 1
         skipped = set(list_libtests(exe, manifest_dir, ignored=True))
         names = [name for name in list_libtests(exe, manifest_dir) if name not in skipped]
+        if pkg in selectors:
+            names = [name for name in names if is_selected(selectors[pkg], target, name)]
+            skipped = {name for name in skipped if is_selected(selectors[pkg], target, name)}
         ignored |= {f"{pkg}/{target}/{name}" for name in skipped}
         expected |= {f"{pkg}/{target}/{name}" for name in names}
         race = [name for name in names if pkg == "ardia-app" and "lib" in kinds and name.startswith(WINDOWS_RACE_LAB_PREFIX)]
@@ -827,7 +830,7 @@ def finish_portable(platform, output, harnesses, expected, ignored, passed, doct
 def run_linux(packages, output, *, run_harnesses=False, shard=(1, 1)):
     index, count = shard
     first, last = index == 1, index == count
-    harnesses = list(LINUX_HARNESSES) if run_harnesses else []
+    harnesses = [pair for pair in LINUX_HARNESSES if run_harnesses and pair[0] in packages]
     partition = f"count:{index}/{count}" if count > 1 else None
     pkg_flags, executables, expected, ignored, passed, listed = run_portable(
         "linux", packages, harnesses, partition=partition,
@@ -860,10 +863,13 @@ def parse_shard(text):
 def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1)):
     index, count = shard
     first, last = index == 1, index == count
-    harnesses = list(WINDOWS_PLATFORM_HARNESSES if run_harnesses == "platform" else WINDOWS_HARNESSES) if run_harnesses else []
+    focused = run_harnesses == "focused"
+    harnesses = [
+        pair for pair in WINDOWS_HARNESSES if run_harnesses and (not focused or pair[0] == "gpui_platform" or pair[0] in packages)
+    ]
     pkg_flags = package_flags(packages, harnesses)
     executables, standard = build_all_tests(pkg_flags, harnesses)
-    every_job, every_test, ignored = windows_libtest_jobs(standard, packages)
+    every_job, every_test, ignored = windows_libtest_jobs(standard, packages, focused=focused)
     jobs = every_job[index - 1::count]
     expected = {job.identity(name) for job in jobs for name in job.names}
     workers = os.cpu_count() or 4
@@ -878,7 +884,7 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1)):
     run_here = harnesses if last else []
     lanes = [[harness_job(executables, pair) for pair in run_here]]
     doctests, ignored_doctests = 0, 0
-    if first:
+    if first and not focused:
         doctests, ignored_doctests = run_lanes(lanes, beside=lambda: run_doctests(pkg_flags))
     else:
         run_lanes(lanes)
@@ -977,7 +983,7 @@ def run_macos(packages, output, *, all_tests=False, run_visual=False, run_attach
     )
     nextest_expected = set(expected)
 
-    selectors = {pkg: discover_macos_selectors(pkg) for pkg in packages}
+    selectors = {} if all_tests else {pkg: discover_selectors(pkg) for pkg in packages}
     selected = set()
     by_binary = {}
     allowed_set = set(allowed_binaries)
@@ -989,7 +995,7 @@ def run_macos(packages, output, *, all_tests=False, run_visual=False, run_attach
             if details["ignored"]:
                 continue
             name = f"{package}/{target}/{test}"
-            if all_tests or package.startswith("gpui") or is_macos_selected(selectors.get(package, {}), target, test):
+            if all_tests or package in {"gpui_macos", "gpui_apple", "ardia-webkit"} or is_selected(selectors.get(package, {}), target, test):
                 selected.add(name)
                 by_binary.setdefault(binary_id, []).append(test)
 
@@ -1105,7 +1111,7 @@ def main():
     windows_cmd = subparsers.add_parser("windows")
     windows_cmd.add_argument("report", type=Path)
     windows_cmd.add_argument("--crates", required=True)
-    windows_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "platform"))
+    windows_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "focused"))
     windows_cmd.add_argument("--shard", type=parse_shard, default=(1, 1))
 
     macos_cmd = subparsers.add_parser("macos")

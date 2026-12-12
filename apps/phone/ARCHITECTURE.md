@@ -6275,13 +6275,14 @@ docked Material menu, Duo):
   Site and, outside private tabs, a switch for each of camera, microphone and location the site holds (off revokes it). A grant belongs to the
   page when their origins match (`siteOrigin` in `lib/siteOrigin.ts`: scheme, host and non-default port, so
   `www.` and ports count, two ports on one host stay apart, and Android's `https://host/` form matches).
-  Below them, on both phones, are the every-site settings (Content blocking with Filter Lists and Trusted Sites, the
-  Night Shade default, Swipe to Navigate, Collapse Bottom Bar) in the same page (owner, 2026-12-12: one tap reaches all
-  of them; this replaces 2026-12-07's single All Site Settings row). On iPhone they are `ExpoSiteSettingsSections`, the
-  same sections as Settings › Site settings; Filter Lists and Trusted Sites wait for the menu sheet to dismiss before
-  opening Settings › Site settings › that page (`openAllSiteSettings` with a route), so Settings stays one back away.
-  Android's drawn menu lists `SiteSettingsGroups` under the site's rows. It is offered only on a web page
-  (`menuPage: "siteSettings"`, `openSiteSettings`).
+  Below them, on both phones, one All Site Settings row, with a footer naming what it holds (`ALL_SITE_SETTINGS` in
+  `SitePages.tsx`), opens Settings › Site settings, where the every-site settings stay: Content blocking with Filter
+  Lists and Trusted Sites, the Night Shade default, Swipe to Navigate, Collapse Bottom Bar and every site's
+  permissions (2026-12-12, later the same day: the page holds one Night Shade, the site's; this replaces the
+  every-site sections listed under the site's rows, which put a second Night Shade on the page). On iPhone the row
+  waits for the menu sheet to dismiss before opening Settings (`openAllSiteSettings`); Android's drawn menu closes
+  and opens it at once (`openSiteSettingsPage`). It is offered only on a web page (`menuPage: "siteSettings"`,
+  `openSiteSettings`).
   On iPhone the page replaces the menu's content in the same sheet, with no sideways push (owner, 2026-12-12: no
   slide from the right; this replaces 2026-12-07's push inside the sheet's `NavigationStack`). The sheet's pathless
   `NavigationStack` shows either the menu's rows, with its navigation bar hidden (`navigationBarHidden`, an `ardia.`
@@ -6292,10 +6293,7 @@ docked Material menu, Duo):
   `closeMenuSubpageFromNative`, which applies only to the presentation that sent it). A URL change in the same tab
   returns the sheet to the menu. The sheet grows to the large detent for the site page so the whole page shows at
   once, and going back returns to the menu's height. The Form's corners and insets are the system's own.
-  When the site's rows show, the every-site sections are titled "Content blocking on all sites" and "Browsing on all
-  sites", and their Night Shade picker reads "Default Night Shade" so it is not mistaken for the site's switch
-  (`everySiteTitles` in `SitePages.tsx`, on both phones); Settings › Site settings keeps the plain titles. As before
-  #7744, the page lists only this site's permissions; every site's grants stay in Settings › Site settings.
+  As before #7744, the page lists only this site's permissions; every site's grants stay in Settings › Site settings.
   Earlier versions were dropped: a drawn card that rose over the dimmed menu with a drawn Back (2026-11-28 to
   2026-12-07), a push inside the sheet's `NavigationStack` (2026-12-07 to 2026-12-12), swapping the menu sheet's
   content to Settings at the large stop, and a second SwiftUI sheet presented from the menu's (a sheet on a sheet).
@@ -6306,7 +6304,12 @@ docked Material menu, Duo):
   float) less the inset (`SYSTEM_MENU_EDGES` in `SystemPageMenu.tsx`, passed to `PageMenuWords` as `edges`). The
   sheet's height detent is the rows' height less the bottom safe-area inset (`menuDetents`), because the system sheet
   adds that inset below a height detent; the rows now end one 12 pt inset above the sheet's bottom, as the card does,
-  instead of about 45 pt above it. The gap between groups and between tiles is the same 12 pt as the inset
+  instead of about 45 pt above it. When the rows are taller than the window less its top and bottom insets (landscape),
+  the sheet stops at its tallest and the rows keep the bottom inset, so the last row scrolls clear of the home
+  indicator. The sheet is painted in the menu's fill (`presentationBackground`), and the fill runs under the landscape
+  side insets with the rows padded by the larger of them, so no band of the sheet's own background shows beside the
+  rows. The four action tiles are square up to 96 pt (`pageMenuCards.tileMaxHeight`) and 64 pt tall in landscape,
+  so a wide sheet gets wide, short tiles instead of tiles as tall as they are wide, on every page menu look. The gap between groups and between tiles is the same 12 pt as the inset
   (`pageMenuCards.sectionGap`, `tileGap`). Content Blockers (the site's ads, trackers and cookie banners together) is a system SwiftUI `Toggle` hosted in the row
   (`Host` with `labelsHidden`, the row's words hidden from VoiceOver so the switch reads as one element). It and
   Desktop Site close the menu because they reload the page, as Safari's Request Desktop Website does; Night Shade,

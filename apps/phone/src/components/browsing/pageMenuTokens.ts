@@ -26,6 +26,7 @@ export const pageMenuCards = {
   dockedAddressLines: 1,
   captionAdvance: 0.55,
   largeTextTileHeight: 64,
+  tileMaxHeight: 96,
   rowHeight: 52,
   rowGlyph: 22,
   iconSlot: 30,

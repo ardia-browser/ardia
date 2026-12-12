@@ -138,23 +138,10 @@ impl Tx<'_> {
         } else {
             ProfileId::new(&self.s.settings.default_profile_id)
         };
-        let showing: Vec<WindowId> = self
-            .s
-            .windows
-            .values()
-            .filter(|w| w.profile_id == *id)
-            .map(|w| w.id.clone())
-            .collect();
-        for window in showing {
-            let Some(w) = self
-                .s
-                .windows
-                .get(&window)
-                .filter(|w| w.profile_id == *id)
-                .cloned()
-            else {
-                continue;
-            };
+        let windows: Vec<WindowId> = self.s.windows.keys().cloned().collect();
+        for window in windows {
+            let showing = self.s.windows.get(&window).filter(|w| w.profile_id == *id);
+            let Some(w) = showing.cloned() else { continue };
             if !w.kind.has_tabs() {
                 if let Some(w) = self.window_mut(&w.id) {
                     w.profile_id = fallback.clone();

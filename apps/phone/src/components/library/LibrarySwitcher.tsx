@@ -5,13 +5,13 @@ import { haptics } from "../../state/app/haptics";
 import { LIBRARY_NAMES, LIBRARY_SECTIONS, LIBRARY_SYMBOLS, showLibrarySection, useLibrary, type LibrarySection } from "../../state/library/store";
 import { font, Symbol, useTheme, type SymbolName } from "../ui";
 import { NativeGlyph } from "../ui/Symbol";
+import { screenReaderActions } from "../ui/screenReaderActions";
 import { libraryLayout as L, librarySegmentAt, librarySwitcherShowsName, type LibrarySwitcherFrame } from "./listSheetTokens";
 
 export const LIBRARY_SECTION_SYMBOLS: Record<LibrarySection, SymbolName> = { history: "clockArrow", bookmarks: "star", downloads: "arrowDownCircle" };
 
 export type LibrarySwitcherChrome = "toolbar" | "drawn";
 
-const ACTIVATE = [{ name: "activate" }] as const;
 const DRAG_SLOP = 6;
 
 function pick(next: LibrarySection | undefined) {
@@ -70,8 +70,7 @@ export function LibrarySwitcher({ section, budget, chrome }: { section: LibraryS
             accessibilityRole="tab"
             accessibilityLabel={LIBRARY_NAMES[item]}
             accessibilityState={{ selected }}
-            accessibilityActions={ACTIVATE}
-            onAccessibilityAction={() => pick(item)}
+            {...screenReaderActions([{ name: "activate", run: () => pick(item) }])}
             pointerEvents="none"
             onLayout={measured(index)}
             style={styles.slot}

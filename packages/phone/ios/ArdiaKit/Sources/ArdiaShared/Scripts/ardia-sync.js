@@ -455,17 +455,17 @@ async function pull(state            , transport           , scope        , cloc
   for (const { id, file, b } of parsed) {
     if (file.kind === "snapshot") {
       ingestSnapshot(state, file, clock, changed);
-      state.files[id] = { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b };
+      putOwn(state.files, id, { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b });
     } else {
       ingestLog(state, file, clock, changed);
-      state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b };
+      putOwn(state.files, id, { d: file.device, k: "log", s: file.seq, at: file.at, b });
     }
   }
   const present = new Set(listing.present);
   for (const id of Object.keys(state.files)) if (!present.has(id)) delete state.files[id];
   noteFileHealth(state, { read: parsed.map(({ id }) => id), unreadable, pending: listing.pending, present }, now, damagedGiveUp);
   if (bounded) for (const id of unreadable) {
-    const file = state.files[id];
+    const file = own(state.files, id);
     if (file?.k === "bad") file.at = now;
   }
   return changed;
@@ -538,7 +538,7 @@ async function compact(state            , transport           , scope        , d
   const id = await transport.write(scope, payload);
   if (id === null) return false;
   for (const [key, h] of dropped) if (own(state.records, key)?.h === h) dropRecord(state, key);
-  state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
+  putOwn(state.files, id, { d: device, k: "snapshot", vv, at: now, b: payload.length });
   state.snapshotAt = now;
   await prune(state, transport, scope, retiredBy(Object.entries(state.files), id, vv, now, o.pruneGrace, "logsAndSnapshots"));
   return true;
@@ -1181,7 +1181,7 @@ function outgoingLookup(state            , transport           , scope        , 
 
 function finishOutgoing(state            , file         , { logId }               , bytes        , now        ) {
   if (logId !== undefined) {
-    state.files[logId] = { d: file.device, k: "log", s: file.seq, at: file.at, b: bytes };
+    putOwn(state.files, logId, { d: file.device, k: "log", s: file.seq, at: file.at, b: bytes });
   }
   markApplied(state, file.device, file.seq);
   see(state, file.device, now);
@@ -1333,27 +1333,27 @@ __define("packages/sync/src/fileHealth.ts", function (exports, __require) {
   __export(exports, "noteFileHealth", () => noteFileHealth);
   __export(exports, "holdsBack", () => holdsBack);
   __export(exports, "pullSettled", () => pullSettled);
-                                                  
+const { own, putOwn } = __require("packages/sync/src/scopeState.ts");
 
                                                                                                      
 
 function noteFileHealth(state            , files             , now        , giveUp        ) {
-  const setAside = (id        ) => state.files[id]?.k === "bad";
+  const setAside = (id        ) => own(state.files, id)?.k === "bad";
   for (const id of files.read) delete state.damaged[id];
   for (const id of files.unreadable) {
     if (setAside(id)) continue;
-    const since = Math.min(state.damaged[id] ?? now, now);
+    const since = Math.min(own(state.damaged, id) ?? now, now);
     if (now - since > giveUp) {
-      state.files[id] = { d: "", k: "bad", at: now };
+      putOwn(state.files, id, { d: "", k: "bad", at: now });
       delete state.damaged[id];
     } else {
-      state.damaged[id] = since;
+      putOwn(state.damaged, id, since);
     }
   }
   for (const id of Object.keys(state.damaged)) if (!files.present.has(id)) delete state.damaged[id];
   const pending = files.pending.filter((id) => !setAside(id));
   state.pending = pending.length;
-  if (pending.length) state.pendingSince = Object.fromEntries(pending.map((id) => [id, Math.min(state.pendingSince?.[id] ?? now, now)]));
+  if (pending.length) state.pendingSince = Object.fromEntries(pending.map((id) => [id, Math.min(own(state.pendingSince, id) ?? now, now)]));
   else delete state.pendingSince;
 }
 

@@ -215,7 +215,7 @@ fn a_dragged_split_row_ghost_shows_its_panes_not_a_count(cx: &mut TestAppContext
     lift(&mut visual, edge, down(14.));
     glide(&mut visual, onto.center());
     let panes = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
-        s.ghost.as_ref().map(|g| {
+        s.grip.ghost.as_ref().map(|g| {
             matches!(
                 &g.art,
                 Some(crate::sidebar::drag::GhostArt::Panes(p)) if p.panes.len() == 2

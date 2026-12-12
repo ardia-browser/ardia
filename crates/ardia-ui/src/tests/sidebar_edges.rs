@@ -282,8 +282,8 @@ impl Side {
         v
     }
 
-    fn drag_state(&self) -> drag::DragState {
-        drag::with_drag(self.window.as_str(), |s| s.clone())
+    fn drag_state(&self) -> drag::ActiveDrag {
+        drag::with_drag(self.window.as_str(), |s| Some(s.clone())).expect("active drag")
     }
 
     fn drag_and_drop_in_work(
@@ -299,7 +299,7 @@ impl Side {
         let at = target(self, cx);
         let mut v = self.visual(cx);
         drag_over(&mut v, at, 3);
-        let spot = self.drag_state().spot;
+        let spot = self.drag_state().aim.spot;
         release(&mut v, at);
         spot
     }
@@ -390,7 +390,7 @@ fn split_rows_over_top_apps_full_split_limit_and_scrolled_selected_pill(cx: &mut
     let mut v = b.start_drag(cx, from, point(px(0.), px(-12.)));
     drag_over(&mut v, at, 3);
     let d = b.drag_state();
-    assert_eq!((d.spot, d.gap), (None, None));
+    assert_eq!((d.aim.spot, d.aim.gap), (None, None));
     release(&mut v, at);
     let s = b.state();
     assert!(s.tab(t1.as_str()).unwrap().pin.is_none() && s.tab(t2.as_str()).unwrap().pin.is_none());
@@ -418,7 +418,7 @@ fn split_rows_over_top_apps_full_split_limit_and_scrolled_selected_pill(cx: &mut
     v.executor().advance_clock(hold);
     drag_over(&mut v, target + point(px(1.), px(0.)), 1);
     let ds = b.drag_state();
-    assert!(matches!(ds.spot, Some(DropSpot::Split(..))) && ds.preview.is_none());
+    assert!(matches!(ds.aim.spot, Some(DropSpot::Split(..))) && ds.aim.preview.is_none());
     release(&mut v, target + point(px(1.), px(0.)));
     assert!(b.state().split_of(d.as_str()).is_none() && toasts(&b) == before + 1);
 
@@ -507,12 +507,12 @@ fn sidebar_edge_arming_paging_and_top_apps_drop_across_profiles(cx: &mut TestApp
         });
         let resting = edge_pt(b.bounds_of(cx, "tile", home_tile.as_str()));
         let _v = b.drag_row_to(cx, &d, resting);
-        assert_eq!(b.drag_state().edge.edge(), None);
+        assert_eq!(b.drag_state().profiles.edge.edge(), None);
         b.page_to(&work);
         b.wait_paging(cx);
         let ds = b.drag_state();
         assert!(matches!(
-            (ds.spot, ds.over_tiles),
+            (ds.aim.spot, ds.aim.over_tiles),
             (Some(DropSpot::Tile(_)), true)
         ));
         release(&mut b.visual(cx), resting);
@@ -526,7 +526,7 @@ fn sidebar_edge_arming_paging_and_top_apps_drop_across_profiles(cx: &mut TestApp
         });
         let at_edge = edge_pt(b.row(cx, &e));
         let _v = b.drag_row_to(cx, &d, at_edge);
-        assert_eq!(b.drag_state().edge.edge(), Some(Edge::Right));
+        assert_eq!(b.drag_state().profiles.edge.edge(), Some(Edge::Right));
         b.next_frames(cx, drag::EDGE_HOLD_MS + 200);
         assert_eq!(b.profile(), work);
         release(&mut b.visual(cx), at_edge);
@@ -560,11 +560,14 @@ fn sidebar_edge_arming_paging_and_top_apps_drop_across_profiles(cx: &mut TestApp
         assert!(resting.y > home_grid.bottom() + px(40.));
         let _v = b.drag_row_to(cx, &d, resting);
         let ds = b.drag_state();
-        assert_eq!((ds.edge.edge(), ds.over_tiles), (Some(Edge::Right), false));
+        assert_eq!(
+            (ds.profiles.edge.edge(), ds.aim.over_tiles),
+            (Some(Edge::Right), false)
+        );
         b.page_to(&work);
         b.wait_paging(cx);
         let ds = b.drag_state();
-        assert_eq!((ds.edge.edge(), ds.over_tiles), (None, true));
+        assert_eq!((ds.profiles.edge.edge(), ds.aim.over_tiles), (None, true));
         b.next_frames(cx, drag::EDGE_HOLD_MS + 200);
         assert_eq!(b.profile(), work);
         release(&mut b.visual(cx), resting);
@@ -580,7 +583,7 @@ fn sidebar_edge_arming_paging_and_top_apps_drop_across_profiles(cx: &mut TestApp
     let mut v = b.start_drag(cx, from, point(px(0.), px(12.)));
     for (x, want) in [(-400., None), (-10., Some(Edge::Left)), (-400., None)] {
         drag_over(&mut v, point(px(x), from.y), 3);
-        assert_eq!(b.drag_state().edge.edge(), want, "x={x}");
+        assert_eq!(b.drag_state().profiles.edge.edge(), want, "x={x}");
     }
     release(&mut v, from);
 }

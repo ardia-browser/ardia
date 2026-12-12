@@ -448,7 +448,7 @@ fn a_drag_that_pages_to_another_profile_aims_without_a_new_move(cx: &mut TestApp
     wait_out_paging(&browser, cx);
     let window = browser.window.as_str().to_owned();
     assert!(
-        crate::sidebar::drag::with_drag(&window, |s| s.spot.is_some()),
+        crate::sidebar::drag::with_drag(&window, |s| s.aim.spot.is_some()),
         "the drag aims at the new page under the resting pointer"
     );
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -617,7 +617,7 @@ fn a_top_app_held_on_another_profiles_tab_moves_there_without_a_split(cx: &mut T
     rest_on(&mut visual, right);
     let window = browser.window.as_str().to_owned();
     assert!(
-        crate::sidebar::drag::with_drag(&window, |s| s.preview.is_none()),
+        crate::sidebar::drag::with_drag(&window, |s| s.aim.preview.is_none()),
         "another profile's tab offers no split for a Top App"
     );
     visual.simulate_mouse_up(right, MouseButton::Left, Modifiers::none());

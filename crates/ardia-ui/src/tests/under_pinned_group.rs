@@ -82,7 +82,7 @@ impl World {
 }
 
 fn spot(browser: &Browser) -> Option<DropSpot> {
-    with_drag(browser.window.as_str(), |s| s.spot.clone())
+    with_drag(browser.window.as_str(), |s| s.aim.spot.clone())
 }
 
 fn to(visual: &mut VisualTestContext, at: Point<Pixels>) {
@@ -573,8 +573,8 @@ fn a_pinned_group_dragged_under_the_tab_list_leaves_the_pinned_rows(cx: &mut Tes
     let mut visual = press(&browser, cx, header);
     creep(&mut visual, header, lifted);
     let list_row_top = with_drag(browser.window.as_str(), |s| {
-        assert_eq!(s.frames.len(), 1, "only the list tab is left to aim at");
-        s.frames[0].top
+        assert_eq!(s.aim.frames.len(), 1, "only the list tab is left to aim at");
+        s.aim.frames[0].top
     });
     let list_bottom = list_row_top + row_height * 2.0 + 12.0;
     assert!(

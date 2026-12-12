@@ -1319,9 +1319,8 @@ pub fn split_preview(c: &Chrome, tab: &Tab, look: drag::PreviewLook, active: boo
             c.p,
         ))
         .child(fade_label(tab_title(tab), c.p.text_tab, c.points(12.)));
-    let dragged = drag::snapshot(c)
-        .dragging
-        .and_then(|id| c.state.tab(id.as_str()).cloned());
+    let dragged =
+        drag::live_drag(c.window.id.as_str()).and_then(|id| c.state.tab(id.as_str()).cloned());
     let slot = div()
         .flex_1()
         .min_w_0()
@@ -1998,9 +1997,8 @@ fn split_row_preview(
         return frame.into_any_element();
     };
     let (slot_w, pitch) = preview_slots(width, tabs.len());
-    let dragged = drag::snapshot(c)
-        .dragging
-        .and_then(|id| c.state.tab(id.as_str()).cloned());
+    let dragged =
+        drag::live_drag(c.window.id.as_str()).and_then(|id| c.state.tab(id.as_str()).cloned());
     let inset = f32::from(px(PANE_INSET));
     let place = |x: f32| {
         div()
@@ -2162,7 +2160,7 @@ pub const NEW_TAB_ROW_KEY: &str = "~new-tab-row";
 pub fn list_end_gap(c: &Chrome) -> Option<AnyElement> {
     let window = c.window.id.as_str();
     let (height, moving) = drag_motion::end_room(window).unwrap_or_else(|| {
-        let local_end = drag::with_drag(window, |s| s.live() && s.spot == Some(DropSpot::RowsEnd));
+        let local_end = drag::live_spot(window) == Some(DropSpot::RowsEnd);
         let open = local_end || drag::incoming(c) == Some(drag::Incoming::End);
         let height = if open {
             px(sidebar::row_pitch()).into()

@@ -549,7 +549,8 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
     });
     let emit = c.emit.clone();
     let id = group.id.clone();
-    let into_now = crate::sidebar::drag::snapshot(c).into.as_ref() == Some(&group.id);
+    let into_now =
+        crate::sidebar::drag::snapshot_into(c.window.id.as_str()).as_ref() == Some(&group.id);
     let lead = group
         .tab_ids
         .first()

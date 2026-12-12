@@ -87,11 +87,14 @@ For each fix:
      `ARDIA_ARCH=x86_64 .claude/skills/release/scripts/publish.sh <version>` after the Apple Silicon publish
      (`.agents/guides/releasing-reference.md` › Intel Macs).
    - Site: pushing the notes redeploys it (`.github/workflows/deploy.yml`), so the after-update tab finds the nightly's
-     entry; check the deploy run finished (no claims or screenshots). The Mac nightly link and the Windows installers
-     (`windows-alpha`) never change. The Linux download is versioned: once the release is published, run
+     entry; check the deploy run finished (no claims or screenshots). The Mac nightly link never changes. The Linux and Windows
+     downloads are versioned: once the release is published, run
      `.claude/skills/release/scripts/site-version.mjs <version>`. It points `release.json`'s `linux` at the nightly when
-     the release carries `Ardia-<version>-linux-x64.tar.xz` and leaves it on the last one that did otherwise; commit it
-     as "Site: Linux download <version>" and push (another deploy).
+     the release carries `Ardia-<version>-linux-x64.tar.xz`, and `windows` when it carries both
+     `Ardia-<version>-windows-<cpu>-setup.exe` installers (a release dispatched with `windows=true`), and leaves each on
+     the last release that did otherwise; commit it as "Site: Linux download <version>" ("Site: Linux and Windows
+     downloads <version>" when both move) and push (another deploy). The `windows-alpha` prerelease holds the retired
+     WebUI build and no page links it.
    - Report in two lines: the version, the fix, the smoke result and the quick gate's verdict.
 
 **Batches, cut lines and freezes.**
@@ -576,7 +579,8 @@ older version until this step. After a stable publish, point both at it:
 ```
 
 It reads the published DMG's size from GitHub, writes `apps/site/src/data/release.json` (`VERSION` and `DMG_SIZE`
-in `release.ts` come from it, `linux`, the Linux download, when the release has its tarball, and `intel`, the Intel Mac
+in `release.ts` come from it, `linux`, the Linux download, when the release has its tarball, `windows`, the Windows download, when it has both
+`Ardia-<version>-windows-<cpu>-setup.exe` installers, and `intel`, the Intel Mac
 download, when it has `Ardia-<version>-x86_64.dmg`) and rewrites the README's links, labels and sizes. Commit both. The
 Intel DMG lands only when the Release workflow's `intel-publish` job finishes, after `publish`: run this once that job
 is done, or run it again then, or the Intel download stays on the previous version. If a release changes a

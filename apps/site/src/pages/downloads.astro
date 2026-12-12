@@ -22,6 +22,8 @@ import {
   TESTFLIGHT,
   VERSION,
   WINDOWS_SETUP,
+  WINDOWS_VERSION,
+  WINDOWS_NIGHTLY,
 } from "../data/release";
 import { aboutArdiaPage, breadcrumbs, howToJsonLd } from "../data/jsonLd";
 
@@ -42,7 +44,7 @@ const jsonLd = [
       },
       {
         name: "Windows (10 & 11)",
-        text: "Download Ardia-Setup-x64.exe or Ardia-Setup-arm64.exe and run the self-updating per-user installer.",
+        text: `Download Ardia-${WINDOWS_VERSION}-windows-x64-setup.exe or Ardia-${WINDOWS_VERSION}-windows-arm64-setup.exe and run the self-updating per-user installer.`,
       },
       {
         name: "Linux (x86-64)",
@@ -212,7 +214,7 @@ const linuxInstallCommand = "sudo ardia/install.sh";
                 </div>
                 <div class="badges">
                   <span class="badge current-badge" data-current-badge>Your device</span>
-                  <span class="badge version-badge">Nightly</span>
+                  <span class="badge version-badge">{WINDOWS_NIGHTLY ? "Nightly" : `v${WINDOWS_VERSION}`}</span>
                 </div>
               </div>
               <p class="platform-sub">Windows 10 & 11 · Per-user installer · Updates itself</p>
@@ -221,8 +223,8 @@ const linuxInstallCommand = "sudo ardia/install.sh";
                   class="btn win-x64-btn"
                   href={WINDOWS_SETUP.x64}
                   data-track="download_clicked"
-                  data-track-version="nightly"
-                  data-track-channel="nightly"
+                  data-track-version={WINDOWS_VERSION}
+                  data-track-channel={WINDOWS_NIGHTLY ? "nightly" : undefined}
                   data-track-platform="windows"
                   data-track-arch="x64"
                   data-track-location="downloads"
@@ -237,8 +239,8 @@ const linuxInstallCommand = "sudo ardia/install.sh";
                   class="btn win-arm-btn"
                   href={WINDOWS_SETUP.arm64}
                   data-track="download_clicked"
-                  data-track-version="nightly"
-                  data-track-channel="nightly"
+                  data-track-version={WINDOWS_VERSION}
+                  data-track-channel={WINDOWS_NIGHTLY ? "nightly" : undefined}
                   data-track-platform="windows"
                   data-track-arch="arm64"
                   data-track-location="downloads"

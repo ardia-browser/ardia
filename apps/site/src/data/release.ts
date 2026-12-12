@@ -15,9 +15,11 @@ const intelRelease = release as { intel?: string };
 export const INTEL_VERSION = intelRelease.intel ?? null;
 export const INTEL_DMG = INTEL_VERSION ? `${REPO}/releases/download/v${INTEL_VERSION}/Ardia-${INTEL_VERSION}-x86_64.dmg` : null;
 const DOWNLOADS = "https://github.com/ardia-browser/ardia/releases/download";
+export const WINDOWS_VERSION = release.windows;
+export const WINDOWS_NIGHTLY = WINDOWS_VERSION.includes("-nightly.");
 export const WINDOWS_SETUP = {
-  x64: `${DOWNLOADS}/windows-alpha/Ardia-Setup-x64.exe`,
-  arm64: `${DOWNLOADS}/windows-alpha/Ardia-Setup-arm64.exe`,
+  x64: `${DOWNLOADS}/v${WINDOWS_VERSION}/Ardia-${WINDOWS_VERSION}-windows-x64-setup.exe`,
+  arm64: `${DOWNLOADS}/v${WINDOWS_VERSION}/Ardia-${WINDOWS_VERSION}-windows-arm64-setup.exe`,
 } as const;
 export type WindowsArch = keyof typeof WINDOWS_SETUP;
 export const ANDROID_VERSION = release.android;

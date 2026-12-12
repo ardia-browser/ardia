@@ -157,9 +157,10 @@ phones a build that isn't a release says Dev.
   the Release workflow's `windows` job, attaches
   `Ardia-<version>-windows-<cpu>-setup.exe` for x64 and arm64 with the engine's source
   `Ardia-<version>-windows-source.tar.xz` (`scripts/windows/engine-source.sh`), each with its `.sha256`, to the
-  versioned release. That is all it publishes: it doesn't refresh the `windows-alpha` feed the earlier Windows app's
-  updater reads (`scripts/windows/windows.md` › Releases), so an installed Windows app doesn't update itself from it yet; an
-  update feed for the GPUI Windows app, one per channel with the same Settings switch, is still to come. A failed `windows` job ships
+  versioned release; `site-version.mjs` then points the site's Windows download at that release. It never refreshes the
+  `windows-alpha` prerelease, which holds the retired WebUI build and whose publisher was deleted with it. The installed
+  GPUI Windows app updates from the signed `windows-update-<channel>.feed` that `windows-sign` writes and `publish.sh`
+  puts on the latest stable release (`.agents/skills/release/SKILL.md` › Windows installers and update feed). A failed `windows` job ships
   the release without Windows; never re-run the release's failed jobs for it. A `windows` job that passed but left an
   installer, the engine's source or a `.sha256` behind stops `publish` before it tags.
 

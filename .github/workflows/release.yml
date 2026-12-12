@@ -901,6 +901,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: linux-arm64
@@ -913,6 +916,10 @@ jobs:
           LINUX_UPDATE_ED_PRIVATE_KEY: ${{ secrets.LINUX_UPDATE_ED_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          if [ -z "$LINUX_UPDATE_ED_PRIVATE_KEY" ]; then
+            echo "::error::no LINUX_UPDATE_ED_PRIVATE_KEY secret, so v$VERSION can't carry a signed Linux self-update manifest"
+            exit 1
+          fi
           key="$RUNNER_TEMP/linux-update-key.pem"
           trap 'rm -f "$key"' EXIT
           umask 077
@@ -1211,6 +1218,9 @@ jobs:
       - name: gpg, to check a carried rpm repository's signature
         continue-on-error: true
         run: command -v gpg >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg; }
+      - name: Linux arm64 assets complete
+        if: needs.linux-arm64-sign.result == 'success'
+        run: scripts/linux/release-assets.sh "dist/$VERSION/linux-arm64" "$VERSION" --cpu arm64 >/dev/null
       - name: Linux assets complete
         if: needs.linux.result == 'success'
         run: scripts/linux/release-assets.sh "dist/$VERSION/linux" "$VERSION" >/dev/null || { echo "::error::the Linux build can't ship as $VERSION (above), so v$VERSION isn't tagged"; exit 1; }

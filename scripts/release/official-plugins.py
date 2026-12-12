@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -404,13 +405,27 @@ def write_pin(name, version, origin=None, path=PIN):
     plugin = plugin_of(pin, name)
     plugin["version"] = version
     plugin["release"] = re.sub(r"/[^/]+$", f"/{name}-v{version}", plugin["release"])
-    for key, artifact in plugin["artifacts"].items():
+    artifacts = plugin["artifacts"]
+    candidates = dict(artifacts)
+    if name == "cli":
+        for key in ("linux-x64", "linux-x64-standalone"):
+            if key in artifacts:
+                candidates.setdefault(key.replace("x64", "arm64"), {"file": artifacts[key]["file"].replace("linux-x64", "linux-arm64")})
+    for key, artifact in candidates.items():
         artifact["file"] = re.sub(r"\d+\.\d+\.\d+(-[a-z]+\.\d+)?", version, artifact["file"], count=1) if key != "installer" else artifact["file"]
         with tempfile.TemporaryDirectory() as scratch:
             source = str(Path(origin) / artifact["file"]) if origin else f"{plugin['release']}/{artifact['file']}"
             local = Path(scratch) / artifact["file"]
-            download(source, local)
+            if key not in artifacts and origin and not Path(source).exists():
+                continue
+            try:
+                download(source, local)
+            except urllib.error.HTTPError as error:
+                if key not in artifacts and error.code == 404:
+                    continue
+                raise
             artifact["sha256"] = sha256_of(local)
+            artifacts[key] = artifact
     Path(path).write_text(json.dumps(pin, indent=2) + "\n", encoding="utf-8")
     print(f"pinned {name} {version}")
 

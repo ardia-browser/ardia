@@ -203,12 +203,10 @@ test("arm64 Linux requires its own standalone command pin", () => {
   run([...args, "pin", "cli", "0.3.0"]);
   run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", out], { ok: false });
   assert.equal(existsSync(out), false);
-  const data = JSON.parse(readFileSync(pin));
-  const file = "ardia-cli-0.3.0-linux-arm64.tar.gz";
-  tarball(artifacts, file, "ardia-cli-0.3.0", { "bin/ardia": "arm64" });
-  data.plugins[0].artifacts["linux-arm64-standalone"] = { file, sha256: null };
-  writeFileSync(pin, JSON.stringify(data));
+  tarball(artifacts, "ardia-cli-0.3.0-linux-arm64.tar.gz", "ardia-cli-0.3.0", { "bin/ardia": "arm64" });
+  tarball(artifacts, "cli-plugin-0.3.0-linux-arm64.tar.gz", "cli", { "bin/ardia": "arm64" });
   run([...args, "pin", "cli", "0.3.0"]);
+  assert.match(JSON.parse(readFileSync(pin)).plugins[0].artifacts["linux-arm64"].sha256, /^[0-9a-f]{64}$/);
   run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", out]);
   assert.equal(execFileSync("tar", ["-xOzf", out, "ardia-cli-0.2.48/bin/ardia"], { encoding: "utf8" }), "arm64");
 });

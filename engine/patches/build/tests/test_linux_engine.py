@@ -804,6 +804,18 @@ class FetcherTests(unittest.TestCase):
         self.assertIn(f'--nearest to use {older[:12]}', result.stderr)
         self.assertEqual(result.stdout, '')
 
+    def test_nearest_uses_the_key_before_the_last_engine_change(self):
+        tests = self.fixture.repo / 'engine/demo/tests'
+        tests.mkdir(parents=True)
+        (tests / 'fixture').write_text('test')
+        self.fixture.commit_engine('two')
+        (self.fixture.repo / 'engine/engine-key.test-paths').write_text('engine/*/tests/**\n')
+        self.fixture.commit_other('exclude tests')
+        previous = self.fixture.key()
+        self.assets.publish(previous)
+        self.fixture.commit_engine('three')
+        self.assert_fetched(self.fetch('--nearest'), previous)
+
     def test_nearest_selects_the_closest_published_engine_with_a_warning(self):
         oldest = self.fixture.key()
         self.assets.publish(oldest)

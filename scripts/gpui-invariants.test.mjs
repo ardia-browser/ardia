@@ -1606,3 +1606,35 @@ test("the shared seat device rule rejects every guard it targets when that guard
     assert.deepEqual(sharedSeatDeviceBreaks(source.replace(guard, replacement)), [rule]);
   }
 });
+
+const linuxPageInputRoutes = ["routes_native_view_input", "set_native_view_input"];
+
+function unroutedLinuxPageInput(source) {
+  const code = maskLiterals(production(source));
+  const backend = /\bimpl\s+(?:gpui::)?PlatformWindow\s+for\s+(\w+)/.exec(code)?.[1];
+  const fns = fnBodies(code);
+  if (!backend || !fns.some(({ name }) => name === "attach_native_view")) return [];
+  return linuxPageInputRoutes
+    .filter((route) => !fns.some(({ name, body }) => name === route && /\w/.test(body.slice(1, -1))))
+    .map((route) => `${backend} never implements ${route}`);
+}
+
+test("every Linux window that hosts a page routes clicks between the page and what GPUI draws over it", () => {
+  const hosts = rust("third_party/gpui/gpui_linux/src").filter((path) => /\bfn\s+attach_native_view\b/.test(production(read(path))));
+  assert.ok(hosts.length >= 2, `expected the X11 and Wayland windows to host pages, found ${hosts}`);
+  const unrouted = hosts.flatMap((path) => unroutedLinuxPageInput(read(path)).map((miss) => `${path}: ${miss}`));
+  assert.deepEqual(unrouted, [], "a Linux page is another client's window or surface, so only the input shape or region GPUI sets from its native-view input steps lets a menu's outside-click catcher over the page take the click (#7595)");
+});
+
+test("the Linux page input rule rejects a page host that leaves the input steps unrouted", () => {
+  const host = "impl PlatformWindow for X11Window {\n    unsafe fn attach_native_view(&self) -> Option<()> { None }\n";
+  assert.deepEqual(unroutedLinuxPageInput(`${host}}\n`), [
+    "X11Window never implements routes_native_view_input",
+    "X11Window never implements set_native_view_input",
+  ]);
+  assert.deepEqual(unroutedLinuxPageInput(`${host}    fn routes_native_view_input(&self) -> bool { self.0.routes() }\n    fn set_native_view_input(&self, _steps: &[NativeViewInputStep]) {}\n}\n`), [
+    "X11Window never implements set_native_view_input",
+  ]);
+  assert.deepEqual(unroutedLinuxPageInput(`${host}    fn routes_native_view_input(&self) -> bool { self.0.routes() }\n    fn set_native_view_input(&self, steps: &[NativeViewInputStep]) { self.0.set_input(steps); }\n}\n`), []);
+  assert.deepEqual(unroutedLinuxPageInput("impl PlatformWindow for HeadlessWindow {\n    fn bounds(&self) {}\n}\n"), []);
+});

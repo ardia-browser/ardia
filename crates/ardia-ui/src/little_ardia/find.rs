@@ -1,15 +1,17 @@
 use ardia_state::tabs::FindState;
 use ardia_state::{Action, TabId, Topics};
 use ardia_theme::FieldSurface;
-use gpui::{AnyElement, AppContext, Context, Entity, Window};
+use gpui::{
+    AnyElement, AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window, deferred,
+    div,
+};
 
 use super::LittleArdiaWindowView;
 use crate::HostCommand;
-use crate::content::find_bar::{
-    FindPane, REPLACE_HEIGHT, ReplaceRow, find_bar, find_bar_rect, find_font, row_height,
-};
+use crate::content::find_bar::{FIND_TOP, FindPane, ReplaceRow, find_bar, find_font};
 use crate::msg::FindMsg;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
+use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
@@ -29,59 +31,45 @@ impl LittleFind {
     }
 }
 
-pub fn overlay_rooms(
-    tab: Option<&ardia_state::tabs::Tab>,
-    page: Rect,
-    has_toasts: bool,
-) -> (Rect, Rect) {
-    let Some(find) = tab
-        .filter(|tab| has_toasts && tab.live.find.open && !tab.url.is_empty())
-        .map(|tab| &tab.live.find)
-    else {
-        return (page, page);
-    };
-    let bar = find_bar_rect(page, None);
-    let replace = if find.replace {
-        1.0 + row_height(bar.w, REPLACE_HEIGHT)
-    } else {
-        0.0
-    };
-    let gap = ardia_theme::layout::panel::POPOVER_MARGIN;
-    let available = (page.h - gap - ardia_theme::tokens::toast_layout::CAPSULE_HEIGHT).max(0.);
-    let below = (bar.bottom() - page.y + replace).min(available);
-    (
-        Rect {
-            h: (below + gap).min(available),
-            ..page
-        },
-        Rect::new(page.x, page.y + below, page.w, page.h - below),
-    )
-}
-
 pub fn little_find_bar(
     c: &Chrome,
     find: &LittleFind,
     tab: &ardia_state::tabs::Tab,
     page: Rect,
-) -> Option<AnyElement> {
-    (tab.live.find.open && !tab.url.is_empty()).then(|| {
-        find_bar(
-            c,
-            FindPane {
-                tab: &tab.id,
-                rect: page,
-                corner_plate: None,
-                input: Some(&find.input),
-                scroll: Some(&find.scroll),
-            },
-            &tab.live.find,
-            Some(ReplaceRow {
-                input: &find.replace,
-                draft: None,
-                note: c.host.replace_note(&tab.id),
-            }),
-        )
-    })
+    toasts: Option<gpui::Stateful<gpui::Div>>,
+) -> AnyElement {
+    let bar = find_bar(
+        c,
+        FindPane {
+            tab: &tab.id,
+            rect: page,
+            corner_plate: None,
+            input: Some(&find.input),
+            scroll: Some(&find.scroll),
+            in_flow: toasts.is_some(),
+        },
+        &tab.live.find,
+        Some(ReplaceRow {
+            input: &find.replace,
+            draft: None,
+            note: c.host.replace_note(&tab.id),
+        }),
+    );
+    let Some(toasts) = toasts else {
+        return bar;
+    };
+    div()
+        .absolute()
+        .left(px(page.x))
+        .top(px(page.y + FIND_TOP))
+        .w(px(page.w))
+        .max_h(px((page.h - FIND_TOP).max(0.)))
+        .flex()
+        .flex_col()
+        .gap(px(ardia_theme::layout::panel::POPOVER_MARGIN))
+        .child(bar)
+        .child(deferred(toasts.relative().left_0().top_0().flex_none()).with_priority(2))
+        .into_any_element()
 }
 
 impl LittleArdiaWindowView {

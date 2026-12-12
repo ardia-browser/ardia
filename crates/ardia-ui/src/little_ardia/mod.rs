@@ -1103,6 +1103,13 @@ impl LittleArdiaWindowView {
     ) {
         if topics.contains(crate::host_data::HostTopics::PAGE) {
             self.on_page_swipes(window, cx);
+            if self
+                .state
+                .active_tab(self.window_id.as_str())
+                .is_some_and(|tab| tab.live.find.open && tab.live.find.replace)
+            {
+                cx.notify();
+            }
         }
         if topics.contains(crate::host_data::HostTopics::SITE) {
             cx.notify();
@@ -1537,11 +1544,17 @@ impl LittleArdiaWindowView {
             ),
             None => div().into_any_element(),
         };
-        let (find_page, toast_page) =
-            find::overlay_rooms(active.as_deref(), card, !shown_toasts.is_empty());
+        let mut toast_layer = crate::popovers::toast::toasts(&chrome, card, &self.toast_stack);
         let find_layer = active
             .as_ref()
-            .and_then(|tab| find::little_find_bar(&chrome, &self.find, tab, find_page));
+            .filter(|tab| tab.live.find.open && !tab.url.is_empty())
+            .map(|tab| {
+                let toasts = toast_layer
+                    .take()
+                    .zip(shown_toasts.last())
+                    .map(|(stack, last)| stack.mb(px(self.toast_stack.offset(last.id, now))));
+                find::little_find_bar(&chrome, &self.find, tab, card, toasts)
+            });
         let prompt_layer = active.as_ref().and_then(|tab| {
             crate::site::render::page_layer(
                 &chrome,
@@ -1553,7 +1566,6 @@ impl LittleArdiaWindowView {
             )
         });
         self.prompts_drawn = prompt_layer.is_some();
-        let toast_layer = crate::popovers::toast::toasts(&chrome, toast_page, &self.toast_stack);
         let history_menu = self.history_menu.render_history_under(
             &chrome,
             crate::window::layout::Rect::new(0.0, card.y, width, card.h),

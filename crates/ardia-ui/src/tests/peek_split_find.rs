@@ -471,6 +471,75 @@ fn find_and_replace_controls_fit_and_work_in_narrow_splits(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn replace_feedback_wraps_then_leaves_the_controls_in_place(cx: &mut TestAppContext) {
+    use crate::host::{REPLACE_NOTE_MS, ReplaceNote};
+    use crate::sidebar::motion_clock;
+    use std::time::Duration;
+
+    for (width, height, still) in [
+        (500., 400., true),
+        (500., 400., false),
+        (1140., 620., false),
+    ] {
+        cx.update(|cx| cx.set_reduce_motion(still));
+        let (mut h, _, _) = split_two(cx);
+        let tab = h.active();
+        h.visual()
+            .simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        h.keys("alt-cmd-f");
+        h.typed("section 6");
+        h.click("find-replace-input");
+        h.typed("part");
+        let bar = h.bounds("find-bar").expect("bar");
+        let button = h.bounds("find-replace-one").expect("replace");
+        h.click("find-replace-one");
+        let request = |all| HostCall::Replace {
+            tab: tab.clone(),
+            query: "section 6".into(),
+            replacement: "part".into(),
+            all,
+        };
+        assert!(h.host.calls().contains(&request(false)));
+        let _clock = super::support::SteppedClock::start();
+        let note =
+            ReplaceNote::of(false, 0, false, motion_clock::now_ms()).expect("non-editable page");
+        h.host.set_replace_note(tab.clone(), note);
+        let check_feedback = |h: &mut Harness<'_>| {
+            let panel = h.bounds("find-bar").expect("panel with feedback");
+            let feedback = h.bounds("find-replace-note").expect("feedback");
+            assert!(
+                feedback.size.width > px(0.)
+                    && feedback.size.height > px(0.)
+                    && feedback.size.height <= bar.size.height,
+                "{feedback:?} in {panel:?}, original bar {bar:?}"
+            );
+            assert!(feedback.is_contained_within(&panel));
+            assert!(panel.size.height <= bar.size.height + feedback.size.height + px(4.));
+            for id in ["find-replace-input", "find-replace-one", "find-replace-all"] {
+                let control = h.bounds(id).expect(id);
+                assert!(control.is_contained_within(&panel) && !control.intersects(&feedback));
+            }
+        };
+        check_feedback(&mut h);
+        let before_expiry = Duration::from_millis(REPLACE_NOTE_MS as u64 - 1);
+        motion_clock::advance(before_expiry);
+        h.cx.executor().advance_clock(before_expiry);
+        h.b.redraw(h.cx);
+        check_feedback(&mut h);
+        motion_clock::advance(Duration::from_millis(1));
+        h.cx.executor().advance_clock(Duration::from_millis(1));
+        assert!(h.bounds("find-replace-note").is_none());
+        assert_eq!(h.bounds("find-bar"), Some(bar));
+        assert_eq!(h.bounds("find-replace-one"), Some(button));
+        h.click("find-replace-all");
+        assert!(h.host.calls().contains(&request(true)));
+        let note = ReplaceNote::of(true, 3, true, motion_clock::now_ms()).expect("replaced count");
+        h.host.set_replace_note(tab.clone(), note);
+        check_feedback(&mut h);
+    }
+}
+
+#[gpui::test]
 fn a_short_find_panel_keeps_its_glass_and_reveals_the_refocused_query(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     let mut h = Harness::open(cx);

@@ -9,7 +9,7 @@ use gpui::{
     SharedString, Styled, div, prelude::*,
 };
 
-use crate::host::ReplaceNote;
+use crate::host::{REPLACE_NOTE_MS, ReplaceNote};
 use crate::msg::{FindMsg, Msg};
 use crate::primitives::controls::IconButton;
 use crate::primitives::icons::{Icon, icon};
@@ -111,7 +111,7 @@ fn find_button(id: &'static str, glyph: Icon, c: &Chrome, live: bool) -> IconBut
 pub const REPLACE_HEIGHT: f32 = 38.0;
 pub const REPLACE_PLACEHOLDER: &str = "Replace";
 
-pub(crate) fn row_height(width: f32, height: f32) -> f32 {
+fn row_height(width: f32, height: f32) -> f32 {
     if width < INLINE_WIDTH {
         height + ACTION_ROW
     } else {
@@ -210,6 +210,33 @@ fn replace_button(c: &Chrome, width: f32, live: bool, has_query: bool, all: bool
         .into_any_element()
 }
 
+#[derive(IntoElement)]
+struct ReplaceFeedback {
+    note: ReplaceNote,
+    color: Hsla,
+    remaining: Duration,
+}
+
+impl gpui::RenderOnce for ReplaceFeedback {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let key = SharedString::from(format!("find-replace-note:{}", self.note.at_ms));
+        window.use_keyed_state::<gpui::Task<()>>(key, cx, |_, cx| {
+            let timer = cx.background_executor().timer(self.remaining);
+            cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+        });
+        div()
+            .debug_selector(|| "find-replace-note".into())
+            .flex_none()
+            .max_w_full()
+            .text_size(px(crate::primitives::tokens::type_size::small()))
+            .text_color(self.color)
+            .child(crate::i18n::text(&self.note.text))
+    }
+}
+
 fn replace_row(
     c: &Chrome,
     row: ReplaceRow<'_>,
@@ -218,47 +245,23 @@ fn replace_row(
     width: f32,
 ) -> AnyElement {
     let p = c.p;
-    let note = row
-        .note
-        .filter(|note| note.shown_at(ardia_state::store::now_ms()));
+    let now = crate::sidebar::motion_clock::now_ms();
     let actions = div()
         .flex()
         .flex_wrap()
         .items_center()
         .justify_center()
         .gap(px(4.))
-        .when_some(note, |this, note| {
-            let remaining = (crate::host::REPLACE_NOTE_MS
-                - (ardia_state::store::now_ms() - note.at_ms))
-                .max(1) as u64;
-            this.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "find-replace-note:{}",
-                        note.at_ms
-                    )))
-                    .debug_selector(|| "find-replace-note".into())
-                    .flex_none()
-                    .max_w_full()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .text_color(if note.error {
-                        p.destructive
-                    } else {
-                        p.text_secondary
-                    })
-                    .child(crate::i18n::text(&note.text))
-                    .with_animation(
-                        SharedString::from(format!("find-replace-note-life:{}", note.at_ms)),
-                        Animation::new(Duration::from_millis(remaining)),
-                        |this, progress| {
-                            if progress >= 1.0 {
-                                this.opacity(0.).w(px(0.)).overflow_hidden()
-                            } else {
-                                this
-                            }
-                        },
-                    ),
-            )
+        .when_some(row.note.filter(|note| note.shown_at(now)), |this, note| {
+            this.child(ReplaceFeedback {
+                remaining: Duration::from_millis((REPLACE_NOTE_MS - (now - note.at_ms)) as u64),
+                color: if note.error {
+                    p.destructive
+                } else {
+                    p.text_secondary
+                },
+                note,
+            })
         })
         .child(replace_button(c, width, live, has_query, false))
         .child(replace_button(c, width, live, has_query, true));
@@ -285,6 +288,7 @@ pub struct FindPane<'a> {
     pub corner_plate: Option<Rect>,
     pub input: Option<&'a Entity<TextInput>>,
     pub scroll: Option<&'a gpui::ScrollHandle>,
+    pub in_flow: bool,
 }
 
 pub fn find_bar_rect(page: Rect, corner_plate: Option<Rect>) -> Rect {
@@ -399,6 +403,11 @@ pub fn find_bar(
         w: width,
         ..
     } = find_bar_rect(page, pane.corner_plate);
+    let (left, top) = if pane.in_flow {
+        (left - page.x, 0.)
+    } else {
+        (left, top)
+    };
     let has_query = !find.query.is_empty();
     let buttons = div()
         .flex_none()
@@ -471,11 +480,12 @@ pub fn find_bar(
     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
     .debug_selector(move || if live { "find-bar" } else { "find-bar-pane" }.into())
-    .absolute()
-    .top(px(top))
+    .when(!pane.in_flow, |this| {
+        this.absolute().max_h(px((page.bottom() - top).max(0.)))
+    })
+    .min_h_0()
     .left(px(left))
     .w(px(width))
-    .max_h(px((page.bottom() - top).max(0.)))
     .flex()
     .flex_col()
     .overflow_hidden()

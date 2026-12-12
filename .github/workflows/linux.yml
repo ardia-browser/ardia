@@ -751,6 +751,7 @@ jobs:
             ${{ runner.temp }}/smoke-gpui/stderr.log
             ${{ runner.temp }}/smoke-gpui/crash-backtrace.log
             ${{ runner.temp }}/smoke-gpui/x11-smoke.mp4
+            ${{ runner.temp }}/smoke-gpui/x11-menu*.png
             ${{ runner.temp }}/smoke-gpui/recorder.log
             ${{ runner.temp }}/smoke-gpui-wayland
             ${{ runner.temp }}/smoke-logs

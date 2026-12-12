@@ -1888,7 +1888,8 @@ export async function verifyX11Menu({ display, server, outRoot, exited, results,
     if (shown < 0.98) throw new Error(`menu: a click on the page at (${press.x},${press.y}) left the sidebar's menu open: only ${(shown * 100).toFixed(1)}% of the box at (${box.x},${box.y}) shows the page (${X11_MENU_SHOTS.pageClick}, #7595)`);
     await waitTick(300);
     const reached = server.events("click").length - clicksBefore;
-    results.push(`PASS  menu: a click on the page at (${press.x},${press.y}) closed it and the page shows through the whole box again, and ${reached} of that click reached the page (${X11_MENU_SHOTS.pageClick})`);
+    if (reached !== 0) throw new Error(`menu: a click on the page at (${press.x},${press.y}) closed the sidebar's menu, but the page took it too (${reached} more page clicks), so it would press whatever lay under the menu (${X11_MENU_SHOTS.pageClick})`);
+    results.push(`PASS  menu: a click on the page at (${press.x},${press.y}) closed it and the page shows through the whole box again, without the page taking that click (${X11_MENU_SHOTS.pageClick})`);
   } finally {
     rmSync(framePath, { force: true });
   }

@@ -978,7 +978,7 @@ function x11Screen({ menu }) {
   return { ...OUTPUT, pixels };
 }
 
-function x11MenuRun(t, { pageClickClosesMenu }) {
+function x11MenuRun(t, { pageClickClosesMenu, pageTakesClick = !pageClickClosesMenu }) {
   const outRoot = makeTempDir(t);
   const presses = [];
   let menu = false;
@@ -987,8 +987,10 @@ function x11MenuRun(t, { pageClickClosesMenu }) {
   const click = (point, button) => {
     presses.push({ ...point, button });
     if (button === 3) menu = true;
-    else if (pageClickClosesMenu) menu = false;
-    else events.push({ type: "click", seq: events.length });
+    else {
+      if (pageClickClosesMenu) menu = false;
+      if (pageTakesClick) events.push({ type: "click", seq: events.length });
+    }
   };
   const results = [];
   const run = verifyX11Menu({ display: { DISPLAY: ":99" }, server, outRoot, exited: () => null, results, tools: { capture: () => x11Screen({ menu }), click, stageTimeoutMs: 600, frameTimeoutMs: 600 } });
@@ -1002,7 +1004,7 @@ test("the X11 menu check right-clicks the sidebar and passes once a click on the
   assert.deepEqual(presses, [{ ...cursor, button: 3 }, { ...pagePressAway(PAGE_RECT), button: 1 }]);
   assert.ok(presses[1].x > FIELD_RECT.x + FIELD_RECT.width && presses[1].y > FIELD_RECT.y + FIELD_RECT.height, "the page click lands clear of the field and the menu");
   assert.match(results[0], /^PASS {2}menu: the sidebar's context menu draws over the page on X11/);
-  assert.match(results[1], /^PASS {2}menu: a click on the page at \(990,775\) closed it .* 0 of that click reached the page/);
+  assert.match(results[1], /^PASS {2}menu: a click on the page at \(990,775\) closed it .* without the page taking that click/);
   assert.ok(existsSync(join(outRoot, X11_MENU_SHOTS.open)) && existsSync(join(outRoot, X11_MENU_SHOTS.pageClick)));
   assert.equal(existsSync(join(outRoot, "x11-frame.ppm")), false, "the raw frame is cleaned up");
 });
@@ -1010,5 +1012,11 @@ test("the X11 menu check right-clicks the sidebar and passes once a click on the
 test("the X11 menu check fails when a click on the page leaves the sidebar's menu open (#7595)", async (t) => {
   const { run, results } = x11MenuRun(t, { pageClickClosesMenu: false });
   await assert.rejects(run, /menu: a click on the page at \(990,775\) left the sidebar's menu open: only 0\.0% of the box at \(248,276\) shows the page \(x11-menu-page-click\.png, #7595\)/);
+  assert.equal(results.length, 1);
+});
+
+test("the X11 menu check fails when the click that closes the menu also reaches the page", async (t) => {
+  const { run, results } = x11MenuRun(t, { pageClickClosesMenu: true, pageTakesClick: true });
+  await assert.rejects(run, /menu: a click on the page at \(990,775\) closed the sidebar's menu, but the page took it too \(1 more page clicks\), so it would press whatever lay under the menu \(x11-menu-page-click\.png\)/);
   assert.equal(results.length, 1);
 });

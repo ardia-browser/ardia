@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use crate::msg::Msg;
+use crate::popovers::toast_keys::{self, keycap_chars};
 use crate::popovers::toast_motion::{self, IconMotion, Pose};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::icons::{Icon, IconElement, symbol_icon};
@@ -794,12 +795,6 @@ pub fn fits_capsule(toast: &Toast, room: Option<f32>) -> bool {
             .is_none_or(|_| opened_tab(toast).is_some() || hinted_keys(toast).is_some())
 }
 
-fn keycap_chars(keys: &str) -> usize {
-    let cap = crate::primitives::controls::KEY_CAP_MIN_WIDTH
-        .max(keys.chars().count() as f32 * CAPSULE_CHAR_WIDTH);
-    ((cap + toast_layout::CAPSULE_GAP) / CAPSULE_CHAR_WIDTH).ceil() as usize
-}
-
 fn toast_glyph_of(
     c: &Chrome,
     toast: &Toast,
@@ -989,21 +984,7 @@ fn toast_card(
         )
         .children(keycap)
     } else {
-        let stack_keys = keys.is_some_and(|keys| {
-            title.chars().count().div_ceil(2) + keycap_chars(keys) > capsule_chars(Some(room))
-        });
-        let title = if stack_keys {
-            div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(space::XXS))
-                .child(title)
-                .children(keycap.take())
-                .into_any_element()
-        } else {
-            title.into_any_element()
-        };
+        let (title, stack_keys) = toast_keys::title_beside_keys(title, keys, &mut keycap, room);
         sheet_toast(
             &p,
             title,

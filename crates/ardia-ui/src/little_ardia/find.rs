@@ -1,6 +1,7 @@
 use ardia_state::tabs::FindState;
 use ardia_state::{Action, TabId, Topics};
 use ardia_theme::FieldSurface;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window, deferred,
     div,
@@ -9,7 +10,7 @@ use gpui::{
 use super::LittleArdiaWindowView;
 use crate::HostCommand;
 use crate::content::find_bar::{
-    FindPane, ReplaceDrafts, ReplaceRow, find_bar, find_bar_rect, find_font,
+    FindMemory, FindPane, ReplaceRow, find_bar, find_bar_rect, find_font,
 };
 use crate::msg::FindMsg;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
@@ -20,8 +21,7 @@ use crate::window::layout::Rect;
 pub struct LittleFind {
     pub input: Entity<TextInput>,
     pub replace: Entity<TextInput>,
-    drafts: ReplaceDrafts,
-    scrolls: std::collections::HashMap<TabId, gpui::ScrollHandle>,
+    memory: FindMemory,
 }
 
 impl LittleFind {
@@ -29,8 +29,7 @@ impl LittleFind {
         LittleFind {
             input: cx.new(|cx| TextInput::new(crate::content::find_bar::FIND_PLACEHOLDER, cx)),
             replace: cx.new(|cx| TextInput::new(crate::content::find_bar::REPLACE_PLACEHOLDER, cx)),
-            drafts: ReplaceDrafts::default(),
-            scrolls: Default::default(),
+            memory: FindMemory::default(),
         }
     }
 }
@@ -46,12 +45,10 @@ pub fn little_find_bar(
     let bar = find_bar(
         c,
         FindPane {
-            tab: &tab.id,
-            rect: page,
-            corner_plate,
-            input: Some(&find.input),
-            scroll: find.scrolls.get(&tab.id),
             in_flow: toasts.is_some(),
+            ..find
+                .memory
+                .pane(&tab.id, page, corner_plate, Some(&find.input))
         },
         &tab.live.find,
         Some(ReplaceRow {
@@ -78,28 +75,39 @@ pub fn little_find_bar(
         .into_any_element()
 }
 
+pub fn toasts_under_find(
+    toasts: gpui::Stateful<gpui::Div>,
+    slide: f32,
+    swipe_alpha: f32,
+) -> gpui::Stateful<gpui::Div> {
+    toasts
+        .mb(px(slide))
+        .when(swipe_alpha < 1.0, |toasts| toasts.opacity(swipe_alpha))
+}
+
 impl LittleArdiaWindowView {
+    pub(super) fn redraw_for_replace_note(&self, cx: &mut Context<Self>) {
+        if self
+            .state
+            .active_tab(self.window_id.as_str())
+            .is_some_and(|tab| tab.live.find.open && tab.live.find.replace)
+        {
+            cx.notify();
+        }
+    }
+
     pub(super) fn sync_find(
         &mut self,
         little: &ardia_state::windows::BrowserWindow,
         cx: &mut Context<Self>,
     ) {
         let live = little.active_tab();
-        let state = &self.state;
-        self.find.scrolls.retain(|tab, _| {
-            little.tab_ids.contains(tab)
-                && state
-                    .tab(tab.as_str())
-                    .is_some_and(|tab| tab.live.find.open)
-        });
-        if let Some(live) = live {
-            self.find.scrolls.entry(live.clone()).or_default();
-        }
-        let Some(draft) =
-            self.find
-                .drafts
-                .sync(self.find.replace.read(cx).text(), live, &little.tab_ids)
-        else {
+        let Some(draft) = self.find.memory.sync(
+            &self.state,
+            self.find.replace.read(cx).text(),
+            live.cloned(),
+            &little.tab_ids,
+        ) else {
             return;
         };
         let query = live
@@ -182,11 +190,7 @@ impl LittleArdiaWindowView {
                         query: query.clone(),
                     },
                 });
-                self.find
-                    .scrolls
-                    .entry(tab.clone())
-                    .or_default()
-                    .set_offset(Default::default());
+                self.find.memory.reveal_query(&tab);
                 if !query.is_empty() {
                     self.host.send(HostCommand::FindInPage {
                         tab,

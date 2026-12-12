@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use crate::chrome_slots::{Portal, SlotId};
-use crate::content::find_bar::{MIN_FIND_PANE, find_bar, fit_split_bars};
+use crate::content::find_bar::{find_bar, fit_split_finds};
 use crate::content::peek_overlay::peek_overlay;
 use crate::content::split_view::{pane_rects, resized, split_view};
 use crate::content::toolbar::{is_new_tab_page, shows_extension_new_tab_page};
@@ -184,8 +184,7 @@ pub struct BrowserWindowView {
     last_bar: Option<CommandBarState>,
     fresh_tab: Option<crate::window::fresh_tab::FreshTab>,
     find_tab: Option<TabId>,
-    find_scrolls: HashMap<TabId, gpui::ScrollHandle>,
-    replace_drafts: crate::content::find_bar::ReplaceDrafts,
+    find_memory: crate::content::find_bar::FindMemory,
     synced: Option<(
         Arc<ardia_state::settings::Settings>,
         Arc<Vec<ProfileId>>,
@@ -592,8 +591,7 @@ impl BrowserWindowView {
             last_bar: None,
             fresh_tab: None,
             find_tab: None,
-            find_scrolls: HashMap::new(),
-            replace_drafts: Default::default(),
+            find_memory: Default::default(),
             page_full_screen: Default::default(),
             full_screen_counts: Default::default(),
             peek_focus: None,
@@ -1330,19 +1328,17 @@ impl BrowserWindowView {
     ) -> AnyElement {
         let replace = crate::content::find_bar::ReplaceRow {
             input: &self.replace_input,
-            draft: self.replace_drafts.draft(&tab.id),
+            draft: self.find_memory.draft(&tab.id),
             note: self.host.replace_note(&tab.id),
         };
         find_bar(
             chrome,
-            crate::content::find_bar::FindPane {
-                tab: &tab.id,
+            self.find_memory.pane(
+                &tab.id,
                 rect,
                 corner_plate,
-                input: live.then_some(&self.find_input),
-                scroll: self.find_scrolls.get(&tab.id),
-                in_flow: false,
-            },
+                live.then_some(&self.find_input),
+            ),
             &tab.live.find,
             Some(replace),
         )
@@ -1355,21 +1351,12 @@ impl BrowserWindowView {
             .chain(self.shown_peek_tab().filter(|tab| tab.live.find.open))
             .map(|tab| tab.id.clone())
             .collect();
-        let state = &self.state;
-        self.find_scrolls.retain(|tab, _| {
-            state
-                .tab(tab.as_str())
-                .is_some_and(|tab| tab.live.find.open)
-        });
-        for tab in &shown {
-            self.find_scrolls.entry(tab.clone()).or_default();
-        }
         let live = self
             .find_target()
             .map(|tab| tab.id.clone())
             .filter(|tab| shown.contains(tab));
         let text = self.replace_input.read(cx).text().to_owned();
-        if let Some(next) = self.replace_drafts.sync(&text, live.as_ref(), &shown) {
+        if let Some(next) = self.find_memory.sync(&self.state, &text, live, &shown) {
             self.replace_input
                 .update(cx, |input, cx| input.set_text(next, false, cx));
         }
@@ -2652,10 +2639,7 @@ impl BrowserWindowView {
                     window,
                     cx,
                 );
-                self.find_scrolls
-                    .entry(tab.clone())
-                    .or_default()
-                    .set_offset(Default::default());
+                self.find_memory.reveal_query(&tab);
                 if !query.is_empty() {
                     self.find_tab = Some(tab.clone());
                     self.host.send(HostCommand::FindInPage {
@@ -6036,13 +6020,7 @@ impl BrowserWindowView {
                 Some((tab, rect, live))
             })
             .collect();
-        if stock_shown
-            && finds
-                .iter()
-                .any(|(_, rect, _)| rect.w < MIN_FIND_PANE && rect.w < page.w)
-        {
-            fit_split_bars(page, finds.iter_mut().map(|(_, rect, _)| rect));
-        }
+        fit_split_finds(page, stock_shown, &mut finds);
         let active_downloads = state
             .downloads
             .items()

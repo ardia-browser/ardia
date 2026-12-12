@@ -167,6 +167,60 @@ impl ReplaceDrafts {
     }
 }
 
+#[derive(Default)]
+pub struct FindMemory {
+    drafts: ReplaceDrafts,
+    scrolls: std::collections::HashMap<TabId, gpui::ScrollHandle>,
+}
+
+impl FindMemory {
+    pub fn sync(
+        &mut self,
+        state: &ardia_state::BrowserState,
+        live_text: &str,
+        live: Option<TabId>,
+        shown: &[TabId],
+    ) -> Option<String> {
+        self.scrolls.retain(|tab, _| {
+            state
+                .tab(tab.as_str())
+                .is_some_and(|tab| tab.live.find.open)
+        });
+        for tab in shown.iter().chain(live.as_ref()) {
+            self.scrolls.entry(tab.clone()).or_default();
+        }
+        self.drafts.sync(live_text, live.as_ref(), shown)
+    }
+
+    pub fn reveal_query(&mut self, tab: &TabId) {
+        self.scrolls
+            .entry(tab.clone())
+            .or_default()
+            .set_offset(Default::default());
+    }
+
+    pub fn draft(&self, tab: &TabId) -> Option<&str> {
+        self.drafts.draft(tab)
+    }
+
+    pub fn pane<'a>(
+        &'a self,
+        tab: &'a TabId,
+        rect: Rect,
+        corner_plate: Option<Rect>,
+        input: Option<&'a Entity<TextInput>>,
+    ) -> FindPane<'a> {
+        FindPane {
+            tab,
+            rect,
+            corner_plate,
+            input,
+            scroll: self.scrolls.get(tab),
+            in_flow: false,
+        }
+    }
+}
+
 fn replace_button(c: &Chrome, width: f32, live: bool, has_query: bool, all: bool) -> AnyElement {
     let p = c.p;
     let id = match (all, live) {
@@ -301,8 +355,17 @@ pub struct FindPane<'a> {
     pub in_flow: bool,
 }
 
+pub(crate) fn fit_split_finds<T>(page: Rect, stock: bool, finds: &mut [(T, Rect, bool)]) {
+    if stock {
+        fit_split_bars(page, finds.iter_mut().map(|(_, rect, _)| rect));
+    }
+}
+
 pub(crate) fn fit_split_bars<'a>(page: Rect, panes: impl Iterator<Item = &'a mut Rect>) {
     let mut bars: Vec<_> = panes.filter(|pane| pane.w < page.w).collect();
+    if bars.iter().all(|bar| bar.w >= MIN_FIND_PANE) {
+        return;
+    }
     bars.sort_by(|a, b| a.y.total_cmp(&b.y));
     let mut start = 0;
     while start < bars.len() {

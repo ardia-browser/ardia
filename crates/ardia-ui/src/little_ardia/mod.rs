@@ -1104,13 +1104,7 @@ impl LittleArdiaWindowView {
     ) {
         if topics.contains(crate::host_data::HostTopics::PAGE) {
             self.on_page_swipes(window, cx);
-            if self
-                .state
-                .active_tab(self.window_id.as_str())
-                .is_some_and(|tab| tab.live.find.open && tab.live.find.replace)
-            {
-                cx.notify();
-            }
+            self.redraw_for_replace_note(cx);
         }
         if topics.contains(crate::host_data::HostTopics::SITE) {
             cx.notify();
@@ -1554,9 +1548,8 @@ impl LittleArdiaWindowView {
                     .take()
                     .zip(shown_toasts.last())
                     .map(|(stack, last)| {
-                        stack
-                            .mb(px(self.toast_stack.offset(last.id, now)))
-                            .when(swipe_alpha < 1.0, |stack| stack.opacity(swipe_alpha))
+                        let slide = self.toast_stack.offset(last.id, now);
+                        find::toasts_under_find(stack, slide, swipe_alpha)
                     });
                 find::little_find_bar(&chrome, &self.find, tab, card, toasts)
             });

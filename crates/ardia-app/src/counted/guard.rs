@@ -112,6 +112,14 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     ("plugins/official.rs download thread", "no-telemetry"),
+    (
+        "plugins/v3/image_loader.rs close_image_pass executor",
+        "no-telemetry",
+    ),
+    (
+        "plugins/v3/image_loader.rs custom_source executor",
+        "no-telemetry",
+    ),
     ("plugins/v3/mod.rs watch_theme executor", "no-telemetry"),
     ("plugins/v3/ui.rs install executor", "per-event"),
     ("power_up.rs start thread", "no-telemetry"),

@@ -32,7 +32,7 @@ const { bangDocument, bangTable, findBang, joinBangTables, readBangDocument, sli
 const { cleanUrl } = __require("packages/core/src/cleanUrl.ts");
 const { allEngines, engineById, parseSuggestions, suggestRequestUrl, validSearchTemplate } = __require("packages/core/src/engines.ts");
 const { breadcrumb, fixupUrl, searchUrlFor, urlForDisplay } = __require("packages/core/src/omnibox.ts");
-const { customSiteSearchesFrom, findScope, withoutEngineShortcuts } = __require("packages/core/src/siteSearch.ts");
+const { customSiteSearchesFrom, findScope, isSourceScope, scopedSearchUrl, withoutEngineShortcuts } = __require("packages/core/src/siteSearch.ts");
 const { buildSuggestions, prepareSuggestions } = __require("packages/core/src/suggest.ts");
 
 
@@ -128,6 +128,7 @@ function mobileSuggest(text        , options                       = {})        
     currentTabId: options.currentTabId ?? undefined,
     preventInline: options.preventInline ?? false,
     scope: options.scope ?? null,
+    keywordHints: false,
     now: options.now,
     bangs: text.includes("!") ? bangTableOnce() : null,
   });
@@ -137,6 +138,7 @@ function mobileSuggest(text        , options                       = {})        
 function mobileResolve(text        , scope                     = null)                          {
   const input = text.trim();
   if (!input) return null;
+  if (isSourceScope(scope)) return { kind: "search", url: scopedSearchUrl(scope, input, engine), query: input, engine: engine.name };
   if (scope) return { kind: "search", url: searchUrlFor(scope.url, input), query: input, engine: scope.name };
   const bang = input.includes("!") ? findBang(input, bangTableOnce()) : null;
   if (bang) return { kind: "bang", url: bang.url, query: bang.query, engine: bang.bang.name };
@@ -3148,6 +3150,12 @@ __define("packages/core/src/siteSearch.ts", function (exports, __require) {
   __export(exports, "withoutEngineShortcuts", () => withoutEngineShortcuts);
   __export(exports, "validateSiteSearch", () => validateSiteSearch);
   __export(exports, "makeCustomSiteSearch", () => makeCustomSiteSearch);
+  __export(exports, "SOURCE_SCOPES", () => SOURCE_SCOPES);
+  __export(exports, "sourceScope", () => sourceScope);
+  __export(exports, "sourceKeyword", () => sourceKeyword);
+  __export(exports, "sourceHintId", () => sourceHintId);
+  __export(exports, "scopeFromHint", () => scopeFromHint);
+  __export(exports, "isSourceScope", () => isSourceScope);
   __export(exports, "providerScope", () => providerScope);
   __export(exports, "findScope", () => findScope);
   __export(exports, "scopedSearchUrl", () => scopedSearchUrl);
@@ -3304,7 +3312,7 @@ const POPULAR_SITE_SEARCHES                        = [
 ];
 
                            
-                                                   
+                                                                                     
                
                
               
@@ -3312,6 +3320,44 @@ const POPULAR_SITE_SEARCHES                        = [
                       
                       
   
+
+                                                              
+                                                                  
+
+const SOURCE_BY_KEYWORD = new Map                     ([
+  ["@tabs", { kind: "tabs", name: "Tabs", host: "", url: "" }],
+  ["@bookmarks", { kind: "bookmarks", name: "Bookmarks", host: "", url: "" }],
+  ["@history", { kind: "visits", name: "History", host: "", url: "" }],
+]);
+
+const SOURCE_SCOPES                         = [...SOURCE_BY_KEYWORD.values()];
+
+function sourceScope(text        )                     {
+  const t = text.trim().toLowerCase();
+  if (!t || /\s/.test(t)) return null;
+  return SOURCE_BY_KEYWORD.get(t) ?? null;
+}
+
+function sourceKeyword(scope             )         {
+  for (const [keyword, known] of SOURCE_BY_KEYWORD) if (known.kind === scope.kind) return keyword;
+  return "";
+}
+
+const SOURCE_HINT = "source-scope:";
+
+function sourceHintId(kind                 )         {
+  return SOURCE_HINT + kind;
+}
+
+function scopeFromHint(id        )                     {
+  if (!id.startsWith(SOURCE_HINT)) return null;
+  const kind = id.slice(SOURCE_HINT.length);
+  return SOURCE_SCOPES.find((scope) => scope.kind === kind) ?? null;
+}
+
+function isSourceScope(scope                                )                       {
+  return scope?.kind === "tabs" || scope?.kind === "bookmarks" || scope?.kind === "visits";
+}
 
                                                                                                           
 
@@ -3409,6 +3455,8 @@ function findCustomLabelScope(
 }
 
 function findScope(text        , { engines, customSites = [], sites = POPULAR_SITE_SEARCHES, hosts = [], providers }              )                     {
+  const builtin = sourceScope(text);
+  if (builtin) return builtin;
   const provider = providerScope(text, providers);
   if (provider) return provider;
   if (/\s/.test(text.trim())) return null;
@@ -3446,13 +3494,15 @@ function engineScope(e              )              {
 
 function scopedSearchUrl(scope             , query        , defaultEngine                           )         {
   if (scope.kind === "history") return searchUrl(defaultEngine, `site:${scope.host} ${query.trim()}`);
-  if (scope.kind === "provider" && !scope.url) return searchUrl(defaultEngine, query);
+  if (isSourceScope(scope) || (scope.kind === "provider" && !scope.url)) return searchUrl(defaultEngine, query);
   return searchUrlFor(scope.url, query);
 }
 
 function offeredSiteSearch(typed        , completion        , sources              )                     {
   const t = typed.trim();
   if (!t || /\s/.test(t)) return null;
+  const source = sourceScope(typed);
+  if (source) return source;
   const provider = providerScope(typed, sources.providers);
   if (provider) return provider;
   const customKeyword = findCustomKeywordScope(typed, normalize(typed), sources.engines, sources.customSites ?? []);
@@ -3504,6 +3554,7 @@ function siteSearchKey(key        , modifiers                        , state    
 });
 __define("packages/core/src/suggest.ts", function (exports, __require) {
   __export(exports, "buildSuggestions", () => buildSuggestions);
+  __export(exports, "SOURCE_HINT_ICON", () => SOURCE_HINT_ICON);
   __export(exports, "displayUrl", () => __require("packages/core/src/pageText.ts")["displayUrl"]);
   __export(exports, "pageKey", () => __require("packages/core/src/pageText.ts")["pageKey"]);
   __export(exports, "withRootSlash", () => __require("packages/core/src/pageText.ts")["withRootSlash"]);
@@ -3522,7 +3573,7 @@ const { leadingRows, matchScore, matchScoreWord, narrowing, parseQuery, remember
 const { documentKey, hostLowerOfPage, hostOfPage, hostPart, originOfPage, pageKey, routeOf, withRootSlash } = __require("packages/core/src/pageText.ts");
 const { globalProviderRows, providerUrl, safeProviderRows } = __require("packages/core/src/providerRows.ts");
 const { matchQuickCreate } = __require("packages/core/src/quickCreate.ts");
-const { scopedSearchUrl } = __require("packages/core/src/siteSearch.ts");
+const { isSourceScope, scopedSearchUrl, SOURCE_SCOPES, sourceHintId, sourceKeyword } = __require("packages/core/src/siteSearch.ts");
                                                                                                                      
 const { actionRow, createRow, dedupeSuggestions, Output, pageSuggestion, suggestionKey } = __require("packages/core/src/suggestionRows.ts");
 
@@ -3545,10 +3596,11 @@ function withoutLead(listed                   , lead                   )        
 }
 
 function buildSuggestions(raw        , source                  , options                 = {})                   {
-  const { limit = 8, now = Date.now(), engine = BUILT_IN_ENGINES[0] , preference = "website", remote = [], actions = [], scope, preventInline = false } = options;
+  const { limit = 8, now = Date.now(), engine = BUILT_IN_ENGINES[0] , preference = "website", remote = [], actions = [], scope, preventInline = false, keywordHints = true } = options;
   const query = raw.trim();
   if (scope?.kind === "provider") return providerScopeSuggestions(query, scope, options.providers ?? [], limit);
   if (!query) return { items: [], completion: "" };
+  if (keywordHints && !scope && query === "@") return sourceKeywordHints();
   const bare = query[0] === "h" || query[0] === "H" ? query.replace(/^https?:\/\/(?=\S)/i, "") : query;
   const q = bare.toLowerCase();
   const tokens = q.split(/\s+/).filter(Boolean);
@@ -3626,7 +3678,9 @@ function buildSuggestions(raw        , source                  , options        
   const tabUrls = guessedUrl ? new Map(source.tabs.map((t) => [t.id, t.url])) : null;
   const tabUrl = (tabId                    ) => (tabUrls && tabId ? tabUrls.get(tabId) : undefined);
   const listedRow = (x        ) => !guessedUrl || !sameAddress(tabUrl(x.tabId) ?? x.c.url, guessedUrl);
-  const onSite = scope ? new TopList(4) : null;
+  const sourceKind = isSourceScope(scope) ? scope.kind : null;
+  const onSite = scope && !sourceKind ? new TopList(4) : null;
+  const sourceRows = sourceKind ? new TopList(limit) : null;
   const score = oneWord ? matchScoreWord : matchScore;
   const bound = Boolean(scope);
   let inline                = null;
@@ -3671,6 +3725,10 @@ function buildSuggestions(raw        , source                  , options        
         const host = hostOfPage(c.text);
         if (host === scope .host || host.endsWith(`.${scope .host}`)) onSite.offer(r ?? { c, tabId, m, s });
       }
+      if (sourceRows) {
+        const kept = sourceKind === "tabs" ? tabId !== undefined : sourceKind === "bookmarks" ? c.bookmarked : c.visits > 0;
+        if (kept) sourceRows.offer(r ?? { c, tabId, m, s });
+      }
       if (completes && (!inline || s > inline.s) && c.visits > 0 && inlineMatch(c.text, q)) inline = r ?? { c, tabId, m, s };
     }
   }
@@ -3684,6 +3742,11 @@ function buildSuggestions(raw        , source                  , options        
       .map((text)             => ({ kind: "search", query: text, url: url(text), engine: name, suggested: true }));
 
   if (scope) {
+    if (sourceRows) {
+      const only = new Output(limit);
+      only.push(...sourceRows.items.map((x) => pageSuggestion(x.c, x.tabId)));
+      return { items: only.items, completion: "" };
+    }
     const scopedUrl = (text        ) => scopedSearchUrl(scope, text, engine);
     out.push({ kind: "search", query, url: scopedUrl(query), engine: scope.name });
     out.push(...remoteRows(scopedUrl, scope.name));
@@ -3759,6 +3822,21 @@ function buildSuggestions(raw        , source                  , options        
 function typedSettingsEngineUrl(input        )                {
   const match = /^(view-source:)?chrome:\/\/settings(?=[/?#]|$)/i.exec(input);
   return match ? `${match[1] ?? ""}chrome://settings${input.slice(match[0].length)}` : null;
+}
+
+const SOURCE_HINT_ICON = { tabs: "square.on.square", bookmarks: "bookmark", visits: "clock" }         ;
+
+function sourceKeywordHints()                   {
+  return {
+    items: SOURCE_SCOPES.map((scope) => ({
+      kind: "action"         ,
+      id: sourceHintId(scope.kind),
+      title: scope.name,
+      hint: sourceKeyword(scope),
+      icon: SOURCE_HINT_ICON[scope.kind],
+    })),
+    completion: "",
+  };
 }
 
 function providerScopeSuggestions(query        , scope             , sections                            , limit        )                   {

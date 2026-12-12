@@ -3,7 +3,7 @@ import { bangDocument, bangTable, findBang, joinBangTables, readBangDocument, sl
 import { cleanUrl } from "./cleanUrl.ts";
 import { allEngines, engineById, parseSuggestions, suggestRequestUrl, validSearchTemplate, type CustomSearchEngine, type SearchEngine } from "./engines.ts";
 import { breadcrumb, fixupUrl, searchUrlFor, urlForDisplay } from "./omnibox.ts";
-import { customSiteSearchesFrom, findScope, withoutEngineShortcuts, type CustomSiteSearch, type SearchScope } from "./siteSearch.ts";
+import { customSiteSearchesFrom, findScope, isSourceScope, scopedSearchUrl, withoutEngineShortcuts, type CustomSiteSearch, type SearchScope } from "./siteSearch.ts";
 import { buildSuggestions, prepareSuggestions, type SuggestionResult, type SuggestionSource } from "./suggest.ts";
 
 export * from "./index.ts";
@@ -99,6 +99,7 @@ export function mobileSuggest(text: string, options: MobileSuggestOptions = {}):
     currentTabId: options.currentTabId ?? undefined,
     preventInline: options.preventInline ?? false,
     scope: options.scope ?? null,
+    keywordHints: false,
     now: options.now,
     bangs: text.includes("!") ? bangTableOnce() : null,
   });
@@ -108,6 +109,7 @@ export function mobileSuggest(text: string, options: MobileSuggestOptions = {}):
 export function mobileResolve(text: string, scope: SearchScope | null = null): MobileResolution | null {
   const input = text.trim();
   if (!input) return null;
+  if (isSourceScope(scope)) return { kind: "search", url: scopedSearchUrl(scope, input, engine), query: input, engine: engine.name };
   if (scope) return { kind: "search", url: searchUrlFor(scope.url, input), query: input, engine: scope.name };
   const bang = input.includes("!") ? findBang(input, bangTableOnce()) : null;
   if (bang) return { kind: "bang", url: bang.url, query: bang.query, engine: bang.bang.name };

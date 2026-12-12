@@ -9,7 +9,7 @@ import { leadingRows, matchScore, matchScoreWord, narrowing, parseQuery, remembe
 import { documentKey, hostLowerOfPage, hostOfPage, hostPart, originOfPage, pageKey, type PageText, routeOf, withRootSlash } from "./pageText.ts";
 import { globalProviderRows, providerUrl, safeProviderRows, type ProviderSection, type ProviderSuggestion } from "./providerRows.ts";
 import { matchQuickCreate } from "./quickCreate.ts";
-import { scopedSearchUrl, type SearchScope } from "./siteSearch.ts";
+import { isSourceScope, scopedSearchUrl, SOURCE_SCOPES, sourceHintId, sourceKeyword, type SearchScope } from "./siteSearch.ts";
 import type { SuggestionResult, SuggestionSource, SuggestOptions, Suggestion, SuggestionVia } from "./suggestion.ts";
 import { actionRow, createRow, dedupeSuggestions, Output, pageSuggestion, suggestionKey, type PageRow } from "./suggestionRows.ts";
 
@@ -32,10 +32,11 @@ function withoutLead(listed: readonly Ranked[], lead: readonly Ranked[]): Ranked
 }
 
 export function buildSuggestions(raw: string, source: SuggestionSource, options: SuggestOptions = {}): SuggestionResult {
-  const { limit = 8, now = Date.now(), engine = BUILT_IN_ENGINES[0]!, preference = "website", remote = [], actions = [], scope, preventInline = false } = options;
+  const { limit = 8, now = Date.now(), engine = BUILT_IN_ENGINES[0]!, preference = "website", remote = [], actions = [], scope, preventInline = false, keywordHints = true } = options;
   const query = raw.trim();
   if (scope?.kind === "provider") return providerScopeSuggestions(query, scope, options.providers ?? [], limit);
   if (!query) return { items: [], completion: "" };
+  if (keywordHints && !scope && query === "@") return sourceKeywordHints();
   const bare = query[0] === "h" || query[0] === "H" ? query.replace(/^https?:\/\/(?=\S)/i, "") : query;
   const q = bare.toLowerCase();
   const tokens = q.split(/\s+/).filter(Boolean);
@@ -113,7 +114,9 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
   const tabUrls = guessedUrl ? new Map(source.tabs.map((t) => [t.id, t.url])) : null;
   const tabUrl = (tabId: string | undefined) => (tabUrls && tabId ? tabUrls.get(tabId) : undefined);
   const listedRow = (x: Ranked) => !guessedUrl || !sameAddress(tabUrl(x.tabId) ?? x.c.url, guessedUrl);
-  const onSite = scope ? new TopList(4) : null;
+  const sourceKind = isSourceScope(scope) ? scope.kind : null;
+  const onSite = scope && !sourceKind ? new TopList(4) : null;
+  const sourceRows = sourceKind ? new TopList(limit) : null;
   const score = oneWord ? matchScoreWord : matchScore;
   const bound = Boolean(scope);
   let inline: Ranked | null = null;
@@ -158,6 +161,10 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
         const host = hostOfPage(c.text);
         if (host === scope!.host || host.endsWith(`.${scope!.host}`)) onSite.offer(r ?? { c, tabId, m, s });
       }
+      if (sourceRows) {
+        const kept = sourceKind === "tabs" ? tabId !== undefined : sourceKind === "bookmarks" ? c.bookmarked : c.visits > 0;
+        if (kept) sourceRows.offer(r ?? { c, tabId, m, s });
+      }
       if (completes && (!inline || s > inline.s) && c.visits > 0 && inlineMatch(c.text, q)) inline = r ?? { c, tabId, m, s };
     }
   }
@@ -171,6 +178,11 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
       .map((text): Suggestion => ({ kind: "search", query: text, url: url(text), engine: name, suggested: true }));
 
   if (scope) {
+    if (sourceRows) {
+      const only = new Output(limit);
+      only.push(...sourceRows.items.map((x) => pageSuggestion(x.c, x.tabId)));
+      return { items: only.items, completion: "" };
+    }
     const scopedUrl = (text: string) => scopedSearchUrl(scope, text, engine);
     out.push({ kind: "search", query, url: scopedUrl(query), engine: scope.name });
     out.push(...remoteRows(scopedUrl, scope.name));
@@ -246,6 +258,21 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
 function typedSettingsEngineUrl(input: string): string | null {
   const match = /^(view-source:)?chrome:\/\/settings(?=[/?#]|$)/i.exec(input);
   return match ? `${match[1] ?? ""}chrome://settings${input.slice(match[0].length)}` : null;
+}
+
+export const SOURCE_HINT_ICON = { tabs: "square.on.square", bookmarks: "bookmark", visits: "clock" } as const;
+
+function sourceKeywordHints(): SuggestionResult {
+  return {
+    items: SOURCE_SCOPES.map((scope) => ({
+      kind: "action" as const,
+      id: sourceHintId(scope.kind),
+      title: scope.name,
+      hint: sourceKeyword(scope),
+      icon: SOURCE_HINT_ICON[scope.kind],
+    })),
+    completion: "",
+  };
 }
 
 function providerScopeSuggestions(query: string, scope: SearchScope, sections: readonly ProviderSection[], limit: number): SuggestionResult {

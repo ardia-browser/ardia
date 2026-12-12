@@ -1174,3 +1174,74 @@ test("concurrent fetchers sharing a store stay paced and an earlier 200 never cl
     mock.timers.reset();
   }
 });
+
+test("a source scope lists only that source, with no search row and no inline completion", () => {
+  const tabs = [
+    { id: "t1", url: "https://docs.example/guide", title: "Docs guide", favicon: null },
+    { id: "t2", url: "https://other.example/", title: "Other", favicon: null },
+  ];
+  const visited = [
+    { url: "https://docs.example/guide", title: "Docs guide", favicon: null, visits: 5, lastVisit: now - 1000 },
+    { url: "https://docs.example/old", title: "Old docs", favicon: null, visits: 2, lastVisit: now - 5000 },
+    { url: "https://github.com/", title: "GitHub", favicon: null, visits: 9, lastVisit: now - 1000 },
+  ];
+  const bookmarks = [
+    { url: "https://docs.example/saved", title: "Saved docs", favicon: null },
+    { url: "https://docs.example/guide", title: "Docs guide", favicon: null },
+    { url: "https://news.example/", title: "News", favicon: null },
+  ];
+  const source = { tabs, history: visited, bookmarks };
+  const remote = ["docs extra"];
+  const tabsScope = { kind: "tabs" as const, name: "Tabs", host: "", url: "" };
+  const tabbed = buildSuggestions("docs", source, { now, scope: tabsScope, remote });
+  assert.equal(tabbed.completion, "");
+  assert.ok(tabbed.items.length > 0);
+  assert.ok(tabbed.items.every((i) => i.kind === "page" && i.tabId));
+  assert.ok(rows(tabbed.items).some((r) => r.includes("/guide")));
+  assert.ok(!rows(tabbed.items).some((r) => r.includes("/old") || r.includes("/saved") || r.startsWith("search:") || r.startsWith("suggest:")));
+
+  const marks = { kind: "bookmarks" as const, name: "Bookmarks", host: "", url: "" };
+  const marked = buildSuggestions("docs", source, { now, scope: marks, remote });
+  assert.equal(marked.completion, "");
+  assert.ok(marked.items.every((i) => i.kind === "page" && i.bookmarked));
+  assert.ok(rows(marked.items).some((r) => r.includes("/saved")));
+  assert.ok(!rows(marked.items).some((r) => r.includes("/old") || r.startsWith("search:") || r.startsWith("suggest:")));
+
+  const visits = { kind: "visits" as const, name: "History", host: "", url: "" };
+  const seen = buildSuggestions("docs", source, { now, scope: visits, remote });
+  assert.equal(seen.completion, "");
+  assert.ok(seen.items.every((i) => i.kind === "page" && i.visited));
+  assert.ok(rows(seen.items).some((r) => r.includes("/old")));
+  assert.ok(!rows(seen.items).some((r) => r.includes("/saved") || r.startsWith("search:") || r.startsWith("suggest:")));
+  const git = buildSuggestions("git", { tabs: [], history: visited, bookmarks: [] }, { now, scope: visits });
+  assert.equal(git.completion, "");
+  assert.ok(git.items.every((i) => i.kind === "page" && i.visited));
+  assert.ok(git.items.length > 0);
+});
+
+test("a source scope lists up to the panel's row count", () => {
+  const tabs = Array.from({ length: 10 }, (_, i) => ({ id: `t${i}`, url: `https://docs.example/${i}`, title: `Docs ${i}`, favicon: null }));
+  const scope = { kind: "tabs" as const, name: "Tabs", host: "", url: "" };
+  const listed = buildSuggestions("docs", { tabs, history: [], bookmarks: [] }, { now, scope });
+  assert.equal(listed.items.length, 8);
+  assert.equal(listed.completion, "");
+  assert.ok(listed.items.every((i) => i.kind === "page" && i.tabId));
+  const more = buildSuggestions("docs", { tabs, history: [], bookmarks: [] }, { now, scope, limit: 12 });
+  assert.equal(more.items.length, 10);
+});
+
+test("@ alone lists the three source keywords", () => {
+  const hinted = buildSuggestions("@", { tabs: [], history, bookmarks: [] }, { now, remote: ["not this"] });
+  assert.equal(hinted.completion, "");
+  assert.deepEqual(
+    hinted.items.map((i) => (i.kind === "action" ? [i.title, i.hint, i.icon] : i.kind)),
+    [
+      ["Tabs", "@tabs", "square.on.square"],
+      ["Bookmarks", "@bookmarks", "bookmark"],
+      ["History", "@history", "clock"],
+    ],
+  );
+  assert.equal(buildSuggestions("@ ", { tabs: [], history: [], bookmarks: [] }, { now }).items.length, 3);
+  const inside = buildSuggestions("@", { tabs: [], history, bookmarks: [] }, { now, scope: { kind: "visits", name: "History", host: "", url: "" } });
+  assert.ok(inside.items.every((i) => i.kind === "page"));
+});

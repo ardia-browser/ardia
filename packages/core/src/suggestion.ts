@@ -50,6 +50,7 @@ export type SuggestOptions = {
   currentTabId?: string;
   currentUrl?: string;
   scope?: SearchScope | null;
+  keywordHints?: boolean;
   preventInline?: boolean;
   switchToOpenTab?: boolean;
   remotePending?: boolean;

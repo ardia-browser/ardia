@@ -2198,18 +2198,24 @@ test("narrow inner chat scrollers stop scheduling theme settles and scroll-direc
     rectReads++;
     return { left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 };
   };
-  page.gesture(40, 20, chat);
+  page.gesture(10, 20, chat);
   page.settle(200);
-  assert.equal(page.reads.hits, 0, "narrow side chat never triggers elementsFromPoint");
   assert.equal(rectReads, 1, "classified once after settle");
   assert.equal(page.framesAsked, 1, "scroll-direction checks chat once and caches it as small");
 
+  page.settle(1200);
   const framesBefore = page.framesAsked;
-  page.gesture(40, 20, chat);
-  page.settle(200);
-  assert.equal(page.reads.hits, 0, "cached non-band chat still does zero band probes");
-  assert.equal(rectReads, 1, "cached non-band chat does zero extra rect reads");
-  assert.equal(page.framesAsked, framesBefore, "cached small scroller asks for zero direction frames");
+  const hitsBeforeChat = page.reads.hits;
+  for (let i = 0; i < 25; i++) {
+    page.gesture(1, 20, chat);
+    page.settle(192);
+  }
+  page.settle(1200);
+  const chatSamples = (page.reads.hits - hitsBeforeChat) / 4;
+  assert.ok(chatSamples >= 1, "an off-band scroller still resamples the band, so a header the page restyles on that scroll is caught");
+  assert.ok(chatSamples <= 7, `five seconds of chat autoscroll at 5 Hz resample at most once a second, saw ${chatSamples}`);
+  assert.ok(rectReads <= 2, `cached non-band chat is reclassified at most once per 5 s cache window, saw ${rectReads} rect reads`);
+  assert.ok(page.framesAsked - framesBefore <= 1, `cached small scroller asks for at most one direction frame per 5 s cache window, saw ${page.framesAsked - framesBefore}`);
 
   page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("mousedown", { isTrusted: true }));
   chat.clientWidth = 1280;
@@ -2380,5 +2386,31 @@ test("sampling a band inside a scroller cached as off-band lets its next scroll 
     page.themes().at(-1),
     { color: "#1A2081", source: "header" },
     "the scroller's off-band verdict is dropped once a sample finds band content inside it",
+  );
+});
+
+test("a header restyled by an off-band inner scroll without a transition still retints the toolbar", () => {
+  const page = bandPage();
+  const header = page.band({ height: 56, background: "rgb(255, 255, 255)", position: "fixed" });
+  const main = new page.env.sandbox.HTMLElement({ localName: "main" });
+  main.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 56, bottom: 800, width: 1280, height: 744 });
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" });
+  page.env.flushTimers();
+  page.env.runIdle();
+  page.env.runFrames();
+
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: main }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  header._style = { ...header._style, backgroundColor: "rgb(3, 4, 31)" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: main }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(
+    page.themes().at(-1),
+    { color: "#03041F", source: "header" },
+    "an app shell's header that turns solid when its main scroller scrolls retints within the off-band resample gap",
   );
 });

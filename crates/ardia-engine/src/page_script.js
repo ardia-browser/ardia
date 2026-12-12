@@ -2424,6 +2424,7 @@
   const BAND_SAMPLE_GAP_MS = 100;
   const BAND_TRANSITION_MISS_GAP_MS = 250;
   const NON_BAND_SCROLLER_TTL_MS = 5000;
+  const OFF_BAND_RESAMPLE_GAP_MS = 1000;
   const PICTURE_ELEMENTS = new Set(["img", "video", "picture"]);
   const BAND_TRANSITION_PROPERTIES = new Set([
     "background-color",
@@ -2588,6 +2589,7 @@
   let bandScrollPending = false;
   let pageScrollPending = false;
   let pendingUnclassifiedScrollers = new Map();
+  let offBandSampleDelay = 0;
   const isPriorityTransitionTarget = (el) => {
     if (!el || el === document.documentElement || el === document.body) return true;
     for (const sampled of sampledBandElements) {
@@ -2613,6 +2615,8 @@
     pendingUnclassifiedScrollers = new Map();
     apply(clearTimer, window, [scrollSettle]);
     scrollSettle = 0;
+    apply(clearTimer, window, [offBandSampleDelay]);
+    offBandSampleDelay = 0;
     lastBandSample = bandNow();
     reportTheme();
   };
@@ -2631,6 +2635,14 @@
     const wait = throttled ? Math.max(0, lastBandSample + BAND_SAMPLE_GAP_MS - bandNow()) : 0;
     if (wait > 0) bandSampleDelay = after(run, wait);
     else run();
+  };
+  const queueOffBandSample = () => {
+    if (offBandSampleDelay || bandSampleQueued) return;
+    const wait = Math.max(150, lastBandSample + OFF_BAND_RESAMPLE_GAP_MS - bandNow());
+    offBandSampleDelay = after(() => {
+      offBandSampleDelay = 0;
+      queueBandSample(false);
+    }, wait);
   };
   const settleScrollBand = guard(() => {
     scrollSettle = 0;
@@ -2657,12 +2669,13 @@
         }
         if (typeof target.getBoundingClientRect === "function" && document.documentElement) {
           const touches = elementTouchesBand(target, width);
-          if (touches === false) {
-            nonBandScrollers.set(target, now);
-          } else if (touches === true) {
+          if (touches === true) {
             bandScrollers.add(target);
             if (scrolledAt > newestClassifiedBandAt) newestClassifiedBandAt = scrolledAt;
             needsSample = true;
+          } else {
+            if (touches === false) nonBandScrollers.set(target, now);
+            queueOffBandSample();
           }
         } else {
           bandScrollers.add(target);
@@ -2688,7 +2701,10 @@
     if (!pageScrolled) {
       const now = bandNow();
       const isObj = typeof target === "object" && target !== null;
-      if (isObj && now - nonBandScrollers.get(target) < NON_BAND_SCROLLER_TTL_MS) return;
+      if (isObj && now - nonBandScrollers.get(target) < NON_BAND_SCROLLER_TTL_MS) {
+        queueOffBandSample();
+        return;
+      }
       if (isObj && (target === document.body || bandScrollers.has(target))) {
         bandScrollPending = true;
         apply(clearTimer, window, [scrollSettle]);

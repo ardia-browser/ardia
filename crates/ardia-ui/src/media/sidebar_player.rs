@@ -1396,10 +1396,9 @@ fn sidebar_tick_ms(
     looping: bool,
     show_elapsed: bool,
 ) -> Option<u64> {
-    if !duration.is_finite() || duration <= 0.0 {
-        return None;
-    }
-    let remaining = next_remaining_tick_ms(duration - position, playback_rate, looping);
+    let remaining = (duration.is_finite() && duration > 0.0)
+        .then(|| next_remaining_tick_ms(duration - position, playback_rate, looping))
+        .flatten();
     let elapsed = show_elapsed
         .then(|| next_elapsed_tick_ms(position, Some(duration), playback_rate, looping))
         .flatten();
@@ -2196,6 +2195,11 @@ mod tests {
         assert_eq!(sidebar_tick_ms(12.92, 60.9, 1.0, false, true), Some(100));
         assert_eq!(sidebar_tick_ms(12.1, 60.9, 1.0, false, false), Some(815));
         assert_eq!(sidebar_tick_ms(12.1, 60.9, 1.0, false, true), Some(815));
-        assert_eq!(sidebar_tick_ms(5.0, 0.0, 1.0, true, true), None);
+        assert_eq!(
+            sidebar_tick_ms(5.5, 0.0, 1.0, false, true),
+            Some(515),
+            "position_at never clamps a zero duration, so the expanded elapsed label keeps ticking"
+        );
+        assert_eq!(sidebar_tick_ms(5.5, 0.0, 1.0, false, false), None);
     }
 }

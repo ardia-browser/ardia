@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -19,6 +20,7 @@ using ScrollEvent = MouseEvent;
 }
 
 namespace base {
+double Seconds(double n) { return n; }
 struct TimeDelta {
   int ms;
   bool is_positive() const { return ms > 0; }
@@ -35,13 +37,16 @@ struct Timer {
 }
 
 constexpr int FROM_HERE = 0;
+constexpr double kSeekTime = 10;
+constexpr base::TimeDelta kCloseFade{100};
+bool g_ardia_pip_close_pauses_video = false;
 constexpr base::TimeDelta kHideFade{70};
 struct ArdiaProgressBar {
   bool dragging_ = false;
   std::optional<double> drag_fraction_;
   struct Seek {
-    int calls = 0;
-    void Run(double) { ++calls; }
+    std::function<void(double)> callback;
+    void Run(double fraction) { callback(fraction); }
   } seek_;
   double FractionAt(int x) { return x / 100.0; }
   void SchedulePaint() {}
@@ -53,13 +58,28 @@ struct ArdiaProgressBar {
 
 #include "progress.inc"
 
+struct Position {
+  double GetPosition() const { return 15; }
+  double duration() const { return 60; }
+};
+struct Button {
+  void SetPlaybackState(int) {}
+};
 struct Controller {
+  int calls = 0;
+  bool TogglePlayPause() { ++calls; return true; }
+  void SeekTo(double) { ++calls; }
+  bool GetMuteStatus() const { return false; }
+  void RequestMute(bool) { ++calls; }
   std::optional<int> origin = 1;
   auto GetOrigin() { return origin; }
   Controller* GetWebContents() { return this; }
 };
 
 struct PictureInPictureWindowManager {
+  enum class UiBehavior { kCloseWindowAndFocusOpener, kCloseWindowOnly };
+  int exits = 0;
+  void ExitPictureInPictureViaWindowUi(UiBehavior) { ++exits; }
   static PictureInPictureWindowManager* GetInstance() {
     static PictureInPictureWindowManager manager;
     return &manager;
@@ -98,8 +118,15 @@ void ResetArdiaPictureInPictureFade(views::Widget*) {}
 void FadeOutArdiaPictureInPicture(views::Widget*, base::TimeDelta) {}
 
 struct VideoOverlayWindowViews : views::Widget {
-  int toggle = 0, seek = 0, other = 0;
-  bool CanHandleInput() const { return true; }
+  virtual bool CanHandleInput() const { return true; }
+  virtual void Activate() = 0;
+  enum State { kPlaying, kPaused };
+  Position position_;
+  Button play;
+  Button* play_pause_controls_view_ = &play;
+  int other = 0;
+#include "playback.inc"
+  void CloseAndPauseIfAvailable() { ++other; }
   Controller session;
   Controller* controller_ = &session;
   void OnMouseEvent(ui::MouseEvent* event) {
@@ -111,12 +138,10 @@ struct VideoOverlayWindowViews : views::Widget {
     } else if (event->phase == ui::Release && pressed) {
       capture = pressed = false;
       if (control == "seek") progress.OnMouseReleased(*event);
-      else if (control == "play") ++toggle;
-      else if (control == "forward" || control == "replay") ++seek;
-      else ++other;
+      else Activate();
     }
   }
-  void OnKeyEvent(ui::KeyEvent*) { ++toggle; }
+  void OnKeyEvent(ui::KeyEvent*) { ++other; }
   void OnGestureEvent(ui::GestureEvent*) { ++other; }
   void OnScrollEvent(ui::ScrollEvent*) { ++other; }
 };
@@ -133,7 +158,20 @@ struct ArdiaVideoOverlayWindow : VideoOverlayWindowViews {
     ui::MouseEvent event{phase};
     OnMouseEvent(&event);
   }
-  int calls() const { return toggle + seek + progress.seek_.calls + other; }
+  ArdiaVideoOverlayWindow() {
+    progress.seek_.callback = [this](double fraction) { SeekForProgressBarInteraction(fraction); };
+  }
+  void Activate() {
+#include "buttons.inc"
+    if (control == "play") TogglePlayPause();
+    if (control == "forward") Forward10Seconds();
+    if (control == "replay") Replay10Seconds();
+    if (control == "seek") SeekForProgressBarInteraction(0.5);
+    if (control == "close") OnCloseButtonPressed();
+    if (control == "back") back(this);
+    if (control == "mute") mute(this);
+  }
+  int calls() const { return session.calls + PictureInPictureWindowManager::GetInstance()->exits + other; }
 #include "overlay.inc"
 };
 
@@ -174,6 +212,8 @@ int main(int argc, char** argv) {
   }
   if (scenario != "reopen") {
     Require(!window.CanHandleInput());
+    window.Activate();
+    Require(window.calls() == 0);
     ui::KeyEvent event{ui::Press};
     window.OnKeyEvent(&event);
     window.OnGestureEvent(&event);

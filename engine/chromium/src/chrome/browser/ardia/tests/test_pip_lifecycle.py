@@ -5,6 +5,16 @@ import tempfile
 import unittest
 
 
+def method(source, signature):
+    start = source.index(signature)
+    return source[start:source.index('\n}', start) + 2]
+
+
+def callback(source, constructor):
+    start = source.index('[](', source.index(constructor))
+    return source[start:source.index('},', start) + 1]
+
+
 class PipLifecycleTests(unittest.TestCase):
     def test_hide_blocks_input_and_cancels_the_press_across_reopen(self):
         compiler = shutil.which('c++')
@@ -14,10 +24,18 @@ class PipLifecycleTests(unittest.TestCase):
         pip = tests.parent / 'pip'
         overlay = (pip / 'ac_pip_window.cc').read_text()
         progress = (pip / 'ac_pip_controls.cc').read_text()
+        patch = tests.parent.parents[4] / 'patches/chromium-pip-overlay-window.patch'
+        chromium = '\n'.join(line[1:] for line in patch.read_text().splitlines() if line.startswith((' ', '+')))
         with tempfile.TemporaryDirectory(prefix='ardia-pip-fade-') as directory:
             root = Path(directory)
             methods = overlay[overlay.index('void ArdiaVideoOverlayWindow::ShowInactive'):
-                              overlay.index('void ArdiaVideoOverlayWindow::OnCloseButtonPressed')]
+                              overlay.index('void ArdiaVideoOverlayWindow::HideIdleControlsUnlessPointerOnControl')]
+            actions = ('TogglePlayPause', 'Replay10Seconds', 'Forward10Seconds', 'SeekForProgressBarInteraction')
+            callbacks = '\n'.join(method(chromium, 'void VideoOverlayWindowViews::' + name + '(') for name in actions)
+            (root / 'playback.inc').write_text(callbacks.replace('VideoOverlayWindowViews::', ''))
+            mute = callback(chromium, 'std::make_unique<ToggleMuteButton>')
+            back = callback(overlay, 'std::make_unique<ArdiaBackToTabButton>')
+            (root / 'buttons.inc').write_text(f'auto mute = {mute};\nauto back = {back};\n')
             (root / 'overlay.inc').write_text(methods.replace(' ArdiaVideoOverlayWindow::', ' '))
             (root / 'progress.inc').write_text(progress[progress.index('bool ArdiaProgressBar::OnMousePressed'):
                                                         progress.index('ui::Cursor ArdiaProgressBar::GetCursor')])

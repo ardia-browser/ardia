@@ -135,7 +135,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
            bool new_mute = !overlay->controller_->GetMuteStatus();
            overlay->controller_->RequestMute(new_mute);
          },
-@@ -2184,6 +2217,9 @@
+@@ -2184,19 +2217,28 @@
  #endif
 
  void VideoOverlayWindowViews::TogglePlayPause() {
@@ -145,7 +145,8 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
    // Retrieve expected active state based on what command was sent in
    // TogglePlayPause() since the IPC message may not have been propagated
    // the media player yet.
-@@ -2192,11 +2228,17 @@
+   bool is_active = controller_->TogglePlayPause();
+   play_pause_controls_view_->SetPlaybackState(is_active ? kPlaying : kPaused);
  }
 
  void VideoOverlayWindowViews::Replay10Seconds() {

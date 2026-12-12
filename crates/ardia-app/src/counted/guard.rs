@@ -47,10 +47,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "token-captured",
     ),
     ("favicons.rs start_with_prune_idle thread", "token-captured"),
-    ("file_coordination.rs moving block", "synchronous"),
-    ("file_coordination.rs read block", "synchronous"),
-    ("file_coordination.rs with_deadline thread", "no-telemetry"),
-    ("file_coordination.rs write block", "synchronous"),
     ("folder_watch.rs drop dispatch", "per-event"),
     ("folder_watch.rs post dispatch", "per-event"),
     ("folder_watch.rs post dispatch", "per-event"),
@@ -156,12 +152,6 @@ const REVIEWED: &[(&str, &str)] = &[
     ("symbols.rs warm_from_last_launch thread", "no-telemetry"),
     ("sync_engine/actions.rs pick_folder block", "no-telemetry"),
     ("sync_engine/actions.rs save_panel block", "no-telemetry"),
-    (
-        "sync_engine/mod.rs queue_setting_edit thread",
-        "sync-store-rewrite",
-    ),
-    ("sync_engine/mod.rs start_loop thread", "sync-store-rewrite"),
-    ("sync_engine/owner_check.rs evaluate block", "no-telemetry"),
     (
         "sync_engine/recovery_kit.rs remove_temporary_kits_in_background thread",
         "token-captured",

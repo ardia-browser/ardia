@@ -10,6 +10,12 @@ namespace ardia_win::profile_op {
 inline constexpr std::wstring_view kManifestName = L"manifest.json";
 inline constexpr size_t kManifestLimit = 1024 * 1024;
 
+inline bool IsDeletableProfileName(std::string_view name) {
+  return !name.empty() && name != "." && name != ".." &&
+         name.find_first_of("@:/\\") == std::string_view::npos &&
+         name.find('\0') == std::string_view::npos;
+}
+
 inline std::wstring WithoutLongPrefix(std::wstring_view path) {
   constexpr std::wstring_view kLongUnc = L"\\\\?\\UNC\\";
   constexpr std::wstring_view kLong = L"\\\\?\\";

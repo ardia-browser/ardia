@@ -3092,7 +3092,7 @@
     {
       "id": "extension:windows-bundled-component",
       "source": "extension",
-      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc) loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW, sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (HasUsableKey), so ComponentLoader::AddOrReplace never reaches its CHECK on a missing or broken key. It never loads into a private profile, and any other op answers unsupported. profile_op_policy_test.cc unit-tests the containment and manifest rules",
+      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc) loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW, sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (HasUsableKey), so ComponentLoader::AddOrReplace never reaches its CHECK on a missing or broken key. It never loads into a private profile. profile_op_policy_test.cc unit-tests the containment and manifest rules",
       "checks": [
         "scripts/windows/engine/src/ardia/win/profile_ops.cc#BundledExtension",
         "scripts/windows/engine/src/ardia/win/profile_ops.cc#FinalPath",
@@ -3121,6 +3121,18 @@
         "engine/ardiacore-linux/tests/component_extension_policy_test.cc#TestContainment",
         "engine/ardiacore-linux/tests/component_extension_policy_test.cc#TestManifestPlacement",
         "crates/ardia-engine/src/desktop.rs#hidden_parent_of"
+      ],
+      "detected": false
+    },
+    {
+      "id": "native:windows-profile-deletion",
+      "source": "native",
+      "guard": "The Windows GPUI host accepts a regular profile name with no path or private-session separator. ParseProfileName encodes the name as an Ardia profile folder. DeleteProfileData schedules deletion through Chromium only for an allowed directory registered with ProfileAttributesStorage, and acknowledges only Chromium's persisted deletion mark.",
+      "checks": [
+        "scripts/windows/engine/src/ardia/win/profile_ops.cc#DeleteProfileData",
+        "scripts/windows/engine/src/ardia/win/profile_op_policy.h#IsDeletableProfileName",
+        "scripts/windows/engine/tests/profile_op_policy_test.cc#TestProfileDeletionTargets",
+        "crates/ardia-engine/src/desktop_ops.rs#a_v1_windows_engine_receives_delete_for_an_unopened_profile"
       ],
       "detected": false
     },

@@ -250,7 +250,7 @@ export function addToReadingList(url: string, title: string, isPrivate: boolean)
   }
   publishScope(scope);
   if (synced) pushRowToSync(scope, row);
-  countUsage("reading_list_added");
+  if (!useTabs.getState().incognito) countUsage("reading_list_added");
   return "added";
 }
 

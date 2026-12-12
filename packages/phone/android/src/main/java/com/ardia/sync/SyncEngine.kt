@@ -299,8 +299,10 @@ class SyncEngine(
     private fun persistCurrentView(): SyncSnapshot? {
         val current = runCatching { syncJson.decodeFromString<SyncSnapshot>(script.call(SharedScript.SYNC, "companionView")) }.getOrNull() ?: return null
         val stamped = current.copy(syncedAt = cachedSnapshot()?.syncedAt)
-        runCatching {
+        try {
             host.files.writeSealed(syncJson.encodeToString(stamped).toByteArray(), host.files.snapshotFile, host.keys, SyncFiles.SNAPSHOT_FILE)
+        } catch (error: Exception) {
+            throw SyncError.CouldNotSave
         }
         return stamped
     }

@@ -319,22 +319,21 @@ impl RenderOnce for ReadingListPage {
         let key = list_key(&self.window, &self.tab);
         let forget_key = key.clone();
         let initial_query = self.query.clone();
+        let style = InputStyle {
+            text: p.text,
+            placeholder: p.placeholder,
+            caret: p.caret,
+            selection: p.selection,
+            font_size: crate::primitives::tokens::type_size::body(),
+            weight: FontWeight::NORMAL,
+        };
         let ui = window.use_keyed_state(
             ElementId::Name(SharedString::from(format!("reading-list-ui:{}", self.tab))),
             cx,
             move |_, cx| {
                 virtual_list::forget(&forget_key);
-                let style = InputStyle {
-                    text: p.text,
-                    placeholder: p.placeholder,
-                    caret: p.caret,
-                    selection: p.selection,
-                    font_size: crate::primitives::tokens::type_size::body(),
-                    weight: FontWeight::NORMAL,
-                };
                 let search = cx.new(|cx| {
                     let mut input = TextInput::new("Search Reading List", cx);
-                    input.set_style(style, cx);
                     if !initial_query.is_empty() {
                         input.set_text(initial_query.clone(), false, cx);
                     }
@@ -355,6 +354,7 @@ impl RenderOnce for ReadingListPage {
             },
         );
         let search = ui.read(cx).search.clone();
+        search.update(cx, |input, cx| input.set_style(style, cx));
         if ui.read(cx).query_seen != self.query {
             let next_query = self.query.clone();
             ui.update(cx, |ui, _| ui.query_seen = next_query.clone());

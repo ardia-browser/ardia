@@ -733,14 +733,29 @@ pub fn blocked_popups_prompt(
     });
     let content = div()
         .pb(px(panel::LIST_PADDING))
+        .flex()
+        .flex_col()
+        .min_h(px(0.))
         .child(body)
         .child(panel_separator(c))
-        .children(rows)
-        .children(more)
+        .child(
+            div()
+                .id("blocked-popups-list")
+                .flex()
+                .flex_col()
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .children(rows)
+                .children(more),
+        )
         .into_any_element();
     let width = place.fit(BLOCKED_POPUPS_WIDTH);
     let at = place.at(PageSurface::SiteButton, width);
-    let popover = prompt_popover(c, "blocked-popups", width, content, None);
+    let popover = bounded(
+        prompt_popover(c, "blocked-popups", width, content, None),
+        place,
+        at.1,
+    );
     Some(placed(
         "site-blocked-popups",
         format!("popups:{}", first.id),

@@ -746,7 +746,7 @@ impl LittleArdiaWindowView {
             Msg::CloseOverlays => {
                 if self.history_menu.close_history()
                     || self.menu.take().is_some()
-                    || self.close_blocked_popups()
+                    || (!self.panel.is_open() && self.close_blocked_popups())
                 {
                     cx.notify();
                 } else {

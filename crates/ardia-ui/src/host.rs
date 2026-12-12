@@ -862,6 +862,11 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    #[cfg(test)]
+    fn staged_live_feed(&self) -> Option<Arc<crate::sidebar::live_folders::LiveFeed>> {
+        None
+    }
+
     fn live_command(&self, command: ardia_state::live::LiveCommand) {
         let _ = command;
     }

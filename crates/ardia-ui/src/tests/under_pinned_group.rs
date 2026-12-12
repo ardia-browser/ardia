@@ -615,7 +615,6 @@ fn the_pinned_end_gap_opens_above_a_trailing_live_folder_where_the_tab_lands(
 ) {
     use crate::sidebar::live_folders::rows::fixtures::{folder, pr};
     use crate::sidebar::live_folders::rows::{FetchState, FolderData, FolderKind, Section, Status};
-    use crate::sidebar::live_folders::{LiveFeed, publish};
     let browser = Browser::open(cx);
     let t: Vec<TabId> = (0..3)
         .map(|i| browser.new_tab(cx, &format!("https://u{i}.test/")))
@@ -646,9 +645,7 @@ fn the_pinned_end_gap_opens_above_a_trailing_live_folder_where_the_tab_lands(
         }),
         ..FolderData::default()
     };
-    publish(LiveFeed {
-        folders: vec![(live, data)],
-    });
+    browser.host.set_live_folder(live, data);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let header = |cx: &mut TestAppContext| {
@@ -677,7 +674,6 @@ fn the_pinned_end_gap_opens_above_a_trailing_live_folder_where_the_tab_lands(
     browser.settle_rows(cx);
     let landed = header(cx);
     let moved = row(&browser, cx, &t[2]);
-    publish(LiveFeed::default());
     assert_eq!(aimed, Some(DropSpot::PinnedEnd));
     assert!(
         resting.top() > pinned.bottom(),

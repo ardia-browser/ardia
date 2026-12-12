@@ -708,7 +708,7 @@ fn a_cancelled_drag_over_the_bookmarks_bar_leaves_no_spot_for_the_next_page_drop
 
 #[gpui::test]
 fn the_outgoing_page_of_a_swipe_keeps_its_own_live_folders(cx: &mut TestAppContext) {
-    use crate::sidebar::live_folders::{LiveFeed, publish, rows};
+    use crate::sidebar::live_folders::rows;
     let _clock = SteppedClock::start();
     let b = Side::open(cx);
     b.set(cx, SettingsPatch::new().set("showClearButton", false));
@@ -730,9 +730,7 @@ fn the_outgoing_page_of_a_swipe_keeps_its_own_live_folders(cx: &mut TestAppConte
         status,
         ..Default::default()
     };
-    publish(LiveFeed {
-        folders: vec![(live, data)],
-    });
+    b.host.set_live_folder(live, data);
     b.redraw(cx);
     b.wait_paging(cx);
     let has = |cx: &mut TestAppContext| {
@@ -746,6 +744,5 @@ fn the_outgoing_page_of_a_swipe_keeps_its_own_live_folders(cx: &mut TestAppConte
     b.redraw(cx);
     let paging = pager::paging(b.window.as_str());
     let during = has(cx);
-    publish(LiveFeed::default());
     assert_eq!((before, paging, during), ((true, true), true, (true, true)));
 }

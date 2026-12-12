@@ -4423,20 +4423,7 @@ extern "C" ArdiaBridgeStatus ardia_bridge_workspace(const char *json, char **out
   return Guarded([&]() -> ArdiaBridgeStatus {
     NSDictionary *spec = Parse(json);
     NSString *op = OptStr(spec, @"op");
-    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
-    if ([op isEqualToString:@"openUrl"]) {
-      NSURL *url = [NSURL URLWithString:Str(spec, @"url")];
-      if (!url.scheme.length) Bad(@"that isn't a URL");
-      if (Background()) {
-        NSLog(@"[ardia-engine] background: %@ link not opened", url.scheme);
-        SetOut(out_json, @NO);
-      } else {
-        SetOut(out_json, @([workspace openURL:url]));
-      }
-    } else if ([op isEqualToString:@"openPath"]) {
-      NSURL *url = [NSURL fileURLWithPath:Str(spec, @"path")];
-      SetOut(out_json, Background() ? @NO : @([workspace openURL:url]));
-    } else if ([op isEqualToString:@"reveal"]) {
+    if ([op isEqualToString:@"reveal"]) {
       NSMutableArray<NSURL *> *urls = [NSMutableArray array];
       for (NSString *path in Strings(spec, @"paths")) [urls addObject:[NSURL fileURLWithPath:path]];
       if (!urls.count) Bad(@"nothing to reveal");
@@ -4456,6 +4443,60 @@ extern "C" ArdiaBridgeStatus ardia_bridge_workspace(const char *json, char **out
     } else {
       Bad(@"unknown workspace request");
     }
+    return ARDIA_BRIDGE_OK;
+  });
+}
+
+namespace {
+
+dispatch_queue_t WorkspaceOpenQueue() {
+  static dispatch_queue_t queue;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    queue = dispatch_queue_create("dev.ardia.workspace-open",
+                                  dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+  });
+  return queue;
+}
+
+void CompleteOpen(uint64_t request, bool opened) {
+  Complete(request, ARDIA_COMPLETION_OK, @{@"opened" : @(opened)}, nil);
+}
+
+}
+
+extern "C" ArdiaBridgeStatus ardia_bridge_workspace_open(const char *json, uint64_t request) {
+  return Guarded([&]() -> ArdiaBridgeStatus {
+    NSDictionary *spec = Parse(json);
+    NSString *op = OptStr(spec, @"op");
+    NSURL *url = nil;
+    if ([op isEqualToString:@"openUrl"]) {
+      url = [NSURL URLWithString:Str(spec, @"url")];
+      if (!url.scheme.length) Bad(@"that isn't a URL");
+    } else if ([op isEqualToString:@"openPath"]) {
+      url = [NSURL fileURLWithPath:Str(spec, @"path")];
+    } else {
+      Bad(@"unknown workspace request");
+    }
+    if (Background()) {
+      NSLog(@"[ardia-engine] background: %@ not opened", url.isFileURL ? @"file" : url.scheme);
+      CompleteOpen(request, false);
+      return ARDIA_BRIDGE_OK;
+    }
+    const uint64_t opening = request;
+    dispatch_async(WorkspaceOpenQueue(), ^{
+      @try {
+        [NSWorkspace.sharedWorkspace openURL:url
+                               configuration:[NSWorkspaceOpenConfiguration configuration]
+                           completionHandler:^(NSRunningApplication *, NSError *error) {
+                             if (error) NSLog(@"[ardia-engine] open failed: %@ %ld", error.domain, (long)error.code);
+                             CompleteOpen(opening, error == nil);
+                           }];
+      } @catch (NSException *exception) {
+        NSLog(@"[ardia-engine] open failed: %@", exception.name);
+        CompleteOpen(opening, false);
+      }
+    });
     return ARDIA_BRIDGE_OK;
   });
 }

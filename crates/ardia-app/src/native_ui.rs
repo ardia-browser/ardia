@@ -2,7 +2,7 @@ use ardia_ui::NativeMenuItem;
 
 pub mod shell;
 
-pub use shell::{move_to_trash, open_file_path, reveal_path};
+pub use shell::{Opening, move_to_trash, open_file_path, reveal_path};
 
 #[cfg(target_os = "macos")]
 mod mac {

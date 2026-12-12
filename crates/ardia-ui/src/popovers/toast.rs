@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use crate::msg::Msg;
+use crate::popovers::toast_keys::{self, keycap_chars};
 use crate::popovers::toast_motion::{self, IconMotion, Pose};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::icons::{Icon, IconElement, symbol_icon};
@@ -21,14 +22,15 @@ use crate::primitives::sheets::{
     TOAST_ICON, TOAST_ICON_BOX, chip_button, chip_button_focusable, toast_capsule,
     toast_card_lines as sheet_toast, toast_glyph,
 };
-use crate::primitives::tokens::{Curve, duration, toast_layout};
+use crate::primitives::tokens::{Curve, duration, space, toast_layout};
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::window_colors;
 
+pub use ardia_state::windows::{TOAST_ACTION_MS, next_toast_id};
 pub const TOAST_MS: i64 = 2_600;
-pub const TOAST_ACTION_MS: i64 = 4_000;
+
 pub const NEW_TAB_ACTION: &str = ardia_state::windows::NEW_TAB_TOAST_ACTION;
 pub const NEW_TAB_TITLE: &str = "New Tab Created";
 pub const NEW_TAB_LABEL: &str = "New tab opened. Go to the new tab.";
@@ -133,8 +135,6 @@ fn action_title(toast: &Toast, action: &str) -> &'static str {
         "Open"
     }
 }
-
-static NEXT_TOAST: AtomicU64 = AtomicU64::new(1);
 
 pub const UNDO_CLEAR_ACTION: &str = ardia_state::windows::UNDO_CLEAR_TOAST_ACTION;
 
@@ -296,10 +296,6 @@ pub fn icon_motion(toast: &Toast) -> Option<IconMotion> {
     } else {
         None
     }
-}
-
-pub fn next_toast_id() -> u64 {
-    NEXT_TOAST.fetch_add(1, Ordering::Relaxed)
 }
 
 pub fn toast(message: impl Into<String>, kind: ToastKind, action: Option<&str>, now: i64) -> Toast {
@@ -794,12 +790,6 @@ pub fn fits_capsule(toast: &Toast, room: Option<f32>) -> bool {
             .is_none_or(|_| opened_tab(toast).is_some() || hinted_keys(toast).is_some())
 }
 
-fn keycap_chars(keys: &str) -> usize {
-    let cap = crate::primitives::controls::KEY_CAP_MIN_WIDTH
-        .max(keys.chars().count() as f32 * CAPSULE_CHAR_WIDTH);
-    ((cap + toast_layout::CAPSULE_GAP) / CAPSULE_CHAR_WIDTH).ceil() as usize
-}
-
 fn toast_glyph_of(
     c: &Chrome,
     toast: &Toast,
@@ -968,7 +958,8 @@ fn toast_card(
     let glyph = toast_glyph_of(c, toast, late, still, now);
     let opened = opened_tab(toast).map(str::to_owned);
     let pressed_hover = window_colors(c.look.dark).notice_hover;
-    let keycap = hinted_keys(toast).map(|keys| {
+    let keys = hinted_keys(toast);
+    let mut keycap = keys.map(|keys| {
         div()
             .flex_none()
             .debug_selector(|| "toast-keys".into())
@@ -988,15 +979,17 @@ fn toast_card(
         )
         .children(keycap)
     } else {
+        let (title, stack_keys) = toast_keys::title_beside_keys(title, keys, &mut keycap, room);
         sheet_toast(
             &p,
-            SharedString::from(title),
+            title,
             detail,
             glyph,
             Some(room),
             actions.into_iter().chain(keycap).collect(),
             lines,
         )
+        .when(stack_keys, |card| card.py(px(space::XXS)))
     };
     let emit = c.emit.clone();
     card.id(SharedString::from(format!("toast:{id}")))
@@ -1016,7 +1009,7 @@ fn toast_card(
             })
         })
         .when_some(
-            hinted_keys(toast).map(|keys| format!("{} {keys}", toast.message)),
+            keys.map(|keys| format!("{} {keys}", toast.message)),
             |card, label| card.a11y_raw(Role::Status, label),
         )
         .when_some(opened, |card, tab| {
@@ -1359,7 +1352,7 @@ pub fn stack_top(
     edge + gap
 }
 
-pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<AnyElement> {
+pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Stateful<gpui::Div>> {
     let shown: Vec<&Toast> = shown_toasts(c.state, c.window).collect();
     if shown.is_empty() {
         return None;
@@ -1402,8 +1395,7 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<AnyElement> 
                     ))
                     .child(measure(toast.id))
                     .into_any_element()
-            }))
-            .into_any_element(),
+            })),
     )
 }
 

@@ -1780,6 +1780,29 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn the_app_hands_its_blocker_view_to_the_site_menu_and_settings() {
+        use ardia_engine::MockBrowserEngine;
+        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let engine = Arc::new(MockBrowserEngine::started());
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        let view = ContentBlockerView {
+            enabled: true,
+            ..ContentBlockerView::default()
+        };
+        app.bridge.lock().blocker.view = Some(view.clone());
+        assert_eq!(
+            ardia_ui::host::UiHost::content_blocker(app.as_ref()),
+            Some(view)
+        );
+    }
+
+    #[test]
     fn a_loaded_profile_inherits_blocker_settings_under_an_expired_socket_ticket() {
         use ardia_engine::mock::MockCall;
         use ardia_engine::{BrowserEngine, MockBrowserEngine};

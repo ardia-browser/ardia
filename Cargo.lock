@@ -284,15 +284,18 @@ dependencies = [
  "anyhow",
  "ardia-crypto",
  "ardia-engine",
+ "ardia-fs",
  "ardia-import-core",
  "ardia-import-readers",
  "ardia-profile",
  "ardia-shell",
  "ardia-state",
+ "ardia-sync",
  "ardia-telemetry",
  "ardia-theme",
  "ardia-ui",
  "ardia-update-core",
+ "ardia-webkit",
  "async-io",
  "base64 0.22.1",
  "block2 0.6.2",
@@ -309,7 +312,6 @@ dependencies = [
  "jiff",
  "libc",
  "log",
- "md-5",
  "notify",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -408,6 +410,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardia-fs"
+version = "0.3.0"
+dependencies = [
+ "block2 0.6.2",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "parking_lot",
+ "tempfile",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ardia-import-core"
 version = "0.1.0"
 dependencies = [
@@ -421,6 +437,7 @@ version = "0.3.0"
 dependencies = [
  "aes",
  "aes-gcm",
+ "ardia-fs",
  "ardia-import-core",
  "ardia-state",
  "ardia-theme",
@@ -497,6 +514,7 @@ dependencies = [
  "ardia-sync-core",
  "ardia-theme",
  "ardia-update-core",
+ "hashbrown 0.17.2",
  "icu_normalizer",
  "icu_properties",
  "idna",
@@ -512,8 +530,41 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "unicode-script",
+ "unicode-segmentation",
  "url",
  "winapi-util",
+ "zeroize",
+]
+
+[[package]]
+name = "ardia-sync"
+version = "0.3.0"
+dependencies = [
+ "ardia-engine",
+ "ardia-fs",
+ "ardia-profile",
+ "ardia-state",
+ "ardia-telemetry",
+ "ardia-theme",
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "jiff",
+ "libc",
+ "log",
+ "md-5",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "parking_lot",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "uuid",
+ "zed-reqwest",
  "zeroize",
 ]
 
@@ -530,7 +581,10 @@ dependencies = [
 name = "ardia-telemetry"
 version = "0.3.0"
 dependencies = [
+ "futures",
  "libc",
+ "log",
+ "objc2 0.6.5",
  "parking_lot",
  "proptest",
  "regex",
@@ -587,6 +641,36 @@ name = "ardia-update-core"
 version = "0.1.0"
 dependencies = [
  "ardia-crypto",
+]
+
+[[package]]
+name = "ardia-webkit"
+version = "0.3.0"
+dependencies = [
+ "ardia-engine",
+ "ardia-import-readers",
+ "ardia-profile",
+ "ardia-state",
+ "ardia-telemetry",
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "flate2",
+ "futures",
+ "libc",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-uniform-type-identifiers",
+ "objc2-web-kit",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "url",
+ "uuid",
 ]
 
 [[package]]

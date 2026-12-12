@@ -43,7 +43,6 @@ pub(super) fn still_approved(
     found.source == running.source
         && found.dir == running.dir
         && found.manifest.as_ref().is_ok_and(|manifest| {
-            manifest.capability_hash() == running.ctx.manifest.capability_hash()
-                && grants.is_some_and(|grants| grants::effective(manifest, grants).enabled)
+            grants.is_some_and(|grants| grants::effective(manifest, grants).enabled)
         })
 }

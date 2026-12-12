@@ -1,3 +1,6 @@
+#[cfg(unix)]
+pub use ardia_fs::beneath;
+
 pub mod arc_extras;
 pub mod arc_sidebar;
 pub mod chromium_autofill;
@@ -14,7 +17,7 @@ pub mod extensions;
 pub mod favicons;
 pub mod firefox;
 pub mod firefox_logins;
-pub mod opened_file;
+pub use ardia_fs::opened_file;
 pub mod plist;
 #[cfg(target_os = "macos")]
 pub mod safari;

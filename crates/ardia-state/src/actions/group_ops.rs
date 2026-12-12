@@ -239,9 +239,6 @@ impl Tx<'_> {
                     ..NewTab::restoring(snapshot)
                 },
             )?;
-            if let Some(t) = self.tab_mut(&id) {
-                t.page = TabPage::loaded_at(&t.url);
-            }
             insert_at = self
                 .s
                 .windows

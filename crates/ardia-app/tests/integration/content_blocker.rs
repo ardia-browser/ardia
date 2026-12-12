@@ -10,15 +10,23 @@ use serde_json::{Value, json};
 
 use crate::common::{fresh_store, pump_until};
 
-fn scratch_extension() -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("ardia-blocker-it-{}", std::process::id()));
-    let ext = root.join("Extensions").join("ublock");
+fn scratch_extension() -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("extension directory");
+    let ext = extension_path(&root);
     std::fs::create_dir_all(&ext).expect("scratch dir");
     std::fs::write(ext.join("manifest.json"), r#"{"version": "1.77.0"}"#).expect("manifest");
-    ext
+    root
 }
 
-fn harness() -> (Arc<MockBrowserEngine>, Arc<AppCoordinator>) {
+fn extension_path(root: &tempfile::TempDir) -> std::path::PathBuf {
+    root.path().join("Extensions").join("ublock")
+}
+
+fn harness() -> (
+    Arc<MockBrowserEngine>,
+    Arc<AppCoordinator>,
+    tempfile::TempDir,
+) {
     let engine = Arc::new(MockBrowserEngine::started());
     let allowed = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
     let seen = Arc::clone(&allowed);
@@ -44,15 +52,16 @@ fn harness() -> (Arc<MockBrowserEngine>, Arc<AppCoordinator>) {
         shared,
         CoordinatorConfig::default(),
     );
-    app.set_content_blocker_extension(Some(scratch_extension()));
+    let extension = scratch_extension();
+    app.set_content_blocker_extension(Some(extension_path(&extension)));
     app.start();
     app.pump();
-    (engine, app)
+    (engine, app, extension)
 }
 
 #[test]
 fn the_blocker_reads_state_through_its_hidden_extension_page() {
-    let (engine, app) = harness();
+    let (engine, app, _extension) = harness();
     app.refresh_content_blocker();
     pump_until(&app, |app| app.content_blocker().is_some());
     let view = app.content_blocker().expect("a state");
@@ -67,7 +76,7 @@ fn the_blocker_reads_state_through_its_hidden_extension_page() {
 
 #[test]
 fn allowing_a_site_writes_the_whitelist_and_refreshes_the_state() {
-    let (_engine, app) = harness();
+    let (_engine, app, _extension) = harness();
     let asked = app.content_blocker_command(ContentBlockerCommand::SetAllowed {
         host: "News.Example".into(),
         allowed: true,
@@ -90,7 +99,7 @@ fn allowing_a_site_writes_the_whitelist_and_refreshes_the_state() {
 
 #[test]
 fn the_hidden_blocker_window_closes_once_its_page_goes_idle() {
-    let (engine, app) = harness();
+    let (engine, app, _extension) = harness();
     app.set_content_blocker_idle(Duration::from_millis(20));
     app.refresh_content_blocker();
     pump_until(&app, |app| app.content_blocker().is_some());
@@ -161,7 +170,8 @@ fn settings_reads_my_filters_and_saves_them_only_over_what_it_read() {
         shared,
         CoordinatorConfig::default(),
     );
-    app.set_content_blocker_extension(Some(scratch_extension()));
+    let extension = scratch_extension();
+    app.set_content_blocker_extension(Some(extension_path(&extension)));
     app.start();
     let profile =
         ardia_state::ProfileId::from(app.store().snapshot().settings.default_profile_id.clone());
@@ -197,6 +207,7 @@ fn settings_reads_my_filters_and_saves_them_only_over_what_it_read() {
 use ardia_app::content_blocker::{LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT};
 
 struct SlowLaunch {
+    extension: Option<tempfile::TempDir>,
     app: Arc<AppCoordinator>,
     reads: Arc<std::sync::atomic::AtomicUsize>,
     answers_from: Arc<std::sync::atomic::AtomicUsize>,
@@ -210,7 +221,7 @@ impl SlowLaunch {
         SlowLaunch::with_extension(answers_from, Some(scratch_extension()))
     }
 
-    fn with_extension(answers_from: usize, extension: Option<std::path::PathBuf>) -> SlowLaunch {
+    fn with_extension(answers_from: usize, extension: Option<tempfile::TempDir>) -> SlowLaunch {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let engine = Arc::new(MockBrowserEngine::started());
         let reads = Arc::new(AtomicUsize::new(0));
@@ -246,6 +257,7 @@ impl SlowLaunch {
             CoordinatorConfig::default(),
         );
         let launch = SlowLaunch {
+            extension,
             app,
             reads,
             answers_from,
@@ -254,7 +266,9 @@ impl SlowLaunch {
             ready_at,
         };
         launch.hold_clock();
-        launch.app.set_content_blocker_extension(extension);
+        launch
+            .app
+            .set_content_blocker_extension(launch.extension.as_ref().map(extension_path));
         launch.app.start();
         launch
     }

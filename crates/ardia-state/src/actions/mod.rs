@@ -35,6 +35,7 @@ mod group_moves;
 mod group_ops;
 mod layout_restore;
 mod library;
+mod move_tabs;
 mod peek;
 mod pin_homes;
 mod pin_mirror;
@@ -1025,24 +1026,22 @@ impl BrowserState {
         if let Action::TearOffTabs { tabs, frame } = &action {
             return self.tear_off(tabs, *frame, now, ids);
         }
-        if let Action::UpdatePage { tab, update } = &action
-            && self.is_fast_live_update(tab, update)
-        {
-            let mut next = self.clone();
-            let mut tx = Tx::new(&mut next, now, ids);
-            tx.update_page(tab, update.clone())?;
-            let out = std::mem::take(&mut tx.out);
-            return Ok((next, out));
-        }
+        let fast = self.is_fast_live_update(&action);
         let mut next = self.clone();
         let mut tx = Tx::new(&mut next, now, ids);
         tx.run(action)?;
         let out = std::mem::take(&mut tx.out);
+        if fast {
+            return Ok((next, out));
+        }
         let moved = std::mem::take(&mut tx.sidebar_moves);
         Ok(next.settled_with(self, now, ids, out, &moved))
     }
 
-    fn is_fast_live_update(&self, id: &TabId, update: &PageUpdate) -> bool {
+    fn is_fast_live_update(&self, action: &Action) -> bool {
+        let Action::UpdatePage { tab: id, update } = action else {
+            return false;
+        };
         if update.url.is_some() || update.engine_tab_id.is_some() || update.requested.is_some() {
             return false;
         }
@@ -1156,13 +1155,9 @@ impl BrowserState {
         now: Millis,
         ids: &IdGen,
     ) -> Result<Outcome, ActionError> {
-        if let Action::UpdatePage { tab, update } = &action
-            && self.is_fast_live_update(tab, update)
-        {
-            let tab = tab.clone();
-            let update = update.clone();
+        if self.is_fast_live_update(&action) {
             let mut tx = Tx::new(self, now, ids);
-            tx.update_page(&tab, update)?;
+            tx.run(action)?;
             return Ok(std::mem::take(&mut tx.out));
         }
         let (next, out) = self.reduce(action, now, ids)?;

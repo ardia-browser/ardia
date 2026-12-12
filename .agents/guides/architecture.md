@@ -5,7 +5,10 @@ Ardia is a desktop and mobile browser aiming for full feature and visual parity 
 ## Stack
 
 - **macOS desktop app (`crates/`)**: Rust + GPUI (Zed's GPUI tracked directly in-tree under `third_party/gpui`). Public Linux and Windows GPUI builds are tracked in #5416.
-  - `ardia-app`: `ardia` binary, boot, windows, control socket (`control_protocol.rs`), plugins, sync, import, Sparkle updates, WebKit tabs (`src/webkit`), and WebKit page scripts (`assets/`).
+  - `ardia-app`: `ardia` binary, boot, windows, control socket (`control_protocol.rs`), plugins, sync integration, import, Sparkle updates, WebKit tab coordination and host adapters (`src/webkit`).
+  - `ardia-webkit`: native WebKit views, delegates, page scripts, content rules, site data and plugin bridge. Use `cargo test -p ardia-webkit --locked` for the standalone suite. Coordinator and UI integration tests stay in `ardia-app`.
+  - `ardia-sync` runs the desktop sync engine, adapters, vault, Drive transport and durable store. The app supplies `host::MainThread` and the platform `keys::KeyStore`. Run `cargo test -p ardia-sync --locked` for the standalone suite and the `sync_engine::` tests in `ardia-app` for coordinator, key store and cleanup integration.
+  - `ardia-fs` provides the shared file and directory handle operations used by sync, plugins and import readers.
   - `ardia-ui`: views, layout, motion, sidebar, command bar.
   - `ardia-state`: persistent store and models.
   - `ardia-theme`: design tokens and layout measurements.
@@ -47,7 +50,7 @@ Engine files live in `engine/ardiacore/src/ardia/core` (macOS calls through `cra
   1. Write `AC_PROFILE_CALL(ac_<domain>_<verb>)` (or `AC_ARGS_CALL`) in `engine/chromium/src/chrome/browser/ardia/ac_<domain>.cc` (add new files to `BUILD.gn`; `ac_engine.exports` exports every `ac_*`). Private-window calls carry `offTheRecord: true` and are refused unless marked `ardia::OffTheRecord::kAllow`.
   2. Rebuild incrementally (`scripts/agent/engine-build`).
   3. Wire into `crates/ardia-engine` (`commands.rs`, `src/macos/bridge.mm`, `desktop.rs`, `mock.rs`).
-- **Page scripts**: macOS Chromium uses `crates/ardia-engine/src/page_script.js`; macOS WebKit uses `crates/ardia-app/assets/webkit/*.js`; Linux engine copies `packages/ardiacore/ios/page_script.js` (`engine/ardiacore-linux/copies.tsv`, an engine-key input).
+- **Page scripts**: macOS Chromium uses `crates/ardia-engine/src/page_script.js`; macOS WebKit uses `crates/ardia-webkit/assets/webkit/*.js`; Linux engine copies `packages/ardiacore/ios/page_script.js` (`engine/ardiacore-linux/copies.tsv`, an engine-key input).
 - **Keyboard shortcuts**: macOS menu and defaults live in `crates/ardia-state/src/commands.rs`, `crates/ardia-ui/src/keybindings.rs`, and `crates/ardia-app/src/app_commands.rs`.
 - **High-contention shared files**: re-read right before editing and keep edits small and additive in `app_commands.rs`, `control_protocol.rs`, `settings.rs`, `ArdiaCore.h`, `ardiacore_*.mm`, `ac_browser*.mm`, `commands.ts`, `App.tsx`, `theme.ts`.
 

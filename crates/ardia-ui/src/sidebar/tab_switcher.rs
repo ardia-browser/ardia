@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 pub mod deck;
 pub mod motion;
+mod pictures;
+pub use pictures::{settle_current, settle_target};
 
 use crate::scale::px;
 use crate::sidebar::motion_clock;
@@ -1064,26 +1066,6 @@ pub fn forget_window(window: &str) {
             .borrow_mut()
             .retain(|_, (key, _)| key.as_ref() != window)
     });
-}
-
-pub fn settle_target(state: &BrowserState, window: &str) -> Option<(u64, TabId)> {
-    let tab = state.active_tab(window)?;
-    let loading = tab.live.loading;
-    let seen = (tab.id.clone(), tab.url.clone(), loading);
-    PICTURE_WATCH.with(|m| {
-        let mut m = m.borrow_mut();
-        let entry = m.entry(window.to_owned()).or_insert((None, 0));
-        if entry.0.as_ref() == Some(&seen) {
-            return None;
-        }
-        entry.0 = Some(seen);
-        entry.1 += 1;
-        (!loading).then(|| (entry.1, tab.id.clone()))
-    })
-}
-
-pub fn settle_current(window: &str, generation: u64) -> bool {
-    PICTURE_WATCH.with(|m| m.borrow().get(window).is_some_and(|w| w.1 == generation))
 }
 
 #[cfg(test)]

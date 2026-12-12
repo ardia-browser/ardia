@@ -549,6 +549,67 @@ fn boot_background_navigation_split_and_profile_switching() {
 }
 
 #[test]
+fn switching_away_during_reopen_leaves_history_for_the_next_activation() {
+    reopen_then_switch(false);
+}
+
+#[test]
+fn switching_away_during_reopen_honors_an_explicit_reload() {
+    reopen_then_switch(true);
+}
+
+fn reopen_then_switch(reload: bool) {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::with_engine(|engine| {
+        engine.set_service_handler("ac_tab_restore_take", |_, _| {
+            Ok(json!({"state": "[\"https://a.example/1\",\"https://a.example/2\"]", "entry": 7}))
+        });
+        engine.set_service_handler("ac_tab_restore_forget", |_, _| Ok(json!({})));
+    });
+    let window = h.window();
+    let other = h.open(&window, "https://other.example/");
+    let original = h.open(&window, "https://a.example/2");
+    h.close_tabs(vec![original.clone()], false);
+    h.engine.gate().hold_services(&["ac_tab_restore_take"]);
+    h.app.run_command("reopenClosedTab", None).unwrap();
+    h.pump();
+    let reopened = h.active(&window);
+    assert_eq!(h.engine.gate().held().len(), 1);
+    if reload {
+        h.app.run_command("reload", None).unwrap();
+        h.pump();
+    }
+    h.activate(&other);
+    h.engine.gate().stop_holding();
+    assert_eq!(h.engine.gate().release_all(), 1);
+    h.app.poll_parked();
+    h.pump();
+
+    let take = json!({"key": original.as_str(), "keep": true});
+    if reload {
+        assert_eq!(h.service_args("ac_tab_restore_take"), [take]);
+        assert_eq!(h.active(&window), other);
+    } else {
+        assert_eq!(h.app.engine_tab(&reopened), None);
+        let state = h.state();
+        let page = &state.tabs[&reopened].page;
+        assert_eq!(page.kind, PageKind::Idle);
+        assert_eq!(page.pending_restore(), Some(original.as_str()));
+        assert!(h.service_args("ac_tab_restore_forget").is_empty());
+        h.activate(&reopened);
+        assert_eq!(h.service_args("ac_tab_restore_take"), [take.clone(), take]);
+    }
+    let entries = h.engine.navigation_entries(h.live(&reopened)).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].url, "https://a.example/1");
+    assert!(h.state().tabs[&reopened].live.can_go_back);
+    assert_eq!(
+        h.service_args("ac_tab_restore_forget"),
+        [json!({"entry": 7})]
+    );
+}
+
+#[test]
 fn reopening_closed_tabs_and_pending_restore_navigation() {
     let h = Harness::with_engine(|engine| {
         engine.set_service_handler("ac_tab_restore_take", |_, _| {
@@ -1820,18 +1881,18 @@ fn engine_opened_tabs_notifications_session_flush_and_imports() {
             .any(|t| t.url == "https://persist.example")
     );
 
-    let on = Arc::new(fresh_store("e2e"));
-    on.dispatch(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("cliControl", true),
+    assert_eq!(
+        Harness::new().service_args("ac_cli_control"),
+        vec![json!({ "on": true })]
+    );
+    let off = Arc::new(fresh_store("e2e"));
+    off.dispatch(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("cliControl", false),
         from_sync: false,
     })
     .unwrap();
     assert_eq!(
-        Harness::build(on, |_| {}).service_args("ac_cli_control"),
-        vec![json!({ "on": true })]
-    );
-    assert_eq!(
-        Harness::new().service_args("ac_cli_control"),
+        Harness::build(off, |_| {}).service_args("ac_cli_control"),
         vec![json!({})]
     );
 }

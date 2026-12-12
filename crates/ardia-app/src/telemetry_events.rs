@@ -861,22 +861,7 @@ pub fn note_toolbar_hidden(tab: &str) {
     }
 }
 
-pub fn top_apps_counts(state: &BrowserState) -> Map<String, Value> {
-    Map::from_iter([
-        ("profile_count".to_owned(), json!(state.profiles.len())),
-        (
-            "sharing_profiles".to_owned(),
-            json!(
-                state
-                    .profiles
-                    .values()
-                    .filter(|profile| profile.share_top_apps)
-                    .count()
-            ),
-        ),
-    ])
-}
-
+pub use ardia_sync::telemetry_events::{note_top_apps_sharing_synced, top_apps_counts};
 pub fn top_apps_at_launch(
     state: &BrowserState,
     saved: &str,
@@ -895,13 +880,6 @@ pub fn top_apps_at_launch(
     );
     props.insert("from_version".into(), json!(updated_from));
     props
-}
-
-pub fn note_top_apps_sharing_synced(state: &BrowserState, path: &'static str, on: bool) {
-    let mut props = top_apps_counts(state);
-    props.insert("path".into(), json!(path));
-    props.insert("on".into(), json!(on));
-    ardia_telemetry::capture("top_apps_sharing_synced", props);
 }
 
 fn send_top_apps_at_launch(coordinator: &AppCoordinator) {
@@ -1020,7 +998,7 @@ pub fn tasks_of(reply: &Value) -> Vec<Task> {
     let list = reply
         .as_array()
         .or_else(|| reply["tasks"].as_array())
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
     list.iter()
         .map(|task| Task {
@@ -1037,71 +1015,8 @@ fn mb(bytes: f64) -> i64 {
     (bytes / 1_048_576.0).round() as i64
 }
 
-fn percent_of_core(percent: f64) -> f64 {
-    (percent.min(10_000.0) * 10.0).round() / 10.0
-}
-
-pub fn process_cpu_fields(tasks: &[Task]) -> Map<String, Value> {
-    let mut processes: Vec<(String, &'static str, f64)> = Vec::new();
-    for task in tasks {
-        let used = if task.cpu.is_finite() {
-            task.cpu.max(0.0)
-        } else {
-            0.0
-        };
-        let key = match task.pid.filter(|p| *p > 0) {
-            Some(pid) => format!("pid:{pid}"),
-            None => format!("task:{}", task.id),
-        };
-        let kind = match task.kind.as_str() {
-            "browser" => "browser",
-            "gpu" => "gpu",
-            "renderer" => "renderer",
-            _ => "helper",
-        };
-        match processes.iter_mut().find(|(k, _, _)| *k == key) {
-            Some(seen) => seen.2 = seen.2.max(used),
-            None => processes.push((key, kind, used)),
-        }
-    }
-    if !processes.iter().any(|(_, _, cpu)| *cpu > 0.0) {
-        return Map::new();
-    }
-    let sum = |kind: &str| {
-        processes
-            .iter()
-            .filter(|(_, k, _)| *k == kind)
-            .map(|(_, _, c)| c)
-            .sum::<f64>()
-    };
-    let renderer_max = processes
-        .iter()
-        .filter(|(_, k, _)| *k == "renderer")
-        .map(|(_, _, c)| *c)
-        .fold(0.0, f64::max);
-    Map::from_iter([
-        (
-            "browser_cpu_now_pct".to_owned(),
-            json!(percent_of_core(sum("browser"))),
-        ),
-        (
-            "gpu_cpu_now_pct".to_owned(),
-            json!(percent_of_core(sum("gpu"))),
-        ),
-        (
-            "renderer_cpu_now_pct".to_owned(),
-            json!(percent_of_core(sum("renderer"))),
-        ),
-        (
-            "renderer_cpu_now_max_pct".to_owned(),
-            json!(percent_of_core(renderer_max)),
-        ),
-        (
-            "helper_cpu_now_pct".to_owned(),
-            json!(percent_of_core(sum("helper"))),
-        ),
-    ])
-}
+mod process_cpu;
+pub use process_cpu::process_cpu_fields;
 
 pub fn memory_fields(tasks: &[Task]) -> Option<Map<String, Value>> {
     let (mut total, mut browser, mut gpu, mut renderers) = (0.0, 0.0, 0.0, 0);
@@ -1761,6 +1676,20 @@ mod tests {
         assert!(missing.is_empty(), "perf_launch lacks {missing:?}");
         assert_eq!(launch_mark_ms(t0, Some(t0 - 5)), None);
         assert_eq!(launch_mark_ms(t0, Some(t0 + 11 * MINUTE_MS)), None);
+    }
+
+    #[test]
+    fn cpu_sampling_distinguishes_task_ids_from_pids_and_keeps_the_first_kind() {
+        let tasks = tasks_of(&json!({"tasks": [
+            {"id": 1, "pid": 7, "cpu": 2, "type": "renderer"},
+            {"id": 2, "pid": 7, "cpu": 5, "type": "utility"},
+            {"id": 7, "pid": 0, "cpu": 8, "type": "utility"},
+            {"id": 7, "cpu": 12, "type": "utility"}
+        ]}));
+        let fields = process_cpu_fields(&tasks);
+        assert_eq!(fields["renderer_cpu_now_pct"], 5.0);
+        assert_eq!(fields["helper_cpu_now_pct"], 12.0);
+        assert!(tasks_of(&Value::Null).is_empty());
     }
 
     #[test]

@@ -942,7 +942,7 @@ impl AppCoordinator {
         }
     }
 
-    fn record_visit(
+    pub(crate) fn record_visit(
         &self,
         tab: &TabId,
         title: &str,
@@ -2135,6 +2135,9 @@ impl AppCoordinator {
         opener: Option<EngineTabId>,
         disposition: &str,
     ) {
+        if disposition == crate::screen_share::ENGINE_OPENED_POPUP {
+            return;
+        }
         self.hidden_tab_inserted(window, tab);
         let now = self.clock_now();
         self.bridge.lock().strip_follow.inserted(tab, now);
@@ -2349,6 +2352,7 @@ impl AppCoordinator {
         match engine.tab_action(tab, action) {
             Ok(true) => {
                 ardia_telemetry::counts::count("popup_windows_opened");
+                self.note_share_popup(tab, window, opener);
                 true
             }
             Ok(false) => {
@@ -2386,7 +2390,7 @@ impl AppCoordinator {
     ) -> bool {
         let keys = crate::new_tab_links::click_keys(
             &crate::peek_links::last_mouse_up(),
-            std::time::Instant::now(),
+            self.clock_now(),
             crate::peek_links::peek_test_hooks(),
         )
         .filter(|_| self.opened_by_click(tab, disposition));

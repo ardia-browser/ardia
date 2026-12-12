@@ -66,6 +66,20 @@ pub(crate) fn set_offers_webkit(on: bool) {
     OFFERS_WEBKIT.with(|offers| offers.set(on));
 }
 
+#[must_use]
+pub(crate) struct OfferingWebkit(());
+
+impl Drop for OfferingWebkit {
+    fn drop(&mut self) {
+        set_offers_webkit(false);
+    }
+}
+
+pub(crate) fn offer_webkit() -> OfferingWebkit {
+    set_offers_webkit(true);
+    OfferingWebkit(())
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn webkit_page_url(tab: &TabId) -> Option<String> {
     WEBKIT_PAGES.with(|pages| pages.borrow().get(tab).cloned())
@@ -199,11 +213,10 @@ impl Lab {
         if let (Some(dir), Some(prepare)) = (&data, options.prepare_data) {
             prepare(dir.path());
         }
+        let mut session = SessionData::fresh(LoadOptions::default());
+        session.settings.cli_control = false;
         let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
+            BrowserState::from_session(session, 1_795_000_000_000),
             IdGen::with_launch(format!("race{serial}")),
         ));
         let engine = Arc::new(MockBrowserEngine::started());

@@ -35,7 +35,10 @@ function requireParity(wanted, actual, exceptions = {}) {
 }
 
 const rust = (dir) => files(dir, (path) => /\.rs$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
+const sync = "crates/ardia-sync/src";
 const app = "crates/ardia-app/src";
+const webkit = "crates/ardia-webkit/src";
+const counted = "crates/ardia-telemetry/src/counted.rs";
 const ui = "crates/ardia-ui/src";
 const state = "crates/ardia-state/src";
 const testModule = /^[ \t]*#\[cfg\((?:test|all\([^)]*\btest\b[^)]*\))\)\]\s*\n[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod \w+\s*\{/gm;
@@ -89,10 +92,10 @@ test("desktop internal URLs are routed and native routes render through the GPUI
   requireParity([...appPages, ...builtin], native);
   const exceptions = {
     "crates/ardia-ui/src/pages/history_model.rs#flags": "Chromium diagnostic WebUI",
-    "crates/ardia-app/src/sync_engine/adapters/mod.rs#game": "Legacy game URL retained for data migration",
+    "crates/ardia-sync/src/adapters/mod.rs#game": "Legacy game URL retained for data migration",
   };
   const unrouted = [];
-  for (const path of [...rust(ui), ...rust(app)]) {
+  for (const path of [...rust(ui), ...rust(app), ...rust(webkit), ...rust(sync)]) {
     for (const url of explicitRoutes(production(read(path)))) {
       if (exceptions[`${path}#${url}`] || isDestination(url, native, destinations)) continue;
       unrouted.push(`${path} → ardia://${url}`);
@@ -246,7 +249,7 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
     "control_events.rs#start_idle_thread": 1,
     "control_holds.rs#keep_refreshing_cli_holds": 1,
     "control_signals.rs#watch_user_idle": 1,
-    "counted.rs#start": 1,
+    "crates/ardia-telemetry/src/counted.rs#start": 1,
     "intro_music.rs#play": 1,
     "native_messaging.rs#resync_after_activation": 1,
     "plugins/official.rs#download": 1,
@@ -259,7 +262,7 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
     "webkit/notifications.rs#show_web_notification": 1,
   };
   const found = new Map();
-  for (const path of [...rust(app), ...rust(ui)]) {
+  for (const path of [...rust(app), ...rust(ui), ...rust(webkit), ...rust(sync), counted]) {
     for (const { owner, line } of threadTimers(read(path))) {
       const key = `${path.replace(/^crates\/ardia-app\/src\//, "")}#${owner}`;
       found.set(key, [...(found.get(key) ?? []), line]);
@@ -293,7 +296,7 @@ test("production code drops test modules at any indent", () => {
 });
 
 test("app and UI files that spawn threads keep their thread::sleep budget", () => {
-  const found = Object.fromEntries([...rust(app), ...rust(ui)]
+  const found = Object.fromEntries([...rust(app), ...rust(ui), ...rust(webkit), ...rust(sync), counted]
     .map((path) => [path.replace(/^crates\/ardia-app\/src\//, ""), threadSleeps(read(path))])
     .filter(([, count]) => count > 0));
   assert.deepEqual(found, {
@@ -310,9 +313,9 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "scripting.rs": 1,
     "shutdown_watchdog.rs": 1,
     "symbols.rs": 1,
-    "sync_engine/drive/oauth.rs": 1,
-    "sync_engine/mod.rs": 2,
-    "webkit/page_safety.rs": 1,
+    "crates/ardia-sync/src/drive/oauth.rs": 1,
+    "crates/ardia-sync/src/lib.rs": 2,
+    "crates/ardia-webkit/src/page_safety.rs": 1,
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");
 });
 
@@ -1605,4 +1608,36 @@ test("the shared seat device rule rejects every guard it targets when that guard
     assert.match(source, guard, `the ${rule} guard moved; update its revert`);
     assert.deepEqual(sharedSeatDeviceBreaks(source.replace(guard, replacement)), [rule]);
   }
+});
+
+const linuxPageInputRoutes = ["routes_native_view_input", "set_native_view_input"];
+
+function unroutedLinuxPageInput(source) {
+  const code = maskLiterals(production(source));
+  const backend = /\bimpl\s+(?:gpui::)?PlatformWindow\s+for\s+(\w+)/.exec(code)?.[1];
+  const fns = fnBodies(code);
+  if (!backend || !fns.some(({ name }) => name === "attach_native_view")) return [];
+  return linuxPageInputRoutes
+    .filter((route) => !fns.some(({ name, body }) => name === route && /\w/.test(body.slice(1, -1))))
+    .map((route) => `${backend} never implements ${route}`);
+}
+
+test("every Linux window that hosts a page routes clicks between the page and what GPUI draws over it", () => {
+  const hosts = rust("third_party/gpui/gpui_linux/src").filter((path) => /\bfn\s+attach_native_view\b/.test(production(read(path))));
+  assert.ok(hosts.length >= 2, `expected the X11 and Wayland windows to host pages, found ${hosts}`);
+  const unrouted = hosts.flatMap((path) => unroutedLinuxPageInput(read(path)).map((miss) => `${path}: ${miss}`));
+  assert.deepEqual(unrouted, [], "a Linux page is another client's window or surface, so only the input shape or region GPUI sets from its native-view input steps lets a menu's outside-click catcher over the page take the click (#7595)");
+});
+
+test("the Linux page input rule rejects a page host that leaves the input steps unrouted", () => {
+  const host = "impl PlatformWindow for X11Window {\n    unsafe fn attach_native_view(&self) -> Option<()> { None }\n";
+  assert.deepEqual(unroutedLinuxPageInput(`${host}}\n`), [
+    "X11Window never implements routes_native_view_input",
+    "X11Window never implements set_native_view_input",
+  ]);
+  assert.deepEqual(unroutedLinuxPageInput(`${host}    fn routes_native_view_input(&self) -> bool { self.0.routes() }\n    fn set_native_view_input(&self, _steps: &[NativeViewInputStep]) {}\n}\n`), [
+    "X11Window never implements set_native_view_input",
+  ]);
+  assert.deepEqual(unroutedLinuxPageInput(`${host}    fn routes_native_view_input(&self) -> bool { self.0.routes() }\n    fn set_native_view_input(&self, steps: &[NativeViewInputStep]) { self.0.set_input(steps); }\n}\n`), []);
+  assert.deepEqual(unroutedLinuxPageInput("impl PlatformWindow for HeadlessWindow {\n    fn bounds(&self) {}\n}\n"), []);
 });

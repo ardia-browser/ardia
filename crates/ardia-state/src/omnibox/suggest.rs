@@ -1,3 +1,6 @@
+mod indexed_url;
+use indexed_url::{IndexedUrl, clip, words_of};
+
 use crate::ids::TabId;
 use crate::model::Millis;
 use crate::omnibox::bangs::{BangMatch, Bangs};
@@ -236,34 +239,6 @@ pub fn with_root_slash(url: &str) -> String {
     }
 }
 
-fn clip(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
-
-fn words_of(lower: &str) -> String {
-    let mut out = String::with_capacity(lower.len() + 1);
-    let mut gap = true;
-    for c in lower.chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            if gap {
-                out.push(' ');
-            }
-            out.push(c);
-            gap = false;
-        } else {
-            gap = true;
-        }
-    }
-    out
-}
-
 fn log_visits(visits: u32) -> f64 {
     (1.0 + f64::from(visits)).log2() * 8.0
 }
@@ -278,10 +253,7 @@ struct Candidate {
     last_visit: Millis,
     bookmarked: bool,
     key: String,
-    shown: String,
-    shown_lower: String,
-    shown_words: String,
-    shown_clipped: bool,
+    shown: IndexedUrl,
     title_lower: String,
     title_words: String,
     host_lower: String,
@@ -293,12 +265,10 @@ struct Candidate {
 
 impl Candidate {
     fn new(url: &str, title: &str, favicon: Option<&str>) -> Self {
-        let raw_shown = display_url(url);
-        let shown_clipped = raw_shown.len() > MAX_INDEXED_SHOWN;
-        let shown = clip(&raw_shown, MAX_INDEXED_SHOWN).to_owned();
-        let shown_lower = shown.to_lowercase();
+        let shown = IndexedUrl::new(url);
         let title_lower = clip(title, MAX_INDEXED_TITLE).to_lowercase();
-        let host_lower = shown_lower
+        let host_lower = shown
+            .lower
             .split(['/', '?', '#'])
             .next()
             .unwrap_or("")
@@ -321,11 +291,8 @@ impl Candidate {
             last_visit: 0,
             bookmarked: false,
             key: page_key(url),
-            shown_words: words_of(&shown_lower),
             title_words: words_of(&title_lower),
             shown,
-            shown_lower,
-            shown_clipped,
             title_lower,
             host_lower,
             origin: origin.filter(|o| o.len() > o.find("://").map_or(0, |i| i + 3)),
@@ -537,12 +504,12 @@ impl Query {
     }
 
     fn score_words(&self, c: &Candidate) -> f64 {
-        let (shown, title) = (&c.shown_lower, &c.title_lower);
+        let (shown, title) = (&c.shown.lower, &c.title_lower);
         if !shown.contains(&self.needle) && !title.contains(&self.needle) {
             return 0.0;
         }
         let mut s = 0.0;
-        if shown.contains(char::is_whitespace) {
+        if c.shown.has_space {
             if shown.starts_with(&self.q) {
                 s = 100.0;
             } else if self
@@ -566,7 +533,7 @@ impl Query {
         for token in &self.tokens {
             if token.is_word && c.title_words.contains(&token.spaced) {
                 s += 15.0;
-            } else if token.is_word && c.shown_words.contains(&token.spaced) {
+            } else if token.is_word && c.shown.words.contains(&token.spaced) {
                 s += 10.0;
             } else if token.at_least_3_chars
                 && (title.contains(token.raw.as_str()) || shown.contains(token.raw.as_str()))
@@ -582,7 +549,7 @@ impl Query {
     fn score_word(&self, c: &Candidate) -> f64 {
         let q = &self.q;
         let (si, ti) = (
-            c.shown_lower.find(q.as_str()),
+            c.shown.lower.find(q.as_str()),
             c.title_lower.find(q.as_str()),
         );
         if si.is_none() && ti.is_none() {
@@ -593,7 +560,7 @@ impl Query {
             Some(0) => 100.0,
             Some(_)
                 if self.segment_starts.as_ref().is_some_and(|[a, b]| {
-                    c.shown_lower.contains(a.as_str()) || c.shown_lower.contains(b.as_str())
+                    c.shown.lower.contains(a.as_str()) || c.shown.lower.contains(b.as_str())
                 }) =>
             {
                 60.0
@@ -660,15 +627,16 @@ impl Ord for TopRanked<'_> {
 
 fn inline_match(c: &Candidate, q: &str) -> bool {
     (c.host_lower.starts_with(q) && c.origin.is_some())
-        || (!c.shown_clipped
+        || (!c.shown.clipped
             && q.contains('/')
-            && !c.shown.contains(['?', '#'])
-            && c.shown_lower.starts_with(q))
+            && !c.shown.display.contains(['?', '#'])
+            && c.shown.lower.starts_with(q))
 }
 
 fn inline_target(q: &str, c: &Candidate) -> (String, String) {
     let host = c
         .shown
+        .display
         .split(['/', '?', '#'])
         .next()
         .unwrap_or("")
@@ -676,16 +644,16 @@ fn inline_target(q: &str, c: &Candidate) -> (String, String) {
     match (&c.origin, segment_end(q, c)) {
         (Some(origin), _) if host.to_lowercase().starts_with(q) => (host, format!("{origin}/")),
         (Some(origin), Some(slash)) => (
-            c.shown[..=slash].to_owned(),
-            format!("{origin}{}", &c.shown[host.len()..=slash]),
+            c.shown.display[..=slash].to_owned(),
+            format!("{origin}{}", &c.shown.display[host.len()..=slash]),
         ),
         (Some(_), None)
             if c.url.ends_with('/')
-                && typed_end(&c.shown, q).is_some_and(|at| at < c.shown.len()) =>
+                && typed_end(&c.shown.display, q).is_some_and(|at| at < c.shown.display.len()) =>
         {
-            (format!("{}/", c.shown), c.url.clone())
+            (format!("{}/", c.shown.display), c.url.clone())
         }
-        _ => (c.shown.clone(), c.url.clone()),
+        _ => (c.shown.display.clone(), c.url.clone()),
     }
 }
 
@@ -706,10 +674,10 @@ fn typed_end(text: &str, q: &str) -> Option<usize> {
 
 fn segment_end(q: &str, c: &Candidate) -> Option<usize> {
     let path = c.url.strip_prefix(c.origin.as_deref()?)?;
-    let host_len = c.shown.find('/')?;
-    let typed = typed_end(&c.shown, q)?;
-    let slash = typed + c.shown[typed..].find(['/', '?', '#'])?;
-    let folder = &c.shown[..=slash];
+    let host_len = c.shown.display.find('/')?;
+    let typed = typed_end(&c.shown.display, q)?;
+    let slash = typed + c.shown.display[typed..].find(['/', '?', '#'])?;
+    let folder = &c.shown.display[..=slash];
     let folder_path = &folder[host_len..];
     (folder.ends_with('/')
         && !folder.contains(['?', '#'])
@@ -727,17 +695,21 @@ struct Segment<'c> {
 }
 
 fn segment_of<'c>(q: &str, c: &'c Candidate) -> Option<(&'c str, Option<usize>, bool)> {
-    let typed = typed_end(&c.shown, q)?;
-    let host_len = c.shown.find('/').unwrap_or(0);
+    let typed = typed_end(&c.shown.display, q)?;
+    let host_len = c.shown.display.find('/').unwrap_or(0);
     if let Some(cut) = segment_end(q, c) {
-        return Some((&c.shown[host_len..cut], Some(cut), true));
+        return Some((&c.shown.display[host_len..cut], Some(cut), true));
     }
-    let page_end = c.shown.find(['?', '#']).unwrap_or(c.shown.len());
-    if typed > page_end || c.shown_clipped {
+    let page_end = c
+        .shown
+        .display
+        .find(['?', '#'])
+        .unwrap_or(c.shown.display.len());
+    if typed > page_end || c.shown.clipped {
         return None;
     }
-    let page = &c.shown[host_len.min(page_end)..page_end];
-    let page = if page_end < c.shown.len() {
+    let page = &c.shown.display[host_len.min(page_end)..page_end];
+    let page = if page_end < c.shown.display.len() {
         page.strip_suffix('/').unwrap_or(page)
     } else {
         page
@@ -746,7 +718,7 @@ fn segment_of<'c>(q: &str, c: &'c Candidate) -> Option<(&'c str, Option<usize>, 
 }
 
 fn typed_is_page(c: &Candidate, q: &str) -> bool {
-    (!c.shown_clipped && q == c.shown_lower) || q == c.host_lower
+    (!c.shown.clipped && q == c.shown.lower) || q == c.host_lower
 }
 
 struct Output {
@@ -928,8 +900,8 @@ pub fn build_suggestions(
     let completes = one_word && !no_inline;
     let current_key = options.current_url.map(page_key);
 
-    let mut tab_of: HashMap<String, TabId> = HashMap::new();
-    let mut page_tabs: Vec<(usize, TabId)> = Vec::new();
+    let mut tab_of: HashMap<String, &TabId> = HashMap::with_capacity(tabs.len());
+    let mut page_tabs: Vec<(usize, &TabId)> = Vec::new();
     let mut extra: Vec<Candidate> = Vec::new();
     for tab in tabs
         .iter()
@@ -940,11 +912,12 @@ pub fn build_suggestions(
         if tab_of.contains_key(&key) && renamed.is_none() {
             continue;
         }
-        tab_of.insert(key.clone(), tab.id.clone());
-        if let Some(&at) = index.by_key.get(&key)
+        let listed_at = index.by_key.get(&key).copied();
+        tab_of.insert(key, tab.id);
+        if let Some(at) = listed_at
             && renamed.is_none()
         {
-            page_tabs.push((at, tab.id.clone()));
+            page_tabs.push((at, tab.id));
             continue;
         }
         let mut c = Candidate::new(tab.url, renamed.unwrap_or(tab.title), tab.favicon);
@@ -952,7 +925,7 @@ pub fn build_suggestions(
             c.title_lower = format!("{}\n{}", name.to_lowercase(), tab.title.to_lowercase());
             c.title_words = words_of(&c.title_lower);
             c.renamed = true;
-            if let Some(&at) = index.by_key.get(&key) {
+            if let Some(at) = listed_at {
                 let listed = &index.pages[at];
                 c.visits = listed.visits;
                 c.visit_score = listed.visit_score;
@@ -1015,7 +988,7 @@ pub fn build_suggestions(
                 page_tab_cursor += 1;
             }
             if page_tab_cursor < page_tabs_len && page_tabs[page_tab_cursor].0 == page_idx {
-                Some(&page_tabs[page_tab_cursor].1)
+                Some(page_tabs[page_tab_cursor].1)
             } else {
                 None
             }
@@ -1050,7 +1023,8 @@ pub fn build_suggestions(
                         segment.folder = Some((s, c));
                     }
                     if c.visits > 0 {
-                        if !current && segment_counted_pages.insert(c.key.as_str()) {
+                        if !current && (!c.renamed || segment_counted_pages.insert(c.key.as_str()))
+                        {
                             segment.visits += u64::from(c.visits);
                         }
                         segment.top_s = segment.top_s.max(s);
@@ -1203,7 +1177,7 @@ pub fn build_suggestions(
         let key = page_key(&opened);
         let fragment = plain_fragment(&opened);
         let shown = if fragment.is_empty() {
-            let tab = tab_of.get(&key)?;
+            let &tab = tab_of.get(&key)?;
             tabs.iter().find(|t| *t.id == *tab)?
         } else {
             tabs.iter().find(|t| {

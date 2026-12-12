@@ -1,3 +1,5 @@
+mod reload;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -406,6 +408,7 @@ impl AppCoordinator {
         self.adopt_moved_tabs(&state, &engine);
         self.close_vanished_tabs(&state, &engine);
         self.close_vanished_windows(&state, &engine);
+        self.settle_popup_shares_of_closed_tabs(&state);
         if crate::webkit::page::set_fraud_warnings(state.settings.webkit_fraud_warnings) {
             log::info!(
                 "WebKit fraud warnings are {}",
@@ -1808,79 +1811,6 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn retry_unmaterialized_tab(&self, tab: &TabId, ignore_cache: bool) {
-        let state = self.store().snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        let url = listed
-            .live
-            .navigation
-            .as_deref()
-            .filter(|url| !url.is_empty())
-            .unwrap_or(listed.url.as_str());
-        let closing = {
-            let bridge = self.bridge.lock();
-            bridge.runtime(tab).closing
-                || bridge
-                    .windows
-                    .by_left(&listed.window_id)
-                    .is_some_and(|w| bridge.closing_windows.contains_key(w))
-        };
-        if listed.page.is_asleep()
-            || matches!(listed.page.kind, PageKind::Frozen { .. })
-            || ardia_ui::InternalPage::of(url).is_some()
-            || self.is_webkit_page(tab)
-            || (self.offers_webkit()
-                && ardia_state::engines::tab_engine(&state, tab.as_str())
-                    != ardia_state::model::PageEngine::Chromium)
-            || closing
-        {
-            return;
-        }
-        let shown = state
-            .window(listed.window_id.as_str())
-            .is_some_and(|window| shown_tabs(&state, window).contains(tab));
-        let keeps_hidden = crate::tab_lifecycle::keeps_hidden_page(listed);
-        if !shown && !keeps_hidden {
-            if url.is_empty() || listed.live.peek {
-                return;
-            }
-            self.dispatch_quietly(Action::UpdatePage {
-                tab: tab.clone(),
-                update: PageUpdate {
-                    url: Some(url.to_owned()),
-                    discarded: Some(false),
-                    ..PageUpdate::default()
-                },
-            });
-        }
-        self.clear_profile_failures(&listed.profile_id);
-        self.bridge
-            .lock()
-            .set_hard_reload_on_bind(tab, ignore_cache);
-        if let Some(engine) = self.engine().filter(|engine| engine.is_started()) {
-            if let Some(engine_profile) = self.engine_profile(&listed.profile_id)
-                && engine_profile_gone(engine.as_ref(), engine_profile)
-            {
-                self.recover_stale_engine_profile(engine_profile, &listed.profile_id);
-            }
-            if listed.profile_id.is_incognito() {
-                let original = listed.profile_id.incognito_original();
-                if let Some(engine_profile) = self.engine_profile(&original)
-                    && engine_profile_gone(engine.as_ref(), engine_profile)
-                {
-                    self.recover_stale_engine_profile(engine_profile, &original);
-                }
-            }
-        }
-        if self.side().is_some() && self.is_started() {
-            self.reconcile();
-        } else {
-            self.mark_dirty();
-        }
-    }
-
     pub(crate) fn recover_stale_engine_profile(
         &self,
         engine_profile: EngineProfileId,
@@ -2500,6 +2430,19 @@ impl AppCoordinator {
         {
             return false;
         }
+        let hidden = state
+            .window(listed.window_id.as_str())
+            .is_none_or(|window| !shown_tabs(&state, window).contains(tab));
+        if hidden && listed.page.kind == PageKind::Idle && listed.live.navigation.is_none() {
+            let bridge = self.bridge.lock();
+            let mounted = bridge
+                .mounted_viewports
+                .get(&listed.window_id)
+                .is_some_and(|tabs| tabs.contains(tab));
+            if !mounted && !bridge.hard_reload_on_bind(tab) {
+                return false;
+            }
+        }
         let (Some(engine_window), Some(profile)) = (
             self.engine_window(&listed.window_id),
             self.engine_profile(&listed.profile_id),
@@ -2592,9 +2535,6 @@ impl AppCoordinator {
         };
         if let Some(engine_tab) = engine_tab {
             self.bind_tab(tab, engine_tab, &listed.window_id);
-            let hidden = state
-                .window(listed.window_id.as_str())
-                .is_none_or(|window| !shown_tabs(&state, window).contains(tab));
             if hidden {
                 let _ = engine.note_shown(engine_tab, false);
                 self.park_hidden_page(

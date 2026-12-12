@@ -2223,7 +2223,10 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 - (void)window:(ArdiaCoreWindow *)window didInsertTab:(ArdiaCoreTab *)tab opener:(ArdiaCoreTab *)opener disposition:(NSString *)disposition {
   if (_adopting || tab == _tab) return;
   ArdiaCoreWindow *home = _home;
-  if ([disposition isEqualToString:@"popup"] && [ABPopupWindow openTab:tab home:home ?: _coreWindow opener:opener ?: _tab]) return;
+  if ([disposition isEqualToString:@"popup"] && [ABPopupWindow openTab:tab home:home ?: _coreWindow opener:opener ?: _tab]) {
+    if (home) [WindowDelegate() window:home didInsertTab:tab opener:opener ?: _tab disposition:@"popup_window"];
+    return;
+  }
   if (!home || [home adoptTab:tab] != ArdiaCoreAdoptionAdopted) return [tab closeNow];
   [WindowDelegate() window:home didInsertTab:tab opener:_tab disposition:disposition ?: @"foreground_tab"];
 }

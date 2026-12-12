@@ -76,7 +76,7 @@ impl Rig {
         app.pump();
         app.set_control_policy(policy);
         app.set_control_peers(Arc::new(FakePeers(peer)));
-        set_control(&app, true);
+        assert!(app.store().snapshot().settings.cli_control);
         let server =
             ControlServer::start(dir.path().join("ArdiaControl.sock"), &app).expect("server");
         Self {

@@ -961,6 +961,7 @@ pub fn site_controls_panel(
                 .id("site-controls-scroll")
                 .min_h(px(0.))
                 .overflow_y_scroll()
+                .track_scroll(&ui.controls_scroll)
                 .child(content),
         );
     div()

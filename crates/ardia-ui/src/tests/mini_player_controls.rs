@@ -490,6 +490,17 @@ fn mini_held(browser: &Browser) -> bool {
     crate::media::volume::held_under(&format!("mini:{}", browser.window))
 }
 
+fn slider_focused(browser: &Browser, cx: &mut TestAppContext) -> bool {
+    let (Some(slider), Some(ring)) = (
+        browser.bounds(cx, "mini-player-volume"),
+        browser.bounds(cx, "focus-ring"),
+    ) else {
+        return false;
+    };
+    (points(ring.center().x - slider.center().x)).abs() < 0.5
+        && (points(ring.center().y - slider.center().y)).abs() < 0.5
+}
+
 fn card_goes(browser: &Browser, cx: &mut TestAppContext, why: &str) {
     let mut waited = 0;
     while browser.bounds(cx, "tab-hover-card").is_some() {
@@ -545,7 +556,7 @@ fn a_keyboard_focused_slider_keeps_the_card_until_focus_leaves(cx: &mut TestAppC
         .expect("the window is open");
     cx.run_until_parked();
     let mut steps = 0;
-    while !mini_held(&browser) {
+    while !slider_focused(&browser, cx) {
         browser
             .handle
             .update(cx, |_, window, cx| window.focus_next(cx))

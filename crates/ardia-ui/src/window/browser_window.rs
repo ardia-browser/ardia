@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use crate::chrome_slots::{Portal, SlotId};
-use crate::content::find_bar::find_bar;
+use crate::content::find_bar::{MIN_FIND_PANE, find_bar, fit_split_bars};
 use crate::content::peek_overlay::peek_overlay;
 use crate::content::split_view::{pane_rects, resized, split_view};
 use crate::content::toolbar::{is_new_tab_page, shows_extension_new_tab_page};
@@ -5966,7 +5966,7 @@ impl BrowserWindowView {
         }
         let find_target = self.find_target().map(|tab| tab.id.clone());
         let find_plate = crate::window::caption_buttons::page_corner_plate(&layout);
-        let finds: Vec<(Arc<Tab>, Rect, bool)> = self
+        let mut finds: Vec<(Arc<Tab>, Rect, bool)> = self
             .find_panes()
             .into_iter()
             .filter_map(|tab| {
@@ -5985,6 +5985,13 @@ impl BrowserWindowView {
                 Some((tab, rect, live))
             })
             .collect();
+        if stock_shown
+            && finds
+                .iter()
+                .any(|(_, rect, _)| rect.w < MIN_FIND_PANE && rect.w < page.w)
+        {
+            fit_split_bars(page, finds.iter_mut().map(|(_, rect, _)| rect));
+        }
         let active_downloads = state
             .downloads
             .items()

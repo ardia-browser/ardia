@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::host::{REPLACE_NOTE_MS, ReplaceNote};
 use crate::msg::{FindMsg, Msg};
-use crate::primitives::controls::IconButton;
+use crate::primitives::controls::{IconButton, POPOVER_BORDER};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::TextInput;
 use crate::window::chrome::Chrome;
@@ -35,6 +35,11 @@ const INLINE_WIDTH: f32 = 264.;
 const ACTION_ROW: f32 = BUTTON_BOX + 2.;
 const DECORATED_WIDTH: f32 = 112.;
 const BUTTONS_WIDTH: f32 = 3. * BUTTON_BOX + 12.;
+const NARROW_PADDING: f32 = 2.;
+const MIN_FIELD: f32 = 44.;
+const ROW_INSETS: f32 = 2. * (POPOVER_BORDER + NARROW_PADDING);
+const PANE_INSETS: f32 = ROW_INSETS + 2. * NARROW_PADDING;
+pub(crate) const MIN_FIND_PANE: f32 = MIN_FIELD + PANE_INSETS;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MatchCount {
@@ -191,7 +196,11 @@ fn replace_button(c: &Chrome, width: f32, live: bool, has_query: bool, all: bool
         .min_w(px(BUTTON_BOX))
         .h(px(24.))
         .justify_center()
-        .px(px(if width < DECORATED_WIDTH { 4. } else { 8. }))
+        .px(px(if width < DECORATED_WIDTH {
+            ((width - ROW_INSETS - BUTTON_BOX) / 2.).clamp(0., 4.)
+        } else {
+            8.
+        }))
         .rounded(px(4.))
         .flex()
         .items_center()
@@ -291,8 +300,34 @@ pub struct FindPane<'a> {
     pub in_flow: bool,
 }
 
+pub(crate) fn fit_split_bars<'a>(page: Rect, panes: impl Iterator<Item = &'a mut Rect>) {
+    let mut bars: Vec<_> = panes.filter(|pane| pane.w < page.w).collect();
+    bars.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let same_column = |a: &&mut Rect, b: &&mut Rect| a.x == b.x;
+    let columns = bars.chunk_by(same_column).count();
+    let center = |r: &Rect| r.x + r.w / 2.;
+    let minimum = bars
+        .windows(2)
+        .filter(|pair| pair[0].x != pair[1].x)
+        .map(|pair| center(pair[1]) - center(pair[0]))
+        .fold(MIN_FIND_PANE, f32::min)
+        .max(BUTTON_BOX + PANE_INSETS)
+        .min(page.w / columns as f32);
+    let mut left = page.x;
+    for (i, column) in bars.chunk_by_mut(same_column).enumerate() {
+        let limit = page.right() - minimum * (columns - i - 1) as f32;
+        let x = column[0].x.min(limit - minimum).max(left);
+        let right = column[0].right().max(x + minimum).min(limit);
+        for bar in column {
+            bar.x = x;
+            bar.w = right - x;
+        }
+        left = right;
+    }
+}
+
 pub fn find_bar_rect(page: Rect, corner_plate: Option<Rect>) -> Rect {
-    let margin = ((page.w - BUTTONS_WIDTH) / 2.).clamp(2., FIND_RIGHT);
+    let margin = ((page.w - BUTTONS_WIDTH) / 2.).clamp(NARROW_PADDING, FIND_RIGHT);
     let width = FIND_WIDTH.min(page.w - 2.0 * margin).max(0.0);
     let left = page.right() - margin - width;
     let edge =
@@ -372,10 +407,16 @@ fn find_row(
         .justify_center()
         .gap(px(gap));
     if width < INLINE_WIDTH {
+        let margin = ((width - ROW_INSETS - MIN_FIELD) / 2.).clamp(0., 4.);
         row.flex_col()
-            .px(px(if width < DECORATED_WIDTH { 2. } else { 8. }))
+            .min_w(px(BUTTON_BOX + 2. * NARROW_PADDING))
+            .px(px(if width < DECORATED_WIDTH {
+                NARROW_PADDING
+            } else {
+                8.
+            }))
             .py(px(5.))
-            .child(field.mx(px(4.)).h(px(BUTTON_BOX)))
+            .child(field.mx(px(margin)).h(px(BUTTON_BOX)))
             .child(actions)
     } else {
         row.pl(px(12.))
@@ -464,6 +505,9 @@ pub fn find_bar(
         .flex_col()
         .min_h_0()
         .overflow_y_scroll()
+        .when(width < BUTTON_BOX + ROW_INSETS, |this| {
+            this.overflow_x_scroll()
+        })
         .when_some(pane.scroll, |this, scroll| this.track_scroll(scroll))
         .child(find_row(c, width, pane.input, &find.query, false, actions))
         .when_some(replace.filter(|_| find.replace), |this, row| {

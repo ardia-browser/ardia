@@ -337,10 +337,14 @@ fn find_steps_only_on_enter_and_reopens_from_find_next(cx: &mut TestAppContext) 
 fn check_find_controls(h: &mut Harness<'_>) {
     h.b.redraw(h.cx);
     let tab = h.active();
-    let find = h.find_of(&tab);
     let pane = h.bounds(split_sel("pane", &tab)).expect("pane");
     let bar = h.bounds("find-bar").expect("bar");
     assert!(bar.is_contained_within(&pane), "{bar:?} in {pane:?}");
+    check_find_targets(h, bar);
+}
+
+fn check_find_targets(h: &mut Harness<'_>, bar: Bounds<Pixels>) {
+    let find = h.find_of(&h.active());
     let mut controls = Vec::new();
     if find.replace {
         controls.extend([
@@ -467,6 +471,77 @@ fn find_and_replace_controls_fit_and_work_in_narrow_splits(cx: &mut TestAppConte
                 .set("language", original.settings.language),
             from_sync: false,
         });
+    }
+}
+
+#[gpui::test]
+fn find_borrows_only_overlay_space_after_a_divider_drag_and_resize(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for direction in [-1., 1.] {
+        let (mut h, left, right) = split_two(cx);
+        let (small, other) = if direction < 0. {
+            (&left, &right)
+        } else {
+            (&right, &left)
+        };
+        let mut visual = h.visual();
+        let wide = gpui::size(gpui::px(2008.), gpui::px(700.));
+        visual.simulate_resize(wide);
+        h.b.redraw(h.cx);
+        let start = h.bounds("split-handle-0").expect("divider").center();
+        let end = point(start.x + px(direction * 800.), start.y);
+        visual.simulate_mouse_move(start, None, Modifiers::none());
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        for at in [point(start.x + px(direction * 30.), start.y), end] {
+            visual.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        }
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        visual.run_until_parked();
+        h.click(split_sel("pane", other));
+        h.keys("cmd-f");
+        h.typed("other");
+        h.click(split_sel("pane", small));
+        h.keys("cmd-f");
+        h.typed("docs");
+        h.act(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("interfaceScale", 1.5),
+            from_sync: false,
+        });
+        visual.simulate_resize(gpui::size(gpui::px(500.), gpui::px(400.)));
+        h.b.redraw(h.cx);
+        let pane = h.bounds(split_sel("pane", small)).expect("shrunk pane");
+        let neighbor = h.bounds(split_sel("pane", other)).expect("other pane");
+        let bar = h.bounds("find-bar").expect("active bar");
+        let inactive = h.bounds("find-bar-pane").expect("other bar");
+        assert!(pane.size.width < px(26.) && bar.intersects(&pane));
+        assert!(bar.is_contained_within(&pane.union(&neighbor)));
+        assert!(!bar.intersects(&inactive));
+        check_find_targets(&mut h, bar);
+        h.click("find-next");
+        assert_eq!(h.find_of(small).active, 2);
+        assert_eq!(h.find_of(other).active, 1);
+        h.keys("alt-cmd-f");
+        visual.simulate_event(gpui::ScrollEvent {
+            position: bar.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-200.))),
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        h.click("find-replace-input");
+        h.typed("pages");
+        h.act(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("interfaceScale", 1.),
+            from_sync: false,
+        });
+        visual.simulate_resize(wide);
+        check_find_controls(&mut h);
+        h.click("find-replace-all");
+        assert!(h.host.calls().contains(&HostCall::Replace {
+            tab: small.clone(),
+            query: "docs".into(),
+            replacement: "pages".into(),
+            all: true,
+        }));
     }
 }
 

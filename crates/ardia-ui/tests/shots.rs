@@ -3979,6 +3979,72 @@ export default function Faces(_props: any, _cx: any) {
         ardia_ui::sidebar::motion_clock::run_freely();
     }
 
+    fn shoot_the_command_bar_under_a_themed_selected_row() {
+        use ardia_state::windows::{CommandBarPlacementState, CommandBarState};
+        let _theme =
+            ardia_theme::theme_file::base_theme_here(Some(ardia_theme::theme_file::ThemeRoles {
+                dark: vec![(
+                    "commandBarSelected".into(),
+                    ardia_theme::theme_file::RoleValue::Color(ardia_theme::RgbaColor::hex(
+                        0x4A4FD8,
+                    )),
+                )],
+                ..Default::default()
+            }));
+        let mut shot = Shot::open(|host, _| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("appearance", "dark"),
+                from_sync: false,
+            });
+        });
+        shot.act(Action::SetCommandBar {
+            window: shot.window.clone(),
+            state: CommandBarState {
+                open: true,
+                initial_text: String::new(),
+                new_tab: None,
+                placement: CommandBarPlacementState::Centred,
+            },
+        });
+        for letter in ["a", "r", "d", "i", "a"] {
+            shot.cx
+                .update_window(shot.handle, |_, window, cx| {
+                    window
+                        .dispatch_keystroke(gpui::Keystroke::parse(letter).expect("a letter"), cx);
+                })
+                .expect("the window is open");
+            shot.settle();
+        }
+        bounds_of(&mut shot, "suggestion-0");
+        let panel = bounds_of(&mut shot, "command-panel");
+        let handle = shot.handle;
+        let image = window_image(&mut shot, handle, 4000.0, 4000.0);
+        let scale = image.width() as f32
+            / shot
+                .cx
+                .update_window(shot.handle, |_, window, _| {
+                    f32::from(window.viewport_size().width)
+                })
+                .expect("the window is open");
+        let at = |v: Pixels| (f32::from(v) * scale).max(0.0) as u32;
+        let crop = image::imageops::crop_imm(
+            &image,
+            at(panel.left() - gpui::px(12.0)),
+            at(panel.top() - gpui::px(12.0)),
+            at(panel.size.width + gpui::px(24.0)),
+            at(panel.size.height + gpui::px(24.0)),
+        )
+        .to_image();
+        let dir = PathBuf::from(
+            std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
+        );
+        std::fs::create_dir_all(&dir).expect("the shots folder");
+        let label = std::env::var("ARDIA_SHOT_LABEL").unwrap_or_else(|_| "now".into());
+        let path = dir.join(format!("command-bar-themed-selection-{label}.png"));
+        crop.save(&path).expect("the png is written");
+        eprintln!("wrote {}", path.display());
+    }
+
     fn shoot_a_scrolled_arc_sidebar_with_its_field_hidden() {
         for (name, minimalism) in [
             ("arc-scrolled-minimalism", true),
@@ -5186,6 +5252,10 @@ export default function Faces(_props: any, _cx: any) {
             (
                 "sidebar-theme-width-reset",
                 shoot_the_sidebar_edge_double_clicked_under_a_theme_width,
+            ),
+            (
+                "command-bar-themed-selection",
+                shoot_the_command_bar_under_a_themed_selected_row,
             ),
             (
                 "arc-scrolled-hidden-field",

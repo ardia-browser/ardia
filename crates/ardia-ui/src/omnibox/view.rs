@@ -171,14 +171,19 @@ fn role(c: &Chrome, pick: impl Fn(&ardia_theme::ColorRoles) -> RgbaColor) -> Hsl
 }
 
 fn selected_fill(c: &Chrome) -> Hsla {
+    let roles = &c.look.theme.roles;
     match c.look.theme.power_up_color {
-        Some(color) => hsla(color).opacity(if c.look.dark {
+        Some(color) if !theme_sets_selected_row(roles) => hsla(color).opacity(if c.look.dark {
             SELECTED_ALPHA_DARK
         } else {
             SELECTED_ALPHA_LIGHT
         }),
-        None => role(c, |r| r.command_bar_selected),
+        _ => role(c, |r| r.command_bar_selected),
     }
+}
+
+fn theme_sets_selected_row(roles: &ardia_theme::ColorRoles) -> bool {
+    roles.command_bar_selected != ardia_theme::tokens::roles(roles.dark).command_bar_selected
 }
 
 fn incognito(c: &Chrome) -> bool {

@@ -271,6 +271,72 @@ fn site_controls_show_live_settings_and_expand(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn site_controls_scroll_to_connection_after_a_resize(cx: &mut TestAppContext) {
+    use gpui::{Bounds, ScrollDelta, ScrollEvent, VisualTestContext, point, px, size};
+
+    let (browser, tab) = web_browser(cx);
+    super::support::apply_settings_and_redraw(
+        &browser,
+        cx,
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "toolbar")
+            .set("addressBarButtons", "always")
+            .set("interfaceScale", 1.5),
+    );
+    let resize = |cx: &mut TestAppContext, size| {
+        cx.simulate_window_resize(browser.handle.into(), size);
+        browser.redraw(cx);
+    };
+    let roomy = size(px(1440.), px(1500.));
+    resize(cx, roomy);
+    browser.click(cx, "url-site-controls");
+    browser.click(cx, "site-more");
+    let expanded = browser.bounds(cx, "site-controls").unwrap();
+    let first = browser.bounds(cx, "site-copy").unwrap();
+    let window = Bounds::new(
+        Default::default(),
+        size(
+            px(ardia_theme::layout::MIN_WINDOW_WIDTH),
+            px(crate::window::MIN_HEIGHT),
+        ),
+    );
+    resize(cx, window.size);
+    let panel = browser.bounds(cx, "site-controls").unwrap();
+    assert_eq!(panel.intersect(&window), panel);
+    assert_eq!(
+        panel.size.width,
+        px(crate::site::parts::SITE_PANEL_WIDTH * 1.5)
+    );
+    assert!(browser.bounds(cx, "site-connection").unwrap().top() > panel.bottom());
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    for _ in 0..5 {
+        visual.simulate_event(ScrollEvent {
+            position: panel.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-300.))),
+            ..Default::default()
+        });
+        visual.run_until_parked();
+    }
+    assert_eq!(browser.bounds(cx, "site-controls"), Some(panel));
+    assert!(browser.bounds(cx, "site-settings").is_some());
+    for button in ["site-connection", "site-more"] {
+        let target = browser.bounds(cx, button).unwrap();
+        assert_eq!(target.intersect(&panel), target);
+    }
+    browser.click(cx, "site-connection");
+    assert!(browser.bounds(cx, "site-settings").is_none());
+    let panel = browser.bounds(cx, "site-controls").unwrap();
+    let detail = browser.bounds(cx, "site-connection-row").unwrap();
+    assert_eq!(detail.intersect(&panel), detail);
+    assert_eq!(browser.active(), tab);
+    browser.click(cx, "site-more");
+    resize(cx, roomy);
+    assert_eq!(browser.bounds(cx, "site-controls"), Some(expanded));
+    assert_eq!(browser.bounds(cx, "site-copy"), Some(first));
+}
+
+#[gpui::test]
 fn permission_menu_sets_the_chosen_value(cx: &mut TestAppContext) {
     let (browser, tab) = web_browser(cx);
     browser.host.set_site_panel(

@@ -13,7 +13,7 @@ use crate::site::model::SitePage;
 use crate::site::parts::{HIDDEN_ELEMENTS_WIDTH, SITE_PANEL_WIDTH, ZOOM_WIDTH};
 use crate::site::prompts::{PromptPlace, blocked_popups_prompt, page_prompts};
 use crate::site::selection::selection_popover;
-use crate::site::{PageAnchor, SiteUi};
+use crate::site::{PAGE_MARGIN, PageAnchor, SiteUi};
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
@@ -138,8 +138,13 @@ pub fn popover_layer(
     sidebar_toggle: bool,
     exit: f32,
 ) -> Option<AnyElement> {
+    let mut page = popover_page(c, page);
+    if *popover == Popover::SiteControls {
+        page.w = page.w.max(SITE_PANEL_WIDTH + 2.0 * PAGE_MARGIN);
+        page.x = page.x.min(c.layout.width - page.w);
+    }
     let place = PromptPlace {
-        page: popover_page(c, page),
+        page,
         anchor: page_anchor(c, sidebar_toggle),
         corner_plate: crate::window::caption_buttons::page_corner_plate(c.layout),
         new_tab_shown: false,

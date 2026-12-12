@@ -514,9 +514,13 @@ impl KeyState {
         self.held.lock().keys.clone()
     }
 
-    pub fn paired_without_phrase(&self) -> bool {
+    pub fn phrase_availability(&self) -> ardia_ui::sync_api::PhraseAvailability {
         let held = self.held.lock();
-        held.cdk.is_some() && held.entropy.is_none()
+        if held.cdk.is_some() && held.entropy.is_none() {
+            ardia_ui::sync_api::PhraseAvailability::PairedWithoutPhrase
+        } else {
+            ardia_ui::sync_api::PhraseAvailability::Available
+        }
     }
 
     pub fn words(&self) -> Option<Vec<String>> {

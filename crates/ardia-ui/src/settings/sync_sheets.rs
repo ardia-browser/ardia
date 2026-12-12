@@ -609,7 +609,7 @@ pub fn run(
         "advanced" => show_menu(
             view,
             advanced_menu_items(
-                locked || status.engine.paired_without_phrase,
+                locked || !status.engine.phrase.is_available(),
                 info.as_ref().is_some_and(|i| {
                     i.exists
                         && crate::sync_api::google_drive_account(&i.path).is_none()
@@ -1741,7 +1741,7 @@ fn connect_sheet(
             &p,
         ))
         .when(uses_relay, |this| this.child(pairing_card(view)))
-        .when(!view.sync_status.engine.paired_without_phrase, |this| this.child(
+        .when(view.sync_status.engine.phrase.is_available(), |this| this.child(
             div()
                 .mt(px(space::XL))
                 .flex()
@@ -1752,7 +1752,7 @@ fn connect_sheet(
         ))
         .children(grid)
         .child(dialog_actions(
-            (!view.sync_status.engine.paired_without_phrase).then(||
+            (view.sync_status.engine.phrase.is_available()).then(||
                 div()
                     .flex()
                     .gap(px(space::M))
@@ -1842,7 +1842,7 @@ fn stop_sheet(view: &SettingsWindowView) -> AnyElement {
             &p,
         ))
         .child(dialog_actions(
-            (!view.sync_status.engine.paired_without_phrase).then(|| {
+            (view.sync_status.engine.phrase.is_available()).then(|| {
                 button(
                     view,
                     "sync-stop-kit",

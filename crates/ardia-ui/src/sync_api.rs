@@ -160,6 +160,19 @@ pub struct SendTarget {
     pub kind: DeviceKind,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PhraseAvailability {
+    #[default]
+    Available,
+    PairedWithoutPhrase,
+}
+
+impl PhraseAvailability {
+    pub fn is_available(self) -> bool {
+        self == Self::Available
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncEngineView {
     pub state: SyncState,
@@ -168,7 +181,7 @@ pub struct SyncEngineView {
     pub data_missing: bool,
     pub reseeding: bool,
     pub first_sync: bool,
-    pub paired_without_phrase: bool,
+    pub phrase: PhraseAvailability,
     pub skipped_oversized: BTreeMap<&'static str, u64>,
     pub folder_info: Option<FolderInfo>,
     pub devices: Vec<SyncedDevice>,

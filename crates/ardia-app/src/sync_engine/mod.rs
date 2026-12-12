@@ -1500,7 +1500,7 @@ impl SyncEngine {
                 now_ms(),
             )
         };
-        snapshot.view.paired_without_phrase = self.keys.paired_without_phrase();
+        snapshot.view.phrase = self.keys.phrase_availability();
         #[cfg(test)]
         if let Some(built) = built {
             built();

@@ -183,6 +183,20 @@ fn sanitized_splits(splits: IndexMap<SplitId, SplitView>, tabs: &TabMap) -> (Spl
 }
 
 impl BrowserState {
+    pub fn tab_diff_snapshot(&self) -> Self {
+        static EMPTY: std::sync::LazyLock<BrowserState> =
+            std::sync::LazyLock::new(BrowserState::default);
+        Self {
+            windows: self.windows.clone(),
+            window_order: self.window_order.clone(),
+            focus_order: self.focus_order.clone(),
+            tabs: self.tabs.clone(),
+            groups: self.groups.clone(),
+            closed: self.closed.clone(),
+            ..EMPTY.clone()
+        }
+    }
+
     pub fn same_apart_from_library(&self, other: &BrowserState) -> bool {
         self.same_apart_from(other, false)
     }

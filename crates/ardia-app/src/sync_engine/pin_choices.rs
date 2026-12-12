@@ -240,7 +240,7 @@ mod tests {
             .unwrap()
             .tab
             .unwrap();
-        let before = store.snapshot();
+        let before = store.snapshot().tab_diff_snapshot();
         store
             .dispatch(Action::SetPin {
                 tab: tab.clone(),
@@ -320,7 +320,7 @@ mod tests {
                 pin: Some(TabPin::Row),
             })
             .unwrap();
-        let before = store.snapshot();
+        let before = store.snapshot().tab_diff_snapshot();
         let group = store
             .dispatch(Action::CreateGroup {
                 tabs: vec![row.clone(), loose.clone()],

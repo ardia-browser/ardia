@@ -756,7 +756,11 @@ pub fn shared_folders(
 
 fn watch_store(coordinator: &AppCoordinator, engine: &Arc<SyncEngine>) {
     use ardia_state::actions::Topics;
-    let previous = parking_lot::Mutex::new(coordinator.store.snapshot());
+    let previous = parking_lot::Mutex::new(
+        coordinator
+            .store
+            .read(ardia_state::BrowserState::tab_diff_snapshot),
+    );
     let weak = Arc::downgrade(engine);
     let shared = shared_folders(coordinator).map(|s| Arc::downgrade(&s));
     let topics = Topics::TABS
@@ -780,7 +784,8 @@ fn watch_store(coordinator: &AppCoordinator, engine: &Arc<SyncEngine>) {
                     shared.note_store_change();
                 }
                 let Some(engine) = weak.upgrade() else { return };
-                let prev = std::mem::replace(&mut *previous.lock(), update.state.clone());
+                let next = update.state.tab_diff_snapshot();
+                let prev = std::mem::replace(&mut *previous.lock(), next);
                 engine.note_pin_choices(&prev, &update.state);
                 if !engine.enabled() {
                     return;
@@ -974,6 +979,47 @@ mod deferred_choice_tests {
     use crate::sync_engine::keys::FileKeyStore;
     use crate::sync_engine::store::RealFs;
     use ardia_state::{BrowserState, BrowserStore, IdGen};
+
+    #[test]
+    fn store_watcher_releases_cleared_history() {
+        use ardia_state::Action;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let mac = crate::sync_engine::tests::mac("history");
+        let app = AppCoordinator::new(
+            mac.store.clone(),
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig::default(),
+        );
+        let profile = mac.store.snapshot().last_active_profile();
+        let visit = Action::RecordVisit {
+            profile: profile.clone(),
+            url: "https://example.test/".into(),
+            title: "Example".into(),
+            favicon: None,
+        };
+        mac.store.dispatch(visit.clone()).unwrap();
+        let history = || Arc::downgrade(mac.store.snapshot().history_of(&profile).unwrap());
+        let initial = history();
+        watch_store(&app, &mac.engine);
+        mac.store.dispatch(visit).unwrap();
+        assert_eq!(initial.strong_count(), 0);
+        mac.store
+            .dispatch(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("sidebarWidth", 300),
+                from_sync: false,
+            })
+            .unwrap();
+        let history = history();
+        mac.store
+            .dispatch(Action::ClearHistory {
+                profile,
+                since: None,
+                until: i64::MAX,
+            })
+            .unwrap();
+        assert_eq!(history.strong_count(), 0);
+    }
 
     #[test]
     fn a_choice_for_an_unreadable_deferred_profile_is_reported_and_keeps_the_file() {

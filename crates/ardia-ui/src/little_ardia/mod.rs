@@ -32,6 +32,7 @@ use crate::window::page_overlays::{PaneOverlayMsg, PaneOverlays};
 pub mod find;
 pub mod gestures;
 pub mod small_chrome;
+mod toasts;
 
 use small_chrome::{
     NAV_CENTER_PAST_ZOOM, SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT,
@@ -121,8 +122,11 @@ pub struct LittleArdiaWindowView {
     _store: StoreLink,
     _host_link: crate::host_data::HostLink,
     full_screen_counts: crate::window::page_full_screen::EntryCounts,
+    title: String,
     _subscriptions: Vec<Subscription>,
 }
+
+pub const WINDOW_TITLE: &str = "Little Ardia";
 
 impl Focusable for LittleArdiaWindowView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -224,6 +228,7 @@ impl LittleArdiaWindowView {
             _store: store,
             _host_link: host_link,
             full_screen_counts: Default::default(),
+            title: WINDOW_TITLE.to_owned(),
             _subscriptions: subscriptions,
         };
         view.backdrop.aim(
@@ -346,6 +351,18 @@ impl LittleArdiaWindowView {
             cx,
         );
         cx.notify();
+    }
+
+    fn sync_window_title(&mut self, window: &mut Window) {
+        let title = self
+            .state
+            .active_tab(self.window_id.as_str())
+            .map(|tab| tab.display_title())
+            .unwrap_or_else(|| WINDOW_TITLE.to_owned());
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
     }
 
     fn release(&mut self, cx: &mut App) {
@@ -937,63 +954,6 @@ impl LittleArdiaWindowView {
         self.sync(Topics::ALL, window, cx);
     }
 
-    fn schedule_toasts(&mut self, cx: &mut Context<Self>) {
-        let Some(little) = self.state.window(self.window_id.as_str()) else {
-            return;
-        };
-        let toasts = little.chrome.toasts.clone();
-        self.toast_timers.schedule(
-            &self.state,
-            &self.host,
-            &self.window_id,
-            &toasts,
-            &mut self.toast_hold,
-            &mut self.toast_stack,
-            Self::toast_deadline_reached,
-            cx,
-        );
-    }
-
-    fn toast_deadline_reached(&mut self, window: WindowId, id: u64, cx: &mut Context<Self>) {
-        self.toast_timers.deadline_reached(
-            &self.state,
-            &self.host,
-            window,
-            id,
-            &mut self.toast_hold,
-            &mut self.toast_stack,
-            Self::toast_deadline_reached,
-            Self::toast_left,
-            cx,
-        );
-    }
-
-    fn toast_left(&mut self, window: WindowId, id: u64, cx: &mut Context<Self>) {
-        self.toast_timers.left(
-            &self.state,
-            &self.host,
-            window,
-            id,
-            &mut self.toast_hold,
-            &mut self.toast_stack,
-            Self::toast_deadline_reached,
-            Self::toast_left,
-            cx,
-        );
-    }
-
-    #[cfg(test)]
-    pub(crate) fn toast_leaving_since(&self, id: u64) -> Option<i64> {
-        self.toast_stack.leaving_since(id)
-    }
-
-    fn dismiss_toast(&self, id: u64) {
-        self.host.dispatch(Action::DismissToast {
-            window: self.window_id.clone(),
-            id,
-        });
-    }
-
     fn copy_url(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.state.active_tab(self.window_id.as_str()).cloned() else {
             return;
@@ -1276,6 +1236,7 @@ impl LittleArdiaWindowView {
         let Some(browser) = state.window(self.window_id.as_str()).cloned() else {
             return div().id("little-ardia").into_any_element();
         };
+        self.sync_window_title(window);
         let (width, height) = crate::scale::logical_size(window.viewport_size());
         let inset = state.settings.page_frame_inset(false, false);
         let (card, _) = little_ardia_layout(width, height, inset);

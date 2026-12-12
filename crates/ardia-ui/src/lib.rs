@@ -143,7 +143,7 @@ pub fn open_little_ardia_window(
     let bounds = window::frame_bounds(little.frame.as_ref(), size_points, cx);
     let mut options = window::window_options(window::WindowSpec {
         bounds,
-        title: "Little Ardia",
+        title: little_ardia::WINDOW_TITLE,
         lights: primitives::theme_bridge::traffic_light_origin(
             ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
         ),

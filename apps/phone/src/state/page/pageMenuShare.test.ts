@@ -8,6 +8,7 @@ import ts from "typescript";
 import type { PageEngineEvent } from "../../platform/pages.ts";
 import { nextZoomLevel } from "./pageMenu.ts";
 import { dismissToast, showToast, useToasts, watchToastOutcomes } from "../toasts/store.ts";
+import * as hideItems from "./hideItems.ts";
 
 const PAGE_DIR = dirname(fileURLToPath(import.meta.url));
 const ACTIONS_PATH = resolve(PAGE_DIR, "actions.ts");
@@ -33,8 +34,30 @@ function createStore<T extends StoreState>(initial: T) {
   };
 }
 
-function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android"; sharesWithPrint: boolean; holdZoom?: Promise<void> }) {
-  const tab = { id: "tab-1", url: "https://example.com/article", title: "Example", isPrivate: false };
+function loadActions({
+  os,
+  sharesWithPrint,
+  holdZoom,
+  url = "https://example.com/article",
+  isPrivate = false,
+  myFilters = "",
+  blockingStateAvailable = true,
+  blockersEnabled = true,
+  evaluate,
+  onSaveFilters,
+}: {
+  os: "ios" | "android";
+  sharesWithPrint: boolean;
+  holdZoom?: Promise<void>;
+  url?: string;
+  isPrivate?: boolean;
+  myFilters?: string;
+  blockingStateAvailable?: boolean;
+  blockersEnabled?: boolean;
+  evaluate?: (pageId: string, script: string) => Promise<string | null>;
+  onSaveFilters?: (text: string) => Promise<{ ruleCount: number; skippedCount: number; isTooLarge?: boolean } | null>;
+}) {
+  const tab = { id: "tab-1", url, title: "Example", isPrivate };
   const pageUiStore = createStore({
     menuOpen: false,
     menuOpening: 0,
@@ -49,6 +72,8 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     findOpen: false,
     findIsPrivate: false,
     findQuery: "",
+    hidingTabId: null as string | null,
+    sessionHidden: {} as Record<string, { url: string; selectors: string[] }>,
     readerTabId: null,
     press: null,
   });
@@ -56,6 +81,7 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
   const pagesStore = createStore({ navigation: { [tab.id]: { url: tab.url, isLoading: false, pageZoom: 1, navigationGeneration: 1 } } });
   const browseStore = createStore({ surface: "browsing" });
   const libraryStore = createStore({ open: false });
+  const blockingStore = createStore({ state: blockingStateAvailable ? ({ myFilters } as { myFilters: string } | null) : null });
 
   const sharePageCalls: Array<{ pageId: string; url: string; title: string }> = [];
   const shareLinkCalls: Array<{ url: string; title: string }> = [];
@@ -71,12 +97,25 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     zoomByUrl.set(current, zoom);
     return zoom;
   };
+  const evalCalls: Array<{ pageId: string; script: string }> = [];
+  const savedFilters: string[] = [];
+  const reloadCalls: string[] = [];
+  const usageCounts: string[] = [];
   let pageListener: ((event: PageEngineEvent) => void) | undefined;
 
   const mocks: Record<string, unknown> = {
     "react-native": { Platform: { OS: os } },
     "@ardia/core/src/cleanUrl.ts": { cleanUrl: (u: string) => u, cleanLinkTitle: (t: string, u: string) => t || u },
-    "../../platform/blocking": { blocking: { isEnabledForSite: async () => true, setEnabledForSite: async () => undefined } },
+    "../../platform/blocking": {
+      blocking: {
+        isEnabledForSite: async () => blockersEnabled,
+        setEnabledForSite: async () => undefined,
+        state: async () => {
+          if (!blockingStateAvailable) throw new Error("blocking unavailable");
+          return blockingStore.getState().state;
+        },
+      },
+    },
     "../media/store": { returnToMediaTab: () => undefined, startMediaSettings: () => undefined, takeMediaEvent: () => undefined, webVideoCount: () => 0 },
     "../app/haptics": { haptic: () => undefined },
     "../../platform/downloads": { downloads: {} },
@@ -93,6 +132,10 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
         setPageZoom: writeZoom,
         zoomIn: (pageId: string) => writeZoom(pageId, 1.15),
         zoomOut: (pageId: string) => writeZoom(pageId, 1),
+        evaluate: async (pageId: string, script: string) => {
+          evalCalls.push({ pageId, script });
+          return evaluate ? evaluate(pageId, script) : "true";
+        },
       },
     },
     "../privacy/pageTrips": { whileAwayForPage: async <T,>(fn: () => Promise<T>) => fn() },
@@ -128,7 +171,11 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
         return () => { pageListener = undefined; };
       },
       openPageInBackground: () => undefined,
-      pageHandle: () => null,
+      pageHandle: (id: string) => ({
+        reload: async () => {
+          reloadCalls.push(id);
+        },
+      }),
       pageIsFullscreen: () => false,
       pageRequest: () => null,
       settled: async <T,>(fn: () => Promise<T>, fallback: T) => {
@@ -151,6 +198,7 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     },
     "../tabs/tabModels": { isSyncableUrl: (u: string) => u.startsWith("http://") || u.startsWith("https://") },
     "../tabs/tabsState": { findTab: (s: { tabs: Array<typeof tab> }, id: string) => s.tabs.find((t) => t.id === id) },
+    "./hideItems": hideItems,
     "./pageMenu": { nextZoomLevel, blockersToast: () => "", searchQuery: () => null, translationAsks: () => false, translationUrl: (u: string) => u },
     "./pagePrompts": { backLayer: () => null, pressPlan: () => null },
     "./pageDownloads": {
@@ -164,7 +212,20 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     },
     "../onboarding/store": { onboardingBack: () => false },
     "../settings/sitePermissions": { refreshSitePermissions: () => undefined },
-    "../settings/actions": { refreshSettings: () => undefined },
+    "../settings/actions": {
+      refreshSettings: () => undefined,
+      useBlocking: blockingStore,
+      applyMyFilters: async (text: string) => {
+        savedFilters.push(text);
+        if (onSaveFilters) {
+          const result = await onSaveFilters(text);
+          if (result && !result.isTooLarge) blockingStore.setState({ state: { myFilters: text } });
+          return result;
+        }
+        blockingStore.setState({ state: { myFilters: text } });
+        return { ruleCount: text ? text.split("\n").length : 0, skippedCount: 0 };
+      },
+    },
     "../settings/appearance": { notePageDark: () => undefined },
     "../settings/nav": { openSettings: () => undefined, openSettingsPage: (route: unknown) => settingsCalls.push(route), popSettings: () => undefined, pushSettings: () => undefined },
     "../sync/actions": { pinToMac: async () => "failed", sendTab: async () => false },
@@ -174,7 +235,7 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     "./findTiming": { markFindPhase: () => undefined, markFindPressed: () => undefined },
     "../voice/store": { closeVoiceSearch: () => undefined, useVoice: createStore({ open: false }) },
     "../../platform/network": { addOnlineAgainListener: () => () => undefined },
-    "../telemetry/telemetry": { countUsage: () => undefined, usageCountingWindow: () => () => undefined },
+    "../telemetry/telemetry": { countUsage: (field: string) => usageCounts.push(field), usageCountingWindow: () => () => undefined },
     "../../lib/telemetrySchema": { geminiNanoMissingCount: () => undefined, pageSummaryOpenedCount: () => undefined, pageSummarySettledCounts: () => [] },
     "../pageSummary/enabled": { pageSummariesEnabled: () => false, pageSummariesRevision: () => 0, refreshPageSummariesEnabled: () => undefined },
     "../browse/archiveCard": { dismissArchiveCard: () => undefined },
@@ -212,8 +273,18 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
       pageMenuPresentation: (event: { phase: "appear" | "disappear" | "release" | "dismiss"; token: number }) => void;
       pageMenuHidden: (token?: number | null) => void;
       shareOverPageMenu?: unknown;
+      startHidingItems: () => void;
+      hideSelectedItem: () => void;
+      widenHiddenSelection: () => void;
+      narrowHiddenSelection: () => void;
+      undoHiddenItem: () => void;
+      finishHidingItems: () => void;
+      cancelHidingItems: () => void;
+      showHiddenItems: () => void;
     },
     pageUiStore,
+    pagesStore,
+    blockingStore,
     sharePageCalls,
     shareLinkCalls,
     settingsCalls,
@@ -232,6 +303,10 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
       assert.ok(context);
       return context;
     },
+    evalCalls,
+    savedFilters,
+    reloadCalls,
+    usageCounts,
     emitPageEvent: (event: PageEngineEvent) => pageListener?.(event),
     tab,
   };
@@ -298,7 +373,6 @@ test("Android sharing from the page menu dismisses the menu first, then opens th
   await Promise.resolve();
   assert.deepEqual(shareLinkCalls, [{ url: tab.url, title: tab.title }]);
 });
-
 
 function holdZoomWrites() {
   let release = () => {};
@@ -497,4 +571,312 @@ test("Content Blockers adds the count to the switch label and preserves its nati
   const words = readFileSync(PAGE_MENU_WORDS_PATH, "utf8");
   assert.ok(words.includes('label={detail ? `${title}, Blocked ${detail}` : title}'));
   assert.doesNotMatch(words, /accessibilityValue/);
+});
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("hiding items on a non-default-port URL persists under the canonical hostname and reloads on show", async () => {
+  const ctx = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    url: "https://example.com:8443/article",
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".banner"] });
+      return "true";
+    },
+  });
+  try {
+    await ctx.actions.openPageMenu();
+    const token = ctx.pageUiStore.getState().menuOpening as number;
+    ctx.actions.startHidingItems();
+    ctx.actions.pageMenuPresentation({ phase: "disappear", token });
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, ctx.tab.id);
+
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, null);
+    assert.deepEqual(ctx.savedFilters, [hideItems.addHiddenFilters("", "example.com", [".banner"]).text]);
+    assert.equal(useToasts.getState().toast?.title, "Hid 1 Item");
+
+    ctx.actions.showHiddenItems();
+    await flush();
+    assert.equal(ctx.savedFilters.at(-1), "");
+    assert.deepEqual(ctx.reloadCalls, [ctx.tab.id]);
+    assert.equal(useToasts.getState().toast?.title, "Showed 1 Hidden Item");
+  } finally {
+    dismissToast();
+  }
+});
+
+test("finishHidingItems rejects invalid picker selectors instead of falsely reporting success", async () => {
+  const ctx = loadActions({
+    os: "android",
+    sharesWithPrint: false,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: ["a".repeat(2000)] });
+      return "true";
+    },
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(ctx.savedFilters, []);
+    assert.equal(useToasts.getState().toast?.title, "Couldn’t Save Hidden Items");
+  } finally {
+    dismissToast();
+  }
+});
+
+test("showHiddenItems skips DOM unhide and reload if the tab navigates away while saving", async () => {
+  let releaseSave!: () => void;
+  const ctx = loadActions({
+    os: "android",
+    sharesWithPrint: false,
+    myFilters: hideItems.addHiddenFilters("", "example.com", [".banner"]).text,
+    onSaveFilters: async () => {
+      await new Promise<void>((resolve) => {
+        releaseSave = resolve;
+      });
+      return { ruleCount: 0, skippedCount: 0 };
+    },
+  });
+  try {
+    ctx.actions.showHiddenItems();
+    await flush();
+    ctx.pagesStore.setState({ navigation: { [ctx.tab.id]: { url: "https://other.test/page", isLoading: false, pageZoom: 1, navigationGeneration: 2 } } });
+    releaseSave();
+    await flush();
+    assert.equal(ctx.savedFilters.at(-1), "");
+    assert.deepEqual(ctx.evalCalls, []);
+    assert.deepEqual(ctx.reloadCalls, []);
+  } finally {
+    dismissToast();
+  }
+});
+
+test("a same-URL reload cancels active hide-items mode", async () => {
+  const ctx = loadActions({ os: "ios", sharesWithPrint: true });
+  ctx.actions.startHidingItems();
+  await flush();
+  assert.equal(ctx.pageUiStore.getState().hidingTabId, ctx.tab.id);
+
+  ctx.pagesStore.setState({ navigation: { [ctx.tab.id]: { url: ctx.tab.url, isLoading: true, pageZoom: 1, navigationGeneration: 2 } } });
+  await flush();
+  assert.equal(ctx.pageUiStore.getState().hidingTabId, null);
+  assert.ok(ctx.evalCalls.some((call) => call.script.endsWith(".cancel()")));
+});
+
+test("private tabs hide items for the session without persisting to myFilters and can restore them", async () => {
+  const ctx = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    isPrivate: true,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".banner"] });
+      return "true";
+    },
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(ctx.savedFilters, []);
+    assert.deepEqual(ctx.usageCounts, []);
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
+    assert.equal(useToasts.getState().toast?.title, "Hid 1 Item");
+
+    ctx.pagesStore.setState({ navigation: { [ctx.tab.id]: { url: `${ctx.tab.url}#section-2`, isLoading: false, pageZoom: 1, navigationGeneration: 1 } } });
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
+
+    ctx.actions.showHiddenItems();
+    await flush();
+    assert.deepEqual(ctx.savedFilters, []);
+    assert.deepEqual(ctx.usageCounts, []);
+    assert.equal(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], undefined);
+    assert.equal(useToasts.getState().toast?.title, "Showed 1 Hidden Item");
+  } finally {
+    dismissToast();
+  }
+});
+
+test("finishHidingItems refuses to overwrite My Filters when blocking state and cache are unavailable", async () => {
+  const ctx = loadActions({
+    os: "android",
+    sharesWithPrint: false,
+    blockingStateAvailable: false,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".banner"] });
+      return "true";
+    },
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(ctx.savedFilters, []);
+    assert.equal(useToasts.getState().toast?.title, "Couldn’t Save Hidden Items");
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
+    assert.ok(ctx.usageCounts.includes("hide_items_failed"));
+
+    ctx.actions.showHiddenItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], undefined);
+    assert.equal(useToasts.getState().toast?.title, "Showed 1 Hidden Item");
+  } finally {
+    dismissToast();
+  }
+});
+
+test("failed Done or Cancel evaluation keeps the picker bar recoverable on the active document", async () => {
+  const ctx = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()") || script.endsWith(".cancel()")) return null;
+      return "true";
+    },
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, ctx.tab.id);
+
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, ctx.tab.id);
+    assert.equal(useToasts.getState().toast?.title, "Couldn’t Save Hidden Items");
+
+    ctx.actions.cancelHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, ctx.tab.id);
+    assert.equal(useToasts.getState().toast?.title, "Couldn’t Cancel Hiding Items");
+  } finally {
+    dismissToast();
+  }
+});
+
+test("unsupported hosts disclose temporary hides and disabled blockers warn that reload won’t keep hides", async () => {
+  const localCtx = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    url: "http://localhost:3000/page",
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".banner"] });
+      return "true";
+    },
+  });
+  try {
+    localCtx.actions.startHidingItems();
+    await flush();
+    localCtx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(localCtx.savedFilters, []);
+    assert.equal(useToasts.getState().toast?.title, "Hid 1 Item");
+    assert.equal(useToasts.getState().toast?.detail, "Won’t stay hidden after reload");
+    assert.deepEqual(localCtx.pageUiStore.getState().sessionHidden[localCtx.tab.id], { url: "http://localhost:3000/page", selectors: [".banner"] });
+  } finally {
+    dismissToast();
+  }
+
+  const offCtx = loadActions({
+    os: "android",
+    sharesWithPrint: false,
+    blockersEnabled: false,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".banner"] });
+      return "true";
+    },
+  });
+  try {
+    offCtx.actions.startHidingItems();
+    await flush();
+    offCtx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(offCtx.savedFilters, [hideItems.addHiddenFilters("", "example.com", [".banner"]).text]);
+    assert.equal(useToasts.getState().toast?.title, "Hid 1 Item");
+    assert.equal(useToasts.getState().toast?.detail, "Turn on Content Blockers to keep hidden after reload");
+    assert.deepEqual(offCtx.usageCounts, ["hide_items_opened", "hide_items_saved"]);
+  } finally {
+    dismissToast();
+  }
+});
+
+test("overlapping finishHidingItems and showHiddenItems serialize My Filters edits and allow reopening picker during save", async () => {
+  let releaseFirstSave!: () => void;
+  let saveCalls = 0;
+  const ctx = loadActions({
+    os: "android",
+    sharesWithPrint: false,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".banner"] });
+      if (script.endsWith(".cancel()")) return JSON.stringify({ cancelled: true });
+      return "true";
+    },
+    onSaveFilters: async () => {
+      saveCalls++;
+      if (saveCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstSave = resolve;
+        });
+      }
+      return { ruleCount: 1, skippedCount: 0 };
+    },
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, null);
+
+    ctx.actions.startHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, ctx.tab.id);
+    ctx.actions.cancelHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, null);
+
+    ctx.actions.showHiddenItems();
+    await flush();
+    assert.equal(saveCalls, 1);
+    releaseFirstSave();
+    await flush();
+    await flush();
+    assert.equal(saveCalls, 2);
+    assert.equal(ctx.savedFilters.at(-1), "");
+  } finally {
+    dismissToast();
+  }
+});
+
+test("session-only restore on a regular host retains selectors if DOM unhide fails", async () => {
+  const ctx = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".banner"] });
+      if (script.includes(".unhide(")) return null;
+      return "true";
+    },
+    onSaveFilters: async () => null,
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
+
+    ctx.actions.showHiddenItems();
+    await flush();
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
+    assert.equal(useToasts.getState().toast?.title, "Couldn’t Show Hidden Items");
+  } finally {
+    dismissToast();
+  }
 });

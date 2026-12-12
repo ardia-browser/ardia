@@ -152,7 +152,7 @@ export const PRESS_TITLES: Record<PressAction, string> = {
   saveImage: "Save Image",
 };
 
-export type BackLayer = "fullscreen" | "request" | "tray" | "pressMenu" | "reader" | "menuSubpage" | "menu" | "find" | "pageHistory" | "deck";
+export type BackLayer = "fullscreen" | "request" | "tray" | "pressMenu" | "reader" | "menuSubpage" | "menu" | "hideItems" | "find" | "pageHistory" | "deck";
 
 export type BackState = {
   isFullscreen: boolean;
@@ -162,6 +162,7 @@ export type BackState = {
   isReading: boolean;
   isMenuOpen: boolean;
   isOnMenuSubpage: boolean;
+  isHidingItems?: boolean;
   isFinding: boolean;
   canGoBack: boolean;
   hasTab: boolean;
@@ -175,6 +176,7 @@ export function backLayer(state: BackState): BackLayer | null {
   if (state.isReading) return "reader";
   if (state.isMenuOpen && state.isOnMenuSubpage) return "menuSubpage";
   if (state.isMenuOpen) return "menu";
+  if (state.isHidingItems) return "hideItems";
   if (state.isFinding) return "find";
   if (state.canGoBack) return "pageHistory";
   if (state.hasTab) return "deck";

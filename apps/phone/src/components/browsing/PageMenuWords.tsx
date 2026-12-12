@@ -26,7 +26,9 @@ import {
   shareCurrentPage,
   shareOffersPrint,
   showFind,
+  showHiddenItems,
   showReader,
+  startHidingItems,
 } from "../../state/page/actions";
 import { actionColumns } from "../../state/page/menuActionColumns";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
@@ -90,6 +92,8 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
   const summarizes = offersSummary;
   const sends = model.isWebPage && devices.length > 0;
   const blocks = model.pageRows;
+  const hidesItems = model.pageRows;
+  const showsHidden = model.pageRows && model.hiddenItemCount > 0;
   const translates = model.pageRows;
   const prints = canPrintPages() && !shareOffersPrint();
   const addsToHomeScreen = model.isWebPage && !isPrivate && canAddPagesToHomeScreen();
@@ -116,6 +120,8 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
         {blocks ? (
           <ToggleRow which="blockers" icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} title={blockingWords.contentBlockers} value={model.blockersEnabled} enabled={model.siteSwitches} detail={model.blockedCount} systemSwitch={nativeControls} onChange={setBlockersOn} />
         ) : null}
+        {hidesItems ? <Row icon="eyeSlash" title="Hide Distracting Items" enabled={model.hideItems} onPress={startHidingItems} /> : null}
+        {showsHidden ? <Row icon="eye" title={model.hiddenItemCount === 1 ? "Show Hidden Item" : `Show ${model.hiddenItemCount} Hidden Items`} enabled onPress={showHiddenItems} /> : null}
       </Group>
       <Group bottomRadius={lastBottom("page")}>
         {offersPasswords ? <Row icon="lockFill" title="Fill Password" enabled onPress={fillCurrentPassword} /> : null}

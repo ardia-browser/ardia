@@ -38,6 +38,7 @@ import { PasteAction, SYSTEM_PASTE_SIZE } from "../sync/SyncPage";
 import { bouncesWhenLong, FilterTextEditor, legibleInk, modifierList, navigationBarBackButtonHidden, neverBounces, settingsChrome, settingsLayout, settingsPage, settingsSwitchStyle } from "../ui";
 import { ExpoBusyButton, ExpoBusyToolbarAction, ExpoHero } from "./ExpoSettingsParts";
 import { actionWords, blockingWords, dismissWords } from "../../lib/sharedWords";
+import { showToast } from "../../state/toasts/store";
 
 const FILL = Number.MAX_SAFE_INTEGER;
 
@@ -315,9 +316,13 @@ export function ExpoMyFiltersPage() {
     if (!changed || applyingNow.current) return;
     applyingNow.current = true;
     setApplying(true);
-    await applyMyFilters(text);
+    const result = await applyMyFilters(text);
     applyingNow.current = false;
     setApplying(false);
+    if (result?.isTooLarge) {
+      showToast({ title: "Custom Filter List Is Full", icon: "warning", outcome: "error" });
+      return;
+    }
     setDraft(null);
   };
   return (

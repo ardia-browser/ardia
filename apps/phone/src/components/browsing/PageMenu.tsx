@@ -36,7 +36,9 @@ import {
   shareCurrentPage,
   showFind,
   showDockedFind,
+  showHiddenItems,
   showReader,
+  startHidingItems,
   summarizeCurrentPage,
   askTranslation,
   cancelTranslationAsk,
@@ -346,6 +348,8 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
               detail={model.blockedCount}
               onChange={setBlockersOn}
             />
+            <Row icon="eyeSlash" title="Hide Distracting Items" enabled={model.hideItems} divider={model.hiddenItemCount > 0 || model.isWebPage || model.offersOpenInApp || model.offersDefaultBrowser} onPress={startHidingItems} />
+            {model.hiddenItemCount > 0 ? <Row icon="eye" title={model.hiddenItemCount === 1 ? "Show Hidden Item" : `Show ${model.hiddenItemCount} Hidden Items`} enabled divider={model.isWebPage || model.offersOpenInApp || model.offersDefaultBrowser} onPress={showHiddenItems} /> : null}
             {model.isWebPage ? <Row icon="gearshape" title="Site Settings" enabled divider={model.offersOpenInApp || model.offersDefaultBrowser} onPress={openSiteSettings} /> : null}
             {model.offersOpenInApp ? (
               <Row icon="arrowUpForwardAppFill" title="Open in App" enabled divider={model.offersDefaultBrowser} onPress={openCurrentInApp} />

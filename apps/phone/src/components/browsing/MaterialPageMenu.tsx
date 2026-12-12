@@ -28,7 +28,9 @@ import {
   setBlockersOn,
   shareCurrentPage,
   showFind,
+  showHiddenItems,
   showReader,
+  startHidingItems,
   summarizeCurrentPage,
 } from "../../state/page/actions";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
@@ -139,6 +141,8 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
               onChange={setBlockersOn}
             />
           ) : null}
+          {model.pageRows ? <ListRow icon="eyeSlash" title="Hide Distracting Items" enabled={model.hideItems} onPress={startHidingItems} /> : null}
+          {model.pageRows && model.hiddenItemCount > 0 ? <ListRow icon="eye" title={model.hiddenItemCount === 1 ? "Show Hidden Item" : `Show ${model.hiddenItemCount} Hidden Items`} enabled onPress={showHiddenItems} /> : null}
           {model.isWebPage ? <ListRow icon="gearshape" title="Site Settings" enabled onPress={openSiteSettings} /> : null}
         </Group>
         {model.pageRows && (model.offersOpenInApp || model.offersDefaultBrowser) ? (

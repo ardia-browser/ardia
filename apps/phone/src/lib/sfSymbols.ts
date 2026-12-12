@@ -41,6 +41,8 @@ export const SF_SYMBOL_ALIASES: Readonly<Record<string, string>> = {
   star: "star",
   "star.fill": "starFill",
   "pin.fill": "pinFill",
+  eye: "eye",
+  "eye.slash": "eyeSlash",
   moon: "moon",
   "moon.fill": "moonFill",
   "keyboard.fill": "keyboardFill",

@@ -12,6 +12,8 @@ export type Press = { tabId: string; target: PressTarget; x: number; y: number }
 
 export type MenuPage = "main" | "siteSettings";
 
+export type SessionHiddenItems = { url: string; selectors: string[] };
+
 type PageUi = {
   menuOpen: boolean;
   menuOpening: number;
@@ -26,6 +28,8 @@ type PageUi = {
   findOpen: boolean;
   findIsPrivate: boolean;
   findQuery: string;
+  hidingTabId: string | null;
+  sessionHidden: Record<string, SessionHiddenItems>;
   readerTabId: string | null;
   press: Press | null;
   zoomLevels: number[];
@@ -45,6 +49,8 @@ export const usePageUi = create<PageUi>()(() => ({
   findOpen: false,
   findIsPrivate: true,
   findQuery: "",
+  hidingTabId: null,
+  sessionHidden: {},
   readerTabId: null,
   press: null,
   zoomLevels: [],

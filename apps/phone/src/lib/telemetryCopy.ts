@@ -440,6 +440,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["grid_tabs_reordered", "grid_tabs_swiped_closed"],
       },
       {
+        text: "In the same daily counts: how often you opened Hide Distracting Items, saved or restored hidden items, or hit a rejected selector or failure. Counts only, never which site, element or selector, and never while browsing privately",
+        fields: ["hide_items_opened", "hide_items_saved", "hide_items_rejected", "hide_items_failed", "hide_items_restored"],
+      },
+      {
         text: "In the same daily counts, on iPhone: how often you chose Visit Website after a certificate warning, and how often you confirmed or dismissed a download prompt. Counts only, never which site, file or name, and never while browsing privately",
         fields: ["certificate_warnings_bypassed", "download_prompts_accepted", "download_prompts_dismissed"],
         os: "ios",

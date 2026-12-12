@@ -161,27 +161,40 @@ pub fn url_bar_menu(
     sections(vec![first, second])
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PaneNavigation {
-    pub loading: bool,
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaneMenu {
+    pub tab: TabId,
+    pub loading: Option<bool>,
     pub back_closes: bool,
+    pub site_controls: bool,
+    pub popups: bool,
 }
 
-pub fn pane_toolbar_menu(
-    c: &crate::window::chrome::Chrome,
-    id: &TabId,
-    navigation: Option<PaneNavigation>,
-    popups: bool,
-) -> Vec<MenuEntry> {
+impl PaneMenu {
+    pub fn current(&self, host: &dyn crate::UiHost) -> bool {
+        let state = host.store().snapshot();
+        state.tab(self.tab.as_str()).is_some_and(|tab| {
+            self.site_controls != tab.shows_new_tab()
+                && self.loading.is_none_or(|loading| {
+                    loading == tab.live.loading
+                        && self.back_closes
+                            == super::nav_buttons::history_of(&state, tab, host).back_closes
+                })
+        })
+    }
+}
+
+pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, menu: &PaneMenu) -> Vec<MenuEntry> {
     use super::nav_buttons;
     use super::toolbar::{BLOCKED_POPUPS, reload_enabled, tabs_toggle_icon};
     use ardia_state::windows::Popover;
+    let id = &menu.tab;
     let Some(tab) = c.state.tab(id.as_str()) else {
         return Vec::new();
     };
     let split = split_menu(c.state, &c.window.id, id);
-    if split.is_empty() {
-        return split;
+    if split.is_empty() || menu.site_controls == tab.shows_new_tab() {
+        return Vec::new();
     }
     let item = |key, title, icon| {
         let mut item = MenuItem::new(key, title).icon(icon);
@@ -194,34 +207,31 @@ pub fn pane_toolbar_menu(
     };
     let page_item = |key, title, icon| item(key, title, icon).msg(Msg::FocusPanePage);
     let mut page = Vec::new();
-    if navigation.is_some() {
+    if menu.loading.is_some() {
         page.push(
             item("editAddress", "Edit Address", Icon::Pencil)
                 .msg(Msg::EditPaneAddress)
                 .entry(),
         );
     }
-    if !tab.shows_new_tab() {
-        page.push(
-            page_item("siteControls", "Site Controls", Icon::Sliders)
-                .msg(Msg::TogglePopover(Popover::SiteControls))
-                .entry(),
-        );
+    if menu.site_controls {
+        let site = page_item("siteControls", "Site Controls", Icon::Sliders);
+        page.push(site.msg(Msg::TogglePopover(Popover::SiteControls)).entry());
     }
-    if popups {
+    if menu.popups {
+        let blocked = page_item("popups", BLOCKED_POPUPS, Icon::PopupBlocked);
         page.push(
-            page_item("popups", BLOCKED_POPUPS, Icon::PopupBlocked)
+            blocked
                 .msg(Msg::TogglePopover(Popover::BlockedPopups))
                 .entry(),
         );
     }
-    let Some(navigation) = navigation else {
+    let Some(loading) = menu.loading else {
         return sections(vec![page, split]);
     };
     let to_new_tab = c.host.back_to_new_tab(id);
     let history = nav_buttons::history_with(c.state, tab, to_new_tab, c.host.new_tab_shown(id));
-    let loading = tab.live.loading;
-    if navigation.loading != loading || navigation.back_closes != history.back_closes {
+    if tab.live.loading != loading || menu.back_closes != history.back_closes {
         return Vec::new();
     }
     let title = if history.back_closes {

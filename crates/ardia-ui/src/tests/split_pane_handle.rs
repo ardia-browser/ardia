@@ -1,7 +1,7 @@
 use ardia_state::model::{EffectiveLayout, Orientation};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::shortcuts::Platform;
-use ardia_state::tabs::SecurityState;
+use ardia_state::tabs::SecurityState::{Dangerous, Insecure, Secure};
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{Action, PageUpdate, TabId};
 use gpui::accesskit::Role;
@@ -228,11 +228,7 @@ fn toolbar_scene(
     );
     for tab in &tabs {
         update_page(&b, cx, tab, |page| {
-            page.security = Some(if *tab == tabs[0] {
-                SecurityState::Dangerous
-            } else {
-                SecurityState::Secure
-            });
+            page.security = Some(if *tab == tabs[0] { Dangerous } else { Secure });
             page.can_go_back = Some(history);
             page.can_go_forward = Some(history);
             page.loading = Some(false);
@@ -487,6 +483,15 @@ fn reload_on_a_blank_pane_stays_disabled_in_the_menu(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn folded_navigation_dismisses_a_changed_command_before_return(cx: &mut TestAppContext) {
+    changed_command(cx, false);
+}
+
+#[gpui::test]
+fn native_pane_menu_discards_a_changed_command(cx: &mut TestAppContext) {
+    changed_command(cx, true);
+}
+
+fn changed_command(cx: &mut TestAppContext, native: bool) {
     let (_scene, b, mut tabs) = three_panes(cx, true);
     tabs[1] = b.new_tab(cx, "https://link.test");
     let tab = &tabs[1];
@@ -506,21 +511,50 @@ fn folded_navigation_dismisses_a_changed_command_before_return(cx: &mut TestAppC
     resize(&b, cx, 500., 600.);
     focus_first_page(&b, cx, &tabs);
     let menu = selector("toolbar-pane-split", tab);
-    for (row, loading, back) in [
-        ("menu-reload", true, true),
-        ("menu-stop", false, true),
-        ("menu-back", false, false),
+    if native {
+        b.host.hold_menus();
+    }
+    for (row, loading, back, changed) in [
+        ("menu-reload", true, true, tab),
+        ("menu-stop", false, true, tab),
+        ("menu-back", false, false, tab),
+        ("menu-back", false, true, tab),
+        ("menu-reload", true, true, &tabs[0]),
     ] {
         b.click(cx, menu);
-        b.keys(cx, if back { "down down down" } else { "down" });
-        assert!(b.bounds(cx, row).is_some());
+        let key = row.strip_prefix("menu-").unwrap();
+        if native {
+            assert!(b.host.calls().iter().any(|call| matches!(call,
+                HostCall::ShowMenu(items) if items.iter().any(|item| item.id == key && item.enabled)
+            )));
+        } else {
+            let keys = if key == "back" {
+                "down"
+            } else {
+                "down down down"
+            };
+            b.keys(cx, keys);
+            assert!(b.bounds(cx, row).is_some());
+        }
         b.host.take_calls();
-        update_page(&b, cx, tab, |page| {
+        update_page(&b, cx, changed, |page| {
             page.loading = Some(loading);
             page.can_go_back = Some(back);
         });
-        assert!(b.bounds(cx, "context-menu").is_none());
-        b.keys(cx, "enter");
+        if native {
+            assert!(b.host.resolve_menu(Some(key.into())));
+            cx.run_until_parked();
+        } else {
+            assert_eq!(b.bounds(cx, "context-menu").is_none(), changed == tab);
+            if changed != tab {
+                assert!(b.bounds(cx, row).is_some());
+            }
+            b.keys(cx, "enter");
+        }
+        if changed != tab {
+            break;
+        }
+        assert_eq!(b.active(), tabs[0]);
         assert!(page_holds_focus(&b, cx, &tabs[0]));
         assert_eq!(panes(&b, &tabs[0]), tabs);
         assert!(!b.host.calls().iter().any(|call| matches!(
@@ -528,11 +562,6 @@ fn folded_navigation_dismisses_a_changed_command_before_return(cx: &mut TestAppC
             HostCall::Stop(_) | HostCall::Reload { .. } | HostCall::Back(_)
         )));
     }
-    b.click(cx, menu);
-    b.keys(cx, "down down down");
-    update_page(&b, cx, &tabs[0], |page| page.loading = Some(true));
-    assert!(b.bounds(cx, "menu-reload").is_some());
-    b.keys(cx, "enter");
     assert_page_input(&b, cx, tab);
     assert!(b.host.calls().contains(&HostCall::Reload {
         tab: tab.clone(),
@@ -609,16 +638,7 @@ fn a_folded_pane_keeps_site_controls_address_editing_and_drag(cx: &mut TestAppCo
     let menu = selector("toolbar-pane-split", &tabs[1]);
     b.click(cx, menu);
     b.click(cx, "menu-siteControls");
-    assert_page_input(&b, cx, &tabs[1]);
-    assert_eq!(popover(&b), Some(Popover::SiteControls));
-    assert!(b.bounds(cx, "site-controls").is_some());
-    assert!(
-        b.host
-            .calls()
-            .contains(&HostCall::RefreshSitePanel(tabs[1].clone()))
-    );
-    b.keys(cx, "escape");
-    assert!(popover(&b).is_none());
+    check_site_controls(&b, cx, &tabs[1]);
     select_pane(&b, cx, &tabs[0]);
     b.click(cx, menu);
     assert_eq!(b.active(), tabs[0]);
@@ -652,6 +672,19 @@ fn a_folded_pane_keeps_site_controls_address_editing_and_drag(cx: &mut TestAppCo
     assert!(b.bounds(cx, "pane-drag-ghost").is_none());
     assert!(b.bounds(cx, "context-menu").is_none());
     assert_eq!(panes(&b, &tabs[0]), tabs);
+}
+
+fn check_site_controls(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+    assert_page_input(b, cx, tab);
+    assert_eq!(popover(b), Some(Popover::SiteControls));
+    assert!(b.bounds(cx, "site-controls").is_some());
+    assert!(
+        b.host
+            .calls()
+            .contains(&HostCall::RefreshSitePanel(tab.clone()))
+    );
+    b.keys(cx, "escape");
+    assert_eq!(popover(b), None);
 }
 
 fn translation(translated: bool) -> crate::site::SitePanel {
@@ -750,9 +783,7 @@ fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
 #[gpui::test]
 fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, true);
-    update_page(&b, cx, &tabs[0], |page| {
-        page.security = Some(SecurityState::Secure)
-    });
+    update_page(&b, cx, &tabs[0], |page| page.security = Some(Secure));
     focus_first_page(&b, cx, &tabs);
     for (compact, tab, folded, full, middle, wide) in [
         (false, &tabs[1], 943., 946., 967., 1018.),
@@ -762,11 +793,8 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
         b.host.set_site_panel(tab.clone(), translation(true));
         let menu = selector("toolbar-pane-split", tab);
         let widths = [folded, full, middle, wide - 3.];
-        for width in widths
-            .into_iter()
-            .chain([wide])
-            .chain(widths.into_iter().rev())
-        {
+        let sweep = widths.into_iter();
+        for width in sweep.clone().chain([wide]).chain(sweep.rev()) {
             select_pane(&b, cx, &tabs[0]);
             move_to(&b, cx, point(px(400.), px(300.)), None);
             resize(&b, cx, width, 500.);
@@ -788,19 +816,20 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
                 assert!(b.bounds(cx, "menu-closeSplit").is_some());
                 b.click(cx, "menu-siteControls");
             }
-            assert_page_input(&b, cx, tab);
-            assert_eq!(popover(&b), Some(Popover::SiteControls));
-            assert!(b.bounds(cx, "site-controls").is_some());
-            assert!(
-                b.host
-                    .calls()
-                    .contains(&HostCall::RefreshSitePanel(tab.clone()))
-            );
+            check_site_controls(&b, cx, tab);
             assert_eq!(panes(&b, &tabs[0]), tabs);
-            b.keys(cx, "escape");
-            assert_eq!(popover(&b), None);
         }
         b.host.set_site_panel(tab.clone(), Default::default());
+    }
+}
+
+const CAMERA_MENU: &str = "Pane Actions (This page is using your camera)";
+
+fn capture(camera: bool, microphone: bool) -> MediaCapture {
+    MediaCapture {
+        camera,
+        microphone,
+        ..Default::default()
     }
 }
 
@@ -822,10 +851,7 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
             ..Default::default()
         }),
     );
-    let camera = MediaCapture {
-        camera: true,
-        ..Default::default()
-    };
+    let camera = capture(true, false);
     b.host.set_media_access(tab, camera);
     let menu = selector("toolbar-pane-split", tab);
     resize(&b, cx, 943., 600.);
@@ -841,7 +867,7 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
         let inline = pane_button(&b, cx, tab, "Pop-ups blocked on this page");
         assert_eq!(inline.is_some(), width == 1018. || width == 943.);
         let capture = if width == 500. {
-            "Pane Actions (This page is using your camera)"
+            CAMERA_MENU
         } else {
             "This page is using your camera"
         };
@@ -900,12 +926,8 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
 #[gpui::test]
 fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = toolbar_scene(cx, true, WindowKind::Incognito);
-    b.act(
-        cx,
-        Action::ToggleSidebar {
-            window: b.window.clone(),
-        },
-    );
+    let window = b.window.clone();
+    b.act(cx, Action::ToggleSidebar { window });
     for (share, camera) in [
         (0.205, false),
         (0.205, true),
@@ -914,13 +936,7 @@ fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext
         (0.205, true),
     ] {
         set_shares(&b, cx, &tabs[0], vec![share, 0.4, 0.6 - share]);
-        b.host.set_media_access(
-            &tabs[0],
-            MediaCapture {
-                camera,
-                ..Default::default()
-            },
-        );
+        b.host.set_media_access(&tabs[0], capture(camera, false));
         resize(&b, cx, 500., 400.);
         check_toolbar(&b, cx);
         let pane = b.bounds(cx, selector("pane", &tabs[0])).unwrap();
@@ -957,13 +973,7 @@ fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext
                     .count()
             };
             assert_eq!(count(Role::Group, "Incognito"), 1);
-            assert_eq!(
-                count(
-                    Role::Button,
-                    "Pane Actions (This page is using your camera)"
-                ),
-                usize::from(camera)
-            );
+            assert_eq!(count(Role::Button, CAMERA_MENU), usize::from(camera));
         });
         b.click_at(cx, lock.center());
         assert_eq!(popover(&b), Some(Popover::SiteControls));
@@ -1037,7 +1047,7 @@ fn dragging_the_first_divider_keeps_the_last_pane_and_its_controls_still(cx: &mu
     for (tab, name) in tabs.iter().zip(["amber", "birch", "coral"]) {
         update_page(&b, cx, tab, |page| {
             page.url = Some(format!("http://{name}.test/"));
-            page.security = Some(SecurityState::Insecure);
+            page.security = Some(Insecure);
         });
     }
     resize_across_boundary(&b, cx, &tabs, 1006., 792., true);
@@ -1081,17 +1091,8 @@ fn captions_leave_the_last_panes_menu_below_the_toolbar(cx: &mut TestAppContext)
     draw_as(Some(Platform::Linux));
     lay_out_as(Some(None));
     setting(&b, cx, "windowButtons", "native");
-    update_page(&b, cx, &tabs[2], |page| {
-        page.security = Some(SecurityState::Dangerous)
-    });
-    b.host.set_media_access(
-        &tabs[2],
-        MediaCapture {
-            camera: true,
-            microphone: true,
-            ..Default::default()
-        },
-    );
+    update_page(&b, cx, &tabs[2], |page| page.security = Some(Dangerous));
+    b.host.set_media_access(&tabs[2], capture(true, true));
     resize_across_boundary(&b, cx, &tabs, 757., 400., false);
     resize(&b, cx, 500., 400.);
     check_toolbar(&b, cx);
@@ -1103,14 +1104,9 @@ fn captions_leave_the_last_panes_menu_below_the_toolbar(cx: &mut TestAppContext)
     assert_handle_hole(&b, cx, &tabs[2]);
     with_win(&b, cx, |w, _| {
         assert_eq!(w.debug_bounds_count("url-lock"), 2);
-        assert!(
-            w.a11y_tree_for_tests()
-                .unwrap()
-                .nodes
-                .iter()
-                .any(|(_, n)| n.label()
-                    == Some("Pane Actions (This page is using your camera and microphone)"))
-        );
+        let label = "Pane Actions (This page is using your camera and microphone)";
+        let tree = w.a11y_tree_for_tests().unwrap();
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(label)));
     });
     focus_first_page(&b, cx, &tabs);
     b.click_at(cx, handle.center());
@@ -1151,6 +1147,13 @@ fn sharing_with_the_address_in_the_sidebar_keeps_hover_handles(cx: &mut TestAppC
     assert!(matches!(menu, Some((MenuTarget::SplitPane(tab), _)) if tab == second));
 }
 
+fn forward_from_handle(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+    assert_handle_hole(b, cx, tab);
+    b.click(cx, selector("pane-handle-split", tab));
+    b.click(cx, "menu-forward");
+    assert_eq!(forwards(b).as_slice(), std::slice::from_ref(tab));
+}
+
 fn stack(
     b: &Browser,
     cx: &mut TestAppContext,
@@ -1173,13 +1176,11 @@ fn a_short_stack_keeps_each_handle_in_its_own_page(cx: &mut TestAppContext) {
     let (_scene, b, [upper, lower, _]) = three_panes(cx, true);
     let split = stack(&b, cx, &upper, &lower);
     set_shares(&b, cx, &upper, vec![0.04, 0.96]);
-    b.act(
-        cx,
-        Action::RestackSplit {
-            split: split.clone(),
-            stack_sizes: [0.05, 0.95],
-        },
-    );
+    let restack = |cx: &mut TestAppContext, stack_sizes| {
+        let split = split.clone();
+        b.act(cx, Action::RestackSplit { split, stack_sizes });
+    };
+    restack(cx, [0.05, 0.95]);
     for height in [1000., 400., 1000.] {
         resize(&b, cx, 500., height);
         let plate = b.bounds(cx, selector("pane-handle", &upper)).unwrap();
@@ -1189,24 +1190,12 @@ fn a_short_stack_keeps_each_handle_in_its_own_page(cx: &mut TestAppContext) {
         assert_eq!(popover(&b), Some(Popover::SiteControls));
         b.keys(cx, "escape");
         for tab in [&upper, &lower] {
-            assert_handle_hole(&b, cx, tab);
-            b.click(cx, selector("pane-handle-split", tab));
-            b.click(cx, "menu-forward");
-            assert_eq!(forwards(&b).as_slice(), std::slice::from_ref(tab));
+            forward_from_handle(&b, cx, tab);
         }
     }
-    b.act(
-        cx,
-        Action::RestackSplit {
-            split,
-            stack_sizes: [0.95, 0.05],
-        },
-    );
+    restack(cx, [0.95, 0.05]);
     resize(&b, cx, 1500., 400.);
-    assert_handle_hole(&b, cx, &lower);
-    b.click(cx, selector("pane-handle-split", &lower));
-    b.click(cx, "menu-forward");
-    assert_eq!(forwards(&b).as_slice(), std::slice::from_ref(&lower));
+    forward_from_handle(&b, cx, &lower);
     resize(&b, cx, 1500., 1200.);
     assert!(!on_screen(&b, cx, "pane-handle", &lower));
     check_toolbar(&b, cx);
@@ -1225,10 +1214,7 @@ fn a_stacked_pane_gives_the_empty_toolbar_row_back_to_the_page(cx: &mut TestAppC
         check_toolbar(&b, cx);
         if share == 0.12 {
             assert!(inset.abs() <= 1.0);
-            assert_handle_hole(&b, cx, &lower);
-            b.click(cx, selector("pane-handle-split", &lower));
-            b.click(cx, "menu-forward");
-            assert_eq!(forwards(&b).as_slice(), std::slice::from_ref(&lower));
+            forward_from_handle(&b, cx, &lower);
         } else {
             assert!(!on_screen(&b, cx, "pane-handle", &lower));
             let menu = b
@@ -1260,12 +1246,8 @@ fn pane_controls_fit_through_resize_and_hover(cx: &mut TestAppContext) {
     setting(&b, cx, "tabLayout", "top");
     resize(&b, cx, 500., 500.);
     check_toolbar(&b, cx);
-    b.act(
-        cx,
-        Action::Unsplit {
-            split: b.state().split_of(tabs[0].as_str()).unwrap().id.clone(),
-        },
-    );
+    let split = b.state().split_of(tabs[0].as_str()).unwrap().id.clone();
+    b.act(cx, Action::Unsplit { split });
     b.act(
         cx,
         Action::SplitTabs {

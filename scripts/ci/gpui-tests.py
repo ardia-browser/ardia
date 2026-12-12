@@ -33,7 +33,7 @@ PATH_MOD_DECL = re.compile(
 TEST_FN = re.compile(
     r'((?:#\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*\('
 )
-TEST_ATTR = re.compile(r'#\[(?:gpui::)?test\b')
+TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
 MACOS_HARNESSES = {
     "ardia-app": (
         "applescript_main_thread",

@@ -1498,7 +1498,7 @@ class ScopeTest(unittest.TestCase):
                 "crates/ardia-import-readers/src/lib.rs", "crates/ardia-telemetry/src/lib.rs",
             ]),
             ({"macos", "macos_bundle"}, [
-                "crates/ardia-webkit/src/lib.rs", "crates/ardia-engine/src/macos/pip/view.mm",
+                "crates/ardia-engine/src/macos/pip/view.mm",
                 "crates/ardia-app/swift/One.swift", "crates/ardia-app/tests/native_windows.rs",
                 "crates/ardia-app/src/view_mac.rs", "crates/ardia-app/tests/macos_integration/main.rs",
                 "third_party/gpui/gpui_macos/src/lib.rs", "third_party/gpui/gpui_apple/Cargo.toml",
@@ -1546,6 +1546,9 @@ class ScopeTest(unittest.TestCase):
         scope = self.plan("crates/ardia-ui/src/lib.rs")
         self.assertTrue(scope["run_macos"] and scope["run_macos_bundle"] and scope["macos_visual"])
         self.assertFalse(scope["macos_all_tests"])
+        webkit_scope = self.plan("crates/ardia-webkit/src/lib.rs")
+        self.assertTrue(webkit_scope["run_linux_portable"] and webkit_scope["run_macos"] and webkit_scope["run_macos_bundle"])
+        self.assertFalse(webkit_scope["macos_visual"] or webkit_scope["run_windows_tests"])
         scope = self.plan("scripts/ci/gpui-tests.py")
         self.assertFalse(scope["run_macos_bundle"])
         self.assertEqual(scope["windows_tests"], "focused")
@@ -1648,7 +1651,7 @@ class ScopeTest(unittest.TestCase):
             files = {
                 "crates/ardia-app-host/build.rs": 'fn main() {\n    let target = std::env::var("CARGO_CFG_TARGET_OS");\n    if target.as_deref() == Ok("windows") {\n        println!("arg=1");\n    }\n}\n',
                 "crates/ardia-app/build.rs": 'fn main() {\n    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") { return; }\n    println!("swift=1");\n}\n',
-                "crates/ardia-app/src/adopt.rs": '#[test]\nfn portable_only() {}\n#[test]\nfn non_unix_branch() {\n    #[cfg(not(unix))]\n    let _ = 1;\n}\n',
+                "crates/ardia-app/src/adopt.rs": '#[test]\nfn portable_only() {}\n#[test]\nfn non_unix_branch() {\n    #[cfg(not(unix))]\n    let _ = 1;\n}\n#[cfg(target_os = "macos")]\n#[crate::test]\nfn macos_crate_test() {}\n',
             }
             for rel, content in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -1665,6 +1668,8 @@ class ScopeTest(unittest.TestCase):
             _, direct = gpui.scan_source_tree(root / "crates/ardia-app/src", "windows")
             self.assertIn(("adopt", "non_unix_branch"), direct)
             self.assertNotIn(("adopt", "portable_only"), direct)
+            _, mac_direct = gpui.scan_source_tree(root / "crates/ardia-app/src", "macos")
+            self.assertIn(("adopt", "macos_crate_test"), mac_direct)
 
     def test_app_only_and_macos_only(self):
         scope = self.plan("crates/ardia-app/src/pane_macos.rs", "crates/ardia-app/swift/translate/Pane.swift")

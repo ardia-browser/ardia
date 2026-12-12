@@ -14,7 +14,7 @@ WORKSPACE = (
     "scripts/ci/gpui-*", "scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
 )
 MAC_ONLY = (
-    "crates/ardia-webkit/*", "third_party/gpui/gpui_macos/*", "third_party/gpui/gpui_apple/*",
+    "third_party/gpui/gpui_macos/*", "third_party/gpui/gpui_apple/*",
     "crates/ardia-app/swift/*", "crates/ardia-app/tests/macos_integration/*",
     "crates/ardia-app/tests/native_windows.rs", "crates/ardia-app/tests/webkit_*.rs",
     "crates/ardia-app/tests/applescript_main_thread.rs", "crates/ardia-app/tests/hosted_input.rs",
@@ -44,7 +44,7 @@ MAC_BUNDLE = (
     "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
     "scripts/release/gpui-*", "*/resources/*", "*/icons/*", "*.icns", "*.xcassets/*", "*.swift", "*.mm",
 )
-BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpui_macos", "gpui_apple", "ardia-webkit"}}
+BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpui_macos", "gpui_apple"}}
 ALL_OS = frozenset(BACKENDS)
 WINDOWS_SHARDS = 4
 CFG = re.compile(r'#(!?)\[cfg\(([^\]]+)\)\]|\bcfg(?:_attr)?!?\(|CARGO_CFG_TARGET_(?:OS|FAMILY)\b[^\n]*')
@@ -490,7 +490,7 @@ def plan(packages, paths, full=False, changes=None):
     desktop_harness = any(path in ("crates/ardia-app/tests/refusal_dialog_attached.rs", "crates/ardia-app-host/tests/fake_engine.rs") for path in shared)
     linux_os = workspace or gpui or desktop_harness or "linux" in native
     macos = workspace or gpui or "macos" in native or any(
-        path.startswith(("crates/ardia-ui/", "crates/ardia-engine/")) for path in shared
+        path.startswith(("crates/ardia-ui/", "crates/ardia-engine/", "crates/ardia-webkit/")) for path in shared
     )
     bundle = full or any(only[path] in (None, "macos") and matches(path, MAC_BUNDLE) for path in paths)
     windows = workspace or gpui or desktop_harness or "windows" in native

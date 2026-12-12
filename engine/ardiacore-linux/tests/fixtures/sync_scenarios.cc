@@ -1,8 +1,10 @@
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -367,6 +369,77 @@ void Core(const std::string& scratch) {
   CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(folder)}, now).value.text == "unavailable");
   CHECK(core.Dispatch("ArdiaSync.createChain", {S(folder)}, now).ok);
   CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(folder)}, now).value.text == "ok");
+  const std::string half_made = scratch + "/half-made";
+  const std::string over_long_name(300, 'n');
+  CHECK(!core.Dispatch("ArdiaSync.createChain", {S(half_made + "/" + over_long_name + "/Ardia Sync")}, now).ok);
+  struct stat half_info;
+  CHECK(stat(half_made.c_str(), &half_info) != 0);
+  const std::string slashed = scratch + "/slashed-folder";
+  CHECK(core.Dispatch("ArdiaSync.createChain", {S(slashed + "/")}, now).ok);
+  CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(slashed)}, now).value.text == "ok");
+  const std::string search_only = scratch + "/search-only";
+  CHECK(mkdir(search_only.c_str(), 0700) == 0);
+  CHECK(chmod(search_only.c_str(), 0300) == 0);
+  CHECK(core.Dispatch("ArdiaSync.createChain", {S(search_only + "/created")}, now).ok);
+  CHECK(chmod(search_only.c_str(), 0700) == 0);
+  CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(search_only + "/created")}, now).value.text == "ok");
+  const std::string symlink_target = scratch + "/symlink-target";
+  const std::string symlink_parent = scratch + "/symlink-parent";
+  CHECK(mkdir(symlink_target.c_str(), 0700) == 0);
+  CHECK(symlink(symlink_target.c_str(), symlink_parent.c_str()) == 0);
+  CHECK(core.Dispatch("ArdiaSync.createChain", {S(symlink_parent + "/created")}, now).ok);
+  CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(symlink_target + "/created")}, now).value.text == "ok");
+  const auto scratch_entries = [&] {
+    std::vector<std::string> entries;
+    DIR* directory = opendir(scratch.c_str());
+    CHECK(directory);
+    if (!directory) return entries;
+    while (const auto* entry = readdir(directory)) entries.emplace_back(entry->d_name);
+    closedir(directory);
+    std::sort(entries.begin(), entries.end());
+    return entries;
+  };
+  const auto entries_before = scratch_entries();
+  struct rlimit original_limit;
+  if (getrlimit(RLIMIT_NOFILE, &original_limit) != 0) {
+    CHECK(false);
+  } else {
+    DIR* descriptors = opendir("/proc/self/fd");
+    CHECK(descriptors);
+    if (descriptors) {
+      rlim_t descriptor_count = 0;
+      while (const auto* entry = readdir(descriptors)) {
+        if (std::strcmp(entry->d_name, ".") != 0 && std::strcmp(entry->d_name, "..") != 0) ++descriptor_count;
+      }
+      closedir(descriptors);
+      struct rlimit limited_limit = original_limit;
+      limited_limit.rlim_cur = descriptor_count + 1;
+      if (setrlimit(RLIMIT_NOFILE, &limited_limit) != 0) {
+        CHECK(false);
+      } else {
+        std::vector<int> held;
+        int descriptor;
+        while ((descriptor = open("/dev/null", O_RDONLY | O_CLOEXEC)) >= 0) held.push_back(descriptor);
+        CHECK(held.size() == 2);
+        while (held.size() > 2) {
+          close(held.back());
+          held.pop_back();
+        }
+        if (held.size() == 2) {
+          close(held.back());
+          held.pop_back();
+          close(held.back());
+          held.pop_back();
+          CHECK(!core.Dispatch("ArdiaSync.createChain", {S(scratch + "/fd-exhausted")}, now).ok);
+          CHECK(scratch_entries() == entries_before);
+        }
+        for (const int held_descriptor : held) close(held_descriptor);
+        CHECK(setrlimit(RLIMIT_NOFILE, &original_limit) == 0);
+      }
+    }
+  }
+  CHECK(!core.Dispatch("ArdiaSync.createChain", {S(scratch + "/" + over_long_name)}, now).ok);
+  CHECK(scratch_entries() == entries_before);
   auto written = core.Dispatch("ArdiaSync.write", {S(folder), S("app"), S("{\"v\":1,\"kind\":\"log\"}")}, now);
   CHECK(written.ok && IsTag(written.value.text));
   auto read = core.Dispatch("ArdiaSync.read", {S(folder), S("app"), JsonValue::Array()}, now);

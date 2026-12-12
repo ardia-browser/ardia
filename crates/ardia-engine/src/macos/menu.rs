@@ -128,6 +128,7 @@ const UP: &str = "\u{F700}";
 const DOWN: &str = "\u{F701}";
 const LEFT: &str = "\u{F702}";
 const RIGHT: &str = "\u{F703}";
+const F5: &str = "\u{F708}";
 const F7: &str = "\u{F70A}";
 const F12: &str = "\u{F70F}";
 const PAGE_UP: &str = "\u{F72C}";
@@ -570,6 +571,10 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
             ),
             command("Stop", "stop").key(".", CMD).item(),
             command("Refresh", "reload").key("r", CMD).item(),
+            command("Refresh", "reload")
+                .key(F5, Modifiers::NONE)
+                .hidden()
+                .item(),
             command("Force Refresh the Page", "forceReload")
                 .key("r", SHIFT | CMD)
                 .alternate()

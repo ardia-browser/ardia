@@ -108,12 +108,13 @@ found="" distance=0
 if resolve "$key"; then
   found=$row
 else
+  mapfile -t history_paths < <(printf '%s\n' "${key_paths[@]}" | grep -Fvx ':(exclude,glob)engine/engine-key.*')
   index=0
   while read -r commit; do
-    index=$((index + 1))
-    candidate=$(engine_key "$commit^" 2>/dev/null || true)
+    candidate=$(engine_key "$commit" 2>/dev/null || true)
     if [ "$candidate" != "$key" ] && resolve "$candidate"; then found=$row distance=$index; break; fi
-  done < <(git -C "$root" rev-list --max-count=200 HEAD -- "${key_paths[@]}")
+    index=$((index + 1))
+  done < <(git -C "$root" rev-list --max-count=200 HEAD -- "${history_paths[@]}")
   if [ -z "$found" ]; then
     die "no prebuilt Linux engine for engine key ${key:0:12} or any of the 200 commits before it that changed a path the key covers: build this commit's engine on the Linux builder (scripts/linux/build.sh --apply), publish it with scripts/linux/publish-engine.sh --upload --cpu $cpu and commit packages/ardiacore/$table_name"
   fi

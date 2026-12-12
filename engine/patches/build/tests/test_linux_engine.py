@@ -808,9 +808,11 @@ class FetcherTests(unittest.TestCase):
         tests = self.fixture.repo / 'engine/demo/tests'
         tests.mkdir(parents=True)
         (tests / 'fixture').write_text('test')
-        self.fixture.commit_engine('two')
+        before = self.fixture.commit_engine('two')
+        self.assets.publish(before)
         (self.fixture.repo / 'engine/engine-key.test-paths').write_text('engine/*/tests/**\n')
         self.fixture.commit_other('exclude tests')
+        self.assert_fetched(self.fetch('--nearest'), before)
         previous = self.fixture.key()
         self.assets.publish(previous)
         self.fixture.commit_engine('three')

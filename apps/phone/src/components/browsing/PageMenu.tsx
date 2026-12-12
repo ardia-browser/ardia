@@ -380,7 +380,7 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
 function MenuSiteSettings({ onContentHeight }: { onContentHeight?: (height: number) => void }) {
   const theme = useTheme();
   return (
-    <ScrollView contentContainerStyle={styles.subpage} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
+    <ScrollView contentContainerStyle={styles.subpage} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (pageUi().menuOpen && width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
       <View style={styles.subpageBar}>
         <CapsuleButton icon="chevronLeft" label="Back" enabled onPress={closeMenuSubpage} />
         <Text accessibilityRole="header" style={[font.body, styles.subpageTitle, { color: theme.label }]} numberOfLines={1}>

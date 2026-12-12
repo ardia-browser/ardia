@@ -1385,7 +1385,7 @@ pub fn split_row(
     c: &Chrome,
     split: &Arc<SplitView>,
     tabs: &[Arc<Tab>],
-    depth: usize,
+    row_width: f32,
 ) -> AnyElement {
     note_row_built();
     let key = drag::split_row_key(split.id.as_str());
@@ -1394,10 +1394,11 @@ pub fn split_row(
     };
     let drops = DropContext::new(c);
     let row = attach_split_drag(
-        split_row_body(c, split, tabs, depth, &key),
+        split_row_body(c, split, tabs, row_width, &key),
         c,
         &key,
         tabs,
+        row_width,
         &drops,
     );
     keyed_row_wrapper(
@@ -1414,6 +1415,7 @@ fn attach_split_drag(
     c: &Chrome,
     key: &TabId,
     tabs: &[Arc<Tab>],
+    row_width: f32,
     drops: &DropContext,
 ) -> gpui::Stateful<gpui::Div> {
     let Some(lead) = tabs.first() else {
@@ -1421,7 +1423,7 @@ fn attach_split_drag(
     };
     let mut payload = drag_payload(c, lead);
     payload.tab = key.clone();
-    let mut ghost = Ghost::new(c, lead, DragKind::Row, drag::row_ghost_width(c), 0.0);
+    let mut ghost = Ghost::new(c, lead, DragKind::Row, row_width, 0.0);
     ghost.count = tabs.len();
     let ids: Vec<TabId> = tabs.iter().map(|t| t.id.clone()).collect();
     ghost.art = Some(crate::sidebar::split_rules::ghost_panes(c, &ids));
@@ -1572,6 +1574,7 @@ fn split_pane_close(c: &Chrome, tab: &Tab, shape: PaneShape) -> AnyElement {
         })
         .child(
             close_button(c, tab)
+                .glyph(row_look::CLOSE_GLYPH.min(shape.close_box))
                 .square(shape.close_box, shape.close_corner)
                 .on_click(move |event, window, cx| {
                     let msg = crate::sidebar::split_rules::pane_close_msg(
@@ -1591,8 +1594,7 @@ struct PaneGrip {
     first: Arc<Tab>,
     panes: std::rc::Rc<Vec<TabId>>,
     index: usize,
-    lead: f32,
-    content: f32,
+    row_width: f32,
     drops: DropContext,
 }
 
@@ -1607,12 +1609,9 @@ fn attach_pane_drag(
     let press_key = window.clone();
     let mut ghost = Ghost::new(c, tab, DragKind::Row, drag::row_ghost_width(c), 0.0);
     let pitch = pane_width + PANE_GAP;
-    ghost.chip = Some((
-        pane_width,
-        grip.lead / crate::scale::current() + grip.index as f32 * pitch,
-    ));
+    ghost.chip = Some((pane_width, PANE_INSET + grip.index as f32 * pitch));
     let id = tab.id.clone();
-    let mut whole = Ghost::new(c, &grip.first, DragKind::Row, drag::row_ghost_width(c), 0.0);
+    let mut whole = Ghost::new(c, &grip.first, DragKind::Row, grip.row_width, 0.0);
     whole.count = grip.panes.len();
     whole.art = Some(crate::sidebar::split_rules::ghost_panes(c, &grip.panes));
     whole.lead = (-ghost.chip.map_or(0.0, |(_, x)| x), -PANE_INSET);
@@ -1638,8 +1637,8 @@ fn attach_pane_drag(
                     split: grip.key.clone(),
                     panes: grip.panes.clone(),
                     from: grip.index,
-                    lead: grip.lead,
-                    content: grip.content,
+                    lead: f32::from(px(PANE_INSET)),
+                    content: f32::from(px((grip.row_width - PANE_INSET * 2.0).max(0.0))),
                 },
             );
             ghost.clone()
@@ -1721,12 +1720,15 @@ fn split_pane(
     grip: PaneGrip,
 ) -> AnyElement {
     let current = c.is_active(&tab.id);
-    let shape = split_pane_shape();
+    let mut shape = split_pane_shape();
     let hover_key = split_pane_hover_key(c.window.id.as_str());
     let redraw = crate::window::panes::redraw_part();
     let item = tab.id.as_str().to_owned();
     let hovered = row_look::is_hovered(&hover_key, &item);
     let closes = hovered && !c.renaming_tab(&tab.id);
+    let room = (pane_width - 2.0 * PANE_CLOSE_INSET).max(0.0);
+    shape.close_box = shape.close_box.min(room);
+    let leading = PANE_LEADING.min(room - shape.close_box);
     let icon_size = c.look.icon_points(PANE_ICON);
     let mute = ardia_state::mute::mute_state(c.state, tab);
     let speaker_shown = tab.live.audible || mute.is_some();
@@ -1760,6 +1762,7 @@ fn split_pane(
     };
     let marks = row_look::shown_marks(c.state, tab, current, hovered);
     let ink = marks.title_ink(ink);
+    let name = SharedString::from(shown_title(c, tab));
     let title = if c.renaming_tab(&tab.id) {
         div()
             .flex_1()
@@ -1775,19 +1778,30 @@ fn split_pane(
             .items_center()
             .self_stretch()
             .child(
-                fade_label(
-                    SharedString::from(shown_title(c, tab)),
-                    ink,
-                    c.points(pane_title_size()),
-                )
-                .weight(FontWeight::NORMAL),
+                fade_label(name.clone(), ink, c.points(pane_title_size()))
+                    .weight(FontWeight::NORMAL),
             )
             .into_any_element()
     };
     let pressed = fill.pressed;
     let defer_pick = c.layout.peek.is_some() || shows_another_split(c, &tab.id);
+    let emit = c.emit.clone();
+    let id = tab.id.clone();
     let chip = div()
         .id(row_id("pane", tab.id.as_str()))
+        .a11y_button(name)
+        .aria_selected(current)
+        .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+            emit.send(
+                Msg::PickTab {
+                    tab: id.clone(),
+                    toggle: false,
+                    range: false,
+                },
+                window,
+                cx,
+            );
+        })
         .debug_selector({
             let id = tab.id.clone();
             move || format!("split-pane:{}", id.as_str())
@@ -1796,7 +1810,7 @@ fn split_pane(
         .min_w_0()
         .h(px(shape.height))
         .rounded(px(shape.corner))
-        .pl(px(PANE_LEADING))
+        .pl(px(leading))
         .pr(px(PANE_CLOSE_INSET))
         .flex()
         .items_center()
@@ -1853,20 +1867,16 @@ fn split_row_body(
     c: &Chrome,
     split: &Arc<SplitView>,
     tabs: &[Arc<Tab>],
-    depth: usize,
+    row_width: f32,
     key: &TabId,
 ) -> gpui::Stateful<gpui::Div> {
     let active = tabs.iter().any(|t| c.is_active(&t.id));
-    let indent = depth as f32 * sidebar::GROUP_INDENT;
     let tones = drag::split_pane_tones(c, active);
-    let row_width = c.layout.sidebar_width - 2.0 * sidebar::INSET - indent;
     let pane_width = split_pane_width(row_width, tabs.len());
     let preview = drag::split_half(c, key);
     let full_half = drag::full_split_half(c, key);
     let drops = DropContext::new(c);
     let ids = std::rc::Rc::new(tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
-    let lead = f32::from(px(PANE_INSET + indent));
-    let content = f32::from(px(row_width - PANE_INSET * 2.0));
     let room = drag::pane_room(c, key);
     let shape = split_pane_shape();
     let lead_tab = tabs.first().cloned();
@@ -1876,8 +1886,7 @@ fn split_row_body(
             first: lead_tab.clone()?,
             panes: ids.clone(),
             index,
-            lead,
-            content,
+            row_width,
             drops: drops.clone(),
         };
         let chip = split_pane(c, tab, active, tones, pane_width, grip);
@@ -1927,14 +1936,13 @@ fn split_row_body(
         c,
         paint_active,
         false,
-        indent,
+        0.0,
     )
     .debug_selector({
         let id = split.id.clone();
         move || format!("split-row:{}", id.as_str())
     })
-    .pl(px(PANE_INSET + indent))
-    .pr(px(PANE_INSET));
+    .px(px(PANE_INSET));
     match preview {
         None => row.gap(px(PANE_GAP)).children(panes),
         Some(look) => row

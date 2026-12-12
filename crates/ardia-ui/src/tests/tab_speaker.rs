@@ -6,7 +6,7 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 use super::support::{Browser, SteppedClock, tab_selector as selector, top_strip};
 use crate::UiHost;
 
-fn audible(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+pub(super) fn audible(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.act(
         cx,
         Action::UpdatePage {
@@ -300,6 +300,75 @@ fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut 
     assert_eq!(browser.active(), shown, "the click selects no pane");
 }
 
+#[gpui::test]
+fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut TestAppContext) {
+    use crate::sidebar::tab_badge_motion::{BADGE_MS, MUTE_SWAP_MS};
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    let playing = browser.active();
+    let shown = browser.new_tab(cx, "https://example.net/");
+    let tabs = vec![playing.clone(), shown.clone()];
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: tabs.clone(),
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    browser.act(cx, Action::ActivateTab { tab: shown.clone() });
+    browser.act(
+        cx,
+        Action::CreateGroup {
+            tabs,
+            name: "Music".into(),
+        },
+    );
+    audible(&browser, cx, &playing);
+    let speaker = selector("pane-mute", &playing);
+    let speaker_offset = |cx: &mut TestAppContext, width: f64| {
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
+        visual.run_until_parked();
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: SettingsPatch::new().set("sidebarWidth", width),
+                from_sync: false,
+            },
+        );
+        browser.settle_rows(cx);
+        step(&browser, cx, BADGE_MS.max(MUTE_SWAP_MS));
+        let pane = browser
+            .bounds(cx, selector("split-pane", &playing))
+            .unwrap();
+        let rest = browser.bounds(cx, speaker).expect("a stationary speaker");
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(rest.center(), None, Modifiers::none());
+        visual.run_until_parked();
+        browser.redraw(cx);
+        assert_eq!(browser.bounds(cx, speaker), Some(rest));
+        let close = browser
+            .bounds(cx, selector("split-pane-close", &playing))
+            .unwrap();
+        assert!(
+            rest.right() <= close.left() && close.right() <= pane.right(),
+            "speaker {rest:?} and Close {close:?} must fit in {pane:?}"
+        );
+        press_twice_and_check(&browser, cx, speaker, &playing, &shown);
+        rest.left() - pane.left()
+    };
+    let wide = speaker_offset(cx, 400.);
+    assert!(speaker_offset(cx, 180.) < wide, "the favicon gives way");
+    let group = browser
+        .state()
+        .group_of(playing.as_str())
+        .unwrap()
+        .id
+        .clone();
+    browser.act(cx, Action::Ungroup { group });
+    assert_eq!(speaker_offset(cx, 180.), wide, "the favicon returns");
+}
+
 fn pinned_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.act(
         cx,
@@ -378,7 +447,7 @@ fn share(browser: &Browser, tab: &TabId, capturer: &TabId) {
     );
 }
 
-fn step(browser: &Browser, cx: &mut TestAppContext, ms: u64) {
+pub(super) fn step(browser: &Browser, cx: &mut TestAppContext, ms: u64) {
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(ms));
     browser.redraw(cx);
 }

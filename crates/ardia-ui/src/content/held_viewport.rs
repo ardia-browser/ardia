@@ -148,16 +148,12 @@ pub struct HeldSplit {
 }
 
 pub fn held_split_geometry(s: &Split, pg: Rect, h: Option<Rect>, g: f32, r: Raster) -> HeldSplit {
-    let (panes, dividers, viewports) = match h {
-        None => {
-            let (p, d) = split_geometry(s, pg.w, pg.h, g);
-            (p, d, Vec::new())
-        }
-        Some(nat) => {
-            let (p, d) =
-                build_split_geometry(s, pg.w, pg.h, g, &|sz| cut_within(pg, nat, sz, g, r));
-            (p, d, pane_rects(s, nat.w, nat.h, g))
-        }
+    let ((panes, dividers), viewports) = match h {
+        None => (split_geometry(s, pg.w, pg.h, g), Vec::new()),
+        Some(nat) => (
+            build_split_geometry(s, pg.w, pg.h, g, &|sz| cut_within(pg, nat, sz, g, r)),
+            pane_rects(s, nat.w, nat.h, g),
+        ),
     };
     HeldSplit {
         panes,
@@ -176,21 +172,17 @@ pub fn docked_corners_in(s: Corners<Pixels>, r: EngineRect, v: EngineRect) -> Co
     let ri = r.x + r.width >= v.x + v.width - 0.5;
     let b = r.y + r.height >= v.y + v.height - 0.5;
     let p = |k, rad| if k { rad } else { z };
-    let (top_left, top_right) = (p(l && t, s.top_left), p(ri && t, s.top_right));
-    let (bottom_right, bottom_left) = (p(ri && b, s.bottom_right), p(l && b, s.bottom_left));
     Corners {
-        top_left,
-        top_right,
-        bottom_right,
-        bottom_left,
+        top_left: p(l && t, s.top_left),
+        top_right: p(ri && t, s.top_right),
+        bottom_right: p(ri && b, s.bottom_right),
+        bottom_left: p(l && b, s.bottom_left),
     }
 }
 
 pub fn visible_devtools_rect(d: [f32; 2], p: PlacedSpan, c: Option<f32>, r: Raster) -> EngineRect {
-    let (dw, dh) = (
-        f64::from(d[0].max(0.).trunc()),
-        f64::from(d[1].max(0.).trunc()),
-    );
+    let dim = |v: f32| f64::from(v.max(0.0).trunc());
+    let (dw, dh) = (dim(d[0]), dim(d[1]));
     let (ui, ds) = r.sane();
     let (vx, vw) = if p.clipped {
         let l = f64::from((p.vis_left - p.placed_left) / ds).clamp(0.0, dw);
@@ -239,14 +231,17 @@ impl HeldPageSpans {
         }
     }
     pub(crate) fn native_page(self, g: Rect, l: EffectiveLayout, i: f32, d: bool, p: bool) -> Rect {
-        let hd = d && l != EffectiveLayout::TopStrip;
-        let (x, w) = match (hd, p) {
+        let (x, w) = match (d && l != EffectiveLayout::TopStrip, p) {
             (true, true) => (i + self.0[2].0, self.0[2].1),
             (true, false) => (i + self.0[0].0, self.0[0].1),
             (false, true) => self.0[1],
             (false, false) => return g,
         };
-        (w > g.w).then(|| Rect::new(x, g.y, w, g.h)).unwrap_or(g)
+        if w > g.w {
+            Rect::new(x, g.y, w, g.h)
+        } else {
+            g
+        }
     }
 }
 
@@ -261,8 +256,12 @@ impl AttachPane {
     pub(crate) fn configure(&self, view: &Option<gpui::NativeView>, clip: bool, shift: bool) {
         if let Some(v) = view {
             v.set_round_visible_clip(clip && self.clipped);
-            let off = self.placed.resting_offset();
-            v.set_resting_offset(shift.then_some(off).unwrap_or_default());
+            let off = if shift {
+                self.placed.resting_offset()
+            } else {
+                gpui::Point::default()
+            };
+            v.set_resting_offset(off);
         }
     }
 }

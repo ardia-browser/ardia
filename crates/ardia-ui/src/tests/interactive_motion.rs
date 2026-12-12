@@ -1019,7 +1019,7 @@ impl<'a> PanelProbe<'a> {
             let (sc, scene) = (w.scale_factor(), w.rendered_scene().flatten_groups());
             let mut frames = Vec::with_capacity(self.1.len());
             for (i, (t, sel)) in self.1.iter().enumerate() {
-                let id = v.natives.view_of(*t, wid, cx).unwrap().id();
+                let id = v.natives.view_of(t, wid, cx).unwrap().id();
                 let vis = w.debug_bounds(sel.as_str()).expect(sel);
                 let vb = [snap_dev(vis.left(), sc), snap_dev(vis.right(), sc)];
                 let nv = scene.attached_native_views().find(|n| n.id == id).unwrap();
@@ -1079,8 +1079,10 @@ impl<'a> PanelProbe<'a> {
         self.2 = idx.map(|i| (i, 0));
         if self.1.len() > 1 {
             for (i, (t, _)) in self.1.iter().enumerate() {
-                let mut ov = crate::window::page_overlays::PageOverlay::default();
-                ov.agent = idx == Some(i);
+                let ov = crate::window::page_overlays::PageOverlay {
+                    agent: idx == Some(i),
+                    ..Default::default()
+                };
                 self.0.host.set_page_overlay((*t).clone(), ov);
             }
         }

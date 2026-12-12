@@ -1969,26 +1969,27 @@ mod tests {
 
     #[test]
     fn held_split_geometry_never_widens_any_pane_past_its_held_bounds() {
+        #[derive(Clone, Copy)]
+        struct Case<'a>(Rect, &'a [(f32, f32)]);
         let s3 = shared(&[1.0 / 3.0; 3], Orientation::Horizontal);
         let splits = [two(), s3, stacked(false, Orientation::Vertical)];
         let (gap, r) = (9.0, |x, w| Rect::new(x, 83.0, w, 728.0));
         let loc = |rect: Rect| Rect::new(0., 0., rect.w, rect.h);
-        let cases: &[((f32, f32), &[(f32, f32)])] = &[
-            ((9., 1132.), &[(9., 1131.95), (9., 1131.89), (9., 1130.9)]),
-            ((9., 1132.), &[(9.5, 1131.), (9., 763.)]),
-            ((9., 1133.), &[(9., 1132.89), (9., 764.)]),
-            ((9., 1134.), &[(9., 1133.89), (9., 765.)]),
-            (
-                (490.8, 321.2),
+        let cases = [
+            Case(r(9., 1132.), &[(9., 1131.95), (9., 1131.89), (9., 1130.9)]),
+            Case(r(9., 1132.), &[(9.5, 1131.), (9., 763.)]),
+            Case(r(9., 1133.), &[(9., 1132.89), (9., 764.)]),
+            Case(r(9., 1134.), &[(9., 1133.89), (9., 765.)]),
+            Case(
+                r(490.8, 321.2),
                 &[(490.734, 321.156), (460.8, 301.2), (269.4, 173.6)],
             ),
-            ((250.315, 400.8), &[(250.25, 400.69), (161.6, 253.2)]),
-            ((9., 785.), &[(9., 784.89), (9., 416.)]),
+            Case(r(250.315, 400.8), &[(250.25, 400.69), (161.6, 253.2)]),
+            Case(r(9., 785.), &[(9., 784.89), (9., 416.)]),
         ];
         for spec in RASTERS {
             let ras = raster(spec);
-            for &((nx, nw), pages) in cases {
-                let nat = r(nx, nw);
+            for Case(nat, pages) in cases {
                 for &(rx, rw) in pages {
                     let raw = r(rx, rw);
                     let s = quantize_held_card(raw, nat, None, gap, ras);

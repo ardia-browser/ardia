@@ -147,7 +147,7 @@ struct AttachedView {
     warming: bool,
     corner_radii: [f64; 4],
     corners: CornerShape,
-    responder: Option<objc2::rc::Weak<NSView>>,
+    responder: Option<*const AnyObject>,
     /// Keeps gestures over attached views reaching GPUI while any view is attached.
     _gesture_monitor: Option<Rc<GestureMonitor>>,
 }
@@ -443,23 +443,16 @@ impl NativeViews {
     }
 
     fn keep_responder(&mut self, id: NativeViewId, responder: *mut AnyObject) {
-        let Some(attached) = self.views.iter_mut().find(|attached| attached.id == id) else {
-            return;
-        };
-        let responder = responder.cast::<NSView>();
-        attached.responder = unsafe { Retained::retain(responder) }
-            .map(|responder| objc2::rc::Weak::from_retained(&responder));
+        if let Some(attached) = self.views.iter_mut().find(|attached| attached.id == id) {
+            attached.responder = (!responder.is_null()).then_some(responder.cast_const());
+        }
     }
 
     fn forget_kept_responder(&mut self, id: NativeViewId, declined: *mut AnyObject) -> bool {
         let Some(attached) = self.views.iter_mut().find(|attached| attached.id == id) else {
             return false;
         };
-        let kept = attached
-            .responder
-            .as_ref()
-            .and_then(objc2::rc::Weak::load)
-            .is_some_and(|kept| ptr::eq(Retained::as_ptr(&kept).cast::<AnyObject>(), declined));
+        let kept = attached.responder == Some(declined.cast_const());
         if kept {
             attached.responder = None;
         }
@@ -470,12 +463,11 @@ impl NativeViews {
         let attached = self.shown(id)?;
         let kept = attached
             .responder
-            .as_ref()
-            .and_then(objc2::rc::Weak::load)
-            .filter(|responder| unsafe {
-                let inside: bool = msg_send![&**responder, isDescendantOf: &*attached.view];
-                let field_editor: bool = msg_send![&**responder, isKindOfClass: class!(NSText)];
-                inside && !field_editor
+            .and_then(|responder| live_subview(&attached.view, responder))
+            .filter(|responder| {
+                let field_editor: bool =
+                    unsafe { msg_send![&**responder, isKindOfClass: class!(NSText)] };
+                !field_editor
             });
         Some(kept.unwrap_or_else(|| attached.view.clone()))
     }
@@ -2151,6 +2143,16 @@ fn may_take_input(
         }
         InputHolder::Window | InputHolder::Other => true,
     }
+}
+
+fn live_subview(view: &NSView, wanted: *const AnyObject) -> Option<Retained<NSView>> {
+    view.subviews().iter().find_map(|subview| {
+        if ptr::eq(Retained::as_ptr(&subview).cast::<AnyObject>(), wanted) {
+            Some(subview)
+        } else {
+            live_subview(&subview, wanted)
+        }
+    })
 }
 
 /// Records the view GPUI has focused and gives it keyboard input.

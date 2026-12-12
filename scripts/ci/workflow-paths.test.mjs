@@ -240,7 +240,7 @@ test("linux.yml skips a change made only of macOS sources, and still starts on c
   for (const path of ["crates/ardia-engine/src/macos/probe.mm", "crates/ardia-app/swift/translate/Probe.swift", "crates/ardia-app/src/probe_macos.rs", "crates/ardia-app/tests/macos_integration/probe.rs", "third_party/gpui/gpui_macos/src/probe.rs"]) {
     assert.ok(!matched(triggers, path), `${path} is macOS-only, so it doesn't start linux.yml`);
   }
-  for (const path of ["crates/ardia-app/src/webkit/probe.rs", "crates/ardia-app/src/probe.rs", "third_party/gpui/gpui_linux/src/probe.rs", "scripts/ci/free-disk.sh"]) {
+  for (const path of ["crates/ardia-app/src/webkit/probe.rs", "crates/ardia-webkit/src/probe.rs", "crates/ardia-app/src/probe.rs", "third_party/gpui/gpui_linux/src/probe.rs", "scripts/ci/free-disk.sh"]) {
     assert.ok(matched(triggers, path), `${path} builds into the Linux app, so it starts linux.yml`);
   }
   assert.match(workflow("linux.yml"), /^  push:\n    branches: \[main\]\n    paths: \*linux$/m);

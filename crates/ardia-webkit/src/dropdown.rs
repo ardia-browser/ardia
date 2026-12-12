@@ -889,8 +889,8 @@ mod tests {
     #[test]
     fn native_classes_match_their_protocols() {
         use objc2::ClassType as _;
-        crate::webkit::native_audit::assert_conforms(super::mac::RowView::class(), &[]);
-        crate::webkit::native_audit::assert_conforms(super::mac::ListView::class(), &[]);
+        crate::native_audit::assert_conforms(super::mac::RowView::class(), &[]);
+        crate::native_audit::assert_conforms(super::mac::ListView::class(), &[]);
     }
 
     use super::*;

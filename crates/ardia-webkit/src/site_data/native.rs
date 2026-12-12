@@ -101,11 +101,11 @@ fn store(profile: &str) -> Option<Retained<WKWebsiteDataStore>> {
     if private(profile) {
         return None;
     }
-    crate::webkit::page::store_for(profile, false)
+    crate::page::store_for(profile, false)
 }
 
 fn store_for_clear(profile: &str) -> Option<Retained<WKWebsiteDataStore>> {
-    crate::webkit::page::store_for(profile, private(profile))
+    crate::page::store_for(profile, private(profile))
 }
 
 fn partitioned(cookie: &NSHTTPCookie) -> bool {
@@ -254,7 +254,7 @@ pub fn read(
     read_with_cookie_completion(profile, domains, origins, || {}, Rc::new(|| true), || true)
 }
 
-pub(super) fn read_with_cookie_completion(
+pub fn read_with_cookie_completion(
     profile: &str,
     domains: &[String],
     origins: &[String],
@@ -507,7 +507,7 @@ pub fn write(
     write_tracked(profile, epoch, set, remove, storage, still, None)
 }
 
-pub(super) fn write_tracked(
+pub fn write_tracked(
     profile: &str,
     epoch: u64,
     set: Vec<PageCookie>,
@@ -1077,7 +1077,7 @@ mod tests {
     #[test]
     fn native_classes_match_their_protocols() {
         use objc2::ClassType as _;
-        crate::webkit::native_audit::assert_conforms(
+        crate::native_audit::assert_conforms(
             super::ReaderDelegate::class(),
             &[c"WKNavigationDelegate"],
         );

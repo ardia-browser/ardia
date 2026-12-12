@@ -59,7 +59,7 @@ mod mac {
     use objc2_web_kit::WKWebView;
 
     use super::{InspectorPanel, SAVING_SUFFIX};
-    use crate::webkit::{downloads, page};
+    use crate::{downloads, page};
 
     const SELECT_AFTER_SHOWING: Duration = Duration::from_millis(500);
 
@@ -183,7 +183,7 @@ mod mac {
         let visible = is_visible(&inspector);
         let closing = panel == InspectorPanel::Toggle && visible;
         if !closing {
-            crate::webkit::telemetry::note_webkit_count("devTools");
+            crate::telemetry::note_webkit_count("devTools");
         }
         if background() {
             log::info!("[webkit] Web Inspector (background mode, not shown): {panel:?}");
@@ -251,7 +251,7 @@ mod mac {
         placed
     }
 
-    pub(crate) fn write_file_in_background(
+    pub fn write_file_in_background(
         bytes: Vec<u8>,
         target: PathBuf,
         allow_replace: bool,
@@ -339,8 +339,8 @@ mod mac {
 #[cfg(target_os = "macos")]
 pub use mac::{print, print_web, save, show_inspector, web_archive};
 
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use mac::write_file_in_background;
+#[cfg(all(any(test, feature = "test-hooks"), target_os = "macos"))]
+pub use mac::write_file_in_background;
 
 #[cfg(not(target_os = "macos"))]
 pub fn print(_: &ardia_state::TabId) -> bool {

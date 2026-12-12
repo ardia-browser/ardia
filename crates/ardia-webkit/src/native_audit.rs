@@ -102,7 +102,7 @@ macro_rules! class {
 fn link_frameworks() {
     let _ = <objc2_web_kit::WKWebView as objc2::ClassType>::class();
     let _ = <objc2_app_kit::NSView as objc2::ClassType>::class();
-    let _ = crate::webkit::passkeys::entitled;
+    let _ = crate::passkeys::entitled;
 }
 
 fn message_sends(a: &mut Audit) {

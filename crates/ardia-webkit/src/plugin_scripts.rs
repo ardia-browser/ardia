@@ -11,13 +11,13 @@ use objc2_web_kit::{
 };
 use serde_json::Value;
 
-use crate::plugins::v3::scripts::WebKitScript;
-use crate::plugins::v3::style_shim::FRAME_HANDLER;
-use crate::plugins::v3::webkit_bridge::{
-    self, Answer as Outcome, Fence, FrameBook, HANDLER_NAME, Inbound, MAX_PENDING, STOPPED,
-    WebKitPlan, admits, subframe_styles, tracks_frames, world_name,
+use crate::answer::Answer;
+use crate::plugin_bridge::FRAME_HANDLER;
+use crate::plugin_bridge::WebKitScript;
+use crate::plugin_bridge::{
+    self as webkit_bridge, Answer as Outcome, Fence, FrameBook, HANDLER_NAME, Inbound, MAX_PENDING,
+    STOPPED, WebKitPlan, admits, subframe_styles, tracks_frames, world_name,
 };
-use crate::webkit::answer::Answer;
 
 type Reply = Answer<Result<String, String>>;
 
@@ -68,7 +68,7 @@ struct Owner {
     allow_private: bool,
     inbound: Option<Inbound>,
     frames: bool,
-    bridge_frames: Vec<crate::plugins::v3::scripts::Rule>,
+    bridge_frames: Vec<crate::plugin_bridge::Rule>,
 }
 
 #[derive(Default)]

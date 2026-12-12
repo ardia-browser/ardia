@@ -58,7 +58,7 @@ mod mac {
     use parking_lot::Mutex;
 
     use super::*;
-    use crate::notifications::{NotificationResponse, Responder, RichNotification};
+    use crate::notification::{NotificationResponse, Responder, RichNotification};
 
     static RESPONDER: Mutex<Option<Responder>> = Mutex::new(None);
     static PENDING: Mutex<Vec<crate::counted::Counted<NotificationResponse>>> =
@@ -326,7 +326,7 @@ mod mac {
     pub fn post_rich_reporting(
         note: &RichNotification,
         asked: &AtomicBool,
-        done: crate::notifications::PostDone,
+        done: crate::notification::PostDone,
     ) {
         post_rich_with(note, asked, Some(done));
     }
@@ -343,9 +343,9 @@ mod mac {
     fn post_rich_with(
         note: &RichNotification,
         asked: &AtomicBool,
-        done: Option<crate::notifications::PostDone>,
+        done: Option<crate::notification::PostDone>,
     ) {
-        use crate::notifications::{IconPosted, PostReport};
+        use crate::notification::{IconPosted, PostReport};
         let mut icon_posted = IconPosted::None;
         let mut done = done;
         if objc2::MainThreadMarker::new().is_some() {

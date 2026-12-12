@@ -42,7 +42,7 @@ pub fn frame_origin(protocol: &str, host: &str, port: isize) -> String {
     } else {
         format!("{scheme}://{bracketed}/")
     };
-    crate::webkit::site_settings::origin_of(&raw).unwrap_or_default()
+    crate::site_settings::origin_of(&raw).unwrap_or_default()
 }
 
 pub type Answerer = Arc<dyn Fn(&TabId, &UploadAsk) -> ArmedPanel + Send + Sync>;
@@ -338,7 +338,7 @@ pub(crate) mod mac {
             let panel = panel?;
             let _: () = msg_send![&*panel, setAllowsMultipleSelection: Bool::new(ask.multiple)];
             if offer_types(&panel, content_types(parameters), ask.directories) {
-                crate::webkit::telemetry::note_webkit_count("uploadFiltered");
+                crate::telemetry::note_webkit_count("uploadFiltered");
             }
             choose_kinds(&panel, ask.directories);
             let shown = panel.clone();

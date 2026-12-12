@@ -1,12 +1,13 @@
 use std::collections::{HashSet, VecDeque};
 
+use ardia_import_readers::{beneath::Folder, opened_file};
 use objc2::Message as _;
 use std::path::PathBuf;
 use std::sync::{Mutex as SafetyMutex, OnceLock as SafetyOnce};
 
-use crate::webkit::page_events::PageEvent;
-use crate::webkit::page_text::{self as text, Interstitial};
-use crate::webkit::{certs, downloads};
+use crate::page_events::PageEvent;
+use crate::page_text::{self as text, Interstitial};
+use crate::{certs, downloads};
 
 type Answered = Box<dyn FnOnce(isize, Option<String>)>;
 type Cancelled = Box<dyn FnOnce()>;
@@ -98,7 +99,7 @@ define_class!(
 
         #[unsafe(method(viewDidHide))]
         fn view_did_hide(&self) {
-            crate::webkit::telemetry::note_webkit_count("dialogHeldWhileHidden");
+            crate::telemetry::note_webkit_count("dialogHeldWhileHidden");
         }
     }
 );
@@ -280,7 +281,7 @@ impl DialogShade {
 
 struct FilePanelSlot {
     id: u64,
-    answer: crate::webkit::answer::SharedAnswer<Option<Vec<String>>>,
+    answer: crate::answer::SharedAnswer<Option<Vec<String>>>,
     panel: Option<Retained<AnyObject>>,
 }
 
@@ -447,7 +448,7 @@ pub fn close_main_pump() {
         drop(job.into_inner());
     }
     answer_parked_challenges();
-    crate::webkit::downloads::answer_waiting_destinations();
+    crate::downloads::answer_waiting_destinations();
     drain_on_exit();
     drop(closed);
 }
@@ -479,7 +480,7 @@ fn on_main(job: MainJob) {
     }
 }
 
-type ChallengeAnswer = crate::webkit::answer::Answer<Option<HeldTrust>>;
+type ChallengeAnswer = crate::answer::Answer<Option<HeldTrust>>;
 
 struct HeldTrust(*const OpaqueSecTrust);
 
@@ -1023,7 +1024,7 @@ fn cancel_dialogs(delegate: &PageDelegate) {
     if let Some(slot) = file_panel {
         slot.answer.give(None);
         if let Some(panel) = &slot.panel {
-            crate::webkit::file_panel::mac::dismiss(panel);
+            crate::file_panel::mac::dismiss(panel);
         }
     }
     for request in dropped {
@@ -1078,7 +1079,7 @@ fn script_alert(
         );
         return;
     }
-    let once = crate::webkit::answer::Answer::new((), move |()| handler.call(())).shared();
+    let once = crate::answer::Answer::new((), move |()| handler.call(())).shared();
     let again = once.clone();
     present_script(
         delegate,
@@ -1104,7 +1105,7 @@ fn script_confirm(
         handler.call((Bool::NO,));
         return;
     }
-    let once = crate::webkit::answer::Answer::new(false, move |ok: bool| {
+    let once = crate::answer::Answer::new(false, move |ok: bool| {
         handler.call((Bool::new(ok),));
     })
     .shared();
@@ -1134,11 +1135,11 @@ fn script_prompt(
         handler.call((std::ptr::null_mut(),));
         return;
     }
-    let once = crate::webkit::answer::Answer::new(None, move |answer: Option<String>| match answer
-        .map(|answer| ns(&answer))
-    {
-        Some(answer) => handler.call((Retained::as_ptr(&answer).cast_mut(),)),
-        None => handler.call((std::ptr::null_mut(),)),
+    let once = crate::answer::Answer::new(None, move |answer: Option<String>| {
+        match answer.map(|answer| ns(&answer)) {
+            Some(answer) => handler.call((Retained::as_ptr(&answer).cast_mut(),)),
+            None => handler.call((std::ptr::null_mut(),)),
+        }
     })
     .shared();
     let again = once.clone();
@@ -1165,16 +1166,15 @@ fn run_open_panel(
     frame: &AnyObject,
     handler: RcBlock<dyn Fn(*mut AnyObject)>,
 ) {
-    use crate::webkit::file_panel::{self, mac as panels};
-    let answer =
-        crate::webkit::answer::Answer::new(None, move |paths: Option<Vec<String>>| match paths {
-            Some(paths) => {
-                let urls = panels::file_urls(&paths);
-                handler.call((Retained::as_ptr(&urls).cast::<AnyObject>().cast_mut(),));
-            }
-            None => handler.call((std::ptr::null_mut(),)),
-        })
-        .shared();
+    use crate::file_panel::{self, mac as panels};
+    let answer = crate::answer::Answer::new(None, move |paths: Option<Vec<String>>| match paths {
+        Some(paths) => {
+            let urls = panels::file_urls(&paths);
+            handler.call((Retained::as_ptr(&urls).cast::<AnyObject>().cast_mut(),));
+        }
+        None => handler.call((std::ptr::null_mut(),)),
+    })
+    .shared();
     let tab = delegate.ivars().tab.borrow().clone();
     let live = tab.as_ref().is_some_and(|tab| {
         with_page(tab, |page| std::ptr::eq(&*page.delegate, delegate)).unwrap_or(false)
@@ -1187,7 +1187,7 @@ fn run_open_panel(
     }
     let mut ask = panels::ask_of(parameters, frame);
     ask.documents = Some(delegate.ivars().committed_document.get());
-    crate::webkit::telemetry::note_webkit_count("filePanel");
+    crate::telemetry::note_webkit_count("filePanel");
     match file_panel::armed(&tab, &ask) {
         ArmedPanel::Chose(paths) => return answer.give(file_panel::picks(paths, ask.multiple)),
         ArmedPanel::Cancel => return answer.give(None),
@@ -1308,8 +1308,8 @@ fn icon_data_url(app_path: &str) -> Option<String> {
 fn open_external(url: &str, from: Option<TabId>) {
     if background() {
         log::info!("[webkit] external URL (background mode, not opened)");
-        if crate::little_handoff::is_app_link(url) {
-            crate::little_handoff::app_link_opened_from(from);
+        if let Some(host) = crate::host::current() {
+            host.external_opened(url, from);
         }
         return;
     }
@@ -1320,8 +1320,8 @@ fn open_external(url: &str, from: Option<TabId>) {
         let workspace: Retained<AnyObject> = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
         msg_send![&*workspace, openURL: &*target]
     };
-    if opened && crate::little_handoff::is_app_link(url) {
-        crate::little_handoff::app_link_opened_from(from);
+    if opened && let Some(host) = crate::host::current() {
+        host.external_opened(url, from);
     }
 }
 
@@ -1424,8 +1424,8 @@ pub fn resolve_external(id: &str, open: bool, remember: bool) {
     open_external(&pending.url, pending.from);
 }
 
-#[cfg(test)]
-pub(crate) fn seed_external_ask_for_test(
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn seed_external_ask_for_test(
     id: &str,
     url: &str,
     grant: ExternalGrant,
@@ -1443,13 +1443,13 @@ pub(crate) fn seed_external_ask_for_test(
     );
 }
 
-#[cfg(test)]
-pub(crate) fn has_external_grant_for_test(grant: &ExternalGrant) -> bool {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn has_external_grant_for_test(grant: &ExternalGrant) -> bool {
     EXTERNAL_GRANTS.with(|g| g.borrow().contains(grant))
 }
 
-#[cfg(test)]
-pub(crate) fn has_pending_external_for_test(id: &str) -> bool {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn has_pending_external_for_test(id: &str) -> bool {
     PENDING_EXTERNAL.with(|p| p.borrow().contains_key(id))
 }
 
@@ -1466,8 +1466,7 @@ fn popup_origin(web: &WKWebView) -> Option<String> {
 fn popups_allowed(delegate: &PageDelegate, web: &WKWebView) -> bool {
     let profile = delegate.ivars().profile.borrow().clone();
     popup_origin(web).is_some_and(|origin| {
-        crate::webkit::site_answers::answer(&profile, &origin, crate::webkit::site_answers::POPUPS)
-            == Some(true)
+        crate::site_answers::answer(&profile, &origin, crate::site_answers::POPUPS) == Some(true)
     })
 }
 
@@ -1513,12 +1512,7 @@ pub fn open_blocked(tab: &TabId, popup_id: &str, always: bool) -> bool {
     };
     if always && let Some(origin) = popup_origin(&web) {
         let profile = delegate.ivars().profile.borrow().clone();
-        crate::webkit::site_answers::note(
-            &profile,
-            &origin,
-            crate::webkit::site_answers::POPUPS,
-            Some(true),
-        );
+        crate::site_answers::note(&profile, &origin, crate::site_answers::POPUPS, Some(true));
     }
     delegate.emit(WebKitEvent::OpenUrl {
         url: popup.url,
@@ -1793,8 +1787,8 @@ fn strict_decision(
         proceeds
     });
     if proceeds {
-        crate::webkit::content_rules::pass_strict(url, &store);
-        crate::webkit::telemetry::note_webkit_count("blockerStrictProceed");
+        crate::content_rules::pass_strict(url, &store);
+        crate::telemetry::note_webkit_count("blockerStrictProceed");
         unsafe {
             let _: () = msg_send![
                 delegate,
@@ -1813,7 +1807,7 @@ fn strict_decision(
                 .to_lowercase()
         })
         .filter(|host| !host.is_empty());
-    if !crate::webkit::content_rules::strict_blocks(url, initiator.as_deref(), &store) {
+    if !crate::content_rules::strict_blocks(url, initiator.as_deref(), &store) {
         return true;
     }
     show_strict_block(delegate, web, url);
@@ -1836,7 +1830,7 @@ fn show_strict_block(delegate: &PageDelegate, web: &WKWebView, url: &str) {
         let _: Option<Retained<AnyObject>> =
             msg_send![web, loadHTMLString: &*ns(&html), baseURL: base.as_deref()];
     }
-    crate::webkit::telemetry::note_webkit_count("blockerStrictBlocked");
+    crate::telemetry::note_webkit_count("blockerStrictBlocked");
     delegate.queue_navigation();
 }
 
@@ -2393,7 +2387,7 @@ pub const HISTORY_CLEAR_MARKERS_FAILED: &str = "webkit_history_clear_markers_fai
 pub const HISTORY_TRASH_EMPTIED_LATE: &str = "webkit_history_trash_emptied_late";
 const TRASH_MARK: &str = ".trash-";
 
-fn remove_entries(folder: &crate::plugins::beneath::Folder) -> std::io::Result<()> {
+fn remove_entries(folder: &Folder) -> std::io::Result<()> {
     for file in folder.all_names()? {
         let Some(info) = folder.entry(&file)? else {
             continue;
@@ -2409,7 +2403,7 @@ fn remove_entries(folder: &crate::plugins::beneath::Folder) -> std::io::Result<(
     Ok(())
 }
 
-fn remove_trash(parent: &crate::plugins::beneath::Folder, trash: &str) -> std::io::Result<()> {
+fn remove_trash(parent: &Folder, trash: &str) -> std::io::Result<()> {
     let Some(entry) = parent.entry(trash)? else {
         return Ok(());
     };
@@ -2426,7 +2420,7 @@ fn remove_trash(parent: &crate::plugins::beneath::Folder, trash: &str) -> std::i
 }
 
 fn empty_history_trash(tabs: &std::path::Path) -> std::io::Result<()> {
-    let root = match crate::plugins::beneath::Folder::open_read_only(tabs) {
+    let root = match Folder::open_read_only(tabs) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         root => root?,
     };
@@ -2750,7 +2744,7 @@ fn history_folder(profile: &str) -> Option<PathBuf> {
 fn history_parent(
     folder: &std::path::Path,
     create: bool,
-) -> std::io::Result<Option<(crate::plugins::beneath::Folder, String)>> {
+) -> std::io::Result<Option<(Folder, String)>> {
     let unnamed =
         || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a tab history folder");
     let name = folder
@@ -2763,13 +2757,12 @@ fn history_parent(
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(unnamed)?;
-    let root =
-        match crate::plugins::beneath::Folder::open_chosen(tabs.parent().ok_or_else(unnamed)?) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !create => {
-                return Ok(None);
-            }
-            root => root?,
-        };
+    let root = match Folder::open_chosen(tabs.parent().ok_or_else(unnamed)?) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !create => {
+            return Ok(None);
+        }
+        root => root?,
+    };
     let parent = match root.folder_at(tabs_name) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
             root.create_folder(tabs_name)?;
@@ -2808,7 +2801,7 @@ fn trash_name(name: &str) -> String {
     )
 }
 
-fn trash_live_history(parent: &crate::plugins::beneath::Folder, name: &str) -> bool {
+fn trash_live_history(parent: &Folder, name: &str) -> bool {
     parent
         .entry(name)
         .ok()
@@ -2818,9 +2811,9 @@ fn trash_live_history(parent: &crate::plugins::beneath::Folder, name: &str) -> b
 }
 
 fn clear_files(
-    own: &crate::plugins::beneath::Folder,
+    own: &Folder,
     since: Option<std::time::SystemTime>,
-    trash: Option<&crate::plugins::beneath::Folder>,
+    trash: Option<&Folder>,
 ) -> std::io::Result<()> {
     for file in own.all_names()? {
         let Some(info) = own.entry(&file)? else {
@@ -2846,7 +2839,7 @@ fn clear_files(
     Ok(())
 }
 
-fn empty_own_trash(parent: &crate::plugins::beneath::Folder, name: &str) -> Result<(), NotRemoved> {
+fn empty_own_trash(parent: &Folder, name: &str) -> Result<(), NotRemoved> {
     let own = format!("{name}{TRASH_MARK}");
     let mut left = Ok(());
     for trash in parent.all_names()? {
@@ -2993,8 +2986,8 @@ fn saved_history(folder: &std::path::Path, tab: &TabId) -> Option<(String, Vec<u
         return None;
     }
     let file = folder.join(text::hex_upper(tab.as_str()));
-    let crate::opened_file::Opened::File(handle, info) =
-        crate::opened_file::open(&file, crate::opened_file::Links::Follow)
+    let opened_file::Opened::File(handle, info) =
+        opened_file::open(&file, opened_file::Links::Follow)
     else {
         return None;
     };
@@ -3005,7 +2998,7 @@ fn saved_history(folder: &std::path::Path, tab: &TabId) -> Option<(String, Vec<u
     {
         return None;
     }
-    let data = crate::opened_file::read_limited(handle, 32 * 1024 * 1024)?;
+    let data = opened_file::read_limited(handle, 32 * 1024 * 1024)?;
     let saved = serde_json::from_slice::<serde_json::Value>(&data).ok()?;
     if !restorable_snapshot(folder, &saved) {
         return None;
@@ -3047,7 +3040,7 @@ fn restore_history(web: &WKWebView, delegate: &PageDelegate, spec: &PageSpec) ->
     }
     let restored = unsafe { web.backForwardList().currentItem() }.is_some();
     if restored {
-        crate::webkit::telemetry::note_webkit_count("historyRestored");
+        crate::telemetry::note_webkit_count("historyRestored");
     } else {
         start_loading(web, &spec.url);
     }
@@ -3535,7 +3528,7 @@ mod security {
         if !result.is_null() {
             unsafe { CFRelease(result) };
         }
-        crate::webkit::page_text::error_names(&failing, true)
+        crate::page_text::error_names(&failing, true)
     }
 
     pub fn extended_validation(trust: usize) -> bool {
@@ -4709,13 +4702,12 @@ mod challenge_tests {
             let shown = Rc::new(std::cell::Cell::new(-1));
             let answer = shown.clone();
             assert!(
-                crate::webkit::permissions::hold_display(&tab, Box::new(move |d| answer.set(d)))
-                    .is_ok()
+                crate::permissions::hold_display(&tab, Box::new(move |d| answer.set(d))).is_ok()
             );
             drain_on_exit();
             assert_eq!(shown.get(), -1);
-            assert!(crate::webkit::permissions::answer_display(&tab, None));
-            assert_eq!(shown.get(), crate::webkit::permissions::DISPLAY_DENY);
+            assert!(crate::permissions::answer_display(&tab, None));
+            assert_eq!(shown.get(), crate::permissions::DISPLAY_DENY);
         })
         .join()
         .unwrap();

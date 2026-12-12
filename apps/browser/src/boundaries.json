@@ -428,7 +428,7 @@
       "checks": [
         "engine/ardiacore/src/ardia/core/ac_context_menu.mm#void UseHostLinkToCopy",
         "crates/ardia-engine/src/policy.rs#pub fn answer_json",
-        "crates/ardia-app/src/webkit/link_menu.rs#pub fn page_menu_link_copy",
+        "crates/ardia-webkit/src/link_menu.rs#pub fn page_menu_link_copy",
         "crates/ardia-app/src/webkit/link_menu.rs#fn chromium_copy_link_address_asks_the_app_and_gets_the_clean_link"
       ]
     },
@@ -438,9 +438,9 @@
       "guard": "Save Video Frame As\u2026 takes the video's address from WebKit's hit test and the frame from a canvas script in Ardia's isolated world: the suggested name keeps only the address's last path segment, percent-decoded, with separators, colons and control characters replaced, leading dots trimmed and its length capped, falling back to Video Frame; only a data:image/png;base64 answer is decoded and written, and only to the file the user picks in the save sheet",
       "detected": false,
       "checks": [
-        "crates/ardia-app/src/context_menu_share.rs#pub fn file_stem",
-        "crates/ardia-app/src/webkit/context_menu.rs#pub fn frame_file_name",
-        "crates/ardia-app/src/webkit/context_menu.rs#pub fn png_of_data_url",
+        "crates/ardia-webkit/src/context_menu.rs#pub fn file_stem",
+        "crates/ardia-webkit/src/context_menu.rs#pub fn frame_file_name",
+        "crates/ardia-webkit/src/context_menu.rs#pub fn png_of_data_url",
         "crates/ardia-app/src/context_menu_share.rs#fn shared_images_get_a_safe_name_and_only_the_newest_stay",
         "crates/ardia-app/src/webkit/context_menu.rs#fn the_shared_hostile_inputs_give_a_plain_png_name_and_decode_only_png_data_urls"
       ]
@@ -1617,48 +1617,48 @@
       "detected": false
     },
     {
-      "id": "rust-webkit-handler:ardia-app/src/webkit/content_rules/scripts.rs",
+      "id": "rust-webkit-handler:ardia-webkit/src/content_rules/scripts.rs",
       "source": "page",
       "guard": "The content blocker's cosmetic lookup (a reply handler in its own content world): lookup_request takes only a dictionary whose hostnames and entities are arrays of at most 64 and 256 strings of at most 255 UTF-16 units each, and anything missing, oversized or of another type gets no reply and never reaches CosmeticIndex::lookup; the reply holds only selectors from the installed lists",
       "checks": [
-        "crates/ardia-app/src/webkit/content_rules/scripts.rs#pub fn lookup_request",
-        "crates/ardia-app/src/webkit/content_rules/scripts.rs#the_cosmetic_lookup_takes_only_short_lists_of_short_strings"
+        "crates/ardia-webkit/src/content_rules/scripts.rs#pub fn lookup_request",
+        "crates/ardia-webkit/src/content_rules/scripts.rs#the_cosmetic_lookup_takes_only_short_lists_of_short_strings"
       ],
       "count": 1
     },
     {
-      "id": "rust-webkit-handler:ardia-app/src/webkit/page.rs",
+      "id": "rust-webkit-handler:ardia-webkit/src/page.rs",
       "source": "page",
       "guard": "route_message hands service kinds to webkit::services::route, then takes only a main-frame body of at most 64 KiB (message_json) that page_message parses as the icons kind (http and https links, at most 16) or the theme kind (an uppercase #RRGGBB colour with a meta, header or background source, else the reported theme is cleared), and a theme never from a document committed as an error page; everything else is dropped",
       "checks": [
-        "crates/ardia-app/src/webkit/page.rs#fn route_message",
-        "crates/ardia-app/src/webkit/page.rs#pub fn page_message"
+        "crates/ardia-webkit/src/page.rs#fn route_message",
+        "crates/ardia-webkit/src/page.rs#pub fn page_message"
       ],
       "count": 1
     },
     {
-      "id": "rust-webkit-handler:ardia-app/src/webkit/plugin_scripts.rs",
+      "id": "rust-webkit-handler:ardia-webkit/src/plugin_scripts.rs",
       "source": "plugin-extension",
       "guard": "The WebKit plugin script bridge (a reply handler named ardiaPluginBridge): it is added only in a running plugin's own isolated content world (ardia-plugin:<id>), never the page world, so only that plugin's ISOLATED scripts reach it, and only on web views whose controller is not private unless the plugin holds the private windows grant. received maps the world name back to its owner (owner_of_world), page_frame takes only a JSON text of at most 1 MiB that is a send or a request with a 1 to 128 byte topic and no control characters, the source is forced to content, at most 256 requests per plugin wait for an answer and each is answered exactly once (an Answer gives the fallback when the plugin stops); replies go only to the request id the same owner made",
       "checks": [
-        "crates/ardia-app/src/webkit/plugin_scripts.rs#fn received(",
-        "crates/ardia-app/src/plugins/v3/webkit_bridge.rs#pub fn page_frame(",
-        "crates/ardia-app/src/plugins/v3/webkit_bridge.rs#pub fn admits(",
-        "crates/ardia-app/src/plugins/v3/webkit_bridge.rs#pub fn owner_of_world(",
-        "crates/ardia-app/src/plugins/v3/webkit_bridge.rs#MAX_PENDING",
+        "crates/ardia-webkit/src/plugin_scripts.rs#fn received(",
+        "crates/ardia-webkit/src/plugin_bridge.rs#pub fn page_frame(",
+        "crates/ardia-webkit/src/plugin_bridge.rs#pub fn admits(",
+        "crates/ardia-webkit/src/plugin_bridge.rs#pub fn owner_of_world(",
+        "crates/ardia-webkit/src/plugin_bridge.rs#MAX_PENDING",
         "crates/ardia-app/src/plugins/v3/webkit_bridge.rs#the_webkit_bridge_reaches_only_isolated_scripts_and_validates_frames"
       ],
       "count": 1
     },
     {
-      "id": "rust-webkit-handler:ardia-app/src/webkit/services.rs",
+      "id": "rust-webkit-handler:ardia-webkit/src/services.rs",
       "source": "page",
       "guard": "The autofill and services handler: forward parses the body with message_json (at most 64 KiB) and parse_body, takes only OWNED_KINDS unless it came through the autofill world, routes each kind only to the tab that owns the web view (owner_of), and validates pip messages through webkit::media::pip_report so active is a boolean and ended/unloaded are absent or booleans before mutating AutoPip or media.book",
       "checks": [
-        "crates/ardia-app/src/webkit/services.rs#pub fn parse_body",
-        "crates/ardia-app/src/webkit/services.rs#pub const OWNED_KINDS",
-        "crates/ardia-app/src/webkit/services.rs#fn forward(",
-        "crates/ardia-app/src/webkit/media.rs#pub fn pip_report",
+        "crates/ardia-webkit/src/services.rs#pub fn parse_body",
+        "crates/ardia-webkit/src/services.rs#pub const OWNED_KINDS",
+        "crates/ardia-webkit/src/services.rs#fn forward(",
+        "crates/ardia-webkit/src/media.rs#pub fn pip_report",
         "crates/ardia-app/src/webkit/media.rs#hostile_pip_ended_and_unloaded_messages_do_not_mutate_state"
       ],
       "count": 1
@@ -2733,12 +2733,12 @@
       "detected": false
     },
     {
-      "id": "rust-webkit-open-panel:ardia-app/src/webkit/file_panel.rs",
+      "id": "rust-webkit-open-panel:ardia-webkit/src/file_panel.rs",
       "source": "page",
       "guard": "A WebKit page's file chooser: only the tab in front whose live page owns the delegate is answered, one panel at a time; the page's accept list is read through respondsToSelector, taken only if it is an NSArray, and only its NSString items, which accepted() trims, lowercases and maps to UTType; an automation arm answers only the eligible non-Peek, non-private tab it was staged for, and never a folder chooser",
       "checks": [
-        "crates/ardia-app/src/webkit/file_panel.rs#pub fn accepted",
-        "crates/ardia-app/src/webkit/page_safety.rs#fn run_open_panel",
+        "crates/ardia-webkit/src/file_panel.rs#pub fn accepted",
+        "crates/ardia-webkit/src/page_safety.rs#fn run_open_panel",
         "crates/ardia-app/src/control_ops/files.rs#pub fn answer_armed_webkit_panel"
       ],
       "detected": false
@@ -2969,7 +2969,7 @@
       "source": "plugin",
       "guard": "Linux opens descendants beneath a held folder with openat2 and refuses symbolic links and mount crossings. Windows opens plain names relative to a held handle, refuses named streams and every reparse point that can redirect (links, junctions and any tag other than a cloud-file placeholder), reopens a cloud-file placeholder through its own validated handle so reading it hydrates the same file, and applies the same size limits as the other platforms.",
       "checks": [
-        "crates/ardia-app/src/plugins/beneath.rs#fn open_relative",
+        "crates/ardia-import-readers/src/beneath.rs#fn open_relative",
         "crates/ardia-app/src/plugins/beneath_windows.rs#fn entry",
         "crates/ardia-app/src/plugins/beneath_windows.rs#fn name_utf16"
       ],
@@ -3412,16 +3412,16 @@
       "source": "plugin",
       "guard": "Userscripts and userstyles from contributes.scripts, contributes.styles and ardia/scripts need capabilities.scripts, and every match pattern must be an http, https or * scheme with a host of letters, digits, dots and dashes (optionally *. or a port) and a path, so file:, chrome:, chrome-untrusted:, devtools:, ardia:, chrome-extension: and <all_urls> are refused. Runtime registrations must use a pattern the manifest lists (or any web site when capabilities.scripts is true), patterns hold at most 16 wildcards, ids are 1 to 64 letters, digits, dashes or underscores and unique among scripts and among styles, code and css are at most 1 MB each and 8 MB in all, at most 32 scripts and 32 styles. Plugin files are read with read_plugin_file (no symbolic link anywhere on the path, 1 MB cap). The synthesized extension lives in <data>/PluginExtensions/<plugin>/_ardia_scripts outside Chromium's Scripts folder; its styles are tagged <style> elements managed by an isolated content script that removes them when the extension reloads or unloads. WebKit tabs get the same scripts guarded by a linear-time matcher built from the validated patterns (literal scheme, host and port checks and indexOf over the path's literal segments, never a regular expression), in a per-plugin content world unless the script asks for MAIN, and an iframe's bridge registration is its own user script under the same URL guard and injection time so plugin code keeps a clean lexical scope; every WebKit update carries its plugin instance's generation and one older than the last applied or cleared update is dropped, and every script and style is removed when the plugin stops; plugin messages reach only iframes whose URL matches an isolated allFrames script, kept in their own 256-frame list so unmatched iframes can never push them out",
       "checks": [
-        "crates/ardia-app/src/plugins/v3/contributions.rs#pub fn valid_match(",
+        "crates/ardia-webkit/src/url_match.rs#pub fn valid_match(",
         "crates/ardia-app/src/plugins/v3/scripts.rs#pub fn allowed(",
-        "crates/ardia-app/src/plugins/v3/url_match.rs#pub fn compile(",
-        "crates/ardia-app/src/plugins/v3/url_match.rs#pub fn matches_url(",
-        "crates/ardia-app/src/plugins/v3/webkit_bridge.rs#pub fn frame_matches(",
-        "crates/ardia-app/src/plugins/v3/contributions.rs#MAX_MATCH_STARS",
-        "crates/ardia-app/src/plugins/v3/webkit_bridge.rs#pub fn admit(",
+        "crates/ardia-webkit/src/url_match.rs#pub fn compile(",
+        "crates/ardia-webkit/src/url_match.rs#pub fn matches_url(",
+        "crates/ardia-webkit/src/plugin_bridge.rs#pub fn frame_matches(",
+        "crates/ardia-webkit/src/url_match.rs#MAX_MATCH_STARS",
+        "crates/ardia-webkit/src/plugin_bridge.rs#pub fn admit(",
         "crates/ardia-app/src/plugins/v3/scripts.rs#MAX_TOTAL_BYTES",
         "crates/ardia-app/src/plugins/v3/staging.rs#pub fn read_plugin_file(",
-        "crates/ardia-app/src/webkit/plugin_scripts.rs#pub fn set("
+        "crates/ardia-webkit/src/plugin_scripts.rs#pub fn set("
       ],
       "detected": false
     },

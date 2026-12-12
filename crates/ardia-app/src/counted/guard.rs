@@ -710,25 +710,32 @@ fn test_only(relative: &str) -> bool {
         || relative.contains("/tests/")
 }
 
-pub(super) fn crate_continuations(root: &Path) -> Vec<String> {
-    let mut files = Vec::new();
-    sources(root, &mut files);
+fn scan_sources(root: &Path, scan: fn(&str, &str) -> Vec<String>) -> Vec<String> {
+    let webkit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ardia-webkit/src");
     let mut found = Vec::new();
-    for file in files {
-        let relative = file
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
-        if test_only(&relative) {
-            continue;
+    for (prefix, dir) in [("", root), ("webkit/", webkit.as_path())] {
+        let mut files = Vec::new();
+        sources(dir, &mut files);
+        for file in files {
+            let path = file
+                .strip_prefix(dir)
+                .expect("source below crate root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let relative = format!("{prefix}{path}");
+            if test_only(&relative) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).expect("read Rust source");
+            found.extend(scan(&relative, &text));
         }
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        found.extend(raw_continuations(&relative, &text));
     }
     found.sort();
     found
+}
+
+pub(super) fn crate_continuations(root: &Path) -> Vec<String> {
+    scan_sources(root, raw_continuations)
 }
 
 fn tally<'a>(keys: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
@@ -892,24 +899,7 @@ pub(super) fn raw_queues(file: &str, text: &str) -> Vec<String> {
 }
 
 pub(super) fn crate_queues(root: &Path) -> Vec<String> {
-    let mut files = Vec::new();
-    sources(root, &mut files);
-    let mut found = Vec::new();
-    for file in files {
-        let relative = file
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
-        if test_only(&relative) {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        found.extend(raw_queues(&relative, &text));
-    }
-    found.sort();
-    found
+    scan_sources(root, raw_queues)
 }
 
 #[test]
@@ -1064,24 +1054,7 @@ pub(super) fn raw_samples(file: &str, text: &str) -> Vec<String> {
 }
 
 pub(super) fn crate_samples(root: &Path) -> Vec<String> {
-    let mut files = Vec::new();
-    sources(root, &mut files);
-    let mut found = Vec::new();
-    for file in files {
-        let relative = file
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
-        if test_only(&relative) {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        found.extend(raw_samples(&relative, &text));
-    }
-    found.sort();
-    found
+    scan_sources(root, raw_samples)
 }
 
 #[test]

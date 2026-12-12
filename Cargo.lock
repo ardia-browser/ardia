@@ -293,6 +293,7 @@ dependencies = [
  "ardia-theme",
  "ardia-ui",
  "ardia-update-core",
+ "ardia-webkit",
  "async-io",
  "base64 0.22.1",
  "block2 0.6.2",
@@ -530,7 +531,10 @@ dependencies = [
 name = "ardia-telemetry"
 version = "0.3.0"
 dependencies = [
+ "futures",
  "libc",
+ "log",
+ "objc2 0.6.5",
  "parking_lot",
  "proptest",
  "regex",
@@ -587,6 +591,36 @@ name = "ardia-update-core"
 version = "0.1.0"
 dependencies = [
  "ardia-crypto",
+]
+
+[[package]]
+name = "ardia-webkit"
+version = "0.3.0"
+dependencies = [
+ "ardia-engine",
+ "ardia-import-readers",
+ "ardia-profile",
+ "ardia-state",
+ "ardia-telemetry",
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "flate2",
+ "futures",
+ "libc",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-uniform-type-identifiers",
+ "objc2-web-kit",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "url",
+ "uuid",
 ]
 
 [[package]]

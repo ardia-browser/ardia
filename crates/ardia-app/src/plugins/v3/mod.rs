@@ -35,7 +35,7 @@ pub mod style_shim;
 pub mod suspension;
 pub mod themes;
 pub mod ui;
-pub mod url_match;
+pub use ardia_webkit::url_match;
 pub mod webkit_bridge;
 
 #[cfg(test)]

@@ -1122,7 +1122,7 @@ mod tests {
         let url = "https://strict.example/page";
         pass_strict(url, "private@ending");
         pass_strict(url, "ending");
-        crate::webkit::page::end_private_session("ending");
+        crate::page::end_private_session("ending");
         assert!(!passed(url, "private@ending"));
         assert!(passed(url, "ending"));
     }

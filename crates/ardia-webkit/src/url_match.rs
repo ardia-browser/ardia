@@ -1,6 +1,62 @@
 use serde_json::{Value, json};
 
-use super::contributions::valid_match;
+pub const MAX_PATTERN_BYTES: usize = 512;
+pub const MAX_MATCH_STARS: usize = 16;
+
+fn valid_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && label
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+pub fn valid_site(site: &str) -> bool {
+    let bare = site.strip_prefix("*.").unwrap_or(site);
+    !bare.is_empty() && bare.len() <= 253 && bare.split('.').all(valid_label)
+}
+
+fn valid_host_pattern(host: &str) -> bool {
+    if host == "*" {
+        return true;
+    }
+    let host = match host.rsplit_once(':') {
+        Some((name, port)) => {
+            let port_ok = port == "*"
+                || (!port.is_empty()
+                    && port.len() <= 5
+                    && port.chars().all(|c| c.is_ascii_digit()));
+            if !port_ok {
+                return false;
+            }
+            name
+        }
+        None => host,
+    };
+    valid_site(host)
+}
+
+pub fn valid_match(pattern: &str) -> bool {
+    if pattern.is_empty()
+        || pattern.len() > MAX_PATTERN_BYTES
+        || pattern.matches('*').count() > MAX_MATCH_STARS
+        || pattern.chars().any(|c| {
+            c.is_control() || c.is_whitespace() || matches!(c, '\\' | '"' | '\'' | '<' | '>' | '`')
+        })
+    {
+        return false;
+    }
+    let Some((scheme, rest)) = pattern.split_once("://") else {
+        return false;
+    };
+    if !matches!(scheme, "http" | "https" | "*") {
+        return false;
+    }
+    let Some(slash) = rest.find('/') else {
+        return false;
+    };
+    valid_host_pattern(&rest[..slash])
+}
 
 pub const MATCHER_JS: &str = r#"((rules, href) => {
   let url;
@@ -166,7 +222,6 @@ pub fn test_js(include: &[String], exclude: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::v3::contributions::MAX_MATCH_STARS;
 
     #[test]
     fn match_patterns_compile_to_literal_segments() {

@@ -392,7 +392,7 @@ mod mac {
         if let Some(host) = RESUME_HOSTS.with(|h| h.borrow().get(&key).cloned()) {
             return Some(host);
         }
-        let store = crate::webkit::page::store_for(profile, private)?;
+        let store = crate::page::store_for(profile, private)?;
         let host = unsafe {
             let configuration = objc2_web_kit::WKWebViewConfiguration::new(mtm);
             configuration.setWebsiteDataStore(&store);
@@ -411,7 +411,7 @@ mod mac {
             let mut hosts = hosts.borrow_mut();
             let before = hosts.len();
             hosts.retain(|(profile, private), _| {
-                !*private || crate::webkit::page::private_base(profile) != base
+                !*private || crate::page::private_base(profile) != base
             });
             before - hosts.len()
         })
@@ -699,11 +699,10 @@ mod mac {
         })
         .unwrap_or_default();
         let fallback = downloads_folder();
-        let reply =
-            crate::webkit::answer::Answer::new(None, move |file: Option<PathBuf>| match file {
-                Some(file) => handler.call((Retained::as_ptr(&file_url(&file)).cast_mut(),)),
-                None => handler.call((std::ptr::null_mut(),)),
-            });
+        let reply = crate::answer::Answer::new(None, move |file: Option<PathBuf>| match file {
+            Some(file) => handler.call((Retained::as_ptr(&file_url(&file)).cast_mut(),)),
+            None => handler.call((std::ptr::null_mut(),)),
+        });
         let accept = move |target: Option<PathBuf>, replacing: bool| {
             let done = with_item(&key, |item| item.phase.is_done()).unwrap_or(true);
             if done {
@@ -1258,7 +1257,7 @@ mod tests {
     #[test]
     fn native_classes_match_their_protocols() {
         use objc2::ClassType as _;
-        crate::webkit::native_audit::assert_signatures(
+        crate::native_audit::assert_signatures(
             super::mac::DownloadDelegate::class(),
             &[
                 (

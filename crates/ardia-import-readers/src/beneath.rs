@@ -5,8 +5,18 @@ use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use super::os_fs::{EntryKind, EntryStamp};
-use crate::posix::clear_errno;
+use super::{EntryKind, EntryStamp};
+
+pub fn clear_errno() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        *libc::__error() = 0;
+    }
+    #[cfg(not(target_os = "macos"))]
+    unsafe {
+        *libc::__errno_location() = 0;
+    }
+}
 
 pub struct Folder {
     fd: OwnedFd,

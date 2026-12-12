@@ -399,7 +399,7 @@ mod tests {
     #[test]
     fn native_classes_match_their_protocols() {
         use objc2::ClassType as _;
-        crate::webkit::native_audit::assert_conforms(
+        crate::native_audit::assert_conforms(
             super::scripts::Lookup::class(),
             &[c"WKScriptMessageHandlerWithReply"],
         );

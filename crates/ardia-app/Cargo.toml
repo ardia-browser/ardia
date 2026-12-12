@@ -25,6 +25,7 @@ ardia-profile.workspace = true
 ardia-shell.workspace = true
 ardia-import-core.workspace = true
 ardia-import-readers.workspace = true
+ardia-webkit.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 anyhow.workspace = true
@@ -71,7 +72,6 @@ objc2-av-foundation = { version = "0.3.2", default-features = false, features = 
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVPixelBuffer", "CVPixelBufferPool", "CVBuffer", "CVImageBuffer", "CVReturn", "CVPixelFormatDescription"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMBase"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFCGTypes"] }
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKWebViewConfiguration", "WKURLSchemeHandler", "WKURLSchemeTask", "WKUserContentController", "WKUserScript", "WKScriptMessage", "WKScriptMessageHandler", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigationAction", "WKFrameInfo", "WKSecurityOrigin", "WKPreferences", "WKNavigation", "WKWebpagePreferences", "WKContentRuleList", "WKContentRuleListStore", "WKUIDelegate", "WKWindowFeatures", "WKBackForwardList", "WKBackForwardListItem", "WKFindConfiguration", "WKFindResult", "WKContentWorld", "WKNavigationResponse", "WKSnapshotConfiguration", "WKWebsiteDataRecord", "WKHTTPCookieStore", "WKPDFConfiguration", "WKScriptMessageHandlerWithReply", "objc2-core-foundation"] }
 
 [features]
 test-build = []
@@ -79,6 +79,7 @@ attached-harness = ["gpui_platform/x11"]
 
 [dev-dependencies]
 ardia-import-readers = { workspace = true, features = ["test-hooks"] }
+ardia-webkit = { workspace = true, features = ["test-hooks"] }
 tempfile = "3"
 ed25519-dalek = { version = "2", default-features = false }
 proptest = "1"
@@ -112,6 +113,7 @@ raw-window-handle = "0.6"
 x11rb = { version = "0.13.1", features = ["allow-unsafe-code", "xtest"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKNavigationAction", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences"] }
 gpui_macos = { workspace = true, features = ["font-kit"] }
 
 [[test]]

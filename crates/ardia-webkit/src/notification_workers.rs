@@ -1,5 +1,15 @@
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkerNote {
+    pub profile: String,
+    pub origin: String,
+    pub title: String,
+    pub body: String,
+    pub tag: String,
+    pub silent: bool,
+}
+
 pub const WORKERS_KEPT: usize = 200;
 
 pub fn shared_policy(
@@ -35,8 +45,8 @@ mod mac {
     use objc2_web_kit::{WKWebView, WKWebsiteDataStore};
 
     use super::*;
-    use crate::webkit::notifications::{self, WorkerNote};
-    use crate::webkit::site_answers::{self, NOTIFICATIONS};
+
+    use crate::site_answers::{self, NOTIFICATIONS};
 
     pub struct WorkerIvars {
         profile: String,
@@ -163,7 +173,7 @@ mod mac {
     }
 
     pub fn attach_workers(store: &WKWebsiteDataStore, profile: &str) {
-        if crate::webkit::site_settings::is_private(profile) {
+        if crate::site_settings::is_private(profile) {
             return;
         }
         let key = std::ptr::from_ref(store) as usize;
@@ -182,7 +192,9 @@ mod mac {
         for origin in decided {
             announce_policy(profile, &origin);
         }
-        notifications::prime(profile);
+        if let Some(host) = crate::host::current() {
+            host.prime(profile);
+        }
     }
 
     fn worker_profiles() -> HashSet<String> {
@@ -247,7 +259,7 @@ mod mac {
         {
             managers.push(manager);
         }
-        if let Some(web) = crate::webkit::page::any_web() {
+        if let Some(web) = crate::page::any_web() {
             let configuration = unsafe { web.configuration() };
             let pool: Option<Retained<AnyObject>> =
                 unsafe { msg_send![&*configuration, processPool] };
@@ -327,8 +339,7 @@ mod mac {
             .map(|s| s.to_string());
         let (Some(dictionary), Some(origin)) = (
             dictionary,
-            url.as_deref()
-                .and_then(crate::webkit::site_settings::origin_of),
+            url.as_deref().and_then(crate::site_settings::origin_of),
         ) else {
             return;
         };
@@ -344,51 +355,57 @@ mod mac {
             silent,
         };
         let store = Weak::from_retained(&store.retain());
-        notifications::worker_notification(note, move |note, wire| {
-            ORDER.with(|order| order.set(order.get() + 1));
-            let order = ORDER.with(Cell::get);
-            let replaced: Option<String> = if note.tag.is_empty() {
-                None
-            } else {
-                SHOWN.with(|shown| {
-                    shown
-                        .borrow()
-                        .iter()
-                        .find(|(_, w)| {
-                            w.profile == note.profile
-                                && w.origin == note.origin
-                                && w.tag == note.tag
-                        })
-                        .map(|(id, _)| id.clone())
-                })
-            };
-            if let Some(replaced) = &replaced {
-                SHOWN.with(|shown| shown.borrow_mut().remove(replaced));
-            }
-            SHOWN.with(|shown| {
-                let mut shown = shown.borrow_mut();
-                shown.insert(
-                    wire.to_owned(),
-                    WorkerShown {
-                        profile: note.profile.clone(),
-                        origin: note.origin.clone(),
-                        tag: note.tag.clone(),
-                        notification: dictionary.clone(),
-                        order,
-                        store: store.clone(),
-                    },
-                );
-                if shown.len() > WORKERS_KEPT
-                    && let Some(oldest) = shown
-                        .iter()
-                        .min_by_key(|(_, w)| w.order)
-                        .map(|(id, _)| id.clone())
-                {
-                    shown.remove(&oldest);
+        let Some(host) = crate::host::current() else {
+            return;
+        };
+        host.worker_notification(
+            note,
+            Box::new(move |note, wire| {
+                ORDER.with(|order| order.set(order.get() + 1));
+                let order = ORDER.with(Cell::get);
+                let replaced: Option<String> = if note.tag.is_empty() {
+                    None
+                } else {
+                    SHOWN.with(|shown| {
+                        shown
+                            .borrow()
+                            .iter()
+                            .find(|(_, w)| {
+                                w.profile == note.profile
+                                    && w.origin == note.origin
+                                    && w.tag == note.tag
+                            })
+                            .map(|(id, _)| id.clone())
+                    })
+                };
+                if let Some(replaced) = &replaced {
+                    SHOWN.with(|shown| shown.borrow_mut().remove(replaced));
                 }
-            });
-            replaced
-        });
+                SHOWN.with(|shown| {
+                    let mut shown = shown.borrow_mut();
+                    shown.insert(
+                        wire.to_owned(),
+                        WorkerShown {
+                            profile: note.profile.clone(),
+                            origin: note.origin.clone(),
+                            tag: note.tag.clone(),
+                            notification: dictionary.clone(),
+                            order,
+                            store: store.clone(),
+                        },
+                    );
+                    if shown.len() > WORKERS_KEPT
+                        && let Some(oldest) = shown
+                            .iter()
+                            .min_by_key(|(_, w)| w.order)
+                            .map(|(id, _)| id.clone())
+                    {
+                        shown.remove(&oldest);
+                    }
+                });
+                replaced
+            }),
+        );
     }
 
     fn open_worker_window(
@@ -399,9 +416,11 @@ mod mac {
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return None;
         }
-        let (held, web) = crate::webkit::page::hold_worker_window(profile, url)?;
-        if !notifications::open_worker_window(profile, origin, &held, url) {
-            crate::webkit::page::drop_held(&held);
+        let (held, web) = crate::page::hold_worker_window(profile, url)?;
+        if !crate::host::current()
+            .is_some_and(|host| host.open_worker_window(profile, origin, &held, url))
+        {
+            crate::page::drop_held(&held);
             return None;
         }
         Some(web)
@@ -428,7 +447,7 @@ mod mac {
         let done = RcBlock::new(move |delivered: Bool| {
             let _counting = carried.enter();
             if delivered.as_bool() && click {
-                notifications::count("workerClick");
+                crate::telemetry::note_webkit_count("workerClick");
             }
         });
         unsafe {
@@ -514,11 +533,7 @@ mod mac {
         let dictionary: Option<Retained<NSDictionary>> =
             unsafe { msg_send![&*made, dictionaryRepresentation] };
         if let Some(dictionary) = dictionary {
-            deliver(
-                action,
-                &dictionary,
-                crate::webkit::page::store_for(profile, false),
-            );
+            deliver(action, &dictionary, crate::page::store_for(profile, false));
         }
     }
 

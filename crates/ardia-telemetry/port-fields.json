@@ -296,6 +296,7 @@
     "usage_counts.command_bar_swipes_through": "Trackpad scroll gestures (any direction) that began over the window while the command bar was open and were let through to what is underneath, such as the sidebar or address field swipes",
     "usage_counts.config_settings_kept_your_choice": "Config folder changes that left a setting chosen in Settings alone because config.json's settings hadn't changed since they were last applied",
     "usage_counts.content_blocker_windows_closed": "Hidden windows of the content blocker that the engine reported closed after Ardia asked",
+    "usage_counts.context_menu_image_searches": "Searches run from an image's context menu item Search <default engine> for Image, offered only when the default engine is Google, Bing or Yandex",
     "usage_counts.context_menu_selection_searches": "Searches run from the page context menu's Search <default engine> for <selection> item, which now names and uses the default search engine",
     "usage_counts.control_linux_peer_unhashed": "Linux programs that asked to control Ardia whose executable couldn't be read and hashed (deleted, replaced, unreadable, too large or changed while read), so the doorbell could only offer Allow Once; never counts a path, name or pid",
     "usage_counts.copy_url_shortcut_hints": "Times copying the whole, unedited page address out of the address bar showed the toast that teaches the Copy URL shortcut, never the address itself",

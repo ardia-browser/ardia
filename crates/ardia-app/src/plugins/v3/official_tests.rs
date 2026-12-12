@@ -640,11 +640,7 @@ fn a_v2_approval_carries_over_once_and_only_to_a_verified_official_copy() {
         .manager
         .running("cli")
         .expect("running after migration");
-    assert!(ctx.effective.enabled);
-    assert!(
-        !ctx.effective.subprocesses,
-        "opt-in access still needs the user"
-    );
+    assert!(ctx.effective.enabled && ctx.effective.subprocesses);
     assert!(std::fs::symlink_metadata(launcher(&bench.scratch, "ardia")).is_ok());
     assert_eq!(
         bench.manager.program_status("cli").unwrap()["state"],

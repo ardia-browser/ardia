@@ -1848,7 +1848,6 @@ mod mac {
 
     thread_local! {
         static COUNTED_OVERLAYS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
-        static PLAIN_ESCAPE_PENDING: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     }
 
     fn event_is_plain_escape(event: &NSEvent) -> bool {
@@ -1867,11 +1866,17 @@ mod mac {
         is_plain_escape_key(is_key_down, is_repeat, key_code, chars.as_deref(), blocked)
     }
 
+    #[derive(Default)]
+    pub(super) struct WebViewIvars {
+        paint: Cell<PaintMark>,
+        plain_escape_pending: Cell<bool>,
+    }
+
     define_class!(
         #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "ArdiaWKWebView"]
-        #[ivars = Cell<PaintMark>]
+        #[ivars = WebViewIvars]
         pub(super) struct ArdiaWKWebView;
 
         unsafe impl NSObjectProtocol for ArdiaWKWebView {}
@@ -1879,9 +1884,9 @@ mod mac {
         impl ArdiaWKWebView {
             #[unsafe(method(viewDidHide))]
             fn view_did_hide(&self) {
-                let mut mark = self.ivars().get();
+                let mut mark = self.ivars().paint.get();
                 mark.hidden();
-                self.ivars().set(mark);
+                self.ivars().paint.set(mark);
                 unsafe {
                     let _: () = msg_send![super(self), viewDidHide];
                 }
@@ -1954,16 +1959,9 @@ mod mac {
                     return;
                 }
                 note_person_input(self);
-                let key = self as *const Self as usize;
-                let plain = event_is_plain_escape(event);
-                PLAIN_ESCAPE_PENDING.with(|pending| {
-                    let mut pending = pending.borrow_mut();
-                    if plain {
-                        pending.insert(key);
-                    } else {
-                        pending.remove(&key);
-                    }
-                });
+                self.ivars()
+                    .plain_escape_pending
+                    .set(event_is_plain_escape(event));
                 unsafe {
                     let _: () = msg_send![super(self), keyDown: event];
                 }
@@ -1975,20 +1973,14 @@ mod mac {
                     return Bool::NO;
                 }
                 if !event_is_plain_escape(event) {
-                    let key = self as *const Self as usize;
-                    PLAIN_ESCAPE_PENDING.with(|pending| {
-                        pending.borrow_mut().remove(&key);
-                    });
+                    self.ivars().plain_escape_pending.set(false);
                 }
                 unsafe { msg_send![super(self), performKeyEquivalent: event] }
             }
 
             #[unsafe(method(resignFirstResponder))]
             fn resign_first_responder(&self) -> Bool {
-                let key = self as *const Self as usize;
-                PLAIN_ESCAPE_PENDING.with(|pending| {
-                    pending.borrow_mut().remove(&key);
-                });
+                self.ivars().plain_escape_pending.set(false);
                 unsafe { msg_send![super(self), resignFirstResponder] }
             }
 
@@ -2024,10 +2016,7 @@ mod mac {
 
             #[unsafe(method(cancelOperation:))]
             fn cancel_operation(&self, _sender: Option<&AnyObject>) {
-                let key = self as *const Self as usize;
-                let had_plain =
-                    PLAIN_ESCAPE_PENDING.with(|pending| pending.borrow_mut().remove(&key));
-                if !had_plain {
+                if !self.ivars().plain_escape_pending.replace(false) {
                     return;
                 }
                 if let Some((tab, sink)) = owner_of(self) {
@@ -2042,7 +2031,7 @@ mod mac {
         configuration: &WKWebViewConfiguration,
     ) -> Retained<WKWebView> {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
-        let web = ArdiaWKWebView::alloc(mtm).set_ivars(Cell::new(PaintMark::default()));
+        let web = ArdiaWKWebView::alloc(mtm).set_ivars(WebViewIvars::default());
         let web: Retained<ArdiaWKWebView> = unsafe {
             msg_send![
                 super(web),
@@ -2055,9 +2044,9 @@ mod mac {
 
     impl ArdiaWKWebView {
         fn next_showing(&self) -> u64 {
-            let mut mark = self.ivars().get();
+            let mut mark = self.ivars().paint.get();
             let showing = mark.shown();
-            self.ivars().set(mark);
+            self.ivars().paint.set(mark);
             showing
         }
 
@@ -2077,9 +2066,9 @@ mod mac {
         }
 
         fn presented(&self, showing: u64) {
-            let mut mark = self.ivars().get();
+            let mut mark = self.ivars().paint.get();
             mark.presented(showing);
-            self.ivars().set(mark);
+            self.ivars().paint.set(mark);
         }
     }
 
@@ -2090,7 +2079,7 @@ mod mac {
                 return None;
             }
             let hidden = web.window().is_none() || web.isHiddenOrHasHiddenAncestor();
-            Some(web.ivars().get().frame(hidden))
+            Some(web.ivars().paint.get().frame(hidden))
         })
         .flatten()
     }
@@ -2825,10 +2814,9 @@ mod mac {
     }
 
     fn end_page(web: &WKWebView) {
-        let key = web as *const WKWebView as usize;
-        PLAIN_ESCAPE_PENDING.with(|pending| {
-            pending.borrow_mut().remove(&key);
-        });
+        if let Some(view) = web.downcast_ref::<ArdiaWKWebView>() {
+            view.ivars().plain_escape_pending.set(false);
+        }
         if capturing(web) {
             ardia_telemetry::counts::count("webkit_captures_stopped_on_close");
         }
@@ -2999,7 +2987,6 @@ mod mac {
         }
         let _ = PENDING_EXTERNAL.try_with(|pending| pending.borrow_mut().clear());
         let _ = SCHEDULED_HISTORY_SAVES.try_with(|saves| saves.borrow_mut().clear());
-        let _ = PLAIN_ESCAPE_PENDING.try_with(|pending| pending.borrow_mut().clear());
         let _ = COUNTED_OVERLAYS.try_with(|counted| counted.borrow_mut().clear());
         crate::webkit::site_gate::drain_on_exit();
         crate::webkit::site_settings::drain_on_exit();

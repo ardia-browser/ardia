@@ -118,7 +118,7 @@ mod mac {
     }
 
     thread_local! {
-        static DELEGATES: RefCell<HashMap<usize, Retained<WorkerDelegate>>> = RefCell::new(HashMap::new());
+        static DELEGATES: RefCell<Vec<(Retained<WKWebsiteDataStore>, Retained<WorkerDelegate>)>> = const { RefCell::new(Vec::new()) };
         static SHOWN: RefCell<HashMap<String, WorkerShown>> = RefCell::new(HashMap::new());
         static ORDER: Cell<u64> = const { Cell::new(0) };
     }
@@ -166,8 +166,12 @@ mod mac {
         if crate::webkit::site_settings::is_private(profile) {
             return;
         }
-        let key = std::ptr::from_ref(store) as usize;
-        if DELEGATES.with(|d| d.borrow().contains_key(&key)) || !responds(store, "set_delegate:") {
+        let attached = DELEGATES.with(|d| {
+            d.borrow()
+                .iter()
+                .any(|(attached, _)| std::ptr::eq(&**attached, store))
+        });
+        if attached || !responds(store, "set_delegate:") {
             return;
         }
         let delegate: Retained<WorkerDelegate> = {
@@ -177,7 +181,7 @@ mod mac {
             unsafe { msg_send![super(this), init] }
         };
         let _: () = unsafe { msg_send![store, set_delegate: &*delegate] };
-        DELEGATES.with(|d| d.borrow_mut().insert(key, delegate));
+        DELEGATES.with(|d| d.borrow_mut().push((store.retain(), delegate)));
         let decided: HashSet<String> = site_answers::all_origins(NOTIFICATIONS);
         for origin in decided {
             announce_policy(profile, &origin);
@@ -188,8 +192,8 @@ mod mac {
     fn worker_profiles() -> HashSet<String> {
         DELEGATES.with(|d| {
             d.borrow()
-                .values()
-                .map(|delegate| {
+                .iter()
+                .map(|(_, delegate)| {
                     delegate
                         .ivars()
                         .profile

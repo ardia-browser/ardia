@@ -254,6 +254,15 @@ pub fn sample_frame(
     })
 }
 
+pub fn shift_focus(window: &str, by: f32) {
+    MOTION_TRACKS.with(|tracks| {
+        if let Some(track) = tracks.borrow_mut().get_mut(window) {
+            track.focus.value += f64::from(by);
+            track.focus.target += f64::from(by);
+        }
+    });
+}
+
 pub fn focus_settled(window: &str) -> bool {
     MOTION_TRACKS.with(|tracks| {
         tracks
@@ -447,7 +456,7 @@ mod tests {
 
     #[test]
     fn reduced_motion_track_snaps_immediately() {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let mut track = MotionTrack::start(now, 0, true);
         let moving = track.tick(now + Duration::from_millis(16), 3, 3.0, 240.0, true, true);
         assert!(!moving);
@@ -458,7 +467,7 @@ mod tests {
 
     #[test]
     fn reduced_motion_focus_change_leaves_no_glint_behind() {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let mut track = MotionTrack::start(now, 0, true);
         let later = now + Duration::from_millis(16);
         assert!(!track.tick(later, 3, 3.0, 0.0, false, true));
@@ -467,7 +476,7 @@ mod tests {
 
     #[test]
     fn large_jumps_snap_focus_instead_of_blurring_hundreds_of_cards() {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let mut track = MotionTrack::start(now, 0, false);
         track.tick(now, 0, 0.0, 0.0, false, false);
         track.tick(

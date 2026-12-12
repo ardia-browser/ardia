@@ -1373,6 +1373,15 @@ fn closing_an_earlier_tab_after_wheel_scrub_clears_stale_scrub_focus(cx: &mut Te
     assert_eq!(after.scrub_focus, None);
     assert_eq!(after.chosen(), Some(&chosen_tab));
     assert_eq!(after.index, before.index - 1);
+    let drawn = crate::sidebar::tab_switcher::motion::track(&key)
+        .expect("motion track")
+        .focus
+        .value;
+    assert!(
+        (drawn - after.index as f64).abs() < 0.01,
+        "the drawn deck moves with the pick on the first frame after the close: {drawn} vs {}",
+        after.index
+    );
 
     let committed = crate::sidebar::tab_switcher::commit(&browser.state(), &key, None);
     assert_eq!(committed, Some(chosen_tab));

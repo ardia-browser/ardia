@@ -1191,7 +1191,11 @@ fn sync_tabs(state: &BrowserState, window: &str) {
             still_open = false;
             return;
         }
-        open.index = index.unwrap_or_else(|| open.index.min(kept.len() - 1));
+        let picked = index.unwrap_or_else(|| open.index.min(kept.len() - 1));
+        if picked != open.index {
+            motion::shift_focus(window, picked as f32 - open.index as f32);
+        }
+        open.index = picked;
         open.scrub_focus = None;
         open.scrub_at = None;
         open.ids = kept;

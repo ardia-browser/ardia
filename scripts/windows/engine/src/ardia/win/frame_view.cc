@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/display/screen.h"
 #include "ui/display/win/screen_win.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/win/hwnd_util.h"
@@ -112,6 +113,17 @@ HostedFrameView::HostedFrameView(BrowserWidget* widget,
     : BrowserFrameView(widget, browser_view) {}
 
 HostedFrameView::~HostedFrameView() = default;
+
+views::View* HostedFrameView::ExtensionPopupAnchor() {
+  if (!extension_popup_anchor_) {
+    extension_popup_anchor_ = AddChildView(std::make_unique<views::View>());
+    extension_popup_anchor_->SetCanProcessEventsWithinSubtree(false);
+  }
+  gfx::Point point = display::Screen::Get()->GetCursorScreenPoint();
+  views::View::ConvertPointFromScreen(this, &point);
+  extension_popup_anchor_->SetBounds(point.x(), point.y(), 1, 1);
+  return extension_popup_anchor_;
+}
 
 int HostedFrameView::GetTopInset(bool restored) const {
   return 0;

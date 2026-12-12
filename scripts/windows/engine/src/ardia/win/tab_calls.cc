@@ -13,6 +13,7 @@
 #include "ardia/win/ac_calls.h"
 #include "ardia/win/autoplay.h"
 #include "ardia/win/external_apps.h"
+#include "ardia/win/frame_view.h"
 #include "ardia/win/kept_pages.h"
 #include "ardia/win/page_links.h"
 #include "ardia/win/tab_events.h"
@@ -34,6 +35,9 @@
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
+#include "chrome/browser/extensions/extension_view_host.h"
+#include "chrome/browser/extensions/extension_view_host_factory.h"
 #include "chrome/browser/performance_manager/policies/cannot_discard_reason.h"
 #include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
 #include "chrome/browser/performance_manager/policies/page_discarding_helper.h"
@@ -45,6 +49,9 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/extensions/extension_popup.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/common/content_restriction.h"
 #include "chrome/common/pref_names.h"
 #include "components/blocked_content/popup_blocker_tab_helper.h"
@@ -69,9 +76,15 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/common/page_zoom.h"
 #include "content/public/common/url_utils.h"
+#include "extensions/browser/extension_action.h"
+#include "extensions/browser/extension_action_manager.h"
+#include "extensions/browser/extension_registry.h"
+#include "extensions/common/constants.h"
+#include "extensions/common/extension.h"
 #include "pdf/buildflags.h"
 #include "printing/buildflags/buildflags.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/views/view_utils.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 #include "url/scheme_host_port.h"
@@ -1080,18 +1093,76 @@ void ExternalAppForgetCall(content::WebContents* contents,
   std::move(reply).Run(Ok());
 }
 
+bool ShowExtensionPopup(content::WebContents* contents, const std::string& id) {
+  auto* browser =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  if (!browser ||
+      browser->GetTabStripModel()->GetActiveWebContents() != contents) {
+    return false;
+  }
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser);
+  if (!view || !view->browser_widget()) {
+    return false;
+  }
+  auto* frame = views::AsViewClass<HostedFrameView>(
+      view->browser_widget()->GetFrameView());
+  if (!frame || !frame->IsDrawn()) {
+    return false;
+  }
+  auto* context = contents->GetBrowserContext();
+  const auto* extension =
+      extensions::ExtensionRegistry::Get(context)->enabled_extensions().GetByID(
+          id);
+  auto* action = extension ? extensions::ExtensionActionManager::Get(context)
+                                 ->GetExtensionAction(*extension)
+                           : nullptr;
+  if (!action) {
+    return false;
+  }
+  const GURL url =
+      action->GetPopupUrl(extensions::ExtensionTabUtil::GetTabId(contents));
+  if (!url.SchemeIs(extensions::kExtensionScheme) || url.host() != id) {
+    return false;
+  }
+  views::BubbleAnchor anchor(frame->ExtensionPopupAnchor());
+  if (auto* dialog = views::BubbleDialogDelegate::GetAnchoredDialog(anchor)) {
+    auto* popup = views::AsViewClass<ExtensionPopup>(dialog->GetContentsView());
+    if (popup && popup->host()) {
+      const bool same = popup->host()->extension_id() == id;
+      popup->CloseDeferredIfNecessary();
+      if (same) {
+        return true;
+      }
+    }
+  }
+  auto host = extensions::ExtensionViewHostFactory::CreatePopupHost(
+      *extension, url, browser);
+  if (!host) {
+    return false;
+  }
+  ExtensionPopup::ShowPopup(browser, std::move(host), anchor,
+                            views::BubbleBorder::TOP_RIGHT,
+                            PopupShowAction::kShow, {});
+  return true;
+}
+
 void ExecuteExtensionActionCall(content::WebContents* contents,
                                 const base::DictValue& args,
                                 Reply reply) {
   base::ListValue values;
-  values.Append(Text(args, "extensionId"));
+  const std::string id = Text(args, "extensionId");
+  values.Append(id);
   const std::string shown = webui::ExecuteExtensionAction(contents, &values);
   if (shown.empty()) {
     std::move(reply).Run(Error("an extension id is required"));
     return;
   }
+  if (shown == "popup" && !ShowExtensionPopup(contents, id)) {
+    std::move(reply).Run(Error("could not open the extension popup"));
+    return;
+  }
   base::DictValue answer;
-  answer.Set("result", shown);
+  answer.Set("result", shown == "popup" ? "none" : shown);
   std::move(reply).Run(std::move(answer));
 }
 

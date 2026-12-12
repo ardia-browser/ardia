@@ -5,6 +5,7 @@
 
 #include <memory>
 
+#include "base/memory/raw_ptr.h"
 #include "chrome/browser/ui/views/frame/browser_frame_view.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 
@@ -25,6 +26,11 @@ class HostedFrameView : public BrowserFrameView {
   gfx::Rect GetWindowBoundsForClientBounds(
       const gfx::Rect& client_bounds) const override;
   int NonClientHitTest(const gfx::Point& point) override;
+
+  views::View* ExtensionPopupAnchor();
+
+ private:
+  raw_ptr<views::View> extension_popup_anchor_ = nullptr;
 };
 
 LRESULT AppWindowHitAt(HWND page, POINT screen);

@@ -1,8 +1,8 @@
 use ardia_shell::{NativeWidget, WidgetContext};
 use ardia_state::settings::{MinimalismPinnedIcons, Settings};
 use ardia_state::unread::Unread;
-use ardia_theme::IconTheme;
 use ardia_theme::layout::sidebar;
+use ardia_theme::{FaviconLift, IconTheme};
 use gpui::{
     AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
 };
@@ -17,7 +17,7 @@ use crate::scale::px;
 use crate::sidebar::{pinned_grid, row_look, strip_layout, tab_row, tab_strip, tile_letters};
 use crate::window::chrome_look::{self, ChromeLook};
 
-use super::{clip, favicon_element, finite, styled};
+use super::{clip, favicon_element, finite, loaded_remote, styled};
 
 pub const MAX_FACE_URL_BYTES: usize = 8 * 1024;
 pub const MAX_FACE_TITLE_BYTES: usize = 1024;
@@ -40,6 +40,7 @@ pub(super) struct TabFace {
     pub(super) url: SharedString,
     pub(super) title: SharedString,
     pub(super) favicon: Favicon,
+    loaded_tone: Option<ardia_theme::FaviconTone>,
     custom_icon: bool,
     pub(super) active: bool,
     selected: bool,
@@ -65,6 +66,7 @@ impl TabFace {
         TabFace {
             url: SharedString::from(url.to_owned()),
             favicon: favicon_of(url, text("favicon"), icon, &title),
+            loaded_tone: None,
             title: SharedString::from(title),
             custom_icon: icon.is_some_and(|icon| !icon.trim().is_empty()),
             active: flag("active").unwrap_or(false),
@@ -80,6 +82,29 @@ impl TabFace {
                 .filter(|count| count.is_finite() && *count >= 1.0)
                 .and_then(|count| ardia_state::unread::unread_count(count as u64, false)),
             hoverable: flag("hoverable").unwrap_or(true),
+        }
+    }
+
+    pub(super) fn loaded(
+        mut self,
+        cx: &WidgetContext<'_>,
+        window: &mut Window,
+        app: &mut App,
+    ) -> Self {
+        self.loaded_tone = loaded_remote(&self.favicon, cx.image_loader, window, app)
+            .and_then(|image| crate::primitives::favicon::loaded_image_tone(&image));
+        self
+    }
+
+    pub(super) fn lift_on(
+        &self,
+        look: &Look,
+        surfaces: [ardia_theme::RgbaColor; 2],
+    ) -> FaviconLift {
+        if self.loaded_tone.is_some() {
+            row_look::tone_lift(self.loaded_tone, surfaces)
+        } else {
+            row_look::favicon_lift_on(&look.p, &self.favicon, surfaces)
         }
     }
 
@@ -138,6 +163,22 @@ pub(super) fn face_glyph(
     favicon_element(&face.favicon, side, &look.p, cx.image_loader)
 }
 
+pub(super) fn lifted_glyph(
+    face: &TabFace,
+    look: &Look,
+    side: f32,
+    surfaces: [ardia_theme::RgbaColor; 2],
+    cx: &WidgetContext<'_>,
+) -> AnyElement {
+    let lift = face.lift_on(look, surfaces);
+    div()
+        .flex_none()
+        .relative()
+        .children(row_look::favicon_chip(&lift, side))
+        .child(face_glyph(face, look, side, cx))
+        .into_any_element()
+}
+
 pub struct PinnedTileWidget;
 
 impl NativeWidget for PinnedTileWidget {
@@ -151,11 +192,11 @@ impl NativeWidget for PinnedTileWidget {
         )
     }
 
-    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
         let Some(kit) = window_look(window) else {
             return unstyled(&cx);
         };
-        let face = TabFace::of(cx.props);
+        let face = TabFace::of(cx.props).loaded(&cx, window, app);
         let width = face_width(&cx, pinned_grid::MIN_TILE);
         let tile = tile_element(&face, &kit, cx.id.clone(), width, &cx)
             .debug_selector(|| "shell-pinned-tile".to_owned());
@@ -205,6 +246,7 @@ pub(super) fn tile_element(
                     custom_icon: face.custom_icon,
                     dimmed: marks.icon_dimmed(),
                     tab: None,
+                    lift: face.lift_on(look, look.theme.window_tint),
                 },
                 face_glyph(face, look, look.icon_points(16.), cx),
                 None,
@@ -283,11 +325,11 @@ impl NativeWidget for TabRowWidget {
         )
     }
 
-    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
         let Some(kit) = window_look(window) else {
             return unstyled(&cx);
         };
-        let face = TabFace::of(cx.props);
+        let face = TabFace::of(cx.props).loaded(&cx, window, app);
         let look = kit.look.ink();
         let quiet = kit.minimalism;
         let depth = finite(cx.prop_f64("depth"), 0.0, MAX_FACE_DEPTH, 0.0).floor();
@@ -300,7 +342,7 @@ impl NativeWidget for TabRowWidget {
         };
         let marks = row_look::marks_for(&kit.settings, face.unloaded, face.sleeping, false)
             .lifted(face.active);
-        let lift = row_look::favicon_lift(look, &face.favicon);
+        let lift = face.lift_on(look, look.theme.window_tint);
         let ink = if face.active {
             look.p.text_selected
         } else {
@@ -391,11 +433,11 @@ impl NativeWidget for StripTabWidget {
         )
     }
 
-    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
         let Some(kit) = window_look(window) else {
             return unstyled(&cx);
         };
-        let face = TabFace::of(cx.props);
+        let face = TabFace::of(cx.props).loaded(&cx, window, app);
         let width = face_width(&cx, strip_layout::MAX_CHIP);
         let look = if face.active {
             kit.look.surface()
@@ -406,11 +448,14 @@ impl NativeWidget for StripTabWidget {
         let compact = tab_strip::chip_compact(face.active, width);
         let marks = row_look::marks_for(&kit.settings, face.unloaded, face.sleeping, false)
             .lifted(face.active);
-        let lift = if face.active {
-            tab_strip::selected_chip_lift(look, &face.favicon, None, None, tab_strip::floating())
-        } else {
-            row_look::favicon_lift(look, &face.favicon)
-        };
+        let lift = face.lift_on(
+            look,
+            if face.active {
+                tab_strip::selected_surfaces(look, None, None, tab_strip::floating())
+            } else {
+                look.theme.window_tint
+            },
+        );
         let ink = marks.title_ink(if face.active {
             p.tab_selected_text
         } else {

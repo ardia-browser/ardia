@@ -9,7 +9,8 @@ use crate::sidebar::motion_clock;
 use ardia_state::tabs::Tab;
 use ardia_theme::layout::sidebar;
 use ardia_theme::{
-    DockFill, DockGlyph, DockRing, DockSelection, IconTheme, SelectionStyle, dock_selection,
+    DockFill, DockGlyph, DockRing, DockSelection, FaviconLift, IconTheme, SelectionStyle,
+    dock_selection,
 };
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, SharedString, Styled,
@@ -463,6 +464,7 @@ pub(crate) struct TileGlyph<'a> {
     pub custom_icon: bool,
     pub dimmed: bool,
     pub tab: Option<TabId>,
+    pub lift: FaviconLift,
 }
 
 pub(crate) fn tile_glyph(
@@ -485,7 +487,7 @@ pub(crate) fn tile_glyph(
     let white = white_selection
         .filter(|_| !glyph.custom_icon)
         .and_then(|_| crate::primitives::favicon::white_glyph(glyph.favicon, side));
-    let lift = row_look::favicon_lift(look, glyph.favicon);
+    let lift = glyph.lift;
     let chip = white
         .is_none()
         .then(|| row_look::favicon_chip(&lift, side))
@@ -816,6 +818,7 @@ fn tile(
                 custom_icon: tab.custom_icon.is_some(),
                 dimmed: marks.icon_dimmed(),
                 tab: Some(tab.id.clone()),
+                lift: row_look::favicon_lift(c.look, &favicon),
             },
             render_favicon(&favicon, side, c.p),
             row_look::engine_mark(c, tab, side),

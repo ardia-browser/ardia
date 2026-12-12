@@ -1205,6 +1205,23 @@ impl NativeWidget for FaviconWidget {
     }
 }
 
+fn loaded_remote(
+    resolved: &crate::primitives::favicon::Favicon,
+    loader: Option<&ardia_shell::ImageLoader>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Arc<gpui::RenderImage>> {
+    let crate::primitives::favicon::Favicon::Remote { url, .. } = resolved else {
+        return None;
+    };
+    match loader?(ardia_shell::ImageKind::Uri(gpui::SharedUri::from(
+        url.clone(),
+    )))? {
+        gpui::ImageSource::Custom(load) => load(window, cx)?.ok(),
+        _ => None,
+    }
+}
+
 fn favicon_element(
     resolved: &crate::primitives::favicon::Favicon,
     side: f32,

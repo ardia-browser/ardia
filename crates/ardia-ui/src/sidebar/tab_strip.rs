@@ -353,8 +353,20 @@ pub(crate) fn selected_chip_lift(
     container: Option<row_look::ContainerMark>,
     floating: bool,
 ) -> ardia_theme::FaviconLift {
-    let fills = selected_fills(&look.p, band, container, floating);
-    row_look::favicon_lift_on(&look.p, favicon, row_look::surfaces_under(look, &fills))
+    row_look::favicon_lift_on(
+        &look.p,
+        favicon,
+        selected_surfaces(look, band, container, floating),
+    )
+}
+
+pub(crate) fn selected_surfaces(
+    look: &crate::look::Look,
+    band: Option<Hsla>,
+    container: Option<row_look::ContainerMark>,
+    floating: bool,
+) -> [ardia_theme::RgbaColor; 2] {
+    row_look::surfaces_under(look, &selected_fills(&look.p, band, container, floating))
 }
 
 fn selected_shape_on(

@@ -265,15 +265,21 @@ pub fn favicon_lift_on(
     if let Some(known) = FAVICON_LIFTS.with(|lifts| lifts.borrow_mut().get(&key).copied()) {
         return known;
     }
-    let lift = crate::primitives::favicon::favicon_tone(image)
-        .map_or(FaviconLift::faded(SLEEPING_ICON_OPACITY), |tone| {
-            ardia_theme::favicon_lift(tone, &surfaces, SLEEPING_ICON_OPACITY)
-        });
+    let lift = tone_lift(crate::primitives::favicon::favicon_tone(image), surfaces);
     if lift.chip.is_some() {
         ardia_telemetry::counts::count("favicon_contrast_chips");
     }
     FAVICON_LIFTS.with(|lifts| lifts.borrow_mut().insert(key, lift));
     lift
+}
+
+pub fn tone_lift(
+    tone: Option<ardia_theme::FaviconTone>,
+    surfaces: [ardia_theme::RgbaColor; 2],
+) -> FaviconLift {
+    tone.map_or(FaviconLift::faded(SLEEPING_ICON_OPACITY), |tone| {
+        ardia_theme::favicon_lift(tone, &surfaces, SLEEPING_ICON_OPACITY)
+    })
 }
 
 pub fn favicon_chip(lift: &FaviconLift, side: f32) -> Option<AnyElement> {

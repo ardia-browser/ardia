@@ -337,6 +337,35 @@ pub fn favicon_tone(image: &Image) -> Option<ardia_theme::FaviconTone> {
     tone
 }
 
+thread_local! {
+    static LOADED_TONES: RefCell<BoundedLru<usize, Option<ardia_theme::FaviconTone>>> =
+        RefCell::new(BoundedLru::new(FAVICON_TONES_KEPT));
+}
+
+pub fn loaded_image_tone(image: &gpui::RenderImage) -> Option<ardia_theme::FaviconTone> {
+    if let Some(known) = LOADED_TONES.with(|tones| tones.borrow_mut().get(&image.id.0).copied()) {
+        return known;
+    }
+    let size = image.size(0);
+    let (width, height) = (size.width.0.max(0) as usize, size.height.0.max(0) as usize);
+    let step = width.max(height).div_ceil(TONE_SIDE as usize).max(1);
+    let tone = image.bgra8_bytes(0).and_then(|bgra| {
+        let rgba: Vec<u8> = (0..height)
+            .step_by(step)
+            .flat_map(|y| (0..width).step_by(step).map(move |x| (y * width + x) * 4))
+            .filter_map(|at| bgra.get(at..at + 4))
+            .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
+            .collect();
+        ardia_theme::favicon_tone(ardia_theme::IconPixels {
+            width: width.div_ceil(step),
+            height: height.div_ceil(step),
+            rgba: &rgba,
+        })
+    });
+    LOADED_TONES.with(|tones| tones.borrow_mut().insert(image.id.0, tone));
+    tone
+}
+
 pub fn drawn_image<'a>(favicon: &'a Favicon, p: &Palette) -> Option<&'a Arc<Image>> {
     match favicon {
         Favicon::Image(image)

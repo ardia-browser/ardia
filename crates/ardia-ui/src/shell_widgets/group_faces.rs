@@ -8,11 +8,11 @@ use serde_json::json;
 
 use crate::primitives::favicon::favicon_of;
 use crate::scale::px;
-use crate::sidebar::{folders, group_list, model, pinned_grid};
+use crate::sidebar::{folders, group_list, model, pinned_grid, row_look};
 
 use super::tab_faces::{
-    MAX_FACE_TITLE_BYTES, MAX_FACE_URL_BYTES, SHELL_TILE_GLASS_GROUP, TabFace, face_width, named,
-    tile_element, tile_style, unstyled, window_look,
+    MAX_FACE_TITLE_BYTES, MAX_FACE_URL_BYTES, SHELL_TILE_GLASS_GROUP, TabFace, face_width,
+    lifted_glyph, named, tile_element, tile_style, unstyled, window_look,
 };
 use super::{clip, favicon_element, styled};
 
@@ -86,14 +86,17 @@ impl NativeWidget for PinnedFolderWidget {
         )
     }
 
-    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
         let Some(kit) = window_look(window) else {
             return unstyled(&cx);
         };
         let folder = FolderFace::of(cx.props);
         let width = face_width(&cx, pinned_grid::MIN_TILE);
         let look = kit.look.ink();
-        let face = match folder.standing_in() {
+        let face = match folder
+            .standing_in()
+            .map(|member| member.loaded(&cx, window, app))
+        {
             Some(member) => div()
                 .id(cx.id.clone())
                 .relative()
@@ -115,14 +118,18 @@ impl NativeWidget for PinnedFolderWidget {
                 folder.open,
                 (!folder.hoverable).then_some(false),
             )
-            .child(folders::mosaic(&folder.members, width, |member| {
-                favicon_element(
-                    &member.favicon,
-                    folders::MOSAIC_CELL,
-                    &look.p,
-                    cx.image_loader,
-                )
-            })),
+            .child({
+                let tile = row_look::surfaces_under(look, &[tile_style(&kit).ink(&look.p).rest]);
+                let shown: Vec<TabFace> = folder
+                    .members
+                    .iter()
+                    .take(folders::MOSAIC_MAX)
+                    .map(|member| member.clone().loaded(&cx, window, app))
+                    .collect();
+                folders::mosaic(&shown, width, |member| {
+                    lifted_glyph(member, look, folders::MOSAIC_CELL, tile, &cx)
+                })
+            }),
         };
         let face = face.debug_selector(|| "shell-pinned-folder".to_owned());
         styled(face, cx.style).into_any_element()

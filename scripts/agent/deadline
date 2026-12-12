@@ -75,7 +75,7 @@ finish() {
   pids="$(owned)"
   still() {
     kill -0 -- "-$leader" 2> /dev/null && return 0
-    ungrouped_child && return 0
+    unreaped_child && return 0
     local pid
     for pid in $pids; do kill -0 "$pid" 2> /dev/null && return 0; done
     return 1
@@ -97,14 +97,14 @@ finish() {
       kill -TERM "$pid" 2> /dev/null
     done
   }
-  ungrouped_child() {
+  unreaped_child() {
     local ppid pgid
     read -r ppid pgid <<< "$(ps -o ppid=,pgid= -p "$leader" 2> /dev/null)"
-    [[ "$leader_reaped" == 0 && "$ppid" == "$$" && -n "$pgid" && "$pgid" != "$leader" ]]
+    [[ "$leader_reaped" == 0 && "$ppid" == "$$" && -n "$pgid" ]]
   }
   if still; then
     kill -TERM -- "-$leader" $pids 2> /dev/null
-    ! ungrouped_child || kill -TERM "$leader" 2> /dev/null
+    ! unreaped_child || kill -TERM "$leader" 2> /dev/null
     for _ in 1 2 3 4 5 6; do
       sleep 0.5
       adopt
@@ -116,7 +116,7 @@ finish() {
     done
     adopt
     kill -KILL -- "-$leader" $pids 2> /dev/null
-    ! ungrouped_child || kill -KILL "$leader" 2> /dev/null
+    ! unreaped_child || kill -KILL "$leader" 2> /dev/null
   fi
 }
 

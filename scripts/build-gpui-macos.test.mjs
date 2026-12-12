@@ -167,7 +167,7 @@ function planShaders(t, { metal, env = {} }, ...extra) {
   const result = spawnSync("bash", [bundler, "--dry-run", "--no-framework", "--out", join(work, "out"), ...extra], {
     cwd: root,
     encoding: "utf8",
-    env: { ...clean, CARGO_TARGET_DIR: join(work, "target"), PATH: `${bin}:${process.env.PATH}`, ...env },
+    env: { ...clean, CARGO: join(bin, "cargo"), CARGO_TARGET_DIR: join(work, "target"), PATH: `${bin}:${process.env.PATH}`, ...env },
   });
   assert.equal(result.status, 0, result.stderr);
   const cargo = result.stdout.split("\n").filter((line) => / cargo build /.test(line));

@@ -1,0 +1,47 @@
+SPDX-License-Identifier: GPL-3.0-only
+Changes code from Helium's settings behavior page (GPL-3.0, The Helium Authors).
+
+Settings › Appearance drops Helium's switches for MRU cycling, the ⌘S vertical tabs shortcut, pinning new tab
+groups to the bookmarks bar, split view drag and drop, and persistent pins. Ardia owns its sidebar pins and
+skips persistent-pins-pref.patch, so the shared Settings bundle cannot resolve the pin toggle's labels.
+
+--- a/chrome/browser/resources/settings/appearance_page/appearance_behavior_page.html
++++ b/chrome/browser/resources/settings/appearance_page/appearance_behavior_page.html
+@@ -6,11 +6,6 @@
+       label="$i18n{openNewTabNextToActive}">
+   </settings-toggle-button>
+ 
+-  <settings-toggle-button class="hr" id="tabCyclingMRU"
+-      pref-key="helium.browser.mru_tab_cycling"
+-      label="$i18n{cycleTabsInMRUOrder}">
+-  </settings-toggle-button>
+-
+   <settings-toggle-button class="hr" id="shiftRightClickContextMenu"
+       pref-key="helium.browser.shift_right_click_context_menu"
+       label="$i18n{shiftRightClickContextMenu}">
+@@ -21,25 +16,4 @@
+       label="$i18n{copyPageUrlShortcut}">
+   </settings-toggle-button>
+ 
+-  <settings-toggle-button class="hr" id="verticalCollapseShortcut"
+-      pref-key="helium.settings.behavior.vertical_collapse_shortcut"
+-      label="$i18n{verticalCollapseShortcut}">
+-  </settings-toggle-button>
+-
+-  <settings-toggle-button class="hr" id="autoPinNewTabGroups"
+-      pref-key="auto_pin_new_tab_groups"
+-      label="$i18n{autoPinNewTabGroups}">
+-  </settings-toggle-button>
+-
+-  <settings-toggle-button class="hr" id="splitViewDragAndDrop"
+-      pref-key="browser.split_view_drag_and_drop_enabled"
+-      label="$i18n{allowSplitViewDragAndDrop}">
+-  </settings-toggle-button>
+-
+-  <settings-toggle-button class="hr" id="persistentPins"
+-      pref-key="helium.browser.persistent_pins"
+-      label="$i18n{keepPins}"
+-      sub-label="$i18n{keepPinsDescription}">
+-  </settings-toggle-button>
+-
+ </settings-section>

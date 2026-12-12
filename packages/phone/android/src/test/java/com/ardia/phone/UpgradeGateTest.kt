@@ -169,13 +169,16 @@ class UpgradeGateTest {
         processDies()
 
         UpgradeGate.install(app)
-        val heard = ArrayList<String?>()
+        val heard = ArrayList<Map<String, Any?>>()
         PhoneSystemLinks.activityStarted(Intent(Intent.ACTION_MAIN), restored = false)
-        PhoneSystemLinks.listen { heard += it["url"] as String? }
+        PhoneSystemLinks.listen { heard += it }
         assertTrue("still held while the import waits", heard.isEmpty())
         UpgradeGate.writeMarker(app, receipt)
         UpgradeGate.open(app)
-        assertEquals(listOf("https://example.com/held"), heard)
+        assertEquals(
+            listOf(mapOf("kind" to "open", "url" to "https://example.com/held", "source" to "web", "replayed" to true)),
+            heard,
+        )
         assertFalse(UpgradeGate.heldLinksFile(app).exists())
         processDies()
 
@@ -183,6 +186,21 @@ class UpgradeGateTest {
         val later = ArrayList<String?>()
         PhoneSystemLinks.listen { later += it["url"] as String? }
         assertTrue("delivered once, never again", later.isEmpty())
+    }
+
+    @Test
+    fun aLinkAnEarlierVersionHeldKeepsItsSourceAndIsMarkedReplayed() {
+        composeDatabase()
+        HeldLinks.write(UpgradeGate.heldLinksFile(app), listOf(mapOf("kind" to "open", "url" to "https://example.com/older", "source" to "web")))
+        UpgradeGate.install(app)
+        val heard = ArrayList<Map<String, Any?>>()
+        PhoneSystemLinks.listen { heard += it }
+        UpgradeGate.writeMarker(app, receipt)
+        UpgradeGate.open(app)
+        assertEquals(
+            listOf(mapOf("kind" to "open", "url" to "https://example.com/older", "source" to "web", "replayed" to true)),
+            heard,
+        )
     }
 
     @Test

@@ -53,10 +53,10 @@ const springOf = (response: number, dampingFraction: number) => {
   return { stiffness, damping: 2 * dampingFraction * Math.sqrt(stiffness), mass: 1 };
 };
 
-const settlingSpringOf = (response: number) => ({ ...springOf(response, 1), energyThreshold: DECK_PULL.settleEnergy });
+const settlingSpringOf = (response: number, dampingFraction = 1) => ({ ...springOf(response, dampingFraction), energyThreshold: DECK_PULL.settleEnergy });
 
 export const DECK_PULL_SPRING = {
-  land: settlingSpringOf(DECK_PULL.landResponse),
+  land: settlingSpringOf(DECK_PULL.landResponse, 0.92),
   hurry: settlingSpringOf(DECK_PULL.hurryResponse),
   back: springOf(DECK_PULL.backResponse, DECK_PULL.backDamping),
   grow: settlingSpringOf(DECK_PULL.growResponse),
@@ -68,6 +68,7 @@ export type DeckHit = { ids: readonly string[]; scroll: number; g: DeckGeometry 
 export function deckCardAt(hit: DeckHit, x: number, y: number): string | null {
   "worklet";
   const { g, ids, scroll } = hit;
+  if ((g.cardsLeft > 0 || g.cardsRight < g.width) && (x < g.cardsLeft || x > g.cardsRight)) return null;
   for (let index = ids.length - 1; index >= 0; index--) {
     const relative = index - scroll;
     const scale = deckPileScale(g, relative);

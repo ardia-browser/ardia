@@ -23,16 +23,28 @@ const KNOWN_SCHEMES = new Set([
   "cursor", "notion", "figma", "spotify", "linear", "obsidian", "raycast",
 ]);
 
+const NON_SEARCH_EXTRA_SCHEMES = new Set(["javascript", "vbscript", "edge"]);
+const SCHEME_HEAD = /^([a-z][a-z0-9+.-]*):/i;
+
+export function hasKnownScheme(input: string): boolean {
+  const m = SCHEME_HEAD.exec(input);
+  if (!m) return false;
+  const scheme = m[1]!.toLowerCase();
+  return input.startsWith("://", scheme.length) || KNOWN_SCHEMES.has(scheme) || NON_SEARCH_EXTRA_SCHEMES.has(scheme);
+}
+
 const LOCAL_TLDS = new Set(["meta", "local", "localhost", "test", "internal", "lan"]);
 let registries: Set<string> | undefined;
 const knownTld = (tld: string) => LOCAL_TLDS.has(tld) || (registries ??= new Set(PSL_TLDS.split(/\s+/))).has(tld);
+
+const isIPv4 = (host: string) => /^(\d{1,3}\.){3}\d{1,3}$/.test(host) && host.split(".").every((octet) => Number(octet) <= 255);
 
 function isLocalHost(host: string): boolean {
   return (
     host === "localhost" ||
     !host.includes(".") ||
     host.startsWith("[") ||
-    /^(\d{1,3}\.){3}\d{1,3}$/.test(host) ||
+    isIPv4(host) ||
     /\.(local|localhost|test|internal|lan|home\.arpa)$/.test(host)
   );
 }
@@ -42,7 +54,7 @@ const isLabel = (part: string) => LABEL_CHARS.test(part) && part[0] !== "-" && !
 const isTld = (part: string) => (isLabel(part) && !/^\d/.test(part)) || /^xn--[a-z0-9-]+$/i.test(part);
 
 function isHostName(name: string): boolean {
-  if (name.toLowerCase() === "localhost" || /^\[[0-9a-f:.]+\]$/i.test(name) || /^(\d{1,3}\.){3}\d{1,3}$/.test(name)) return true;
+  if (name.toLowerCase() === "localhost" || /^\[[0-9a-f:.]+\]$/i.test(name) || isIPv4(name)) return true;
   const labels = name.split(".");
   return labels.length === 1 ? isLabel(name) : labels.slice(0, -1).every(isLabel) && isTld(labels.at(-1)!);
 }
@@ -59,10 +71,22 @@ function matchHost(input: string): HostMatch | null {
   return isHostName(name) ? { authority, name, port } : null;
 }
 
-const JAVASCRIPT_URL = /^(?:view-source:)?javascript:/i;
+const JAVASCRIPT_URL = /^(?:view-source:[\u0000-\u0020]*)*javascript:/i;
+const DIRECT_JAVASCRIPT_URL = /^javascript:/i;
 const JAVASCRIPT_PREFIX = /^[\u0000-\u0020\u007f]*javascript:/i;
 
-export const isJavaScriptUrl = (url: string) => JAVASCRIPT_URL.test(url.replace(/^[\u0000-\u0020]+/, "").replace(/[\t\n\r]/g, ""));
+const cleanSchemePrefix = (url: string) => url.replace(/^[\u0000-\u0020]+/, "").replace(/[\t\n\r]/g, "");
+
+export const isJavaScriptUrl = (url: string) => JAVASCRIPT_URL.test(cleanSchemePrefix(url));
+
+export const isBookmarkletUrl = (url: string) => DIRECT_JAVASCRIPT_URL.test(cleanSchemePrefix(url));
+
+export function pageSuggestionAction(url: string, tabId: string | undefined, openInsteadOfSwitch: boolean): "block" | "switch" | "bookmarklet" | "open" {
+  if (isJavaScriptUrl(url) && !isBookmarkletUrl(url)) return "block";
+  if (tabId && !openInsteadOfSwitch) return "switch";
+  if (isBookmarkletUrl(url)) return "bookmarklet";
+  return "open";
+}
 
 export function withoutJavaScriptScheme(text: string): string {
   let out = text;
@@ -90,7 +114,7 @@ function spacedAddress(input: string): SpacedAddress | null {
   const port = Number(host.port.slice(1));
   if (host.port && (port < 1 || port > 65535)) return null;
   const dotted = name.includes(".") && !/^[\d.]+$/.test(name);
-  const ip = name.startsWith("[") || /^(\d{1,3}\.){3}\d{1,3}$/.test(name);
+  const ip = name.startsWith("[") || isIPv4(name);
   const local = name === "localhost" || ip || (!!host.port && !(dotted && !isLocalHost(name) && (port === 80 || port === 443)));
   if (!dotted && !local) return null;
   const rest = input.slice(host.authority.length);
@@ -114,6 +138,8 @@ function addressKey(url: string): string {
 }
 
 export const sameAddress = (a: string, b: string) => addressKey(a) === addressKey(b);
+
+export const asciiHostOf = (url: string) => hostOf(url).replace(/\.$/, "").split(".").map(asciiLabel).join(".");
 
 export function spacedAddressGuess(raw: string): string | null {
   const spaced = spacedAddress(raw.trim());

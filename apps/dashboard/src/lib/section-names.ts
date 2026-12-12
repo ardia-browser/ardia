@@ -1,5 +1,6 @@
 export const SECTION_NAMES = [
   "attention",
+  "insights",
   "users.active",
   "users.versions",
   "users.optedIn",
@@ -19,6 +20,7 @@ export const SECTION_NAMES = [
   "site.clicks",
   "site.friction",
   "site.experiment",
+  "site.donateExperiment",
   "site.vitals",
   "errors.exceptions",
   "errors.logs",

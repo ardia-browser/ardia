@@ -2,7 +2,6 @@ import ArdiaBrowser
 import CryptoKit
 import ExpoModulesCore
 import Foundation
-import LinkPresentation
 import Observation
 import SwiftData
 import UIKit
@@ -21,7 +20,7 @@ final class PhonePages {
   var blockingSink: EventSink?
 
   private let container: ModelContainer
-  private var tabIDs: [String: UUID] = [:]
+  private(set) var tabIDs: [String: UUID] = [:]
   private var pageIDs: [UUID: String] = [:]
   private var watchers: [String: PageWatcher] = [:]
   private let visuals = PageVisuals.shared
@@ -29,7 +28,10 @@ final class PhonePages {
   private var desktopTabs: Set<UUID> = []
   private var finds: [String: PageFind] = [:]
   private var blockingGeneration = 0
-  private var shareGeneration = 0
+  var shareGeneration = 0
+  private(set) var media: WebMedia?
+  private var shownPageID: String?
+  private var leaveObservers: [NSObjectProtocol] = []
 
   private struct PendingPopup {
     var tabID: UUID?
@@ -61,29 +63,55 @@ final class PhonePages {
     }
     engine = WebEngine(tabs: tabs, blocker: blocker, preferences: BrowsingPreferences(defaults: defaults, sitePermissions: permissions))
     engine.openExternalURL = { url in UIApplication.shared.open(url) }
+    engine.onPageDarkChange = { [weak self] dark in self?.pageSink?(["name": "pages.dark", "dark": dark]) }
+    tabs.onWritesFailing = { [weak self] in self?.pageSink?(["name": "pages.tabWritesFailed"]) }
+    blocker.onScriptletPage = { [weak self] isPrivate in self?.pageSink?(["name": "pages.scriptlets", "isPrivate": isPrivate]) }
     engine.openUniversalLink = { url in await UIApplication.shared.open(url, options: [.universalLinksOnly: true]) }
     engine.onVisit = { [weak self] tabID, visit in
       guard let self, let pageID = self.pageIDs[tabID] else { return }
-      self.send(pageID, "page.visited", ["url": visit.url, "title": visit.title, "kind": PagePayloads.visitKind(visit.kind)])
+      self.send(pageID, "page.visited", ["url": visit.url, "title": PagePayloads.pageTitle(visit.title), "kind": PagePayloads.visitKind(visit.kind)])
     }
     engine.onCloseRequested = { [weak self] tabID in
       guard let self, let pageID = self.pageIDs[tabID] else { return }
       self.send(pageID, "page.closeRequested", [:])
     }
+    engine.onPageProcess = { [weak self] tabID, outcome, _ in
+      guard let self, let pageID = self.pageIDs[tabID] else { return }
+      self.media?.pageEnded(pageID)
+      self.watchers[pageID]?.processOutcome(outcome)
+      self.send(pageID, "page.processEnded", ["outcome": outcome.rawValue])
+    }
     engine.onPopup = { [weak self] opener, popup in self?.popupOpened(from: opener, popup: popup) }
     engine.onOpenLink = { [weak self] url, opener, inBackground in self?.linkOpened(url, from: opener, inBackground: inBackground) }
     engine.onPrivateBrowsingEnded = { [weak self] in self?.privateBrowsingEnded() }
+    engine.onPageScriptController = { [weak self] controller in self?.media?.attach(to: controller) }
+    PageLoginSaves.shared.start(engine)
+    PageLoginOffers.shared.start()
+    media = makeMedia()
     engine.downloads.onStart = { [weak self] start, webView in self?.downloadStarted(start, in: webView) }
     engine.downloads.onProgress = { [weak self] list in
+      DownloadNotifications.shared.progressed(list)
       self?.downloadSink?(["name": "downloads.progress", "downloads": list.map(PagePayloads.download)])
     }
-    engine.downloads.onOutcome = { [weak self] outcome in self?.downloadFinished(outcome) }
+    engine.downloads.onOutcome = { [weak self] outcome, id in self?.downloadFinished(outcome, id: id) }
     watchBlocking(generation: 0)
     watchShareRequests(generation: 0)
+    saveWaitingTabsOnLeave(tabs)
     PageSnapshots.sweepPrivateLeftovers()
     Task {
       await blocker.prepare()
       await blocker.refreshIfDue()
+    }
+  }
+
+  private func saveWaitingTabsOnLeave(_ tabs: TabStore) {
+    leaveObservers = [UIApplication.didEnterBackgroundNotification, UIApplication.willTerminateNotification].map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self, weak tabs] _ in
+        MainActor.assumeIsolated {
+          if name == UIApplication.didEnterBackgroundNotification { self?.setShownPage(nil, isBackground: true) }
+          tabs?.saveWaitingChanges()
+        }
+      }
     }
   }
 
@@ -93,16 +121,23 @@ final class PhonePages {
 
   func discardBackgroundPages(keeping: String?) {
     if let keeping, let tabID = tabIDs[keeping] { engine.tabs.select(tabID) }
-    engine.discardBackgroundTabs()
+    engine.discardBackgroundTabs(keepingShown: false)
     if let keeping { _ = activate(keeping) }
+  }
+
+  func setShownPage(_ pageID: String?, isBackground: Bool = false) {
+    if !isBackground, pageID == nil, let shownPageID, PageView.host(of: shownPageID)?.passwordFill?.keepsShownPageDuringAuthentication == true { return }
+    shownPageID = pageID
+    engine.show(pageID.flatMap { tabIDs[$0] })
+    PageLoginSaves.shared.shownPageChanged(pageID)
+    PageLoginOffers.shared.shownPageChanged(pageID)
   }
 
   func loadHTML(_ pageID: String, html: String, baseURL: String) throws {
     guard let base = URL(string: baseURL), ["http", "https"].contains(base.scheme?.lowercased() ?? "") else {
       throw PagePayloads.badArgs("baseUrl must be an http or https address")
     }
-    guard let page = activate(pageID), let webView = page.webView else { throw PagePayloads.error("ERR_NO_PAGE", "No page is open with id \(pageID)") }
-    webView.loadHTMLString(html, baseURL: base)
+    guard let page = activate(pageID), page.loadHTML(html, baseURL: base) else { throw PagePayloads.error("ERR_NO_PAGE", "No page is open with id \(pageID)") }
   }
 
   func evaluate(_ pageID: String, script: String) async throws -> String? {
@@ -152,43 +187,19 @@ final class PhonePages {
     return controller.present(animated: true)
   }
 
-  func share(_ pageID: String, address: String, title: String) async -> String? {
-    guard BrowserURL.isSyncable(address), let target = URL(string: address) else { return nil }
-    var items: [Any] = [SharedPageLink(url: target, title: title)]
-    if let webView = page(pageID)?.webView {
-      let info = UIPrintInfo.printInfo()
-      info.outputType = .general
-      info.jobName = title.isEmpty ? (BrowserURL.host(of: address) ?? address) : title
-      items.append(info)
-      items.append(webView.viewPrintFormatter())
-    }
-    let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-    return await withCheckedContinuation { continuation in
-      let answer = ShareAnswer(continuation)
-      controller.completionWithItemsHandler = { activity, completed, _, _ in
-        guard completed || activity == nil else { return }
-        answer.give(completed ? activity?.rawValue : nil)
-      }
-      if !Self.presentAnchored(controller) { answer.give(nil) }
-    }
-  }
-
-  @discardableResult
-  static func presentAnchored(_ controller: UIViewController) -> Bool {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    guard var top = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return false }
-    while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
-    if let popover = controller.popoverPresentationController {
-      popover.sourceView = top.view
-      popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY, width: 0, height: 0)
-      popover.permittedArrowDirections = .down
-    }
-    top.present(controller, animated: true)
-    return true
-  }
-
   func page(_ pageID: String) -> WebTab? {
     tabIDs[pageID].flatMap(engine.existingWebTab)
+  }
+
+  func pageID(of tabID: UUID) -> String? {
+    pageIDs[tabID]
+  }
+
+  func page(showing webView: WKWebView) -> (String, WebTab)? {
+    for (tabID, pageID) in pageIDs {
+      if let page = engine.existingWebTab(tabID), page.webView === webView { return (pageID, page) }
+    }
+    return nil
   }
 
   func require(_ pageID: String) throws -> WebTab {
@@ -205,9 +216,9 @@ final class PhonePages {
   }
 
   @discardableResult
-  func open(_ pageID: String, url: String?, title: String?, isPrivate: Bool, savedState: String?) throws -> WebTab {
-    if let existing = page(pageID) { return existing }
-    if let tabID = tabIDs[pageID], let page = engine.webTab(for: tabID) {
+  func open(_ pageID: String, url: String?, title: String?, isPrivate: Bool, savedState: String?, primed: Bool = false) throws -> WebTab {
+    if let existing = page(pageID), !primed || existing.isLive { return existing }
+    if let tabID = tabIDs[pageID], let page = engine.webTab(for: tabID, primed: primed) {
       watch(pageID, page)
       return page
     }
@@ -221,7 +232,8 @@ final class PhonePages {
     if let saved { engine.tabs.saveInteractionState(saved, for: tab.id) }
     tabIDs[pageID] = tab.id
     pageIDs[tab.id] = pageID
-    guard let page = engine.webTab(for: tab.id) else {
+    if shownPageID == pageID { engine.show(tab.id) }
+    guard let page = engine.webTab(for: tab.id, primed: primed) else {
       forget(pageID)
       throw PagePayloads.error("ERR_NO_PAGE", "The page \(pageID) could not be opened")
     }
@@ -235,6 +247,11 @@ final class PhonePages {
     return engine.webTab(for: tabID)
   }
 
+  func activateHost(_ host: PageView) {
+    if !host.primed, !host.parked, let pageID = host.registeredPageID { _ = activate(pageID) }
+    PhoneHandoff.refresh(host)
+  }
+
   func close(_ pageID: String) {
     guard let tabID = tabIDs[pageID] else { return }
     popups = popups.filter { $0.value.openerID != pageID }
@@ -243,10 +260,13 @@ final class PhonePages {
   }
 
   private func forget(_ pageID: String) {
+    media?.forget(pageID)
     watchers.removeValue(forKey: pageID)?.stop()
     visuals.forget(pageID)
     finds[pageID] = nil
     if let tabID = tabIDs.removeValue(forKey: pageID) {
+      PageLoginSaves.shared.forget(tabID)
+      PageLoginOffers.shared.forget(tabID)
       pageIDs[tabID] = nil
       desktopTabs.remove(tabID)
     }
@@ -260,15 +280,15 @@ final class PhonePages {
   }
 
   private func privateBrowsingEnded() {
+    DownloadNotifications.shared.endPrivateSession()
     popups = popups.filter { !$0.value.isPrivate }
     PageSnapshots.endPrivateBrowsing()
     pageSink?(["name": "pages.privateSessionEnded"])
   }
 
   func saveState(_ pageID: String) -> String? {
-    guard let tabID = tabIDs[pageID] else { return nil }
-    let live = engine.existingWebTab(tabID)?.webView?.interactionState as? Data
-    return (live ?? engine.tabs.tab(tabID)?.interactionState)?.base64EncodedString()
+    guard let tabID = tabIDs[pageID], engine.existingWebTab(tabID)?.hasSyntheticHistory != true else { return nil }
+    return PageSession.toSave(from: engine.existingWebTab(tabID)?.webView, stored: engine.tabs.tab(tabID)?.interactionState)?.base64EncodedString()
   }
 
   func setDesktopSite(_ pageID: String, _ enabled: Bool) throws {
@@ -381,6 +401,7 @@ final class PhonePages {
       guard engine.tabs.tab(tabID) != nil, let page = engine.webTab(for: tabID) else { return false }
       tabIDs[pageID] = tabID
       pageIDs[tabID] = pageID
+      if shownPageID == pageID { engine.show(tabID) }
       watch(pageID, page)
       return true
     }
@@ -411,6 +432,7 @@ final class PhonePages {
 
   private func downloadStarted(_ start: DownloadStart, in webView: WKWebView?) {
     guard let webView, let entry = tabIDs.first(where: { engine.existingWebTab($0.value)?.webView === webView }) else { return }
+    DownloadNotifications.shared.started(start, isPrivate: engine.tabs.isPrivate(entry.value))
     send(entry.key, "page.download", [
       "downloadId": start.id.uuidString,
       "url": start.url?.absoluteString ?? "",
@@ -421,12 +443,13 @@ final class PhonePages {
     ])
   }
 
-  private func downloadFinished(_ outcome: DownloadOutcome) {
+  private func downloadFinished(_ outcome: DownloadOutcome, id: UUID) {
+    DownloadNotifications.shared.finished(outcome, id: id)
     switch outcome {
     case .finished(let url):
-      downloadSink?(["name": "downloads.finished", "fileName": url.lastPathComponent, "uri": url.absoluteString, "failure": nil])
-    case .failed(let fileName):
-      downloadSink?(["name": "downloads.finished", "fileName": fileName, "uri": nil, "failure": "network"])
+      downloadSink?(["name": "downloads.finished", "id": id.uuidString, "fileName": url.lastPathComponent, "uri": url.absoluteString, "failure": nil])
+    case .failed(let fileName, let reason):
+      downloadSink?(["name": "downloads.finished", "id": id.uuidString, "fileName": fileName, "uri": nil, "failure": reason.rawValue])
     }
   }
 
@@ -437,6 +460,7 @@ final class PhonePages {
       if name == "page.state" { self?.visuals.changed(pageID, .state) }
       self?.send(pageID, name, fields)
     }, visualChange: { [weak self] change in self?.visuals.changed(pageID, change) })
+    NotificationCenter.default.post(name: .ardiaPageOpened, object: nil, userInfo: ["pageId": pageID])
   }
 
   func send(_ pageID: String, _ name: String, _ fields: [String: Any?]) {
@@ -522,28 +546,6 @@ final class PhonePages {
     }
     if generation > 0 { blockingSink?(["name": "blocking.state", "state": state]) }
   }
-
-  private func watchShareRequests(generation: Int) {
-    let request = withObservationTracking {
-      engine.shareRequest
-    } onChange: { [weak self] in
-      Task { @MainActor [weak self] in
-        guard let self, self.shareGeneration == generation else { return }
-        self.shareGeneration += 1
-        self.watchShareRequests(generation: self.shareGeneration)
-      }
-    }
-    guard let request else { return }
-    engine.shareRequest = nil
-    Self.present(UIActivityViewController(activityItems: [request], applicationActivities: nil))
-  }
-
-  static func present(_ controller: UIViewController) {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    guard var top = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return }
-    while let presented = top.presentedViewController { top = presented }
-    top.present(controller, animated: true)
-  }
 }
 
 extension PageVisuals {
@@ -551,46 +553,5 @@ extension PageVisuals {
 
   @Sendable private static func logNoLongerCurrent(_ pageID: String, _ change: Change, _ milliseconds: Int) {
     NSLog("PAGELAB snapshot %@ no longer current: page %@ %d ms after its capture", pageID, change.rawValue, milliseconds)
-  }
-}
-
-final class ShareAnswer: @unchecked Sendable {
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<String?, Never>?
-
-  init(_ continuation: CheckedContinuation<String?, Never>) {
-    self.continuation = continuation
-  }
-
-  func give(_ activity: String?) {
-    lock.lock()
-    let waiting = continuation
-    continuation = nil
-    lock.unlock()
-    waiting?.resume(returning: activity)
-  }
-}
-
-final class SharedPageLink: NSObject, UIActivityItemSource {
-  let url: URL
-  let title: String
-
-  init(url: URL, title: String) {
-    self.url = url
-    self.title = title
-  }
-
-  func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any { url }
-
-  func activityViewController(_ activityViewController: UIActivityViewController, itemForActivityType activityType: UIActivity.ActivityType?) -> Any? { url }
-
-  func activityViewController(_ activityViewController: UIActivityViewController, subjectForActivityType activityType: UIActivity.ActivityType?) -> String { title }
-
-  func activityViewControllerLinkMetadata(_ activityViewController: UIActivityViewController) -> LPLinkMetadata? {
-    let metadata = LPLinkMetadata()
-    metadata.originalURL = url
-    metadata.url = url
-    metadata.title = title.isEmpty ? nil : title
-    return metadata
   }
 }

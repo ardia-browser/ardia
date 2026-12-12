@@ -21,6 +21,7 @@
 #include "ui/compositor/layer.h"
 #include "ui/display/display.h"
 #include "ui/display/screen.h"
+#include "ui/events/event.h"
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/resize_utils.h"
 #include "ui/gfx/text_constants.h"
@@ -28,6 +29,8 @@
 #include "ui/views/background.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
+
+bool g_ardia_pip_close_pauses_video = false;
 
 namespace {
 
@@ -83,12 +86,17 @@ void ArdiaVideoOverlayWindow::SetUpViews() {
 
   back_to_tab_button_ = ReplaceView(
       back_to_tab_button_,
-      std::make_unique<ArdiaBackToTabButton>(base::BindRepeating([] {
-        PictureInPictureWindowManager::GetInstance()
-            ->ExitPictureInPictureViaWindowUi(
-                PictureInPictureWindowManager::UiBehavior::
-                    kCloseWindowAndFocusOpener);
-      })));
+      std::make_unique<ArdiaBackToTabButton>(base::BindRepeating(
+          [](ArdiaVideoOverlayWindow* window) {
+            if (!window->CanHandleInput()) {
+              return;
+            }
+            PictureInPictureWindowManager::GetInstance()
+                ->ExitPictureInPictureViaWindowUi(
+                    PictureInPictureWindowManager::UiBehavior::
+                        kCloseWindowAndFocusOpener);
+          },
+          base::Unretained(this))));
   close_controls_view_ = ReplaceView(
       close_controls_view_,
       std::make_unique<ArdiaCloseButton>(base::BindRepeating(
@@ -100,14 +108,6 @@ void ArdiaVideoOverlayWindow::SetUpViews() {
   play_pause->SetSize({kCenterButtonSize, kCenterButtonSize});
   play_pause_controls_view_ =
       ReplaceView(play_pause_controls_view_, std::move(play_pause));
-  for (views::Button* button :
-       {static_cast<views::Button*>(back_to_tab_button_.get()),
-        static_cast<views::Button*>(close_controls_view_.get())}) {
-    ac_button_state_subscriptions_.push_back(
-        button->AddStateChangedCallback(base::BindRepeating(
-            &ArdiaVideoOverlayWindow::PresentNativeControls,
-            base::Unretained(this))));
-  }
   StyleSeekButton(replay_10_seconds_button_.get());
   StyleSeekButton(forward_10_seconds_button_.get());
 
@@ -138,7 +138,6 @@ void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
   static_cast<ArdiaCloseButton*>(close_controls_view_.get())->Place(size);
 
   if (vc_controls_container_view_->GetVisible()) {
-    PresentNativeControls();
     return;
   }
 
@@ -162,7 +161,6 @@ void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
   }
   previous_track_controls_view_->SetVisible(false);
   next_track_controls_view_->SetVisible(false);
-  PresentNativeControls();
 }
 
 void ArdiaVideoOverlayWindow::UpdateControlsVisibility(
@@ -183,10 +181,7 @@ void ArdiaVideoOverlayWindow::UpdateControlsVisibility(
         std::make_unique<ArdiaControlsFadeAnimation>(
             std::vector<raw_ptr<views::View>>{title_view_,
                                               controls_top_scrim_view_},
-            title_and_top_scrim_fade_animation_->type(),
-            base::BindRepeating(
-                &ArdiaVideoOverlayWindow::PresentNativeControls,
-                base::Unretained(this)));
+            title_and_top_scrim_fade_animation_->type());
     title_and_top_scrim_fade_animation_->Start();
   }
   if (fade_animation_ && fade_animation_.get() != controls_fade) {
@@ -194,41 +189,9 @@ void ArdiaVideoOverlayWindow::UpdateControlsVisibility(
         std::vector<raw_ptr<views::View>>{controls_container_view_,
                                           controls_scrim_view_,
                                           controls_bottom_scrim_view_},
-        fade_animation_->type(),
-        base::BindRepeating(&ArdiaVideoOverlayWindow::PresentNativeControls,
-                            base::Unretained(this)));
+        fade_animation_->type());
     fade_animation_->Start();
   }
-  PresentNativeControls();
-}
-
-void ArdiaVideoOverlayWindow::PresentNativeControls() {
-  if (!back_to_tab_button_ || !close_controls_view_) {
-    return;
-  }
-  auto present = [](const char* name, views::Button* button) {
-    float opacity = 1;
-    for (const views::View* view = button; view; view = view->parent()) {
-      if (!view->GetVisible()) {
-        opacity = 0;
-        break;
-      }
-      if (view->layer()) {
-        opacity *= view->layer()->opacity();
-      }
-    }
-    const views::Button::ButtonState state = button->GetState();
-    return ArdiaPipNativeControl{
-        name, button->ConvertRectToWidget(button->GetLocalBounds()),
-        state == views::Button::STATE_HOVERED,
-        state == views::Button::STATE_PRESSED, opacity};
-  };
-  views::Button* back = back_to_tab_button_;
-  views::Button* close = close_controls_view_;
-  const bool natively = PresentArdiaPictureInPictureControls(
-      GetNativeWindow(), {present("backToTab", back), present("close", close)});
-  SetArdiaPipButtonDrawnNatively(back, natively);
-  SetArdiaPipButtonDrawnNatively(close, natively);
 }
 
 gfx::Rect ArdiaVideoOverlayWindow::GetProgressViewBounds() {
@@ -242,7 +205,15 @@ void ArdiaVideoOverlayWindow::SetMediaPosition(
   ac_progress_bar_->SetMediaPosition(position);
 }
 
+gfx::Rect ArdiaVideoOverlayWindow::GetWorkAreaForWindow() const {
+  if (ac_opening_work_area_ && !views::Widget::IsVisible()) {
+    return *ac_opening_work_area_;
+  }
+  return VideoOverlayWindowViews::GetWorkAreaForWindow();
+}
+
 gfx::Rect ArdiaVideoOverlayWindow::CalculateAndUpdateWindowBounds() {
+  ac_opening_work_area_.reset();
   std::optional<gfx::Rect> saved;
   if (!has_been_shown_ || !views::Widget::IsVisible()) {
     saved = LoadArdiaPictureInPictureBounds();
@@ -259,6 +230,7 @@ gfx::Rect ArdiaVideoOverlayWindow::CalculateAndUpdateWindowBounds() {
     const gfx::Rect work_area =
         on_a_display ? screen->GetDisplayMatching(*saved).work_area()
                      : screen->GetPrimaryDisplay().work_area();
+    ac_opening_work_area_ = work_area;
     UpdateMaxSize(work_area);
     gfx::Rect rect = *saved;
     gfx::Size size = rect.size();
@@ -293,8 +265,11 @@ gfx::Rect ArdiaVideoOverlayWindow::CalculateAndUpdateWindowBounds() {
   return VideoOverlayWindowViews::CalculateAndUpdateWindowBounds();
 }
 
+void ArdiaVideoOverlayWindow::SetForcedTucking(bool tuck) {}
+
 void ArdiaVideoOverlayWindow::ShowInactive() {
   ac_hide_timer_.Stop();
+  GetRootView()->SetCanProcessEventsWithinSubtree(true);
   ResetArdiaPictureInPictureFade(GetNativeWindow());
   SetVisibilityChangedAnimationsEnabled(false);
   SetOpacity(1.0f);
@@ -307,6 +282,10 @@ void ArdiaVideoOverlayWindow::ShowInactive() {
 }
 
 void ArdiaVideoOverlayWindow::Hide() {
+  GetRootView()->SetCanProcessEventsWithinSubtree(false);
+  hide_controls_timer_.Stop();
+  OnMouseCaptureLost();
+  ReleaseCapture();
   SavePendingBounds();
   RemoveOverlayViewIfExists();
   if (fade_animator_) {
@@ -334,8 +313,55 @@ void ArdiaVideoOverlayWindow::FinishHide() {
   views::Widget::Hide();
 }
 
+bool ArdiaVideoOverlayWindow::CanHandleInput() const {
+  return !IsClosed() && views::Widget::IsVisible() &&
+         GetRootView()->GetCanProcessEventsWithinSubtree() &&
+         controller_->GetWebContents() && controller_->GetOrigin().has_value();
+}
+
+void ArdiaVideoOverlayWindow::OnMouseEvent(ui::MouseEvent* event) {
+  if (!CanHandleInput()) {
+    OnMouseCaptureLost();
+    ReleaseCapture();
+    event->SetHandled();
+    return;
+  }
+  VideoOverlayWindowViews::OnMouseEvent(event);
+}
+
+void ArdiaVideoOverlayWindow::OnKeyEvent(ui::KeyEvent* event) {
+  if (!CanHandleInput()) {
+    event->SetHandled();
+    return;
+  }
+  VideoOverlayWindowViews::OnKeyEvent(event);
+}
+
+void ArdiaVideoOverlayWindow::OnGestureEvent(ui::GestureEvent* event) {
+  if (!CanHandleInput()) {
+    event->SetHandled();
+    return;
+  }
+  VideoOverlayWindowViews::OnGestureEvent(event);
+}
+
+void ArdiaVideoOverlayWindow::OnScrollEvent(ui::ScrollEvent* event) {
+  if (!CanHandleInput()) {
+    event->SetHandled();
+    return;
+  }
+  VideoOverlayWindowViews::OnScrollEvent(event);
+}
+
 void ArdiaVideoOverlayWindow::OnCloseButtonPressed() {
+  if (!CanHandleInput()) {
+    return;
+  }
   ac_hide_fade_ = kCloseFade;
+  if (g_ardia_pip_close_pauses_video) {
+    CloseAndPauseIfAvailable();
+    return;
+  }
   PictureInPictureWindowManager::GetInstance()->ExitPictureInPictureViaWindowUi(
       PictureInPictureWindowManager::UiBehavior::kCloseWindowOnly);
 }

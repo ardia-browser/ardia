@@ -29,6 +29,7 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/drop_data.h"
+#include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
 #include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_context_menu_share.h"
 #include "ardia/core/ac_extension_drop.h"
@@ -37,6 +38,7 @@
 #import "ardia/core/ardiacore_internal.h"
 #include "ui/events/event_constants.h"
 #include "ui/base/page_transition_types.h"
+#include "url/gurl.h"
 #include "ui/base/window_open_disposition.h"
 
 namespace ardiacore {
@@ -224,6 +226,51 @@ class ACContextMenu : public RenderViewContextMenuMacCocoa {
     }
   }
 
+  void AddPageItems() {
+    const content::ContextMenuParams& page = params();
+    ArdiaCoreTab* tab = TabOf(source_web_contents_);
+    id<ArdiaCoreTabDelegate> delegate = tab.delegate;
+    if (!page.selection_text.empty() || page.is_editable || !page.link_url.is_empty() ||
+        page.media_type != blink::mojom::ContextMenuDataMediaType::kNone ||
+        ![delegate respondsToSelector:@selector(tab:contextMenuItemsForPage:)]) {
+      return;
+    }
+    NSArray<NSDictionary*>* items =
+        [delegate tab:tab contextMenuItemsForPage:base::SysUTF8ToNSString(page.page_url.spec())];
+    std::optional<size_t> before = menu_model_.GetIndexOfCommandId(IDC_VIEW_SOURCE);
+    if (!before) {
+      before = menu_model_.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_INSPECTELEMENT);
+    }
+    size_t at = before.value_or(menu_model_.GetItemCount());
+    while (before && at > 0 && menu_model_.GetTypeAt(at - 1) == ui::MenuModel::TYPE_SEPARATOR) {
+      --at;
+    }
+    bool added = false;
+    for (NSDictionary* item in items) {
+      NSString* item_id = [item[@"id"] isKindOfClass:NSString.class] ? item[@"id"] : nil;
+      NSString* title = [item[@"title"] isKindOfClass:NSString.class] ? item[@"title"] : nil;
+      const int command = kHostFirst + static_cast<int>(host_items_.size());
+      if (!item_id.length || !title.length || command > kHostLast) {
+        continue;
+      }
+      if (!added && at > 0) {
+        menu_model_.InsertSeparatorAt(at++, ui::NORMAL_SEPARATOR);
+      }
+      host_items_.push_back(base::SysNSStringToUTF8(item_id));
+      menu_model_.InsertItemAt(at++, command, base::SysNSStringToUTF16(title));
+      added = true;
+    }
+  }
+
+  void AddInstallItem() {
+    const std::optional<size_t> save = menu_model_.GetIndexOfCommandId(IDC_SAVE_PAGE);
+    if (!save || !params().page_url.SchemeIsHTTPOrHTTPS() ||
+        source_web_contents_->GetBrowserContext()->IsOffTheRecord()) {
+      return;
+    }
+    menu_model_.InsertItemAt(*save + 1, IDC_INSTALL_PWA, u"Install Page as App…");
+  }
+
   void AddShareItems() {
     ArdiaCoreTab* tab = TabOf(source_web_contents_);
     if (![tab.delegate respondsToSelector:@selector(tab:shareFromContextMenu:)]) {
@@ -255,6 +302,9 @@ class ACContextMenu : public RenderViewContextMenuMacCocoa {
     if (command_id >= kShareFirst && command_id <= kShareLast) {
       return true;
     }
+    if (command_id == IDC_INSTALL_PWA) {
+      return true;
+    }
     return RenderViewContextMenuMacCocoa::IsCommandIdEnabled(command_id);
   }
 
@@ -264,6 +314,13 @@ class ACContextMenu : public RenderViewContextMenuMacCocoa {
                               WindowOpenDisposition::kNewSplitView, ui::PAGE_TRANSITION_LINK,
                               std::string(), true, base::DoNothing());
       return;
+    }
+    if (command_id == IDC_INSTALL_PWA) {
+      [TabOf(source_web_contents_) executeChromeCommand:IDC_INSTALL_PWA];
+      return;
+    }
+    if (command_id == IDC_CONTENT_CONTEXT_COPYLINKLOCATION) {
+      UseHostLinkToCopy();
     }
     if (command_id >= kShareFirst && command_id <= kShareLast) {
       const size_t share = command_id - kShareFirst;
@@ -293,6 +350,27 @@ class ACContextMenu : public RenderViewContextMenuMacCocoa {
   }
 
  private:
+  void UseHostLinkToCopy() {
+    ArdiaCoreTab* tab = TabOf(source_web_contents_);
+    id<ArdiaCoreTabDelegate> delegate = tab.delegate;
+    if (![delegate respondsToSelector:@selector(tab:linkToCopy:)]) {
+      return;
+    }
+    const GURL& copied = params_.unfiltered_link_url.is_valid() ? params_.unfiltered_link_url
+                                                                 : params_.link_url;
+    if (!copied.SchemeIsHTTPOrHTTPS()) {
+      return;
+    }
+    NSString* host_link = [delegate tab:tab
+                             linkToCopy:base::SysUTF8ToNSString(copied.spec())];
+    const GURL link(base::SysNSStringToUTF8(host_link ?: @""));
+    if (!link.is_valid() || !link.SchemeIsHTTPOrHTTPS()) {
+      return;
+    }
+    params_.unfiltered_link_url = link;
+    params_.link_url = link;
+  }
+
   bool ShowThroughHost() {
     static const bool to_host = BackgroundInstance() || TestFlag("contextMenu");
     if (!to_host) {
@@ -377,7 +455,9 @@ class ACViewDelegate : public ChromeWebContentsViewDelegateViewsMac {
     menu->Init();
     menu->ArrangeLikeDia();
     menu->RemoveViewlessItems();
+    menu->AddInstallItem();
     menu->AddHostItems();
+    menu->AddPageItems();
     menu->AddShareItems();
     return menu;
   }

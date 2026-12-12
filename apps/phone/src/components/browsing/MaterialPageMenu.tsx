@@ -1,68 +1,60 @@
+import { FilledTonalButton, Host, RNHostView, Row as ComposeRow, Spacer, Text as ComposeText } from "@expo/ui/jetpack-compose";
+import { fillMaxSize, testID, weight, width } from "@expo/ui/jetpack-compose/modifiers";
 import { Children, type ReactNode } from "react";
-import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { Pressable } from "react-native-gesture-handler";
+import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { GesturePressable as Pressable } from "../ui/GesturePressable";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { withAlpha } from "../../lib/color";
 import { copy } from "../../lib/platformCopy";
-import { actionWords, blockingWords, destinationWords } from "../../lib/sharedWords";
+import { actionWords, blockingWords } from "../../lib/sharedWords";
 import {
+  addCurrentToHomeScreen,
+  canAddPagesToHomeScreen,
   canPrintPages,
   canSummarizePages,
   closeMenuSubpage,
-  closePageMenu,
   copyCurrentLink,
   editPageQuery,
   menuBack,
   menuForward,
   menuReload,
   menuStop,
+  openCurrentInApp,
   openInDefaultBrowser,
   openSiteSettings,
-  openSiteSettingsRoute,
   pinCurrentToMac,
   printCurrentPage,
-  resetZoom,
   sendCurrentTab,
   setBlockersOn,
-  setDesktopSite,
-  setNightShadeOn,
   shareCurrentPage,
   showFind,
   showReader,
-  zoomIn,
-  zoomOut,
   summarizeCurrentPage,
 } from "../../state/page/actions";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
-import { useMenuTitle, useTitleFeedback } from "../../state/page/hooks";
+import { useTitleFeedback } from "../../state/page/hooks";
 import type { MenuPage } from "../../state/page/store";
-import type { SettingsRoute } from "../../state/settings/nav";
-import { openLibrary, type LibrarySection } from "../../state/library/store";
 import { useIsPinned, useSendTargets } from "../../state/sync/hooks";
 import { syncOffered } from "../../state/sync/offer";
 import { useTab } from "../../state/tabs/hooks";
 import { usePageSummariesEnabled } from "../../state/pageSummary/enabled";
 import { MaterialSettingsSheetSurface } from "../settings/MaterialSettingsKit";
-import { AllowedSites, SiteSettingsGroups } from "../settings/SitePages";
-import { Favicon, iconRoles, MaterialIconButton, Symbol, Toggle, type MenuItem, type SymbolName } from "../ui";
+import { ThisSiteSections } from "../settings/ThisSite";
+import { Favicon, iconRoles, MaterialIconButton, space, Symbol, Toggle, type MenuItem, type SymbolName } from "../ui";
 import { MATERIAL_STATE } from "../ui/materialRoles";
 import { useMaterialRipple } from "../ui/MaterialSurfaces";
 import { useMaterialTheme } from "../ui/materialTheme";
 import { MATERIAL_SEGMENT_GAP, materialDuration, materialSegmentCorners, materialShape, materialSize, materialType } from "../ui/materialTokens";
 import { MenuTrigger } from "../ui/MenuTrigger";
 import { barAddress } from "./FloatingBar";
+import { AddressButton, useMenuAddress } from "./pageMenuAddress";
+import { pageMenuCards } from "./pageMenuTokens";
 
 const TONAL_BUTTON_HEIGHT = 40;
 const SEND_MENU_WIDTH = 250;
 const TITLE_IN = FadeIn.duration(materialDuration.short4);
 const TITLE_OUT = FadeOut.duration(materialDuration.short2);
 
-function openFromMenu(section: LibrarySection) {
-  closePageMenu();
-  openLibrary(section);
-}
-
-const openDirectSiteSettingsRoute = (route: SettingsRoute) => openSiteSettingsRoute(route, { direct: true });
 
 export function MaterialPageMenu({ tabId, model, page = "main", onTranslate }: { tabId: string; model: MenuModel; page?: MenuPage; onTranslate: () => void }) {
   if (page === "siteSettings") {
@@ -98,8 +90,7 @@ export function MaterialSiteSettingsHeader({ onBack }: { onBack: () => void }) {
 export function MaterialSiteSettingsContent() {
   return (
     <MaterialSettingsSheetSurface>
-      <SiteSettingsGroups openRoute={openDirectSiteSettingsRoute} />
-      <AllowedSites />
+      <ThisSiteSections />
     </MaterialSettingsSheetSurface>
   );
 }
@@ -108,19 +99,23 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
   const large = useWindowDimensions().fontScale >= copy().menuLargeTextScale;
   const devices = useSendTargets(tabId);
   const offersSummary = usePageSummariesEnabled() && canSummarizePages();
+  const tab = useTab(tabId);
+  const actions: PageAction[] = [
+    { icon: "docPlaintext", title: "Reader", onPress: showReader },
+    { icon: iconRoles.copyLink, title: actionWords.copyLink, onPress: copyCurrentLink },
+    { icon: iconRoles.share, title: actionWords.share, onPress: shareCurrentPage },
+  ];
   return (
     <>
       {large ? (
         <Group>
-          <ListRow icon="docPlaintext" title="Reader" enabled={model.tiles} onPress={showReader} />
-          <ListRow icon={iconRoles.copyLink} title={actionWords.copyLink} enabled={model.tiles} onPress={copyCurrentLink} />
-          <ListRow icon={iconRoles.share} title={actionWords.share} enabled={model.tiles} onPress={shareCurrentPage} />
+          {actions.map((action) => <ListRow key={action.title} {...action} enabled={model.tiles} />)}
         </Group>
+      ) : Platform.OS === "android" ? (
+        <NativePageActions actions={actions} enabled={model.tiles} />
       ) : (
         <View testID="materialPageMenuActions" style={styles.actions}>
-          <TonalButton icon="docPlaintext" title="Reader" enabled={model.tiles} onPress={showReader} />
-          <TonalButton icon={iconRoles.copyLink} title={actionWords.copyLink} enabled={model.tiles} onPress={copyCurrentLink} />
-          <TonalButton icon={iconRoles.share} title={actionWords.share} enabled={model.tiles} onPress={shareCurrentPage} />
+          {actions.map((action) => <TonalButton key={action.title} {...action} enabled={model.tiles} />)}
         </View>
       )}
       <Groups>
@@ -129,33 +124,27 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
           {offersSummary ? <ListRow icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
           {model.isWebPage && devices.length ? <SendRow devices={devices} /> : null}
           {canPrintPages() ? <ListRow icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
+          {model.isWebPage && !tab?.isPrivate && canAddPagesToHomeScreen() ? <ListRow icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
         </Group>
         <Group>
-          <ListRow icon="clockArrow" title={destinationWords.history} enabled onPress={() => openFromMenu("history")} />
-          <ListRow icon="folderFill" title={destinationWords.bookmarks} enabled onPress={() => openFromMenu("bookmarks")} />
-          <ListRow icon="arrowDownCircle" title={destinationWords.downloads} enabled onPress={() => openFromMenu("downloads")} />
-        </Group>
-        <Group>
-          {model.pageRows ? <SwitchRow which="nightShade" icon={model.nightShadeOn ? "moonFill" : "moon"} title="Night Shade" value={model.nightShadeOn} enabled={model.siteSwitches} onChange={setNightShadeOn} /> : null}
-          {model.pageRows ? <ZoomRow model={model} large={large} /> : null}
-          {model.pageRows ? <SwitchRow which="desktopSite" icon="desktop" title="Desktop Site" value={model.desktopSite} enabled={model.isWebPage} onChange={setDesktopSite} /> : null}
           {model.pageRows ? <ListRow icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
           {model.pageRows ? (
             <SwitchRow
               which="blockers"
               icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"}
-              title={blockingWords.blockAdsAndTrackers}
+              title={blockingWords.contentBlockers}
               value={model.blockersEnabled}
               enabled={model.siteSwitches}
               supporting={model.blockedCount ? `${model.blockedCount} blocked` : null}
               onChange={setBlockersOn}
             />
           ) : null}
-          <ListRow icon="gearshape" title="Site Settings" enabled onPress={openSiteSettings} />
+          {model.isWebPage ? <ListRow icon="gearshape" title="Site Settings" enabled onPress={openSiteSettings} /> : null}
         </Group>
-        {model.pageRows && model.offersDefaultBrowser ? (
+        {model.pageRows && (model.offersOpenInApp || model.offersDefaultBrowser) ? (
           <Group>
-            <ListRow icon="safariFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} />
+            {model.offersOpenInApp ? <ListRow icon="arrowUpForwardAppFill" title="Open in App" enabled onPress={openCurrentInApp} /> : null}
+            {model.offersDefaultBrowser ? <ListRow icon="safariFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} /> : null}
           </Group>
         ) : null}
       </Groups>
@@ -167,22 +156,31 @@ function MenuHeader({ tabId, model }: { tabId: string; model: MenuModel }) {
   const { scheme } = useMaterialTheme();
   const ripple = useMaterialRipple();
   const tab = useTab(tabId);
-  const title = useMenuTitle(tabId);
+  const title = useMenuAddress(tabId);
   const feedback = useTitleFeedback();
   const shown = feedback ?? title;
   const address = tab ? barAddress(tab) : null;
   return (
     <View testID="materialPageMenuHeader">
-      <Pressable testID="pageMenuTitle" accessibilityRole="button" accessibilityLabel={shown} accessibilityHint="Edits the search" android_ripple={ripple} onPress={editPageQuery} style={styles.titleRow}>
-        {address?.pageUrl && !address.isPrivate ? (
+      <AddressButton
+        testID="pageMenuTitle"
+        label={shown}
+        hint="Edits the search"
+        ripple={ripple}
+        onPress={editPageQuery}
+        style={styles.titleRow}
+        lineHeight={feedback ? materialType.titleMedium.lineHeight : materialType.bodyMedium.lineHeight}
+        lines={pageMenuCards.addressLines}
+        leading={address?.pageUrl && !address.isPrivate ? (
           <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={materialSize.icon} />
         ) : (
           <Symbol name={address?.isPrivate ? "eyes" : "magnifyingglass"} size={materialSize.icon} color={scheme.onSurfaceVariant} />
         )}
-        <Animated.Text key={shown} entering={TITLE_IN} exiting={TITLE_OUT} numberOfLines={1} style={[materialType.titleMedium, styles.flex, { color: feedback ? scheme.primary : scheme.onSurface }]}>
+      >
+        <Animated.Text key={shown} entering={TITLE_IN} exiting={TITLE_OUT} numberOfLines={1} ellipsizeMode="tail" style={[feedback ? materialType.titleMedium : materialType.bodyMedium, { color: feedback ? scheme.primary : scheme.onSurface }]}>
           {shown}
         </Animated.Text>
-      </Pressable>
+      </AddressButton>
       <View testID="materialPageMenuNav" style={styles.nav}>
         <IconButton icon="chevronLeft" label="Back" enabled={model.back} onPress={menuBack} />
         <IconButton icon="chevronRight" label="Forward" enabled={model.forward} onPress={menuForward} />
@@ -203,7 +201,45 @@ function IconButton({ icon, label, enabled, selected, onPress }: { icon: SymbolN
   return <MaterialIconButton testID={`materialMenuIcon:${label}`} icon={icon} label={label} enabled={enabled} selected={selected} onPress={onPress} />;
 }
 
-function TonalButton({ icon, title, enabled, onPress }: { icon: SymbolName; title: string; enabled: boolean; onPress: () => void }) {
+type PageAction = { icon: SymbolName; title: string; onPress: () => void };
+
+function NativePageActions({ actions, enabled }: { actions: PageAction[]; enabled: boolean }) {
+  const { scheme, dark } = useMaterialTheme();
+  const colors = {
+    containerColor: scheme.secondaryContainer,
+    contentColor: scheme.onSecondaryContainer,
+    disabledContainerColor: withAlpha(scheme.onSurface, MATERIAL_STATE.disabledContainer),
+    disabledContentColor: withAlpha(scheme.onSurface, MATERIAL_STATE.disabledContent),
+  };
+  return (
+    <View testID="materialPageMenuActions" style={styles.nativeActions}>
+      <Host colorScheme={dark ? "dark" : "light"} style={styles.actionHost}>
+        <ComposeRow modifiers={[fillMaxSize()]} horizontalArrangement={{ spacedBy: 8 }} verticalAlignment="center">
+          {actions.map(({ icon, title, onPress }) => (
+            <FilledTonalButton
+              key={title}
+              enabled={enabled}
+              onClick={onPress}
+              colors={colors}
+              contentPadding={{ start: 8, end: 8 }}
+              modifiers={[weight(1), testID(`materialMenuAction:${title}`)]}
+            >
+              <RNHostView matchContents>
+                <View pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                  <Symbol name={icon} size={18} color={enabled ? colors.contentColor : colors.disabledContentColor} />
+                </View>
+              </RNHostView>
+              <Spacer modifiers={[width(6)]} />
+              <ComposeText style={{ typography: "labelLarge" }} maxLines={1} overflow="ellipsis">{title}</ComposeText>
+            </FilledTonalButton>
+          ))}
+        </ComposeRow>
+      </Host>
+    </View>
+  );
+}
+
+function TonalButton({ icon, title, enabled, onPress }: PageAction & { enabled: boolean }) {
   const { scheme } = useMaterialTheme();
   const ripple = useMaterialRipple();
   const ink = enabled ? scheme.onSecondaryContainer : withAlpha(scheme.onSurface, MATERIAL_STATE.disabledContent);
@@ -324,43 +360,6 @@ function SwitchRow({ which, icon, title, value, enabled, supporting, onChange }:
   );
 }
 
-function ZoomRow({ model, large }: { model: MenuModel; large: boolean }) {
-  const { scheme } = useMaterialTheme();
-  const ripple = useMaterialRipple();
-  const controls = (
-    <View style={large ? styles.zoomBelow : styles.zoom}>
-      <IconButton icon="minus" label="Zoom Out" enabled={model.zoomOut} onPress={zoomOut} />
-      <Pressable
-        testID="materialZoomReset"
-        accessibilityRole="button"
-        accessibilityLabel="Reset Zoom"
-        accessibilityValue={{ text: model.zoomPercent }}
-        disabled={!model.isWebPage}
-        android_ripple={ripple}
-        onPress={resetZoom}
-        style={styles.zoomReset}
-      >
-        <Text style={[materialType.labelLarge, styles.digits, { color: scheme.onSurface }]}>{model.zoomPercent}</Text>
-      </Pressable>
-      <IconButton icon="plus" label="Zoom In" enabled={model.zoomIn} onPress={zoomIn} />
-    </View>
-  );
-  if (large)
-    return (
-      <View testID="menuZoom" style={styles.zoomStacked}>
-        <View style={styles.zoomHeading}>
-          <RowContent icon="textformatSize" title="Page Zoom" enabled={model.isWebPage} />
-        </View>
-        {controls}
-      </View>
-    );
-  return (
-    <View testID="menuZoom" style={styles.row}>
-      <RowContent icon="textformatSize" title="Page Zoom" enabled={model.isWebPage} trailing={controls} />
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   column: { paddingBottom: 16 },
   subpageHeader: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: materialSize.touchTarget, paddingLeft: 4, paddingRight: 16 },
@@ -368,17 +367,14 @@ const styles = StyleSheet.create({
   group: { gap: MATERIAL_SEGMENT_GAP },
   segment: { overflow: "hidden" },
   flex: { flex: 1, minWidth: 0 },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: 16, minHeight: materialSize.listItemOneLine, paddingHorizontal: 24 },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: 16, minHeight: materialSize.listItemOneLine, paddingHorizontal: 24, paddingVertical: space.s },
   nav: { flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingHorizontal: 12, minHeight: materialSize.touchTarget + 8 },
   actions: { flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
+  nativeActions: { paddingHorizontal: 16, paddingVertical: 4 },
+  actionHost: { height: materialSize.touchTarget },
   tonal: { flexGrow: 1, flexShrink: 1, height: TONAL_BUTTON_HEIGHT, borderRadius: materialShape.full, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 10 },
   tonalLabel: { flexShrink: 1 },
   row: { flexDirection: "row", alignItems: "center", gap: 16, minHeight: materialSize.listItemOneLine, paddingLeft: 16, paddingRight: 16, paddingVertical: 8 },
   rowTwoLine: { minHeight: materialSize.listItemTwoLine },
   digits: { fontVariant: ["tabular-nums"] },
-  zoom: { flexDirection: "row", alignItems: "center", marginRight: -12 },
-  zoomStacked: { paddingHorizontal: 16, paddingVertical: 8, minHeight: materialSize.listItemTwoLine },
-  zoomHeading: { flexDirection: "row", alignItems: "center", gap: 16, minHeight: materialSize.touchTarget },
-  zoomBelow: { flexDirection: "row", alignItems: "center", marginLeft: materialSize.icon + 16 - 12 },
-  zoomReset: { minWidth: materialSize.touchTarget, paddingHorizontal: 4, height: materialSize.touchTarget, alignItems: "center", justifyContent: "center", borderRadius: materialShape.full, overflow: "hidden" },
 });

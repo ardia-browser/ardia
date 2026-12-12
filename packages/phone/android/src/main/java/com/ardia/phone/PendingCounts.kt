@@ -7,14 +7,18 @@ object UsageConsent {
     private const val PREFERENCES = "ardia-usage-consent"
     private const val SHARING = "sharing"
     private const val GENERATION = "generation"
+    private const val SINCE = "since"
 
     private fun preferences(context: Context) = (context.applicationContext ?: context).getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
     fun set(context: Context, sharing: Boolean) = synchronized(PendingCounts) {
         synchronized(this) {
             val stored = preferences(context)
+            if (sharing && !stored.contains(SINCE)) stored.edit().putLong(SINCE, System.currentTimeMillis()).commit()
             if (stored.getBoolean(SHARING, false) == sharing && stored.contains(GENERATION)) return@synchronized
-            stored.edit().putBoolean(SHARING, sharing).putLong(GENERATION, stored.getLong(GENERATION, 0L) + 1).commit()
+            val edit = stored.edit().putBoolean(SHARING, sharing).putLong(GENERATION, stored.getLong(GENERATION, 0L) + 1)
+            if (sharing) edit.putLong(SINCE, System.currentTimeMillis())
+            edit.commit()
             if (!sharing) PendingCounts.clear(context)
         }
     }
@@ -24,6 +28,11 @@ object UsageConsent {
         stored.getBoolean(SHARING, false) to stored.getLong(GENERATION, 0L)
     }
 
+    fun sharingSince(context: Context): Long? = synchronized(this) {
+        val stored = preferences(context)
+        if (stored.getBoolean(SHARING, false) && stored.contains(SINCE)) stored.getLong(SINCE, 0L).takeIf { it > 0L } else null
+    }
+
     fun window(context: Context): Long? = synchronized(this) {
         val stored = preferences(context)
         if (stored.getBoolean(SHARING, false)) stored.getLong(GENERATION, 0L) else null
@@ -31,11 +40,30 @@ object UsageConsent {
 }
 
 object PendingCounts {
+    const val SYNC_DRIVE_CONNECTED = "sync_drive_connected"
+    const val SYNC_DRIVE_ACCESS_LOST = "sync_drive_access_lost"
+    const val SYNC_DRIVE_OVERSIZED_RECORDS = "sync_drive_oversized_records"
     const val TABS_SENT = "tabs_sent"
     const val GLASS_SHADERS_FAILED = "glass_shaders_failed"
+    const val GLASS_UNSOURCED = "glass_unsourced"
+    const val BLOCKER_ENGINES_INSTALLED = "blocker_engines_installed"
+    const val BLOCKER_REGEX_RULES_OVER_BUDGET = "blocker_regex_rules_over_budget"
+    const val GLASS_PLATES_PULLED = "glass_plates_pulled"
     const val NIGHT_SHADE_VERDICTS_REUSED = "night_shade_verdicts_reused"
     const val NIGHT_SHADE_VERDICTS_LEARNED = "night_shade_verdicts_learned"
     const val NIGHT_SHADE_VERDICTS_CORRECTED = "night_shade_verdicts_corrected"
+    const val AUTOFILL_FILLS_SUGGESTION = "autofill_fills_suggestion"
+    const val AUTOFILL_FILLS_LIST = "autofill_fills_list"
+    const val AUTOFILL_AUTH_CANCELLED = "autofill_auth_cancelled"
+    const val AUTOFILL_AUTH_FAILED = "autofill_auth_failed"
+    const val PASSWORDS_OPEN_FAILED = "passwords_open_failed"
+    const val PASSWORDS_STORE_FAILED = "passwords_store_failed"
+    const val PASSWORDS_SAVE_OFFERED = "passwords_save_offered"
+    const val PASSWORDS_SAVED = "passwords_saved"
+    const val PASSWORDS_UPDATED = "passwords_updated"
+    const val PASSWORDS_SAVE_NEVER = "passwords_save_never"
+    const val PASSWORDS_SAVE_FAILED = "passwords_save_failed"
+    const val MEDIA_KEPT_PLAYING_BACKGROUND = "media_kept_playing_background"
 
     fun nightShadeField(use: NightShadeVerdictUse): String = when (use) {
         NightShadeVerdictUse.Reused -> NIGHT_SHADE_VERDICTS_REUSED
@@ -70,10 +98,28 @@ object PendingCounts {
         Unit
     }
 
-    fun glassShaderFailures(app: Context, write: (() -> Unit) -> Unit = { work -> kotlin.concurrent.thread(name = "ardia-glass-count") { work() } }): () -> Unit = {
+    private val offMain: (() -> Unit) -> Unit = { work -> kotlin.concurrent.thread(name = "ardia-glass-count") { work() } }
+
+    fun counter(app: Context, field: String, write: (() -> Unit) -> Unit = offMain): () -> Unit = {
         val window = UsageConsent.window(app)
-        if (window != null) write { add(app, GLASS_SHADERS_FAILED, window) }
+        if (window != null) write { add(app, field, window) }
     }
+
+    fun glassShaderFailures(app: Context, write: (() -> Unit) -> Unit = offMain): () -> Unit = counter(app, GLASS_SHADERS_FAILED, write)
+
+    fun glassUnsourced(app: Context, write: (() -> Unit) -> Unit = offMain): () -> Unit = counter(app, GLASS_UNSOURCED, write)
+
+    fun blockerEnginesInstalled(app: Context, write: (() -> Unit) -> Unit = offMain): () -> Unit = counter(app, BLOCKER_ENGINES_INSTALLED, write)
+
+    fun blockerRegexRulesOverBudget(app: Context, write: (() -> Unit) -> Unit = offMain): (Int) -> Unit = { rules ->
+        val window = UsageConsent.window(app)
+        if (window != null && rules > 0) write { add(app, BLOCKER_REGEX_RULES_OVER_BUDGET, window, rules) }
+    }
+    fun glassPlatesPulled(app: Context, write: (() -> Unit) -> Unit = offMain): () -> Unit = counter(app, GLASS_PLATES_PULLED, write)
+
+    fun mediaKeptPlaying(app: Context, write: (() -> Unit) -> Unit = offMain): () -> Unit = counter(app, MEDIA_KEPT_PLAYING_BACKGROUND, write)
+
+    fun nightShadeVerdicts(app: Context, write: (() -> Unit) -> Unit = offMain): (NightShadeVerdictUse) -> Unit = { use -> counter(app, nightShadeField(use), write)() }
 
     fun peek(context: Context): Map<String, Int> = synchronized(this) { store(context).all() }
 

@@ -48,6 +48,15 @@ export const SettingsIconTile = piece<SettingsPieceProps & { systemImage: string
 
 export const SettingsRowLabel = piece<SettingsPieceProps & { title: string; systemImage: string; tint: SettingsTintName }>("SettingsRowLabelView");
 
+type PageZoomStepperProps = { percent: string; context: string; canIncrement: boolean; canDecrement: boolean };
+type PageZoomStep = { direction: -1 | 1; context: string };
+
+const NativePageZoomStepper = piece<SettingsPieceProps & PageZoomStepperProps & { onStep: (event: { nativeEvent: PageZoomStep }) => void }>("PageZoomStepperView");
+
+export function PageZoomStepper({ onStep, ...props }: PageZoomStepperProps & { onStep: (direction: -1 | 1, context: string) => void }) {
+  return createElement(NativePageZoomStepper, { ...props, onStep: ({ nativeEvent }) => onStep(nativeEvent.direction, nativeEvent.context) });
+}
+
 export const SettingsHeroContent = piece<SettingsPieceProps & { title: string; subtitle: string; subtitleIsWarning?: boolean; systemImage: string; tint: SettingsTintName }>("SettingsHeroContentView");
 
 export const SetupStepRow = piece<SettingsPieceProps & { number: number; title: string; detail: string; progress: SetupProgress }>("SetupStepRowView");
@@ -56,7 +65,9 @@ export const ColorSwatch = piece<SettingsPieceProps & { preset: ProfilePresetNam
 
 export const CheckmarkLabel = piece<SettingsPieceProps & { title: string; isChecked: boolean }>("CheckmarkLabelView");
 
-export const AppIconPreview = piece<SettingsPieceProps & { side?: number }>("AppIconPreviewView");
+export const AppIconPreview = piece<SettingsPieceProps & { side?: number; icon?: string }>("AppIconPreviewView");
+
+export const AppIconChoice = piece<SettingsPieceProps & { icon?: string; title: string; side?: number; isSelected: boolean }>("AppIconChoiceView");
 
 export type SettingsShortcutItem = { id: string; title: string };
 
@@ -106,11 +117,30 @@ type SpaceFunctions = {
 
 const spaceFunctions = () => requireOptionalNativeModule<SpaceFunctions>(SETTINGS_UI_MODULE);
 
-export const spaceMenuSymbol = (name: string, icon?: string | null): string | null => spaceFunctions()?.spaceMenuSymbol(name, icon ?? null) ?? null;
+function remembered<T>(answer: (key: string) => T): (key: string) => T {
+  const answers = new Map<string, T>();
+  return (key) => {
+    if (answers.has(key)) return answers.get(key)!;
+    const found = answer(key);
+    answers.set(key, found);
+    return found;
+  };
+}
 
-export const spaceSymbol = (icon?: string | null): string | null => spaceFunctions()?.spaceSymbol(icon ?? null) ?? null;
+const menuSymbols = remembered((key) => {
+  const [name, icon] = JSON.parse(key) as [string, string | null];
+  return spaceFunctions()?.spaceMenuSymbol(name, icon) ?? null;
+});
 
-export const spaceColor = (name?: string | null): { light: string; dark: string } | null => spaceFunctions()?.spaceColor(name ?? null) ?? null;
+const symbols = remembered((key) => spaceFunctions()?.spaceSymbol(JSON.parse(key) as string | null) ?? null);
+
+const colors = remembered((key) => spaceFunctions()?.spaceColor(JSON.parse(key) as string | null) ?? null);
+
+export const spaceMenuSymbol = (name: string, icon?: string | null): string | null => menuSymbols(JSON.stringify([name, icon ?? null]));
+
+export const spaceSymbol = (icon?: string | null): string | null => symbols(JSON.stringify(icon ?? null));
+
+export const spaceColor = (name?: string | null): { light: string; dark: string } | null => colors(JSON.stringify(name ?? null));
 
 const ardia = (name: string, params: Record<string, unknown> = {}): ModifierConfig | null => (settingsUIAvailable() ? modifierHelpers().createModifier(`ardia.${name}`, params) : null);
 
@@ -134,9 +164,15 @@ export const profileLook = (look: LookColors & { usesGlass?: boolean }) =>
 
 export const navigationBarBackButtonHidden = (hidden: boolean) => ardia("navigationBarBackButtonHidden", { hidden });
 
+export const navigationBarHidden = (hidden: boolean) => ardia("navigationBarHidden", { hidden });
+
 export const minListRowHeight = (height: number) => ardia("minListRowHeight", { height });
 
 export const contentMargins = (params: { edges: "top" | "bottom" | "all"; length: number }) => ardia("contentMargins", params);
+
+export const neverBounces = () => ardia("neverBounces");
+
+export const bouncesWhenLong = () => ardia("bouncesWhenLong");
 
 export const modifierList = (...items: (ModifierConfig | null | undefined | false)[]): ModifierConfig[] => items.filter((item): item is ModifierConfig => !!item);
 

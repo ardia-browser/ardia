@@ -1,25 +1,31 @@
+import { countVideoAssistant } from "../telemetry/videoAssistant.ts";
 import { blocking } from "../../platform/blocking";
+import { returnToMediaTab, startMediaSettings, takeMediaEvent, webVideoCount } from "../media/store";
 import { downloads, type DownloadEvent } from "../../platform/downloads";
 import { pages, type PageEngineEvent, type PageRequestAnswer } from "../../platform/pages";
+import { whileAwayForPage } from "../privacy/pageTrips";
 
 export type { ReadableContent } from "../../platform/pages";
 import { cleanLinkTitle, cleanUrl } from "@ardia/core/src/cleanUrl.ts";
-import { copyLink, openExternal, preferredLanguage, pressHaptic, shareLink, sharePageWithPrint, successHaptic } from "../../platform/system";
-import { cancelSearch, closeArchive, deckPullCommitted, openTab, showDeck, takeSheetFromSettings, useBrowse } from "../browse/store";
+import { haptic } from "../app/haptics";
+import { copyLink, openExternal, preferredLanguage, shareLink, sharePageWithPrint } from "../../platform/system";
+import { cancelSearch, closeArchive, closeTabBackToOpeningApp, deckPullCommitted, openTab, showDeck, takeSheetFromSettings, useBrowse } from "../browse/store";
 import { display } from "../search/omnibox";
 import { prepareSearch, presentSearch, searchState } from "../search/store";
-import { currentPreferences, setPreference } from "../settings/store";
-import { designFor } from "../../lib/design";
+import { setPreference } from "../settings/store";
 import { Platform } from "react-native";
 import { listenToPages, openPageInBackground, pageHandle, pageIsFullscreen, pageRequest, settled, storeFind, storeFullscreen, storeRequest, usePages } from "../pages/store";
 import { closeTabById, currentTabs, openNewTab, useTabs } from "../tabs/store";
 import { isSyncableUrl, type BrowserTab } from "../tabs/tabModels";
 import { findTab } from "../tabs/tabsState";
-import { blockersToast, searchQuery, translationAsks, translationUrl, type NightShadeMode } from "./pageMenu";
-import { backLayer, downloadedToast, downloadFailedToast, downloadingToast, pressPlan, stoppedPrivateDownloadsToast, type PressAction, type Request } from "./pagePrompts";
+import { blockersToast, nextZoomLevel, searchQuery, translationAsks, translationUrl, type NightShadeMode } from "./pageMenu";
+import { backLayer, pressPlan, type PressAction, type Request } from "./pagePrompts";
+import { downloadCancelledElsewhere, downloadDropped, downloadFinished, downloadRetryRequested, downloadsProgressed, downloadStarted, watchDownloadSlot } from "./pageDownloads";
 import { onboardingBack } from "../onboarding/store";
+import { refreshSitePermissions } from "../settings/sitePermissions";
 import { refreshSettings } from "../settings/actions";
-import { openSettings, openSettingsPage, popSettings, type SettingsRoute } from "../settings/nav";
+import { notePageDark } from "../settings/appearance";
+import { openSettings, openSettingsPage, popSettings, pushSettings, type SettingsRoute } from "../settings/nav";
 import { pinToMac, sendTab } from "../sync/actions";
 import type { SyncedDevice } from "../../platform/sync";
 import { linkToCopy } from "./linkCopy";
@@ -28,20 +34,20 @@ import { endMenuTiming, markMenuPhase, markMenuPressed } from "./menuTiming";
 import { markFindPhase, markFindPressed } from "./findTiming";
 import { closeVoiceSearch, useVoice } from "../voice/store";
 import { addOnlineAgainListener } from "../../platform/network";
-import { countUsage } from "../telemetry/telemetry";
+import { countUsage, usageCountingWindow } from "../telemetry/telemetry";
 import { geminiNanoMissingCount, pageSummaryOpenedCount, pageSummarySettledCounts } from "../../lib/telemetrySchema";
 import { pageSummariesEnabled, pageSummariesRevision, refreshPageSummariesEnabled } from "../pageSummary/enabled";
 import { dismissArchiveCard } from "../browse/archiveCard";
 import { copy } from "../../lib/platformCopy";
 import { launchValues } from "../../platform/launch";
-import { actionWords } from "../../lib/sharedWords";
 import { syncData } from "../sync/store";
-import { closeLibrary, libraryBack, openLibrary, useLibrary, type LibrarySection } from "../library/store";
-import { showToast, TOAST_LONG_DURATION_MS } from "../toasts/store";
+import { libraryBack } from "../library/store";
+import { showToast } from "../toasts/store";
 import { syncOffered } from "../../platform/system";
 
 const TITLE_FEEDBACK_MS = 1000;
 const NO_APP_FOR_LINK = "No App Can Open This Link";
+const HOME_SCREEN_REFUSED = "Your Home screen can’t add this page";
 
 const quietly = (call: () => Promise<unknown>) => void settled(call, undefined);
 
@@ -52,9 +58,9 @@ const selectedTab = () => {
 };
 const hostOf = (url: string | null) => (url ? display(url).host || null : null);
 
-type MenuOpening = { id: number; tabId: string; host: string | null; isPrivate: boolean };
+type MenuOpening = { id: number; tabId: string; host: string | null; url: string; isPrivate: boolean };
 type MenuDocument = { opening: number; tabId: string; url: string };
-type AfterMenu = MenuDocument & { run: () => void; sameDocument: boolean };
+type AfterMenu = MenuDocument & { run: () => void; sameDocument: boolean; waitForDismissal: boolean };
 
 let openings = 0;
 let opening: MenuOpening | null = null;
@@ -63,6 +69,7 @@ let afterMenu: AfterMenu | null = null;
 const knownSites = new Map<string, MenuSite>();
 const siteRevisions = new Map<string, number>();
 let preparedSite: string | null = null;
+let preparedOpenInAppUrl: string | null = null;
 
 const sameSite = (a: MenuSite | null, b: MenuSite) => a !== null && a.host === b.host && a.isPrivate === b.isPrivate && a.nightShade === b.nightShade && a.blockersEnabled === b.blockersEnabled;
 const sameTranslation = (a: MenuTranslation | null, b: MenuTranslation) => a !== null && a.languageName === b.languageName && a.confirmed === b.confirmed;
@@ -86,11 +93,12 @@ const READ_FAILED = Symbol("site read failed");
 
 async function readMenuSite(url: string, host: string | null, isPrivate: boolean): Promise<SiteRead | null> {
   const revision = bumpSite(host, isPrivate);
+  const defaults = nightShadeDefaults;
   const [shade, blockers] = await Promise.all([
     settled<Awaited<ReturnType<typeof pages.nightShade>> | typeof READ_FAILED>(() => pages.nightShade(host, isPrivate), READ_FAILED),
     settled<boolean | typeof READ_FAILED>(() => blocking.isEnabledForSite(url, isPrivate), READ_FAILED),
   ]);
-  if (shade === READ_FAILED || blockers === READ_FAILED || siteRevision(host, isPrivate) !== revision) return null;
+  if (shade === READ_FAILED || blockers === READ_FAILED || siteRevision(host, isPrivate) !== revision || defaults !== nightShadeDefaults) return null;
   const site: MenuSite = { host, isPrivate, nightShade: shade?.mode ?? "disabled", blockersEnabled: blockers };
   if (!isPrivate && host) knownSites.set(host, site);
   return { site, revision };
@@ -112,16 +120,25 @@ function readOpeningSite(forOpening: MenuOpening, url: string) {
   return readMenuSite(url, forOpening.host, forOpening.isPrivate).then(publishSite);
 }
 
+async function readOpenInApp(tabId: string, url: string) {
+  const canOpen = isSyncableUrl(url) ? await settled(() => pages.canOpenInApp(url), false) : false;
+  const tab = selectedTab();
+  if (!tab || tab.id !== tabId || tabUrl(tab) !== url) return;
+  const next = canOpen ? url : null;
+  if (pageUi().menuOpenInAppUrl !== next) usePageUi.setState({ menuOpenInAppUrl: next });
+}
+
 function followOpenMenuHost() {
   const now = opening;
   const tab = selectedTab();
   if (!now || !pageUi().menuOpen || !tab || tab.id !== now.tabId) return;
   const url = tabUrl(tab);
   const host = hostOf(url);
-  if (host === now.host) return;
-  const moved: MenuOpening = { ...now, host };
+  if (url === now.url && host === now.host) return;
+  const moved: MenuOpening = { ...now, host, url };
   opening = moved;
-  void readOpeningSite(moved, url).catch(() => undefined);
+  if (url !== now.url) void readOpenInApp(tab.id, url).catch(() => undefined);
+  if (host !== now.host) void readOpeningSite(moved, url).catch(() => undefined);
 }
 
 function writeSite(site: MenuSite): number {
@@ -160,6 +177,10 @@ export function preparePageMenu() {
   if (!navigation || navigation.isLoading) return;
   const url = navigation.url ?? tab.url;
   const host = hostOf(url);
+  if (preparedOpenInAppUrl !== url) {
+    preparedOpenInAppUrl = url;
+    void readOpenInApp(tab.id, url).catch(() => undefined);
+  }
   if (!host || preparedSite === host) return;
   preparedSite = host;
   void readMenuSite(url, host, false).then(publishSite, () => undefined);
@@ -174,20 +195,25 @@ async function showPageMenu(menuDocked: boolean) {
   afterMenu = null;
   const url = tabUrl(tab);
   const host = hostOf(url);
-  const thisOpening: MenuOpening = { id: ++openings, tabId: tab.id, host, isPrivate: tab.isPrivate };
+  const thisOpening: MenuOpening = { id: ++openings, tabId: tab.id, host, url, isPrivate: tab.isPrivate };
   opening = thisOpening;
   const shown = pageUi().menuSite;
   const known = tab.isPrivate || !host ? null : (knownSites.get(host) ?? null);
   const startSite = known && sameSite(shown, known) ? shown : known;
-  usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuDocked, titleFeedback: null, menuSite: startSite, translationAsk: null });
+  const startOpenInApp = pageUi().menuOpenInAppUrl === url ? url : null;
+  usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuDocked, titleFeedback: null, menuSite: startSite, menuOpenInAppUrl: startOpenInApp, translationAsk: null });
   markMenuPhase("open");
   if (menuDocked && !tab.isPrivate) countUsage("site_settings_sheet_opened");
-  const [, capabilities, translation] = await Promise.all([
+  const [, , capabilities, translation] = await Promise.all([
     readOpeningSite(thisOpening, url),
+    readOpenInApp(tab.id, url),
     settled(async () => pages.capabilities(), null),
     settled(() => pages.translation(), null),
   ]);
-  if (!tab.isPrivate) preparedSite = host;
+  if (!tab.isPrivate) {
+    preparedSite = host;
+    preparedOpenInAppUrl = url;
+  }
   if (opening?.id !== thisOpening.id || !showsHost(tab.id, opening.host)) return;
   const ui = pageUi();
   const levels = capabilities?.pageZoomLevels;
@@ -216,14 +242,14 @@ export function pageMenuHidden(token: number | null = null) {
 
 export const pageMenuHostGone = (token: number | null) => pageMenuHidden(token ?? opening?.id ?? null);
 
-function afterPageMenu(run: () => void, { sameDocument = true }: { sameDocument?: boolean } = {}) {
+export function afterPageMenu(run: () => void, { sameDocument = true, waitForDismissal = false }: { sameDocument?: boolean; waitForDismissal?: boolean } = {}) {
+  if (afterMenu) return;
   const document = currentDocument();
   if (!pageUi().menuOpen || !document) {
-    afterMenu = null;
     run();
     return;
   }
-  afterMenu = { ...document, run, sameDocument };
+  afterMenu = { ...document, run, sameDocument, waitForDismissal };
   closePageMenu();
 }
 
@@ -245,13 +271,13 @@ export function pageMenuPresentation({ phase, token }: MenuPresentation) {
   }
   if (phase === "disappear") {
     if (isCurrentShowing(token)) markFindPhase("menuGone");
-    pageMenuHidden(token);
+    if (!afterMenu?.waitForDismissal) pageMenuHidden(token);
     return;
   }
   pageMenuHidden(token);
   if (!isCurrentShowing(token) || pageUi().menuOpen) return;
   endMenuTiming();
-  if (pageUi().menuPage === "library") usePageUi.setState({ menuPage: "main" });
+  if (pageUi().menuPage !== "main") usePageUi.setState({ menuPage: "main" });
 }
 
 export function askTranslation() {
@@ -281,29 +307,16 @@ export function releaseTranslationAsk(asked: TranslationAsk | null) {
   }, 0);
 }
 
-export function openLibraryInMenu(section: LibrarySection) {
-  usePageUi.setState({ menuPage: "library" });
-  openLibrary(section);
-}
-
-export const shareOverPageMenu = () => {
-  const tab = selectedTab();
-  if (!tab || !isSyncableUrl(tab.url)) return;
-  const sharedFrom = opening;
-  void shareFrom(tab)
-    .catch(() => undefined)
-    .finally(() => {
-      if (opening === sharedFrom) closePageMenu();
-    });
-};
-
 async function shareFrom(tab: BrowserTab) {
+  const url = tabUrl(tab);
+  if (!isSyncableUrl(url)) return;
   if (!shareOffersPrint()) {
-    await shareLink(cleanUrl(tab.url), cleanLinkTitle(tab.title, tab.url));
+    await shareLink(cleanUrl(url), cleanLinkTitle(tab.title, url));
     return;
   }
-  const activity = await sharePageWithPrint(tab.id, cleanUrl(tab.url), cleanLinkTitle(tab.title, tab.url));
+  const activity = await sharePageWithPrint(tab.id, cleanUrl(url), cleanLinkTitle(tab.title, url));
   if (activity === PRINT_ACTIVITY && !tab.isPrivate) countUsage("pages_printed");
+  if (activity === HOME_SCREEN_ACTIVITY && !tab.isPrivate) countUsage("pages_added_to_home_screen");
 }
 
 export function canPrintPages(): boolean {
@@ -323,6 +336,26 @@ export function printCurrentPage() {
       if ((await pages.print(tab.id)) && !tab.isPrivate) countUsage("pages_printed");
     }),
   );
+}
+
+export function canAddPagesToHomeScreen(): boolean {
+  try {
+    return pages.canAddToHomeScreen();
+  } catch {
+    return false;
+  }
+}
+
+export function addCurrentToHomeScreen() {
+  const tab = selectedTab();
+  const url = tab ? tabUrl(tab) : null;
+  if (!tab || tab.isPrivate || !url || !isSyncableUrl(url)) return;
+  closePageMenu();
+  quietly(async () => {
+    const asked = await pages.addToHomeScreen(tab.id, cleanUrl(url)).catch(() => false);
+    if (asked) countUsage("pages_added_to_home_screen");
+    else showToast({ title: HOME_SCREEN_REFUSED, icon: "warning", outcome: "error" });
+  });
 }
 
 export function canSummarizePages(): boolean {
@@ -350,6 +383,16 @@ export function summarizeCurrentPage() {
   });
 }
 
+export function openCurrentInApp() {
+  const tab = selectedTab();
+  closePageMenu();
+  const url = tab ? (usePages.getState().navigation[tab.id]?.url ?? tab.url) : null;
+  if (!url || !isSyncableUrl(url)) return;
+  void settled(() => pages.openInApp(url), false).then((opened) => {
+    if (!opened) showToast(NO_APP_FOR_LINK, "warning");
+  });
+}
+
 export function openInDefaultBrowser() {
   const tab = selectedTab();
   closePageMenu();
@@ -372,24 +415,53 @@ export function sendCurrentTab(device: SyncedDevice) {
   if (tab) void sendTab(tab, device);
 }
 
-export function openSiteSettings() {
-  usePageUi.setState({ menuPage: "siteSettings" });
-  if (materialDesign()) void refreshSettings();
+function countSiteSettingsOpened() {
+  markMenuPhase("siteSettingsOpened");
+  if (!selectedTab()?.isPrivate) countUsage("page_menu_site_settings_opened");
 }
 
-const materialDesign = () => designFor(Platform.OS, false, currentPreferences().materialYou) === "material";
+export function openSiteSettings() {
+  if (!pageUi().menuOpen) return;
+  usePageUi.setState((ui) => ({ menuPage: "siteSettings", siteSettingsOpening: ui.siteSettingsOpening + 1 }));
+  countSiteSettingsOpened();
+  quietly(refreshSitePermissions);
+  quietly(refreshSettings);
+}
 
 export const openDockedSiteSettings = () => showPageMenu(true);
 
 export const closeMenuSubpage = () => usePageUi.setState({ menuPage: "main" });
 
-export function openSiteSettingsSheet() {
-  afterPageMenu(() => openSettingsPage({ page: "siteSettings" }), { sameDocument: false });
+export function closeMenuSubpageFromNative(token: number) {
+  if (isCurrentShowing(token) && siteSettingsInMenu()) closeMenuSubpage();
 }
 
-export function openSiteSettingsRoute(route: SettingsRoute, { direct = false } = {}) {
+export const siteSettingsInMenu = (ui: { menuOpen: boolean; menuPage: string } = pageUi()) => ui.menuOpen && ui.menuPage === "siteSettings";
+
+export function openAllSiteSettings(token: number, siteOpening: number, route: SettingsRoute | null = null) {
+  const ui = pageUi();
+  if (opening?.id !== token || !siteSettingsInMenu(ui) || ui.siteSettingsOpening !== siteOpening) return;
+  afterPageMenu(
+    () => {
+      openSettingsPage({ page: "siteSettings" });
+      if (route) pushSettings(route);
+    },
+    { sameDocument: false, waitForDismissal: true },
+  );
+}
+
+export function openSiteSettingsRoute(route: SettingsRoute) {
   closePageMenu();
-  openSettings(route, { direct });
+  openSettingsPage({ page: "siteSettings" });
+  pushSettings(route);
+}
+
+type SiteChange = "site_settings_zoom_changed" | "site_settings_night_shade_changed" | "site_settings_desktop_site_changed";
+
+function siteChangeCounter(field: SiteChange): () => void {
+  if (!siteSettingsInMenu() || selectedTab()?.isPrivate) return () => undefined;
+  const count = usageCountingWindow();
+  return () => count(field);
 }
 
 const withPage = (run: (id: string) => Promise<unknown>) => {
@@ -397,14 +469,22 @@ const withPage = (run: (id: string) => Promise<unknown>) => {
   if (id) quietly(() => run(id));
 };
 
+export const pageBack = () => {
+  void pageHandle(selectedId())?.goBack();
+};
+
+export const pageForward = () => {
+  void pageHandle(selectedId())?.goForward();
+};
+
 export const menuBack = () => {
   closePageMenu();
-  void pageHandle(selectedId())?.goBack();
+  pageBack();
 };
 
 export const menuForward = () => {
   closePageMenu();
-  void pageHandle(selectedId())?.goForward();
+  pageForward();
 };
 
 export const menuReload = () => {
@@ -414,9 +494,23 @@ export const menuReload = () => {
 
 export const retryPage = (tabId: string) => void pageHandle(tabId)?.reload();
 
+export function retryPageByPerson(tabId: string) {
+  if (findTab(currentTabs(), tabId)?.isPrivate === false) countUsage("pages_retried");
+  retryPage(tabId);
+}
+
+export function visitDespiteCertificate(tabId: string, token: string) {
+  if (!token) return;
+  const isPrivate = findTab(currentTabs(), tabId)?.isPrivate ?? true;
+  const count = isPrivate ? null : usageCountingWindow();
+  quietly(async () => {
+    if (await pages.visitDespiteCertificate(tabId, token)) count?.("certificate_warnings_bypassed");
+  });
+}
+
 export function retryWhenOnline(tabId: string): () => void {
   const subscription = addOnlineAgainListener(() => {
-    if (!findTab(currentTabs(), tabId)?.isPrivate) countUsage("pages_reloaded_online");
+    if (findTab(currentTabs(), tabId)?.isPrivate === false) countUsage("pages_reloaded_online");
     retryPage(tabId);
   });
   return () => subscription.remove();
@@ -451,7 +545,7 @@ export function copyCurrentLink() {
   if (!tab || !isSyncableUrl(tab.url)) return;
   const link = linkToCopy(tab.url);
   quietly(() => copyLink(link.text));
-  quietly(successHaptic);
+  haptic("success");
   showTitleFeedback(link.acknowledgement);
 }
 
@@ -463,6 +557,7 @@ export function showTitleFeedback(text: string) {
 }
 
 const PRINT_ACTIVITY = "com.apple.UIKit.activity.Print";
+const HOME_SCREEN_ACTIVITY = "com.apple.UIKit.activity.AddToHomeScreen";
 
 export function shareOffersPrint(): boolean {
   try {
@@ -474,9 +569,9 @@ export function shareOffersPrint(): boolean {
 
 export function shareCurrentPage() {
   const tab = selectedTab();
-  if (!tab || !isSyncableUrl(tab.url)) return;
-  closePageMenu();
-  quietly(() => shareFrom(tab));
+  const url = tab ? tabUrl(tab) : null;
+  if (!tab || !url || !isSyncableUrl(url)) return;
+  afterPageMenu(() => quietly(() => shareFrom(tab)));
 }
 
 export function showReader() {
@@ -571,21 +666,94 @@ export function setNightShadeOn(on: boolean) {
   if (!target) return;
   const { tab, site, host, url } = target;
   const mode: NightShadeMode = on ? "always" : "disabled";
+  const counted = siteChangeCounter("site_settings_night_shade_changed");
   const next = { ...site, nightShade: mode };
   const revision = writeSite(next);
   usePageUi.setState({ menuSite: next });
   void Promise.resolve()
     .then(() => pages.setNightShade(mode, host, tab.isPrivate))
-    .catch(() => siteWriteFailed(next, revision, url));
+    .then(counted, () => siteWriteFailed(next, revision, url));
 }
 
-export const zoomOut = () => withPage((id) => pages.zoomOut(id));
-export const zoomIn = () => withPage((id) => pages.zoomIn(id));
-export const resetZoom = () => withPage((id) => pages.setPageZoom(id, 1));
+let nightShadeDefaults = 0;
+
+export function nightShadeDefaultChanged() {
+  nightShadeDefaults++;
+  knownSites.clear();
+  preparedSite = null;
+  const now = opening;
+  const tab = selectedTab();
+  if (!pageUi().menuOpen || !now || !tab || tab.id !== now.tabId) return;
+  const url = tabUrl(tab);
+  const host = hostOf(url);
+  if (!host || host !== now.host) return;
+  if (pageUi().menuSite) usePageUi.setState({ menuSite: null });
+  void readMenuSite(url, host, tab.isPrivate).then(publishSite, () => undefined);
+}
+
+const zoomQueues = new Map<string, { url: string; generation: number; result: Promise<number | null> }>();
+const zoomsReadBack = new WeakMap<object, number>();
+
+function zoomed(levelFor: (zoom: number) => number | undefined) {
+  const id = selectedId();
+  if (!id) return;
+  const navigation = usePages.getState().navigation[id];
+  const url = navigation?.url;
+  if (!url || !isSyncableUrl(url)) return;
+  const generation = navigation.navigationGeneration;
+  if (generation === undefined) return;
+  const counted = siteChangeCounter("site_settings_zoom_changed");
+  const queued = zoomQueues.get(id);
+  const step = (queued?.result ?? Promise.resolve(null)).then(async (previous) => {
+    const state = usePages.getState().navigation[id];
+    if (selectedId() !== id || state?.url !== url || state.navigationGeneration !== generation) return null;
+    const queuedZoom = queued?.url === url && queued.generation === generation ? previous : null;
+    const before = queuedZoom ?? zoomsReadBack.get(state) ?? state.pageZoom;
+    const level = levelFor(before);
+    if (level === undefined) return before;
+    const after = await pages.setPageZoom(id, level, url, generation);
+    if (after === null) return null;
+    if (usePages.getState().navigation[id] === state) zoomsReadBack.set(state, after);
+    if (Math.abs(after - before) > 0.001) counted();
+    return after;
+  });
+  const pending = { url, generation, result: step.catch(() => null) };
+  zoomQueues.set(id, pending);
+  void pending.result.then(() => {
+    if (zoomQueues.get(id) === pending) zoomQueues.delete(id);
+  });
+}
+
+export function siteSettingsZoomContext(tabId: string, siteOpening: number, navigation: { url: string | null; navigationGeneration?: number } | undefined): string | null {
+  return navigation?.url && navigation.navigationGeneration !== undefined ? `${tabId}:${siteOpening}:${navigation.navigationGeneration}:${navigation.url}` : null;
+}
+
+function zoomSiteSettings(context: string | null, levelFor: (zoom: number) => number | undefined) {
+  const id = selectedId();
+  const ui = pageUi();
+  if (!id || opening?.tabId !== id || !siteSettingsInMenu(ui) || !context) return;
+  if (context !== siteSettingsZoomContext(id, ui.siteSettingsOpening, usePages.getState().navigation[id])) return;
+  zoomed(levelFor);
+}
+
+export function stepSiteZoom(direction: -1 | 1, context: string) {
+  const levels = pageUi().zoomLevels;
+  zoomSiteSettings(context, (zoom) => nextZoomLevel(zoom, levels, direction));
+}
+
+export const resetSiteZoom = (context: string | null) => zoomSiteSettings(context, () => 1);
+export const zoomOut = () => zoomed((zoom) => nextZoomLevel(zoom, pageUi().zoomLevels, -1));
+export const zoomIn = () => zoomed((zoom) => nextZoomLevel(zoom, pageUi().zoomLevels, 1));
 
 export function setDesktopSite(on: boolean) {
+  const counted = siteChangeCounter("site_settings_desktop_site_changed");
   closePageMenu();
-  withPage((id) => pages.setDesktopSite(id, on));
+  const id = selectedId();
+  if (!id) return;
+  quietly(async () => {
+    await pages.setDesktopSite(id, on);
+    counted();
+  });
 }
 
 export function setBlockersOn(on: boolean) {
@@ -611,8 +779,14 @@ export function setBlockersOn(on: boolean) {
 }
 
 export function answerRequest(pageId: string, request: Request, answer: PageRequestAnswer) {
-  storeRequest(pageId, null);
-  quietly(() => pages.answerRequest(pageId, request.id, answer));
+  if (pageRequest(pageId)?.id === request.id) storeRequest(pageId, null);
+  const isPrivate = findTab(currentTabs(), pageId)?.isPrivate ?? true;
+  const downloadField = request.kind === "download" && !isPrivate ? (answer.type === "accept" ? "download_prompts_accepted" : "download_prompts_dismissed") : null;
+  const count = downloadField ? usageCountingWindow() : null;
+  quietly(async () => {
+    const answered = await whileAwayForPage(request, answer, () => pages.answerRequest(pageId, request.id, answer));
+    if (answered && downloadField) count?.(downloadField);
+  });
 }
 
 export const dismissPress = () => usePageUi.setState({ press: null });
@@ -631,7 +805,7 @@ export function pressAction(press: Press, action: PressAction) {
     case "copy": {
       const link = linkToCopy(plan.url);
       quietly(() => copyLink(link.text));
-      quietly(successHaptic);
+      haptic("success");
       showToast(link.acknowledgement, "link");
       return;
     }
@@ -653,33 +827,24 @@ async function openPopup(openerId: string, popupId: string, url: string | null, 
   else if (!inBackground) openTab(tab.id);
 }
 
-const PRIVATE_STOPS_GATHER_MS = 250;
-let privateStops = 0;
-let privateStopsTimer: ReturnType<typeof setTimeout> | null = null;
-
-function notePrivateDownloadStopped() {
-  privateStops += 1;
-  if (privateStopsTimer) return;
-  privateStopsTimer = setTimeout(() => {
-    const count = privateStops;
-    privateStops = 0;
-    privateStopsTimer = null;
-    showToast(stoppedPrivateDownloadsToast(count), "warning", TOAST_LONG_DURATION_MS);
-  }, PRIVATE_STOPS_GATHER_MS);
-}
-
 function downloadEvent(event: DownloadEvent) {
-  if (event.name !== "downloads.finished") return;
+  if (event.name === "downloads.progress") {
+    downloadsProgressed(event.downloads);
+    return;
+  }
+  if (event.name === "downloads.cancelled") {
+    downloadCancelledElsewhere(event.id);
+    return;
+  }
+  if (event.name === "downloads.retryRequested") {
+    void downloadRetryRequested(event.id);
+    return;
+  }
   if (event.failure === "privateSessionEnded") {
-    notePrivateDownloadStopped();
+    downloadDropped(event);
     return;
   }
-  if (event.failure) {
-    showToast(downloadFailedToast(event.fileName), "warning");
-    return;
-  }
-  const uri = event.uri;
-  showToast(downloadedToast(event.fileName), "download", TOAST_LONG_DURATION_MS, uri ? { label: actionWords.open, run: () => quietly(() => downloads.open(uri)) } : null);
+  downloadFinished(event);
 }
 
 function pageEvent(event: PageEngineEvent) {
@@ -697,24 +862,49 @@ function pageEvent(event: PageEngineEvent) {
       void openPopup(event.pageId, event.popupId, event.url, event.isPrivate, event.inBackground === true);
       return;
     case "page.download":
-      if (event.downloadId === null) showToast(downloadFailedToast(event.fileName), "warning");
-      else showToast(downloadingToast(event.fileName), "download");
+      downloadStarted(event);
       return;
     case "page.longPress":
       if (event.pageId !== selectedId()) return;
-      quietly(pressHaptic);
+      haptic("lift");
       usePageUi.setState({ press: { tabId: event.pageId, target: event.target, x: event.x, y: event.y } });
       return;
     case "page.externalAppMissing":
-      showToast(NO_APP_FOR_LINK, "warning");
+      showToast({ title: NO_APP_FOR_LINK, icon: "warning", outcome: "error" });
       return;
     case "page.summaryOpened": {
       const field = event.isPrivate ? null : pageSummaryOpenedCount(event.trigger);
       if (field) countUsage(field);
       return;
     }
+    case "page.summaryShared":
+      if (!event.isPrivate) countUsage("page_summaries_shared");
+      return;
     case "page.summarySettled":
       if (!event.isPrivate) for (const field of [...pageSummarySettledCounts(event.outcome, event.chatGPTFellBack), ...geminiNanoMissingCount(event.geminiNanoMissing)]) countUsage(field);
+      return;
+    case "pages.dark":
+      notePageDark(event.dark);
+      return;
+    case "pages.videoAssistant":
+      countVideoAssistant(event, countUsage);
+      return;
+    case "pages.webVideo": {
+      const field = webVideoCount(event.outcome);
+      if (field && !event.isPrivate) countUsage(field);
+      return;
+    }
+    case "pages.media":
+      takeMediaEvent(event);
+      return;
+    case "pages.mediaReturn":
+      returnToMediaTab(event.pageId);
+      return;
+    case "pages.scriptlets":
+      if (!event.isPrivate) countUsage("scriptlet_pages");
+      return;
+    case "pages.tabWritesFailed":
+      countUsage("tab_writes_stalled");
       return;
     default:
       return;
@@ -727,6 +917,8 @@ export function startPageUi() {
   if (started) return;
   started = true;
   listenToPages(pageEvent);
+  startMediaSettings();
+  watchDownloadSlot();
   void refreshPageSummariesEnabled();
   try {
     downloads.addListener(downloadEvent);
@@ -803,6 +995,7 @@ export function handleSystemBack(): boolean {
       void pageHandle(id)?.goBack();
       return true;
     case "deck":
+      if (id && closeTabBackToOpeningApp(id)) return false;
       void showDeck();
       return true;
     default:
@@ -845,17 +1038,11 @@ usePages.subscribe((pagesNow, pagesBefore) => {
   if (!id) return;
   const navigation = pagesNow.navigation[id];
   const before = pagesBefore.navigation[id];
-  if (!navigation || navigation === before || navigation.isLoading) return;
+  if (!navigation || navigation === before) return;
+  if (siteSettingsInMenu() && navigation.url !== before?.url) closeMenuSubpage();
+  if (navigation.isLoading) return;
   followOpenMenuHost();
   preparePageMenu();
   if (!before || before.isLoading || before.url !== navigation.url) prepareSearch();
 });
 
-useLibrary.subscribe((library, before) => {
-  const ui = pageUi();
-  if (before.open && !library.open && ui.menuOpen && ui.menuPage === "library") closePageMenu();
-});
-
-usePageUi.subscribe((ui, before) => {
-  if (before.menuOpen && !ui.menuOpen && ui.menuPage === "library" && useLibrary.getState().open) closeLibrary();
-});

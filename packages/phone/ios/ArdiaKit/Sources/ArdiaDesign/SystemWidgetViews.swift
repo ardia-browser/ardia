@@ -61,11 +61,11 @@ public struct SearchWidgetContent: View {
       }
       Spacer(minLength: Spacing.tight)
       HStack(spacing: Spacing.tight) {
-        Link(destination: SystemLink.search(query: nil).url) {
+        Link(destination: SystemLink.search(query: nil).signedURL) {
           searchCapsule
         }
         if size != .small {
-          Link(destination: SystemLink.voiceSearch.url) {
+          Link(destination: SystemLink.voiceSearch.signedURL) {
             roundButton(symbol: "mic.fill", label: "Voice Search")
           }
         }
@@ -89,9 +89,9 @@ public struct SearchWidgetContent: View {
     .padding(.horizontal, 14)
     .frame(height: SystemWidgetLayout.capsuleHeight)
     .frame(maxWidth: .infinity)
-    .background(capsuleFill, in: .capsule)
+    .background(capsuleFill, in: ContainerRelativeShape())
     .overlay {
-      if onBackdrop { Capsule().strokeBorder(ink.opacity(SystemPalette.capsuleStrokeShareOnBackdrop), lineWidth: 0.5) }
+      if onBackdrop { ContainerRelativeShape().strokeBorder(ink.opacity(SystemPalette.capsuleStrokeShareOnBackdrop), lineWidth: 0.5) }
     }
     .widgetAccentable()
     .accessibilityElement(children: .ignore)
@@ -103,9 +103,9 @@ public struct SearchWidgetContent: View {
       .font(.system(size: 17, weight: .semibold))
       .foregroundStyle(onBackdrop ? AnyShapeStyle(ink) : AnyShapeStyle(SystemPalette.widgetAccent))
       .frame(width: SystemWidgetLayout.roundButton, height: SystemWidgetLayout.roundButton)
-      .background(capsuleFill, in: .circle)
+      .background(capsuleFill, in: ContainerRelativeShape())
       .overlay {
-        if onBackdrop { Circle().strokeBorder(ink.opacity(SystemPalette.capsuleStrokeShareOnBackdrop), lineWidth: 0.5) }
+        if onBackdrop { ContainerRelativeShape().strokeBorder(ink.opacity(SystemPalette.capsuleStrokeShareOnBackdrop), lineWidth: 0.5) }
       }
       .widgetAccentable()
       .accessibilityLabel(Text(label))
@@ -330,7 +330,7 @@ public struct SearchLockScreenCircular: View {
       Image(systemName: isVoice ? "mic.fill" : "magnifyingglass")
         .font(.system(size: 24, weight: .semibold))
     }
-    .widgetURL(isVoice ? SystemLink.voiceSearch.url : SystemLink.search(query: nil).url)
+    .widgetURL(isVoice ? SystemLink.voiceSearch.signedURL : SystemLink.search(query: nil).signedURL)
     .accessibilityLabel(isVoice ? Text("Voice Search") : Text("Search"))
   }
 }
@@ -355,7 +355,7 @@ public struct SearchLockScreenRectangular: View {
       }
       Spacer(minLength: 0)
     }
-    .widgetURL(SystemLink.search(query: nil).url)
+    .widgetURL(SystemLink.search(query: nil).signedURL)
   }
 }
 
@@ -364,7 +364,7 @@ public struct SearchLockScreenInline: View {
 
   public var body: some View {
     Label("Search with Ardia", systemImage: "magnifyingglass")
-      .widgetURL(SystemLink.search(query: nil).url)
+      .widgetURL(SystemLink.search(query: nil).signedURL)
   }
 }
 

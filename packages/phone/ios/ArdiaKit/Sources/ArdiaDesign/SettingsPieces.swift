@@ -1,6 +1,16 @@
+import ArdiaBrowser
 import SwiftUI
 
+public enum PageZoomStep {
+  public static func action(_ direction: Int, enabled: Bool, context: String, send: @escaping (Int, String) -> Void) -> (() -> Void)? {
+    guard enabled, !context.isEmpty else { return nil }
+    return { send(direction, context) }
+  }
+}
+
 #if canImport(UIKit)
+import UIKit
+
 public struct SettingsRowLabel: View {
   var title: LocalizedStringKey
   var systemImage: String
@@ -263,25 +273,33 @@ public extension SetupStepRow.Progress {
 }
 
 public struct AppIconPreview: View {
+  public static let largestScale: CGFloat = 1.4
+  public static let cornerRatio: CGFloat = 0.225
+
   public var side: CGFloat = 29
+  public var icon: String?
   @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
-  private var scaledSide: CGFloat { side * min(scale, 1.4) }
+  private var scaledSide: CGFloat { side * min(scale, Self.largestScale) }
 
-  public init(side: CGFloat = 29) {
+  private var imageName: String {
+    let name = AppIconNames.previewImageName(for: icon)
+    let fallback = AppIconNames.previewImageName(for: nil)
+    guard name != fallback, UIImage(named: name, in: .main, compatibleWith: nil) != nil else { return fallback }
+    return name
+  }
+
+  public init(side: CGFloat = 29, icon: String? = nil) {
     self.side = side
+    self.icon = icon
   }
 
   public var body: some View {
-    Image("AppIconPreview")
+    Image(imageName, bundle: .main)
       .resizable()
       .interpolation(.high)
       .frame(width: scaledSide, height: scaledSide)
-      .clipShape(.rect(cornerRadius: scaledSide * 0.225, style: .continuous))
-      .overlay {
-        RoundedRectangle(cornerRadius: scaledSide * 0.225, style: .continuous)
-          .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
-      }
+      .clipShape(.rect(cornerRadius: scaledSide * Self.cornerRatio, style: .continuous))
       .accessibilityHidden(true)
   }
 }

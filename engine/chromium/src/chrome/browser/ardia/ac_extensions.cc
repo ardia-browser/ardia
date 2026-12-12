@@ -17,6 +17,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/ardia/ac_extension_sites_internal.h"
 #include "chrome/browser/ardia/ac_scripts_policy.h"
 #include "chrome/browser/extensions/api/developer_private/extension_info_generator.h"
 #include "chrome/browser/extensions/extension_install_prompt.h"
@@ -31,8 +32,6 @@
 #include "extensions/browser/install_prompt_data.h"
 #include "extensions/browser/api/management/management_api.h"
 #include "extensions/browser/api/management/management_api_delegate.h"
-#include "extensions/browser/install/crx_install_error.h"
-#include "extensions/browser/crx_installer.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/extension_registry.h"
@@ -46,6 +45,7 @@
 #include "extensions/browser/user_script_manager.h"
 #include "extensions/browser/disable_reason.h"
 #include "extensions/common/extension.h"
+#include "extensions/common/manifest.h"
 
 namespace ardia {
 namespace {
@@ -341,7 +341,7 @@ AC_PROFILE_CALL(ac_extensions_list) {
 
 AC_PROFILE_CALL(ac_extensions_install) {
   const std::string path = call.String("path");
-  if (path.empty() || path[0] != '/') {
+  if (!ardia::PathFromUTF8(path).IsAbsolute()) {
     return call.TakeReply().Error("an absolute path required");
   }
   Profile* profile = call.profile();
@@ -350,7 +350,7 @@ AC_PROFILE_CALL(ac_extensions_install) {
     return call.TakeReply().Error(
         "Extension installation is blocked by policy.");
   }
-  base::FilePath load_path(path);
+  base::FilePath load_path = ardia::PathFromUTF8(path);
   const bool scripts = ardia::NamesScriptsFolder(load_path);
   base::ScopedClosureRunner scripts_install;
   if (scripts) {
@@ -396,39 +396,6 @@ AC_PROFILE_CALL(ac_extensions_install) {
       profile->GetWeakPtr(), scripts, std::move(scripts_install),
       call.TakeReply()));
   installer->Load(load_path);
-}
-
-AC_PROFILE_CALL(ac_extensions_install_crx) {
-  const std::string path = call.String("path");
-  if (path.empty() || path[0] != '/') {
-    return call.TakeReply().Error("an absolute path required");
-  }
-  Profile* profile = call.profile();
-  if (extensions::ExtensionManagementFactory::GetForBrowserContext(profile)
-          ->BlocklistedByDefault()) {
-    return call.TakeReply().Error(
-        "Extension installation is blocked by policy.");
-  }
-  scoped_refptr<extensions::CrxInstaller> installer =
-      extensions::CrxInstaller::Create(
-          profile, std::make_unique<ExtensionInstallPrompt>(
-                       profile, gfx::NativeWindow(),
-                       std::make_unique<extensions::InstallPromptData>(
-                           extensions::InstallPromptData::UNSET_PROMPT_TYPE)));
-  installer->set_off_store_install_allow_reason(
-      extensions::CrxInstaller::OffStoreInstallAllowedFromSettingsPage);
-  installer->AddInstallerCallback(base::BindOnce(
-      [](Reply reply, scoped_refptr<extensions::CrxInstaller> installer,
-         const std::optional<extensions::CrxInstallError>& error) {
-        if (error) {
-          return reply.Error(base::UTF16ToUTF8(error->message()));
-        }
-        reply.Send(base::DictValue().Set(
-            "id", installer->extension() ? installer->extension()->id()
-                                         : installer->expected_id()));
-      },
-      call.TakeReply(), installer));
-  installer->InstallCrx(base::FilePath(path));
 }
 
 AC_PROFILE_CALL(ac_extensions_set_enabled) {
@@ -486,23 +453,31 @@ AC_PROFILE_CALL(ac_extensions_uninstall) {
   call.TakeReply().Ok();
 }
 
-AC_PROFILE_CALL(ac_extensions_reload) {
-  const std::string id = call.String("id");
-  if (!ardia::Find(call.profile(), id)) {
-    return call.TakeReply().Error("No such extension");
-  }
-  extensions::ExtensionRegistrar::Get(call.profile())
-      ->ReloadExtensionWithQuietFailure(id);
-  call.TakeReply().Ok();
-}
-
 AC_PROFILE_CALL(ac_extensions_configure) {
   Profile* profile = call.profile();
   const std::string id = call.String("id");
   if (!ardia::Find(profile, id)) {
     return call.TakeReply().Error("No such extension");
   }
-  if (std::optional<bool> pinned = call.args().FindBool("pinned")) {
+  const base::DictValue* nested = call.args().FindDict("options");
+  const base::DictValue& options = nested ? *nested : call.args();
+  const std::string* grant = options.FindString("grantSite");
+  const std::string* revoke = options.FindString("revokeSite");
+  if ((options.contains("grantSite") && !grant) ||
+      (options.contains("revokeSite") && !revoke)) {
+    return call.TakeReply().Error("A site must be text");
+  }
+  if (grant && revoke) {
+    return call.TakeReply().Error("Grant or revoke one site at a time");
+  }
+  if (grant || revoke) {
+    const std::string problem = ardia::extension_sites_internal::SiteProblem(
+        profile, *ardia::Find(profile, id), grant ? *grant : *revoke, !!grant);
+    if (!problem.empty()) {
+      return call.TakeReply().Error(problem);
+    }
+  }
+  if (std::optional<bool> pinned = options.FindBool("pinned")) {
     ToolbarActionsModel* model = ToolbarActionsModel::Get(profile);
     if (!model->HasAction(id)) {
       return call.TakeReply().Error(
@@ -512,7 +487,7 @@ AC_PROFILE_CALL(ac_extensions_configure) {
       model->SetActionVisibility(id, *pinned);
     }
   }
-  if (std::optional<int> index = call.args().FindInt("pinnedIndex")) {
+  if (std::optional<int> index = options.FindInt("pinnedIndex")) {
     ToolbarActionsModel* model = ToolbarActionsModel::Get(profile);
     if (profile->IsOffTheRecord()) {
       return call.TakeReply().Error(
@@ -524,13 +499,13 @@ AC_PROFILE_CALL(ac_extensions_configure) {
     const int last = static_cast<int>(model->pinned_action_ids().size()) - 1;
     model->MovePinnedAction(id, static_cast<size_t>(std::clamp(*index, 0, last)));
   }
-  if (std::optional<bool> allow = call.args().FindBool("fileAccess")) {
+  if (std::optional<bool> allow = options.FindBool("fileAccess")) {
     extensions::util::SetAllowFileAccess(id, profile, *allow);
   }
-  if (std::optional<bool> allow = call.args().FindBool("incognito")) {
+  if (std::optional<bool> allow = options.FindBool("incognito")) {
     extensions::util::SetIsIncognitoEnabled(id, profile, *allow);
   }
-  if (std::optional<bool> allow = call.args().FindBool("userScripts")) {
+  if (std::optional<bool> allow = options.FindBool("userScripts")) {
     const extensions::Extension* extension = ardia::Find(profile, id);
     extensions::UserScriptManager* manager =
         extensions::ExtensionSystem::Get(profile)->user_script_manager();
@@ -542,7 +517,7 @@ AC_PROFILE_CALL(ac_extensions_configure) {
     }
     manager->SetUserScriptPrefEnabled(id, *allow);
   }
-  if (const std::string* access = call.args().FindString("siteAccess")) {
+  if (const std::string* access = options.FindString("siteAccess")) {
     const extensions::Extension* extension = ardia::Find(profile, id);
     extensions::PermissionsManager* manager =
         extensions::PermissionsManager::Get(profile);
@@ -564,5 +539,13 @@ AC_PROFILE_CALL(ac_extensions_configure) {
       return call.TakeReply().Error("unknown site access");
     }
   }
-  call.TakeReply().Ok();
+  if (!grant && !revoke) {
+    return call.TakeReply().Ok();
+  }
+  const extensions::Extension* extension = ardia::Find(profile, id);
+  if (!extension) {
+    return call.TakeReply().Error("No such extension");
+  }
+  ardia::extension_sites_internal::ChangeSite(
+      profile, *extension, grant ? *grant : *revoke, !!grant, call.TakeReply());
 }

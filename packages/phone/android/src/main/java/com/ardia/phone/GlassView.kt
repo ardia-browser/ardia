@@ -3,19 +3,27 @@ package com.ardia.phone
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.BlendMode
+import android.graphics.Matrix
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import androidx.compose.ui.graphics.toArgb
+import com.ardia.design.FrostedStyle
+import com.ardia.design.ProfileLook
 import expo.modules.kotlin.AppContext
+import com.facebook.react.uimanager.PointerEvents
+import com.facebook.react.uimanager.ReactPointerEventsView
+import expo.modules.kotlin.views.ExpoView
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -29,11 +37,14 @@ internal object GlassRules {
     fun radiusDp(shape: String?, cornerRadiusDp: Float, widthDp: Float, heightDp: Float): Float =
         if (shape == "rounded") cornerRadiusDp.coerceAtLeast(0f) else min(widthDp, heightDp).coerceAtLeast(0f) / 2f
 
-    fun classicFill(tinted: Boolean, dark: Boolean, lookSurface: Int, chromeFill: Pair<Int, Int>? = null): Int = when {
-        tinted -> lookSurface
-        chromeFill != null -> if (dark) chromeFill.second else chromeFill.first
-        dark -> 0xFF000000.toInt()
-        else -> 0xFFFFFFFF.toInt()
+    fun classicFill(tinted: Boolean, dark: Boolean, lookSurface: Int, chromeFill: Pair<Int, Int>? = null, tint: Int? = null): Int {
+        val base = when {
+            tinted -> lookSurface
+            chromeFill != null -> if (dark) chromeFill.second else chromeFill.first
+            dark -> 0xFF000000.toInt()
+            else -> 0xFFFFFFFF.toInt()
+        }
+        return if (!tinted && tint != null) GlassReadability.readable(GlassReadability.over(tint, base), GlassReadability.steady(dark)) else base
     }
 
     fun hex(raw: String?): Int? {
@@ -65,12 +76,47 @@ internal object GlassRules {
         !wasShown && shown && attached && durationMs > 0f && animatorsOn
 }
 
+internal object GlassCounts {
+    const val UNSOURCED_SETTLE_MS = 1000L
+
+    var onUnsourced: (() -> Unit)? = null
+}
+
+internal class UnsourcedWatch(private val schedule: (Runnable, Long) -> Unit, private val cancel: (Runnable) -> Unit, private val stillUnsourced: () -> Boolean) {
+    var counted = false
+        private set
+    private var waiting = false
+    private val check = Runnable {
+        waiting = false
+        if (!counted && stillUnsourced()) {
+            counted = true
+            GlassCounts.onUnsourced?.invoke()
+        }
+    }
+
+    fun settled(choice: FrostPage.Choice) {
+        if (counted) return
+        if (FrostPage.unsourced(choice)) {
+            if (!waiting) {
+                waiting = true
+                schedule(check, GlassCounts.UNSOURCED_SETTLE_MS)
+            }
+        } else if (waiting) {
+            waiting = false
+            cancel(check)
+        }
+    }
+
+    fun stop() {
+        if (!waiting) return
+        waiting = false
+        cancel(check)
+    }
+}
+
 internal object GlassLaunch {
     @Volatile
     var flat: Boolean = false
-
-    @Volatile
-    var overPage: Boolean = false
 }
 
 class GlassView(context: Context, appContext: AppContext) : FrostView(context, appContext) {
@@ -82,6 +128,18 @@ class GlassView(context: Context, appContext: AppContext) : FrostView(context, a
     var barShadow: Boolean = false
     var shownMs: Float = GlassRules.DEFAULT_SHOWN_MS
     var classicFill: Pair<Int, Int>? = null
+    var clarity: Float = GlassClarity.STANDARD
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+    var privately: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
     var surface: String? = null
         set(value) {
             if (field == value) return
@@ -94,6 +152,7 @@ class GlassView(context: Context, appContext: AppContext) : FrostView(context, a
             if (field == value) return
             val was = field
             field = value
+            if (!value) forgetLayer() else lastChoice?.let(unsourced::settled)
             showSurface(was)
         }
 
@@ -104,15 +163,16 @@ class GlassView(context: Context, appContext: AppContext) : FrostView(context, a
     private val box = RectF()
     private val outlinePath = Path()
     private var radiusPx = 0f
-    private var lensShape: LiquidGlassRules.LensShape? = null
-    private var lens: RenderEffect? = null
     private var rimShader: RuntimeShader? = null
     private var rimDrawn: LiquidGlassRules.Rim? = null
-    private var lensThisDraw = false
     private val bound = LensBound()
+    private val clarityStyles = ClarityStyles()
+    private val unsourced = UnsourcedWatch({ job, delay -> postDelayed(job, delay) }, { job -> removeCallbacks(job) }) { samplesNow && canBlur() && FrostPage.unsourced(lastChoice) }
 
     init {
         variant = "glass"
+        clipChildren = false
+        clipToPadding = false
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
@@ -122,44 +182,39 @@ class GlassView(context: Context, appContext: AppContext) : FrostView(context, a
 
     val isClassic: Boolean get() = GlassRules.solid(surface, reduceTransparency)
 
+    override val samplesNow: Boolean get() = super.samplesNow && shown
+
     override fun canBlur(): Boolean = !isClassic && super.canBlur()
 
     private val lensOn: Boolean get() = !GlassShaders.lens.failed && LiquidGlassRules.lensWanted(Build.VERSION.SDK_INT, isClassic, GlassLaunch.flat, livePath = true)
 
     internal val lensBound: LensBound get() = bound.measure(width, height, density)
 
-    override fun pageLive(): Boolean = LiquidGlassRules.pageLive(Build.VERSION.SDK_INT, isClassic, GlassLaunch.overPage)
+    override fun pageLive(): Boolean = LiquidGlassRules.pageLive(Build.VERSION.SDK_INT, isClassic)
+
+    override fun blursBackdrop(): Boolean = LiquidGlassRules.samplesBackdrop(Build.VERSION.SDK_INT, isClassic, GlassLaunch.flat, GlassShaders.lens.failed) || super.blursBackdrop()
 
     override fun solidFill(dark: Boolean): Int? = classicFill?.let { if (dark) it.second else it.first }
+
+    internal val clarityShown: Float get() = GlassClarity.shown(clarity, isClassic, privately || lookOrNull == ProfileLook.incognito)
+
+    override fun frostStyle(dark: Boolean): FrostedStyle = clarityStyles.of(super.frostStyle(dark), clarityShown, dark)
+
+    override fun plateDim(dark: Boolean): Float = if (dark) GlassClarity.look(clarityShown, true, super.frostStyle(true)).dim else 1f
 
     override fun lensReach(): Float {
         if (!lensOn) return 0f
         return lensBound.shiftDp * density
     }
 
-    override fun lensEffect(marginPx: Float, scale: Float): RenderEffect? {
-        if (!lensOn || Build.VERSION.SDK_INT < LiquidGlassRules.LENS_MIN_SDK) {
-            lensThisDraw = false
-            return null
-        }
+    override fun lensAt(xPx: Int, yPx: Int, scale: Float): LiquidGlassRules.StripLens? {
+        if (!lensOn || Build.VERSION.SDK_INT < LiquidGlassRules.LENS_MIN_SDK || width <= 0 || height <= 0) return null
         val measured = lensBound
-        val wanted = LiquidGlassRules.lensShape(width, height, marginPx, scale, radiusPx, density, measured.bezelDp, measured.shiftDp)
-        if (wanted != lensShape || lens == null) {
-            lensShape = wanted
-            lens = GlassShaders.lens.attempt { (GlassShaders.makeLens ?: LiquidGlassShaders::lensEffect)(wanted) }
-        }
-        lensThisDraw = lens != null
-        return lens
+        val radius = GlassRules.radiusDp(shape, glassCornerRadius, width / density, height / density) * density
+        return LiquidGlassRules.stripLens(xPx, yPx, width, height, scale, radius, density, measured.bezelDp, measured.shiftDp)
     }
 
-    override fun forgetLayer() {
-        super.forgetLayer()
-        lensShape = null
-        lens = null
-        lensThisDraw = false
-    }
-
-    internal val drawsLens: Boolean get() = lensThisDraw && lastChoice?.path == FrostPage.Path.Live
+    override fun settled(choice: FrostPage.Choice) = unsourced.settled(choice)
 
     private val drawsRim: Boolean get() = !GlassShaders.rim.failed && LiquidGlassRules.rimWanted(Build.VERSION.SDK_INT, isClassic, GlassLaunch.flat, blurs = !lookIsOff && !budgetDegraded)
 
@@ -179,9 +234,59 @@ class GlassView(context: Context, appContext: AppContext) : FrostView(context, a
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         invalidateOutline()
+        backdrop?.invalidate()
+    }
+
+    internal var backdrop: GlassBackdropView? = null
+        private set
+
+    private var drawingHosted = false
+
+    override fun invalidate() {
+        val host = backdrop
+        if (host != null) host.invalidate() else super.invalidate()
+    }
+
+    internal fun backdropGone(host: GlassBackdropView) {
+        if (backdrop !== host) return
+        backdrop = null
+        super.invalidate()
+    }
+
+    internal fun drawHosted(canvas: Canvas) {
+        drawingHosted = true
+        try {
+            drawSafely(canvas)
+        } finally {
+            drawingHosted = false
+        }
+    }
+
+    internal fun hostedBy(host: GlassBackdropView) {
+        if (backdrop === host) return
+        backdrop?.release(this)
+        backdrop = host
+        host.host(this)
+        super.invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        GlassBackdropView.under(this)?.let(::hostedBy)
+        lastChoice?.let(unsourced::settled)
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible) lastChoice?.let(unsourced::settled)
     }
 
     override fun onDetachedFromWindow() {
+        backdrop?.let {
+            backdrop = null
+            it.release(this)
+        }
+        unsourced.stop()
         fader?.cancel()
         fader = null
         if (shown) surfaceAlpha = 1f
@@ -208,6 +313,7 @@ class GlassView(context: Context, appContext: AppContext) : FrostView(context, a
     }
 
     override fun drawLook(canvas: Canvas) {
+        if (backdrop != null && !drawingHosted) return
         val alpha = surfaceAlpha
         if (alpha <= 0f) return
         radiusPx = GlassRules.radiusDp(shape, glassCornerRadius, width / density, height / density) * density
@@ -221,18 +327,17 @@ class GlassView(context: Context, appContext: AppContext) : FrostView(context, a
         }
     }
 
+    override fun overTint(dark: Boolean): Int? = tint
+
+    override val drawsEdgeLast: Boolean get() = !isClassic
+
     private fun drawGlass(canvas: Canvas) {
-        lensThisDraw = false
         super.drawLook(canvas)
         box.set(0f, 0f, width.toFloat(), height.toFloat())
         outlinePath.reset()
         outlinePath.addRoundRect(box, radiusPx, radiusPx, Path.Direction.CW)
-        tint?.let { tinting ->
-            paint.style = Paint.Style.FILL
-            paint.color = tinting
-            canvas.drawPath(outlinePath, paint)
-        }
         if (drawsRim && canvas.isHardwareAccelerated) drawRim(canvas)
+        drawEdgeOnTop(canvas)
     }
 
     private fun drawRim(canvas: Canvas) {
@@ -257,15 +362,236 @@ class GlassView(context: Context, appContext: AppContext) : FrostView(context, a
         outlinePath.reset()
         outlinePath.addRoundRect(box, radiusPx, radiusPx, Path.Direction.CW)
         paint.style = Paint.Style.FILL
-        paint.color = GlassRules.classicFill(tinted, dark, look.surface.resolve(dark).toArgb(), classicFill)
+        paint.color = GlassRules.classicFill(tinted, dark, look.surface.resolve(dark).toArgb(), classicFill, tint)
         canvas.drawPath(outlinePath, paint)
         val edge = GlassRules.CLASSIC_EDGE_DP * density
-        box.inset(edge / 2f, edge / 2f)
+        val inset = GlassEdge.inset(edge)
+        box.inset(inset, inset)
         outlinePath.reset()
-        outlinePath.addRoundRect(box, (radiusPx - edge / 2f).coerceAtLeast(0f), (radiusPx - edge / 2f).coerceAtLeast(0f), Path.Direction.CW)
+        val edgeRadius = GlassEdge.radius(radiusPx, edge)
+        outlinePath.addRoundRect(box, edgeRadius, edgeRadius, Path.Direction.CW)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = edge
         paint.color = GlassRules.classicEdge(dark)
         canvas.drawPath(outlinePath, paint)
+    }
+}
+
+internal object GlassAttachment {
+    var backdrops = 0
+        private set
+    var hosted = 0
+        private set
+
+    fun backdrops(change: Int) {
+        backdrops += change
+        count("ardiaGlassBackdrops", backdrops)
+    }
+
+    fun hosted(change: Int) {
+        if (change == 0) return
+        hosted += change
+        count("ardiaGlassHosted", hosted)
+    }
+
+    private fun count(name: String, value: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && android.os.Trace.isEnabled()) android.os.Trace.setCounter(name, value.toLong())
+    }
+}
+
+class GlassBackdropView(context: Context, appContext: AppContext) : ExpoView(context, appContext), ReactPointerEventsView {
+    override val pointerEvents: PointerEvents get() = PointerEvents.NONE
+
+    private val hosted = ArrayList<GlassView>()
+    private val drawn = HashMap<GlassView, Placement>()
+    private val global = Matrix()
+    private val own = Matrix()
+    private val ownInverse = Matrix()
+
+    internal val glasses: List<GlassView> get() = hosted.toList()
+
+    internal data class Placement(val matrix: FloatArray, val alpha: Float, val width: Int, val height: Int) {
+        override fun equals(other: Any?): Boolean = other is Placement && alpha == other.alpha && width == other.width && height == other.height && matrix.contentEquals(other.matrix)
+        override fun hashCode(): Int = ((31 * matrix.contentHashCode() + alpha.hashCode()) * 31 + width) * 31 + height
+
+        fun sameDrawingAs(other: Placement?): Boolean {
+            if (other == null || width != other.width || height != other.height || alphaByte(alpha) != alphaByte(other.alpha)) return false
+            for (index in matrix.indices) {
+                if (abs(matrix[index] - other.matrix[index]) > stepAt(index)) return false
+            }
+            return true
+        }
+
+        companion object {
+            const val TRANSLATE_STEP_PX = 0.01f
+            const val SCALE_STEP = 0.00001f
+            const val PERSPECTIVE_STEP = 0.00000001f
+
+            fun alphaByte(alpha: Float): Int = if (alpha.isNaN()) UNREADABLE_ALPHA else (alpha.coerceIn(0f, 1f) * 255).roundToInt()
+
+            const val UNREADABLE_ALPHA = -1
+
+            fun stepAt(index: Int): Float = when (index) {
+                Matrix.MTRANS_X, Matrix.MTRANS_Y -> TRANSLATE_STEP_PX
+                Matrix.MPERSP_0, Matrix.MPERSP_1 -> PERSPECTIVE_STEP
+                else -> SCALE_STEP
+            }
+        }
+    }
+
+    init {
+        setWillNotDraw(false)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    internal fun host(glass: GlassView) {
+        if (glass in hosted) return
+        hosted += glass
+        hosted.sortWith(GlassBackdropView::treeOrder)
+        GlassAttachment.hosted(1)
+        invalidate()
+    }
+
+    internal fun release(glass: GlassView) {
+        if (!hosted.remove(glass)) return
+        drawn.remove(glass)
+        GlassAttachment.hosted(-1)
+        invalidate()
+    }
+
+    internal var placementsChecked = 0
+        private set
+
+    internal val parked: Boolean get() = drawn.isEmpty() && hosted.none { it.samplesNow }
+
+    private fun movedSinceDrawn(glass: GlassView): Boolean {
+        val now = placement(glass)
+        val before = drawn[glass]
+        return if (now == null) before != null else !now.sameDrawingAs(before)
+    }
+
+    private val seen = Rect()
+
+    private fun onScreen(): Boolean = isAttachedToWindow && isShown && width > 0 && height > 0 && getGlobalVisibleRect(seen)
+
+    private val moved = ViewTreeObserver.OnPreDrawListener {
+        if (!parked && onScreen() && hosted.any(::movedSinceDrawn)) invalidate()
+        true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(moved)
+        GlassAttachment.backdrops(1)
+        adoptGlassesAfter()
+    }
+
+    private fun adoptGlassesAfter() {
+        val parent = parent as? android.view.ViewGroup ?: return
+        for (index in parent.indexOfChild(this) + 1 until parent.childCount) adoptIn(parent.getChildAt(index))
+    }
+
+    private fun adoptIn(view: View) {
+        if (view is GlassView && view.isAttachedToWindow && under(view) === this) view.hostedBy(this)
+        if (view is android.view.ViewGroup) for (index in 0 until view.childCount) adoptIn(view.getChildAt(index))
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(moved)
+        drawn.clear()
+        val left = hosted.toList()
+        hosted.clear()
+        GlassAttachment.hosted(-left.size)
+        GlassAttachment.backdrops(-1)
+        left.forEach { it.backdropGone(this) }
+        super.onDetachedFromWindow()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+
+    internal fun placement(glass: GlassView): Placement? {
+        placementsChecked += 1
+        if (!glass.samplesNow || glass.width <= 0 || glass.height <= 0) return null
+        val stop = parent
+        var alpha = 1f
+        var view: View? = glass
+        while (view != null && view !== stop) {
+            alpha *= view.alpha * view.transitionAlpha
+            view = view.parent as? View
+        }
+        if (!(alpha > 0f)) return null
+        global.reset()
+        glass.transformMatrixToGlobal(global)
+        own.reset()
+        transformMatrixToGlobal(own)
+        if (!own.invert(ownInverse)) return null
+        global.postConcat(ownInverse)
+        val values = FloatArray(9)
+        global.getValues(values)
+        return Placement(values, alpha, glass.width, glass.height)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.clipRect(0, 0, width, height)
+        val matrix = Matrix()
+        for (glass in hosted) {
+            val place = placement(glass)
+            if (place == null) {
+                drawn.remove(glass)
+                continue
+            }
+            drawn[glass] = place
+            matrix.setValues(place.matrix)
+            val saved = canvas.save()
+            try {
+                canvas.concat(matrix)
+                if (place.alpha < 1f) canvas.saveLayerAlpha(0f, 0f, glass.width.toFloat(), glass.height.toFloat(), (place.alpha * 255).roundToInt())
+                glass.drawHosted(canvas)
+            } finally {
+                canvas.restoreToCount(saved)
+            }
+        }
+    }
+
+    companion object {
+        fun under(glass: View): GlassBackdropView? {
+            var child: View = glass
+            var parent = glass.parent as? android.view.ViewGroup
+            while (parent != null) {
+                val at = parent.indexOfChild(child)
+                for (index in 0 until at) {
+                    val sibling = parent.getChildAt(index)
+                    if (sibling is GlassBackdropView) return sibling
+                }
+                child = parent
+                parent = parent.parent as? android.view.ViewGroup
+            }
+            return null
+        }
+
+        private fun path(view: View): List<Int> {
+            val indices = ArrayList<Int>()
+            var child = view
+            var parent = view.parent as? android.view.ViewGroup
+            while (parent != null) {
+                indices += parent.indexOfChild(child)
+                child = parent
+                parent = parent.parent as? android.view.ViewGroup
+            }
+            return indices.asReversed()
+        }
+
+        fun treeOrder(a: View, b: View): Int {
+            val first = path(a)
+            val second = path(b)
+            for (index in 0 until minOf(first.size, second.size)) {
+                val compared = first[index].compareTo(second[index])
+                if (compared != 0) return compared
+            }
+            return first.size.compareTo(second.size)
+        }
     }
 }

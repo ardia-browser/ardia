@@ -2,7 +2,7 @@ import { GpuClock, Scaler } from "./budget";
 import { GrassBrush } from "./brush";
 import { ColorProbe, TextTones } from "./legibility";
 import { DAY_MOVE_MS, easeInOutSine, SUNRISE_HOLD_MS, sunriseElapsed, sunriseProgress } from "./clock";
-import { CYCLE_STOPS, cycleDelta, dayAt, MOON_RANGE, SUN_RANGE, SUNRISE_FROM, SUNRISE_TO, wrapCycle } from "./cycle";
+import { CYCLE_SECONDS, CYCLE_STOPS, cycleDelta, dayAt, MOON_RANGE, SUN_RANGE, SUNRISE_FROM, SUNRISE_TO, wrapCycle } from "./cycle";
 import { type Daylight, daylightAt } from "./daylight";
 import { bindTexture, createFramebuffer, createTexture, type Program, ProgramBatch } from "./gl";
 import {
@@ -19,7 +19,8 @@ import {
   sunPath,
 } from "./layout";
 import { invert, lookFrom, type Mat4, multiply, perspective, transformPoint } from "./matrix";
-import { type KeepOut, MOB_CUBE, MOB_CUBE_VERTICES, MOB_FLOATS, MOB_PART_LIMIT, MOB_PX, Mobs } from "./mobs";
+import { CreeperCharge } from "./creeper";
+import { type KeepOut, MOB_CONTACTS, MOB_CUBE, MOB_CUBE_VERTICES, MOB_FLOATS, MOB_PART_LIMIT, MOB_PX, Mobs } from "./mobs";
 import { PARTICLE_STRIDE, Particles } from "./particles";
 import { SHADERS } from "./shaders";
 import { WetPaint } from "./smear";
@@ -30,6 +31,8 @@ export interface MeadowOptions {
   reducedMotion: boolean;
   onFirstFrame: () => void;
   opening?: [from: number, to: number];
+  creeperCharge?: boolean;
+  onCreeperBoom?: () => void;
 }
 
 export interface Meadow {
@@ -50,7 +53,7 @@ interface Tier {
 type ProgramName = "bakeHeight" | "bakeAux" | "terrain" | "sky" | "grass" | "paint" | "final" | "probe" | "cells";
 type DeferredProgramName = "mob" | "particles";
 type Phase = "compile" | "bake" | "live" | "failed";
-type DayMode = "sunrise" | "drag" | "settle" | "rest";
+type DayMode = "sunrise" | "cycle" | "drag" | "settle" | "rest";
 type Body = "sun" | "moon";
 
 interface DragState {
@@ -135,6 +138,7 @@ const AMBIENT_FRAME_MS = 1000 / 30;
 const AMBIENT_EARLY_MS = 4;
 const MAX_HELD_FRAMES = 2;
 const ACTIVE_HOLD_MS = 700;
+const CYCLE_RAMP_SECONDS = 2.5;
 const DRAG_FOLLOW = 18;
 const BODY_HIT_PX = 46;
 const BODY_UP = degrees(-1.5);
@@ -199,7 +203,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   const look = { x: 0, y: 0, settled: true };
   const [openFrom, openTo] = options.opening ?? [SUNRISE_FROM, SUNRISE_TO];
   const startCycle = reducedMotion ? openTo : openFrom;
-  const day = { c: startCycle, target: startCycle, mode: (reducedMotion ? "rest" : "sunrise") as DayMode, from: 0, to: 0, start: 0 };
+  const day = { c: startCycle, target: startCycle, mode: (reducedMotion ? "rest" : "sunrise") as DayMode, from: 0, to: 0, start: 0, ramp: 0 };
   const bodies = { sun: { x: -999, y: -999, up: false }, moon: { x: -999, y: -999, up: false }, radius: 40 };
   const projection: Mat4 = new Float32Array(16);
   const view: Mat4 = new Float32Array(16);
@@ -256,6 +260,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   let scrollTop = window.scrollY;
   let scrollLeft = window.scrollX;
   let scrollStale = false;
+  let scrollQuietAt = 0;
   let viewProj: Mat4 | null = null;
   let eye: [number, number, number] = [0, CAMERA_HEIGHT, 0];
   let grassTopCss = 0;
@@ -266,6 +271,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   let savedRootCursor = "";
   let savedRootUserSelect = "";
   const mobs = new Mobs(reducedMotion);
+  const charge = options.creeperCharge && !reducedMotion ? new CreeperCharge(hero, () => options.onCreeperBoom?.()) : null;
   let mobBatch: ProgramBatch<DeferredProgramName> | null = null;
   let mobGpu: MobGpu | null = null;
   let particleProgram: Program | null = null;
@@ -714,11 +720,13 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     needsRender = true;
   };
 
-  const stay = () => {
-    if (day.mode !== "rest") {
-      day.mode = "rest";
+  const resumeCycle = () => {
+    const next: DayMode = reducedMotion ? "rest" : "cycle";
+    if (day.mode !== next) {
+      day.mode = next;
       requestProbeNow();
     }
+    day.ramp = 0;
   };
 
   const dragSlopeY = (cycle: number, body: Body) => {
@@ -827,7 +835,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       activeDrag = null;
       pointer.drag = null;
       clearGlobalDragStyles();
-      stay();
+      resumeCycle();
       setCursor(!pointer.touch && inHero(x, y) && !blockedTarget && hitBody(x, y) ? "grab" : "");
       markActive();
       return true;
@@ -881,13 +889,20 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     if (day.mode === "sunrise") {
       const elapsed = sunriseElapsed(now);
       day.c = day.target = mix(openFrom, openTo, sunriseProgress(elapsed));
-      if (elapsed > SUNRISE_HOLD_MS + DAY_MOVE_MS) stay();
+      if (elapsed > SUNRISE_HOLD_MS + DAY_MOVE_MS) resumeCycle();
       return;
     }
     if (day.mode === "settle") {
       const t = (now - day.start) / DAY_MOVE_MS;
       day.c = day.target = wrapCycle(mix(day.from, day.to, easeInOutSine(t)));
-      if (t >= 1) stay();
+      if (t >= 1) resumeCycle();
+      return;
+    }
+    if (day.mode === "cycle") {
+      day.ramp = Math.min(1, day.ramp + dt / CYCLE_RAMP_SECONDS);
+      const advance = (easeInOutSine(day.ramp) * dt) / CYCLE_SECONDS;
+      day.target = wrapCycle(day.target + advance);
+      day.c = wrapCycle(day.c + advance);
       return;
     }
     if (day.mode === "drag") {
@@ -899,6 +914,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   };
 
   const isBusy = (now: number) => {
+    if (charge?.busy) return true;
     if (needsRender || paintReveal < 1 || (!mobGpu && !mobsOff) || terrainRead || day.mode === "sunrise" || day.mode === "drag" || day.mode === "settle") return true;
     if (Math.abs(cycleDelta(day.c, day.target)) > 1e-4) return true;
     if (Math.abs(tones.mist - titleMist) > 0.002) return true;
@@ -918,7 +934,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   let capturedEpoch = 0;
 
   const captureProbe = (now: number, t: Targets) => {
-    if (!probe || probe.pending || day.mode === "drag") return;
+    if (!probe || probe.pending || day.mode === "drag" || now < scrollQuietAt) return;
     const moving = day.mode === "settle" || day.mode === "sunrise";
     if (reducedMotion ? probedCycle === day.c : now - lastProbeAt < (moving ? MOVING_PROBE_INTERVAL_MS : PROBE_INTERVAL_MS)) return;
     probe.capture(t.paint);
@@ -1011,8 +1027,15 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     }
 
     eye = [look.x * 0.22, CAMERA_HEIGHT + look.y * 0.05 + scroll * 0.85, -scroll * 0.6];
-    const yaw = framing.yaw - look.x * degrees(0.75);
-    const pitch = framing.pitch + look.y * degrees(0.45) - scroll * degrees(4);
+    let yaw = framing.yaw - look.x * degrees(0.75);
+    let pitch = framing.pitch + look.y * degrees(0.45) - scroll * degrees(4);
+    if (charge) {
+      const shake = charge.shakeAt(now);
+      eye[0] += shake.x;
+      eye[1] += shake.y;
+      yaw += shake.yaw;
+      pitch += shake.pitch;
+    }
     perspective(framing.verticalFov, aspect, 0.2, 40000, projection);
     viewProj = multiply(projection, lookFrom(eye, yaw, pitch, view), viewProjection);
     const inverseViewProj = invert(viewProj, inverseViewProjection);
@@ -1041,6 +1064,15 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       }
       mobs.step(reducedMotion ? 0 : dt, light.night);
       mobParts = Math.min(MOB_PART_LIMIT, mobs.fill(light.keyDir, Math.max(light.keyColor[0], light.keyColor[1], light.keyColor[2])));
+    }
+    let creeperParts = 0;
+    if (charge) {
+      const chargeView = { eye, width: cssWidth, height: cssHeight, tanHalfWide: tanHalfV * aspect, project };
+      creeperParts = charge.update(now, chargeView, !!mobGpu, particles, light.night);
+      if (charge.contact && mobs.contactCount < MOB_CONTACTS) {
+        mobs.contacts.set(charge.contact, mobs.contactCount * 4);
+        mobs.contactCount++;
+      }
     }
     const grassEdge = project(0, 0, GRASS_FAR * 0.75);
     grassTopCss = grassEdge ? grassEdge.y : cssHeight * 0.7;
@@ -1178,6 +1210,22 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       .float("uAspect", aspect);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.depthMask(true);
+    if (charge && mobGpu && creeperParts > 0) {
+      gl.depthFunc(gl.LESS);
+      if (charge.near) gl.clear(gl.DEPTH_BUFFER_BIT);
+      bindTexture(gl, 1, g.horizonTex);
+      bindTexture(gl, 2, g.heightTex);
+      applyShared(mobGpu.program.use(), light, skySpan)
+        .mat4("uViewProj", viewProj)
+        .int("uHorizonTex", 1)
+        .int("uHeightTex", 2)
+        .float("uHillScale", framing.hillScale)
+        .float("uPx", MOB_PX);
+      gl.bindVertexArray(mobGpu.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mobGpu.buffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, charge.data, 0, creeperParts * MOB_FLOATS);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, MOB_CUBE_VERTICES, creeperParts);
+    }
     gl.disable(gl.DEPTH_TEST);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.paintFramebuffer);
@@ -1262,6 +1310,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     if (!firstFrameSent) {
       firstFrameSent = true;
       canvas.dataset.meadow = "ready";
+      charge?.begin(now);
       options.onFirstFrame();
     }
   };
@@ -1308,6 +1357,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     ensureSize();
     const started = performance.now();
     render(now, dt, busy);
+    const capture = (window as unknown as { __lgMeadowCapture?: (c: HTMLCanvasElement) => void }).__lgMeadowCapture;
+    if (capture) capture(canvas);
     needsRender = false;
     lastRenderAt = now;
     if (terrainRead) pollTerrainRead(terrainRead);
@@ -1541,7 +1592,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   };
   const onScroll = () => {
     scrollStale = true;
-    if (!reducedMotion && heroVisible) markActive();
+    scrollQuietAt = performance.now() + 180;
+    if (!reducedMotion && heroVisible && paused) wake();
   };
   const onVisibility = () => {
     if (!document.hidden) return wake();
@@ -1572,6 +1624,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     framesSinceFirst = 0;
     inFlight = null;
     heldFrames = 0;
+    charge?.abort(performance.now());
   };
   const onRestored = () => {
     lost = false;
@@ -1652,7 +1705,15 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     visibilityObserver = new IntersectionObserver(
       (entries) => {
         heroVisible = entries[entries.length - 1].isIntersecting;
-        if (heroVisible) wake();
+        if (heroVisible) {
+          wake();
+        } else {
+          cancelAnimationFrame(raf);
+          raf = 0;
+          clearTimeout(ambientTimer);
+          ambientTimer = 0;
+          pause();
+        }
       },
       { rootMargin: `-${covered}px 0px 0px 0px` },
     );
@@ -1715,6 +1776,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       document.removeEventListener("visibilitychange", onVisibility);
       for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
       delete hero.dataset.brushing;
+      charge?.dispose();
       tones.reset();
       releaseTargets();
       releaseCellTable();

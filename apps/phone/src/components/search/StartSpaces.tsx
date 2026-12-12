@@ -15,7 +15,8 @@ import { selectProfile } from "../../state/sync/actions";
 import { useSelectedProfile, useSyncStatus, useSyncView } from "../../state/sync/hooks";
 import type { SyncedProfile } from "../../state/sync/store";
 import { countUsage } from "../../state/telemetry/telemetry";
-import { AppIcon, browseLayout, CustomLookBackdrop, DEFAULT_PROFILE_COLOR, font, isSymbolName, PROFILE_PRESETS, rolesFor, spring, startInk, startLayout, Symbol, SystemGlyph, tabsCurve, useProfileLook, useReduceMotion, type SymbolName } from "../ui";
+import { AppIcon, browseLayout, CustomLookBackdrop, DEFAULT_PROFILE_COLOR, font, isSymbolName, PROFILE_PRESETS, spring, startInk, startLayout, Symbol, SystemGlyph, tabsCurve, useProfileLook, useReduceMotion, useSurfaceInk, type SymbolName } from "../ui";
+import { IncognitoMark } from "../ui/IncognitoMark";
 import { startGradient, startLogo } from "./startLook";
 
 export type StartGeometry = { width: number; height: number; safeSide: number; barCenterY: number };
@@ -88,7 +89,7 @@ export function StartSpaces({ geometry, dark, incognito, interactive = true }: {
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
         onAccessibilityAction={(event) => step(event.nativeEvent.actionName === "increment" ? 1 : -1)}
       >
-        <FlatList
+        <FlatList overScrollMode="never"
           ref={pager}
           testID="startPager"
           style={StyleSheet.absoluteFill}
@@ -125,7 +126,8 @@ function StartGradient({ look, width, height, dark, incognito }: { look: Profile
 
 const DRAG_REACH = 180;
 
-export function StartMark({ incognito }: { incognito: boolean }) {
+export function StartMark({ incognito, markColor }: { incognito: boolean; markColor?: string }) {
+  const { roles } = useSurfaceInk();
   const reduceMotion = useReduceMotion();
   const x = useSharedValue(0);
   const y = useSharedValue(0);
@@ -182,19 +184,23 @@ export function StartMark({ incognito }: { incognito: boolean }) {
           onPress={search}
           style={styles.logoButton}
         >
-          <AppIcon side={startLogo.iconSide} shadow scalesWithText={false} />
+          {Platform.OS === "android" && incognito ? (
+            <IncognitoMark size={startLogo.iconSide} color={markColor ?? roles.label} />
+          ) : (
+            <AppIcon side={startLogo.iconSide} shadow scalesWithText={false} />
+          )}
         </Pressable>
       </Animated.View>
     </GestureDetector>
   );
 }
 
-export function SpaceTitle({ space: profile, dark, showsChevron }: { space: SyncedProfile; dark: boolean; showsChevron: boolean }) {
-  const roles = rolesFor(dark);
+export function SpaceTitle({ space: profile, showsChevron, truncates = false }: { space: SyncedProfile; showsChevron: boolean; truncates?: boolean }) {
+  const { roles, dark } = useSurfaceInk();
   return (
-    <View style={styles.title}>
+    <View style={truncates ? [styles.title, styles.shrinks] : styles.title}>
       <SpaceGlyph space={profile} dark={dark} />
-      <Text style={[font.body, styles.headline, { color: roles.headerText }]} numberOfLines={1}>
+      <Text testID="spaceTitleName" style={[font.body, styles.headline, { color: roles.headerText }, truncates ? styles.shrinks : null]} numberOfLines={1} ellipsizeMode="tail">
         {profile.name}
       </Text>
       {showsChevron ? <SystemGlyph testID="spaceTitleChevron" systemName="chevron.down" pointSize={12} weight="semibold" fitted name="chevronDown" size={startLayout.chevron} color={roles.secondaryLabel} /> : null}
@@ -238,6 +244,7 @@ export function emojiOf(icon: string | null): string | null {
 const styles = StyleSheet.create({
   title: { flexDirection: "row", alignItems: "center", gap: startLayout.titleSpacing, minHeight: browseLayout.hitTarget },
   headline: { fontWeight: "600" },
+  shrinks: { flexShrink: 1, minWidth: 0 },
   logoButton: { alignItems: "center", justifyContent: "center" },
   centered: { alignItems: "center", justifyContent: "center" },
 });

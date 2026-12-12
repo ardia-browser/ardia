@@ -96,7 +96,7 @@ function Lab() {
   const [showSystem, setShowSystem] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(false);
   const [showScan, setShowScan] = useState(false);
-  const [swipeNavigation, setSwipeNavigation] = useState<"anywhere" | "edges" | "off">("anywhere");
+  const [swipeNavigation, setSwipeNavigation] = useState<"anywhere" | "edges" | "off">("edges");
   const [pullToRefresh, setPullToRefresh] = useState(true);
   const [showVoice, setShowVoice] = useState(false);
   const [showLook, setShowLook] = useState(false);
@@ -174,7 +174,7 @@ function Lab() {
       blocking.addListener((event) => setBlockingState(event.state)),
       downloads.addListener((event) => {
         if (event.name === "downloads.progress") setActive(event.downloads);
-        else {
+        else if (event.name === "downloads.finished") {
           setFinished(event);
           note(`download finished ${event.fileName} ${event.uri ?? event.failure}`);
         }

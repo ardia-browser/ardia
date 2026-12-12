@@ -1,60 +1,64 @@
 package com.ardia.phone
 
 import android.view.View
+import android.view.animation.LinearInterpolator
 
 internal interface CoverSurface {
     fun find(nativeId: String): View?
-
-    fun schedule(millis: Long, run: () -> Unit): () -> Unit
 }
 
-internal class CoverHandOver(private val surface: CoverSurface, private val onHidden: (reason: String, found: Boolean) -> Unit) {
+internal class CoverHandOver(private val surface: CoverSurface, private val onHidden: (found: Boolean, cover: String, document: Long) -> Unit) {
+    private var fading: View? = null
+
     var nativeId: String? = null
         private set
     var handedOver = false
         private set
-    private var cancelCap: (() -> Unit)? = null
-
-    val waiting: Boolean get() = cancelCap != null
 
     fun cover(id: String?) {
         if (id == nativeId) return
-        cancel()
+        val previous = fading
+        fading = null
+        previous?.animate()?.cancel()
+        if (previous != null) previous.alpha = 1f
         nativeId = id
         handedOver = false
     }
 
-    fun pageVisible() {
-        if (nativeId == null || handedOver || cancelCap != null) return
-        cancelCap = surface.schedule(CAP_MILLIS) {
-            cancelCap = null
-            hide(REASON_CAP)
+    fun pageDrawn(document: Long) {
+        val id = nativeId ?: return
+        if (handedOver) return
+        val view = surface.find(id)
+        if (view == null) {
+            onHidden(false, id, document)
+            return
+        }
+        handedOver = true
+        if (id.startsWith(DESTINATION_PREFIX)) {
+            fading = view
+            view.animate()
+                .alpha(0f)
+                .withLayer()
+                .setDuration(DESTINATION_FADE_MS)
+                .setInterpolator(LinearInterpolator())
+                .withEndAction {
+                    if (fading !== view || nativeId != id) return@withEndAction
+                    fading = null
+                    hide(view, id, document)
+                }
+                .start()
+        } else {
+            hide(view, id, document)
         }
     }
 
-    fun pageDrawn() {
-        if (nativeId == null || handedOver) return
-        hide(REASON_DRAWN)
+    private fun hide(view: View, id: String, document: Long) {
+        view.visibility = View.INVISIBLE
+        onHidden(true, id, document)
     }
 
-    fun cancel() {
-        cancelCap?.invoke()
-        cancelCap = null
-    }
-
-    private fun hide(reason: String) {
-        val id = nativeId ?: return
-        if (handedOver) return
-        cancel()
-        handedOver = true
-        val view = surface.find(id)
-        view?.visibility = View.INVISIBLE
-        onHidden(reason, view != null)
-    }
-
-    companion object {
-        const val CAP_MILLIS = 200L
-        const val REASON_DRAWN = "drawn"
-        const val REASON_CAP = "cap"
+    private companion object {
+        const val DESTINATION_PREFIX = "destinationCover-"
+        const val DESTINATION_FADE_MS = 100L
     }
 }

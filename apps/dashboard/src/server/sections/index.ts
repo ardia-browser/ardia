@@ -1,6 +1,7 @@
 import type { RangeKey } from "../../lib/range";
 import { githubPage } from "../github";
 import { attention } from "./attention";
+import { executiveInsights } from "./insights";
 import { errorsExceptions, errorsLogs } from "./errors";
 import { funnelsInstalls, funnelsRetention, funnelsSite } from "./funnels";
 import { healthVersions } from "./health";
@@ -9,11 +10,12 @@ import { healthProtectedVideo } from "./protected-video";
 import { performanceAll } from "./performance";
 import { freezesBySignature } from "./freezes";
 import { settingsOverview, settingsTint } from "./settings";
-import { siteBreakdowns, siteClicks, siteExperiment, siteFriction, siteTraffic, siteVitals } from "./site";
+import { siteBreakdowns, siteClicks, siteDonateExperiment, siteExperiment, siteFriction, siteTraffic, siteVitals } from "./site";
 import { usersActive, usersOptedIn, usersUsage, usersVersions } from "./users";
 
 export const sections = {
   attention,
+  insights: executiveInsights,
   "users.active": usersActive,
   "users.versions": usersVersions,
   "users.optedIn": usersOptedIn,
@@ -33,6 +35,7 @@ export const sections = {
   "site.clicks": siteClicks,
   "site.friction": siteFriction,
   "site.experiment": siteExperiment,
+  "site.donateExperiment": siteDonateExperiment,
   "site.vitals": siteVitals,
   "errors.exceptions": errorsExceptions,
   "errors.logs": errorsLogs,

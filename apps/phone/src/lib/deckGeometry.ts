@@ -13,6 +13,8 @@ export type DeckGeometry = {
   leftReach: number;
   rightReach: number;
   stack: DeckStack;
+  cardsLeft: number;
+  cardsRight: number;
   tail: number;
   cardCorner: number;
   cardCenterY: number;
@@ -35,11 +37,15 @@ export const DECK = {
   displayCornerRadius: 55,
 } as const;
 
-export const DECK_REDESIGN = { barReserve: 67, chromeGap: 21, minSafeBottom: 20, barAboveSafeBottom: 11, cardWidthRatio: 0.56, stepRatio: 0.33, pileEdge: 8 } as const;
+export const DECK_REDESIGN = { barReserve: 67, chromeGap: 21, barAboveSafeBottom: 11, cardWidthRatio: 0.56, stepRatio: 0.33, pileEdge: 8 } as const;
 
 export type DeckStack = "pile" | "arc";
 
+export type DeckStrip = { side: "left" | "right"; inset: number };
+
 export const DECK_ARC = { cardWidthRatio: 0.655, step: 0.844, peek: 0.264, tail: 0.091, focusNudge: 0.03, centerRatio: 0.514, cardCorner: 20, nearShrink: 0.02, farShrink: 0.07, leastScale: 0.6 } as const;
+
+export const DECK_DUO_ARC = { bandTop: 110, barClearance: 40, cardWidthRatio: 0.785, pileEdge: 12, pileTail: 0.5 } as const;
 
 export const BUTTON_NAVIGATION_INSET = 32;
 const BAR_HALF_HEIGHT = 22;
@@ -47,8 +53,14 @@ const BAR_GAP = 6;
 
 export const FLOATING_BAR_PLACE = { control: 48, gap: 8, gestureGap: 4, bottomGap: 21.5 } as const;
 
+let phoneBarEdge: number = FLOATING_BAR_PLACE.bottomGap;
+
+export const settlePhoneBarEdge = (edge: number) => {
+  phoneBarEdge = edge;
+};
+
 export function floatingBarCenter(navigationInset: number, os: string): number {
-  const resting = FLOATING_BAR_PLACE.bottomGap + FLOATING_BAR_PLACE.control / 2;
+  const resting = (os === "android" ? FLOATING_BAR_PLACE.bottomGap : phoneBarEdge) + FLOATING_BAR_PLACE.control / 2;
   if (os !== "android" || navigationInset <= 0) return resting;
   const gap = navigationInset > BUTTON_NAVIGATION_INSET ? FLOATING_BAR_PLACE.gap : FLOATING_BAR_PLACE.gestureGap;
   return Math.max(resting, navigationInset + gap + FLOATING_BAR_PLACE.control / 2);
@@ -60,8 +72,7 @@ export function deckBarCenterFromBottom(navigationInset: number, os: string = "a
 }
 
 export function redesignedBarCenterFromBottom(navigationInset: number, os: string = "android"): number {
-  if (os === "android") return floatingBarCenter(navigationInset, os);
-  return Math.max(navigationInset, DECK_REDESIGN.minSafeBottom) + DECK_REDESIGN.barAboveSafeBottom;
+  return floatingBarCenter(navigationInset, os);
 }
 
 function reach(peek: number, spacing: number): number {
@@ -71,7 +82,7 @@ function reach(peek: number, spacing: number): number {
   return value;
 }
 
-export function deckGeometry(width: number, height: number, safeTop: number, safeBottom: number, safeSide = 0, os: string = "android", design: Design = "original", chromeHeight = 0, screenCorner: number = DECK.displayCornerRadius, stack: DeckStack = "pile"): DeckGeometry {
+export function deckGeometry(width: number, height: number, safeTop: number, safeBottom: number, safeSide = 0, os: string = "android", design: Design = "original", chromeHeight = 0, screenCorner: number = DECK.displayCornerRadius, stack: DeckStack = "pile", strip: DeckStrip | null = null): DeckGeometry {
   const w = Math.max(width, 1);
   const h = Math.max(height, 1);
   const redesigned = design === "redesigned";
@@ -80,7 +91,7 @@ export function deckGeometry(width: number, height: number, safeTop: number, saf
   const bandBottom = redesigned ? h - barCenter + DECK_REDESIGN.barAboveSafeBottom - DECK_REDESIGN.barReserve + 24 : h - barCenter + BAR_GAP - DECK.barReserve + 24;
   const band = Math.max(bandBottom - bandTop, 120);
   const aspect = h / w;
-  if (redesigned && stack === "arc") return arcGeometry(w, h, safeTop, safeBottom, safeSide, bandTop, bandBottom, band, aspect, barCenter, screenCorner);
+  if (redesigned && stack === "arc") return arcGeometry(w, h, safeTop, safeBottom, safeSide, bandTop, bandBottom, band, aspect, barCenter, screenCorner, strip);
   const cardWidth = Math.min(w * (redesigned ? DECK_REDESIGN.cardWidthRatio : DECK.cardWidthRatio), band / aspect);
   const focusLeading = redesigned ? (w - cardWidth) / 2 : w * DECK.focusLeadingRatio;
   const spacing = Math.min(cardWidth, w * (redesigned ? DECK_REDESIGN.stepRatio : DECK.stepRatio));
@@ -99,6 +110,8 @@ export function deckGeometry(width: number, height: number, safeTop: number, saf
     leftReach,
     rightReach,
     stack: "pile",
+    cardsLeft: 0,
+    cardsRight: w,
     tail: 0,
     cardCorner: DECK.cardRadius,
     cardCenterY: bandTop + band / 2,
@@ -108,12 +121,22 @@ export function deckGeometry(width: number, height: number, safeTop: number, saf
   };
 }
 
-function arcGeometry(w: number, h: number, safeTop: number, safeBottom: number, safeSide: number, bandTop: number, bandBottom: number, band: number, aspect: number, barCenter: number, screenCorner: number): DeckGeometry {
-  const cardWidth = Math.min(w * DECK_ARC.cardWidthRatio, band / aspect);
+function arcGeometry(w: number, h: number, safeTop: number, safeBottom: number, safeSide: number, bandTop: number, bandBottom: number, band: number, aspect: number, barCenter: number, screenCorner: number, strip: DeckStrip | null): DeckGeometry {
+  const cardsLeft = strip?.side === "left" ? strip.inset : 0;
+  const cardsRight = strip?.side === "right" ? w - strip.inset : w;
+  const room = Math.max(cardsRight - cardsLeft, 1);
+  const pileClearance = strip ? 0 : safeSide;
+  const duoTop = safeTop + DECK_DUO_ARC.bandTop;
+  const duoBottom = h - barCenter - FLOATING_BAR_PLACE.control / 2 - DECK_DUO_ARC.barClearance;
+  const duoBand = Math.max(duoBottom - duoTop, 120);
+  const cardWidth = strip ? Math.min(room * DECK_DUO_ARC.cardWidthRatio, duoBand / aspect) : Math.min(room * DECK_ARC.cardWidthRatio, band / aspect);
   const cardHeight = cardWidth * aspect;
   const spacing = cardWidth * DECK_ARC.step;
-  const tail = cardWidth * DECK_ARC.tail;
-  const centred = Math.min(Math.max(h * DECK_ARC.centerRatio, bandTop + cardHeight / 2), bandBottom - cardHeight / 2);
+  const focusLeading = strip ? cardsLeft + (room - cardWidth) / 2 : cardsLeft + Math.max((room - spacing) / 2 - cardWidth * DECK_ARC.focusNudge, pileClearance + cardWidth * DECK_ARC.peek);
+  const fullPeek = cardWidth * DECK_ARC.peek;
+  const peek = strip ? Math.max(Math.min(fullPeek, focusLeading - cardsLeft - DECK_DUO_ARC.pileEdge), 0) : fullPeek;
+  const tail = strip ? peek * DECK_DUO_ARC.pileTail : cardWidth * DECK_ARC.tail;
+  const centred = strip ? duoTop + duoBand / 2 : Math.min(Math.max(h * DECK_ARC.centerRatio, bandTop + cardHeight / 2), bandBottom - cardHeight / 2);
   return {
     width: w,
     height: h,
@@ -122,11 +145,13 @@ function arcGeometry(w: number, h: number, safeTop: number, safeBottom: number, 
     safeSide,
     cardWidth,
     cardHeight,
-    focusLeading: Math.max((w - spacing) / 2 - cardWidth * DECK_ARC.focusNudge, safeSide + cardWidth * DECK_ARC.peek),
+    focusLeading,
     spacing,
-    leftReach: reach(cardWidth * DECK_ARC.peek - tail, spacing - tail),
+    leftReach: reach(peek - tail, spacing - tail),
     rightReach: 0,
     stack: "arc",
+    cardsLeft,
+    cardsRight,
     tail,
     cardCorner: DECK_ARC.cardCorner,
     cardCenterY: centred,
@@ -154,7 +179,7 @@ export function deckVisibleWidth(g: DeckGeometry, relative: number, isLast: bool
   "worklet";
   const leading = deckLeading(g, relative);
   const covered = isLast ? g.cardWidth : Math.min(g.cardWidth, Math.max(0, deckLeading(g, relative + 1) - leading));
-  return g.rightReach > 0 || g.stack === "arc" ? Math.min(covered, Math.max(0, g.width - leading)) : covered;
+  return g.rightReach > 0 || g.stack === "arc" ? Math.min(covered, Math.max(0, g.cardsRight - leading)) : covered;
 }
 
 export function swiftRound(value: number): number {
@@ -171,11 +196,13 @@ export function deckRubberBand(scroll: number, count: number): number {
   return scroll;
 }
 
+export const DECK_PAGING = { projection: 0.48, maxCards: 8 } as const;
+
 export function deckSettleTarget(g: DeckGeometry, scroll: number, velocity: number, count: number): number {
   "worklet";
   if (count <= 0) return 0;
-  const projected = scroll - (velocity / g.spacing) * 0.22;
-  return Math.min(Math.max(swiftRound(projected), 0), count - 1);
+  const travel = Math.min(Math.max((velocity / g.spacing) * DECK_PAGING.projection, -DECK_PAGING.maxCards), DECK_PAGING.maxCards);
+  return Math.min(Math.max(swiftRound(scroll - travel), 0), count - 1);
 }
 
 export function deckShouldClose(translation: number, velocity: number, cardHeight: number): boolean {
@@ -185,19 +212,48 @@ export function deckShouldClose(translation: number, velocity: number, cardHeigh
   return -translation > cardHeight / 3 && velocity < 250;
 }
 
-export function deckCardAt(g: DeckGeometry, count: number, scroll: number, x: number, y: number, mountedAround: number = scroll, mountedReach: number = Infinity): number {
+export type DeckSlots = Readonly<Record<string, number>>;
+
+export function deckSlot(id: string, index: number, from: DeckSlots, shift: number, gap: number): number {
   "worklet";
-  if (count <= 0) return -1;
+  const was = from[id];
+  if (was === undefined) return index;
+  const start = was + shift;
+  return start + (index - start) * gap;
+}
+
+export function deckCardAt(
+  g: DeckGeometry,
+  count: number,
+  scroll: number,
+  x: number,
+  y: number,
+  mountedAround: number = scroll,
+  mountedReach: number = Infinity,
+  liftedIndex: number = -1,
+  liftedOffset: number = 0,
+  ids?: readonly string[],
+  from?: DeckSlots,
+  shift: number = 0,
+  gap: number = 1,
+): number {
+  "worklet";
+  if (count <= 0 || ((g.cardsLeft > 0 || g.cardsRight < g.width) && (x < g.cardsLeft || x > g.cardsRight))) return -1;
   const half = g.cardHeight / 2;
-  if (y < g.cardCenterY - half || y > g.cardCenterY + half) return -1;
+  const minY = g.cardCenterY - half + (liftedIndex >= 0 ? Math.min(0, liftedOffset) : 0);
+  const maxY = g.cardCenterY + half + (liftedIndex >= 0 ? Math.max(0, liftedOffset) : 0);
+  if (y < minY || y > maxY) return -1;
   for (let index = count - 1; index >= 0; index--) {
     if (Math.abs(index - mountedAround) > mountedReach) continue;
-    const relative = index - scroll;
+    const id = ids?.[index];
+    const slot = id !== undefined && from ? deckSlot(id, index, from, shift, gap) : index;
+    const relative = slot - scroll;
     const scale = deckPileScale(g, relative);
     const centerX = deckLeading(g, relative) + g.cardWidth / 2;
+    const centerY = g.cardCenterY + (index === liftedIndex ? liftedOffset : 0);
     const halfWidth = (g.cardWidth * scale) / 2;
     const halfHeight = (g.cardHeight * scale) / 2;
-    if (x >= centerX - halfWidth && x <= centerX + halfWidth && y >= g.cardCenterY - halfHeight && y <= g.cardCenterY + halfHeight) return index;
+    if (x >= centerX - halfWidth && x <= centerX + halfWidth && y >= centerY - halfHeight && y <= centerY + halfHeight) return index;
   }
   return -1;
 }
@@ -220,16 +276,6 @@ export const scrollAfterRemoving = (removed: number, scroll: number, remaining: 
   const shifted = removed < scroll ? scroll - 1 : scroll;
   return Math.min(Math.max(shifted, 0), remaining - 1);
 };
-
-export type DeckSlots = Readonly<Record<string, number>>;
-
-export function deckSlot(id: string, index: number, from: DeckSlots, shift: number, gap: number): number {
-  "worklet";
-  const was = from[id];
-  if (was === undefined) return index;
-  const start = was + shift;
-  return start + (index - start) * gap;
-}
 
 export function deckSlotsNow(ids: readonly string[], from: DeckSlots, shift: number, gap: number): DeckSlots {
   "worklet";
@@ -306,7 +352,23 @@ export const lerp = (from: number, to: number, t: number) => {
   return from + (to - from) * t;
 };
 
-export const DECK_HEADER = { titleHidden: 52, titleShown: 84, iconFade: 12, inset: 8, edge: 16, maxFontScale: 1.35, trailingFade: 14, wholeHidden: 60, wholeShown: 80 } as const;
+export const DECK_LIFT_FADE = 120;
+
+export const DECK_HEADER = {
+  titleHidden: 52,
+  titleShown: 84,
+  iconFade: 12,
+  inset: 8,
+  edge: 16,
+  maxFontScale: 1.35,
+  trailingFade: 14,
+  wholeHidden: 60,
+  wholeShown: 80,
+  closeSize: 22,
+  closeHit: 44,
+  closeGap: 6,
+  closeShownFrom: 112,
+} as const;
 
 export function deckHeaderReveal(available: number): number {
   "worklet";
@@ -326,6 +388,63 @@ export const DECK_ARC_HEADER = { inset: 16, trailing: 8, titleHidden: 36, titleS
 export function deckArcHeaderPlacement(cardLeft: number, visible: number): { available: number; left: number } {
   "worklet";
   return { available: Math.max(visible - DECK_ARC_HEADER.inset - DECK_ARC_HEADER.trailing, 0), left: cardLeft + DECK_ARC_HEADER.inset };
+}
+
+export function deckCloseReveal(available: number): number {
+  "worklet";
+  return Math.min(Math.max((available - DECK_HEADER.closeShownFrom) / DECK_HEADER.iconFade + 1, 0), 1);
+}
+
+export function deckCloseReserve(available: number): number {
+  "worklet";
+  return (DECK_HEADER.closeSize + DECK_HEADER.closeGap) * deckCloseReveal(available);
+}
+
+export function deckCloseCenter(g: DeckGeometry, relative: number, isLast: boolean, headerGap: number, headerHeight: number, lift = 0): { x: number; y: number; available: number } {
+  "worklet";
+  const scale = deckPileScale(g, relative);
+  const visible = deckVisibleWidth(g, relative, isLast);
+  const cardLeft = deckLeading(g, relative) + (g.cardWidth * (1 - scale)) / 2;
+  const place = g.stack === "arc" ? deckArcHeaderPlacement(cardLeft, visible) : deckHeaderPlacement(cardLeft, visible);
+  const headerTop = g.cardCenterY + lift - (g.cardHeight * scale) / 2 - headerGap - headerHeight;
+  return {
+    x: place.left + place.available - DECK_HEADER.closeSize / 2,
+    y: headerTop + headerHeight / 2,
+    available: place.available,
+  };
+}
+
+export function deckCloseHit(g: DeckGeometry, relative: number, isLast: boolean, headerGap: number, headerHeight: number, x: number, y: number, lift = 0): boolean {
+  "worklet";
+  if (1 + lift / DECK_LIFT_FADE <= 0) return false;
+  const close = deckCloseCenter(g, relative, isLast, headerGap, headerHeight, lift);
+  const half = DECK_HEADER.closeHit / 2;
+  return deckCloseReveal(close.available) > 0 && Math.abs(x - close.x) <= half && Math.abs(y - close.y) <= half;
+}
+
+export function deckCloseAt(
+  g: DeckGeometry,
+  count: number,
+  ids: readonly string[],
+  from: DeckSlots,
+  shift: number,
+  gap: number,
+  scroll: number,
+  headerGap: number,
+  headerHeight: number,
+  x: number,
+  y: number,
+  liftedIndex = -1,
+  liftOffset = 0,
+): number {
+  "worklet";
+  for (let index = count - 1; index >= 0; index--) {
+    const id = ids[index];
+    const relative = (id !== undefined ? deckSlot(id, index, from, shift, gap) : index) - scroll;
+    const lift = index === liftedIndex ? liftOffset : 0;
+    if (deckCloseHit(g, relative, index === count - 1, headerGap, headerHeight, x, y, lift)) return index;
+  }
+  return -1;
 }
 
 export function deckArcTitleReveal(available: number, icon: number, spacing: number): number {
@@ -362,9 +481,16 @@ export function deckDragKind(card: number, dx: number, dy: number): DeckDrag {
   return card >= 0 && Math.abs(dy) > Math.abs(dx) && dy < 0 ? "lift" : "scroll";
 }
 
+export const DECK_LIFT_RESISTANCE = 0.12;
+
 export function deckLift(dy: number): number {
   "worklet";
-  return dy < 0 ? dy : dy * 0.12;
+  return dy < 0 ? dy : dy * DECK_LIFT_RESISTANCE;
+}
+
+export function deckUnlift(lift: number): number {
+  "worklet";
+  return lift < 0 ? lift : lift / DECK_LIFT_RESISTANCE;
 }
 
 export function deckScrollDuringDrag(g: DeckGeometry, start: number, dx: number, count: number): number {
@@ -377,6 +503,22 @@ export function deckSettleVelocity(g: DeckGeometry, scroll: number, target: numb
   const distance = target - scroll;
   if (Math.abs(distance) <= 0.001) return 0;
   return Math.min(Math.max(-velocityX / g.spacing / distance, -30), 30) * distance;
+}
+
+export const DECK_STRIP_CURTAIN = { ramp: 32 } as const;
+
+export type DeckCurtain = { left: number; width: number; fade: "leading" | "trailing"; ramp: number };
+
+export function deckCurtain(g: DeckGeometry): DeckCurtain | null {
+  const ramp = DECK_STRIP_CURTAIN.ramp;
+  if (g.cardsRight < g.width) return { left: g.cardsRight - ramp, width: g.width - g.cardsRight + ramp, fade: "leading", ramp };
+  if (g.cardsLeft > 0) return { left: 0, width: g.cardsLeft + ramp, fade: "trailing", ramp };
+  return null;
+}
+
+export function deckCurtainOpacity(expanded: number, scaleProgress: number): number {
+  "worklet";
+  return expanded < 0 ? 1 : Math.min(Math.max(scaleProgress, 0), 1);
 }
 
 export const archiveCardEdgeY = (g: DeckGeometry, aboveBarCenter: number) => g.barCenterY - aboveBarCenter;

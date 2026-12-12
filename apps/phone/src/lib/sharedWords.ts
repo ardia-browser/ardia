@@ -19,6 +19,9 @@ export const actionWords = {
   open: "Open",
   setUp: "Set Up",
   showTabs: "Show Tabs",
+  show: "Show",
+  retry: "Retry",
+  undo: "Undo",
   update: "Update",
   openSettings: "Open Settings",
   color: "Color",
@@ -32,6 +35,8 @@ export const pageWords = {
 
 export const tabWords = {
   notSaved: "Your latest tab changes aren't saved yet. Ardia keeps trying.",
+  closedTabs: (count: number) => (count === 1 ? "Closed 1 Tab" : `Closed ${count} Tabs`),
+  movedToSpace: (space: string) => `Moved to ${space}`,
 } as const;
 
 export const dismissWords = {
@@ -72,8 +77,9 @@ export const connectionWords = {
 
 export const incognitoWords = {
   closeIncognitoTabs: "Close Incognito Tabs",
+  closingClears: "Their pages, cookies and history are cleared.",
 } as const;
 
 export const blockingWords = {
-  blockAdsAndTrackers: "Block Ads and Trackers",
+  contentBlockers: "Content Blockers",
 } as const;

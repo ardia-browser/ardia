@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { newIncognitoTab, newRegularTab, newTab, openArchive, openSpaces, reopenLastClosed, showDeck } from "../../state/browse/store";
@@ -9,12 +9,17 @@ import { useSyncEnabled } from "../../state/sync/hooks";
 import { useCanReopen, useHasTabs, useIncognito } from "../../state/tabs/hooks";
 import { useMaterialBarRegistration } from "../browsing/PersistentMaterialBar";
 import { ArdiaLogo, Backdrop, browseLayout, MaterialIconButton, useReduceMotion, useTheme, type SymbolName } from "../ui";
+import { IncognitoMark } from "../ui/IncognitoMark";
 import { MaterialBottomBar } from "../ui/MaterialBottomBar";
 import { useMaterialTheme } from "../ui/materialTheme";
 import { materialBottomBar, materialDuration, materialMotion, materialMove, materialSize, materialType } from "../ui/materialTokens";
+import { StartMark } from "./StartSpaces";
 import { reducedMotionMs } from "../ui/motion";
+import { boundedBottomBarSide } from "../../lib/bottomBarSpan";
 import type { MaterialScheme } from "../../lib/material/schemes";
 import { actionWords, destinationWords } from "../../lib/sharedWords";
+import { dotBesideGlyph, NoticeDot, withUpdateWords } from "../settings/UpdateDot";
+import { useUpdateDot } from "../../state/appUpdate/store";
 
 export const materialStartMs = (reduceMotion: boolean, searching: boolean) =>
   reduceMotion ? reducedMotionMs(materialDuration.short3) : searching ? materialMotion.fadeThroughOut.durationMs : materialMotion.fadeThroughIn.durationMs;
@@ -24,6 +29,8 @@ export function MaterialStart() {
   const { scheme } = useMaterialTheme(incognito);
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const updateDot = useUpdateDot();
   const searching = useSearchOpen();
   const hasTabs = useHasTabs();
   const canReopen = useCanReopen();
@@ -38,6 +45,7 @@ export function MaterialStart() {
     bar: { isStart: true, scheme, incognito, onSearch: newTab, container: { style: !hasTabs ? styles.emptyBar : null } },
   });
   const side = Math.max(insets.left, insets.right) + materialBottomBar.edge;
+  const barSide = boundedBottomBarSide(width, insets, materialBottomBar.edge);
   const ink = scheme.onSurface;
   const leading: { icon: SymbolName; label: string; onPress: () => void } = hasTabs
     ? { icon: "squareOnSquare", label: "Tabs", onPress: showDeck }
@@ -63,18 +71,22 @@ export function MaterialStart() {
           <StartIconButton icon="eyes" label={actionWords.newIncognitoTab} scheme={scheme} onPress={newIncognitoTab} />
         )}
         {canReopen && !incognito ? <StartIconButton icon="arrowUturnBackward" label="Reopen Closed Tab" scheme={scheme} onPress={reopenLastClosed} /> : null}
-        <StartIconButton icon="gearshape" label={destinationWords.settings} scheme={scheme} onPress={() => openSettings()} />
+        <StartIconButton icon="gearshape" label={destinationWords.settings} scheme={scheme} dot={updateDot} onPress={() => openSettings()} />
       </Animated.View>
       <Animated.View
         testID="materialStartCenter"
-        pointerEvents="none"
+        pointerEvents={hasTabs || searching ? "none" : "box-none"}
         collapsable={false}
         importantForAccessibility={searching ? "no-hide-descendants" : "auto"}
         accessibilityElementsHidden={searching}
         style={[styles.center, { paddingLeft: side, paddingRight: side }, fade]}
       >
-        <View pointerEvents="none" style={styles.logo}>
-          <ArdiaLogo width={browseLayout.logoWidth} />
+        <View pointerEvents="box-none" style={styles.logo}>
+          {hasTabs ? (
+            incognito ? <IncognitoMark size={browseLayout.logoWidth} color={ink} /> : <ArdiaLogo width={browseLayout.logoWidth} />
+          ) : (
+            <StartMark incognito={incognito} markColor={ink} />
+          )}
           {incognito ? <Text style={[materialType.titleMedium, { color: ink }]}>You’re browsing Incognito</Text> : null}
         </View>
       </Animated.View>
@@ -90,7 +102,7 @@ export function MaterialStart() {
             collapsable: false,
             importantForAccessibility: searching ? "no-hide-descendants" : "auto",
             accessibilityElementsHidden: searching,
-            style: [styles.bottomBar, { bottom: insets.bottom + materialBottomBar.inset, left: side, right: side }, !hasTabs ? styles.emptyBar : null, fade],
+            style: [styles.bottomBar, { bottom: insets.bottom + materialBottomBar.inset, left: barSide, right: barSide }, !hasTabs ? styles.emptyBar : null, fade],
           }}
         />
       )}
@@ -98,8 +110,15 @@ export function MaterialStart() {
   );
 }
 
-function StartIconButton({ icon, label, scheme, onPress }: { icon: SymbolName; label: string; scheme: MaterialScheme; onPress: () => void }) {
-  return <MaterialIconButton testID={`materialStart:${label}`} icon={icon} label={label} scheme={scheme} onPress={onPress} />;
+function StartIconButton({ icon, label, scheme, dot = false, onPress }: { icon: SymbolName; label: string; scheme: MaterialScheme; dot?: boolean; onPress: () => void }) {
+  const button = <MaterialIconButton testID={`materialStart:${label}`} icon={icon} label={withUpdateWords(label, dot)} scheme={scheme} onPress={onPress} />;
+  if (!dot) return button;
+  return (
+    <View>
+      {button}
+      <NoticeDot style={dotBesideGlyph(materialSize.touchTarget)} />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({

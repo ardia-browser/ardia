@@ -25,18 +25,27 @@ export type LaunchArguments = {
   opensSettings: boolean;
   settingsPage: string | null;
   restingStart: boolean;
+  nowPlaying: boolean;
+  collapseBar: boolean;
   color: string | null;
   interfaceStyle: string | null;
+  barTint: string | null;
+  tintNewTabMenu: string | null;
   colorScheme: string | null;
+  glassClarity: string | null;
   toast: string | null;
   trustedSitesSample: boolean;
   pagerFreeze: number | null;
   pagerScript: boolean;
   loadFreeze: number | null;
+  jsStallMs: number | null;
+  scrollProbe: string | null;
   demoScale: number;
   openingCard: boolean;
   oneContainerScroll: boolean;
   redesign: boolean;
+  pillHold: boolean;
+  keyboardWarmDelaySeconds: number | null;
 };
 
 export const LAUNCH_TIMING = { delaySeconds: 6, stepGapSeconds: 1.5, deckOpenMs: 3000, sheetMs: 600, toastMs: 1500, deckScriptStartMs: 1200, snapWaitMs: 5000 } as const;
@@ -106,18 +115,27 @@ export function parseLaunchArguments(values: Record<string, LaunchValue>): Launc
     opensSettings: flag(values, "ArdiaOpenSettings"),
     settingsPage: text(values, "ArdiaSettingsPage"),
     restingStart: flag(values, "ArdiaRestingStart"),
+    nowPlaying: flag(values, "ArdiaNowPlaying"),
+    collapseBar: flag(values, "ArdiaCollapseBar"),
     color: text(values, "ArdiaColor"),
     interfaceStyle: text(values, "ArdiaInterfaceStyle"),
+    barTint: text(values, "ArdiaBarTint"),
+    tintNewTabMenu: text(values, "ArdiaTintNewTabMenu"),
     colorScheme: text(values, "ArdiaColorScheme"),
+    glassClarity: text(values, "ArdiaGlassClarity"),
     toast: text(values, "ArdiaToast"),
     trustedSitesSample: flag(values, "ArdiaTrustedSites"),
     pagerFreeze: isDemo ? number(values, "BrowsePagerFreeze") : null,
     pagerScript: isDemo && flag(values, "BrowsePagerScript"),
     loadFreeze: isDemo ? number(values, "BrowseLoadFreeze") : null,
+    jsStallMs: isDemo ? number(values, "BrowseJsStall") : null,
+    scrollProbe: isDemo ? text(values, "ScrollProbe") : null,
     demoScale: isDemo ? Math.max(0, whole(values, "ArdiaDemoScale") ?? 0) : 0,
     openingCard: flag(values, "ArdiaOpeningCard"),
     oneContainerScroll: flag(values, "ArdiaOneContainerScroll"),
     redesign: flag(values, "ArdiaRedesign"),
+    pillHold: flag(values, "ArdiaPillHold"),
+    keyboardWarmDelaySeconds: isDemo ? number(values, "ArdiaKeyboardWarmDelay") : null,
   };
 }
 

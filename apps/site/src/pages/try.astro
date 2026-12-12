@@ -11,7 +11,7 @@ const home = homeUrl(Astro.site);
 const url = new URL("try/", home).href;
 const title = "Try Ardia live · an Arc and Dia alternative you can click";
 const description =
-  "Click around the real Ardia sidebar right here: tabs, split view, the command bar and profiles. Free for Mac once you’re done kicking the tires.";
+  "Click around the real GPUI Ardia sidebar right here: tabs, split view, the command bar and profiles. Free once you’re done kicking the tires.";
 const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(home, ["Demo", url])];
 ---
 
@@ -20,11 +20,9 @@ const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(h
   <main id="main">
     <section class="intro" aria-labelledby="try-title">
       <div class="wrap">
-        <p class="label kicker">Live demo</p>
         <h1 class="poster" id="try-title"><span class="visually-hidden">Try Ardia in your browser: </span>Kick the tires.</h1>
         <p class="lede">
-          The real sidebar, running in this page. Click a tab, split two side by side, put the tabs on top, open the command bar.
-          Nothing to install until you want the real thing.
+          The real GPUI browser chrome, running in this page over WebAssembly. Click a tab, split two side by side, put the tabs on top, open the command bar.
         </p>
       </div>
     </section>
@@ -33,7 +31,6 @@ const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(h
 
     <section class="what paint edge" data-paint="midmorning" aria-labelledby="what-title">
       <div class="wrap">
-        <p class="label kicker">What you just clicked</p>
         <h2 class="poster" id="what-title">Arc’s sidebar. Dia’s look.</h2>
         <div class="cols">
           <div class="col">

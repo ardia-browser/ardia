@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.SystemClock
+import android.os.Trace
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -63,10 +64,17 @@ class CompletingFieldView(context: Context, appContext: AppContext) : ExpoView(c
             })
             selectionChanged = { if (!applying) edited() }
             setOnFocusChangeListener { _, focused ->
+                if (focused && PhoneLab.isOn) {
+                    Trace.beginSection("ardia-frame:search-focus")
+                    Trace.endSection()
+                }
                 val suffixChanged = input.focus(focused)
                 onFocusChange(mapOf("focused" to focused))
                 if (suffixChanged) suffixChanged()
-                if (!focused) applyPendingText()
+                if (!focused) {
+                    applyPendingText()
+                    post { applyParked() }
+                }
             }
             setOnEditorActionListener { _, action, event ->
                 val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
@@ -134,13 +142,18 @@ class CompletingFieldView(context: Context, appContext: AppContext) : ExpoView(c
     var autoCorrect: Boolean? = null
     var autoCapitalize: String? = null
     var autoFocus: Boolean = false
+    var revealFocusProp: Int = 0
+    var parkedProp: Boolean = false
     private var focusedOnce = false
+    private var revealedFor = 0
 
     fun propsUpdated() {
         pendingText = textProp
         pendingTextCount = textCountProp
         applyPendingText()
         setKeyboard(keyboardType, autoCorrect, autoCapitalize)
+        applyRevealFocus()
+        applyParked()
         if (autoFocus && !focusedOnce) {
             focusedOnce = true
             post { focusField() }
@@ -153,6 +166,23 @@ class CompletingFieldView(context: Context, appContext: AppContext) : ExpoView(c
         pendingText = null
         if (text == input.typed) return
         replace(text, selectsAll = false)
+    }
+
+    private fun applyRevealFocus() {
+        val step = RevealFocus.step(revealedFor, revealFocusProp)
+        revealedFor = revealFocusProp
+        when (step) {
+            RevealFocus.Step.FOCUS -> focusField()
+            RevealFocus.Step.WITHDRAW -> withdrawReveal()
+            RevealFocus.Step.NONE -> Unit
+        }
+    }
+
+    private fun withdrawReveal() {
+        if (editor.isFocused) blurField()
+        if (input.typed.isEmpty() && (editor.text?.isEmpty() ?: true)) return
+        replace("", selectsAll = false)
+        typedChanged()
     }
 
     fun replace(text: String, selectsAll: Boolean) {
@@ -168,7 +198,24 @@ class CompletingFieldView(context: Context, appContext: AppContext) : ExpoView(c
 
     private val keyboard by lazy { FieldKeyboard(editor) }
 
+    private fun applyParked() {
+        if (FieldParking.parks(parkedProp, revealFocusProp, editor.isFocused)) park() else unpark()
+    }
+
+    private fun park() {
+        if (editor.parent !== this) return
+        removeView(editor)
+        if (PhoneLab.isOn) android.util.Log.i("PAGELAB", "PAGELAB completion field parked")
+    }
+
+    private fun unpark() {
+        if (editor.parent === this) return
+        addView(editor, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        layOutAgain.run()
+    }
+
     fun focusField() {
+        unpark()
         editor.requestFocus()
         keyboard.open()
     }
@@ -325,6 +372,20 @@ class SuffixEditText(context: Context, private val suffix: () -> String, private
         textPaint.color = currentTextColor
         canvas.drawText(shown, left, baseline, textPaint)
         canvas.restore()
+    }
+}
+
+internal object FieldParking {
+    fun parks(parked: Boolean, revealFocus: Int, focused: Boolean): Boolean = parked && revealFocus == 0 && !focused
+}
+
+internal object RevealFocus {
+    enum class Step { FOCUS, WITHDRAW, NONE }
+
+    fun step(revealed: Int, wanted: Int): Step = when {
+        wanted != 0 && wanted != revealed -> Step.FOCUS
+        wanted == 0 && revealed != 0 -> Step.WITHDRAW
+        else -> Step.NONE
     }
 }
 

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { BUILT_IN_ENGINES, engineById, parseRemoteSuggestions, parseSuggestions } from "./engines.ts";
-import { buildSuggestions, suggestionKey, type Suggestion } from "./suggest.ts";
-import { createSuggestFetcher, type FetchLike } from "./suggestFetcher.ts";
+import { BUILT_IN_ENGINES, engineById, parseRemoteSuggestions, parseSuggestions, suggestRequestUrl } from "./engines.ts";
+import { buildSuggestions, listsRoutesApart, suggestionKey, type Suggestion } from "./suggest.ts";
+import { createSuggestFetcher, createSuggestStore, type FetchLike } from "./suggestFetcher.ts";
 
 const now = Date.UTC(2026, 8, 24);
 const DAY = 86_400_000;
@@ -306,6 +306,20 @@ test("a typed or completed address opens, even when a tab has it open: the tab k
   }
 });
 
+test("typed Chromium settings target Chromium, and Ardia settings stay native", () => {
+  const settings = [
+    ["chrome://settings", "chrome://settings"],
+    ["chrome://settings/privacy", "chrome://settings/privacy"],
+    ["ardia://settings", "ardia://settings"],
+    ["ardia://settings/privacy", "ardia://settings/privacy"],
+  ] as const;
+  for (const [typed, expected] of settings) {
+    const first = buildSuggestions(typed, { tabs: [], history: [] }, { now }).items[0];
+    assert.equal(first?.kind, "page", typed);
+    assert.equal(first.url, expected, typed);
+  }
+});
+
 test("a typed address opens as typed: a saved #fragment of the same page never replaces it", () => {
   const portal = "https://example.awsapps.com/start/";
   const bare = "https://example.awsapps.com/start";
@@ -322,7 +336,7 @@ test("a typed address opens as typed: a saved #fragment of the same page never r
   for (const [typed, url] of [[portal, portal], ["example.awsapps.com/start", bare]] as const) assert.deepEqual(rows(buildSuggestions(typed, { tabs: [], history: hist }, { now }).items).slice(0, 3), [url, `search:${typed}`, saved], `${typed}: the saved page stays a separate choice`);
   assert.equal(rows(buildSuggestions(saved, { tabs: [], history: hist }, { now }).items).filter((r) => r === saved).length, 1, "the saved address as typed is not listed twice");
   const other = `${portal}#/other`;
-  assert.deepEqual(firstRow(other, { tabs: [], history: hist }), opens(other), "another typed fragment");
+  assert.deepEqual(firstRow(other, { tabs: [], history: hist }), { kind: "page", url: other, title: "", favicon: null }, "another typed route is its own page: it borrows nothing from the saved one");
   assert.deepEqual(firstRow(saved, { tabs: [], history: hist }), { ...opens(saved), visited: true }, "the saved address as typed stays a history row");
   const bookmarks = [{ url: saved, title: "AWS access portal", favicon: "aws.ico" }];
   assert.deepEqual(firstRow(portal, { tabs: [], history: hist, bookmarks }), opens(portal), "a changed address is not the bookmark");
@@ -349,7 +363,7 @@ test("a typed address saved under a fragment that is not its page's top row keep
   const first = (typed: string, bookmarks?: Parameters<typeof buildSuggestions>[1]["bookmarks"]) => buildSuggestions(typed, { tabs: [], history, bookmarks }, { now }).items[0];
   assert.deepEqual(first("https://a.com/#/b"), { kind: "page", url: "https://a.com/#/b", title: "Route B", favicon: "b.ico", visited: true });
   assert.deepEqual(first("https://a.com/#/b", [{ url: "https://a.com/#/b", title: "B", favicon: null }]), { kind: "page", url: "https://a.com/#/b", title: "Route B", favicon: "b.ico", visited: true, bookmarked: true });
-  assert.deepEqual(first("https://a.com/#/c", [{ url: "https://a.com/#/b", title: "B", favicon: null }]), { kind: "page", url: "https://a.com/#/c", title: "Route A", favicon: "a.ico" });
+  assert.deepEqual(first("https://a.com/#/c", [{ url: "https://a.com/#/b", title: "B", favicon: null }]), { kind: "page", url: "https://a.com/#/c", title: "", favicon: null }, "a route nothing saved has its own title and icon: not another route's");
   const withHome = [...history, { url: "https://a.com/", title: "Home", favicon: "home.ico", visits: 1, lastVisit: now - 300 }];
   assert.deepEqual(buildSuggestions("https://a.com/", { tabs: [], history: withHome }, { now }).items[0], { kind: "page", url: "https://a.com/", title: "Home", favicon: "home.ico", visited: true });
 });
@@ -394,6 +408,66 @@ test("a typed address and the same page saved under a trailing slash are two cho
   const [typedRow, , savedRow] = items;
   assert.equal(typedRow?.kind === "page" && typedRow.visited, undefined, "the typed row was never visited");
   assert.equal(savedRow?.kind === "page" && savedRow.visited, true, "the saved row keeps its history flag");
+});
+
+const roam = (route: string) => `https://roamresearch.com/#/app/${route}`;
+const roamHistory = [
+  { url: roam("graph3333"), title: "graph3333", favicon: "g3.ico", visits: 6, lastVisit: now - 1000 },
+  { url: roam("graph4444"), title: "graph4444", favicon: "g4.ico", visits: 2, lastVisit: now - 2000 },
+];
+const roamBookmarks = [{ url: roam("graph5555"), title: "graph5555", favicon: null }];
+const roamPins = [
+  { id: "t1", url: roam("graph1111"), title: "graph1111", favicon: "g1.ico" },
+  { id: "t2", url: roam("graph2222"), title: "graph2222", favicon: "g2.ico" },
+];
+
+test("each route of a hash-routed site is its own page: every pinned, saved and bookmarked one is listed", () => {
+  const source = { tabs: roamPins, history: roamHistory, bookmarks: roamBookmarks };
+  const listed = rows(buildSuggestions("roamresearch.com", source, { now }).items);
+  for (const graph of ["graph1111", "graph2222"]) assert.ok(listed.includes(`tab:${roam(graph)}`), `${graph}: its own Switch to Tab row, got ${listed.join(" | ")}`);
+  for (const graph of ["graph3333", "graph4444", "graph5555"]) assert.ok(listed.includes(roam(graph)), `${graph}: its own saved row, got ${listed.join(" | ")}`);
+  const typed = rows(buildSuggestions("roamresearch.com/#/app/graph2222", source, { now }).items);
+  assert.deepEqual(typed, [roam("graph2222"), "search:roamresearch.com/#/app/graph2222", `tab:${roam("graph2222")}`], "a typed route lists only its own tab");
+});
+
+test("a typed route of a hash-routed site opens as typed, whichever other routes are pinned or saved", () => {
+  const help = roam("help");
+  const source = { tabs: roamPins, history: roamHistory, bookmarks: roamBookmarks };
+  for (const typed of [help, "roamresearch.com/#/app/help"]) {
+    const { items } = buildSuggestions(typed, source, { now });
+    assert.deepEqual(items[0], { kind: "page", url: help, title: "", favicon: null }, `${typed}: a plain row for what was typed, no title, icon or tab borrowed from another route`);
+    assert.equal(items.filter((i) => i.kind === "page" && i.tabId !== undefined).length, 0, `${typed}: nothing to switch to, the pins are other pages`);
+    assert.deepEqual(buildSuggestions(typed, source, { now, switchToOpenTab: true }).items[0], { kind: "page", url: help, title: "", favicon: null }, `${typed}: ⌘T opens it instead of switching to another route's pin`);
+  }
+  const switched = buildSuggestions(roam("graph1111"), source, { now, switchToOpenTab: true }).items[0];
+  assert.equal(switched?.kind === "page" && switched.tabId, "t1", "⌘T on a pinned route still switches to its pin");
+  const editing = buildSuggestions(help, source, { now, currentTabId: "t1", currentUrl: roam("graph1111") });
+  assert.deepEqual(editing.items[0], { kind: "page", url: help, title: "", favicon: null }, "editing the current tab's address");
+  assert.deepEqual(rows(buildSuggestions("roamresearch.com", { ...source, tabs: roamPins.slice(1) }, { now, currentTabId: "t1", currentUrl: roam("graph1111") }).items).filter((r) => r.startsWith("tab:")), [`tab:${roam("graph2222")}`], "the other pin stays a choice");
+  const pinned = buildSuggestions(roam("graph1111"), source, { now }).items;
+  assert.deepEqual(rows(pinned).slice(0, 3), [roam("graph1111"), `search:${roam("graph1111")}`, `tab:${roam("graph1111")}`], "a typed route that is pinned still lists its Switch to Tab row");
+  assert.equal(pinned[0]?.kind === "page" && pinned[0].tabId, undefined, "and the typed row only opens it");
+});
+
+test("a #! route is a page of its own too, while an anchor is not: #grid and #top are one page", () => {
+  const hist = [
+    { url: "https://a.com/#!/x", title: "X", favicon: null, visits: 3, lastVisit: now - 1000 },
+    { url: "https://a.com/#!/y", title: "Y", favicon: null, visits: 2, lastVisit: now - 2000 },
+    { url: "https://b.com/#grid", title: "Grid", favicon: null, visits: 3, lastVisit: now - 1000 },
+    { url: "https://b.com/#top", title: "Top", favicon: null, visits: 2, lastVisit: now - 2000 },
+  ];
+  const saved = (typed: string) => rows(buildSuggestions(typed, { tabs: [], history: hist }, { now }).items).filter((r) => r.includes("#"));
+  assert.deepEqual(saved("a.com"), ["https://a.com/#!/x", "https://a.com/#!/y"]);
+  assert.deepEqual(saved("b.com"), ["https://b.com/#grid"], "an anchor never made the page a different one");
+});
+
+test("listsRoutesApart tells a list that shows several routes of one page from one that shows a single route", () => {
+  const source = { tabs: roamPins, history: roamHistory, bookmarks: roamBookmarks };
+  assert.equal(listsRoutesApart(buildSuggestions("roamresearch.com", source, { now }).items), true, "every route of the site is its own row");
+  assert.equal(listsRoutesApart(buildSuggestions("roamresearch.com", { tabs: roamPins.slice(0, 1), history: [], bookmarks: [] }, { now }).items), false, "one route is one row");
+  assert.equal(listsRoutesApart(buildSuggestions("roamresearch.com/#/app/graph2222", source, { now }).items), false, "a typed route lists only its own page");
+  const anchors = [{ url: "https://b.com/#grid", title: "Grid", favicon: null, visits: 3, lastVisit: now - 1000 }, { url: "https://b.com/#top", title: "Top", favicon: null, visits: 2, lastVisit: now - 2000 }];
+  assert.equal(listsRoutesApart(buildSuggestions("b.com", { tabs: [], history: anchors }, { now }).items), false, "an anchor is not a route");
 });
 
 test("frecency: frequent + recent beats old, and multi-word queries match words", () => {
@@ -752,6 +826,18 @@ test("two renamed tabs on one page take one leading slot, so a third matching ta
   assert.ok(listed.indexOf(`tab:${url("other")}`) >= 0 && listed.indexOf(`tab:${url("other")}`) < firstRemote, listed.join(", "));
 });
 
+test("in a bar that opens a new tab, a matching open tab on the completed site comes before opening it again", () => {
+  const tabs = [{ id: "dc", url: "https://discord.com/channels/@me", title: "Discord | Friends", favicon: null }];
+  const visited = [...history, { url: "https://discord.com/channels/@me", title: "Discord | Friends", favicon: null, visits: 30, lastVisit: now - 9000 }];
+  for (const typed of ["disc", "Discord"]) {
+    const r = buildSuggestions(typed, { tabs, history: visited }, { now, switchToOpenTab: true });
+    assert.equal(rows(r.items)[0], "tab:https://discord.com/channels/@me", typed);
+    assert.equal(r.via?.[suggestionKey(r.items[0]!)], "matching_tab", typed);
+    assert.equal(r.completion, typed === "disc" ? "ord.com" : ".com", `${typed}: the completion stays`);
+    assert.equal(rows(buildSuggestions(typed, { tabs, history: visited }, { now }).items)[0], "https://discord.com/", `${typed}: the address bar still opens what it completed`);
+  }
+});
+
 test("a typed address switched to keeps its open_tab tag and the address as typed, even with a renamed tab on it", () => {
   const tabs = [{ id: "t1", url: "https://example.com/#old", title: "Example", favicon: null, customTitle: "My example" }];
   const visited = [...history, { url: "https://example.com/", title: "Example", favicon: null, visits: 3, lastVisit: now - 1000 }];
@@ -874,5 +960,217 @@ test("an open tab further down keeps its Switch to Tab row over a provider row f
     const listed = rows(buildSuggestions("react", { tabs, history: PAGES_THEN_REMOTE }, { now, limit: 12, providers, ...options }).items);
     assert.ok(!listed.some((x) => x.startsWith("provider:")), listed.join(", "));
     if (!options.remotePending) assert.ok(listed.includes("tab:https://docs.example.com/react-6"), listed.join(", "));
+  }
+});
+
+test("a tab row replaced in the same list is seen on the next key, also for a spaced address", () => {
+  const tabs: { id: string; url: string; title: string; favicon: null }[] = [{ id: "t1", url: "https://example.com/my%20page", title: "Mine", favicon: null }];
+  const source = { tabs, history };
+  for (const q of ["example.com/my page", "example.com/my pag"]) buildSuggestions(q, source, { now });
+  tabs[0] = { ...tabs[0]!, url: "https://example.com/my%20page#new" };
+  const fresh = buildSuggestions("example.com/my page", { tabs: [...tabs], history }, { now });
+  assert.deepEqual(buildSuggestions("example.com/my page", source, { now }), fresh);
+});
+
+test("a spaced address reads a tab's current address even when the same tab row object changes", () => {
+  const row = { id: "t1", url: "https://example.com/my%20page#old", title: "Mine", favicon: null };
+  const source = { tabs: [row], history };
+  buildSuggestions("example.com/my pag", source, { now });
+  row.url = "https://example.com/my%20page#new";
+  const urls = buildSuggestions("example.com/my pag", source, { now }).items.flatMap((i) => (i.kind === "page" && i.tabId === "t1" ? [i.url] : []));
+  assert.ok(urls.length > 0, "the tab's row is listed");
+  assert.ok(urls.every((u) => u === row.url), urls.join(", "));
+});
+
+test("suggestRequestUrl refuses oversized queries and URLs", () => {
+  assert.ok(suggestRequestUrl(google, "a".repeat(200)));
+  assert.equal(suggestRequestUrl(google, "a".repeat(201)), null);
+  assert.equal(suggestRequestUrl(google, "https://example.com/" + "x".repeat(500)), null);
+  const longHostEngine = { ...google, suggestUrl: `https://example.com/${"p".repeat(2030)}?q=%s` };
+  assert.equal(suggestRequestUrl(longHostEngine, "hello world"), null);
+});
+
+test("suggest fetcher paces rapid requests with minInterval and collapses fast bursts", async () => {
+  let clock = 1000;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { fetch, calls } = fakeFetch();
+    const results: string[] = [];
+    const fetcher = createSuggestFetcher({ fetch, delay: 150, minInterval: 250, now: () => clock });
+    for (const q of ["r", "re", "rea", "reac", "react"]) {
+      fetcher.request(google, q, () => results.push(q));
+      clock += 80;
+      mock.timers.tick(80);
+    }
+    assert.equal(calls.length, 0);
+    clock += 150;
+    mock.timers.tick(150);
+    await flush();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(results, ["react"]);
+
+    clock += 50;
+    mock.timers.tick(50);
+    fetcher.request(google, "react n", () => results.push("react n"));
+    clock += 150;
+    mock.timers.tick(150);
+    assert.equal(calls.length, 1);
+    clock += 50;
+    mock.timers.tick(50);
+    await flush();
+    assert.equal(calls.length, 2);
+    assert.deepEqual(results, ["react", "react n"]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("suggest fetcher backs off exponentially after 429/403 across shared stores and resets on 200", async () => {
+  let clock = 10_000;
+  let status: "blocked" | "ok" = "blocked";
+  let hits = 0;
+  let throttled = 0;
+  let failed = 0;
+  const fetch: FetchLike = async (url) => {
+    hits++;
+    if (status === "blocked") return { ok: false, blocked: true, text: async () => "" };
+    const q = new URL(url).searchParams.get("q") ?? "";
+    return { ok: true, text: async () => JSON.stringify([q, [`${q} ok`]]) };
+  };
+  const store = createSuggestStore();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const f1 = createSuggestFetcher({ fetch, delay: 10, minInterval: 0, backoffBaseMs: 30_000, backoffMaxMs: 120_000, now: () => clock, store, onThrottled: () => throttled++ });
+    f1.request(google, "first", () => {}, () => failed++);
+    mock.timers.tick(10);
+    await flush();
+    assert.equal(hits, 1);
+    assert.equal(failed, 1);
+
+    const f2 = createSuggestFetcher({ fetch, delay: 10, minInterval: 0, backoffBaseMs: 30_000, backoffMaxMs: 120_000, now: () => clock, store, onThrottled: () => throttled++ });
+    f2.request(google, "second", () => {}, () => failed++);
+    await flush();
+    assert.equal(hits, 1);
+    assert.equal(throttled, 1);
+    assert.equal(failed, 2);
+
+    clock += 30_000;
+    f2.request(google, "third", () => {}, () => failed++);
+    mock.timers.tick(10);
+    await flush();
+    assert.equal(hits, 2);
+    assert.equal(failed, 3);
+
+    clock += 30_000;
+    f2.request(google, "fourth", () => {}, () => failed++);
+    await flush();
+    assert.equal(hits, 2);
+    assert.equal(throttled, 2);
+
+    status = "ok";
+    clock += 30_000;
+    const got: string[][] = [];
+    f2.request(google, "fifth", (q) => got.push(q), () => failed++);
+    mock.timers.tick(10);
+    await flush();
+    assert.equal(hits, 3);
+    assert.deepEqual(got, [["fifth ok"]]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("suggest fetcher does not cache failed HTTP or malformed JSON replies", async () => {
+  let attempt = 0;
+  const fetch: FetchLike = async (url) => {
+    attempt++;
+    if (attempt === 1) return { ok: false, text: async () => "" };
+    if (attempt === 2) return { ok: true, text: async () => "not-json" };
+    if (attempt === 3) return { ok: true, text: async () => "{}" };
+    if (attempt === 4) return { ok: true, text: async () => '["retry", null]' };
+    const q = new URL(url).searchParams.get("q") ?? "";
+    return { ok: true, text: async () => JSON.stringify([q, [`${q} recovered`]]) };
+  };
+  const fetcher = createSuggestFetcher({ fetch, delay: 0, minInterval: 0 });
+  const r1 = await new Promise<string>((resolve) => fetcher.request(google, "retry", () => resolve("ok"), () => resolve("fail")));
+  const r2 = await new Promise<string>((resolve) => fetcher.request(google, "retry", () => resolve("ok"), () => resolve("fail")));
+  const r3 = await new Promise<string>((resolve) => fetcher.request(google, "retry", () => resolve("ok"), () => resolve("fail")));
+  const r4 = await new Promise<string>((resolve) => fetcher.request(google, "retry", () => resolve("ok"), () => resolve("fail")));
+  const r5 = await new Promise<string[]>((resolve) => fetcher.request(google, "retry", (q) => resolve(q), () => resolve([])));
+  assert.equal(r1, "fail");
+  assert.equal(r2, "fail");
+  assert.equal(r3, "fail");
+  assert.equal(r4, "fail");
+  assert.deepEqual(r5, ["retry recovered"]);
+  assert.equal(attempt, 5);
+
+  let emptyHits = 0;
+  const emptyFetcher = createSuggestFetcher({
+    fetch: async () => {
+      emptyHits++;
+      return { ok: true, text: async () => JSON.stringify(["nothing", []]) };
+    },
+    delay: 0,
+    minInterval: 0,
+  });
+  const e1 = await new Promise<string[]>((resolve) => emptyFetcher.request(google, "nothing", (q) => resolve(q)));
+  const e2 = await new Promise<string[]>((resolve) => emptyFetcher.request(google, "nothing", (q) => resolve(q)));
+  assert.deepEqual(e1, []);
+  assert.deepEqual(e2, []);
+  assert.equal(emptyHits, 1, "valid empty reply is still cached");
+});
+
+test("buildSuggestions keeps exact URL while bounding indexed text for giant URLs", () => {
+  const giantUrl = `https://www.google.com/search?q=react+${"x".repeat(120_000)}`;
+  const giantHistory = [{ url: giantUrl, title: `React ${"t".repeat(4000)}`, favicon: null, visits: 5, lastVisit: now - 1000 }];
+  const result = buildSuggestions("react", { tabs: [], history: giantHistory }, { now });
+  const page = result.items.find((i) => i.kind === "page");
+  assert.ok(page && page.kind === "page");
+  assert.equal(page.url, giantUrl);
+});
+
+test("clipped history URLs do not inline-complete past their clipped path", () => {
+  const longPathUrl = `https://docs.example.com/guide/${"a".repeat(2200)}?secret=1`;
+  const result = buildSuggestions("docs.example.com/guide/aaa", { tabs: [], history: [{ url: longPathUrl, title: "Long", favicon: null, visits: 10, lastVisit: now - 1000 }] }, { now });
+  assert.equal(result.completion, "");
+});
+
+test("concurrent fetchers sharing a store stay paced and an earlier 200 never clears a newer 429 cooldown", async () => {
+  let clock = 5000;
+  const pending: { resolve: (r: { ok: boolean; blocked?: boolean; text: () => Promise<string> }) => void; at: number }[] = [];
+  const fetch: FetchLike = () =>
+    new Promise((resolve) => {
+      pending.push({ resolve, at: clock });
+    });
+  const store = createSuggestStore();
+  let throttled = 0;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const f1 = createSuggestFetcher({ fetch, delay: 50, minInterval: 250, backoffBaseMs: 30_000, now: () => clock, store, onThrottled: () => throttled++ });
+    const f2 = createSuggestFetcher({ fetch, delay: 50, minInterval: 250, backoffBaseMs: 30_000, now: () => clock, store, onThrottled: () => throttled++ });
+    f1.request(google, "alpha", () => {});
+    f2.request(google, "beta", () => {});
+    clock += 50;
+    mock.timers.tick(50);
+    assert.equal(pending.length, 1, "only one fetcher dispatches while minInterval holds");
+    clock += 249;
+    mock.timers.tick(249);
+    assert.equal(pending.length, 1);
+    clock += 1;
+    mock.timers.tick(1);
+    assert.equal(pending.length, 2);
+    assert.equal(pending[1]!.at - pending[0]!.at, 250);
+
+    pending[1]!.resolve({ ok: false, blocked: true, text: async () => "" });
+    await flush();
+    pending[0]!.resolve({ ok: true, text: async () => JSON.stringify(["alpha", ["alpha ok"]]) });
+    await flush();
+
+    f2.request(google, "gamma", () => {});
+    await flush();
+    assert.equal(pending.length, 2, "same-ms 200 did not clear newer 429 cooldown");
+    assert.equal(throttled, 1);
+  } finally {
+    mock.timers.reset();
   }
 });

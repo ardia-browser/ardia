@@ -1,13 +1,56 @@
 import { cancelAnimation, makeMutable, ReduceMotion, runOnJS, runOnUI, withSpring, withTiming } from "react-native-reanimated";
+import { Platform } from "react-native";
 import { create } from "zustand";
 import { labTrace } from "../../platform/lab";
 import { DECK_PULL, DECK_PULL_SPRING, deckCardAt, landingVelocity, pullLands, pullShrink, pullSpeed, type DeckHit, type PullTarget } from "../../lib/deckPull";
+import { deckReadyFor, deckTurn, releaseDeckTurnOnUI, takeDeckTurn } from "./deckTurn";
 
 export const PULL_STAGE = { idle: 0, tracking: 1, landing: 2, returning: 3, landed: 4, handed: 5, fading: 6, faded: 7, growing: 8 } as const;
 
 export function pullFades(stage: number): boolean {
   "worklet";
   return stage === PULL_STAGE.fading || stage === PULL_STAGE.faded;
+}
+
+const ANDROID_LIVE_PREVIEW = Platform.OS === "android";
+
+const MOVES = { reduceMotion: ReduceMotion.Never } as const;
+
+export const pageBarShown = makeMutable(1);
+
+export const pageBodyShown = makeMutable(1);
+
+export const pageBarPreviewShown = makeMutable(0);
+
+type DeckLivePreview = { turn: number; target: PullTarget; expanding: boolean };
+
+export const deckLivePreview = makeMutable<DeckLivePreview | null>(null);
+export const deckLivePreviewShrink = makeMutable(1);
+
+export function liveDeckPreview(preview: DeckLivePreview | null, turn: number): PullTarget | null {
+  "worklet";
+  return preview && preview.turn === turn ? preview.target : null;
+}
+
+export function releaseLiveDeckPreview(turn: number, allowExpansion = false) {
+  "worklet";
+  const preview = deckLivePreview.value;
+  if (preview?.turn !== turn || (allowExpansion && preview.expanding)) return;
+  deckLivePreview.value = null;
+  cancelAnimation(deckLivePreviewShrink);
+  deckLivePreviewShrink.value = 1;
+}
+
+export function expandLiveDeckPreview(id: string): boolean {
+  "worklet";
+  const preview = deckLivePreview.value;
+  const turn = deckTurn.live.value;
+  if (preview?.turn !== turn || preview.target.id !== id) {
+    releaseLiveDeckPreview(turn);
+    return false;
+  }
+  deckLivePreview.value = { ...preview, expanding: true };
+  return true;
 }
 
 export const deckPull = {
@@ -18,10 +61,17 @@ export const deckPull = {
   fade: makeMutable(0),
   worstFrame: makeMutable(0),
   pageLive: makeMutable(false),
+  landsNow: makeMutable(false),
+  touchPending: makeMutable(false),
   awayId: makeMutable(""),
   barBack: makeMutable(0),
   barCleared: makeMutable(false),
   barOwned: makeMutable(false),
+  barTurn: makeMutable(0),
+  cut: makeMutable(false),
+  cutsAtLanding: makeMutable(false),
+  cutsAtOnce: makeMutable(false),
+  previewsAtCut: makeMutable(false),
   warm: makeMutable(false),
   steady: makeMutable(false),
   primed: makeMutable(false),
@@ -31,9 +81,26 @@ export const deckPull = {
   hit: makeMutable<DeckHit | null>(null),
   landing: makeMutable(0),
   openAfter: makeMutable(""),
+  hitTurn: makeMutable(0),
+  landingPhone: makeMutable(0),
 };
 
-export type PullSettled = (id: string, landed: boolean, worstFrameMs: number, openAfter?: string) => void;
+export type PullSettled = (id: string, landed: boolean, worstFrameMs: number, openAfter: string, turn: number, phone: number) => void;
+
+export type PullRefused = (id: string, phone: number) => void;
+
+export function deckCutOwns(): boolean {
+  "worklet";
+  return deckPull.cut.value && deckTurn.live.value !== 0;
+}
+
+function showPageOnUI() {
+  "worklet";
+  pageBarShown.value = 1;
+  pageBodyShown.value = 1;
+  pageBarPreviewShown.value = 0;
+}
+
 
 function watchPullFrames() {
   "worklet";
@@ -70,12 +137,17 @@ export function trackDeckPull(at: number) {
   const target = deckPull.target.value;
   if (deckPull.stage.value !== PULL_STAGE.tracking || !target) return;
   deckPull.travel.value = deckPull.from.value - at;
-  deckPull.shrink.value = withSpring(pullShrink(deckPull.travel.value, target.pull), DECK_PULL_SPRING.follow);
+  deckPull.shrink.value = withSpring(pullShrink(deckPull.travel.value, target.pull), { ...DECK_PULL_SPRING.follow, ...MOVES });
 }
 
 export function resetDeckPull() {
   "worklet";
+  deckPull.cut.value = false;
+  deckPull.cutsAtLanding.value = false;
+  deckPull.previewsAtCut.value = false;
   deckPull.stage.value = PULL_STAGE.idle;
+  deckPull.landsNow.value = false;
+  deckPull.touchPending.value = false;
   deckPull.id.value = "";
   deckPull.shrink.value = 0;
   deckPull.reveal.value = 0;
@@ -90,19 +162,51 @@ export function handOverDeckPull() {
   deckPull.stage.value = PULL_STAGE.handed;
 }
 
+function ownDeckAtCut(id: string): number {
+  "worklet";
+  deckPull.cut.value = true;
+  pageBarShown.value = 0;
+  pageBodyShown.value = 0;
+  cancelAnimation(deckPull.shrink);
+  cancelAnimation(deckPull.reveal);
+  deckPull.shrink.value = 1;
+  deckPull.reveal.value = 1;
+  deckPull.id.value = id;
+  deckPull.stage.value = PULL_STAGE.landed;
+  handOverDeckPull();
+  const turn = takeDeckTurn();
+  const target = deckPull.target.value;
+  if (deckPull.previewsAtCut.value && target?.id === id) {
+    cancelAnimation(deckLivePreviewShrink);
+    deckLivePreviewShrink.value = 1;
+    deckLivePreview.value = { turn, target, expanding: false };
+  }
+  return turn;
+}
+
 function landingEnded(id: string, landing: number, finished: boolean | undefined, settled: PullSettled) {
   "worklet";
   if (deckPull.stage.value !== PULL_STAGE.landing || deckPull.id.value !== id || deckPull.landing.value !== landing) return;
   if (!finished) {
+    deckPull.cutsAtLanding.value = false;
     resetDeckPull();
-    runOnJS(settled)(id, false, 0);
+    runOnJS(settled)(id, false, 0, "", 0, deckPull.landingPhone.value);
     return;
   }
   const openAfter = deckPull.openAfter.value;
   deckPull.openAfter.value = "";
+  const worst = deckPull.worstFrame.value;
+  if (deckPull.cutsAtLanding.value) {
+    deckPull.cutsAtLanding.value = false;
+    if (deckReadyFor(id)) {
+      const turn = ownDeckAtCut(id);
+      runOnJS(settled)(id, true, worst, openAfter, turn, deckPull.landingPhone.value);
+      return;
+    }
+  }
   deckPull.stage.value = PULL_STAGE.landed;
   handOverDeckPull();
-  runOnJS(settled)(id, true, deckPull.worstFrame.value, openAfter);
+  runOnJS(settled)(id, true, worst, openAfter, 0, deckPull.landingPhone.value);
 }
 
 export function hurryDeckPull(x: number, y: number, settled: PullSettled): boolean {
@@ -115,15 +219,15 @@ export function hurryDeckPull(x: number, y: number, settled: PullSettled): boole
   deckPull.openAfter.value = tapped;
   const landing = deckPull.landing.value + 1;
   deckPull.landing.value = landing;
-  deckPull.reveal.value = withSpring(DECK_PULL.hurryLanding, DECK_PULL_SPRING.hurry);
-  deckPull.shrink.value = withSpring(DECK_PULL.hurryLanding, DECK_PULL_SPRING.hurry, (finished) => {
+  deckPull.reveal.value = withSpring(DECK_PULL.hurryLanding, { ...DECK_PULL_SPRING.hurry, ...MOVES });
+  deckPull.shrink.value = withSpring(DECK_PULL.hurryLanding, { ...DECK_PULL_SPRING.hurry, ...MOVES }, (finished) => {
     "worklet";
     landingEnded(id, landing, finished, settled);
   });
   return true;
 }
 
-export function settleDeckPull(lands: boolean, velocityY: number, settled: PullSettled) {
+export function settleDeckPull(lands: boolean, velocityY: number, settled: PullSettled, cuts = false) {
   "worklet";
   const target = deckPull.target.value;
   const id = deckPull.id.value;
@@ -132,41 +236,45 @@ export function settleDeckPull(lands: boolean, velocityY: number, settled: PullS
     return;
   }
   const velocity = pullSpeed(velocityY, target.pull);
+  deckPull.landingPhone.value = deckTurn.phone.value;
+  const cutReady = lands && cuts && deckReadyFor(id);
+  if (cutReady && deckPull.cutsAtOnce.value) {
+    const worst = deckPull.worstFrame.value;
+    const turn = ownDeckAtCut(id);
+    runOnJS(settled)(id, true, worst, "", turn, deckTurn.phone.value);
+    return;
+  }
+  deckPull.cutsAtLanding.value = cutReady;
   if (lands) {
     deckPull.stage.value = PULL_STAGE.landing;
     const landing = deckPull.landing.value + 1;
     deckPull.landing.value = landing;
     cancelAnimation(deckPull.shrink);
-    deckPull.reveal.value = withSpring(1, DECK_PULL_SPRING.land);
-    deckPull.shrink.value = withSpring(1, { ...DECK_PULL_SPRING.land, velocity: landingVelocity(deckPull.shrink.value, velocity) }, (finished) => {
+    deckPull.reveal.value = withSpring(1, { ...DECK_PULL_SPRING.land, ...MOVES });
+    deckPull.shrink.value = withSpring(1, { ...DECK_PULL_SPRING.land, ...MOVES, velocity: landingVelocity(deckPull.shrink.value, velocity) }, (finished) => {
       "worklet";
       landingEnded(id, landing, finished, settled);
     });
     return;
   }
   deckPull.stage.value = PULL_STAGE.returning;
-  deckPull.reveal.value = withSpring(0, DECK_PULL_SPRING.back);
-  deckPull.shrink.value = withSpring(0, { ...DECK_PULL_SPRING.back, velocity }, (finished) => {
+  deckPull.reveal.value = withSpring(0, { ...DECK_PULL_SPRING.back, ...MOVES });
+  deckPull.shrink.value = withSpring(0, { ...DECK_PULL_SPRING.back, ...MOVES, velocity }, (finished) => {
     "worklet";
     if (deckPull.stage.value !== PULL_STAGE.returning || deckPull.id.value !== id) return;
     const worst = finished ? deckPull.worstFrame.value : 0;
     resetDeckPull();
-    runOnJS(settled)(id, false, worst);
+    runOnJS(settled)(id, false, worst, "", 0, deckPull.landingPhone.value);
   });
 }
 
-export function abandonDeckPull(id: string, settled: PullSettled) {
-  "worklet";
-  if (deckPull.stage.value !== PULL_STAGE.tracking || deckPull.id.value !== id) return;
-  settleDeckPull(false, 0, settled);
-}
 
-export function releaseDeckPull(id: string, velocityY: number, success: boolean, released: (lands: boolean) => void, settled: PullSettled) {
+export function releaseDeckPull(id: string, velocityY: number, success: boolean, released: (lands: boolean) => void, settled: PullSettled, cuts = false) {
   "worklet";
   if (deckPull.stage.value !== PULL_STAGE.tracking || deckPull.id.value !== id) return;
   const lands = success && pullLands(deckPull.travel.value, velocityY);
   runOnJS(released)(lands);
-  settleDeckPull(lands, velocityY, settled);
+  settleDeckPull(lands, velocityY, settled, cuts);
 }
 
 export type PullPath = { travel: number; ms: number; velocityY: number };
@@ -190,21 +298,24 @@ export function replayDeckPull(id: string, path: PullPath, began: () => void, re
   requestAnimationFrame(step);
 }
 
-export function landDeckPullFromRest(id: string, settled: PullSettled, refused: (id: string) => void) {
+export function landDeckPullFromRest(id: string, settled: PullSettled, refused: PullRefused) {
   "worklet";
+  const phone = deckTurn.phone.value;
   if (!beginDeckPull(id, 0)) {
-    runOnJS(refused)(id);
+    runOnJS(refused)(id, phone);
     return;
   }
   settleDeckPull(true, 0, settled);
 }
 
-export function fadeDeckPullFromRest(id: string, settled: PullSettled, refused: (id: string) => void) {
+export function fadeDeckPullFromRest(id: string, settled: PullSettled, refused: PullRefused) {
   "worklet";
+  const phone = deckTurn.phone.value;
   if (!beginDeckPull(id, 0)) {
-    runOnJS(refused)(id);
+    runOnJS(refused)(id, phone);
     return;
   }
+  deckPull.landingPhone.value = phone;
   deckPull.shrink.value = 1;
   deckPull.reveal.value = 1;
   deckPull.stage.value = PULL_STAGE.fading;
@@ -213,29 +324,52 @@ export function fadeDeckPullFromRest(id: string, settled: PullSettled, refused: 
     if (deckPull.stage.value !== PULL_STAGE.fading || deckPull.id.value !== id) return;
     if (!finished) {
       resetDeckPull();
-      runOnJS(settled)(id, false, 0);
+      runOnJS(settled)(id, false, 0, "", 0, phone);
       return;
     }
     deckPull.stage.value = PULL_STAGE.faded;
     handOverDeckPull();
-    runOnJS(settled)(id, true, deckPull.worstFrame.value);
+    runOnJS(settled)(id, true, deckPull.worstFrame.value, "", 0, phone);
   });
 }
 
-export function cutDeckPullFromRest(id: string, settled: PullSettled, refused: (id: string) => void) {
+export function cutDeckPullFromRest(id: string, settled: PullSettled, refused: PullRefused) {
   "worklet";
-  if (!beginDeckPull(id, 0)) {
-    runOnJS(refused)(id);
+  const phone = deckTurn.phone.value;
+  if (!deckReadyFor(id) || !beginDeckPull(id, 0)) {
+    runOnJS(refused)(id, phone);
     return;
   }
-  deckPull.shrink.value = 1;
-  deckPull.reveal.value = 1;
-  deckPull.stage.value = PULL_STAGE.landed;
-  handOverDeckPull();
-  runOnJS(settled)(id, true, 0);
+  deckPull.previewsAtCut.value = ANDROID_LIVE_PREVIEW;
+  settleDeckPull(true, 0, settled, true);
+}
+
+export function releaseDeckOnHideOnUI() {
+  "worklet";
+  if (deckPull.cut.value && deckPull.stage.value !== PULL_STAGE.idle) return;
+  releaseLiveDeckPreview(deckTurn.live.value);
+  releaseDeckTurnOnUI(0);
+}
+
+export function restorePageAfterRefusedCut(turn: number) {
+  runOnUI((refused: number) => {
+    "worklet";
+    if (refused !== 0 && deckTurn.live.value !== refused) return;
+    releaseLiveDeckPreview(refused);
+    releaseDeckTurnOnUI(refused);
+    resetDeckPull();
+    showPageOnUI();
+  })(turn);
 }
 
 export const usePullBar = create<{ deckOwns: boolean }>()(() => ({ deckOwns: false }));
+
+
+export const usePageBarPreview = create<{ id: string | null }>()(() => ({ id: null }));
+
+export function previewPageBar(id: string | null) {
+  if (usePageBarPreview.getState().id !== id) usePageBarPreview.setState({ id });
+}
 
 export function setDeckOwnsBar(deckOwns: boolean) {
   if (usePullBar.getState().deckOwns === deckOwns) return;
@@ -243,10 +377,25 @@ export function setDeckOwnsBar(deckOwns: boolean) {
   deckPull.barOwned.value = deckOwns;
 }
 
-function endDeckPullOnUI() {
+let barTurn = 0;
+
+function handDeckBar(deckOwns: boolean): number {
+  barTurn += 1;
+  deckPull.barTurn.value = barTurn;
+  setDeckOwnsBar(deckOwns);
+  return barTurn;
+}
+
+export function reportDeckOwnsBar(deckOwns: boolean, turn: number) {
+  if (turn !== barTurn) return;
+  setDeckOwnsBar(deckOwns);
+}
+
+function endDeckPullOnUI(turn: number) {
   "worklet";
   resetDeckPull();
   deckPull.barCleared.value = false;
+  runOnJS(reportDeckOwnsBar)(false, turn);
   deckPull.pageLive.value = false;
   deckPull.barBack.value = 0;
   deckPull.steady.value = false;
@@ -266,8 +415,7 @@ export function endDeckPull() {
   growSeq += 1;
   grownEnded = null;
   clearTimeout(grownCap);
-  runOnUI(endDeckPullOnUI)();
-  setDeckOwnsBar(false);
+  runOnUI(endDeckPullOnUI)(handDeckBar(false));
 }
 
 let growingId: string | null = null;
@@ -282,11 +430,13 @@ export function pullCanGrow(stage: number): boolean {
 
 const traceGrow = (line: string) => labTrace(`PAGELAB card grow ${line}`);
 
-function growDeckPullOnUI(target: PullTarget, steady: boolean, seq: number, grown: (id: string, seq: number) => void) {
+type GrowLanded = (id: string, interrupted: boolean) => void;
+
+function growDeckPullOnUI(target: PullTarget, steady: boolean, seq: number, grown: (id: string, seq: number, interrupted: boolean) => void) {
   "worklet";
   if (!pullCanGrow(deckPull.stage.value)) {
     runOnJS(traceGrow)(`refused at stage ${deckPull.stage.value}`);
-    runOnJS(grown)(target.id, seq);
+    runOnJS(grown)(target.id, seq, false);
     return;
   }
   deckPull.target.value = target;
@@ -300,37 +450,62 @@ function growDeckPullOnUI(target: PullTarget, steady: boolean, seq: number, grow
   deckPull.barCleared.value = true;
   deckPull.barOwned.value = true;
   deckPull.steady.value = steady;
+  deckPull.landsNow.value = false;
+  deckPull.touchPending.value = true;
   deckPull.stage.value = PULL_STAGE.growing;
   if (steady) {
-    runOnJS(grown)(target.id, seq);
+    runOnJS(grown)(target.id, seq, false);
     return;
   }
-  deckPull.reveal.value = withSpring(0, DECK_PULL_SPRING.grow);
-  deckPull.shrink.value = withSpring(0, DECK_PULL_SPRING.grow, (finished) => {
+  deckPull.reveal.value = withSpring(0, { ...DECK_PULL_SPRING.grow, ...MOVES });
+  deckPull.shrink.value = withSpring(0, { ...DECK_PULL_SPRING.grow, ...MOVES }, (finished) => {
     "worklet";
-    if (finished && deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === target.id) runOnJS(grown)(target.id, seq);
+    const interrupted = deckPull.landsNow.value;
+    if ((finished || interrupted) && deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === target.id) runOnJS(grown)(target.id, seq, interrupted);
     else runOnJS(traceGrow)(`ended without landing: finished ${finished}, stage ${deckPull.stage.value}`);
   });
 }
 
+export function growingPageIsLive(tabId: string): boolean {
+  "worklet";
+  return deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === tabId && deckPull.pageLive.value;
+}
+
+export function landGrowingPage(tabId: string): boolean {
+  "worklet";
+  if (!growingPageIsLive(tabId) || deckPull.steady.value || deckPull.landsNow.value || deckPull.shrink.value === 0) return false;
+  deckPull.landsNow.value = true;
+  deckPull.reveal.value = 0;
+  deckPull.shrink.value = 0;
+  return true;
+}
+
+export function showGrowingPageLive(id: string) {
+  runOnUI((opened: string) => {
+    "worklet";
+    if (deckPull.stage.value !== PULL_STAGE.growing || deckPull.id.value !== opened || deckPull.steady.value) return;
+    deckPull.pageLive.value = true;
+  })(id);
+}
+
 let grownEnded: ((id: string) => void) | null = null;
-let grownLanded: ((id: string) => void) | null = null;
+let grownLanded: GrowLanded | null = null;
 let grownCap: ReturnType<typeof setTimeout> | undefined;
 
-function growLanded(id: string, seq: number) {
+function growLanded(id: string, seq: number, interrupted: boolean) {
   if (seq !== growSeq || growingId !== id) return;
   const landed = grownLanded;
   grownLanded = null;
-  landed?.(id);
+  landed?.(id, interrupted);
 }
 
-export function growDeckPull(target: PullTarget, ended: (id: string) => void, grown: (id: string) => void, steady = false): boolean {
+export function growDeckPull(target: PullTarget, ended: (id: string) => void, grown: GrowLanded, steady = false): boolean {
   if (growingId !== null) return false;
   growingId = target.id;
   growSeq += 1;
   grownEnded = ended;
   grownLanded = grown;
-  setDeckOwnsBar(true);
+  handDeckBar(true);
   runOnUI(growDeckPullOnUI)(target, steady, growSeq, growLanded);
   return true;
 }
@@ -375,7 +550,9 @@ export function barReturnedToPage() {
 let standbyId: string | null = null;
 let armedId: string | null = null;
 let armedFades = false;
-let entrance: string | null = null;
+export type DeckPullEntrance = { id: string; turn: number; phone: number };
+
+let entrance: DeckPullEntrance | null = null;
 const standbyWaiters = new Set<(id: string | null) => void>();
 
 export function publishDeckStandby(target: PullTarget | null, hit: DeckHit | null = null) {
@@ -384,6 +561,7 @@ export function publishDeckStandby(target: PullTarget | null, hit: DeckHit | nul
     "worklet";
     deckPull.target.value = next;
     deckPull.hit.value = next ? cards : null;
+    deckPull.hitTurn.value += 1;
   })(target, hit);
   for (const waiter of [...standbyWaiters]) waiter(standbyId);
 }
@@ -415,9 +593,26 @@ export function whenDeckStandby(id: string, then: (ready: boolean) => void): () 
 export function armDeckPull(id: string | null, fades = false) {
   armedId = id;
   armedFades = fades;
+  deckPull.cutsAtOnce.value = fades;
 }
 
 export const deckPullFades = () => armedFades;
+
+export function abandonDeckPull(id: string, settled: PullSettled) {
+  "worklet";
+  if (deckPull.id.value !== id) return;
+  if (deckPull.stage.value === PULL_STAGE.tracking) {
+    settleDeckPull(false, 0, settled);
+    return;
+  }
+  if (deckPull.stage.value !== PULL_STAGE.landing) return;
+  const phone = deckPull.landingPhone.value;
+  deckPull.landing.value += 1;
+  cancelAnimation(deckPull.shrink);
+  cancelAnimation(deckPull.reveal);
+  resetDeckPull();
+  runOnJS(settled)(id, false, 0, "", 0, phone);
+}
 
 export function disarmDeckPull(id: string, settled: PullSettled) {
   if (armedId === id) armedId = null;
@@ -426,14 +621,14 @@ export function disarmDeckPull(id: string, settled: PullSettled) {
 
 export const deckPullArmed = () => armedId;
 
-export function noteDeckPullEntrance(id: string | null) {
-  entrance = id;
+export function noteDeckPullEntrance(next: DeckPullEntrance | null) {
+  entrance = next;
 }
 
 export const peekDeckPullEntrance = () => entrance;
 
-export function takeDeckPullEntrance(): boolean {
-  const was = entrance !== null;
+export function takeDeckPullEntrance(): DeckPullEntrance | null {
+  const was = entrance;
   entrance = null;
   return was;
 }

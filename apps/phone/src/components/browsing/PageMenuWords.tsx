@@ -1,57 +1,50 @@
 import { Children, useState, type ReactNode, type RefObject } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance, type ScrollViewProps } from "react-native";
-import Animated, { FadeIn, FadeOut, LayoutAnimationConfig } from "react-native-reanimated";
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance, type ScrollViewProps } from "react-native";
+import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion } from "react-native-reanimated";
+import { addressParts } from "../../lib/addressParts";
 import { copy } from "../../lib/platformCopy";
-import { actionWords, blockingWords, destinationWords } from "../../lib/sharedWords";
+import { actionWords, blockingWords } from "../../lib/sharedWords";
 import {
+  addCurrentToHomeScreen,
+  canAddPagesToHomeScreen,
   canPrintPages,
   canSummarizePages,
   summarizeCurrentPage,
-  closePageMenu,
   copyCurrentLink,
   editPageQuery,
   menuBack,
   menuForward,
   menuReload,
   menuStop,
+  openCurrentInApp,
   openInDefaultBrowser,
-  openLibraryInMenu,
-  openSiteSettingsSheet,
+  openSiteSettings,
   pinCurrentToMac,
   printCurrentPage,
-  resetZoom,
   sendCurrentTab,
   setBlockersOn,
-  setDesktopSite,
-  setNightShadeOn,
   shareCurrentPage,
   shareOffersPrint,
-  shareOverPageMenu,
   showFind,
   showReader,
-  zoomIn,
-  zoomOut,
 } from "../../state/page/actions";
 import { actionColumns } from "../../state/page/menuActionColumns";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
-import { useMenuTitle, useTitleFeedback } from "../../state/page/hooks";
-import { openLibrary, type LibrarySection } from "../../state/library/store";
+import { useTitleFeedback } from "../../state/page/hooks";
 import { useIsPinned, useSendTargets } from "../../state/sync/hooks";
 import { useTab } from "../../state/tabs/hooks";
-import { font, iconRoles, pageMenuLayout, pageMenuMotion, PressInPlace, SheetScrollView, smoothCorners, space, Symbol, ToggleRow as SharedToggleRow, usePressStyle, useTheme, type MenuItem, type PressKind, type SymbolName } from "../ui";
+import { Host, Toggle } from "@expo/ui/swift-ui";
+import { accessibilityHint, disabled, labelsHidden } from "@expo/ui/swift-ui/modifiers";
+import { font, iconRoles, modifierList, pageMenuLayout, pageMenuMotion, Press, PressInPlace, settingsSwitchStyle, SheetScrollView, smoothCorners, space, Symbol, ToggleRow as SharedToggleRow, useTheme, type MenuItem, type SymbolName } from "../ui";
+import { useHeldSwitch } from "./heldSwitch";
 import { MenuTrigger } from "../ui/MenuTrigger";
 import { syncOffered } from "../../state/sync/offer";
 import { usePageSummariesEnabled } from "../../state/pageSummary/enabled";
+import { fillCurrentPassword, usePasswordFillOffered } from "../../state/page/passwords";
+import { AddressButton, useMenuAddress } from "./pageMenuAddress";
 import { pageMenuCards, pageMenuInkFrom } from "./pageMenuTokens";
 
 export const usePageMenuInk = () => pageMenuInkFrom(useTheme());
-
-function openFromMenu(section: LibrarySection) {
-  closePageMenu();
-  openLibrary(section);
-}
-
-const libraryOpener = (systemSheet: boolean) => (systemSheet ? openLibraryInMenu : openFromMenu);
 
 const useAccessibilityText = () => useWindowDimensions().fontScale >= copy().menuLargeTextScale;
 
@@ -72,28 +65,42 @@ function useActionColumns(labels: readonly string[]) {
   return { columns, measure: (next: number) => (next > 0 ? setMeasured((now) => (Math.abs((now ?? estimated) - next) < 0.5 ? now : next)) : undefined) };
 }
 
-function MenuScroll({ scrollRef, ...props }: ScrollViewProps & { scrollRef?: RefObject<ScrollViewInstance | null> }) {
-  return scrollRef ? <ScrollView ref={scrollRef} {...props} /> : <SheetScrollView {...props} />;
+function MenuScroll({ scrollRef, showing, ...props }: ScrollViewProps & { scrollRef?: RefObject<ScrollViewInstance | null>; showing?: number }) {
+  return scrollRef ? <ScrollView ref={scrollRef} bounces={false} overScrollMode="never" {...props} /> : <SheetScrollView bounces={false} overScrollMode="never" topFor={showing} {...props} />;
 }
 
-type PageMenuWordsProps = { tabId: string; model: MenuModel; onTranslate: () => void; systemSheet?: boolean; scrollRef?: RefObject<ScrollViewInstance | null>; onContentHeight?: (height: number) => void };
+export type MenuEdges = { top: number; bottom: number };
 
-export function PageMenuWords({ tabId, model, onTranslate, systemSheet = false, scrollRef, onContentHeight }: PageMenuWordsProps) {
+type PageMenuWordsProps = { tabId: string; model: MenuModel; onTranslate: () => void; nativeControls?: boolean; scrollRef?: RefObject<ScrollViewInstance | null>; onContentHeight?: (height: number) => void; showing?: number; edges?: MenuEdges };
+
+export function PageMenuWords({ tabId, model, onTranslate, nativeControls = false, scrollRef, onContentHeight, showing, edges }: PageMenuWordsProps) {
   const large = useAccessibilityText();
   const devices = useSendTargets(tabId);
   const offersSummary = usePageSummariesEnabled() && canSummarizePages();
+  const isPrivate = useTab(tabId)?.isPrivate ?? false;
+  const offersPasswords = usePasswordFillOffered(tabId);
   const actions: Action[] = [
     { icon: "docPlaintext", label: "Reader", enabled: model.tiles, onPress: showReader },
     { icon: "textMagnifyingglass", label: "Find on Page", enabled: model.find, onPress: showFind },
     { icon: iconRoles.copyLink, label: actionWords.copyLink, enabled: model.tiles, onPress: copyCurrentLink },
-    { icon: iconRoles.share, label: actionWords.share, enabled: model.tiles, onPress: systemSheet ? shareOverPageMenu : shareCurrentPage },
+    { icon: iconRoles.share, label: actionWords.share, enabled: model.tiles, onPress: shareCurrentPage },
   ];
-  const openSection = libraryOpener(systemSheet);
   const { columns, measure } = useActionColumns(actions.map((action) => action.label));
   const square = columns === actions.length;
+  const summarizes = offersSummary;
+  const sends = model.isWebPage && devices.length > 0;
+  const blocks = model.pageRows;
+  const translates = model.pageRows;
+  const prints = canPrintPages() && !shareOffersPrint();
+  const addsToHomeScreen = model.isWebPage && !isPrivate && canAddPagesToHomeScreen();
+  const siteSettings = model.isWebPage;
+  const openInApp = model.pageRows && model.offersOpenInApp;
+  const defaultBrowser = model.pageRows && model.offersDefaultBrowser;
+  const lastGroup = openInApp || defaultBrowser ? "external" : translates || prints || addsToHomeScreen || siteSettings ? "page" : "actions";
+  const lastBottom = (group: typeof lastGroup) => (group === lastGroup ? edges?.bottom : undefined);
   return (
-    <MenuScroll scrollRef={scrollRef} testID="pageMenuWords" style={styles.scroll} contentContainerStyle={[styles.column, large ? styles.largeBottom : null]} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
-      <NavigationBar tabId={tabId} model={model} large={large} />
+    <MenuScroll scrollRef={scrollRef} showing={showing} testID="pageMenuWords" style={styles.scroll} contentContainerStyle={[styles.column, large ? styles.largeBottom : null]} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
+      <NavigationBar tabId={tabId} model={model} large={large} topRadius={edges?.top} />
       <View testID="pageMenuActions" style={styles.actionRows} onLayout={(event) => measure(event.nativeEvent.layout.width)}>
         {inRows(actions, columns).map((row, index) => (
           <View key={index} testID="pageMenuActionRow" style={styles.actions}>
@@ -103,59 +110,54 @@ export function PageMenuWords({ tabId, model, onTranslate, systemSheet = false, 
           </View>
         ))}
       </View>
-      <Group>
-        {offersSummary ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
-        {model.isWebPage && devices.length ? <SendRow devices={devices} /> : null}
-        {model.pageRows ? (
-          <ToggleRow which="blockers" icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} title={blockingWords.blockAdsAndTrackers} value={model.blockersEnabled} enabled={model.siteSwitches} detail={model.blockedCount} onChange={setBlockersOn} />
+      <Group bottomRadius={lastBottom("actions")}>
+        {summarizes ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
+        {sends ? <SendRow devices={devices} /> : null}
+        {blocks ? (
+          <ToggleRow which="blockers" icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} title={blockingWords.contentBlockers} value={model.blockersEnabled} enabled={model.siteSwitches} detail={model.blockedCount} systemSwitch={nativeControls} onChange={setBlockersOn} />
         ) : null}
       </Group>
-      <Group>
-        {model.pageRows ? <ToggleRow which="nightShade" icon={model.nightShadeOn ? "moonFill" : "moon"} title="Night Shade" value={model.nightShadeOn} enabled={model.siteSwitches} onChange={setNightShadeOn} /> : null}
-        {model.pageRows ? <ZoomRow model={model} large={large} /> : null}
-        {model.pageRows ? <ToggleRow which="desktopSite" icon="desktop" title="Desktop Site" value={model.desktopSite} enabled={model.isWebPage} onChange={setDesktopSite} /> : null}
-        {model.pageRows ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
-        {canPrintPages() && !shareOffersPrint() ? <Row icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
-        <Row icon="gearshape" title="Site Settings" enabled onPress={openSiteSettingsSheet} />
+      <Group bottomRadius={lastBottom("page")}>
+        {offersPasswords ? <Row icon="lockFill" title="Fill Password" enabled onPress={fillCurrentPassword} /> : null}
+        {translates ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
+        {prints ? <Row icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
+        {addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
+        {siteSettings ? <Row icon="gearshape" title="Site Settings" enabled pushes={nativeControls} onPress={openSiteSettings} /> : null}
       </Group>
-      <Group>
-        <Row icon="clockArrow" title={destinationWords.history} enabled onPress={() => openSection("history")} />
-        <Row icon="star" title={destinationWords.bookmarks} enabled onPress={() => openSection("bookmarks")} />
-        <Row icon="arrowDownCircle" title={destinationWords.downloads} enabled onPress={() => openSection("downloads")} />
-      </Group>
-      {model.pageRows && model.offersDefaultBrowser ? (
-        <Group>
-          <Row icon="arrowUpForwardAppFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} />
+      {openInApp || defaultBrowser ? (
+        <Group bottomRadius={lastBottom("external")}>
+          {openInApp ? <Row icon="arrowUpForwardAppFill" title="Open in App" enabled onPress={openCurrentInApp} /> : null}
+          {defaultBrowser ? <Row icon="arrowUpForwardAppFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} /> : null}
         </Group>
       ) : null}
     </MenuScroll>
   );
 }
 
-function NavigationBar({ tabId, model, large }: { tabId: string; model: MenuModel; large: boolean }) {
+function NavigationBar({ tabId, model, large, topRadius }: { tabId: string; model: MenuModel; large: boolean; topRadius?: number }) {
   const theme = useTheme();
   const ink = usePageMenuInk();
-  const title = useMenuTitle(tabId);
+  const address = useMenuAddress(tabId);
   const feedback = useTitleFeedback();
-  const shown = feedback ?? title;
-  const titleStyle = usePressStyle("text", { style: large ? styles.titleBelow : styles.title });
+  const shown = feedback ?? address;
   const titleButton = (
-    <Pressable testID="pageMenuTitle" accessibilityRole="button" accessibilityLabel={shown} accessibilityHint="Edits the search" onPress={editPageQuery} style={titleStyle}>
+    <AddressButton testID="pageMenuTitle" label={shown} hint="Edits the search" onPress={editPageQuery} pressKind="text" style={large ? styles.titleBelow : styles.title} lineHeight={feedback ? font.body.lineHeight : font.subheadline.lineHeight} lines={feedback ? pageMenuCards.feedbackLines : large ? pageMenuCards.addressLinesBelow : pageMenuCards.addressLines}>
       <LayoutAnimationConfig skipEntering>
         <Animated.Text
           key={shown}
           entering={TITLE_IN}
           exiting={TITLE_OUT}
-          style={[font.body, styles.titleText, large && !feedback ? styles.leading : styles.centered, feedback ? styles.feedback : null, { color: feedback ? theme.spaceAccentInk : theme.label }]}
-          numberOfLines={large ? 3 : feedback ? pageMenuCards.feedbackLines : 1}
+          style={[feedback ? font.body : font.subheadline, large && !feedback ? styles.leading : styles.centered, feedback ? styles.feedback : null, { color: feedback ? theme.spaceAccentInk : theme.label }]}
+          numberOfLines={feedback ? pageMenuCards.feedbackLines : large ? pageMenuCards.addressLinesBelow : pageMenuCards.addressLines}
+          ellipsizeMode="tail"
         >
-          {shown}
+          {feedback || large ? shown : <AddressWords address={shown} />}
         </Animated.Text>
       </LayoutAnimationConfig>
-    </Pressable>
+    </AddressButton>
   );
   return (
-    <View testID="pageMenuCapsule" style={[styles.navigation, { backgroundColor: ink.cell }]}>
+    <View testID="pageMenuCapsule" style={[styles.navigation, { backgroundColor: ink.cell }, topRadius === undefined ? null : { borderTopLeftRadius: topRadius, borderTopRightRadius: topRadius }]}>
       <View testID="pageMenuCapsuleRow" style={styles.navigationRow}>
         <BarButton icon="chevronLeft" label="Back" enabled={model.back} onPress={menuBack} />
         <BarButton icon="chevronRight" label="Forward" enabled={model.forward} onPress={menuForward} />
@@ -166,6 +168,17 @@ function NavigationBar({ tabId, model, large }: { tabId: string; model: MenuMode
       {large ? <View style={[styles.navigationDivider, { backgroundColor: ink.separator }]} /> : null}
       {large ? titleButton : null}
     </View>
+  );
+}
+
+function AddressWords({ address }: { address: string }) {
+  const theme = useTheme();
+  const { host, tail } = addressParts(address);
+  return (
+    <>
+      <Text style={styles.host}>{host}</Text>
+      {tail ? <Text style={{ color: theme.secondaryLabel }}>{tail}</Text> : null}
+    </>
   );
 }
 
@@ -207,12 +220,12 @@ function ActionTile({ icon, label, enabled, square, large, onPress }: Action & {
   );
 }
 
-function Group({ children }: { children: ReactNode }) {
+function Group({ children, bottomRadius }: { children: ReactNode; bottomRadius?: number }) {
   const ink = usePageMenuInk();
   const rows = Children.toArray(children);
   if (!rows.length) return null;
   return (
-    <View testID="pageMenuGroup" style={[styles.group, { backgroundColor: ink.cell }]}>
+    <View testID="pageMenuGroup" style={[styles.group, { backgroundColor: ink.cell }, bottomRadius === undefined ? null : { borderBottomLeftRadius: bottomRadius, borderBottomRightRadius: bottomRadius }]}>
       {rows.map((row, index) => (
         <View key={index}>
           {index > 0 ? <View style={[styles.divider, { backgroundColor: ink.separator }]} /> : null}
@@ -232,39 +245,53 @@ function RowIcon({ name, enabled }: { name: SymbolName; enabled: boolean }) {
   );
 }
 
-function Row({ icon, title, enabled, onPress }: { icon: SymbolName; title: string; enabled: boolean; onPress: () => void }) {
+function Row({ icon, title, enabled, pushes = false, onPress }: { icon: SymbolName; title: string; enabled: boolean; pushes?: boolean; onPress: () => void }) {
   const theme = useTheme();
-  const rowStyle = usePressStyle("row", { style: styles.row });
   return (
-    <Pressable testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityState={{ disabled: !enabled }} disabled={!enabled} onPress={onPress} style={rowStyle}>
+    <Press kind="row" testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityState={{ disabled: !enabled }} disabled={!enabled} onPress={onPress} style={styles.row}>
       <RowIcon name={icon} enabled={enabled} />
       <Text style={[font.body, styles.rowTitle, { color: enabled ? theme.label : theme.tertiaryLabel }]}>{title}</Text>
-    </Pressable>
+      {pushes ? <Symbol name="chevronRight" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} /> : null}
+    </Press>
   );
 }
 
 export function SendRow({ devices }: { devices: ReturnType<typeof useSendTargets> }) {
   const theme = useTheme();
-  const rowStyle = usePressStyle("row", { style: styles.row });
   if (devices.length === 1) return <Row icon="paperplane" title={`Send to ${devices[0]!.name}`} enabled onPress={() => sendCurrentTab(devices[0]!)} />;
   const items: MenuItem[] = devices.map((device) => ({ label: device.name, icon: device.kind === "mac" ? "laptop" : "iphone", systemImage: device.kind === "mac" ? "laptopcomputer" : "iphone", onPress: () => sendCurrentTab(device) }));
   return (
     <MenuTrigger items={items} trigger="tap" place={{ left: space.xxl, width: pageMenuCards.sendMenuWidth }}>
       {({ onPress }) => (
-        <Pressable testID="pageMenuRow:Send to Device" accessibilityRole="button" onPress={onPress} style={rowStyle}>
+        <Press kind="row" testID="pageMenuRow:Send to Device" accessibilityRole="button" onPress={onPress} style={styles.row}>
           <RowIcon name="paperplane" enabled />
           <Text style={[font.body, styles.rowTitle, { color: theme.label }]}>Send to Device</Text>
           <Symbol name="chevronUpChevronDown" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} />
-        </Pressable>
+        </Press>
       )}
     </MenuTrigger>
   );
 }
 
-type ToggleRowProps = { which: MenuSwitch; icon: SymbolName; title: string; value: boolean; enabled: boolean; detail?: string | null; onChange: (value: boolean) => void };
+type ToggleRowProps = { which: MenuSwitch; icon: SymbolName; title: string; value: boolean; enabled: boolean; detail?: string | null; systemSwitch?: boolean; onChange: (value: boolean) => void };
 
-function ToggleRow({ which, icon, title, value, enabled, detail, onChange }: ToggleRowProps) {
+function ToggleRow({ which, icon, title, value, enabled, detail, systemSwitch = false, onChange }: ToggleRowProps) {
   const theme = useTheme();
+  const words = (
+    <View style={styles.toggleWords} accessibilityElementsHidden={systemSwitch} importantForAccessibility={systemSwitch ? "no-hide-descendants" : "auto"}>
+      <RowIcon name={icon} enabled={enabled} />
+      <Text style={[font.body, styles.rowTitle, { color: enabled ? theme.label : theme.tertiaryLabel }]}>{title}</Text>
+      {detail ? <Text style={[font.subheadline, styles.digits, { color: theme.secondaryLabel }]}>{detail}</Text> : null}
+    </View>
+  );
+  if (systemSwitch) {
+    return (
+      <View testID={`menuToggle:${title}`} style={[styles.row, styles.systemSwitchRow]}>
+        <View style={styles.fill}>{words}</View>
+        <SystemSwitch title={title} detail={detail} hint={menuSwitchHint(which)} value={value} enabled={enabled} onChange={onChange} />
+      </View>
+    );
+  }
   return (
     <SharedToggleRow
       testID={`menuToggle:${title}`}
@@ -276,57 +303,22 @@ function ToggleRow({ which, icon, title, value, enabled, detail, onChange }: Tog
       onChange={onChange}
       style={styles.toggleRow}
     >
-      <View style={styles.toggleWords}>
-        <RowIcon name={icon} enabled={enabled} />
-        <Text style={[font.body, styles.rowTitle, { color: enabled ? theme.label : theme.tertiaryLabel }]}>{title}</Text>
-        {detail ? <Text style={[font.subheadline, styles.digits, { color: theme.secondaryLabel }]}>{detail}</Text> : null}
-      </View>
+      {words}
     </SharedToggleRow>
   );
 }
 
-function ZoomSegment({ kind, label, value, enabled, onPress, style, children }: { kind: PressKind; label: string; value?: string; enabled: boolean; onPress: () => void; style: object; children: ReactNode }) {
-  const pressStyle = usePressStyle(kind, { style });
+function SystemSwitch({ title, detail, hint, value, enabled, onChange }: { title: string; detail?: string | null; hint?: string; value: boolean; enabled: boolean; onChange: (value: boolean) => void }) {
+  const [shown, change] = useHeldSwitch(value, onChange);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityValue={value ? { text: value } : undefined} accessibilityState={{ disabled: !enabled }} disabled={!enabled} onPress={onPress} style={pressStyle}>
-      {children}
-    </Pressable>
+    <Host matchContents>
+      <Toggle isOn={shown} label={detail ? `${title}, Blocked ${detail}` : title} onIsOnChange={change} modifiers={modifierList(labelsHidden(), settingsSwitchStyle(), disabled(!enabled), hint ? accessibilityHint(hint) : null)} />
+    </Host>
   );
 }
 
-function ZoomRow({ model, large }: { model: MenuModel; large: boolean }) {
-  const theme = useTheme();
-  const ink = usePageMenuInk();
-  const enabledInk = (on: boolean) => (on ? theme.label : theme.tertiaryLabel);
-  const heading = (
-    <>
-      <RowIcon name="textformatSize" enabled={model.isWebPage} />
-      <Text style={[font.body, styles.rowTitle, { color: enabledInk(model.isWebPage) }]}>Page Zoom</Text>
-    </>
-  );
-  return (
-    <View testID="menuZoom" style={large ? styles.zoomStacked : styles.row}>
-      {large ? <View style={styles.zoomHeading}>{heading}</View> : heading}
-      <View style={[styles.zoom, large ? styles.zoomIndented : null]}>
-        <View pointerEvents="none" style={[styles.zoomFill, { backgroundColor: ink.stepper }]} />
-        <ZoomSegment kind="icon" label="Zoom Out" enabled={model.zoomOut} onPress={zoomOut} style={styles.zoomButton}>
-          <Symbol name="minus" size={pageMenuCards.stepperGlyph} color={enabledInk(model.zoomOut)} />
-        </ZoomSegment>
-        <ZoomSegment kind="text" label="Reset Zoom" value={model.zoomPercent} enabled={model.isWebPage} onPress={resetZoom} style={styles.zoomReset}>
-          <Text testID="menuZoomPercent" style={[font.subheadline, styles.digits, styles.semibold, { color: enabledInk(model.isWebPage) }]}>
-            {model.zoomPercent}
-          </Text>
-        </ZoomSegment>
-        <ZoomSegment kind="icon" label="Zoom In" enabled={model.zoomIn} onPress={zoomIn} style={styles.zoomButton}>
-          <Symbol name="plus" size={pageMenuCards.stepperGlyph} color={enabledInk(model.zoomIn)} />
-        </ZoomSegment>
-      </View>
-    </View>
-  );
-}
-
-const TITLE_IN = FadeIn.duration(pageMenuMotion.titleFade);
-const TITLE_OUT = FadeOut.duration(pageMenuMotion.titleFade);
+const TITLE_IN = FadeIn.duration(pageMenuMotion.titleFade).reduceMotion(ReduceMotion.Never);
+const TITLE_OUT = FadeOut.duration(pageMenuMotion.titleFade).reduceMotion(ReduceMotion.Never);
 const LABEL_START = pageMenuCards.rowInset + pageMenuCards.iconSlot + pageMenuCards.iconGap;
 
 const styles = StyleSheet.create({
@@ -337,13 +329,13 @@ const styles = StyleSheet.create({
   navigationRow: { flexDirection: "row", alignItems: "center", minHeight: pageMenuCards.barHeight },
   barButton: { minWidth: pageMenuCards.barButton, minHeight: pageMenuCards.barHeight, alignItems: "center", justifyContent: "center" },
   navigationDivider: { height: pageMenuCards.divider, marginHorizontal: pageMenuCards.rowInset },
-  title: { flex: 1, paddingHorizontal: space.xs, justifyContent: "center", minHeight: pageMenuCards.barHeight },
+  title: { flex: 1, paddingHorizontal: space.xs, paddingVertical: space.xs, justifyContent: "center", minHeight: pageMenuCards.barHeight },
   titleBelow: { paddingHorizontal: space.s, paddingVertical: space.m },
-  titleText: { fontWeight: "600" },
   fill: { flex: 1 },
   centered: { textAlign: "center" },
   leading: { textAlign: "left" },
   feedback: { fontWeight: "600" },
+  host: { fontWeight: "600" },
   actionRows: { gap: pageMenuCards.tileGap },
   actions: { flexDirection: "row", gap: pageMenuCards.tileGap },
   action: { flex: 1 },
@@ -357,15 +349,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", minHeight: pageMenuCards.rowHeight, paddingHorizontal: pageMenuCards.rowInset, gap: pageMenuCards.iconGap },
   toggleRow: { minHeight: pageMenuCards.rowHeight, paddingHorizontal: pageMenuCards.rowInset, paddingVertical: space.none, gap: pageMenuCards.iconGap },
   toggleWords: { flexDirection: "row", alignItems: "center", gap: pageMenuCards.iconGap },
+  systemSwitchRow: { paddingVertical: space.none },
   icon: { width: pageMenuCards.iconSlot, alignItems: "center" },
   rowTitle: { flex: 1, paddingVertical: space.s },
   digits: { fontVariant: ["tabular-nums"] },
-  semibold: { fontWeight: "600" },
-  zoom: { flexDirection: "row", alignItems: "center", height: pageMenuCards.rowHeight },
-  zoomFill: { position: "absolute", left: 0, right: 0, top: (pageMenuCards.rowHeight - pageMenuCards.stepperHeight) / 2, height: pageMenuCards.stepperHeight, borderRadius: pageMenuCards.stepperRadius, ...smoothCorners },
-  zoomStacked: { paddingHorizontal: pageMenuCards.rowInset, paddingVertical: space.m, gap: space.s, alignItems: "flex-start", minHeight: pageMenuCards.rowHeight },
-  zoomHeading: { flexDirection: "row", alignItems: "center", gap: pageMenuCards.iconGap, alignSelf: "stretch" },
-  zoomIndented: { marginLeft: pageMenuCards.iconSlot + pageMenuCards.iconGap },
-  zoomButton: { width: pageMenuCards.stepperButton, height: pageMenuCards.rowHeight, alignItems: "center", justifyContent: "center" },
-  zoomReset: { minWidth: pageMenuCards.stepperReset, height: pageMenuCards.rowHeight, alignItems: "center", justifyContent: "center" },
 });

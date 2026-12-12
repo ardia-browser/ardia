@@ -1,4 +1,5 @@
 import ArdiaBrowser
+import ArdiaDesign
 import ExpoModulesCore
 import QuartzCore
 import UIKit
@@ -25,19 +26,30 @@ struct RequestAnswerRecord: Record {
   @Field var password: String? = nil
 }
 
+struct MediaSettingsRecord: Record {
+  @Field var automaticPictureInPicture: Bool = true
+  @Field var keepsPlaying: Bool = true
+  @Field var skipSeconds: Int = PageMediaCommand.standardSkip
+}
+
 public final class PageViewModule: Module {
   public func definition() -> ModuleDefinition {
     Name("ArdiaPhonePageView")
 
     Constant("obscuresInsets") { true }
 
+    Constant("softScrollEdges") { if #available(iOS 26.0, *) { return true }; return false }
+
     Constant("reportsDrawn") { true }
+
+    Constant("reportsHosted") { true }
 
     Events("onPageEngineEvent")
 
     OnCreate {
       onMain {
         PhonePages.shared.pageSink = { [weak self] event in self?.sendEvent("onPageEngineEvent", event) }
+        FullPageScreenshots.shared.install()
       }
     }
 
@@ -103,6 +115,10 @@ public final class PageViewModule: Module {
       try MainActor.assumeIsolated { try PhonePages.shared.require(pageID).stopLoading() }
     }.runOnQueue(.main)
 
+    AsyncFunction("visitDespiteCertificate") { (pageID: String, token: String) -> Bool in
+      try MainActor.assumeIsolated { try PhonePages.shared.require(pageID).visitDespiteCertificate(token: token) }
+    }.runOnQueue(.main)
+
     AsyncFunction("goBack") { (pageID: String) -> Bool in
       try MainActor.assumeIsolated {
         let page = try PhonePages.shared.require(pageID)
@@ -151,11 +167,9 @@ public final class PageViewModule: Module {
       }
     }.runOnQueue(.main)
 
-    AsyncFunction("setPageZoom") { (pageID: String, zoom: Double) -> Double in
+    AsyncFunction("setPageZoom") { (pageID: String, zoom: Double, url: String?, generation: Int?) -> Double? in
       try MainActor.assumeIsolated {
-        let page = try PhonePages.shared.require(pageID)
-        page.setPageZoom(zoom)
-        return page.pageZoom
+        try PhonePages.shared.require(pageID).setPageZoom(zoom, expectedURL: url, expectedGeneration: generation)
       }
     }.runOnQueue(.main)
 
@@ -179,7 +193,7 @@ public final class PageViewModule: Module {
       try MainActor.assumeIsolated { try PhonePages.shared.setDesktopSite(pageID, enabled) }
     }.runOnQueue(.main)
 
-    AsyncFunction("download") { (pageID: String, url: String) in
+    AsyncFunction("download") { (pageID: String, url: String, _: String?) in
       try MainActor.assumeIsolated {
         let page = try PhonePages.shared.require(pageID)
         guard let target = URL(string: url) else { throw PagePayloads.badArgs("Not a URL: \(url)") }
@@ -250,6 +264,28 @@ public final class PageViewModule: Module {
 
     AsyncFunction("evaluate") { (pageID: String, script: String, promise: Promise) in
       Self.main(promise) { try await PhonePages.shared.evaluate(pageID, script: script) }
+    }.runOnQueue(.main)
+
+    Function("pictureInPictureSupported") { () -> Bool in
+      WebMedia.pictureInPictureSupported || PhoneTestBuild.flag("ArdiaSettingsShowPictureInPicture")
+    }
+
+    AsyncFunction("pictureInPictureShown") { (automatic: Bool, promise: Promise) in
+      Self.main(promise) { await PhonePages.shared.media?.pictureInPictureShown(automatic: automatic) ?? false }
+    }.runOnQueue(.main)
+
+    AsyncFunction("mediaCommand") { (pageID: String, command: String, seconds: Double?, promise: Promise) in
+      Self.main(promise) { await PhonePages.shared.media?.command(pageID, command, seconds: seconds) ?? false }
+    }.runOnQueue(.main)
+
+    AsyncFunction("setMediaSettings") { (settings: MediaSettingsRecord) in
+      MainActor.assumeIsolated {
+        PhonePages.shared.media?.apply(PageMediaSettings(automaticPictureInPicture: settings.automaticPictureInPicture, keepsPlaying: settings.keepsPlaying, skipSeconds: settings.skipSeconds))
+      }
+    }.runOnQueue(.main)
+
+    AsyncFunction("setShownPage") { (pageID: String?) in
+      MainActor.assumeIsolated { PhonePages.shared.setShownPage(pageID) }
     }.runOnQueue(.main)
 
     AsyncFunction("discardBackgroundPages") { (keeping: String?) in
@@ -360,6 +396,18 @@ public final class PageViewModule: Module {
       }
     }.runOnQueue(.main)
 
+    AsyncFunction("setPageScheme") { (scheme: String?) -> Bool in
+      try MainActor.assumeIsolated {
+        let parsed = try scheme.map { raw in
+          guard let value = PageScheme(rawValue: raw) else { throw PagePayloads.badArgs("Unknown page scheme \(raw)") }
+          return value
+        }
+        let engine = PhonePages.shared.engine
+        if engine.preferences.pageScheme != parsed { engine.preferences.pageScheme = parsed } else { engine.applyPageStyle() }
+        return engine.pageIsDark
+      }
+    }.runOnQueue(.main)
+
     AsyncFunction("setNightShade") { (mode: String?, host: String?, isPrivate: Bool?) in
       try MainActor.assumeIsolated {
         let parsed = try mode.map(PagePayloads.nightShadeMode)
@@ -434,6 +482,10 @@ public final class PageViewModule: Module {
         view.isPrivate = isPrivate == true
       }
 
+      Prop("parked") { (view: PageView, parked: Bool?) in view.parked = parked == true }
+
+      Prop("primed") { (view: PageView, primed: Bool?) in view.primed = primed == true }
+
       Prop("savedState") { (view: PageView, savedState: String?) in
         view.savedState = savedState
       }
@@ -454,6 +506,10 @@ public final class PageViewModule: Module {
         }
       }
 
+      Prop("fittedBottomInset") { (view: PageView, inset: Double?) in
+        view.setFittedBottomInset(max(CGFloat(inset ?? 0), 0))
+      }
+
       Prop("topClearance") { (view: PageView, clearance: Double?) in
         view.topClearance = max(CGFloat(clearance ?? 0), 0)
       }
@@ -471,7 +527,7 @@ public final class PageViewModule: Module {
       }
 
       Prop("swipeNavigation") { (view: PageView, mode: String?) in
-        view.swipeNavigation = mode.flatMap(PageGestures.Swipe.init(rawValue:)) ?? .anywhere
+        view.swipeNavigation = mode.flatMap(PageGestures.Swipe.init(rawValue:)) ?? .edges
       }
 
       Prop("closesOnSwipeBack") { (view: PageView, closes: Bool?) in
@@ -484,6 +540,11 @@ public final class PageViewModule: Module {
 
       Prop("pullToRefresh") { (view: PageView, pulls: Bool?) in
         view.pullToRefresh = pulls ?? true
+      }
+
+      Prop("summaryLook") { (view: PageView, look: [String: Any]?) in
+        view.summaryColors = LookColors(color: look?["color"] as? String, themeColors: look?["themeColors"] as? [String], darkThemeColors: look?["darkThemeColors"] as? [String], themeLook: ThemeLook(sanitizing: look?["themeLook"]))
+        view.summaryDark = look?["dark"] as? Bool
       }
 
       OnViewDidUpdateProps { (view: PageView) in

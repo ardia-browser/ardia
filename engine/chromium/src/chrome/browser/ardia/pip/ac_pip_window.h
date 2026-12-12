@@ -5,13 +5,13 @@
 
 #include <memory>
 #include <optional>
-#include <vector>
 
-#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
+
+extern bool g_ardia_pip_close_pauses_video;
 
 class ArdiaProgressBar;
 
@@ -29,7 +29,13 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   ~ArdiaVideoOverlayWindow() override;
 
   void ShowInactive() override;
+  void SetForcedTucking(bool tuck) override;
   void Hide() override;
+  bool CanHandleInput() const override;
+  void OnKeyEvent(ui::KeyEvent* event) override;
+  void OnMouseEvent(ui::MouseEvent* event) override;
+  void OnGestureEvent(ui::GestureEvent* event) override;
+  void OnScrollEvent(ui::ScrollEvent* event) override;
   void SetMediaPosition(const media_session::MediaPosition& position) override;
   void OnNativeWidgetMove() override;
   void OnNativeWidgetDestroyed() override;
@@ -39,6 +45,7 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   gfx::Rect GetProgressViewBounds() override;
 
  private:
+  gfx::Rect GetWorkAreaForWindow() const override;
   gfx::Rect CalculateAndUpdateWindowBounds() override;
   void SetUpViews() override;
 
@@ -47,14 +54,13 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   void MaybeSaveBounds();
   void SavePendingBounds();
   void FinishHide();
-  void PresentNativeControls();
 
   raw_ptr<ArdiaProgressBar> ac_progress_bar_ = nullptr;
   base::TimeDelta ac_hide_fade_;
   base::OneShotTimer ac_hide_timer_;
   std::optional<gfx::Rect> ac_pending_bounds_;
+  std::optional<gfx::Rect> ac_opening_work_area_;
   base::OneShotTimer ac_save_bounds_timer_;
-  std::vector<base::CallbackListSubscription> ac_button_state_subscriptions_;
 };
 
 std::unique_ptr<VideoOverlayWindowViews> NewArdiaVideoOverlayWindow(

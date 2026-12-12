@@ -7,6 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'src'
+DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
 LINUX = SOURCE / 'ardia/linux'
 REPO = ROOT.parents[1]
 
@@ -21,25 +22,26 @@ class CastTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ardia-cast-') as directory:
             binary = Path(directory) / 'cast'
             subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE),
+                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
                             str(ROOT / 'tests/cast_core_test.cc'), '-o', str(binary)], check=True, text=True, timeout=180)
             result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,
                                     env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(result.stdout, 'ok\n')
 
-    def test_the_six_calls_and_two_events_are_the_ones_the_shell_and_the_mac_use(self):
+    def test_the_six_calls_and_two_events_are_the_ones_the_mac_uses(self):
         core = (LINUX / 'ac_linux_cast_core.h').read_text()
         calls = re.findall(r'inline constexpr char k\w+Call\[\] = "(media\.\w+)";', core)
-        shell = (REPO / 'apps/linux/src/hostCast.ts').read_text()
-        verbs = re.search(r'const CAST_VERBS = \[([^\]]*)\];', shell).group(1)
-        self.assertEqual(sorted(calls), sorted(f'media.{verb}' for verb in re.findall(r'"(\w+)"', verbs)))
-        api = (REPO / 'packages/ardiacore/src/engine/api.ts').read_text()
+        self.assertEqual(len(calls), 6)
+        bridge = (REPO / 'crates/ardia-engine/src/macos/bridge.mm').read_text()
         for call in calls:
-            self.assertIn(f'"{call}":', api)
+            method = call.removeprefix('media.')
+            self.assertIn(f'@"{method}" :', bridge, call)
+        events = (REPO / 'crates/ardia-engine/src/bridge_event.rs').read_text()
         for event in ('media.castDialog', 'media.castRoutes'):
             self.assertIn(f'"{event}"', core)
-            self.assertIn(f'"{event}":', api)
+            name = event.removeprefix('media.')
+            self.assertIn(f'"{name}" =>', events, event)
 
     def test_the_port_keeps_the_macs_dialog_and_route_logic(self):
         linux = (LINUX / 'ac_linux_cast.cc').read_text()

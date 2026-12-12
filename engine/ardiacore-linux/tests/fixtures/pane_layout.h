@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "ardia/linux/ac_linux_window_corners.h"
+#include "ardia/desktop/ac_desktop_window_corners.h"
 
 namespace base {
 template <typename T> class WeakPtr {
@@ -121,22 +121,15 @@ struct Layer {
 };
 }
 
-namespace views {
-inline const int* const kHostViewKey = nullptr;
-inline bool manages_layers = true;
-}
-
 namespace aura {
 struct Window {
   void Show() { shows++; visible = true; }
   void Hide() { visible = false; }
   bool IsVisible() const { return visible; }
   ui::Layer* layer() { return &layer_; }
-  const void* GetProperty(const int*) const { return host_view; }
   bool visible = true;
   int shows = 0;
   bool parented = false;
-  const void* host_view = nullptr;
   ui::Layer layer_;
 };
 }
@@ -282,25 +275,22 @@ struct NativeViewHolder {
     clip_installed = !parent_local.IsEmpty() && !holder_bounds.IsEmpty() && holder_bounds != parent_local;
     clip_rect = clip_installed ? parent_local : gfx::Rect();
   }
-  aura::Window* GetNativeViewContainer() { return manages_layers ? nullptr : &container_; }
+  aura::Window* GetNativeViewContainer() { return native_; }
   gfx::NativeView native_view() const { return native_; }
-  bool layer_managed_by_views() const { return manages_layers; }
   ui::Layer* layer() { return native_ ? &layer_ : nullptr; }
   bool Holds(gfx::NativeView native) {
     if (native_ != native || !native->parented) return false;
-    return manages_layers ? native->layer()->parent() == &layer_ : native->host_view == this;
+    return native->layer()->parent() == &layer_;
   }
   void Attach(gfx::NativeView native) {
     native_ = native;
     native->parented = true;
-    if (manages_layers) native->layer_.parent_ = &layer_;
-    else native->host_view = this;
+    native->layer_.parent_ = &layer_;
   }
   void Detach() {
     gfx::NativeView native = std::exchange(native_, nullptr);
     native->parented = false;
     if (native->layer_.parent_ == &layer_) native->layer_.parent_ = nullptr;
-    if (native->host_view == this) native->host_view = nullptr;
     clip_installed = false;
     clip_rect = gfx::Rect();
     native->Hide();
@@ -308,7 +298,6 @@ struct NativeViewHolder {
   const View* owner_ = nullptr;
   gfx::NativeView native_ = nullptr;
   ui::Layer layer_;
-  aura::Window container_;
   gfx::Rect holder_bounds;
   gfx::Rect clip_rect;
   gfx::Size native_size;
@@ -385,7 +374,7 @@ inline std::vector<content::WebContents*> forgotten_hangs;
 inline void ForgetDeferredLinuxHangs(content::WebContents* contents) { forgotten_hangs.push_back(contents); }
 }
 
-namespace linux_window_corners = ardia::linux_window_corners;
+namespace desktop_window_corners = ardia::desktop_window_corners;
 
 class ShellHostView;
 ARDIA_FRONTEND_WATCH
@@ -423,7 +412,7 @@ class TabBinding {
   std::vector<gfx::Rect> pane_shape;
   std::vector<gfx::Rect> pane_input_shape;
   bool pane_visible = false;
-  linux_window_corners::Corners pane_radii = linux_window_corners::kPageCardCorners;
+  desktop_window_corners::Corners pane_radii = desktop_window_corners::kPageCardCorners;
   std::string claim = "claim";
   uint64_t renderer_generation = 1;
   int resets = 0;
@@ -438,11 +427,13 @@ class ShellHostView : public views::View {
   ShellHostView();
   ~ShellHostView();
   void LayoutPane(TabBinding* binding);
+  std::vector<TabBinding*> forgotten;
+  void ForgetClosedTab(TabBinding* binding) { forgotten.push_back(binding); }
   void OnDevToolsDockChanged(content::WebContents* inspected, content::WebContents* devtools);
   void HideDevToolsViewport(TabBinding* binding);
   void Restack() { restacks++; }
   void ClipPaneView(TabBinding* binding, views::WebView* view);
-  void ClipViewport(views::WebView* view, const linux_window_corners::Corners& own) {
+  void ClipViewport(views::WebView* view, const desktop_window_corners::Corners& own) {
     clipped.push_back(view);
     clipped_radii.push_back(own);
     if (auto* viewport = dynamic_cast<ViewportView*>(view)) {
@@ -514,7 +505,7 @@ class ShellHostView : public views::View {
   uint64_t renderer_generation_ = 1;
   int restacks = 0;
   std::vector<views::WebView*> clipped;
-  std::vector<linux_window_corners::Corners> clipped_radii;
+  std::vector<desktop_window_corners::Corners> clipped_radii;
   base::WeakPtrFactory<ShellHostView> weak{this};
 };
 

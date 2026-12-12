@@ -12,28 +12,32 @@ const OPENERS = new Set<string>(MENU_OPENERS);
 
 const DEFINITIONS: readonly string[] = OPENER_DEFINITIONS;
 
-const OPAQUE_WRAPPERS = new Set(["TabsMenuTrigger", "PressMenu", "MoreMenu"]);
+const OPAQUE_WRAPPERS = new Set(["TabsMenuTrigger", "AddressMenuTrigger", "BrowsingPlusMenuTrigger", "PressMenu", "MoreMenu"]);
 
 const SITES: Record<string, Over[]> = {
+  "browsing/addressMenu.tsx": ["page", "page", "page", "page"],
   "browsing/BottomBar.tsx": ["page"],
   "browsing/BrowsingScreen.tsx": ["page", "page"],
-  "browsing/FloatingBar.tsx": ["page"],
+  "browsing/FloatingBar.tsx": ["page", "page"],
+  "browsing/HostPill.tsx": ["page"],
   "browsing/MaterialPageMenu.tsx": ["sheet"],
   "browsing/PageMenu.tsx": ["sheet"],
   "browsing/PageMenuWords.tsx": ["sheet"],
   "browsing/PageRequests.tsx": ["card", "page"],
+  "browsing/PersistentMaterialBar.tsx": ["page"],
   "browsing/ReaderView.tsx": ["page", "page"],
   "browsing/tabsMenu.tsx": ["page", "page"],
   "duo/DuoBrowsing.tsx": ["page"],
-  "duo/DuoSidebar.tsx": ["page", "page", "card", "page", "page", "page"],
-  "library/ExpoLibrary.tsx": ["system", "system", "system", "system"],
+  "duo/DuoSidebar.tsx": ["page", "page", "card", "page", "page", "page", "page"],
+  "library/ExpoLibrary.tsx": ["system", "system", "system", "system", "system"],
   "library/LibraryView.tsx": ["sheet", "sheet", "card"],
   "library/MaterialLibrary.tsx": ["sheet"],
   "search/MaterialSearchView.tsx": ["page"],
+  "search/NewTabPins.tsx": ["page"],
   "search/SearchTray.tsx": ["page"],
   "search/StartPage.tsx": ["frostable"],
   "search/StartScreen.tsx": ["frostable"],
-  "settings/BlockingPages.tsx": ["card", "card"],
+  "settings/BlockingPages.tsx": ["card", "card", "card"],
   "settings/DataPages.tsx": ["card"],
   "settings/SettingsKit.tsx": ["sheet"],
   "sync/ExpoSpaces.tsx": ["system", "system"],
@@ -44,14 +48,14 @@ const SITES: Record<string, Over[]> = {
   "tabs/ChromeButtons.tsx": ["frostable"],
   "tabs/ContainedDeck.tsx": ["frostable"],
   "tabs/DeckBottomBar.tsx": ["frostable", "frostable"],
-  "tabs/DeckCard.tsx": ["frostable", "frostable", "frostable"],
+  "tabs/DeckCard.tsx": ["frostable", "frostable", "frostable", "frostable"],
   "tabs/DeckHeader.tsx": ["frostable", "frostable"],
   "tabs/ExpoArchive.tsx": ["system", "system"],
   "tabs/MaterialDeckCard.tsx": ["frostable"],
   "tabs/MaterialDeckChrome.tsx": ["frostable", "frostable"],
   "tabs/TabDeck.tsx": ["frostable", "frostable", "frostable", "card", "frostable"],
   "tabs/TabGrid.tsx": ["frostable"],
-  "ui/MaterialBottomBar.tsx": ["page", "page", "page"],
+  "ui/MaterialBottomBar.tsx": ["page", "page", "page", "page"],
 };
 
 function sources(dir: string): string[] {

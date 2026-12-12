@@ -6,12 +6,14 @@ export type SourceTab = { id: string; url: string; title: string; favicon: strin
 
 export type SourceBookmark = { url: string; title: string; favicon: string | null };
 
-export type Sources = { tabs: SourceTab[]; history: HistoryRow[]; bookmarks: SourceBookmark[] };
+export type Sources = { tabs: SourceTab[]; history: readonly HistoryRow[]; bookmarks: readonly SourceBookmark[] };
 
-export const buildSources = (openTabs: readonly BrowserTab[], history: readonly HistoryRow[], bookmarks: readonly SourceBookmark[] = []): Sources => ({
+const NO_BOOKMARKS: readonly SourceBookmark[] = [];
+
+export const buildSources = (openTabs: readonly BrowserTab[], history: readonly HistoryRow[], bookmarks: readonly SourceBookmark[] = NO_BOOKMARKS): Sources => ({
   tabs: openTabs.filter((tab) => !tab.isPrivate).map((tab) => ({ id: tab.id, url: tab.url, title: tab.title, favicon: tab.faviconUrl })),
-  history: [...history],
-  bookmarks: [...bookmarks],
+  history,
+  bookmarks,
 });
 
 export const RECENT_SEARCH_LIMIT = 3;
@@ -27,6 +29,20 @@ export function recentSearches(rows: readonly HistoryRow[], limit = RECENT_SEARC
     queries.push(query);
   }
   return queries;
+}
+
+export const searchKey = (url: string) => searchQuery(url)?.toLowerCase() ?? null;
+
+export function searchesByQuery(rows: readonly HistoryRow[]): Map<string, string[]> {
+  const byQuery = new Map<string, string[]>();
+  for (const row of rows) {
+    const query = searchKey(row.url);
+    if (!query) continue;
+    const urls = byQuery.get(query);
+    if (urls) urls.push(row.url);
+    else byQuery.set(query, [row.url]);
+  }
+  return byQuery;
 }
 
 export const sourcesKey = (listing: number, historyRevision: number, syncRevision = 0) => `${listing}:${historyRevision}:${syncRevision}`;

@@ -1,0 +1,460 @@
+use std::time::Duration;
+
+use ardia_state::settings::SettingsPatch;
+use ardia_state::{Action, TabId};
+use ardia_theme::layout::panel;
+use gpui::{
+    AppContext as _, Bounds, Corners, Hsla, NativeViewId, Pixels, Rgba, ScaledPixels,
+    TestAppContext, point, px,
+};
+
+use super::support::{Browser, handle_of};
+use crate::host_data::{ExtensionPopupView, SidePanelView};
+use crate::sidebar::motion_clock;
+
+fn settle(browser: &Browser, cx: &mut TestAppContext) {
+    for _ in 0..4 {
+        motion_clock::advance(Duration::from_millis(400));
+        cx.executor().advance_clock(Duration::from_millis(400));
+        browser.redraw(cx);
+    }
+}
+
+fn popup(size: (f32, f32)) -> ExtensionPopupView {
+    ExtensionPopupView {
+        extension_id: "a".into(),
+        name: "Alpha".into(),
+        view: Some(handle_of(0x5000)),
+        size,
+        sized: true,
+    }
+}
+
+fn hosted(browser: &Browser, cx: &mut TestAppContext, slot: &str) -> NativeViewId {
+    let slot = TabId::new(slot);
+    let owner = browser.handle.window_id();
+    browser
+        .handle
+        .read_with(cx, |view, cx| {
+            view.popup_natives
+                .view_of(&slot, owner, cx)
+                .map(|native| native.id())
+        })
+        .expect("open")
+        .expect("the extension view is attached")
+}
+
+fn reaches(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    at: gpui::Point<Pixels>,
+) -> Option<NativeViewId> {
+    cx.hit_test_native_view(browser.handle.into(), at)
+}
+
+fn assert_clipped_to(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    slot: &str,
+    body: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    case: &str,
+) {
+    let view = hosted(browser, cx, slot);
+    assert_eq!(
+        reaches(browser, cx, body.center()),
+        Some(view),
+        "{case}: the view still takes input in its middle"
+    );
+    let slot = TabId::new(slot);
+    assert_eq!(
+        browser
+            .handle
+            .read_with(cx, |view, cx| view.popup_natives.corners(&slot, cx))
+            .expect("open"),
+        Some(corners),
+        "{case}: the platform clips the view to the card's corners"
+    );
+    let (rounds_visible_clip, hole, scale) = painted_hole(browser, cx, view);
+    assert!(
+        rounds_visible_clip,
+        "{case}: GPUI rounds the hole it cuts for the view"
+    );
+    assert_eq!(
+        hole,
+        corners.scale(scale),
+        "{case}: the hole GPUI cuts follows the card's corners"
+    );
+}
+
+fn painted_hole(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    view: NativeViewId,
+) -> (bool, Corners<ScaledPixels>, f32) {
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let painted = window
+            .rendered_scene()
+            .attached_native_views()
+            .find(|painted| painted.id == view)
+            .map(|painted| (painted.round_visible_clip, painted.hole_corner_radii))
+            .expect("the extension view is painted");
+        (painted.0, painted.1, window.scale_factor())
+    })
+    .expect("open")
+}
+
+fn popup_body(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
+    let card = browser
+        .bounds(cx, "extension-popup")
+        .expect("the popup shows");
+    let border = px(0.5);
+    Bounds::from_corners(
+        point(card.left() + border, card.top() + border),
+        point(card.right() - border, card.bottom() - border),
+    )
+}
+
+#[gpui::test]
+fn an_extension_popup_clips_its_page_to_the_card_corners_as_it_resizes(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    let corners = Corners::all(crate::scale::px(panel::RADIUS));
+    for size in [(320.0, 480.0), (520.0, 220.0), (180.0, 600.0)] {
+        browser
+            .host
+            .set_extension_popup(browser.window.clone(), Some(popup(size)));
+        settle(&browser, cx);
+        let body = popup_body(&browser, cx);
+        assert_clipped_to(
+            &browser,
+            cx,
+            "extension-popup",
+            body,
+            corners,
+            &format!("popup {size:?}"),
+        );
+    }
+    motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn an_extension_side_panel_clips_its_page_to_the_card_bottom_corners(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    browser.host.set_side_panel(
+        browser.window.clone(),
+        Some(SidePanelView {
+            extension_id: "a".into(),
+            title: "Alpha".into(),
+            icon: None,
+            view: Some(handle_of(0x6000)),
+        }),
+    );
+    settle(&browser, cx);
+    let radius = browser
+        .handle
+        .read_with(cx, |view, _| {
+            view.chrome_layout().expect("laid out").frame.radius
+        })
+        .expect("open");
+    assert!(radius > 2.0, "the default page frame rounds its card");
+    let card = browser
+        .bounds(cx, "extension-side-panel")
+        .expect("the side panel shows");
+    let header = px(crate::popovers::side_panel::HEADER + 0.5);
+    let body = Bounds::from_corners(
+        point(card.left(), card.top() + header),
+        point(card.right(), card.bottom()),
+    );
+    let corners = Corners {
+        bottom_right: crate::scale::px(radius),
+        bottom_left: crate::scale::px(radius),
+        ..Default::default()
+    };
+    assert_clipped_to(
+        &browser,
+        cx,
+        "extension-side-panel",
+        body,
+        corners,
+        "side panel",
+    );
+    motion_clock::run_freely();
+}
+
+fn same_colour_whatever_the_fade(painted: Hsla, wanted: Hsla) -> bool {
+    let (painted, wanted) = (Rgba::from(painted), Rgba::from(wanted));
+    [
+        (painted.r, wanted.r),
+        (painted.g, wanted.g),
+        (painted.b, wanted.b),
+    ]
+    .iter()
+    .all(|(a, b)| (a - b).abs() < 0.01)
+}
+
+struct SidePanelLayers {
+    header: Vec<Hsla>,
+    body: Vec<Hsla>,
+}
+
+fn side_panel_layers(browser: &Browser, cx: &mut TestAppContext) -> Option<SidePanelLayers> {
+    let card = browser.bounds(cx, "extension-side-panel")?;
+    let header = crate::popovers::side_panel::HEADER;
+    let x = f32::from(card.right()) - f32::from(card.size.width) / 4.0;
+    let header_y = f32::from(card.top()) + header / 2.0;
+    let body_top = f32::from(card.top()) + header + 0.5;
+    let body_y = (body_top + f32::from(card.bottom())) / 2.0;
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let quads = window.painted_quads();
+        let covering = |y: f32| -> Vec<Hsla> {
+            let at = point(ScaledPixels(x * scale), ScaledPixels(y * scale));
+            let mut layers: Vec<_> = quads
+                .iter()
+                .filter(|quad| quad.bounds.contains(&at) && quad.content_mask.bounds.contains(&at))
+                .filter_map(|quad| Some((quad.order, quad.background.as_solid()?)))
+                .filter(|(_, fill)| fill.a > 0.0)
+                .collect();
+            layers.sort_by_key(|(order, _)| *order);
+            layers.into_iter().map(|(_, fill)| fill).collect()
+        };
+        SidePanelLayers {
+            header: covering(header_y),
+            body: covering(body_y),
+        }
+    })
+    .ok()
+}
+
+fn set_appearance(browser: &Browser, cx: &mut TestAppContext, appearance: &str) -> Hsla {
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", appearance),
+            from_sync: false,
+        },
+    );
+    settle(browser, cx);
+    browser.view(cx, |view| view.look.p.card)
+}
+
+fn open_side_panel(browser: &Browser, raw: usize) {
+    browser.host.set_side_panel(
+        browser.window.clone(),
+        Some(SidePanelView {
+            extension_id: "a".into(),
+            title: "Alpha".into(),
+            icon: None,
+            view: Some(handle_of(raw)),
+        }),
+    );
+}
+
+fn page_background(browser: &Browser, cx: &mut TestAppContext, slot: &str) -> Hsla {
+    let page = hosted(browser, cx, slot);
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window
+            .rendered_scene()
+            .attached_native_views()
+            .find(|painted| painted.id == page)
+            .map(|painted| painted.background)
+    })
+    .expect("open")
+    .expect("the extension's page is painted")
+}
+
+#[gpui::test]
+fn a_dark_side_panel_never_shows_white_behind_its_page_as_it_slides(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    let card = set_appearance(&browser, cx, "dark");
+    assert!(
+        !same_colour_whatever_the_fade(card, gpui::white()),
+        "the dark palette's card isn't white"
+    );
+    open_side_panel(&browser, 0x7000);
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(75));
+    cx.executor().advance_clock(Duration::from_millis(75));
+    browser.redraw(cx);
+    let sliding = side_panel_layers(&browser, cx).expect("the panel paints while it slides");
+    let panel_layer = sliding
+        .header
+        .last()
+        .copied()
+        .expect("the card paints behind its header");
+    assert!(
+        same_colour_whatever_the_fade(panel_layer, card),
+        "the card behind the header is the card colour, not {panel_layer:?}"
+    );
+    assert!(
+        !same_colour_whatever_the_fade(panel_layer, gpui::white()),
+        "the card is never white in dark mode"
+    );
+    assert_eq!(
+        sliding.body, sliding.header,
+        "the body has the same single card layer as the header, so it is never darker or white"
+    );
+    settle(&browser, cx);
+    let behind_page = page_background(&browser, cx, "extension-side-panel");
+    assert_eq!(
+        behind_page, card,
+        "the colour shown where the page lags is the card colour"
+    );
+    motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn an_open_side_panel_follows_the_appearance_behind_its_page(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    let dark = set_appearance(&browser, cx, "dark");
+    open_side_panel(&browser, 0x8000);
+    settle(&browser, cx);
+    let light = set_appearance(&browser, cx, "light");
+    assert!(
+        !same_colour_whatever_the_fade(light, dark),
+        "the light and dark cards differ"
+    );
+    let behind_page = page_background(&browser, cx, "extension-side-panel");
+    assert_eq!(
+        behind_page, light,
+        "after switching to light with the panel open, the colour where its page lags is the light card"
+    );
+    motion_clock::run_freely();
+}
+
+fn popup_body_fills(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+) -> Vec<(Hsla, Bounds<ScaledPixels>)> {
+    let card = browser
+        .bounds(cx, "extension-popup")
+        .expect("the popup shows");
+    let body = popup_body(browser, cx);
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let within = |a: ScaledPixels, inner: Pixels, outer: Pixels| {
+            let a = a.0 / scale;
+            let (low, high) = (
+                f32::from(inner).min(f32::from(outer)),
+                f32::from(inner).max(f32::from(outer)),
+            );
+            low - 1.0 <= a && a <= high + 1.0
+        };
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| {
+                within(quad.bounds.origin.x, body.left(), card.left())
+                    && within(quad.bounds.origin.y, body.top(), card.top())
+                    && within(quad.bounds.size.width, body.size.width, card.size.width)
+                    && within(quad.bounds.size.height, body.size.height, card.size.height)
+            })
+            .filter_map(|quad| {
+                let fill = quad.background.as_solid().filter(|fill| fill.a > 0.0)?;
+                Some((fill, quad.bounds.intersect(&quad.content_mask.bounds)))
+            })
+            .collect()
+    })
+    .expect("open")
+}
+
+fn open_popup(browser: &Browser, raw: usize) {
+    browser.host.set_extension_popup(
+        browser.window.clone(),
+        Some(ExtensionPopupView {
+            view: Some(handle_of(raw)),
+            ..popup((320.0, 480.0))
+        }),
+    );
+}
+
+fn assert_one_card_layer(fills: &[(Hsla, Bounds<ScaledPixels>)], card: Hsla, case: &str) {
+    assert!(!fills.is_empty(), "{case}: the popup fills behind its page");
+    for (fill, _) in fills {
+        assert!(
+            same_colour_whatever_the_fade(*fill, card),
+            "{case}: the popup behind its page is the card colour, not {fill:?}"
+        );
+    }
+    for (at, (_, tile)) in fills.iter().enumerate() {
+        for (_, other) in &fills[at + 1..] {
+            let shared = tile.intersect(other).size;
+            assert!(
+                shared.width.0 * shared.height.0 < 1.0,
+                "{case}: no pixel behind the popup's page is filled twice, so a translucent card isn't stacked: {tile:?} overlaps {other:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn a_dark_extension_popup_never_shows_white_behind_its_page(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    let card = set_appearance(&browser, cx, "dark");
+    assert!(
+        !same_colour_whatever_the_fade(card, gpui::white()),
+        "the dark palette's card isn't white"
+    );
+    open_popup(&browser, 0x9000);
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(60));
+    cx.executor().advance_clock(Duration::from_millis(60));
+    browser.redraw(cx);
+    assert_one_card_layer(&popup_body_fills(&browser, cx), card, "rising");
+    settle(&browser, cx);
+    let fills = popup_body_fills(&browser, cx);
+    assert_one_card_layer(&fills, card, "settled");
+    assert!(
+        fills.iter().all(|(fill, _)| *fill == card),
+        "once shown, the popup paints the card itself, not {fills:?}"
+    );
+    assert_eq!(
+        page_background(&browser, cx, "extension-popup"),
+        card,
+        "the colour shown where the popup's page lags is the card colour"
+    );
+    motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn an_open_extension_popup_follows_the_appearance_behind_its_page(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    let dark = set_appearance(&browser, cx, "dark");
+    open_popup(&browser, 0xa000);
+    settle(&browser, cx);
+    assert_eq!(page_background(&browser, cx, "extension-popup"), dark);
+    let light = set_appearance(&browser, cx, "light");
+    assert!(
+        !same_colour_whatever_the_fade(light, dark),
+        "the light and dark cards differ"
+    );
+    assert_one_card_layer(&popup_body_fills(&browser, cx), light, "light");
+    assert_eq!(
+        page_background(&browser, cx, "extension-popup"),
+        light,
+        "after switching to light with the popup open, the colour where its page lags is the light card"
+    );
+    let dark_again = set_appearance(&browser, cx, "dark");
+    assert_eq!(dark_again, dark);
+    assert_one_card_layer(&popup_body_fills(&browser, cx), dark, "dark again");
+    assert_eq!(
+        page_background(&browser, cx, "extension-popup"),
+        dark,
+        "switching back to dark with the popup open brings the dark card back behind its page"
+    );
+    motion_clock::run_freely();
+}

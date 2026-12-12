@@ -1,8 +1,8 @@
 package com.ardia.browser
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.view.View
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -33,6 +33,7 @@ interface Page : AutoCloseable {
     val find: StateFlow<FindResult?>
     val fullscreen: StateFlow<FullscreenVideo?>
     val events: SharedFlow<PageEvent>
+    val scrollRevision: StateFlow<Long> get() = NO_SCROLL_REVISION
 
     fun load(url: String)
 
@@ -60,18 +61,23 @@ interface Page : AutoCloseable {
 
     fun setDesktopSite(enabled: Boolean)
 
-    fun download(url: String)
+    fun download(url: String, fileName: String? = null)
 
     suspend fun readableContent(): ReadableContent
 
-    suspend fun snapshot(maxWidth: Int = SNAPSHOT_WIDTH, windowCopy: Boolean = true): Bitmap?
+    suspend fun snapshot(maxWidth: Int = SNAPSHOT_WIDTH, windowCopy: Boolean = true): Capture?
 
     suspend fun sampleTone(topInset: Int, bottomInset: Int): PageTone?
+
+    suspend fun awaitToneSettled(): Boolean = true
+
+    suspend fun awaitToneRetryAfterTouch(startedAt: Long): Boolean = false
 
     fun saveState(): ByteArray?
 
     companion object {
         const val SNAPSHOT_WIDTH = 600
+        private val NO_SCROLL_REVISION: StateFlow<Long> = MutableStateFlow(0L)
     }
 }
 

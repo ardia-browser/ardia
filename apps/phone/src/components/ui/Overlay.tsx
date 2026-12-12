@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { StyleSheet, View, type ViewInstance } from "react-native";
+import { Platform, StyleSheet, View, type ViewInstance } from "react-native";
+
+import { DesignProvider, useDesign } from "./design";
 
 export type WindowRect = { x: number; y: number; width: number; height: number };
 
@@ -17,6 +19,7 @@ type Overlay = {
 };
 
 const OverlayContext = createContext<Overlay | null>(null);
+const DrawnOverlayContext = createContext(false);
 
 const LeavingContext = createContext<{ leaving: boolean; left: () => void }>({ leaving: false, left: () => undefined });
 
@@ -112,7 +115,7 @@ export function OverlayHost({ children }: { children: ReactNode }) {
   return (
     <OverlayContext.Provider value={overlay}>
       <View testID="overlayCovered" style={styles.content} collapsable={false} importantForAccessibility={covered ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={covered}>
-        {children}
+        <DrawnOverlayContext.Provider value={Platform.OS === "android" && layers.length > 0}>{children}</DrawnOverlayContext.Provider>
       </View>
       <View ref={root} style={StyleSheet.absoluteFill} pointerEvents="box-none" collapsable={false}>
         {layers.map((layer) => (
@@ -127,11 +130,12 @@ export function OverlayHost({ children }: { children: ReactNode }) {
 
 export function Portal({ exitMs = 0, children }: { exitMs?: number; children: ReactNode }) {
   const overlay = useContext(OverlayContext);
+  const [design] = useState(useDesign());
   const [id] = useState(() => ++nextId);
   const leaveAfter = useRef(exitMs);
   leaveAfter.current = exitMs;
   useLayoutEffect(() => {
-    overlay?.show(id, children);
+    overlay?.show(id, <DesignProvider design={design}>{children}</DesignProvider>);
   });
   useLayoutEffect(
     () => () => {
@@ -142,6 +146,8 @@ export function Portal({ exitMs = 0, children }: { exitMs?: number; children: Re
   );
   return overlay ? null : <>{children}</>;
 }
+
+export const useDrawnOverlay = () => useContext(DrawnOverlayContext);
 
 export function useOverlayCovered() {
   const overlay = useContext(OverlayContext);

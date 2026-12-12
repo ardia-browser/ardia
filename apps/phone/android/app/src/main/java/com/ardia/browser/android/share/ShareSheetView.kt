@@ -32,12 +32,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -183,6 +188,7 @@ private fun ShareActions(model: ShareSheetModel) {
                 onClick = model::openInArdia,
             )
         }
+        if (model.shareSpaces.size > 1) ShareSpacePicker(model)
         val targets = model.sendTargets
         if (targets.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.tight)) {
@@ -210,6 +216,28 @@ private fun ShareActions(model: ShareSheetModel) {
     }
 }
 
+@Composable
+private fun ShareSpacePicker(model: ShareSheetModel) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = model.shareSpaces.firstOrNull { it.id == model.selectedSpaceId }
+    Box {
+        ShareGroup {
+            ShareRow(
+                title = stringResource(R.string.share_space, selected?.name.orEmpty()),
+                icon = ArdiaSymbols.chevronDown,
+            ) { expanded = true }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            model.shareSpaces.forEach { space ->
+                DropdownMenuItem(text = { Text(space.name) }, onClick = {
+                    model.selectSpace(space.id)
+                    expanded = false
+                })
+            }
+        }
+    }
+}
+
 private fun deviceIcon(device: SystemDevice): ImageVector = if (device.isMac) ArdiaSymbols.laptopcomputer else ArdiaSymbols.iphone
 
 object ShareRowLayout {
@@ -233,7 +261,7 @@ private fun ShareRow(title: String, icon: ImageVector, modifier: Modifier = Modi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(ShareRowLayout.tile).clip(RoundedCornerShape(8.dp)).background(Palette.formAccent.current),
+            Modifier.size(ShareRowLayout.tile).clip(RoundedCornerShape(Radius.concentric(Radius.card, Spacing.page))).background(Palette.formAccent.current),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp), tint = Color.White)

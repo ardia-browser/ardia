@@ -41,7 +41,7 @@ export const nativePaths = [
   "packages/phone/expo-module.config.json",
   "apps/phone/pnpm-lock.yaml",
   "apps/phone/pnpm-workspace.yaml",
-  "patches",
+  "apps/phone/patches",
 ];
 
 export class BundleRefused extends Error {}
@@ -181,6 +181,6 @@ function main(argv: string[]): number {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
   process.exit(main(process.argv.slice(2)));
 }

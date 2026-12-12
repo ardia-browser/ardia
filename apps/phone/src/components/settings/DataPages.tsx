@@ -1,16 +1,18 @@
-import { useState } from "react";
-import { haptics } from "../../state/app/haptics";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { appVersion, clearBrowsingData, openFromSettings, websiteDataClearsByTime } from "../../state/settings/actions";
-import { popSettings, pushSettings } from "../../state/settings/nav";
+import { popSettings, popSettingsIf, pushSettings } from "../../state/settings/nav";
 import { CLEAR_RANGES, clearChoice, clearFooter, clearIsEmpty, clearMessage, clearTitle, type ClearRange } from "../../state/settings/settingsRules";
-import { AppIcon, appIconLayout, ConfirmSheet, font, settingsLayout, space, Symbol, useTheme, type Confirmation, type SymbolName, Tappable } from "../ui";
+import { AppIcon, appIconLayout, ConfirmSheet, font, settingsLayout, space, Symbol, useTheme, type Confirmation, type SymbolName, Press } from "../ui";
 import { copy } from "../../lib/platformCopy";
 import { libraryCredits } from "../../state/settings/libraryCredits";
+import { talkToMeOffered } from "../../state/browseForMe/talkToMe";
 import { ButtonRow, Divider, Group, NavRow, PickerRow, SettingsPage, ToggleRow, ValueRow } from "./SettingsKit";
 import { destinationWords } from "../../lib/sharedWords";
+import { updateRow } from "../../lib/appUpdate";
+import { appUpdatesOffered, markUpdateSeen, openUpdate, pollDownloadProgress, refreshDownload, showingUpdateRow, useAppUpdate } from "../../state/appUpdate/store";
 
-export function ClearDataPage({ onBack = popSettings }: { onBack?: () => void }) {
+export function ClearDataPage({ onBack = () => popSettingsIf("clearData") }: { onBack?: () => void }) {
   const [range, setRange] = useState<ClearRange>("today");
   const [history, setHistory] = useState(true);
   const [cache, setCache] = useState(true);
@@ -18,12 +20,16 @@ export function ClearDataPage({ onBack = popSettings }: { onBack?: () => void })
   const [archive, setArchive] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => {
+    mounted.current = false;
+  }, []);
   const choice = clearChoice(history, cache, cookies, archive, range);
   const [byTime] = useState(websiteDataClearsByTime);
   const clear = async () => {
-    haptics.warning();
     setClearing(true);
     await clearBrowsingData(choice, range);
+    if (!mounted.current) return;
     setClearing(false);
     onBack();
   };
@@ -56,13 +62,41 @@ function LinkRow({ title, icon, url, divider }: { title: string; icon: SymbolNam
   const theme = useTheme();
   return (
     <View>
-      <Pressable accessibilityRole="link" accessibilityHint="Opens in a new tab" onPress={() => openFromSettings(url)} style={({ pressed }) => [styles.row, pressed ? { backgroundColor: theme.rowHighlight } : null]}>
+      <Press kind="row" accessibilityRole="link" accessibilityHint="Opens in a new tab" onPress={() => openFromSettings(url)} style={styles.row}>
         <Symbol name={icon} size={22} color={theme.formAccent} />
         <Text style={[font.body, styles.fill, { color: theme.label }]}>{title}</Text>
         <Symbol name="arrowUpForward" size={13} color={theme.tertiaryLabel} />
-      </Pressable>
+      </Press>
       {divider ? <Divider inset={settingsLayout.rowInset + 22 + space.m} /> : null}
     </View>
+  );
+}
+
+const PROGRESS_POLL_MS = 1000;
+
+function UpdateGroup() {
+  const status = useAppUpdate((s) => s.status);
+  const offer = useAppUpdate((s) => s.offer);
+  const handoff = useAppUpdate((s) => s.handoff);
+  const progress = useAppUpdate((s) => s.progress);
+  const row = updateRow(status, offer, handoff, progress);
+  useEffect(() => {
+    void refreshDownload(false);
+    return showingUpdateRow();
+  }, []);
+  useEffect(() => {
+    if (offer) markUpdateSeen();
+  }, [offer, status]);
+  useEffect(() => {
+    if (handoff !== "downloading") return;
+    void pollDownloadProgress();
+    const timer = setInterval(() => void pollDownloadProgress(), PROGRESS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [handoff]);
+  return (
+    <Group>
+      <NavRow title={row.title} icon="arrowDownCircle" detail={row.detail} value={row.actionLabel} valueActs chevron={false} onPress={() => void openUpdate()} />
+    </Group>
   );
 }
 
@@ -79,6 +113,7 @@ export function AboutPage() {
           <Text style={[font.subheadline, { color: theme.secondaryLabel }]}>{appVersion()}</Text>
         </View>
       </View>
+      {appUpdatesOffered() ? <UpdateGroup /> : null}
       <Group footer={copy().privacy}>
         <LinkRow title="ardia.dev" icon="globe" url="https://ardia.dev" divider />
         <LinkRow title="Release Notes" icon="sparkles" url="https://ardia.dev/release-notes" divider />
@@ -91,8 +126,13 @@ export function AboutPage() {
   );
 }
 
+const ARDIA_SOURCE = "https://github.com/ardia-browser/ardia";
+
+const macBrowserCredits = (use: string | null) => (use ? [{ name: "Ardia for Mac", use, license: "GNU General Public License 3.0", url: ARDIA_SOURCE }] : []);
+
 export const dataCredits = () => [
-  { name: "Ardia", use: copy().ardiaCredit, license: "Apache License 2.0", url: "https://github.com/ardia-browser/ardia" },
+  { name: "Ardia", use: "This app.", license: "Apache License 2.0", url: ARDIA_SOURCE },
+  ...macBrowserCredits(copy().macBrowserCredit),
   { name: "EasyList", use: "The list behind Block Ads.", license: "CC BY-SA 3.0 or GPLv3", url: "https://easylist.to" },
   { name: "EasyPrivacy", use: "The list behind Block Trackers.", license: "CC BY-SA 3.0 or GPLv3", url: "https://easylist.to" },
   { name: "Fanboy’s Cookie Monster List", use: "The list behind Block Cookie Banners.", license: "CC BY-SA 3.0 or GPLv3", url: "https://secure.fanboy.co.nz" },
@@ -113,21 +153,26 @@ export function LicensesPage() {
           </View>
           <Divider />
           <ValueRow title="License" value={credit.license} divider />
-          <Tappable kind="row" role="link" label={credit.url.replace(/^https:\/\//, "")} onPress={() => openFromSettings(credit.url)} style={styles.row}>
+          <Press kind="row" role="link" label={credit.url.replace(/^https:\/\//, "")} onPress={() => openFromSettings(credit.url)} style={styles.row}>
             <Text style={[font.body, { color: theme.formAccent }]} numberOfLines={1}>
               {credit.url.replace(/^https:\/\//, "")}
             </Text>
-          </Tappable>
+          </Press>
         </Group>
       ))}
+      {talkToMeOffered() ? (
+        <Group>
+          <NavRow title="Talk to Me’s Engine" detail="The licenses of the Rust crates Phonon links" onPress={() => pushSettings({ page: "talkToMeNotices" })} />
+        </Group>
+      ) : null}
       <Group header="Code in This App">
         {LIBRARY_CREDITS.map((credit, index) => (
           <View key={`${credit.name}@${credit.detail}`}>
-            <Pressable
+            <Press kind="row"
               accessibilityRole="link"
               accessibilityLabel={`${credit.name}, ${credit.license}`}
               onPress={() => openFromSettings(credit.url)}
-              style={({ pressed }) => [styles.library, pressed ? { backgroundColor: theme.rowHighlight } : null]}
+              style={styles.library}
             >
               <View style={styles.fill}>
                 <Text style={[font.body, { color: theme.label }]} numberOfLines={1}>
@@ -138,7 +183,7 @@ export function LicensesPage() {
                 </Text>
               </View>
               <Text style={[font.footnote, { color: theme.secondaryLabel }]}>{credit.license}</Text>
-            </Pressable>
+            </Press>
             {credit.notice ? <Text style={[font.caption, styles.notice, { color: theme.secondaryLabel }]}>{credit.notice}</Text> : null}
             {index < LIBRARY_CREDITS.length - 1 ? <Divider /> : null}
           </View>

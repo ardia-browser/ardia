@@ -2,14 +2,16 @@ import { useRef, type ReactNode, type Ref } from "react";
 import { StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { actionWords } from "../../lib/sharedWords";
-import { haptics } from "../../state/app/haptics";
 import { newTab } from "../../state/browse/store";
-import { useNavigation, usePageTone } from "../../state/browse/hooks";
+import { useNavigation, usePageInsecure, usePageTone } from "../../state/browse/hooks";
 import { editPageQuery, menuBack, menuForward, menuReload, menuStop, openPageMenu, shareCurrentPage } from "../../state/page/actions";
 import { useIncognito, useSelectedTab } from "../../state/tabs/hooks";
 import { isSyncableUrl, type BrowserTab } from "../../state/tabs/tabModels";
-import { shownTone } from "../../lib/pageTone";
-import { capsule, chromeInk, controlRadius, ChromeSurface, floatingBarLayout, iconRoles, isDarkColor, PressInPlace, rolesFor, smoothCorners, Symbol, Tappable, useTheme, type SymbolName } from "../ui";
+import { shownTone, toolbarIsDark } from "../../lib/pageTone";
+import { usePreferences } from "../../state/settings/hooks";
+import { capsule, controlRadius, floatingBarLayout, iconRoles, isDarkColor, PlateSymbol, PressInPlace, smoothCorners, Symbol, Press, useDesign, useSurfaceInk, useTheme, type SymbolName } from "../ui";
+import { PressedGlyph } from "../ui/PressInPlace";
+import { ChromeGlass } from "../browsing/ChromeGlass";
 import { AddressFace } from "../browsing/AddressFace";
 import { barAddress } from "../browsing/FloatingBar";
 import { openPageMenuFrom } from "../browsing/pageMenuOpener";
@@ -27,8 +29,10 @@ export function useToolbarDark(tab: BrowserTab | null): boolean {
   const incognito = useIncognito();
   const tone = usePageTone(tab?.id ?? null);
   const failed = useNavigation(tab?.id ?? null, (n) => n?.failure != null);
+  const design = useDesign();
+  const matchesPage = usePreferences((p) => p.barMatchesPage);
   const top = tab && !failed ? shownTone(tone, tab.themeColorHex).top : null;
-  return top ? isDarkColor(top) : incognito || theme.dark;
+  return toolbarIsDark({ design, matchesPage, toneTop: top, topDark: top ? isDarkColor(top) : false, incognito, themeDark: theme.dark });
 }
 
 export function DuoToolbar({ showsAddress, sidebarShown, sidebar, onToggleSidebar }: Props) {
@@ -69,22 +73,24 @@ export function DuoToolbar({ showsAddress, sidebarShown, sidebar, onToggleSideba
 }
 
 function RoundButton({ icon, label, dark, incognito, enabled, onPress, buttonRef }: { icon: SymbolName; label: string; dark: boolean; incognito: boolean; enabled: boolean; onPress: () => void; buttonRef?: Ref<ViewInstance> }) {
-  const roles = rolesFor(dark);
   return (
-    <PressInPlace ref={buttonRef} label={label} disabled={!enabled} onPress={onPress} onPressIn={haptics.barPress} style={styles.round}>
-      <ChromeSurface testID={`duoToolbar:${label}`} shape="rounded" cornerRadius={controlRadius(DUO.toolbarButton)} incognito={incognito} dark={dark} style={[styles.round, smoothCorners]}>
-        <Symbol name={icon} size={DUO.toolbarGlyph} color={enabled ? roles.foregroundPrimary : roles.foregroundTertiary} />
-      </ChromeSurface>
+    <PressInPlace ref={buttonRef} label={label} disabled={!enabled} onPress={onPress} dims="glyph" scales={false} round style={styles.round}>
+      <ChromeGlass testID={`duoToolbar:${label}`} shape="circle" cornerRadius={capsule(DUO.toolbarButton)} incognito={incognito} dark={dark} style={styles.round}>
+        <View pointerEvents="none">
+          <PressedGlyph>
+            <PlateSymbol name={icon} size={DUO.toolbarGlyph} role={enabled ? "foregroundPrimary" : "foregroundTertiary"} />
+          </PressedGlyph>
+        </View>
+      </ChromeGlass>
     </PressInPlace>
   );
 }
 
 function AddressCapsule({ tab, dark, sidebarShown, onToggleSidebar }: { tab: BrowserTab | null; dark: boolean; sidebarShown: boolean; onToggleSidebar: () => void }) {
-  const roles = rolesFor(dark);
   const toggle = (
-    <Tappable kind="icon" label={sidebarShown ? "Hide Sidebar" : "Show Sidebar"} onPress={onToggleSidebar} style={styles.sidebarButton}>
-      <Symbol name={iconRoles.sidebar} size={DUO.sidebarGlyph} color={roles.foregroundPrimary} />
-    </Tappable>
+    <Press kind="icon" label={sidebarShown ? "Hide Sidebar" : "Show Sidebar"} onPress={onToggleSidebar} style={styles.sidebarButton}>
+      <PlateSymbol name={iconRoles.sidebar} size={DUO.sidebarGlyph} role="foregroundPrimary" />
+    </Press>
   );
   return <DuoAddressField layout="toolbar" tab={tab} dark={dark} leading={toggle} onPress={tab ? editPageQuery : newTab} />;
 }
@@ -99,24 +105,25 @@ const ADDRESS_FACES = {
 export function DuoAddressField({ layout, tab, dark, leading, onPress }: { layout: DuoAddressLayout; tab: BrowserTab | null; dark: boolean; leading?: ReactNode; onPress: () => void }) {
   const face = ADDRESS_FACES[layout];
   const incognito = useTabPrivate(tab);
+  const insecure = usePageInsecure(tab?.id ?? null, tab?.url ?? null);
   const hit = layout === "toolbar" ? styles.hostButton : styles.sidebarFieldHit;
   return (
-    <ChromeSurface testID={face.testID} shape={face.shape} cornerRadius={face.corner} incognito={incognito} dark={dark} style={[layout === "toolbar" ? styles.address : styles.sidebarField, smoothCorners]}>
+    <ChromeGlass testID={face.testID} shape={face.shape} cornerRadius={face.corner} incognito={incognito} dark={dark} style={[layout === "toolbar" ? styles.address : styles.sidebarField, smoothCorners]}>
       {leading}
-      {tab ? <AddressFace address={barAddress(tab)} dark={dark} testIDPrefix="duo" style={hit} onPress={onPress} /> : <NewTabFace dark={dark} style={hit} onPress={onPress} />}
-    </ChromeSurface>
+      {tab ? <AddressFace address={barAddress(tab, insecure)} testIDPrefix="duo" style={hit} onPress={onPress} /> : <NewTabFace style={hit} onPress={onPress} />}
+    </ChromeGlass>
   );
 }
 
-function NewTabFace({ dark, style, onPress }: { dark: boolean; style: StyleProp<ViewStyle>; onPress: () => void }) {
-  const ink = dark ? chromeInk.dark : chromeInk.light;
+function NewTabFace({ style, onPress }: { style: StyleProp<ViewStyle>; onPress: () => void }) {
+  const ink = useSurfaceInk().chrome;
   return (
-    <Tappable testID="duoNewTab" kind="text" label={actionWords.newTab} onPress={onPress} style={style}>
+    <Press testID="duoNewTab" kind="text" label={actionWords.newTab} onPress={onPress} style={style}>
       <Symbol name={iconRoles.newTab} size={floatingBarLayout.siteIcon} color={ink.secondary} />
       <Text testID="duoHost" maxFontSizeMultiplier={floatingBarLayout.maxTextScale} numberOfLines={1} style={[styles.newTabLabel, { color: ink.secondary }]}>
         {actionWords.newTab}
       </Text>
-    </Tappable>
+    </Press>
   );
 }
 

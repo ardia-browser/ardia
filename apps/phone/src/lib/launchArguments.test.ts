@@ -42,11 +42,13 @@ test("numbers, whole numbers and steps parse as Compose's do", () => {
 });
 
 test("the motion captures only work in demo mode", () => {
-  const outside = parseLaunchArguments({ BrowsePagerFreeze: "0.4", BrowsePagerScript: true, BrowseLoadFreeze: "0.6" });
+  const outside = parseLaunchArguments({ BrowsePagerFreeze: "0.4", BrowsePagerScript: true, BrowseLoadFreeze: "0.6", BrowseJsStall: "200" });
   assert.equal(outside.pagerFreeze, null);
   assert.equal(outside.pagerScript, false);
   assert.equal(outside.loadFreeze, null);
-  const demo = parseLaunchArguments({ ArdiaDemo: "YES", BrowsePagerFreeze: "-0.4", BrowsePagerScript: "YES", BrowseLoadFreeze: "0.6" });
+  assert.equal(outside.jsStallMs, null);
+  const demo = parseLaunchArguments({ ArdiaDemo: "YES", BrowsePagerFreeze: "-0.4", BrowsePagerScript: "YES", BrowseLoadFreeze: "0.6", BrowseJsStall: "200" });
+  assert.equal(demo.jsStallMs, 200);
   assert.equal(demo.pagerFreeze, -0.4);
   assert.equal(demo.pagerScript, true);
   assert.equal(demo.loadFreeze, 0.6);
@@ -66,6 +68,13 @@ test("the lab's one-container deck scroll is off unless ArdiaOneContainerScroll 
   assert.equal(parseLaunchArguments({ ArdiaOneContainerScroll: "1" }).oneContainerScroll, true);
   assert.equal(parseLaunchArguments({ ArdiaOneContainerScroll: "NO" }).oneContainerScroll, false);
   assert.equal(parseLaunchArguments({ ArdiaOpeningCard: "1" }).oneContainerScroll, false);
+});
+
+test("the lab's collapsed pill holds its sample through a scroll only when ArdiaPillHold asks for it", () => {
+  assert.equal(NO_LAUNCH_ARGUMENTS.pillHold, false);
+  assert.equal(parseLaunchArguments({ ArdiaPillHold: true }).pillHold, true);
+  assert.equal(parseLaunchArguments({ ArdiaPillHold: "false" }).pillHold, false);
+  assert.equal(parseLaunchArguments({ PillHold: true }).pillHold, false);
 });
 
 test("the lab's redesigned Android is off unless ArdiaRedesign asks for it", () => {

@@ -1,22 +1,25 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View, type TextInputInstance } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View, type TextInputInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
+import Animated, { useAnimatedProps, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { haptics } from "../../state/app/haptics";
-import { useSurface } from "../../state/browse/hooks";
+import { usePageInsecure, useSurface } from "../../state/browse/hooks";
 import { useSearchOpen } from "../../state/search/hooks";
 import { useSelectedTab } from "../../state/tabs/hooks";
 import { noteDeckBarTop, watchDeckBar } from "../../state/toasts/store";
+import { boundedBottomBarSide } from "../../lib/bottomBarSpan";
 import type { MaterialScheme } from "../../lib/material/schemes";
 import type { BrowserTab } from "../../state/tabs/tabModels";
-import { Favicon, Symbol, useReduceMotion } from "../ui";
+import { Favicon, LoadWash, materialWashTint, screenReaderActions, Symbol, useReduceMotion, type LoadWashValues } from "../ui";
 import { MaterialBottomBar, type MaterialBottomBarProps } from "../ui/MaterialBottomBar";
+import { AddressMenuTrigger } from "./addressMenu";
 import { barAddress, spokenAddress } from "./FloatingBar";
 import { NotSecureLock } from "./NotSecureLock";
+import { DownloadIndicator } from "./DownloadIndicator";
 import { useMaterialTheme } from "../ui/materialTheme";
+import { FabricCatchUp } from "../ui/FabricCatchUp";
 import { materialBarPill, materialBottomBar, materialShape, materialType } from "../ui/materialTokens";
 
 type BarCollapse = {
@@ -32,9 +35,11 @@ type BarFold = {
 
 type Registration = {
   bar: MaterialBottomBarProps;
-  gesture?: ReturnType<typeof Gesture.Race>;
+  gesture?: ReturnType<typeof Gesture.Race> | ReturnType<typeof Gesture.Pan>;
+  addressGesture?: ReturnType<typeof Gesture.Pan>;
   hidden?: boolean;
   blocked?: boolean;
+  fenced?: SharedValue<boolean>;
   collapse?: BarCollapse;
   fold?: BarFold;
   siteSettingsSheet?: ReactNode;
@@ -94,9 +99,13 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   const tab = useSelectedTab();
   const searching = useSearchOpen();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const barSide = boundedBottomBarSide(width, insets, materialBottomBar.edge);
   const { scheme } = useMaterialTheme();
   const input = useRef<TextInputInstance>(null);
   const inertGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
+  const inertAddressGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
+  const inertPillGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
   const isTabOverview = surface === "deck";
   const isStart = surface === "start";
   const entry = isTabOverview ? deck : isStart ? start : page;
@@ -129,14 +138,31 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
     const scale = 1 + (shrink - 1) * folding;
     return { opacity: (1 - progress) * (1 - folding), transform: [{ translateY: progress * travelValue.value + (materialBottomBar.height / 2) * (1 - scale) }, { scale }] };
   }, [collapseProgress, foldProgress, shrink]);
+  const barMotionNow = () => {
+    "worklet";
+    const collapsing = collapseActive.value && collapseProgress ? collapseProgress.value : 0;
+    const folding = foldActive.value && foldProgress ? foldProgress.value : 0;
+    return hiddenValue.value + collapseRevision.value + travelValue.value * collapsing + collapsing + folding;
+  };
+  const blockedValue = useSharedValue(Boolean(blocked));
+  useLayoutEffect(() => {
+    blockedValue.value = Boolean(blocked);
+  }, [blocked, blockedValue]);
+  const fenced = entry?.fenced ?? null;
+  const inputFence = useAnimatedProps<{ pointerEvents: "none" | "auto"; importantForAccessibility: "no-hide-descendants" | "auto" }>(() => {
+    const off = blockedValue.value || (fenced ? fenced.value : false);
+    return { pointerEvents: off ? "none" : "auto", importantForAccessibility: off ? "no-hide-descendants" : "auto" };
+  }, [fenced]);
   const pillStyle = useMaterialPillFold(foldProgress);
   useEffect(() => {
     collapseRevision.value += 1;
   }, [collapseProgress, foldProgress, collapseRevision]);
   const fallback: MaterialBottomBarProps = { isTabOverview: true, scheme, search: { input, text: "", focused: false, change: noop, focus: noop, blur: noop }, incognito: false, canReopen: false, menusShown: false, onMenu: noop };
   const registeredBar = entry?.bar ?? fallback;
-  const bar = pageSearch && !registeredBar.isStart && !registeredBar.isTabOverview
-    ? { ...registeredBar, addressDocked: true, showsPlus: true }
+  const pageAddressGesture = !blocked && !isTabOverview && !isStart && !folded && entry?.addressGesture ? entry.addressGesture : inertAddressGesture;
+  const pillAddressGesture = !hidden && !isTabOverview && !isStart && folded && entry?.addressGesture ? entry.addressGesture : inertPillGesture;
+  const bar = !registeredBar.isStart && !registeredBar.isTabOverview
+    ? { ...registeredBar, addressDocked: pageSearch ? true : registeredBar.addressDocked, addressGesture: pageAddressGesture }
     : registeredBar;
   const container = bar.container;
   useLayoutEffect(() => {
@@ -151,26 +177,27 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   }, [enabled, isTabOverview, hidden, entry?.measure]);
   const barStyles = [
     styles.place,
-    { bottom: insets.bottom + materialBottomBar.inset, left: Math.max(insets.left, insets.right) + materialBottomBar.edge, right: Math.max(insets.left, insets.right) + materialBottomBar.edge },
+    { bottom: insets.bottom + materialBottomBar.inset, left: barSide, right: barSide },
     ...(container?.style ? [container.style] : []),
     motionStyle,
     ...(hidden ? [styles.hidden] : []),
   ];
   return (
     <>
-      <GestureDetector gesture={!blocked && !isTabOverview && !isStart && entry?.gesture ? entry.gesture : inertGesture}>
-        <MaterialBottomBar
-          {...bar}
-          container={{
-            ...container,
-            testID: "materialBottomBar",
-            pointerEvents: blocked ? "none" : "auto",
-            importantForAccessibility: blocked ? "no-hide-descendants" : "auto",
-            accessibilityElementsHidden: Boolean(blocked),
-            style: barStyles,
-          }}
-        />
-      </GestureDetector>
+      {hidden ? null : <FabricCatchUp motion={barMotionNow} testID="materialBarFabricCatchUp" />}
+      <MaterialBottomBar
+        {...bar}
+        gesture={!blocked && !isStart && entry?.gesture ? entry.gesture : inertGesture}
+        container={{
+          ...container,
+          testID: "materialBottomBar",
+          pointerEvents: blocked ? "none" : "auto",
+          importantForAccessibility: blocked ? "no-hide-descendants" : "auto",
+          accessibilityElementsHidden: Boolean(blocked),
+          animatedProps: inputFence,
+          style: barStyles,
+        }}
+      />
       {fold && !hidden && bar.isTabOverview === false && !bar.isStart ? (
         <Animated.View
           testID="materialBarPillPlace"
@@ -178,9 +205,11 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
           pointerEvents={folded ? "box-none" : "none"}
           importantForAccessibility={folded ? "auto" : "no-hide-descendants"}
           accessibilityElementsHidden={!folded}
-          style={[styles.pillPlace, { bottom: insets.bottom + materialBottomBar.inset - materialBarPill.shadowRoom, left: Math.max(insets.left, insets.right) + materialBottomBar.edge, right: Math.max(insets.left, insets.right) + materialBottomBar.edge }, pillStyle]}
+          style={[styles.pillPlace, { bottom: insets.bottom + materialBottomBar.inset - materialBarPill.shadowRoom, left: barSide, right: barSide }, pillStyle]}
         >
-          <MaterialBarPill tab={bar.tab} scheme={scheme} onExpand={fold.expand} />
+          <GestureDetector gesture={pillAddressGesture}>
+            <MaterialBarPill tab={bar.tab} scheme={scheme} wash={bar.wash} onExpand={fold.expand} onMore={bar.onMore} />
+          </GestureDetector>
         </Animated.View>
       ) : null}
       {enabled && surface === "browsing" && matches && page?.siteSettingsSheet ? (
@@ -214,30 +243,38 @@ export function useMaterialPillFold(progress: SharedValue<number> | null) {
   }, [progress, shrink]);
 }
 
-export function MaterialBarPill({ tab, scheme, onExpand }: { tab: BrowserTab; scheme: MaterialScheme; onExpand: () => void }) {
-  const address = barAddress(tab);
+export function MaterialBarPill({ tab, scheme, wash = null, onExpand, onMore }: { tab: BrowserTab; scheme: MaterialScheme; wash?: LoadWashValues | null; onExpand: () => void; onMore?: () => void }) {
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const address = barAddress(tab, insecure);
   return (
-    <Pressable
-      testID="materialBarPill"
-      accessibilityRole="button"
-      accessibilityLabel="Show Toolbar"
-      accessibilityValue={{ text: spokenAddress(address) }}
-      android_ripple={{ color: scheme.onSurface, borderless: false, foreground: true }}
-      onPressIn={haptics.barPress}
-      onPress={onExpand}
-      style={[styles.pill, { backgroundColor: scheme.surfaceContainer }]}
-    >
-      {address.isPrivate ? (
-        <Symbol name="eyes" size={materialBarPill.siteIcon} color={scheme.onSurfaceVariant} />
-      ) : address.insecure ? (
-        <NotSecureLock testID="materialBarPillNotSecure" size={materialBarPill.siteIcon} color={scheme.error} />
-      ) : address.pageUrl ? (
-        <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={materialBarPill.siteIcon} />
-      ) : null}
-      <Text testID="materialBarPillHost" numberOfLines={1} ellipsizeMode="middle" style={[materialType.labelLarge, styles.pillHost, { color: scheme.onSurface }]}>
-        {address.host}
-      </Text>
-    </Pressable>
+    <AddressMenuTrigger tab={tab} onMore={onMore}>
+      {({ onLongPress, screenReaderActions: menuActions }) => (
+        <Pressable
+          testID="materialBarPill"
+          accessibilityRole="button"
+          accessibilityLabel="Show Toolbar"
+          accessibilityValue={{ text: spokenAddress(address) }}
+          accessibilityHint="Touch and hold for link options."
+          {...screenReaderActions([{ name: "activate", run: onExpand }, ...menuActions])}
+          android_ripple={{ color: scheme.onSurface, borderless: false, foreground: true }}
+          onPress={onExpand}
+          onLongPress={onLongPress}
+          style={[styles.pill, { backgroundColor: scheme.surfaceContainer }]}
+        >
+          {wash ? <LoadWash testID="materialBarPillLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} /> : null}
+          {address.isPrivate ? <Symbol name="eyes" size={materialBarPill.siteIcon} color={scheme.onSurfaceVariant} /> : null}
+          {address.insecure ? (
+            <NotSecureLock testID="materialBarPillNotSecure" size={materialBarPill.siteIcon} color={scheme.error} />
+          ) : address.isPrivate ? null : address.pageUrl ? (
+            <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={materialBarPill.siteIcon} />
+          ) : null}
+          <Text testID="materialBarPillHost" numberOfLines={1} ellipsizeMode="middle" style={[materialType.labelLarge, styles.pillHost, { color: scheme.onSurface }]}>
+            {address.host}
+          </Text>
+          <DownloadIndicator place="pill" testID="materialBarPillDownloads" ink={scheme.onSurfaceVariant} scheme={scheme} />
+        </Pressable>
+      )}
+    </AddressMenuTrigger>
   );
 }
 

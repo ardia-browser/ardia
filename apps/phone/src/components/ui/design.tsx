@@ -1,4 +1,4 @@
-import { pageObscuresInsets } from "@ardia/phone-native";
+import { pageObscuresInsets, pageSoftScrollEdges } from "@ardia/phone-native";
 import { createContext, useContext, type ReactNode } from "react";
 import { Platform } from "react-native";
 import { designFor, type Design } from "../../lib/design";
@@ -20,8 +20,7 @@ const DesignContext = createContext<Design | null>(null);
 
 export function useDesign(): Design {
   const pinned = useContext(DesignContext);
-  const materialYou = usePreferences((p) => p.materialYou);
-  return pinned ?? designWith(materialYou);
+  return usePreferences((p) => pinned ?? designWith(p.materialYou));
 }
 
 export function followDesign(apply: (design: Design) => void): () => void {
@@ -39,6 +38,8 @@ export const usePageUnderBars = () => {
   const design = useDesign();
   return (design === "redesigned" || design === "material") && pageObscuresInsets();
 };
+
+export const usePageSoftScrollEdges = () => usePageUnderBars() && pageSoftScrollEdges();
 
 export function DesignProvider({ design, children }: { design: Design; children: ReactNode }) {
   return <DesignContext.Provider value={design}>{children}</DesignContext.Provider>;

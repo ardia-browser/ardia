@@ -1,25 +1,29 @@
-import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { countRender } from "../../state/app/interactionPerf";
 import { PixelRatio, Platform, StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { isUnseenReceived } from "../../lib/tabFace";
-import { DECK, DECK_HEADER, deckArcHeaderPlacement, deckArcTitleReveal, deckBarBand, deckPileScale, deckFlyLift, deckHeaderIconReveal, deckHeaderReveal, deckLeaveFade, deckStatusStrip, deckHeaderLeading, deckHeaderPlacement, deckLeading, deckSlot, deckVisibleWidth, lerp, titleReveal, type DeckGeometry, type DeckLeaving, type DeckSlots } from "../../lib/deckGeometry";
+import { DECK, DECK_HEADER, DECK_LIFT_FADE, deckArcHeaderPlacement, deckArcTitleReveal, deckBarBand, deckCloseReserve, deckCloseReveal, deckPileScale, deckFlyLift, deckHeaderIconReveal, deckHeaderReveal, deckLeaveFade, deckStatusStrip, deckHeaderLeading, deckHeaderPlacement, deckLeading, deckSlot, deckVisibleWidth, lerp, titleReveal, type DeckGeometry, type DeckLeaving, type DeckSlots } from "../../lib/deckGeometry";
 import { pullTuck } from "../../lib/deckPull";
 import { CARD_MOVE_RESPONSE } from "../../lib/sharedMotion";
-import { useHeldPageTone } from "../../state/browse/deckHold";
+import { useHeldDeckPicture, useHeldPageTone } from "../../state/browse/deckHold";
 import { display } from "../../state/search/omnibox";
 import type { BrowserTab } from "../../state/tabs/tabModels";
 import { shownTone } from "../../lib/pageTone";
 import { snapshotPageTop } from "../../lib/shownSnapshots";
-import { accentGlowCss, barHeight, elevation, FadeView, Favicon, font, iPhoneOr, iconRoles, motionReportsNearEnd, MotionView, shadowCss, smoothCorners, space, Symbol, IncognitoSpecs, TabFace, tabsInk, tabsLayout, useDesign, usePageUnderBars, useTheme, isDarkColor, type MenuItem, type MotionCurve, type SymbolName } from "../ui";
-import { MenuTrigger, nativeMenus, spaceSystemImage, type MenuHandlers } from "../ui/MenuTrigger";
+import { accentGlowCss, barHeight, concentricRadius, elevation, FadeView, Favicon, font, iPhoneOr, iconRoles, motionReportsNearEnd, MotionView, shadowCss, smoothCorners, space, Symbol, IncognitoSpecs, TabFace, tabsInk, tabsLayout, useDesign, usePageUnderBars, useTheme, isDarkColor, type MenuItem, type MotionCurve, type SymbolName } from "../ui";
+import { MenuTrigger, nativeMenu, nativeMenus, spaceSystemImage, type MenuHandlers } from "../ui/MenuTrigger";
+import { ContextMenuView, type TabDragItem } from "@ardia/phone-native";
+import { countNativeMenu } from "../../state/browse/menuCounts";
 import { hideArchiveCard } from "../../state/browse/archiveCard";
 import { OPENING_COVER_ID, useBrowse } from "../../state/browse/store";
+import { holdDestinationFace } from "../../state/browse/destination";
+import { tabSwitchCuts } from "../../state/browse/tabSwitch";
 import { canShareTab, copyTabLink, shareTab } from "../../state/browse/tabMenus";
 import { actionWords } from "../../lib/sharedWords";
 import { CARD_MENU_ACTION, CLOSE_TAB, tabCardAccess, tabCardTitle, tabCardTitleText, useIsActiveTab } from "./tabCard";
 import { openSettings } from "../../state/settings/nav";
-import { useIsPinned, useSendTargets, useSyncEnabled, useSyncView } from "../../state/sync/hooks";
+import { useIsPinned, useSendTargets, useSyncEnabled, useMoveSpaces } from "../../state/sync/hooks";
 import { pinToMac, sendTab, type sendTargetsFor } from "../../state/sync/actions";
 import { useTabSpaces } from "../../state/tabs/hooks";
 import { moveTargets } from "../../state/tabs/spaces";
@@ -154,12 +158,14 @@ export function deckCardMotion(now: DeckNow, index: number, id: string): CardMot
 
 type Props = {
   tab: BrowserTab;
+  selected?: boolean;
   index: number;
   geometry: DeckGeometry;
   motion: DeckMotion;
   onOpen: (index: number) => void;
   onClose: (index: number) => void;
   onCloseNow: (index: number) => void;
+  indexOf?: (id: string) => number;
   onMenu?: (index: number, card: RefObject<ViewInstance | null>) => void;
 };
 
@@ -194,7 +200,7 @@ export function cardPose(g: DeckGeometry, role: DeckRole, relative: number, sp: 
   y += lift;
   opacity *= shown;
   const settle = role === "stay" ? 1 : Math.max(0, (pp - 0.7) / 0.3);
-  const liftFade = Math.max(0, 1 + lift / 120);
+  const liftFade = Math.max(0, 1 + lift / DECK_LIFT_FADE);
   return { x, y, scale, corner, opacity, header: Math.min(1, settle) * Math.min(1, liftFade) * shown, visible: deckVisibleWidth(g, relative, isLast), lift, fade: 1 - shown };
 }
 
@@ -234,26 +240,31 @@ export function useCardPlacement(id: string, g: DeckGeometry, motion: DeckMotion
   }, [g, id]);
   const cardLayer = useAnimatedStyle(() => ({ zIndex: placed.value.z }));
   const overCardLayer = useAnimatedStyle(() => ({ zIndex: placed.value.z + 1 }));
-  const cardMotion = useAnimatedStyle(() => {
+  const cardCorner = useAnimatedStyle(() => {
     const p = placed.value.pose;
     const corner = p.corner + (restCorner - g.cardCorner) * placed.value.rest;
+    return { borderRadius: placed.value.launcher ? restCorner : corner / Math.max(p.scale, 0.01) };
+  }, [g, restCorner]);
+  const cardMotion = useAnimatedStyle(() => {
+    const p = placed.value.pose;
     return {
       opacity: covering.value === id ? 0 : p.opacity,
-      borderRadius: placed.value.launcher ? restCorner : corner / Math.max(p.scale, 0.01),
       transform: [{ translateX: p.x - g.cardWidth / 2 }, { translateY: p.y - g.cardHeight / 2 }, { scale: p.scale }],
     };
-  }, [g, restCorner]);
+  }, [g]);
   const reachMotion = useAnimatedStyle(() => reachPose(g, placed.value.pose), [g]);
-  return { placed, cardStyle: [cardLayer, cardMotion], reachStyle: [overCardLayer, reachMotion] };
+  return { placed, cardStyle: [cardLayer, cardCorner, cardMotion], reachStyle: [overCardLayer, reachMotion] };
 }
 
 export type DeckCardProps = Props;
 
-export const DeckCard = memo(function DeckCard({ tab, index, geometry: g, motion, onOpen, onClose, onCloseNow, onMenu }: Props) {
+export const DeckCard = memo(function DeckCard({ tab, selected = false, index, geometry: g, motion, onOpen, onClose, onCloseNow, onMenu, indexOf }: Props) {
+  const placeNow = () => (indexOf ? indexOf(tab.id) : index);
   const reach = useRef<ViewInstance>(null);
   countRender("DeckCard");
   const theme = useTheme();
   const design = useDesign();
+  useLayoutEffect(() => (design === "redesigned" && tabSwitchCuts() ? holdDestinationFace(tab.id, index) : undefined), [tab.id, design, index]);
   const tone = shownTone(useHeldPageTone(tab.id), tab.themeColorHex);
   const { orderIds, scaleProgress, covering } = motion;
   const id = tab.id;
@@ -268,18 +279,22 @@ export const DeckCard = memo(function DeckCard({ tab, index, geometry: g, motion
     const pulled = now.phase === DECK_PHASE.pulling;
     const revealed = pulled ? Math.min(Math.max(now.revealProgress, 0), 1) : 1;
     const tucks = pulled && m.role !== "expanded" && now.expanded >= 0;
-    const p = tucks ? { ...slot, ...pullTuck(cardPose(g, "expanded", now.expanded - now.scroll, now.scaleProgress, now.positionProgress, 0, 0, false, now.riseProgress), slot, revealed) } : slot;
+    const tucked = tucks ? pullTuck(cardPose(g, "expanded", now.expanded - now.scroll, now.scaleProgress, now.positionProgress, 0, 0, false, now.riseProgress), slot, revealed) : null;
+    const p = tucked ? { ...slot, ...tucked, corner: (slot.corner / Math.max(slot.scale, 0.01)) * tucked.scale } : slot;
     const top = p.y - (g.cardHeight * p.scale) / 2 - tabsLayout.headerGap - tabsLayout.headerHeight;
     const cardLeft = p.x - (g.cardWidth * p.scale) / 2;
     return { pose: p, top, place: arcHeader ? deckArcHeaderPlacement(cardLeft, p.visible) : deckHeaderPlacement(cardLeft, p.visible), z: m.z, expanded: m.role === "expanded", shown: 1, headed: revealed };
   }, [g, id, arcHeader]);
   const cardLayer = useAnimatedStyle(() => ({ zIndex: placed.value.z }));
   const overCardLayer = useAnimatedStyle(() => ({ zIndex: placed.value.z + 1 }));
+  const cardCorner = useAnimatedStyle(() => {
+    const p = placed.value.pose;
+    return { borderRadius: p.corner / Math.max(p.scale, 0.01) };
+  });
   const cardStyle = useAnimatedStyle(() => {
     const p = placed.value.pose;
     return {
       opacity: covering.value === id ? 0 : p.opacity * placed.value.shown,
-      borderRadius: p.corner / Math.max(p.scale, 0.01),
       transform: [{ translateX: p.x - g.cardWidth / 2 }, { translateY: p.y - g.cardHeight / 2 }, { scale: p.scale }],
     };
   }, [g]);
@@ -298,8 +313,11 @@ export const DeckCard = memo(function DeckCard({ tab, index, geometry: g, motion
     return { transform: [{ translateX: g.cardWidth - available + (wholeHeader || arcHeader ? 0 : deckHeaderLeading(available, tabsLayout.faviconSize, tabsLayout.headerSpacing, titleWidth.value, titleReveal(available))) }] };
   }, [wholeHeader, arcHeader]);
   const titleStyle = useAnimatedStyle(() => ({ opacity: wholeHeader ? 1 : arcHeader ? deckArcTitleReveal(placed.value.place.available, tabsLayout.faviconSize, tabsLayout.headerSpacing) : titleReveal(placed.value.place.available) }), [wholeHeader, arcHeader]);
+  const titleAreaStyle = useAnimatedStyle(() => ({ right: deckCloseReserve(placed.value.place.available) }));
+  const closeStyle = useAnimatedStyle(() => ({ opacity: deckCloseReveal(placed.value.place.available) }));
   const underBars = usePageUnderBars();
-  const pageTop = (tab.snapshotFileName ? snapshotPageTop(tab.snapshotFileName) : null) ?? (underBars ? 0 : g.safeTop);
+  const picture = useHeldDeckPicture(tab, selected);
+  const pageTop = (picture ? snapshotPageTop(picture) : null) ?? (underBars ? 0 : g.safeTop);
   const faceStyle = useAnimatedStyle(() => ({ transform: [{ translateY: placed.value.expanded ? deckStatusStrip(g, scaleProgress.value, pageTop) : 0 }] }), [g, pageTop]);
   const bar = deckBarBand(g, barHeight(g.safeBottom), 1);
   const bandStyle = useAnimatedStyle(() => ({ transform: [{ scaleY: placed.value.expanded && !underBars ? deckBarBand(g, 0, scaleProgress.value).grown : 0 }] }), [g, underBars]);
@@ -309,13 +327,13 @@ export const DeckCard = memo(function DeckCard({ tab, index, geometry: g, motion
   const cardContents = (
     <>
       <Animated.View testID="deckCardFace" style={[StyleSheet.absoluteFill, faceStyle]}>
-        <TabFace tab={tab} title={title} host={host} tone={tone.top} roles={theme} paintedAs={`deck:${tab.id}`} />
+        <TabFace tab={tab} title={title} host={host} tone={tone.top} roles={theme} paintedAs={`deck:${tab.id}`} picture={picture} />
       </Animated.View>
       <Animated.View testID="deckCardBarBand" pointerEvents="none" style={[styles.band, { height: bar.height, backgroundColor: tone.bottom ?? theme.canvas }, bandStyle]}>
         {design === "original" ? <View testID="deckCardBarShade" style={[StyleSheet.absoluteFill, { backgroundColor: isDarkColor(tone.bottom ?? theme.canvas) ? tabsInk.barShadeOnDark : tabsInk.barShadeOnLight }]} /> : null}
       </Animated.View>
-      {underBars && tab.snapshotFileName ? <View testID="deckCardStatusBand" pointerEvents="none" style={[styles.statusBand, { height: (g.safeTop * g.cardWidth) / g.width, backgroundColor: tone.top ?? theme.pageSurface }]} /> : null}
-      {isUnseenReceived(tab) ? <ReceivedBadge /> : null}
+      {underBars && picture ? <View testID="deckCardStatusBand" pointerEvents="none" style={[styles.statusBand, { height: (g.safeTop * g.cardWidth) / g.width, backgroundColor: tone.top ?? theme.pageSurface }]} /> : null}
+      {isUnseenReceived(tab) ? <ReceivedBadge cardCorner={g.cardCorner} /> : null}
     </>
   );
   return (
@@ -329,6 +347,7 @@ export const DeckCard = memo(function DeckCard({ tab, index, geometry: g, motion
           styles.card,
           { width: g.cardWidth, height: g.cardHeight, borderColor: theme.cardEdge, backgroundColor: tone.top ?? theme.canvas },
           cardLayer,
+          cardCorner,
           cardStyle,
         ]}
       >
@@ -345,27 +364,47 @@ export const DeckCard = memo(function DeckCard({ tab, index, geometry: g, motion
         tab={tab}
         title={title}
         host={host}
-        open={() => onOpen(index)}
-        close={() => onCloseNow(index)}
-        menu={onMenu ? () => onMenu(index, reach) : undefined}
+        open={() => {
+          const at = placeNow();
+          if (at >= 0) onOpen(at);
+        }}
+        close={() => {
+          const at = placeNow();
+          if (at >= 0) onCloseNow(at);
+        }}
+        menu={
+          onMenu
+            ? () => {
+                const at = placeNow();
+                if (at >= 0) onMenu(at, reach);
+              }
+            : undefined
+        }
         style={[styles.reach, { width: g.cardWidth, height: g.cardHeight }, overCardLayer, reachStyle]}
       />
       <Animated.View style={[styles.header, { width: g.cardWidth }, overCardLayer, headerStyle]} pointerEvents="none">
-        <FadeView testID="deckHeaderFade" trailing={{ length: DECK_HEADER.trailingFade }} style={StyleSheet.absoluteFill}>
-          <Animated.View style={[styles.headerRow, rowStyle]}>
-            <CardIcon tab={tab} />
-            <Animated.Text
-              testID="deckHeaderTitle"
-              {...tabCardTitleText}
-              onLayout={(event) => {
-                titleWidth.value = event.nativeEvent.layout.width;
-              }}
-              style={[HEADER_TITLE_FONT, styles.title, { color: theme.headerText }, titleStyle]}
-            >
-              {deckHeaderTitle(tab, title)}
-            </Animated.Text>
-          </Animated.View>
-        </FadeView>
+        <Animated.View style={[styles.headerTitleArea, titleAreaStyle]}>
+          <FadeView testID="deckHeaderFade" trailing={{ length: DECK_HEADER.trailingFade }} style={StyleSheet.absoluteFill}>
+            <Animated.View style={[styles.headerRow, rowStyle]}>
+              <CardIcon tab={tab} />
+              <Animated.Text
+                testID="deckHeaderTitle"
+                {...tabCardTitleText}
+                onLayout={(event) => {
+                  titleWidth.value = event.nativeEvent.layout.width;
+                }}
+                style={[HEADER_TITLE_FONT, styles.title, { color: theme.headerText }, titleStyle]}
+              >
+                {deckHeaderTitle(tab, title)}
+              </Animated.Text>
+            </Animated.View>
+          </FadeView>
+        </Animated.View>
+        <Animated.View testID="deckCardClose" style={[styles.closeSlot, closeStyle]}>
+          <View style={[styles.closePlate, { backgroundColor: theme.deckControl }]}>
+            <Symbol name="xmark" size={DECK_CLOSE_GLYPH} color={theme.secondaryLabel} />
+          </View>
+        </Animated.View>
       </Animated.View>
     </>
   );
@@ -405,23 +444,60 @@ function plainCardMenuItems(tab: BrowserTab, { devices, pinned, syncEnabled, spa
         : [];
   const pin: MenuItem[] = tab.isPrivate || !syncEnabled ? [] : pinned ? [{ label: "Pinned to Mac", disabled: true, onPress: () => undefined }] : [{ label: "Pin to Mac", onPress: () => void pinToMac(tab, () => openSettings({ page: "sync" })) }];
   const others = tab.isPrivate ? [] : spaces;
-  const move: MenuItem[] = others.length ? [{ label: "Move to Space", children: others.map((space): MenuItem => ({ label: space.name, systemImage: spaceSystemImage(space.name, space.icon), onPress: () => moveTabToSpace(tab.id, space.syncId) })) }] : [];
+  const move: MenuItem[] = others.length ? [{ label: "Move to Space", children: others.map((space): MenuItem => ({ label: space.name, systemImage: spaceSystemImage(space.name, space.icon), onPress: () => moveTabToSpace(tab.id, space.syncId, space.name) })) }] : [];
   return [{ label: actionWords.copyLink, onPress: () => copyTabLink(tab) }, { label: actionWords.share, onPress: () => shareTab(tab) }, ...sends, ...pin, ...move, "divider", closing];
 }
 
-type CardMenuProps = { tab: BrowserTab; close: () => void; testID: string; haptic?: () => void; style?: StyleProp<ViewStyle>; children: (handlers: MenuHandlers) => ReactNode };
+export type CardDrag = { onStart: (id: string) => void; onEnd: (id: string, moved: boolean) => void };
 
-export function CardMenu({ tab, close, testID, haptic, style, children }: CardMenuProps) {
+type CardMenuProps = { tab: BrowserTab; close: () => void; testID: string; haptic?: () => void; style?: StyleProp<ViewStyle>; drag?: CardDrag; children: (handlers: MenuHandlers) => ReactNode };
+
+export const cardDragItem = (tab: BrowserTab): TabDragItem =>
+  tab.isPrivate || !canShareTab(tab)
+    ? { id: tab.id, url: "", title: "", localOnly: true }
+    : { id: tab.id, url: tab.url, title: tab.title, localOnly: false };
+
+export function CardMenu({ tab, close, testID, haptic, style, drag, children }: CardMenuProps) {
   const devices = useSendTargets(tab.id);
   const pinned = useIsPinned(tab.id);
   const syncEnabled = useSyncEnabled();
   const tabSpaces = useTabSpaces();
-  const profiles = useSyncView().profiles;
+  const profiles = useMoveSpaces();
   const spaces = moveTargets(tabSpaces, profiles, tab);
+  const items = cardMenuItems(tab, { devices, pinned, syncEnabled, spaces, icons: true }, close);
+  if (drag && nativeMenus()) return <DraggableCardMenu testID={testID} tab={tab} items={items} drag={drag} style={style}>{children({})}</DraggableCardMenu>;
   return (
-    <MenuTrigger testID={testID} items={cardMenuItems(tab, { devices, pinned, syncEnabled, spaces, icons: true }, close)} trigger="longPress" haptic={haptic} privately={tab.isPrivate} onOpen={hideArchiveCard} style={style}>
+    <MenuTrigger testID={testID} items={items} trigger="longPress" haptic={haptic} privately={tab.isPrivate} onOpen={hideArchiveCard} style={style}>
       {children}
     </MenuTrigger>
+  );
+}
+
+function DraggableCardMenu({ testID, tab, items, drag, style, children }: { testID: string; tab: BrowserTab; items: MenuItem[]; drag: CardDrag; style?: StyleProp<ViewStyle>; children: ReactNode }) {
+  const theme = useTheme();
+  const menu = nativeMenu(items);
+  const actions = useRef(menu.actions);
+  actions.current = menu.actions;
+  const privately = tab.isPrivate;
+  return (
+    <ContextMenuView
+      testID={testID}
+      style={style}
+      collapsable={false}
+      items={menu.items}
+      trigger="longPress"
+      onSelect={(id) => actions.current.get(id)?.()}
+      onOpen={() => {
+        countNativeMenu(privately);
+        hideArchiveCard();
+      }}
+      appearance={{ dark: theme.dark }}
+      dragItem={cardDragItem(tab)}
+      onDragStart={drag.onStart}
+      onDragEnd={drag.onEnd}
+    >
+      {children}
+    </ContextMenuView>
   );
 }
 
@@ -442,7 +518,7 @@ export function DeckCardMenu({ tab, index, onClose, fill, corner = DECK.cardRadi
   );
 }
 
-export const deckHeaderTitle = (tab: BrowserTab, title: string): string => (tab.isPrivate ? iPhoneOr("Incognito", title) : title);
+export const deckHeaderTitle = (tab: BrowserTab, title: string): string => (tab.isPrivate ? "Incognito" : title);
 
 export function CardIcon({ tab }: { tab: BrowserTab }) {
   return tab.isPrivate ? (
@@ -503,13 +579,14 @@ export function OpeningCard({ tab, geometry: g, centerX, centerY, growsAtMount =
   useEffect(() => {
     if (grown) onGrowing();
   }, [grown]);
-  const pageTop = (tab.snapshotFileName ? snapshotPageTop(tab.snapshotFileName) : null) ?? (underBars ? 0 : g.safeTop);
+  const picture = useHeldDeckPicture(tab, true);
+  const pageTop = (picture ? snapshotPageTop(picture) : null) ?? (underBars ? 0 : g.safeTop);
   const full = frame.scale;
   const bar = deckBarBand(inner, barHeight(g.safeBottom), 1);
   const host = display(tab.url).host;
   const title = tabCardTitle(tab, host);
   const start = { translateX: centerX - g.width / 2, translateY: centerY - g.height / 2, scale: frame.startScale, cornerRadius: g.cardCorner / frame.startScale };
-  const to = grown ? { translateX: 0, translateY: 0, scale: full, cornerRadius: endsSquare ? 0 : DECK.displayCornerRadius / full } : start;
+  const to = grown ? { translateX: 0, translateY: 0, scale: full, cornerRadius: endsSquare ? 0 : g.screenCorner / full } : start;
   return (
     <MotionView
       testID="openingCard"
@@ -524,9 +601,9 @@ export function OpeningCard({ tab, geometry: g, centerX, centerY, growsAtMount =
       style={[styles.opening, endsSquare ? null : styles.openingEdge, { left: frame.left, top: frame.top, width: frame.width, height: frame.height, borderColor: theme.cardEdge, backgroundColor: tone.top ?? theme.canvas }]}
     >
       <MotionView testID="openingCardFace" style={StyleSheet.absoluteFill} from={growsAtMount ? { translateY: 0 } : undefined} to={{ translateY: grown ? deckStatusStrip(inner, 0, pageTop) : 0 }} motion={OPENING_CARD_MOTION}>
-        <TabFace tab={tab} title={title} host={host} tone={tone.top} roles={theme} paintedAs={`deck:${tab.id}`} />
+        <TabFace tab={tab} title={title} host={host} tone={tone.top} roles={theme} paintedAs={`deck:${tab.id}`} picture={picture} />
       </MotionView>
-      {underBars && tab.snapshotFileName ? <View testID="openingCardStatusBand" pointerEvents="none" style={[styles.statusBand, { height: (g.safeTop * frame.width) / g.width, backgroundColor: tone.top ?? theme.pageSurface }]} /> : null}
+      {underBars && picture ? <View testID="openingCardStatusBand" pointerEvents="none" style={[styles.statusBand, { height: (g.safeTop * frame.width) / g.width, backgroundColor: tone.top ?? theme.pageSurface }]} /> : null}
       {underBars ? null : (
         <MotionView testID="openingCardBand" pointerEvents="none" style={StyleSheet.absoluteFill} from={growsAtMount ? { translateY: bar.height } : undefined} to={{ translateY: grown ? 0 : bar.height }} motion={OPENING_CARD_MOTION}>
           <View testID="openingCardBandFill" style={[styles.openingBand, { top: frame.height - bar.height, width: frame.width, height: bar.height, backgroundColor: tone.bottom ?? theme.canvas }]}>
@@ -543,12 +620,13 @@ export function OpeningCard({ tab, geometry: g, centerX, centerY, growsAtMount =
 
 const COVER_NEAR_END_PX = 2;
 const HEADER_ROW_ROOM = 2000;
-const HEADER_TITLE_FONT = iPhoneOr<{ fontSize: number; lineHeight: number }>(font.footnote, font.caption);
+const HEADER_TITLE_FONT: { fontSize: number; lineHeight: number } = font.footnote;
+const DECK_CLOSE_GLYPH = 10;
 
-export function ReceivedBadge() {
+export function ReceivedBadge({ cardCorner }: { cardCorner: number }) {
   const theme = useTheme();
   return (
-    <View style={[styles.badge, { backgroundColor: theme.spaceAccent, boxShadow: accentGlowCss(theme.spaceAccent) }]}>
+    <View style={[styles.badge, { borderRadius: concentricRadius(cardCorner, tabsLayout.receivedBadgeInset), backgroundColor: theme.spaceAccent, boxShadow: accentGlowCss(theme.spaceAccent) }]}>
       <Symbol name="laptop" size={tabsLayout.receivedBadgeGlyph} color={theme.onSpaceAccent} />
       <Text style={[styles.badgeText, { color: theme.onSpaceAccent }]}>From Your Mac</Text>
     </View>
@@ -581,13 +659,15 @@ const styles = StyleSheet.create({
     gap: space.xs,
     paddingHorizontal: space.s,
     paddingVertical: space.xs,
-    borderRadius: tabsLayout.receivedBadgeRadius,
     ...smoothCorners,
   },
   badgeText: { ...font.caption2, fontWeight: "600" },
   reach: { position: "absolute", left: 0, top: 0, transformOrigin: "left top" },
   header: { position: "absolute", left: 0, top: 0, height: tabsLayout.headerHeight, overflow: "hidden" },
+  headerTitleArea: { position: "absolute", left: 0, top: 0, bottom: 0, overflow: "hidden" },
   headerRow: { position: "absolute", left: 0, top: 0, width: HEADER_ROW_ROOM, flexDirection: "row", alignItems: "center", gap: tabsLayout.headerSpacing, height: tabsLayout.headerHeight },
+  closeSlot: { position: "absolute", right: 0, top: (tabsLayout.headerHeight - DECK_HEADER.closeSize) / 2, width: DECK_HEADER.closeSize, height: DECK_HEADER.closeSize, alignItems: "center", justifyContent: "center" },
+  closePlate: { width: DECK_HEADER.closeSize, height: DECK_HEADER.closeSize, borderRadius: DECK_HEADER.closeSize / 2, alignItems: "center", justifyContent: "center" },
   title: { fontWeight: "500" },
   privateIcon: { width: tabsLayout.faviconSize, height: tabsLayout.faviconSize, borderRadius: tabsLayout.faviconRadius, alignItems: "center", justifyContent: "center" },
 });

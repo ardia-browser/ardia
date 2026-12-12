@@ -7,6 +7,15 @@ import android.os.SystemClock
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import com.ardia.design.Motion
+import com.ardia.design.SwiftEasing
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -44,8 +53,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.InterceptPlatformTextInput
@@ -427,9 +443,9 @@ private fun MaterialSearchBarContent(
                     )
                 } }
                 val showsClear = state.value.text.isNotEmpty()
-                val showsVoiceButton = !showsClear && !incognito && showsVoice
+                val showsVoiceButton = !incognito && showsVoice
                 val showsIncognito = !fieldOnly
-                if (showsClear || showsVoiceButton || showsIncognito) {
+                if (showsClear || showsVoice || showsIncognito) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (showsClear) {
                             IconButton(
@@ -439,13 +455,27 @@ private fun MaterialSearchBarContent(
                             ) {
                                 Icon(imageVector = ArdiaSymbols.xmark, contentDescription = "Clear Text", modifier = Modifier.size(20.dp))
                             }
-                        } else if (showsVoiceButton) {
-                            IconButton(
-                                onClick = onVoice,
-                                modifier = Modifier.size(40.dp),
-                                colors = IconButtonDefaults.iconButtonColors(contentColor = inkVariant),
+                        } else {
+                            AnimatedVisibility(
+                                visible = showsVoiceButton,
+                                enter = fadeIn(tween(voiceFadeMillis)),
+                                exit = fadeOut(tween(voiceFadeMillis)),
                             ) {
-                                Icon(imageVector = ArdiaSymbols.mic, contentDescription = "Voice Search", modifier = Modifier.size(20.dp))
+                                IconButton(
+                                    onClick = onVoice,
+                                    enabled = showsVoiceButton,
+                                    modifier = Modifier.size(40.dp),
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        contentColor = inkVariant,
+                                        disabledContentColor = inkVariant,
+                                    ),
+                                ) {
+                                    Icon(
+                                        imageVector = ArdiaSymbols.mic,
+                                        contentDescription = if (showsVoiceButton) "Voice Search" else null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                         if (showsIncognito) FilledIconToggleButton(
@@ -461,14 +491,70 @@ private fun MaterialSearchBarContent(
                                 checkedContentColor = scheme.onPrimaryContainer,
                             ),
                         ) {
-                            Icon(
-                                imageVector = ArdiaSymbols.eyeglasses,
-                                contentDescription = if (incognito) "Deactivate Incognito" else "Activate Incognito",
-                                modifier = Modifier.size(20.dp),
-                            )
+                            SearchIncognitoEyes(incognito, if (incognito) scheme.onPrimaryContainer else inkVariant)
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private const val voiceFadeMillis = 200
+private const val incognitoEyeCenterY = 48f
+private const val incognitoEyeRadiusX = 11.25f
+private const val incognitoEyeRadiusY = 22.05f
+private const val incognitoEyeStroke = 6.3f
+private const val incognitoPupilOffset = 6.6f
+private const val incognitoPupilRadius = 7.2f
+private const val incognitoLidTravel = 34f
+
+private class IncognitoEye(val center: Float) {
+    val bounds = Rect(
+        center - incognitoEyeRadiusX,
+        incognitoEyeCenterY - incognitoEyeRadiusY,
+        center + incognitoEyeRadiusX,
+        incognitoEyeCenterY + incognitoEyeRadiusY,
+    )
+    val clip = Path().apply { addOval(bounds) }
+}
+
+private val incognitoEyes = listOf(IncognitoEye(30.6f), IncognitoEye(65.4f))
+private const val lidDropFraction = 75f / Motion.incognitoLidCloseMillis
+private const val lidDropped = 0.62f
+private val closeIncognitoEye = Easing { progress ->
+    if (progress <= lidDropFraction) {
+        lidDropped * SwiftEasing.incognitoLidDrop.transform(progress / lidDropFraction)
+    } else {
+        lidDropped + (1f - lidDropped) * SwiftEasing.incognitoLidSettle.transform((progress - lidDropFraction) / (1f - lidDropFraction))
+    }
+}
+private val openIncognitoEye = Easing { progress -> 1f - closeIncognitoEye.transform(1f - progress) }
+
+@Composable
+private fun SearchIncognitoEyes(incognito: Boolean, ink: Color) {
+    val label = if (incognito) "Deactivate Incognito" else "Activate Incognito"
+    val lidOffset by animateFloatAsState(
+        targetValue = if (incognito) incognitoLidTravel else 0f,
+        animationSpec = if (incognito) {
+            tween(durationMillis = Motion.incognitoLidCloseMillis, easing = closeIncognitoEye)
+        } else {
+            tween(durationMillis = Motion.incognitoLidOpenMillis, easing = openIncognitoEye)
+        },
+        label = "Incognito eyelids",
+    )
+    Canvas(Modifier.size(26.dp).semantics { contentDescription = label }) {
+        scale(size.width / 96f, size.height / 96f, pivot = Offset.Zero) {
+            for (eye in incognitoEyes) {
+                drawCircle(ink, incognitoPupilRadius, Offset(eye.center - incognitoPupilOffset, incognitoEyeCenterY))
+                clipPath(eye.clip) {
+                    drawRect(
+                        ink,
+                        Offset(eye.bounds.left, eye.bounds.top - incognitoLidTravel + lidOffset),
+                        Size(eye.bounds.width, incognitoLidTravel),
+                    )
+                }
+                drawOval(ink, eye.bounds.topLeft, eye.bounds.size, style = Stroke(incognitoEyeStroke))
             }
         }
     }

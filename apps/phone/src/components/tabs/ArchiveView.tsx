@@ -3,19 +3,22 @@ import { ARCHIVE_SEARCH_DELAY_MS, archiveDayTitle } from "../../lib/archiveDay";
 import { haptics } from "../../state/app/haptics";
 import { ArchiveTile } from "./ArchiveTile";
 import { BackHandler, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { closeArchive } from "../../state/browse/store";
 import { canShareTab, copyTabLink, deleteArchivedTab, menuOpenedHaptic, openArchivedTab, shareTab } from "../../state/browse/tabMenus";
 import { display } from "../../state/search/omnibox";
 import { usePreferences } from "../../state/settings/hooks";
 import { useArchiveDays, useArchiveLoaded } from "../../state/tabs/hooks";
-import { AUTO_ARCHIVE_INTERVALS, autoArchiveTitle, type AutoArchiveInterval, type BrowserTab } from "../../state/tabs/tabModels";
+import { AUTO_ARCHIVE_INTERVALS, autoArchiveSymbol, autoArchiveTitle, type AutoArchiveInterval, type BrowserTab } from "../../state/tabs/tabModels";
 import { clearArchivedTabs, loadArchive, searchArchive, setAutoArchiveInterval } from "../../state/tabs/store";
 import { MenuTrigger, confirmInSheet } from "../ui/MenuTrigger";
 import { MaterialEmptyIcon, MaterialIconAction, MaterialSearchField, MaterialTopBar } from "../ui/MaterialTopBar";
 import { actionWords, destinationWords, dismissWords } from "../../lib/sharedWords";
 import { ConfirmSheet, Favicon, FieldAccessory, FloatingMenu, iconRoles, font, NoResultsState, Tappable, ink, LookBackdrop, radius, smoothCorners, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useDesign, useSheetFrame, useTheme, type Confirmation, type MenuItem, slopToReach, capsule } from "../ui";
 import type { Point } from "../../lib/menuPlace";
+
+const AnimatedSectionList = Animated.createAnimatedComponent(SectionList) as unknown as typeof SectionList;
 
 export function ArchiveView() {
   const theme = useTheme();
@@ -73,6 +76,7 @@ export function ArchiveView() {
       icon: "archivebox",
       children: (Object.keys(AUTO_ARCHIVE_INTERVALS) as AutoArchiveInterval[]).map((option) => ({
         label: autoArchiveTitle(option),
+        systemImage: autoArchiveSymbol(option),
         checked: option === interval,
         onPress: () => setAutoArchiveInterval(option),
       })),
@@ -154,7 +158,7 @@ export function ArchiveView() {
             <NoResultsState testID="archiveNoResults" query={searched} />
           </View>
         ) : (
-          <SectionList
+          <AnimatedSectionList bounces={false} overScrollMode="never"
             sections={sections}
             keyExtractor={(tab) => tab.id}
             keyboardShouldPersistTaps="handled"

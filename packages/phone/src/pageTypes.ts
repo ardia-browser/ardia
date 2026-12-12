@@ -1,4 +1,5 @@
 import type { ColorValue, ViewProps } from "react-native";
+import type { LookColors } from "./look";
 
 export type PageNavigationState = {
   url: string | null;
@@ -18,6 +19,7 @@ export type PageLoadFailure = {
   reason: PageNetworkFailure | null;
   title: string;
   message: string;
+  visitToken?: string;
 };
 
 export type PageState = PageNavigationState & {
@@ -34,9 +36,10 @@ export type PageState = PageNavigationState & {
   isLive: boolean;
   isPrivate: boolean;
   document?: number;
+  navigationGeneration?: number;
 };
 
-export type PageTone = { top: string | null; bottom: string | null };
+export type PageTone = { top: string | null; bottom: string | null; barDark?: boolean };
 
 export type PageToneInsets = { top: number; bottom: number };
 
@@ -45,6 +48,8 @@ export type PageObscuredInsets = { top: number; bottom: number };
 export type PageObscuredColors = { top: ColorValue | null; bottom: ColorValue | null };
 
 export type PageError = { code: string; message: string };
+
+export type PageSummaryLook = LookColors & { dark: boolean };
 
 export type SwipeNavigation = "anywhere" | "edges" | "off";
 
@@ -56,26 +61,36 @@ export type PageViewProps = ViewProps & {
   title?: string;
   isPrivate?: boolean;
   savedState?: string;
+  waitForSavedState?: boolean;
   toneInsets?: PageToneInsets;
+  toneSamplingPaused?: boolean;
   bottomInsetTransitionMs?: number;
   summaryBottomInset?: number;
+  floatingBottomRoom?: number;
+  summaryLook?: PageSummaryLook;
   obscuredInsets?: PageObscuredInsets;
+  fittedBottomInset?: number;
   obscuredColors?: PageObscuredColors;
   topClearance?: number;
   obscuresSafeTop?: boolean;
   pinsSafeArea?: boolean;
+  parked?: boolean;
+  primed?: boolean;
   swipeNavigation?: SwipeNavigation;
   closesOnSwipeBack?: boolean;
   reopensOnSwipeForward?: boolean;
   pullToRefresh?: boolean;
   surfaceColor?: ColorValue;
   onSwipedPastHistory?: (direction: PageSwipeDirection) => void;
+  onSystemBackStripYielded?: () => void;
   onPageState?: (state: PageState) => void;
   onPageTone?: (tone: PageTone) => void;
   onPageError?: (error: PageError) => void;
   onPageDrawn?: (document?: number) => void;
+  onPageHosted?: () => void;
+  onSavedStateNeeded?: (pageId: string) => void;
   coverNativeId?: string;
-  onPageCoverHidden?: (reason: "drawn" | "cap", found: boolean, cover?: string) => void;
+  onPageCoverHidden?: (reason: "drawn" | "cap", found: boolean, cover?: string, document?: number) => void;
 };
 
 export type PageViewHandle = {
@@ -108,6 +123,7 @@ export type PageRequestKind =
   | { kind: "openExternal"; url: string; app: ExternalApp }
   | { kind: "httpAuthentication"; realm: string | null; isProxy: boolean; failedBefore: boolean; isSecure: boolean }
   | { kind: "permission"; permission: SitePermission }
+  | { kind: "download"; fileName: string; canView: boolean }
   | { kind: "fileChooser"; acceptTypes: string[]; allowsMultiple: boolean; prefersCapture: boolean; offersPhoto?: boolean; offersVideo?: boolean; capturesDirectly?: boolean };
 
 export type PageRequest = PageRequestKind & {
@@ -160,6 +176,9 @@ export type PageSnapshot = {
   durable?: boolean;
   generation?: number;
   frame?: { x: number; y: number; width: number; height: number } | null;
+  view?: number;
+  viewId?: number;
+  viewSettled?: boolean;
 };
 
 export type RefusedSnapshot = { refused: "hidden" | "blank" };
@@ -184,6 +203,8 @@ export type PageEngineCapabilities = {
   snapshotsIncludeVideo: boolean;
 };
 
+export type PageProcessOutcome = "gone" | "recovered" | "failed";
+
 export type PageEngineEvent =
   | { name: "page.state"; pageId: string; state: PageState }
   | { name: "page.find"; pageId: string; result: FindResult | null }
@@ -200,24 +221,70 @@ export type PageEngineEvent =
       mimeType: string | null;
       contentLength: number | null;
       isPrivate: boolean;
+      failure?: DownloadFailure | null;
     }
   | { name: "page.longPress"; pageId: string; target: PressTarget; x: number; y: number }
   | { name: "page.closeRequested"; pageId: string }
+  | { name: "page.processEnded"; pageId: string; outcome: PageProcessOutcome }
   | { name: "page.summaryOpened"; pageId: string; trigger: PageSummaryTrigger; isPrivate: boolean }
+  | { name: "page.summaryShared"; pageId: string; isPrivate: boolean }
   | { name: "page.summarySettled"; pageId: string; trigger: PageSummaryTrigger; outcome: PageSummaryOutcome; chatGPTFellBack?: boolean; geminiNanoMissing?: string | null; isPrivate: boolean }
   | { name: "page.snapshotLanded"; pageId: string; uri: string; generation: number }
   | { name: "page.scrollSettled"; pageId: string; y: number }
+  | { name: "page.blankHeld"; pageId: string }
+  | { name: "page.viewMoved"; pageId: string; view: number; viewId: number }
   | { name: "page.externalAppMissing"; pageId: string; url: string }
   | { name: "page.desktop"; pageId: string; line: string }
-  | { name: "pages.privateSessionEnded" };
+  | { name: "pages.privateSessionEnded" }
+  | { name: "pages.dark"; dark: boolean }
+  | { name: "pages.videoAssistant"; action: "opened" | "gesture" | "control"; isPrivate: boolean }
+  | { name: "pages.webVideo"; outcome: WebVideoOutcome; isPrivate: boolean }
+  | PageMediaEvent
+  | { name: "pages.mediaReturn"; pageId: string }
+  | { name: "pages.fullPagePdf" }
+  | { name: "pages.scrollCapture"; outcome: string }
+  | { name: "pages.scriptlets"; isPrivate: boolean }
+  | { name: "pages.tabWritesFailed" }
+  | { name: "pages.hostHidden" };
+
+export type WebVideoOutcome = "floated" | "keptPlaying" | "playingInBackground" | "resumeRefused" | "pausedOnLeaving" | "answerLate" | "departureUndone" | "departureUndoRefused" | "pictureInPictureStarted" | "pictureInPictureRefused" | "returnedToTab";
+
+export type PageMediaState = "playing" | "paused" | "none";
+
+export type PageMediaEvent = {
+  name: "pages.media";
+  pageId: string;
+  state: PageMediaState;
+  isPrivate: boolean;
+  hasVideo?: boolean;
+  title?: string;
+  artist?: string;
+  artworkUrl?: string | null;
+  duration?: number | null;
+  position?: number;
+  rate?: number;
+  at?: number;
+  startedAt?: number;
+  canPrevious?: boolean;
+  canNext?: boolean;
+  canPictureInPicture?: boolean;
+  inPictureInPicture?: boolean;
+};
+
+export type PageMediaCommand = "play" | "pause" | "skip" | "previous" | "next" | "pictureInPicture" | "leavePictureInPicture";
+
+export type PageMediaSettings = { automaticPictureInPicture: boolean; keepsPlaying: boolean; skipSeconds: number };
 
 export type PageEventPayload =
   | ({ name: "state" } & Partial<Omit<PageState, "url" | "title" | "progress" | "isLoading" | "canGoBack" | "canGoForward">> &
       Omit<PageNavigationState, "url"> & { url?: string })
-  | { name: "tone"; top?: string; bottom?: string }
+  | { name: "tone"; top?: string; bottom?: string; barDark?: boolean }
   | { name: "drawn"; document?: number }
-  | { name: "coverHidden"; reason: "drawn" | "cap"; found: boolean; cover?: string }
+  | { name: "hosted" }
+  | { name: "savedStateNeeded"; pageId: string }
+  | { name: "coverHidden"; reason: "drawn" | "cap"; found: boolean; cover?: string; document?: number }
   | { name: "swipedPastHistory"; direction: PageSwipeDirection }
+  | { name: "systemBackStripYielded" }
   | ({ name: "error" } & PageError);
 
 export type DownloadProgress = {
@@ -241,7 +308,9 @@ export type DownloadFailure =
 
 export type DownloadEvent =
   | { name: "downloads.progress"; downloads: DownloadProgress[] }
-  | { name: "downloads.finished"; fileName: string; uri: string | null; failure: DownloadFailure | null };
+  | { name: "downloads.finished"; id?: string; fileName: string; uri: string | null; failure: DownloadFailure | null; isPrivate?: boolean }
+  | { name: "downloads.cancelled"; id: string }
+  | { name: "downloads.retryRequested"; id: string };
 
 export type BlockingCategory = "ads" | "trackers" | "cookieBanners";
 

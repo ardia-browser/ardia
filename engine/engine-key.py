@@ -16,12 +16,19 @@ ROOTS = ('engine', 'apps/browser/assets/offline-game', 'apps/browser/assets/offl
 TOOLING_PREFIXES = ('engine/engine-key.', 'engine/patches/build/tests/')
 TOOLING_PATHSPECS = (':(exclude,glob)engine/engine-key.*', ':(exclude)engine/patches/build/tests')
 SERIES = 'engine/patches/series'
+TEST_PATHS = 'engine/engine-key.test-paths'
 PATCH_DIR = 'engine/patches'
 COPIES = 'copies.tsv'
 UNITS = ('.c', '.cc', '.cpp', '.m', '.mm')
 PLATFORMS = {'mac': 'mac', 'macos': 'mac', 'linux': 'linux', 'win': 'win', 'windows': 'win'}
-OTHER = {'mac': 'linux', 'linux': 'mac'}
-GN_PLATFORMS = {'is_mac': 'mac', 'is_linux': 'linux'}
+ENGINES = frozenset(('mac', 'linux', 'win'))
+NO_ENGINE = frozenset()
+OTHERS = {'mac': ('linux', 'win'), 'linux': ('mac', 'win')}
+GN_PLATFORMS = {'is_mac': 'mac', 'is_linux': 'linux', 'is_win': 'win'}
+GN_TOKEN = r'\s*(\|\||&&|==|!=|<=|>=|[!()<>,\[\]]|"(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_.]*|-?[0-9]+)'
+GN_COMPARISONS = ('==', '!=', '<', '>', '<=', '>=')
+WINDOWS_OWN_LAYERS = ('engine/chromium', 'engine/ardiacore-desktop')
+GN_INTERPOLATION = r'\$(\{[^}]*\}|0x[0-9A-Fa-f]{2}|[A-Za-z_][A-Za-z0-9_]*)'
 CHECKOUT = pathlib.Path(__file__).resolve().parents[1]
 WIN_ROOT = 'scripts/windows/engine'
 WIN_DECLARATIONS = 'scripts/windows/engine/key-inputs.json'
@@ -29,7 +36,7 @@ WIN_DECLARATIONS_V1 = 'engine/engine-key.win-v1.json'
 WIN_FIRST = '991f98e9e7d382e41eee9646b94d937834bee0d2'
 WIN_FIELDS = {'series': str, 'series_win': str, 'win_patches': str, 'series_tags': list, 'trees': list, 'files': list,
               'resource_lists': list, 'excluded': list, 'excluded_patterns': list}
-SERIES_SELECTORS = ('all', 'mac', 'linux')
+SERIES_SELECTORS = ('all', 'mac', 'linux', 'win')
 
 
 class Problem(Exception):
@@ -46,6 +53,28 @@ def under(path, prefix):
 
 def in_roots(path):
     return any(under(path, root) for root in ROOTS)
+
+
+def glob_matches(pattern, path):
+    parts, names = pattern.split('/'), path.split('/')
+    if parts[-1] == '**':
+        return len(names) > len(parts) - 1 and all(fnmatch.fnmatchcase(name, part) for part, name in zip(parts[:-1], names))
+    return len(parts) == len(names) and all(fnmatch.fnmatchcase(name, part) for part, name in zip(parts, names))
+
+
+def test_paths(tree):
+    text = tree.read(TEST_PATHS)
+    if text is None:
+        return ()
+    patterns = tuple(line.strip() for line in text.decode('utf-8', 'replace').splitlines() if line.strip())
+    bad = [pattern for pattern in patterns if not safe_relative(pattern) or '**' in pattern.split('/')[:-1]]
+    if bad:
+        raise Problem(f'{TEST_PATHS}: {", ".join(bad)} is not a relative path pattern with ** only at its end')
+    return patterns
+
+
+def test_only(patterns, path):
+    return any(glob_matches(pattern, path) for pattern in patterns)
 
 
 def git(*args, check=True):
@@ -114,6 +143,13 @@ def series_module():
     return module
 
 
+def selector_engines(selector):
+    if selector == 'all':
+        return ENGINES
+    names = selector.split(',')
+    return frozenset(names) if len(set(names)) == len(names) and set(names) <= ENGINES else None
+
+
 def read_series(tree, text, platform, module):
     with tempfile.TemporaryDirectory(prefix='engine-key-') as scratch:
         patches = pathlib.Path(scratch, PATCH_DIR)
@@ -150,8 +186,124 @@ def read_copies(tree, layer):
     return copies
 
 
-def gn_strings(text):
-    stack, pending, index, length = ['all'], None, 0, len(text)
+class GnCondition:
+    def __init__(self, text):
+        self.tokens, self.at, rest = [], 0, text.strip()
+        while rest:
+            match = re.match(GN_TOKEN, rest)
+            if not match:
+                raise ValueError(text)
+            self.tokens.append(match.group(1))
+            rest = rest[match.end():]
+
+    def peek(self):
+        return self.tokens[self.at] if self.at < len(self.tokens) else None
+
+    def take(self):
+        token = self.peek()
+        if token is None:
+            raise ValueError('the condition ends early')
+        self.at += 1
+        return token
+
+    def whole(self):
+        value = self.either()
+        if self.peek() is not None:
+            raise ValueError(f'unexpected {self.peek()}')
+        return value
+
+    def either(self):
+        true, false = self.both()
+        while self.peek() == '||':
+            self.take()
+            more_true, more_false = self.both()
+            true, false = true | more_true, false & more_false
+        return true, false
+
+    def both(self):
+        true, false = self.negated()
+        while self.peek() == '&&':
+            self.take()
+            more_true, more_false = self.negated()
+            true, false = true & more_true, false | more_false
+        return true, false
+
+    def negated(self):
+        if self.peek() == '!':
+            self.take()
+            true, false = self.negated()
+            return false, true
+        value = self.atom()
+        if self.peek() in GN_COMPARISONS:
+            self.take()
+            self.atom()
+            return ENGINES, ENGINES
+        return value
+
+    def atom(self):
+        token = self.take()
+        if token == '(':
+            value = self.either()
+            if self.take() != ')':
+                raise ValueError('unbalanced parentheses')
+            return value
+        if token in GN_PLATFORMS:
+            engine = frozenset((GN_PLATFORMS[token],))
+            return engine, ENGINES - engine
+        if token == 'true':
+            return ENGINES, NO_ENGINE
+        if token == 'false':
+            return NO_ENGINE, ENGINES
+        if token[0].isalnum() or token[0] in '_"-':
+            if self.peek() == '(':
+                self.take()
+                depth = 1
+                while depth:
+                    depth += {'(': 1, ')': -1}.get(self.take(), 0)
+            return ENGINES, ENGINES
+        raise ValueError(f'unexpected {token}')
+
+
+def gn_engines(condition):
+    try:
+        return GnCondition(condition).whole()[0]
+    except ValueError:
+        return ENGINES
+
+
+class GnLost(Exception):
+    pass
+
+
+def gn_string_end(text, index):
+    cursor = index + 1
+    while cursor < len(text) and text[cursor] != '"':
+        cursor += 2 if text[cursor] == '\\' else 1
+    return cursor
+
+
+def gn_condition_end(text, opening):
+    depth, cursor = 0, opening
+    while cursor < len(text):
+        char = text[cursor]
+        if char == '"':
+            cursor = gn_string_end(text, cursor)
+        elif char == '#':
+            end = text.find('\n', cursor)
+            cursor = len(text) if end < 0 else end
+            continue
+        elif char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+            if depth == 0:
+                return cursor
+        cursor += 1
+    raise GnLost(opening)
+
+
+def gn_strings(text, flat=False):
+    stack, pending, index, length = [ENGINES], None, 0, len(text)
     while index < length:
         char = text[index]
         if char == '#':
@@ -173,19 +325,14 @@ def gn_strings(text):
         word = re.match(r'[A-Za-z_][A-Za-z0-9_]*', text[index:index + 64])
         if word and (index == 0 or not (text[index - 1].isalnum() or text[index - 1] == '_')):
             name = word.group(0)
-            if name == 'if':
-                opening = text.find('(', index)
-                depth, cursor = 0, opening
-                while cursor < length:
-                    if text[cursor] == '(':
-                        depth += 1
-                    elif text[cursor] == ')':
-                        depth -= 1
-                        if depth == 0:
-                            break
-                    cursor += 1
-                condition = text[opening + 1:cursor].strip()
-                pending = stack[-1] if stack[-1] != 'all' else GN_PLATFORMS.get(condition, 'all')
+            if name == 'if' and not flat:
+                opening = index + len(name)
+                while opening < length and text[opening] in ' \t\r\n':
+                    opening += 1
+                if opening >= length or text[opening] != '(':
+                    raise GnLost(index)
+                cursor = gn_condition_end(text, opening)
+                pending = stack[-1] & gn_engines(text[opening + 1:cursor])
                 index = cursor + 1
                 continue
             if name == 'else':
@@ -213,21 +360,37 @@ def gn_sources(value, base, roots, files):
     return [posixpath.normpath(posixpath.join(base, value))], False
 
 
-def platform_units(tree):
-    listed = {'mac': set(), 'linux': set(), 'all': set()}
+def interpolated_unit(value):
+    if '$' not in value:
+        return False
+    tail = re.split(GN_INTERPOLATION, value)[-1]
+    extension = re.search(r'\.[A-Za-z0-9_+-]+$', tail)
+    return extension is None or extension.group(0) in UNITS
+
+
+def foreign_units(tree, platform):
+    built_for, anywhere = {}, NO_ENGINE
     files = set(tree.files())
     roots = source_roots(files)
     for path in sorted(files):
         if not path.startswith('engine/') or posixpath.basename(path) != 'BUILD.gn':
             continue
         base = posixpath.dirname(path)
-        for context, value in gn_strings(tree.read(path).decode('utf-8', 'surrogateescape')):
+        text = tree.read(path).decode('utf-8', 'surrogateescape')
+        try:
+            strings = list(gn_strings(text))
+        except GnLost:
+            strings = list(gn_strings(text, flat=True))
+        for context, value in strings:
+            if interpolated_unit(value):
+                anywhere |= context
+                continue
             if not value.endswith(UNITS):
                 continue
             sources, ambiguous = gn_sources(value, base, roots, files)
-            listed['all' if ambiguous else context].update(sources)
-    shared = listed['all']
-    return {'mac': listed['mac'] - listed['linux'] - shared, 'linux': listed['linux'] - listed['mac'] - shared}
+            for source in sources:
+                built_for[source] = built_for.get(source, NO_ENGINE) | (ENGINES if ambiguous else context)
+    return {path for path, engines in built_for.items() if platform not in engines | anywhere}
 
 
 class Plan:
@@ -238,7 +401,7 @@ class Plan:
         if text is not None:
             module = series_module()
             self.steps = read_series(tree, text, platform, module)
-            theirs = read_series(tree, text, OTHER[platform], module)
+            theirs = [step for other in OTHERS[platform] for step in read_series(tree, text, other, module)]
             for kind, name in theirs:
                 if (kind, name) in self.steps:
                     continue
@@ -255,10 +418,13 @@ class Plan:
         missing = [path for path in self.borrowed if tree.read(path) is None]
         if missing:
             raise Problem(f'a layer copies {", ".join(sorted(set(missing)))}, which is not there')
-        self.foreign_units = platform_units(tree)[OTHER[platform]]
+        self.foreign_units = foreign_units(tree, platform)
         self.lent = set(self.borrowed)
+        self.test_paths = test_paths(tree)
 
     def counts(self, path):
+        if test_only(self.test_paths, path):
+            return False
         if path in self.lent:
             return True
         if not in_roots(path) or path.startswith(TOOLING_PREFIXES) or path == SERIES:
@@ -310,27 +476,49 @@ def normalized_declarations(raw, origin):
     return data
 
 
-def chromium_names(text, origin, tags):
+def chromium_names(text, origin, tags, takes=(), strict=False):
     names = []
     for number, raw in enumerate((text or '').split('\n'), 1):
         fields = raw.split('#', 1)[0].split()
-        if not fields or fields[0] != 'chromium':
+        if not fields:
+            continue
+        if fields[0] not in ('chromium', 'layer'):
+            if strict:
+                raise Problem(f'{origin}:{number}: expected a `chromium` or `layer` line; a platform set in '
+                              f'{SERIES} selects what Windows applies: {raw.strip()}')
             continue
         if len(fields) not in (2, 3):
-            raise Problem(f'{origin}:{number}: expected `chromium <patch> [{"|".join(SERIES_SELECTORS)}]`: {raw.strip()}')
+            raise Problem(f'{origin}:{number}: expected `{fields[0]} <name> [all|<platform>[,<platform>…]]`, platforms '
+                          f'{", ".join(sorted(ENGINES))}: {raw.strip()}')
         tag = fields[2] if len(fields) == 3 else 'all'
-        if tag not in SERIES_SELECTORS:
-            raise Problem(f'{origin}:{number}: unknown platform `{tag}`; the series knows {", ".join(SERIES_SELECTORS)}')
+        engines = selector_engines(tag)
+        if engines is None:
+            raise Problem(f'{origin}:{number}: unknown platform `{tag}`; the series knows all, or one or more of '
+                          f'{", ".join(sorted(ENGINES))} joined by commas')
+        if fields[0] == 'layer':
+            if 'win' in engines and fields[1] not in WINDOWS_OWN_LAYERS:
+                raise Problem(f'{origin}:{number}: `{fields[1]}` is a layer for win, and the Windows build runs no series '
+                              f'layer yet but {", ".join(WINDOWS_OWN_LAYERS)}: teach series_win.py to apply it, or select '
+                              'platforms without win')
+            continue
         if not safe_relative(fields[1]) or '/' in fields[1]:
             raise Problem(f'{origin}:{number}: `{fields[1]}` is not a patch file name')
-        if tag in tags:
+        if (tag == 'all' and 'all' in tags) or (tag != 'all' and any(engine in tags for engine in engines)) or fields[1] in takes:
             names.append(fields[1])
     return names
 
 
-def skip_names(text):
+def directive_names(text, directive):
     return {line.split(None, 1)[1].strip() for line in (raw.split('#', 1)[0].strip() for raw in (text or '').split('\n'))
-            if line.startswith('skip ')}
+            if line.startswith(directive + ' ')}
+
+
+def skip_names(text):
+    return directive_names(text, 'skip')
+
+
+def take_names(text):
+    return directive_names(text, 'take')
 
 
 def resource_sources(text, origin):
@@ -361,6 +549,7 @@ class WinPlan:
             raise Problem(f'{rev} has no {WIN_ROOT}')
         data, origin, first = win_declarations(tree, rev)
         self.trees = tuple(data['trees'])
+        self.test_paths = test_paths(tree)
         self.series = (data['series'], data['series_win'])
         tree.load(sorted({*data['trees'], *data['files'], *data['resource_lists'], *self.series, data['win_patches']}))
         modes = tree.entries if isinstance(tree.entries, dict) else {}
@@ -373,10 +562,13 @@ class WinPlan:
         if stray:
             raise Problem(f'{origin}: excluded must name paths inside a declared tree, not {", ".join(stray)}')
         series_win = text_of(tree, data['series_win'])
-        skips = skip_names(series_win)
-        shared = [name for name in chromium_names(text_of(tree, data['series']), f'{rev}:{data["series"]}', data['series_tags'])
+        legacy = 'mac' in data['series_tags']
+        skips = skip_names(series_win) if legacy else set()
+        takes = take_names(series_win) if legacy else set()
+        shared = [name for name in chromium_names(text_of(tree, data['series']), f'{rev}:{data["series"]}', data['series_tags'], takes,
+                                                  strict=not legacy)
                   if name not in skips]
-        own = chromium_names(series_win, f'{rev}:{data["series_win"]}', data['series_tags'])
+        own = chromium_names(series_win, f'{rev}:{data["series_win"]}', data['series_tags'], strict=not legacy)
         self.patches = [f'{posixpath.dirname(data["series"])}/{name}' for name in shared] + [f'{data["win_patches"]}/{name}' for name in own]
         resources = []
         for listing in data['resource_lists']:
@@ -410,11 +602,14 @@ class WinPlan:
             return False
         if path in self.listed:
             return True
+        if test_only(self.test_paths, path):
+            return False
         return any(under(path, tree) for tree in self.trees) and not any(under(path, out) for out in self.excluded)
 
     def pathspecs(self):
         specs = list(self.trees) + list(self.series)
         specs += sorted(path for path in self.listed if not any(under(path, tree) for tree in self.trees))
+        specs += [f':(exclude,glob){pattern}' for pattern in self.test_paths]
         return specs + [f':(exclude){path}' for path in self.excluded]
 
 
@@ -457,6 +652,7 @@ def paths(platform):
     for layer in sorted(plan.skipped_layers):
         specs += [f':(exclude){path}' for path in layer_excludes(tree, layer, plan.lent)]
     specs += [f':(exclude){path}' for path in sorted(plan.foreign_units - plan.lent)]
+    specs += [f':(exclude,glob){pattern}' for pattern in plan.test_paths]
     return specs
 
 

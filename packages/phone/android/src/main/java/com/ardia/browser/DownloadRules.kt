@@ -86,6 +86,10 @@ fun interface DownloadTransport {
     fun endConnectionScope(scope: String) = Unit
 }
 
+fun interface DownloadSource {
+    fun open(call: DownloadCall): DownloadResponse
+}
+
 class DownloadRefused(val failure: DownloadFailure) : Exception(failure.name)
 
 object DownloadRules {
@@ -219,8 +223,7 @@ object DownloadRules {
 
     fun safeFileName(raw: String?, fallback: String = FALLBACK_NAME): String {
         val lastSegment = raw.orEmpty().substringAfterLast('/').substringAfterLast('\\')
-        val cleaned = lastSegment
-            .filter { it >= ' ' && it != '\u007f' && it !in forbiddenNameCharacters }
+        val cleaned = visibleNameCharacters(lastSegment)
             .trim()
             .trim('.')
             .trim()
@@ -228,11 +231,39 @@ object DownloadRules {
         if (cleaned.length <= MAX_NAME_LENGTH) return cleaned
         val extension = cleaned.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 10 && it.length < cleaned.length - 1 }
         return if (extension == null) {
-            cleaned.take(MAX_NAME_LENGTH).trim()
+            wholeCharacters(cleaned.take(MAX_NAME_LENGTH)).trim()
         } else {
-            cleaned.dropLast(extension.length + 1).take(MAX_NAME_LENGTH - extension.length - 1).trim() + "." + extension
+            wholeCharacters(cleaned.dropLast(extension.length + 1).take(MAX_NAME_LENGTH - extension.length - 1)).trim() + "." + extension
         }
     }
+
+    private fun visibleNameCharacters(raw: String): String {
+        val out = StringBuilder(raw.length)
+        var index = 0
+        while (index < raw.length) {
+            val char = raw[index]
+            if (Character.isHighSurrogate(char) && index + 1 < raw.length && Character.isLowSurrogate(raw[index + 1])) {
+                val codePoint = Character.toCodePoint(char, raw[index + 1])
+                if (Character.getType(codePoint) != Character.FORMAT.toInt()) out.append(char).append(raw[index + 1])
+                index += 2
+                continue
+            }
+            if (isVisibleNameCharacter(char)) out.append(char)
+            index += 1
+        }
+        return out.toString()
+    }
+
+    private fun isVisibleNameCharacter(char: Char): Boolean {
+        if (char < ' ' || char in '\u007f'..'\u009f' || char in forbiddenNameCharacters || Character.isSurrogate(char)) return false
+        return when (Character.getType(char).toByte()) {
+            Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.CONTROL -> false
+            else -> true
+        }
+    }
+
+    private fun wholeCharacters(text: String): String =
+        if (text.isNotEmpty() && Character.isHighSurrogate(text.last())) text.dropLast(1) else text
 
     fun linkName(url: String, contentDisposition: String?, contentType: String?, extensionFor: (String) -> String?): String? {
         dispositionName(contentDisposition)?.let { return it }
@@ -244,13 +275,38 @@ object DownloadRules {
         return "$segment.$guessed"
     }
 
+    fun extendedName(header: String?): String? {
+        val extended = parameters(header ?: return null).firstOrNull { it.first.equals("filename*", ignoreCase = true) }?.second?.trim('"') ?: return null
+        val fields = extended.split('\'', limit = 3)
+        if (fields.size < 3) return null
+        val charset = runCatching { java.nio.charset.Charset.forName(fields[0].trim()) }.getOrNull() ?: return null
+        return percentDecoded(fields[2], charset)?.trim()?.ifEmpty { null }
+    }
+
+    private fun parameters(header: String): List<Pair<String, String>> {
+        val parts = mutableListOf<String>()
+        val part = StringBuilder()
+        var quoted = false
+        var escaped = false
+        for (char in header) {
+            if (char == ';' && !quoted) {
+                parts += part.toString()
+                part.clear()
+                continue
+            }
+            if (char == '"' && !escaped) quoted = !quoted
+            escaped = quoted && char == '\\' && !escaped
+            part.append(char)
+        }
+        parts += part.toString()
+        return parts.filter { '=' in it }.map { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
+    }
+
+    fun servedName(contentDisposition: String?, guess: () -> String): String = safeFileName(extendedName(contentDisposition), "").ifEmpty(guess)
+
     fun dispositionName(header: String?): String? {
         if (header == null) return null
-        val extended = Regex("filename\\*\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)?.trim()
-        if (extended != null) {
-            val encoded = extended.substringAfter("''", extended).trim('"')
-            percentDecoded(encoded)?.trim()?.ifEmpty { null }?.let { return it }
-        }
+        extendedName(header)?.let { return it }
         val plain = Regex("filename\\s*=\\s*(\"[^\"]*\"|[^;]+)", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)?.trim()?.trim('"')
         return plain?.trim()?.ifEmpty { null }
     }
@@ -262,8 +318,8 @@ object DownloadRules {
         return percentDecoded(segment)?.trim()?.ifEmpty { null }
     }
 
-    private fun percentDecoded(value: String): String? = runCatching {
-        java.net.URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8.name())
+    private fun percentDecoded(value: String, charset: java.nio.charset.Charset = Charsets.UTF_8): String? = runCatching {
+        java.net.URLDecoder.decode(value.replace("+", "%2B"), charset.name())
     }.getOrNull()
 
     private val commonExtensions = mapOf(
@@ -281,6 +337,26 @@ object DownloadRules {
         "video/mp4" to "mp4",
         "audio/mpeg" to "mp3",
     )
+
+    fun pageMadeName(
+        declared: String?,
+        guessed: String,
+        mimeType: String?,
+        fallback: String = FALLBACK_NAME,
+        extensionFor: (String) -> String?,
+    ): String {
+        val type = mimeType?.substringBefore(';')?.trim()?.lowercase()?.ifEmpty { null }
+        val typeExtension = type?.let { extensionFor(it) ?: commonExtensions[it] }
+        val named = declared?.let { safeFileName(it, "") }?.ifEmpty { null }
+        if (named != null) {
+            if (named.substringAfterLast('.', "").isNotEmpty() || typeExtension == null) return named
+            return safeFileName("$named.$typeExtension", named)
+        }
+        val base = safeFileName(guessed, fallback)
+        if (typeExtension == null) return base
+        val stem = base.substringBeforeLast('.').ifEmpty { base }
+        return safeFileName("$stem.$typeExtension", base)
+    }
 
     fun uniqueName(name: String, taken: Set<String>): String {
         val lowered = taken.mapTo(HashSet()) { it.lowercase() }

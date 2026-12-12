@@ -1,11 +1,13 @@
-import { createContext, useContext, useMemo } from "react";
-import { useDarkScheme } from "../../state/settings/appearance";
+import { createContext, useContext } from "react";
+import { useDarkScheme, usePageDarkScheme } from "../../state/settings/appearance";
 import { backdropStops, presetLook, showsTheme, windowTintStops, type PresetSpec, type ProfileLook } from "../../lib/profileLook";
 import { withAlpha } from "../../lib/color";
 import { colorRoles, PROFILE_COLORS, tabsInk, type ColorRoles, type ProfileColor } from "./tokens";
 import { useDesign } from "./design";
 import { rolesFromScheme } from "./materialRoles";
-import { useMaterialTheme } from "./materialTheme";
+import { schemeFor } from "../../lib/material/schemePick";
+import type { MaterialSchemePair } from "../../lib/material/schemes";
+import { useMaterialSchemePair } from "./materialTheme";
 import { spaceAccentFor, type SpaceAccent } from "./accentRoles";
 
 export { spaceAccentFor, type SpaceAccent } from "./accentRoles";
@@ -44,21 +46,43 @@ export const IncognitoLook = IncognitoLookContext.Provider;
 
 export const useIncognitoLook = () => useContext(IncognitoLookContext);
 
-export function useTheme(): Theme {
+export const useTheme = (): Theme => useThemeFor(useDarkScheme(), useIncognitoLook());
+
+export const usePageTheme = (): Theme => useThemeFor(usePageDarkScheme(), false);
+
+function useThemeFor(schemeDark: boolean, incognitoLook: boolean): Theme {
   const look = useProfileLook();
-  const schemeDark = useDarkScheme();
-  const incognitoLook = useIncognitoLook();
   const material = useDesign() === "material";
-  const { scheme } = useMaterialTheme();
-  return useMemo(() => {
-    const dark = schemeDark || (incognitoLook && !material);
-    if (material) {
-      const canvas = scheme.surface;
-      return { ...rolesFromScheme(scheme, dark), spaceAccent: scheme.primary, spaceAccentInk: scheme.primary, spaceAccentGlyph: scheme.primary, onSpaceAccent: scheme.onPrimary, spaceAccentWash: withAlpha(scheme.primary, 0.12), backdrop: [canvas, canvas], canvas, start: { colors: [canvas, scheme.surfaceContainerLow], diagonal: false } };
-    }
-    const backdrop: [string, string] = incognitoLook ? [...tabsInk.incognitoBackdrop] : windowTintStops(look, dark);
-    const start = { colors: backdropStops(look, dark, true), diagonal: showsTheme(look, dark, true) };
-    const space = incognitoLook ? PRIVATE_ACCENT : spaceAccentFor(look, dark);
-    return { ...rolesFor(dark), ...space, accent: space.spaceAccent, formAccent: space.spaceAccentInk, backdrop, canvas: backdrop[0], start };
-  }, [look, schemeDark, incognitoLook, material, scheme]);
+  const pair = useMaterialSchemePair();
+  return themeFor(look, pair, schemeDark, incognitoLook, material);
+}
+
+const madeThemes = new WeakMap<object, Map<string, Theme>>();
+
+export function themeFor(look: ProfileLook, pair: MaterialSchemePair, schemeDark: boolean, incognitoLook: boolean, material: boolean): Theme {
+  const owner: object = material ? pair : look;
+  const key = `${schemeDark ? 1 : 0}${incognitoLook ? 1 : 0}${material ? 1 : 0}`;
+  let made = madeThemes.get(owner);
+  if (!made) {
+    made = new Map();
+    madeThemes.set(owner, made);
+  }
+  const known = made.get(key);
+  if (known) return known;
+  const theme = buildTheme(look, pair, schemeDark, incognitoLook, material);
+  made.set(key, theme);
+  return theme;
+}
+
+function buildTheme(look: ProfileLook, pair: MaterialSchemePair, schemeDark: boolean, incognitoLook: boolean, material: boolean): Theme {
+  const dark = schemeDark || (incognitoLook && !material);
+  if (material) {
+    const scheme = schemeFor(pair, dark);
+    const canvas = scheme.surface;
+    return { ...rolesFromScheme(scheme, dark), spaceAccent: scheme.primary, spaceAccentInk: scheme.primary, spaceAccentGlyph: scheme.primary, onSpaceAccent: scheme.onPrimary, spaceAccentWash: withAlpha(scheme.primary, 0.12), backdrop: [canvas, canvas], canvas, start: { colors: [canvas, scheme.surfaceContainerLow], diagonal: false } };
+  }
+  const backdrop: [string, string] = incognitoLook ? [...tabsInk.incognitoBackdrop] : windowTintStops(look, dark);
+  const start = { colors: backdropStops(look, dark, true), diagonal: showsTheme(look, dark, true) };
+  const space = incognitoLook ? PRIVATE_ACCENT : spaceAccentFor(look, dark);
+  return { ...rolesFor(dark), ...space, accent: space.spaceAccent, formAccent: space.spaceAccentInk, backdrop, canvas: backdrop[0], start };
 }

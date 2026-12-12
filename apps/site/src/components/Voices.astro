@@ -12,6 +12,7 @@ import mkbhd from "../assets/voices/mkbhd.jpg";
 import pablopunk from "../assets/voices/pablopunk.jpg";
 import sprice from "../assets/voices/sprice.jpg";
 import thaetos from "../assets/voices/thaetos.png";
+import theo from "../assets/voices/theo.jpg";
 
 const avatars: Record<string, ImageMetadata> = {
   andywang,
@@ -24,6 +25,7 @@ const avatars: Record<string, ImageMetadata> = {
   pablopunk,
   sprice,
   thaetos,
+  theo,
 };
 
 const initials = (name: string) =>
@@ -44,7 +46,6 @@ const groups = [
 <section class="voices paint edge edge-b" data-paint="dusk" id="voices" aria-labelledby="voices-title" data-shot="voices">
   <div class="wrap">
     <header class="voices-head">
-      <p class="label kicker">From the feed</p>
       <h2 class="poster" id="voices-title">What people say.</h2>
     </header>
 
@@ -92,6 +93,7 @@ const groups = [
 <style>
   .voices {
     padding: var(--section) 0;
+    contain: layout style;
   }
 
   .voices-head {
@@ -124,8 +126,13 @@ const groups = [
     align-items: stretch;
   }
 
+  .rest .quote:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
   .quote {
     min-width: 0;
+    contain: layout style;
     filter:
       drop-shadow(0 1px 1px rgb(22 19 15 / 0.1))
       drop-shadow(0 16px 28px rgb(74 28 24 / 0.15));

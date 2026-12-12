@@ -1,19 +1,38 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, type GestureResponderEvent, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type TextStyle } from "react-native";
-import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ActivityIndicator, type GestureResponderEvent, Platform, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance, type StyleProp, type TextStyle, type ViewInstance } from "react-native";
+import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { rememberSettingsScroll, settingsScroll } from "../../state/settings/nav";
+import { isSettingsOpening, rememberSettingsScroll, settingsScroll, useSettingsNav } from "../../state/settings/nav";
 import { MenuTrigger } from "../ui/MenuTrigger";
-import { MaterialBarButton, MaterialButtonRow, MaterialEmptyState, MaterialGroup, MaterialIconTile, MaterialNavRow, MaterialPickerRow, MaterialSettingsPage, MaterialToggleRow, MaterialValueRow } from "./MaterialSettingsKit";
-import { duration, LookBackdrop, settingsMotion, useSheetFrame, font, ink, settingsLayout, space, Symbol, tabsLayout, ToggleRow as SharedToggleRow, useDesign, useTheme, type MenuItem, type SymbolName, Tappable, smoothCorners, slotAround, controlSize } from "../ui";
+import { MaterialBarButton, MaterialButtonRow, MaterialEmptyState, MaterialGroup, MaterialIconTile, MaterialMediumTitle, MaterialNavRow, MaterialPickerRow, MaterialSettingsAppBar, MaterialToggleRow, MaterialValueRow, materialMediumTitleHeight, materialSettingsListStyles } from "./MaterialSettingsKit";
+import { duration, LookBackdrop, settingsBarInk, settingsMotion, useSheetFrame, font, ink, settingsLayout, space, Symbol, tabsLayout, rolesFor, ToggleRow as SharedToggleRow, Press, smoothCorners, slotAround, useDesign, useTheme, type MenuItem, type SymbolName } from "../ui";
+import { useMaterialTheme } from "../ui/materialTheme";
+import { revealInList, type SettingsReveal } from "./settingsReveal";
+import { SettingsPageOpenedContext } from "./settingsOpened";
+import { NoticeDot, withUpdateWords } from "./UpdateDot";
+import { navRowAccessibility } from "./navRowAccessibility";
 
 export const SettingsHostedContext = createContext(false);
+export const SettingsFormColorsContext = createContext<ReturnType<typeof rolesFor> | null>(null);
+export const SettingsColumnContext = createContext<"sidebar" | "category" | "single" | null>(null);
 
-type PageProps = { title: string; onBack?: () => void; onClose?: () => void; leading?: ReactNode; trailing?: ReactNode; children: ReactNode; scroll?: boolean; onRefresh?: () => Promise<unknown>; heroTitle?: boolean; mediumAppBar?: boolean; overlay?: ReactNode; dismissesKeyboard?: boolean };
+type PageProps = { title: string; onBack?: () => void; onClose?: () => void; leading?: ReactNode; trailing?: ReactNode; children: ReactNode; scroll?: boolean; onRefresh?: () => Promise<unknown>; heroTitle?: boolean; mediumAppBar?: boolean; overlay?: ReactNode; dismissesKeyboard?: boolean; revealRef?: RefObject<SettingsReveal | null> };
 
-function ClassicSettingsPage({ title, onBack, leading, trailing, children, scroll = true, onRefresh, heroTitle = false, overlay, dismissesKeyboard = false }: PageProps) {
+export function SettingsPage({ title, onBack, onClose, leading, trailing, children, scroll = true, onRefresh, heroTitle = false, mediumAppBar = false, overlay, dismissesKeyboard = false, revealRef }: PageProps) {
+  const design = useDesign();
+  const material = design === "material";
   const theme = useTheme();
+  const form = useContext(SettingsFormColorsContext);
+  const column = useContext(SettingsColumnContext);
+  const { scheme } = useMaterialTheme();
   const insets = useSafeAreaInsets();
+  const leftInset = column ? 0 : insets.left;
+  const rightInset = column ? 0 : insets.right;
+  const back = column === "category" ? undefined : onBack;
+  const { fontScale } = useWindowDimensions();
+  const mediumTitleHeight = materialMediumTitleHeight(fontScale);
+  const generation = useSettingsNav((s) => s.generation);
+  const opened = useContext(SettingsPageOpenedContext);
   const [startOffset] = useState(() => ({ x: 0, y: settingsScroll(title) }));
   const frame = useSheetFrame();
   const [refreshing, setRefreshing] = useState(false);
@@ -24,18 +43,71 @@ function ClassicSettingsPage({ title, onBack, leading, trailing, children, scrol
       }
     : null;
   const sheetList = frame?.list(refresh !== null);
+  const list = useRef<ScrollViewInstance>(null);
+  const viewport = useRef(0);
+  const lastY = useRef(startOffset.y);
+  const reveal = useCallback<SettingsReveal>((target) => revealInList({ list: list.current, scrollY: lastY.current, viewport: viewport.current }, target), []);
+  useImperativeHandle(revealRef, () => reveal, [reveal]);
+  const [offset, setOffset] = useState(startOffset.y);
+  useEffect(() => setOffset(lastY.current), [mediumTitleHeight]);
+  useEffect(() => {
+    if (!opened) return;
+    const y = settingsScroll(title);
+    if (Math.abs(lastY.current - y) < 1) return;
+    list.current?.scrollTo({ y, animated: false });
+    lastY.current = y;
+    setOffset(y);
+    setScrolled(y > 0);
+  }, [opened, generation]);
+  const collapsed = offset >= mediumTitleHeight;
+  const [scrolled, setScrolled] = useState(startOffset.y > 0);
   const [heroAway, setHeroAway] = useState(false);
   const titleShown = !heroTitle || heroAway;
   const titleOpacity = useSharedValue(titleShown ? 1 : 0);
+  const sheetScrollTop = frame?.scrollTop ?? null;
+  const tracksSheetScroll = useSharedValue(isSettingsOpening(generation));
+  useEffect(() => {
+    tracksSheetScroll.value = isSettingsOpening(generation);
+  }, [generation, opened, tracksSheetScroll]);
+  const handleScrollY = useCallback(
+    (y: number) => {
+      lastY.current = y;
+      rememberSettingsScroll(title, y, generation);
+      if (y > 0 !== scrolled) setScrolled(y > 0);
+      if (mediumAppBar && (y >= mediumTitleHeight) !== collapsed) setOffset(y);
+      if (heroTitle) setHeroAway(y > settingsLayout.heroScrollThreshold);
+    },
+    [title, generation, scrolled, mediumAppBar, mediumTitleHeight, collapsed, heroTitle],
+  );
+  const onScroll = useAnimatedScrollHandler((event) => {
+    const y = event.contentOffset.y;
+    if (sheetScrollTop && tracksSheetScroll.value) sheetScrollTop.value = y;
+    runOnJS(handleScrollY)(y);
+  });
   useEffect(() => {
     titleOpacity.value = withSpring(titleShown ? 1 : 0, settingsMotion.titleFade);
   }, [titleShown, titleOpacity]);
   const titleStyle = useAnimatedStyle(() => ({ opacity: titleOpacity.value }));
   const hosted = useContext(SettingsHostedContext);
   return (
-    <View style={StyleSheet.absoluteFill}>
-      <LookBackdrop />
-      {hosted ? (
+    <View testID={material ? "materialSettingsPage" : undefined} style={[StyleSheet.absoluteFill, material ? { backgroundColor: column === "sidebar" ? scheme.surfaceContainerLow : scheme.surfaceContainer } : form ? { backgroundColor: form.groupedBackground } : null]}>
+      {material || form ? null : <LookBackdrop />}
+      {material ? (
+        <MaterialSettingsAppBar
+          title={title}
+          onBack={back}
+          onClose={onClose}
+          leading={leading}
+          trailing={trailing}
+          mediumAppBar={mediumAppBar}
+          collapsed={collapsed}
+          scrolled={scrolled}
+          topInset={frame && !frame.fullScreen ? 0 : insets.top}
+          leftInset={leftInset}
+          rightInset={rightInset}
+          sidebar={column === "sidebar"}
+        />
+      ) : hosted ? (
         leading || trailing ? (
           <View testID="settingsHostedActions" style={styles.hostedActions}>
             <View style={styles.topSide}>{leading}</View>
@@ -43,48 +115,76 @@ function ClassicSettingsPage({ title, onBack, leading, trailing, children, scrol
           </View>
         ) : null
       ) : (
-      <View style={[styles.top, { paddingTop: frame ? 0 : insets.top }]}>
-        <View style={styles.topSide}>
-          {onBack ? (
-            <Tappable kind="icon" label="Back" onPress={onBack} style={styles.back}>
-              <Symbol name="chevronLeft" size={22} color={theme.formAccent} />
-            </Tappable>
-          ) : null}
-          {leading}
+        <View testID="settingsTopBar" style={[styles.top, { paddingTop: (frame ? 0 : insets.top) + settingsLayout.barTop, minHeight: (frame ? 0 : insets.top) + settingsLayout.barTop + settingsLayout.barControl }]}>
+          <View style={column === "sidebar" ? undefined : styles.topSide}>
+            {back ? (
+              <Press kind="icon" label="Back" onPress={back} style={styles.back}>
+                <BarGlass circle>
+                  <Symbol name="chevronLeft" size={settingsLayout.barGlyph} color={barInk(theme.dark).glyph} />
+                </BarGlass>
+              </Press>
+            ) : null}
+            {leading}
+          </View>
+          <Animated.Text
+            testID="settingsTitle"
+            accessibilityRole="header"
+            accessibilityElementsHidden={!titleShown}
+            importantForAccessibility={titleShown ? "auto" : "no-hide-descendants"}
+            style={[font.body, styles.bold, styles.title, { color: theme.label }, titleStyle]}
+            numberOfLines={1}
+          >
+            {title}
+          </Animated.Text>
+          <View style={[styles.topSide, styles.end]}>{trailing}</View>
         </View>
-        <Animated.Text
-          testID="settingsTitle"
-          accessibilityRole="header"
-          accessibilityElementsHidden={!titleShown}
-          importantForAccessibility={titleShown ? "auto" : "no-hide-descendants"}
-          style={[font.body, styles.bold, styles.title, { color: theme.label }, titleStyle]}
-          numberOfLines={1}
-        >
-          {title}
-        </Animated.Text>
-        <View style={[styles.topSide, styles.end]}>{trailing}</View>
-      </View>
       )}
       {scroll ? (
-        <ScrollView
-          style={{ marginBottom: insets.bottom }}
-          contentContainerStyle={[styles.content, { paddingBottom: space.huge }]}
+        <Animated.ScrollView
+          ref={list}
+          bounces={refresh !== undefined}
+          overScrollMode={refresh ? "auto" : "never"}
+          style={material ? [materialSettingsListStyles.list, { marginBottom: insets.bottom }] : { marginBottom: insets.bottom }}
+          contentContainerStyle={
+            material
+              ? [materialSettingsListStyles.content, mediumAppBar ? materialSettingsListStyles.mediumContent : null, { paddingLeft: leftInset, paddingRight: rightInset }]
+              : [styles.content, { paddingBottom: space.huge }]
+          }
           contentOffset={startOffset}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={dismissesKeyboard ? "on-drag" : "none"}
-          refreshControl={refresh ? <RefreshControl refreshing={refreshing} onRefresh={refresh} /> : undefined}
-          {...sheetList}
-          scrollEventThrottle={16}
-          onScroll={(event) => {
-            sheetList?.onScroll(event);
-            rememberSettingsScroll(title, event.nativeEvent.contentOffset.y);
-            if (heroTitle) setHeroAway(event.nativeEvent.contentOffset.y > settingsLayout.heroScrollThreshold);
+          refreshControl={
+            refresh ? (
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                colors={material ? [scheme.primary] : undefined}
+                progressBackgroundColor={material ? scheme.surfaceContainerHigh : undefined}
+              />
+            ) : undefined
+          }
+          onLayout={(event) => {
+            sheetList?.onLayout(event);
+            viewport.current = event.nativeEvent.layout.height;
           }}
+          scrollEventThrottle={16}
+          onScroll={onScroll}
         >
-          {children}
-        </ScrollView>
+          {material && mediumAppBar ? <MaterialMediumTitle title={title} height={mediumTitleHeight} collapsed={collapsed} /> : null}
+          <LayoutAnimationConfig key={design} skipEntering skipExiting>
+            <View testID="settingsPageContent" collapsable={false} style={material ? null : styles.sections}>
+              {children}
+            </View>
+          </LayoutAnimationConfig>
+        </Animated.ScrollView>
       ) : (
-        <View style={[styles.fill, { paddingBottom: insets.bottom }]}>{children}</View>
+        <View style={[styles.fill, { paddingBottom: insets.bottom }]}>
+          <LayoutAnimationConfig key={design} skipEntering skipExiting>
+            <View testID="settingsPageContent" collapsable={false} style={styles.fill}>
+              {children}
+            </View>
+          </LayoutAnimationConfig>
+        </View>
       )}
       {overlay}
     </View>
@@ -94,32 +194,47 @@ function ClassicSettingsPage({ title, onBack, leading, trailing, children, scrol
 export function CrossfadeText({ text, style, testID }: { text: string; style: StyleProp<TextStyle>; testID?: string }) {
   return (
     <LayoutAnimationConfig skipEntering>
-      <Animated.Text key={text} testID={testID} entering={FadeIn.duration(duration.crossfade)} exiting={FadeOut.duration(duration.crossfade)} style={style}>
+      <Animated.Text key={text} testID={testID} entering={FadeIn.duration(duration.crossfade).reduceMotion(ReduceMotion.Never)} exiting={FadeOut.duration(duration.crossfade).reduceMotion(ReduceMotion.Never)} style={style}>
         {text}
       </Animated.Text>
     </LayoutAnimationConfig>
   );
 }
 
+const barInk = (dark: boolean) => (dark ? settingsBarInk.dark : settingsBarInk.light);
+
+function BarGlass({ circle = false, children }: { circle?: boolean; children: ReactNode }) {
+  const paint = barInk(useTheme().dark);
+  return (
+    <View testID={circle ? "settingsBarCircle" : "settingsBarCapsule"} style={[circle ? styles.barCircle : styles.barCapsule, { backgroundColor: paint.fill, borderColor: paint.rim, boxShadow: paint.shadow }]}>
+      {children}
+    </View>
+  );
+}
+
 function ClassicBarButton({ title, onPress, emphasized, enabled = true }: { title: string; onPress: () => void; emphasized?: boolean; enabled?: boolean }) {
   const theme = useTheme();
+  const paint = barInk(theme.dark);
   return (
-    <Tappable kind="text" label={title} disabled={!enabled} onPress={onPress} style={styles.barButton}>
-      <Text style={[font.body, emphasized ? styles.bold : null, { color: enabled ? theme.formAccent : theme.tertiaryLabel }]}>{title}</Text>
-    </Tappable>
+    <Press kind="text" label={title} disabled={!enabled} onPress={onPress} style={styles.barButton}>
+      <BarGlass>
+        <Text style={[font.body, emphasized ? styles.bold : styles.barLabel, { color: enabled ? paint.tint : theme.tertiaryLabel }]}>{title}</Text>
+      </BarGlass>
+    </Press>
   );
 }
 
 function ClassicGroup({ header, footer, children }: { header?: string; footer?: string | null; children: ReactNode }) {
   const theme = useTheme();
+  const fill = useContext(SettingsFormColorsContext)?.groupedCell ?? theme.groupFill;
   return (
     <View style={styles.groupOuter}>
       {header ? (
-        <Text accessibilityRole="header" style={[font.footnote, styles.groupHeader, { color: theme.secondaryLabel }]}>
+        <Text accessibilityRole="header" style={[font.body, styles.groupHeader, { color: theme.secondaryLabel }]}>
           {header}
         </Text>
       ) : null}
-      <View style={[styles.group, { backgroundColor: theme.groupFill }]}>{children}</View>
+      <View style={[styles.group, { backgroundColor: fill }]}>{children}</View>
       {footer ? <Text style={[font.footnote, styles.groupFooter, { color: theme.secondaryLabel }]}>{footer}</Text> : null}
     </View>
   );
@@ -133,12 +248,19 @@ function ClassicIconTile({ icon, tint, side = settingsLayout.tile }: { icon: Sym
   );
 }
 
-function Label({ title, icon, tint, color }: { title: string; icon?: SymbolName; tint?: string; color?: string }) {
+function Label({ title, icon, tint, color, detail }: { title: string; icon?: SymbolName; tint?: string; color?: string; detail?: string }) {
   const theme = useTheme();
   return (
     <View style={styles.label}>
       {icon && tint ? <IconTile icon={icon} tint={tint} /> : null}
-      <Text style={[font.body, styles.labelText, { color: color ?? theme.label }]}>{title}</Text>
+      {detail ? (
+        <View style={styles.labelLines}>
+          <Text style={[font.body, styles.labelText, { color: color ?? theme.label }]}>{title}</Text>
+          <Text style={[font.footnote, styles.labelText, { color: theme.secondaryLabel }]}>{detail}</Text>
+        </View>
+      ) : (
+        <Text style={[font.body, styles.labelText, { color: color ?? theme.label }]}>{title}</Text>
+      )}
     </View>
   );
 }
@@ -150,32 +272,33 @@ function ClassicDivider({ inset = settingsLayout.rowInset }: { inset?: number })
 
 type RowBase = { title: string; icon?: SymbolName; tint?: string; divider?: boolean };
 
-function ClassicNavRow({ title, icon, tint, value, divider, onPress }: RowBase & { value?: string; onPress: () => void }) {
+function ClassicNavRow({ title, icon, tint, value, detail, chevron = true, divider, dot = false, valueActs = false, selected, onPress }: RowBase & { value?: string; detail?: string; chevron?: boolean; dot?: boolean; valueActs?: boolean; selected?: boolean; onPress: () => void }) {
   const theme = useTheme();
   return (
     <View>
-      <Pressable
+      <Press kind="row"
         accessibilityRole="button"
-        accessibilityLabel={title}
-        accessibilityValue={value ? { text: value } : undefined}
-        onPress={onPress} style={({ pressed }) => [styles.row, pressed ? { backgroundColor: theme.rowHighlight } : null]}>
-        <Label title={title} icon={icon} tint={tint} />
+        accessibilityState={selected === undefined ? undefined : { selected }}
+        {...navRowAccessibility(withUpdateWords(detail ? `${title}, ${detail}` : title, dot), value, Platform.OS)}
+        onPress={onPress} style={[styles.row, selected ? { backgroundColor: theme.fieldFill } : null]}>
+        <Label title={title} icon={icon} tint={tint} detail={detail} />
+        {dot ? <NoticeDot /> : null}
         {value ? (
-          <Text style={[font.body, styles.value, { color: theme.secondaryLabel }]} numberOfLines={1}>
+          <Text style={[font.body, styles.value, { color: valueActs ? theme.formAccent : theme.secondaryLabel }]} numberOfLines={1}>
             {value}
           </Text>
         ) : null}
-        <Symbol name="chevronRight" size={14} color={theme.tertiaryLabel} />
-      </Pressable>
+        {chevron ? <Symbol name="chevronRight" size={14} color={theme.tertiaryLabel} /> : null}
+      </Press>
       {divider ? <Divider /> : null}
     </View>
   );
 }
 
-function ClassicToggleRow({ title, icon, tint, divider, value, onChange, detail }: RowBase & { value: boolean; onChange: (value: boolean) => void; detail?: string }) {
+function ClassicToggleRow({ title, icon, tint, divider, value, onChange, detail, buttonRef, disabled = false }: RowBase & { value: boolean; onChange: (value: boolean) => void; detail?: string; buttonRef?: RefObject<ViewInstance | null>; disabled?: boolean }) {
   return (
     <View>
-      <SharedToggleRow label={title} detail={detail} detailInset={icon ? settingsLayout.tile + settingsLayout.labelGap : 0} value={value} onChange={onChange} style={styles.row}>
+      <SharedToggleRow buttonRef={buttonRef} label={title} detail={detail} detailInset={icon ? settingsLayout.tile + settingsLayout.labelGap : 0} value={value} disabled={disabled} onChange={onChange} style={styles.row}>
         <Label title={title} icon={icon} tint={tint} />
       </SharedToggleRow>
       {divider ? <Divider /> : null}
@@ -188,10 +311,10 @@ function ClassicButtonRow({ title, onPress, destructive, enabled = true, busy, d
   const color = !enabled ? theme.tertiaryLabel : destructive ? theme.destructive : theme.formAccent;
   return (
     <View>
-      <Pressable accessibilityRole="button" disabled={!enabled} onPress={onPress} style={({ pressed }) => [styles.row, pressed ? { backgroundColor: theme.rowHighlight } : null]}>
+      <Press kind="row" accessibilityRole="button" disabled={!enabled} onPress={onPress} style={styles.row}>
         <Text style={[font.body, styles.fill, { color }]}>{title}</Text>
         {busy ? <ActivityIndicator color={theme.secondaryLabel} /> : null}
-      </Pressable>
+      </Press>
       {divider ? <Divider /> : null}
     </View>
   );
@@ -221,13 +344,13 @@ function ClassicPickerRow<T extends string>({ title, icon, tint, divider, option
     <View>
       <MenuTrigger items={items} trigger="tap" restoresAfterChoice align={{ trailing: true, inset: settingsLayout.rowInset }} place={{ width: Math.min(tabsLayout.menuWidth, width - space.huge * 2) }}>
         {({ onPress }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityValue={{ text: current }} onPress={onPress} style={({ pressed }) => [styles.row, pressed ? { backgroundColor: theme.rowHighlight } : null]}>
+          <Press kind="row" accessibilityRole="button" accessibilityLabel={title} accessibilityValue={{ text: current }} onPress={onPress} style={styles.row}>
             <Label title={title} icon={icon} tint={tint} />
             <Text style={[font.body, styles.value, { color: theme.secondaryLabel }]} numberOfLines={1}>
               {current}
             </Text>
             <Symbol name="chevronUp" size={12} color={theme.tertiaryLabel} />
-          </Pressable>
+          </Press>
         )}
       </MenuTrigger>
       {divider ? <Divider /> : null}
@@ -244,10 +367,6 @@ function ClassicEmptyState({ title, message, icon }: { title: string; message: s
       {message ? <Text style={[font.subheadline, styles.centered, { color: theme.secondaryLabel }]}>{message}</Text> : null}
     </View>
   );
-}
-
-export function SettingsPage(props: Parameters<typeof ClassicSettingsPage>[0]) {
-  return useDesign() === "material" ? <MaterialSettingsPage {...props} /> : <ClassicSettingsPage {...props} />;
 }
 
 export function BarButton(props: Parameters<typeof ClassicBarButton>[0]) {
@@ -292,14 +411,18 @@ export function PickerRow<T extends string>(props: PickerProps<T>) {
 
 const styles = StyleSheet.create({
   hostedActions: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: space.s },
-  top: { flexDirection: "row", alignItems: "center", minHeight: settingsLayout.topBar, paddingHorizontal: space.s },
+  top: { flexDirection: "row", alignItems: "center", paddingHorizontal: settingsLayout.barSide },
   topSide: { flex: 1, flexDirection: "row", alignItems: "center" },
   end: { justifyContent: "flex-end" },
   title: { maxWidth: settingsLayout.titleWidth, textAlign: "center" },
-  back: slotAround(controlSize.hitTarget),
-  barButton: { minHeight: controlSize.hitTarget, justifyContent: "center", paddingHorizontal: space.s },
+  back: slotAround(settingsLayout.barControl),
+  barButton: { minHeight: settingsLayout.barControl, justifyContent: "center" },
+  barCapsule: { height: settingsLayout.barControl, minWidth: settingsLayout.barControl, borderRadius: settingsLayout.barControl / 2, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: settingsLayout.barCapsuleSide, alignItems: "center", justifyContent: "center" },
+  barCircle: { width: settingsLayout.barControl, height: settingsLayout.barControl, borderRadius: settingsLayout.barControl / 2, borderWidth: StyleSheet.hairlineWidth, alignItems: "center", justifyContent: "center" },
+  barLabel: { fontWeight: "600" },
   bold: { fontWeight: "600" },
-  content: { paddingTop: space.m, gap: space.xxl },
+  content: { paddingTop: settingsLayout.firstGroupGap },
+  sections: { gap: space.xxl },
   fill: { flex: 1 },
   groupOuter: { paddingHorizontal: space.l },
   groupHeader: { paddingLeft: settingsLayout.rowInset, paddingBottom: space.s, fontWeight: "600" },
@@ -308,6 +431,7 @@ const styles = StyleSheet.create({
   tile: { alignItems: "center", justifyContent: "center", ...smoothCorners },
   label: { flexDirection: "row", alignItems: "center", gap: settingsLayout.labelGap, flexShrink: 1, flexGrow: 1 },
   labelText: { flexShrink: 1 },
+  labelLines: { flexShrink: 1, gap: space.tight },
   divider: { height: StyleSheet.hairlineWidth },
   row: { flexDirection: "row", alignItems: "center", gap: space.s, minHeight: settingsLayout.rowMinHeight, paddingHorizontal: settingsLayout.rowInset, paddingVertical: space.s },
   value: { flexShrink: 0, maxWidth: "55%", textAlign: "right" },

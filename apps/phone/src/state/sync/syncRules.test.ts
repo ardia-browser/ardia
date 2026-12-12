@@ -1,11 +1,28 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { registerHooks } from "node:module";
+import test, { mock } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import type { SyncEvent } from "../../platform/sync.ts";
 import { NOW, status, view } from "../../../test/syncFixture.ts";
+import { tabSpacesFor, tabsInSpace } from "../tabs/spaces.ts";
 import { idleMacTabs, isPinnedOnMac, macTabIndex, pinKey, pinsOnTheirWay, pinsStillOnTheirWay, mergeSyncedHistory, spaceGroupColor, spaceRows, syncedBookmarks } from "./spaces.ts";
 import {
   syncNowFeedback,
   chooseFolderTitle,
+  couldNotSendDetail,
+  shareFailureDetail,
+  createSendDedupe,
+  createSendKey,
+  isSyncQueuedOffline,
   pinAnnouncement,
+  queuedSendDetail,
+  queuedSendToast,
+  sendDedupeKey,
+  sendDisposition,
+  sendingToast,
   connectMessage,
   setupStepLabel,
   abbreviatedAgo,
@@ -21,10 +38,17 @@ import {
   shownProfile,
   syncBanner,
   inboxNotice,
+  launchSpace,
+  startupPatch,
+  pickAfterView,
+  spaceSwipeConfirmation,
+  SPACE_SWIPE_CONFIRM_MS,
+  pinRequest,
   scanJudge,
   syncedEngineName,
   syncHeroSubtitle,
   syncRowSubtitle,
+  syncViewLoaded,
 } from "./syncRules.ts";
 
 test("the Sync With Mac row and page say what each phase needs, as SyncStatusWords does", () => {
@@ -241,6 +265,263 @@ test("the switcher marks the profile the view shows, even before the user has pi
   assert.equal(shownProfile(view({ shownProfileId: "work" }), status({ isEnabled: false })), null);
 });
 
+test("the launch look follows the space just picked while sync's view still shows the one before", () => {
+  const before = view({ selectedProfileId: "work", shownProfileId: "work" });
+  assert.equal(launchSpace(before, status({ selectedProfileId: "work" }), "personal")?.syncId, "personal");
+  assert.equal(launchSpace(before, status({ selectedProfileId: "personal" }), "personal")?.syncId, "personal");
+  assert.equal(launchSpace(before, status({ selectedProfileId: "work" }), null)?.syncId, "work");
+  assert.equal(launchSpace(before, status({ selectedProfileId: "work" }), "gone")?.syncId, "work");
+  assert.equal(launchSpace(before, status({ isEnabled: false }), "personal"), null);
+});
+
+test("once sync's view confirms the picked space, a status that hasn't caught up never takes the launch look back", () => {
+  const confirmed = view({ selectedProfileId: "personal", shownProfileId: "personal" });
+  assert.equal(launchSpace(confirmed, status({ selectedProfileId: "work" }), pickAfterView("personal", confirmed))?.syncId, "personal");
+});
+
+test("a picked space is let go once sync's view shows it", () => {
+  assert.equal(pickAfterView("personal", view({ selectedProfileId: "work" })), "personal");
+  assert.equal(pickAfterView("personal", view({ selectedProfileId: "personal" })), null);
+  assert.equal(pickAfterView(null, view()), null);
+  assert.equal(pickAfterView("personal", view({ selectedProfileId: "personal", shownProfileId: "work" })), "personal");
+  assert.equal(pickAfterView("personal", view({ selectedProfileId: "work", shownProfileId: "personal" })), null);
+});
+
+test("a Space swipe waits 900 ms for the native shown Space after the optimistic change", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const pending = spaceSwipeConfirmation();
+    const confirmed = mock.fn();
+    const recover = mock.fn();
+    pending.wait("work", 0, confirmed, recover);
+    pending.observe(view({ selectedProfileId: "work", shownProfileId: "personal" }));
+    mock.timers.tick(SPACE_SWIPE_CONFIRM_MS - 1);
+    assert.equal(confirmed.mock.callCount(), 0);
+    assert.equal(recover.mock.callCount(), 0);
+    mock.timers.tick(1);
+    assert.equal(recover.mock.callCount(), 1);
+    pending.observe(view({ selectedProfileId: "work", shownProfileId: "work" }));
+    assert.equal(confirmed.mock.callCount(), 0);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a matching native view confirms only the latest swipe and clears its recovery", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const pending = spaceSwipeConfirmation();
+    const next = mock.fn();
+    const previous = mock.fn();
+    const recover = mock.fn();
+    pending.wait("work", 0, previous, recover);
+    mock.timers.tick(100);
+    pending.wait("personal", 0, next, recover);
+    pending.observe(view({ selectedProfileId: "work", shownProfileId: "work" }));
+    mock.timers.tick(SPACE_SWIPE_CONFIRM_MS - 1);
+    assert.equal(previous.mock.callCount(), 0);
+    assert.equal(recover.mock.callCount(), 0);
+    pending.observe(view({ selectedProfileId: "work", shownProfileId: "personal" }));
+    pending.observe(view({ selectedProfileId: "personal", shownProfileId: "personal" }));
+    mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(recover.mock.callCount(), 0);
+
+    pending.wait("work", 0, next, recover);
+    pending.cancel();
+    pending.observe(view({ shownProfileId: "work" }));
+    mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(recover.mock.callCount(), 0);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+async function loadSpaceSync(scenario: string) {
+  const dependency = `data:text/javascript,${encodeURIComponent(`
+    export let emit;
+    export const picks = [];
+    export const selections = new Map();
+    export const shown = [];
+    export const sync = {
+      addListener: (listener) => { emit = listener; },
+      status: async () => null,
+      view: async () => null,
+      selectProfile: async (id, sequence) => {
+        picks.push([id, sequence]);
+        await selections.get(sequence);
+      },
+    };
+    export const settled = (call, fallback) => Promise.resolve().then(call).catch(() => fallback);
+    export const setTabProfile = (id) => shown.push(id), applyTabSpaces = () => {}, history = () => {};
+  `)}#${scenario}`;
+  const storeUrl = new URL(`./store.ts?${scenario}`, import.meta.url).href;
+  const stubbed = new Set(["../../platform/sync", "../pages/store", "../history/store", "../tabs/store"]);
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL !== storeUrl || !specifier.startsWith(".")) return nextResolve(specifier, context);
+      if (stubbed.has(specifier)) return { url: dependency, shortCircuit: true };
+      return nextResolve(`${specifier}.ts`, context);
+    },
+  });
+  const store: typeof import("./store.ts") = await import(storeUrl).finally(() => hook.deregister());
+  const native = await import(dependency) as {
+    emit: (event: SyncEvent) => void;
+    picks: [string, number][];
+    selections: Map<number, Promise<void>>;
+    shown: (string | null)[];
+  };
+  return { ...store, native };
+}
+
+const spaceView = (id: string, selectionSequence: number) => ({
+  name: "sync.view",
+  view: { ...view({ selectedProfileId: id, shownProfileId: id }), selectionSequence },
+} satisfies SyncEvent);
+
+function deferredSelection() {
+  let resolve = () => {};
+  let reject: (error: Error) => void = () => {};
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+test("a rapid return to Personal awaits its own native confirmation and ignores delayed Work views", async (t) => {
+  const { pickSpace, selectedProfileId, startSyncSources, syncData, native } = await loadSpaceSync("confirmed");
+  const count = t.mock.fn();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const clearTimer = t.mock.method(globalThis, "clearTimeout");
+  startSyncSources(() => undefined);
+  native.emit({ name: "sync.status", status: status() });
+  native.emit(spaceView("personal", 0));
+
+  pickSpace("work", () => count("spaces_swiped"));
+  assert.equal(selectedProfileId(), "work");
+  pickSpace("personal", () => count("spaces_swiped"));
+  const clearedBeforeConfirmation = clearTimer.mock.callCount();
+  native.emit(spaceView("personal", 0));
+  native.emit(spaceView("work", 1));
+  t.mock.timers.tick(SPACE_SWIPE_CONFIRM_MS - 1);
+  assert.deepEqual({
+    shown: selectedProfileId(),
+    picked: syncData().pickedProfileId,
+    counts: count.mock.callCount(),
+    cleared: clearTimer.mock.callCount(),
+  }, { shown: "personal", picked: "personal", counts: 0, cleared: clearedBeforeConfirmation });
+
+  native.emit(spaceView("personal", 2));
+  assert.equal(syncData().pickedProfileId, null);
+  assert.deepEqual(count.mock.calls.map((call) => call.arguments), [["spaces_swiped"]]);
+  assert.equal(clearTimer.mock.callCount(), clearedBeforeConfirmation + 1);
+  native.emit(spaceView("work", 1));
+  t.mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
+  assert.equal(selectedProfileId(), "personal");
+  assert.equal(count.mock.callCount(), 1);
+  await Promise.resolve();
+  assert.deepEqual(native.picks, [["work", 1], ["personal", 2]]);
+});
+
+test("expired swipe recovery still keeps delayed Work views out of the deck", async (t) => {
+  const { pickSpace, selectedProfileId, startSyncSources, syncData, native } = await loadSpaceSync("expired");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const confirmed = t.mock.fn();
+  startSyncSources(() => undefined);
+  native.emit({ name: "sync.status", status: status() });
+  native.emit(spaceView("personal", 0));
+  pickSpace("work", confirmed);
+  pickSpace("personal", confirmed);
+  await setImmediate();
+  assert.deepEqual(native.picks, [["work", 1], ["personal", 2]]);
+
+  t.mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
+  assert.equal(syncData().pickedProfileId, null);
+  const beforeDelayedViews = native.shown.length;
+  native.emit(spaceView("work", 1));
+  native.emit(spaceView("personal", 2));
+  assert.deepEqual(native.shown.slice(beforeDelayedViews).filter((id) => id !== "personal"), []);
+  assert.equal(selectedProfileId(), "personal");
+  assert.equal(syncData().view.selectionSequence, 2);
+  assert.equal(confirmed.mock.callCount(), 0);
+
+  native.emit(spaceView("work", 3));
+  assert.equal(selectedProfileId(), "work");
+});
+
+test("a rejected Space pick accepts fresh views at the previous native sequence", async (t) => {
+  const { pickSpace, selectedProfileId, startSyncSources, syncData, native } = await loadSpaceSync("rejected");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const confirmed = t.mock.fn();
+  const selection = deferredSelection();
+  native.selections.set(1, selection.promise);
+  startSyncSources(() => undefined);
+  native.emit({ name: "sync.status", status: status() });
+  native.emit(spaceView("personal", 0));
+
+  pickSpace("work", confirmed);
+  assert.equal(selectedProfileId(), "work");
+  await setImmediate();
+  assert.deepEqual(native.picks, [["work", 1]]);
+  selection.reject(new Error("Native selection rejected"));
+  await setImmediate();
+  assert.equal(syncData().pickedProfileId, null);
+  assert.equal(selectedProfileId(), "personal");
+
+  const fresh = spaceView("personal", 0);
+  fresh.view.syncedAt = NOW;
+  native.emit(fresh);
+  assert.equal(syncData().view.syncedAt, NOW);
+  assert.equal(confirmed.mock.callCount(), 0);
+});
+
+test("an older rejected Space pick keeps the newer pick's sequence floor", async (t) => {
+  const { pickSpace, startSyncSources, syncData, native } = await loadSpaceSync("olderRejected");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const confirmed = t.mock.fn();
+  const older = deferredSelection();
+  const newer = deferredSelection();
+  native.selections.set(1, older.promise);
+  native.selections.set(2, newer.promise);
+  startSyncSources(() => undefined);
+  native.emit({ name: "sync.status", status: status() });
+  const initial = spaceView("personal", 0);
+  native.emit(initial);
+
+  pickSpace("work");
+  pickSpace("personal", confirmed);
+  await setImmediate();
+  assert.deepEqual(native.picks, [["work", 1], ["personal", 2]]);
+  older.reject(new Error("Native selection rejected"));
+  await setImmediate();
+  native.emit(spaceView("work", 1));
+  assert.deepEqual(syncData().view, initial.view);
+  assert.equal(syncData().pickedProfileId, "personal");
+
+  newer.resolve();
+  native.emit(spaceView("personal", 2));
+  assert.equal(syncData().pickedProfileId, null);
+  assert.equal(confirmed.mock.callCount(), 1);
+});
+
+test("sync's view counts as loaded only once a real view has come and native has read its cached spaces", () => {
+  assert.equal(syncViewLoaded(view({ profiles: [], selectedProfileId: null, cacheRead: false }), true), false);
+  assert.equal(syncViewLoaded(view({ cacheRead: true }), true), true);
+  assert.equal(syncViewLoaded(view(), true), true);
+  assert.equal(syncViewLoaded(view({ cacheRead: true }), false), false);
+});
+
+test("the startup fetch never replaces a status or view an event already brought", () => {
+  const fetchedView = view({ cacheRead: false, profiles: [] });
+  const fetchedStatus = status({ selectedProfileId: "personal" });
+  assert.deepEqual(startupPatch(fetchedStatus, fetchedView, { status: false, view: false }), { status: fetchedStatus, view: fetchedView });
+  assert.deepEqual(startupPatch(fetchedStatus, fetchedView, { status: true, view: true }), {});
+  assert.deepEqual(startupPatch(fetchedStatus, null, { status: false, view: false }), { status: fetchedStatus });
+  assert.deepEqual(startupPatch(null, fetchedView, { status: false, view: true }), {});
+});
+
 test("a synced group takes its Mac colour by name or hex", () => {
   assert.equal(spaceGroupColor("Teal"), "#30B0C7");
   assert.equal(spaceGroupColor("grey"), "#8E8E93");
@@ -279,4 +560,121 @@ test("Sync Now answers with a success tap once updated and an error tap when it 
   assert.equal(syncNowFeedback("updated"), "success");
   for (const phase of ["stalled", "offline", "needsFolderAccess", "locked", "reset"] as const) assert.equal(syncNowFeedback(phase), "error");
   for (const phase of ["off", "starting", "updating"] as const) assert.equal(syncNowFeedback(phase), null);
+});
+
+test("merging the Mac's history keeps row objects between feeds, so search caches keyed on rows still hit", () => {
+  const work = view().profiles[1]!;
+  const linear = { url: "https://linear.example/", title: "", favicon: null, visits: 1, lastVisit: NOW };
+  const own = { url: "https://own.example/", title: "Own", favicon: null, visits: 2, lastVisit: NOW };
+  const first = mergeSyncedHistory([linear, own], work.history);
+  const second = mergeSyncedHistory([linear, own], work.history);
+  assert.notEqual(second, first);
+  assert.deepEqual(second, first);
+  for (let i = 0; i < first.length; i++) assert.equal(second[i], first[i]);
+  assert.equal(first.find((row) => row.url === own.url), own);
+  assert.equal(linear.visits, 1);
+  const revisited = { ...linear, visits: 2 };
+  const third = mergeSyncedHistory([revisited, own], work.history);
+  assert.equal(third.find((row) => row.url === linear.url)!.visits, 11);
+  assert.equal(syncedBookmarks(work), syncedBookmarks(work));
+  const devices = view().devices;
+  assert.equal(macTabIndex(work, devices), macTabIndex(work, devices));
+});
+
+test("queued send feedback names each offline, stalled, or folder-access state honestly", () => {
+  assert.equal(isSyncQueuedOffline("offline"), true);
+  assert.equal(isSyncQueuedOffline("stalled"), true);
+  assert.equal(isSyncQueuedOffline("needsFolderAccess"), true);
+  assert.equal(isSyncQueuedOffline("updated"), false);
+  assert.equal(queuedSendToast("MacBook"), "Queued for MacBook");
+  assert.equal(queuedSendDetail("offline"), "Will send when online.");
+  assert.equal(queuedSendDetail("stalled"), "Will send when sync catches up.");
+  assert.equal(queuedSendDetail("needsFolderAccess"), "Choose your sync folder to send.");
+  assert.equal(couldNotSendDetail("needsFolderAccess"), "Choose your sync folder in Settings and try again.");
+  assert.equal(couldNotSendDetail("offline"), "Check your connection and try again.");
+});
+
+test("send dedupe blocks rapid repeats, retries failures, separates profiles, and prunes expired entries", () => {
+  const dedupe = createSendDedupe(3000);
+  const personal = sendDedupeKey("t1", "mac", "personal", "https://ardia.dev");
+  const work = sendDedupeKey("t1", "mac", "work", "https://ardia.dev");
+  assert.equal(dedupe.tryStart(personal, 1000), true);
+  assert.equal(dedupe.tryStart(personal, 1050), false);
+  dedupe.finish(personal, false, 1100);
+  assert.equal(dedupe.tryStart(personal, 1200), true);
+  dedupe.finish(personal, true, 1250);
+  assert.equal(dedupe.tryStart(personal, 4000), false);
+  assert.equal(dedupe.tryStart(work, 4000), true);
+  dedupe.finish(work, true, 4010);
+  assert.equal(dedupe.size(), 2);
+  assert.equal(dedupe.tryStart(personal, 4250), true);
+  assert.equal(dedupe.size(), 1);
+  dedupe.finish(personal, true, 7500);
+  assert.equal(dedupe.size(), 1);
+});
+
+test("sendDisposition distinguishes published, queued, missingSpace, oversized, and unknown states", () => {
+  assert.equal(sendingToast("MacBook"), "Sending to MacBook…");
+  assert.equal(sendDisposition("updated", false, "queued", false), "queued");
+  assert.equal(sendDisposition("updated", false, null, false), "queued");
+  assert.equal(sendDisposition("updated", false, "missingSpace", false), "failed");
+  assert.equal(sendDisposition("updated", false, "oversized", false), "failed");
+  assert.equal(sendDisposition("updated", true, "queued", false), "sending");
+  assert.equal(sendDisposition("offline", false, "queued", false), "queued");
+  assert.equal(sendDisposition("offline", false, "published", false), "sent");
+  assert.equal(sendDisposition("stalled", false, "queued", false), "queued");
+  assert.equal(sendDisposition("updated", false, "published", false), "sent");
+  assert.equal(sendDisposition("updated", false, "queued", true), "sent");
+  assert.equal(queuedSendDetail("updated"), "Will send when sync catches up.");
+  assert.equal(couldNotSendDetail("updated", "missingSpace"), "This Space isn’t synced on your Mac anymore.");
+  assert.equal(couldNotSendDetail("updated", "oversized"), "This link is too large for Google Drive sync.");
+  assert.match(createSendKey(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
+test("each way a page shared to the Mac can fail has one short line", () => {
+  const reasons = ["syncOff", "macGone", "notSent", "expired", "unsupported", "missingSpace", "oversized"] as const;
+  const lines = reasons.map(shareFailureDetail);
+  assert.equal(new Set(lines).size, reasons.length);
+  for (const line of lines) {
+    assert.ok(line.length <= 48, line);
+    assert.ok(line.endsWith("."), line);
+    assert.ok(!line.includes("—"), line);
+  }
+  assert.equal(shareFailureDetail("syncOff"), "Turn on Sync to send pages to your Mac.");
+});
+
+test("the deck shows the Space just picked, not the one native has yet to leave", () => {
+  const before = view({ selectedProfileId: "work", shownProfileId: "work" });
+  const picked = launchSpace(before, status({ selectedProfileId: "work" }), "personal");
+  const spaces = tabSpacesFor("redesigned", true, before.profiles, picked?.syncId ?? null);
+  const tabs = [{ profileSyncId: "personal" }, { profileSyncId: "work" }, { profileSyncId: null }];
+  assert.deepEqual(tabsInSpace(tabs, spaces), [tabs[0], tabs[2]]);
+  const waiting = tabSpacesFor("redesigned", true, before.profiles, shownProfile(before, status({ selectedProfileId: "work" }))?.syncId ?? null);
+  assert.deepEqual(tabsInSpace(tabs, waiting), [tabs[1]]);
+});
+
+test("Pin to Mac files a tab with no Space of its own under the Space in front, even while native still shows the one before", () => {
+  const before = view({ selectedProfileId: "work", shownProfileId: "work" });
+  const inFront = launchSpace(before, status({ selectedProfileId: "work" }), "personal")?.syncId ?? null;
+  const loose = { url: "https://a.example/", title: "A", profileSyncId: null };
+  assert.deepEqual(pinRequest(loose, inFront), { ...loose, profileSyncId: "personal" });
+  assert.equal(pinRequest({ ...loose, profileSyncId: "work" }, inFront).profileSyncId, "work");
+  assert.equal(pinRequest(loose, null).profileSyncId, null);
+});
+
+const SRC = fileURLToPath(new URL("../..", import.meta.url));
+
+const shippingSources = (dir: string): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return shippingSources(path);
+    return /\.tsx?$/.test(name) && !/\.test\./.test(name) ? [path] : [];
+  });
+
+test("only sync's own rules and the two Sync pages read shownProfile: every other screen reads the Space in front, picked or not", () => {
+  const readers = shippingSources(SRC)
+    .filter((path) => /\bshownProfile\(/.test(readFileSync(path, "utf8")))
+    .map((path) => relative(SRC, path).split(sep).join("/"))
+    .sort();
+  assert.deepEqual(readers, ["components/settings/ExpoSyncPage.tsx", "components/sync/SyncPage.tsx", "state/sync/syncRules.ts"]);
 });

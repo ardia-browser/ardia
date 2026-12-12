@@ -1,16 +1,41 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import { forBuild, launchVariables, mergeLaunchEnv, scratchInstance } from "./launchEnv.mjs";
 
-export { launchVariables, mergeLaunchEnv };
+import { isAlive } from "./pid.mjs";
+
+export { isAlive, launchVariables, mergeLaunchEnv };
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function within(work, ms, late) {
+  let timer;
+  const expired = new Promise((settle) => { timer = setTimeout(settle, ms, late); });
+  return Promise.race([work, expired]).finally(() => clearTimeout(timer));
+}
 const here = fileURLToPath(import.meta.url);
+const errorMessage = (error) => error instanceof Error ? error.message
+  : typeof error === "string" ? error : inspect(error, { customInspect: false });
+
+export async function withCleanup(run, cleanup) {
+  let failed = false;
+  let failure;
+  try { return await run(); } catch (error) {
+    failed = true;
+    failure = error;
+    throw error;
+  } finally {
+    try { await cleanup(); } catch (error) {
+      if (!failed) throw error;
+      throw new AggregateError([failure, error], `${errorMessage(failure)}\nCleanup failed: ${errorMessage(error)}`);
+    }
+  }
+}
 
 export const freePort = () => new Promise((resolve) => {
   const probe = createNetServer();
@@ -59,8 +84,11 @@ export function binaryPids(binary) {
 }
 function ownedCandidate(listeners, before, commandOf, binary) {
   if (!listeners.length) return null;
-  if (listeners.length !== 1) throw new Error(`port has ${listeners.length} listeners: ${listeners.join(", ")}`);
-  const [pid] = listeners;
+  const commands = listeners.length === 1 ? [] : listeners.map((pid) => commandOf(pid));
+  if (commands.some((command) => command == null)) return null;
+  const candidates = listeners.length === 1 ? listeners : listeners.filter((_, i) => commandIsBinary(commands[i], binary));
+  if (candidates.length !== 1) throw new Error(`port has ${listeners.length} listeners: ${listeners.join(", ")}`);
+  const [pid] = candidates;
   const command = commandOf(pid) ?? "";
   if (before.has(pid)) throw new Error(`port listener ${pid} predates the launch`);
   if (!commandIsBinary(command, binary)) throw new Error(`port listener ${pid} is not ${binary}: ${command}`);
@@ -83,7 +111,6 @@ async function killSpawned(pids) {
   for (const end = Date.now() + 5000; pids.some(isAlive) && Date.now() < end; await sleep(100));
   for (const pid of pids.filter(isAlive)) try { process.kill(pid, "SIGKILL"); } catch {}
 }
-export const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 export const binaryOf = (app) => join(app, "Contents/MacOS",
   execFileSync("plutil", ["-extract", "CFBundleExecutable", "raw", join(app, "Contents/Info.plist")]).toString().trim());
 export const appEnv = (app, env) => {
@@ -159,9 +186,19 @@ async function startMetroProxy(data, metroPort) {
   return { pid: child.pid, port, metroPort };
 }
 
-export async function devtools(target, { name = target.url } = {}) {
+export async function devtools(target, { name = target.url, connectTimeout } = {}) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = () => j(new Error(`DevTools connection to ${name} failed`)))));
+  let timer;
+  try {
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = () => reject(new Error(`DevTools connection to ${name} failed`));
+      if (connectTimeout !== undefined) timer = setTimeout(() => {
+        ws.close();
+        reject(new Error(`DevTools connection to ${name} timed out`));
+      }, connectTimeout);
+    });
+  } finally { clearTimeout(timer); }
   let seq = 0, closed = false;
   const pending = new Map(), listeners = new Map();
   ws.onmessage = (m) => {
@@ -181,7 +218,7 @@ export async function devtools(target, { name = target.url } = {}) {
     const id = ++seq;
     const reply = new Promise((r) => pending.set(id, r));
     ws.send(JSON.stringify({ id, method, params }));
-    const msg = await Promise.race([reply, sleep(timeout).then(() => ({ error: "cdp timeout" }))]);
+    const msg = await within(reply, timeout, { error: "cdp timeout" });
     pending.delete(id);
     if (msg.error) throw new Error(`${method}: ${JSON.stringify(msg.error)}`);
     return msg.result;
@@ -321,7 +358,7 @@ export async function uboReady(port, { seconds = 90, until = Date.now() + second
       .then((r) => r.json(), () => []);
     const background = list.find((t) => t.type === "background_page" && t.url.includes(UBO_ID));
     if (background) {
-      const session = await Promise.race([devtools(background), sleep(left()).then(() => null)]).catch(() => null);
+      const session = await devtools(background, { connectTimeout: left() }).catch(() => null);
       try {
         const ready = session && (await session.eval(
           `self.µBlock?.isReadyPromise ? µBlock.isReadyPromise.then(() => µBlock.supportStats.allReadyAfter ?? "ready") : null`,
@@ -338,8 +375,9 @@ export async function uboReady(port, { seconds = 90, until = Date.now() + second
 }
 
 export async function launch(app, opts = {}) {
+  if (opts.arch !== undefined && !["arm64", "x86_64"].includes(opts.arch)) throw new Error(`arch is arm64 or x86_64, got ${opts.arch}`);
   app = resolve(app);
-  const installed = (path) => /^\/Applications\/[^/]+\.app(\/|$)/.test(path);
+  const installed = (path) => [path, realPath(path)].some((candidate) => /^\/(applications|system)(\/|$)/i.test(candidate));
   if (installed(app) || (opts.runsFrom && installed(resolve(opts.runsFrom))))
     throw new Error("never an installed app: pass a build (apps/browser/build-*)");
   app = realPath(app);
@@ -377,18 +415,23 @@ export async function launch(app, opts = {}) {
   }, opts.env));
   const log = resolve(opts.log ?? join(data, "app.out.log"));
   const before = binaryPids(binary);
+  const openArgs = ["-g", "-n", ...(opts.arch ? ["--arch", opts.arch] : []), ...Object.entries(env).filter(([, v]) => v !== null && v !== undefined).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
+    "--stdout", log, "--stderr", log, ...(opts.urls?.length ? ["-a", app, ...opts.urls] : [app]), ...(opts.args?.length ? ["--args", ...opts.args] : [])];
   const launchedAt = Date.now();
-  execFileSync("open", ["-g", "-n", ...Object.entries(env).filter(([, v]) => v !== null && v !== undefined).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
-    "--stdout", log, "--stderr", log, ...(opts.urls?.length ? ["-a", app, ...opts.urls] : [app]), ...(opts.args?.length ? ["--args", ...opts.args] : [])]);
+  opts.beforeOpen?.(launchedAt);
+  await new Promise((done, fail) => execFile("open", openArgs, { timeout: 30000 }, (error) => (error ? fail(error) : done())));
   let owned = null;
   try {
     for (const end = Date.now() + (opts.startTimeout ?? 60000); !owned && Date.now() < end; await sleep(100)) {
+      opts.track?.();
       let info;
       const pid = ownedCandidate(listenerPids(port), before, (p) => (info = processInfo(p))?.command, binary);
       if (pid && info) owned = { pid, started: info.started };
     }
     if (!owned) throw new Error(`the app didn't listen on DevTools port ${port} within ${(opts.startTimeout ?? 60000) / 1000} s (log: ${log})`);
+    opts.track?.();
   } catch (e) {
+    if (opts.teardown) return withCleanup(() => { throw e; }, () => opts.teardown());
     const dirs = [...new Set([data, realPath(data)])];
     let spawned = [];
     for (const end = Date.now() + 10000; !spawned.length && Date.now() < end; await sleep(250)) spawned = spawnedPids(binary, before, port, dirs);
@@ -400,8 +443,9 @@ export async function launch(app, opts = {}) {
     try {
       await instance.ready(typeof opts.ready === "string" ? { test: opts.ready } : typeof opts.ready === "object" ? opts.ready : {});
     } catch (e) {
-      await instance.quit({ graceful: false });
-      throw e;
+      return withCleanup(() => { throw e; }, () => opts.teardown
+        ? withCleanup(() => opts.track?.(), () => opts.teardown())
+        : instance.quit({ graceful: false }));
     }
   return instance;
 }
@@ -481,7 +525,7 @@ export function reporter(logFile, { name = "run" } = {}) {
   return r;
 }
 
-if (process.argv[1] === here) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(here)) {
   const args = process.argv.slice(2);
   if (args[0] === "--metro-proxy") await metroProxyMain(args[1], Number(args[2]));
   else if (args[0] === "--self-test") {
@@ -503,6 +547,9 @@ if (process.argv[1] === here) {
     assert.throws(() => ownedCandidate([7], new Set(), cmd({ 7: "/usr/bin/python3 -m http.server" }), bin), /is not/);
     assert.throws(() => ownedCandidate([7], new Set(), cmd({}), bin), /is not/);
     assert.throws(() => ownedCandidate([7, 8], new Set(), cmd({ 7: bin, 8: bin }), bin), /2 listeners/);
+    assert.equal(ownedCandidate([7, 8], new Set(), cmd({ 7: bin, 8: "/opt/homebrew/bin/ffmpeg -loglevel error -i -" }), bin), 7);
+    assert.equal(ownedCandidate([7, 8], new Set(), cmd({ 7: bin }), bin), null);
+    assert.throws(() => ownedCandidate([7, 8], new Set(), cmd({ 7: "/opt/homebrew/bin/ffmpeg", 8: "/usr/bin/python3" }), bin), /2 listeners/);
     assert.ok(isAlive(process.pid));
     const s = session({ profiles: ["Personal", "Work"], tabs: [{ id: "t1" }, { id: "t2", profileId: "work" }] });
     assert.deepEqual(s.windows[0].tabIds, ["t1", "t2"]);

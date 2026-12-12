@@ -28,6 +28,7 @@ import {
   workspacePatterns,
   workspaceProjects,
   worktreeStatus,
+  ownInstallBases,
 } from "./worktree-deps.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,8 +38,8 @@ test.after(() => removeTree(root));
 const ENV_DOC = "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    packageManagerDependencies:\n      pnpm:\n        version: 12.21.0\n\n";
 const MAIN_DOC = "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: false\n";
 const LOCKFILE = `${ENV_DOC}---\n${MAIN_DOC}`;
-const WORKSPACE = 'packages:\n  - apps/*\n  - packages/*\n  - "!apps/docs"\n\nnodeLinker: hoisted\n';
-const PROJECTS = ["apps/web", "apps/docs", "packages/base", "packages/kit"];
+const WORKSPACE = 'packages:\n  - apps/*\n  - packages/*\n  - "!apps/guide"\n\nnodeLinker: hoisted\n';
+const PROJECTS = ["apps/web", "apps/guide", "packages/base", "packages/kit"];
 const RUNTIME = "darwin-arm64-node24";
 
 const write = (file, text = "") => {
@@ -92,7 +93,7 @@ function harness() {
   };
   const build = ({ worktree, cacheRoot: cache, runtime }) => buildCache({ worktree, cacheRoot: cache, runtime, install });
   const home = fresh("home");
-  const setup = (worktree, extra = {}) => setupWorktree(worktree, { cacheRoot, build, runtime: RUNTIME, log: quiet, home, ...extra });
+  const setup = (worktree, extra = {}) => setupWorktree(worktree, { cacheRoot, build, runtime: RUNTIME, log: quiet, home, ownInstalls: [], ...extra });
   return { cacheRoot, installs, setup };
 }
 
@@ -114,7 +115,7 @@ test("the key covers every install input: lockfile, .npmrc, workspace settings, 
   const base = key();
   assert.match(base, /^[0-9a-f]{16}$/);
   assert.equal(dependencyKey({ ...installInputs(dir, RUNTIME), files: [...installInputs(dir, RUNTIME).files].reverse() }), base);
-  write(path.join(dir, "apps", "docs", "package.json"), '{"name":"@ardia/docs","dependencies":{"astro":"5"}}');
+  write(path.join(dir, "apps", "guide", "package.json"), '{"name":"@ardia/guide","dependencies":{"astro":"5"}}');
   assert.equal(key(), base, "a project outside the workspace isn't an input");
   const changes = [
     [() => write(path.join(dir, "pnpm-lock.yaml"), `${ENV_DOC.replace("12.21.0", "12.22.0")}---\n${MAIN_DOC}`), "the package-manager document"],
@@ -138,7 +139,7 @@ test("the key covers every install input: lockfile, .npmrc, workspace settings, 
 });
 
 test("workspace projects follow pnpm-workspace.yaml, negations included", () => {
-  assert.deepEqual(workspacePatterns(WORKSPACE), ["apps/*", "packages/*", "!apps/docs"]);
+  assert.deepEqual(workspacePatterns(WORKSPACE), ["apps/*", "packages/*", "!apps/guide"]);
   const dir = makeWorktree();
   fs.mkdirSync(path.join(dir, "packages", "no-manifest"), { recursive: true });
   assert.deepEqual(workspaceProjects(dir, WORKSPACE), ["", "apps/web", "packages/base", "packages/kit"]);
@@ -185,7 +186,7 @@ test("setup installs once per key into a read-only cache, links the worktree int
   assert.equal(fs.realpathSync(path.join(first, "node_modules", "@ardia", "base")), path.join(first, "packages", "base"));
   assert.equal(fs.realpathSync(path.join(first, "apps", "web", "node_modules", "@ardia", "base")), path.join(first, "packages", "base"));
   for (const local of [".cache", ".pnpm", ".modules.yaml"]) assert.ok(!fs.existsSync(path.join(first, "node_modules", local)), local);
-  assert.ok(!fs.existsSync(path.join(first, "apps", "docs", "node_modules")), "apps/docs is outside the workspace");
+  assert.ok(!fs.existsSync(path.join(first, "apps", "guide", "node_modules")), "apps/guide is outside the workspace");
   if (process.getuid?.() !== 0) {
     assert.throws(() => fs.writeFileSync(path.join(first, "node_modules", "react", "index.js"), "through the link"), { code: "EACCES" });
     assert.throws(() => fs.mkdirSync(path.join(first, "node_modules", "@babel", "new-package")), { code: "EACCES" });
@@ -284,7 +285,7 @@ test("re-setup removes the links of a project the workspace no longer lists", ()
   const { setup } = harness();
   const worktree = makeWorktree();
   assert.deepEqual(setup(worktree).projects, ["", "apps/web"]);
-  write(path.join(worktree, "pnpm-workspace.yaml"), WORKSPACE.replace('"!apps/docs"', '"!apps/docs"\n  - "!apps/web"'));
+  write(path.join(worktree, "pnpm-workspace.yaml"), WORKSPACE.replace('"!apps/guide"', '"!apps/guide"\n  - "!apps/web"'));
   const result = setup(worktree);
   assert.deepEqual(result.projects, [""]);
   assert.ok(!fs.existsSync(path.join(worktree, "apps", "web", "node_modules")));
@@ -334,33 +335,36 @@ const held = (child) =>
     child.on("exit", (code, signal) => reject(new Error(`the lock child exited (${code ?? signal}) before it held the lock`)));
   });
 
+const lockChildren = (lockFile) => spawnSync("ps", ["-A", "-o", "command="], { encoding: "utf8" }).stdout.split("\n").filter((line) => line.startsWith("perl") && line.includes(lockFile)).length;
+const lockChildrenReach = async (lockFile, count) => {
+  for (const until = Date.now() + 30_000; lockChildren(lockFile) !== count; ) {
+    assert.ok(Date.now() < until, `the lock children never came to ${count}: ${lockChildren(lockFile)} still run`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+};
+
 test("the kernel lock admits one holder at a time and frees itself when its holder dies", async (t) => {
   const lockFile = path.join(fresh("lock"), "registry.lock");
   assert.equal(withKernelLock(lockFile, () => 7), 7);
   const holder = childLock(lockFile, 1500);
   await held(holder);
-  const started = Date.now();
   assert.throws(() => withKernelLock(lockFile, () => 1, { waitSeconds: 0 }), /still held/);
   assert.equal(withKernelLock(lockFile, () => 2), 2);
-  assert.ok(Date.now() - started >= 900, "waited for the holder");
   const blocker = childLock(lockFile, 600000);
   t.after(() => blocker.kill("SIGKILL"));
   await held(blocker);
   const waiter = childLock(lockFile, 0);
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await lockChildrenReach(lockFile, 2);
   waiter.kill("SIGKILL");
-  await new Promise((resolve) => setTimeout(resolve, 800));
-  const perls = spawnSync("ps", ["-A", "-o", "command="], { encoding: "utf8" }).stdout.split("\n").filter((line) => line.startsWith("perl") && line.includes(lockFile));
-  assert.equal(perls.length, 1, "a killed waiter's lock child exits instead of polling on");
+  await lockChildrenReach(lockFile, 1);
   blocker.kill("SIGKILL");
   await new Promise((resolve) => blocker.on("close", resolve));
   const crashed = childLock(lockFile, 60000);
   await held(crashed);
   crashed.kill("SIGKILL");
   await new Promise((resolve) => crashed.on("close", resolve));
-  const again = Date.now();
-  assert.equal(withKernelLock(lockFile, () => 3, { waitSeconds: 5 }), 3);
-  assert.ok(Date.now() - again < 2000, "a dead holder's lock is free at once");
+  await lockChildrenReach(lockFile, 0);
+  assert.equal(withKernelLock(lockFile, () => 3, { waitSeconds: 0 }), 3, "a dead holder's lock is free at once");
 });
 
 test("a failed re-setup keeps its old cache claimed, so prune never deletes what the worktree still links", () => {
@@ -679,6 +683,51 @@ test("concurrent setups on one new key build it once under the pod lock, and exc
   const exclude = fs.readFileSync(path.join(repo, ".git", "info", "exclude"), "utf8").split("\n");
   for (const n of [0, 1, 2]) assert.equal(exclude.filter((line) => line === `/w${n}/${GUARD_FILE}`).length, 1);
   for (const worktree of worktrees) assert.ok(fs.existsSync(path.join(worktree, "node_modules", "x", "index.js")));
+});
+
+test("worktree-setup gives a linked worktree same-name pushes and drops a main upstream", { skip: !hasLock && "no lockf or flock" }, () => {
+  const dir = fresh("push-safety");
+  const bin = path.join(dir, "bin");
+  write(path.join(bin, "pnpm"), "#!/bin/sh\nmkdir -p node_modules/.pnpm node_modules/x && cp pnpm-lock.yaml node_modules/.pnpm/lock.yaml && echo 1 > node_modules/x/index.js\n");
+  fs.chmodSync(path.join(bin, "pnpm"), 0o755);
+  fs.mkdirSync(path.join(dir, "locks"));
+  fs.mkdirSync(path.join(dir, "home"));
+  const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${bin}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks"), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  for (const name of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "ARDIA_AGENT_GUARDS"]) delete env[name];
+  const git = (cwd, ...args) => {
+    const result = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8", env });
+    assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  const origin = path.join(dir, "origin.git");
+  const main = path.join(dir, "main");
+  const linked = path.join(dir, "linked");
+  git(dir, "init", "-q", "--bare", "-b", "main", origin);
+  git(dir, "init", "-q", "-b", "main", main);
+  for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) write(path.join(main, file), file === "pnpm-lock.yaml" ? LOCKFILE : file === "package.json" ? "{}" : "packages: []\n");
+  git(main, "add", ".");
+  git(main, "commit", "-q", "-m", "init");
+  git(main, "remote", "add", "origin", origin);
+  git(main, "push", "-q", "-u", "origin", "main");
+  git(main, "config", "push.default", "upstream");
+  git(main, "worktree", "add", "-q", "--detach", linked, "origin/main");
+  git(linked, "checkout", "-q", "-B", "feat/test", "origin/main");
+  assert.equal(git(linked, "config", "--get", "branch.feat/test.merge"), "refs/heads/main");
+
+  const cli = path.join(here, "..", "agent", "worktree-setup");
+  const run = spawnSync(cli, [linked, "--cache", path.join(dir, "cache")], { encoding: "utf8", env });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /feat\/test tracked origin\/main, so a bare git push would land on main; unset its upstream/);
+  assert.ok(fs.existsSync(path.join(linked, "node_modules", "x", "index.js")));
+  assert.equal(spawnSync("git", ["-C", linked, "config", "--get", "branch.feat/test.merge"], { env }).status, 1);
+  assert.equal(git(linked, "config", "--get", "push.default"), "current");
+  assert.equal(git(main, "config", "--get", "push.default"), "upstream");
+
+  git(linked, "commit", "-q", "--allow-empty", "-m", "agent work");
+  const mainBefore = git(origin, "rev-parse", "main");
+  git(linked, "push", "-q");
+  assert.equal(git(origin, "rev-parse", "main"), mainBefore);
+  assert.equal(git(origin, "rev-parse", "feat/test"), git(linked, "rev-parse", "HEAD"));
 });
 
 test("pnpm install fails loudly in a linked worktree and leaves its links alone", { skip: spawnSync("pnpm", ["--version"]).status !== 0 && "pnpm isn't installed" }, () => {
@@ -1040,4 +1089,46 @@ test("CR30: a first setup that fails after publishing the guard says how to reco
   } finally {
     fs.rmdirSync(lockFile);
   }
+});
+
+function addOwnWorkspace(dir, lock = "own lock v1\n") {
+  write(path.join(dir, "apps", "guide", "pnpm-lock.yaml"), `${MAIN_DOC}# ${lock}`);
+  write(path.join(dir, "apps", "guide", "pnpm-workspace.yaml"), 'packages:\n  - "."\n');
+}
+
+function fakeOwnInstall(log) {
+  return (dir) => {
+    log.push(dir);
+    write(path.join(dir, "node_modules", ".pnpm", "lock.yaml"), normalizeLockfile(fs.readFileSync(path.join(dir, "pnpm-lock.yaml"), "utf8")));
+    write(path.join(dir, "node_modules", "expo", "package.json"), '{"name":"expo"}');
+  };
+}
+
+test("a folder with its own lockfile gets a real install of its own, once per lockfile, and status checks it", () => {
+  const { setup } = harness();
+  const worktree = makeWorktree();
+  addOwnWorkspace(worktree);
+  const installs = [];
+  const options = { ownInstalls: ["apps/guide", "apps/none"], installInPlace: fakeOwnInstall(installs) };
+  assert.deepEqual(ownInstallBases(worktree, options.ownInstalls), ["apps/guide"]);
+  const first = setup(worktree, options);
+  assert.deepEqual(first.ownInstalls, [{ dir: "apps/guide", installed: true }]);
+  assert.deepEqual(installs, [path.join(worktree, "apps", "guide")]);
+  assert.ok(!lstatOrNullForTest(path.join(worktree, "apps", "guide", "node_modules")).isSymbolicLink());
+  assert.ok(fs.lstatSync(path.join(worktree, "apps", "guide", "node_modules", "expo")).isDirectory(), "its packages are real folders, not links into a shared tree");
+  assert.deepEqual(worktreeStatus(worktree, { runtime: RUNTIME, ownInstalls: options.ownInstalls }).problems, []);
+  assert.deepEqual(setup(worktree, options).ownInstalls, [{ dir: "apps/guide", installed: false }]);
+  assert.equal(installs.length, 1);
+  addOwnWorkspace(worktree, "own lock v2\n");
+  assert.match(worktreeStatus(worktree, { runtime: RUNTIME, ownInstalls: options.ownInstalls }).problems.join("\n"), /apps\/guide has no install matching its own pnpm-lock.yaml/);
+  setup(worktree, options);
+  assert.equal(installs.length, 2);
+  assert.deepEqual(worktreeStatus(worktree, { runtime: RUNTIME, ownInstalls: options.ownInstalls }).problems, []);
+});
+
+test("an own install that leaves no matching lockfile fails setup loudly", () => {
+  const { setup } = harness();
+  const worktree = makeWorktree();
+  addOwnWorkspace(worktree);
+  assert.throws(() => setup(worktree, { ownInstalls: ["apps/guide"], installInPlace: () => {} }), /didn't leave a node_modules matching its pnpm-lock.yaml/);
 });

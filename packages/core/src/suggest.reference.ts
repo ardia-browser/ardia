@@ -55,7 +55,9 @@ export function displayUrl(url: string): string {
 }
 
 const DAY = 86_400_000;
-const pageKey = (url: string) => url.replace(/#.*$/, "").replace(/\/$/, "");
+const documentKey = (url: string) => url.replace(/#.*$/, "").replace(/\/$/, "");
+const routeOf = (url: string) => /^[^#]*(#!?\/.*)/.exec(url)?.[1] ?? "";
+const pageKey = (url: string) => documentKey(url) + routeOf(url);
 const withRootSlash = (url: string) => url.replace(/^(https?:\/\/[^/?#]*)(?=[?#]|$)/i, "$1/");
 
 type HistoryRow = SuggestionSource["history"][number];
@@ -374,7 +376,11 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
   const currentKey = options.currentUrl ? pageKey(options.currentUrl) : null;
   const known = (url: string) => {
     const key = pageKey(url);
-    const c = pool.byKey.get(key) ?? extra.find((x) => x.text.key === key);
+    let c = pool.byKey.get(key) ?? extra.find((x) => x.text.key === key);
+    if (!c && !routeOf(url)) {
+      const document = documentKey(url);
+      c = pool.list.find((x) => documentKey(x.url) === document) ?? extra.find((x) => documentKey(x.url) === document);
+    }
     if (!c) return undefined;
     const shown = { ...c, title: c.pageTitle ?? c.title };
     const opened = withRootSlash(url);
@@ -390,7 +396,7 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
     const opened = lower(url);
     const key = pageKey(opened);
     if (!options.switchToOpenTab || !tabIds.has(key)) return undefined;
-    const tab = source.tabs.find((t) => t.url && t.id !== options.currentTabId && lower(t.url).replace(/#.*$/, "") === opened.replace(/#.*$/, ""));
+    const tab = source.tabs.find((t) => t.url && t.id !== options.currentTabId && lower(t.url).replace(/#.*$/, "") === opened.replace(/#.*$/, "") && routeOf(lower(t.url)) === routeOf(opened));
     if (!tab) return undefined;
     const isOpened = (saved: { url: string }) => withRootSlash(saved.url) === opened;
     const visit = source.history.find(isOpened);
@@ -459,13 +465,28 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
   const target = inline && inlineTarget(q, inline.c);
   const completion = target ? target.text.slice(bare.length) : "";
 
+  const typedIs = (x: Ranked) => !noInline || q === x.c.text.shownLower || q === hostPart(x.c.text.shownLower);
+  const tabsLead = options.switchToOpenTab && websiteFirst && !guessedUrl;
+  const tabsFirst = tabsLead ? [...tabTop].sort((a, b) => b.m - a.m || b.s - a.s).filter((t, i, all) => all.findIndex((x) => x.c.text.key === t.c.text.key) === i).slice(0, 5) : [];
+  const bestTab = tabsFirst[0];
+  const tabLeads = bestTab && bestTab.m >= 40 && typedIs(bestTab) ? bestTab : undefined;
+  const rootOf = (url: string) => `${/^https?:\/\/[^/?#]+/i.exec(url)?.[0] ?? ""}/`.toLowerCase();
+  const siteRoot = tabsLead && target && completion ? target.url.toLowerCase() : null;
+  let siteTab: { id: string; c: Candidate } | undefined;
+  for (const t of siteRoot ? source.tabs : []) {
+    if (siteTab || !t.url || t.id === options.currentTabId || rootOf(t.url) !== siteRoot) continue;
+    const c = extra.find((x) => x.tabId === t.id) ?? pool.byKey.get(pageKey(t.url));
+    if (c) siteTab = { id: c.tabId ?? t.id, c };
+  }
+  const tabOnSite = siteRoot ? (tabsFirst.find((x) => x.m >= 40 && rootOf(x.c.url) === siteRoot) ?? (siteTab ? { c: siteTab.c, tabId: siteTab.id, m: 0, s: 0 } : undefined)) : undefined;
+
   let first: Suggestion;
   if (creates.length && /^\S+\s+\S/.test(query)) first = createRow(creates[0]!);
   else if (actionMatches[0]?.exact) first = actionRow(actionMatches[0].action);
-  else if (target && completion) first = openTabAt(target.url) ?? known(target.url) ?? { kind: "page", url: target.url, title: "", favicon: target.favicon };
+  else if (target && completion) first = openTabAt(target.url) ?? (tabOnSite ? pageSuggestion(tabOnSite.c, tabOnSite.tabId) : (known(target.url) ?? { kind: "page", url: target.url, title: "", favicon: target.favicon }));
   else if (typedUrl) first = openTabAt(typedUrl) ?? known(typedUrl) ?? { kind: "page", url: typedUrl, title: "", favicon: null };
-  else if (!guessedUrl && websiteFirst && best && best.m >= 40 && (!noInline || q === best.c.text.shownLower || q === hostPart(best.c.text.shownLower))) first = pageSuggestion(best.c, best.tabId);
-  else first = search;
+  else if (!guessedUrl && websiteFirst && best && best.m >= 40 && typedIs(best)) first = tabLeads && !best.tabId && tabLeads.m >= best.m ? pageSuggestion(tabLeads.c, tabLeads.tabId) : pageSuggestion(best.c, best.tabId);
+  else first = tabLeads ? pageSuggestion(tabLeads.c, tabLeads.tabId) : search;
 
   const savedGuess = guessedUrl ? ranked.find((x) => !x.tabId && sameAddress(x.c.url, guessedUrl)) : undefined;
   const guessTab = guessedUrl ? source.tabs.find((t) => t.id !== options.currentTabId && sameAddress(t.url, guessedUrl)) : undefined;

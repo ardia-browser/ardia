@@ -4,71 +4,60 @@ import { CONTRIBUTORS, CONTRIBUTOR_AVATAR_PX } from "../data/contributors";
 import { REPO } from "../data/release";
 
 const firstIssues = `${REPO}/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22`;
-const guide = `${REPO}/blob/main/CONTRIBUTING.md`;
 ---
 
 {
   CONTRIBUTORS.length > 0 && (
-    <section class="contributors paint edge edge-b dark" data-paint="latenight" id="contributors" aria-labelledby="contributors-title" data-shot="contributors">
+    <section class="contributors paint dark" data-paint="latenight" id="contributors" aria-labelledby="contributors-title" data-shot="contributors">
       <div class="wrap">
-        <header class="contributors-head">
-          <p class="label kicker">Open source</p>
-          <h2 class="poster" id="contributors-title" data-reveal>
-            Painted by <br />many hands.
-          </h2>
-          <p class="lede" data-reveal style="--i: 1">
-            {CONTRIBUTORS.length} people have shipped code to Ardia. Fix one bug and your face goes up here on the next build.
-          </p>
-        </header>
+        <div class="body">
+          <header class="contributors-head">
+            <h2 class="poster" id="contributors-title" data-reveal>
+              Painted by <br />many hands.
+            </h2>
+          </header>
 
-        <ul class="faces" role="list" aria-label="Contributors" data-reveal style="--i: 2">
-          {CONTRIBUTORS.map((person) => (
+          <ul class="faces" role="list" aria-label="Contributors" data-reveal style="--i: 1">
+            {CONTRIBUTORS.map((person) => (
+              <li>
+                <a
+                  class="face"
+                  href={person.href}
+                  rel="noopener"
+                  title={person.login}
+                  data-track="github_clicked"
+                  data-track-link="contributor"
+                  data-track-location="contributors"
+                >
+                  <Image
+                    src={person.avatar}
+                    alt={person.login}
+                    width={CONTRIBUTOR_AVATAR_PX}
+                    height={CONTRIBUTOR_AVATAR_PX}
+                    densities={[1, 2]}
+                    format="webp"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </a>
+              </li>
+            ))}
             <li>
               <a
-                class="face"
-                href={person.href}
+                class="face you"
+                href={firstIssues}
                 rel="noopener"
-                title={person.login}
+                title="You, next"
+                data-liquid-glass="dark"
                 data-track="github_clicked"
-                data-track-link="contributor"
+                data-track-link="good_first_issues"
                 data-track-location="contributors"
               >
-                <Image
-                  src={person.avatar}
-                  alt={person.login}
-                  width={CONTRIBUTOR_AVATAR_PX}
-                  height={CONTRIBUTOR_AVATAR_PX}
-                  densities={[1, 2]}
-                  format="webp"
-                  loading="lazy"
-                  decoding="async"
-                />
+                <span aria-hidden="true">+</span>
+                <span class="visually-hidden">Find a good first issue</span>
               </a>
             </li>
-          ))}
-          <li>
-            <a
-              class="face you"
-              href={firstIssues}
-              rel="noopener"
-              title="You, next"
-              data-track="github_clicked"
-              data-track-link="good_first_issues"
-              data-track-location="contributors"
-            >
-              <span aria-hidden="true">+</span>
-              <span class="visually-hidden">Find a good first issue</span>
-            </a>
-          </li>
-        </ul>
-
-        <div class="cta" data-reveal style="--i: 3">
-          <a class="link" href={firstIssues} rel="noopener" data-track="github_clicked" data-track-link="good_first_issues" data-track-location="contributors"
-            >Pick a good first issue</a
-          >
-          <a class="link" href={guide} rel="noopener" data-track="github_clicked" data-track-link="contributing" data-track-location="contributors"
-            >Read the contributing guide</a
-          >
+          </ul>
         </div>
       </div>
     </section>
@@ -77,19 +66,20 @@ const guide = `${REPO}/blob/main/CONTRIBUTING.md`;
 
 <style>
   .contributors {
-    padding: clamp(72px, 4rem + 5vw, 160px) 0 clamp(88px, 5rem + 5vw, 180px);
+    --bg: #1d2b4c;
+    --wash: linear-gradient(#1d2b4c, #1d2b4c);
+    margin-top: -1px;
+    padding: 0 0 clamp(64px, 4.5vw, 108px);
+  }
+  .body {
+    padding-top: clamp(48px, 5vw, 80px);
+    border-top: 1px solid var(--night-rule);
   }
   .contributors-head {
     max-width: 40em;
   }
   h2 {
     font-size: var(--t-h2);
-  }
-  .lede {
-    margin-top: 24px;
-    font-size: var(--t-lede);
-    color: var(--ink-2);
-    max-width: 30em;
   }
   .faces {
     --size: 56px;
@@ -141,21 +131,17 @@ const guide = `${REPO}/blob/main/CONTRIBUTING.md`;
     line-height: 1;
     text-decoration: none;
   }
+  .you[data-lg-ready] {
+    background: transparent;
+    box-shadow: 0 8px 20px rgb(5 8 18 / 0.28);
+    color: var(--sun);
+  }
   .you:hover,
   .you:focus-visible {
     color: var(--sun);
-    box-shadow: inset 0 0 0 2px var(--sun);
-  }
-  .cta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 28px;
-    margin-top: clamp(32px, 3.5vw, 48px);
-  }
-  .cta .link {
-    min-height: 44px;
-    display: inline-flex;
-    align-items: center;
+    box-shadow:
+      0 0 0 2px var(--sun),
+      0 8px 20px rgb(5 8 18 / 0.34);
   }
   @media (max-width: 600px) {
     .faces {

@@ -1,6 +1,7 @@
 package com.ardia.browser
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.webkit.WebViewFeature
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,6 +59,22 @@ class PrivatePagesTest {
         set(hidden, "private")
         assertEquals("read:jar=private:private", read(hidden))
         assertEquals("read:jar=normal:normal", read(normal))
+    }
+
+    @Test
+    fun sessionEndListenersAreToldBeforeTheSessionStopsBeingLive() {
+        assumeTrue(onMain { harness.engine.separatesPrivatePages })
+        val page = harness.open("ordering", isPrivate = true)
+        set(page, "a")
+        val session = onMain { harness.engine.currentPrivateSession() }!!
+        val liveWhenTold = ArrayList<Boolean>()
+        val listening = onMain {
+            harness.engine.addPrivateSessionEndListener { ended -> if (ended == session) liveWhenTold += harness.engine.isPrivateSessionLive(ended) }
+        }
+        onMain { harness.engine.close("ordering") }
+        listening.close()
+        assertEquals(listOf(true), liveWhenTold)
+        assertFalse(onMain { harness.engine.isPrivateSessionLive(session) })
     }
 
     @Test
@@ -129,7 +146,7 @@ class PrivatePagesTest {
         assertEquals("jar=a", server.requests.first { it.path == "/held" }.headers["cookie"])
         onMain { harness.engine.close("p1") }
         val ended = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(10_000) { downloads.outcomes.first() } }
-        assertEquals(DownloadOutcome.Failed("held.bin", DownloadFailure.PrivateSessionEnded), ended)
+        assertEquals(DownloadOutcome.Failed("held.bin", DownloadFailure.PrivateSessionEnded, isPrivate = true), ended)
         val second = harness.open("p2", isPrivate = true)
         set(second, "b")
         assertEquals(null, onMain { harness.engine.privateCookieHeader(server.url("/after"), session) })
@@ -161,5 +178,20 @@ class PrivatePagesTest {
         assertEquals("read:jar=kept:kept", read(normal))
         harness.onMainSuspending { harness.engine.clearWebsiteData(setOf(WebsiteDataKind.CookiesAndSiteData)) }
         assertEquals("read::", read(normal))
+    }
+
+    @Test
+    fun clearingSiteDataEmptiesCacheStorageBeforeItReturns() {
+        assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA))
+        server.page("/cache-put", "<script>caches.open('kept').then((c) => c.put('/entry', new Response('v'))).then(() => { document.title = 'cached' })</script>")
+        server.page("/cache-read", "<script>caches.keys().then((keys) => { document.title = 'caches:' + keys.join(',') })</script>")
+        val normal = harness.open("normal")
+        harness.load(normal, "/cache-put")
+        harness.awaitTitle(normal, "cached")
+        harness.load(normal, "/cache-read")
+        harness.awaitTitle(normal, "caches:kept")
+        harness.onMainSuspending { harness.engine.clearWebsiteData(setOf(WebsiteDataKind.CookiesAndSiteData)) }
+        harness.load(normal, "/cache-read")
+        harness.awaitTitle(normal, "caches:")
     }
 }

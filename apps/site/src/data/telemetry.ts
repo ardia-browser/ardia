@@ -18,15 +18,13 @@ export const SITE_EVENTS = [
   "download_clicked",
   "github_clicked",
   "discord_clicked",
+  "donate_clicked",
+  "sponsor_clicked",
   "notify_clicked",
   "screenshot_opened",
   "section_viewed",
   "press_kit_opened",
   "press_kit_downloaded",
-  "demo_customize",
-  "demo_setup_code_shown",
-  "demo_setup_code_copied",
-  "game_solved",
   "release_notes_viewed",
   "send_to_mac_clicked",
   "testflight_clicked",
@@ -61,9 +59,13 @@ export const visitorOnSql = (device: ChosenDevice, prop: (key: string) => string
 
 export const EXTENSION_FRAME = /^(chrome|moz|safari(-web)?)-extension:/;
 
-export function classifyNoise({ message, frames, userAgent }: { message: string; frames: { filename?: string }[]; userAgent: string }) {
+export function classifyNoise({ message, frames, userAgent }: { message: string; frames: { filename?: string; function?: string }[]; userAgent: string }) {
   if (/^Script error\.?$/.test(message)) return "cross-origin Script error.";
   if (frames.some((f) => EXTENSION_FRAME.test(f.filename ?? ""))) return "browser extension";
+  const origin = frames[frames.length - 1];
+  if (origin?.filename === "<anonymous>" && origin.function === "addEL_hook" && message === "Cannot read properties of null (reading 'tagName')") {
+    return "injected event listener";
+  }
   if (/webkit\.messageHandlers|Twitter for|Instagram|FBAN|FBAV/.test(message + userAgent)) return "in-app browser";
   if (/Non-Error promise rejection captured with value: \{\}/.test(message)) return "Safari empty promise rejection (known)";
   if (/ResizeObserver loop/.test(message)) return "ResizeObserver";
@@ -96,6 +98,8 @@ export const REPLAY_START_AFTER_LOAD_MS = 2500;
 export const REPLAY_START_IDLE_MS = 2000;
 export const PRIVATE_SELECTOR = ".ac-private, [data-private]";
 export const BLOCK_SELECTOR = ".ac-block, [data-private-block], .demo-frame";
+export const AUTOCAPTURE_PRIVATE_SELECTOR = `${PRIVATE_SELECTOR}, .ph-sensitive`;
+export const NO_CAPTURE_SELECTOR = ".ph-no-capture, [data-ac-no-capture]";
 
 export const FLAGS = {
   "download-band": {
@@ -105,6 +109,16 @@ export const FLAGS = {
     variants: [
       { key: "control", rollout: 50 },
       { key: "band", rollout: 50 },
+    ],
+    experiment: true,
+  },
+  "donate-floor": {
+    id: 1,
+    version: 1,
+    rollout: 100,
+    variants: [
+      { key: "ten", rollout: 50 },
+      { key: "five", rollout: 50 },
     ],
     experiment: true,
   },

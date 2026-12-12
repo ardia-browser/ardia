@@ -1,19 +1,37 @@
 package com.ardia.phone
 
+import android.content.ComponentCallbacks
+import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import android.view.WindowManager
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
+internal const val HARDWARE_KEYBOARD_CHANGE = "onHardwareKeyboardChange"
+
 class SystemModule : Module() {
     private var listener: PhoneSystemLinks.Listener? = null
+    private val keyboardWatch = HardwareKeyboardWatch(
+        contextProvider = { appContext.reactContext?.applicationContext },
+        emit = { payload -> sendEvent(HARDWARE_KEYBOARD_CHANGE, payload) },
+    )
 
     override fun definition() = ModuleDefinition {
         Name("ArdiaPhoneSystem")
 
+        OnCreate {
+            val context = appContext.reactContext ?: return@OnCreate
+            LabTouches.register(context) { appContext.currentActivity }
+        }
+
         Function("labLog") { line: String ->
             if (PhoneLab.isOn) android.util.Log.i("PAGELAB", line)
+        }
+
+        Function("labFrameMark") { label: String ->
+            if (PhoneLab.isOn) FrameMarks.markNextFrame(label) { appContext.currentActivity?.window?.decorView }
         }
 
         Function("setUsageConsent") { sharing: Boolean ->
@@ -22,6 +40,42 @@ class SystemModule : Module() {
         }
 
         Function("syncOffered") { SyncOffer.isOffered }
+
+        Function("databaseDirectory") {
+            val context = appContext.reactContext ?: return@Function null
+            BrowserDatabaseFiles.settle(java.io.File(context.filesDir.canonicalPath, "SQLite"))
+        }
+
+        Function("browserDatabaseExists") {
+            val context = appContext.reactContext ?: return@Function null
+            BrowserDatabaseFiles.exists(java.io.File(context.filesDir.canonicalPath, "SQLite"))
+        }
+
+        Function("browserDatabaseRecoveryPending") {
+            val context = appContext.reactContext ?: return@Function false
+            BrowserDatabaseFiles.recoveryPending(java.io.File(context.filesDir.canonicalPath, "SQLite"))
+        }
+
+        Function("acknowledgeBrowserDatabaseRecovery") {
+            val context = appContext.reactContext ?: return@Function Unit
+            BrowserDatabaseFiles.acknowledgeRecovery(java.io.File(context.filesDir.canonicalPath, "SQLite"))
+        }
+
+        Function("setAsideDatabase") { name: String, stamp: String ->
+            val context = appContext.reactContext ?: return@Function false
+            BrowserDatabaseFiles.setAside(java.io.File(context.filesDir.canonicalPath, "SQLite"), name, stamp)
+        }
+
+        Function("hardwareKeyboardShown") {
+            HardwareKeyboardWatch.isShown(appContext.reactContext?.resources?.configuration)
+        }
+
+        Function("labSlice") { label: String ->
+            if (PhoneLab.isOn) {
+                android.os.Trace.beginSection("ardia:$label")
+                android.os.Trace.endSection()
+            }
+        }
 
         AsyncFunction("setSystemBarIcons") { lightStatus: Boolean, lightNavigation: Boolean ->
             SystemBars.want(SystemBars.Icons(lightStatus, lightNavigation), appContext.currentActivity)
@@ -36,6 +90,16 @@ class SystemModule : Module() {
             val context = appContext.reactContext ?: return@Function null
             val (sharing, generation) = UsageConsent.state(context)
             mapOf("sharing" to sharing, "generation" to generation.toDouble())
+        }
+
+        Function("takeExits") {
+            val context = appContext.reactContext ?: return@Function emptyList<Map<String, Any>>()
+            PhoneExits.take(context)
+        }
+
+        Function("passkeyEntitled") {
+            val context = appContext.reactContext ?: return@Function null
+            com.ardia.browser.PagePasskeys.entitled(context)
         }
 
         Function("takePendingCounts") {
@@ -54,7 +118,11 @@ class SystemModule : Module() {
             DisplayCorner.dp(radius, appContext.reactContext?.resources?.displayMetrics?.density ?: 1f)
         }
 
-        Events("onSystemLink")
+        Events("onSystemLink", HARDWARE_KEYBOARD_CHANGE)
+
+        OnStartObserving(HARDWARE_KEYBOARD_CHANGE) { keyboardWatch.start() }
+
+        OnStopObserving(HARDWARE_KEYBOARD_CHANGE) { keyboardWatch.stop() }
 
         OnStartObserving("onSystemLink") {
             listener?.let(PhoneSystemLinks::stopListening)
@@ -69,6 +137,7 @@ class SystemModule : Module() {
         OnDestroy {
             listener?.let(PhoneSystemLinks::stopListening)
             listener = null
+            keyboardWatch.destroy()
             PhoneA11yDump.stopListening()
         }
 
@@ -77,6 +146,12 @@ class SystemModule : Module() {
         }
 
         Function("processStartedAt") { ProcessStart.epochMillis() }
+
+        Function("launchInterfaceDrawn") {
+            LaunchSplash.interfaceDrawn()
+            val decor = appContext.currentActivity?.window?.decorView
+            decor?.post { decor.invalidate() }
+        }
 
         Function("restoredValue") { key: String -> RestorableState.get(key) }
 
@@ -108,6 +183,55 @@ class SystemModule : Module() {
             }
             true
         }.runOnQueue(Queues.MAIN)
+    }
+}
+
+internal class HardwareKeyboardWatch(
+    private val contextProvider: () -> Context?,
+    private val emit: (Map<String, Boolean>) -> Unit,
+) {
+    private var active: Pair<Context, ComponentCallbacks>? = null
+    private var destroyed = false
+
+    @Synchronized
+    fun start() {
+        stop()
+        if (destroyed) return
+        val context = contextProvider() ?: return
+        val callbacks = object : ComponentCallbacks {
+            override fun onConfigurationChanged(configuration: Configuration) {
+                if (!isActive(this)) return
+                runCatching { emit(mapOf("shown" to isShown(configuration))) }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() = Unit
+        }
+        context.registerComponentCallbacks(callbacks)
+        active = context to callbacks
+        runCatching { emit(mapOf("shown" to isShown(context.resources.configuration))) }
+    }
+
+    @Synchronized
+    fun stop() {
+        active?.let { (context, callbacks) -> context.unregisterComponentCallbacks(callbacks) }
+        active = null
+    }
+
+    @Synchronized
+    fun destroy() {
+        destroyed = true
+        stop()
+    }
+
+    @Synchronized
+    private fun isActive(callbacks: ComponentCallbacks): Boolean = !destroyed && active?.second === callbacks
+
+    companion object {
+        fun isShown(configuration: Configuration?): Boolean =
+            configuration != null &&
+                configuration.keyboard == Configuration.KEYBOARD_QWERTY &&
+                configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
     }
 }
 

@@ -16,6 +16,8 @@ export type SnapshotFile = {
 };
 export type SyncFile = LogFile | SnapshotFile;
 
+export type ApplyBatch = { id: number; p: string; l: string; at: number; done?: number; r?: 1; f?: 1; ok?: 1; cut?: string[]; k: Record<string, [from: string | null, to: string | null]> };
+
 type FileMeta = { d: string; k: "log" | "snapshot" | "bad"; s?: number; vv?: Record<string, number>; at: number; b?: number };
 
 export type ScopeState = {
@@ -29,14 +31,30 @@ export type ScopeState = {
   pendingSince?: Record<string, number>;
   seq: number;
   outbox: Op[];
+  skippedOversized?: Record<string, HLC>;
   journal?: LogFile[];
+  recoveryInspected?: string[];
+  removedRecoveryInspected?: string[];
   seen: Record<string, number>;
   joined: boolean;
   awaitRemote?: boolean;
+  awaitSince?: number;
+  rebase?: string[];
+  rebaseId?: string;
   applyAs?: Record<string, "joined" | "joining">;
+  applying?: ApplyBatch[];
   snapshotAt: number;
   pending: number;
 };
+
+export const own = <T>(map: Readonly<Record<string, T>> | undefined, key: string): T | undefined => (map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined);
+
+export const has = (map: object | undefined, key: string) => map !== undefined && Object.hasOwn(map, key);
+
+export function putOwn<T>(map: Record<string, T>, key: string, value: T) {
+  if (key === "__proto__" && !Object.hasOwn(map, key)) Object.defineProperty(map, key, { value, writable: true, enumerable: true, configurable: true });
+  else map[key] = value;
+}
 
 export const emptyScope = (): ScopeState => ({
   records: {},
@@ -55,8 +73,8 @@ export const emptyScope = (): ScopeState => ({
 });
 
 export interface Transport {
-  write(scope: string, payload: string): Promise<string>;
-  read(scope: string, known: string[]): Promise<Listing>;
+  write(scope: string, payload: string, notAfterMs?: number): Promise<string | null>;
+  read(scope: string, known: string[], mode?: "recovery"): Promise<Listing>;
   remove(scope: string, ids: string[]): Promise<void>;
 }
 
@@ -71,6 +89,7 @@ export type Extraction = {
   values: Map<string, unknown>;
   ignore?: (key: string) => boolean;
   republish?: (key: string) => boolean;
+  keepLocal?: (key: string) => boolean;
   published?: (keys: Set<string>) => void;
   json?: (key: string, value: unknown) => string | undefined;
 };
@@ -81,6 +100,7 @@ export type ApplyRecords = {
   horizon: number;
   joined: boolean;
   held(): boolean;
+  rebasing?: boolean;
   landed(key: string): void;
   defer(key: string): void;
 };
@@ -100,10 +120,18 @@ export interface Adapter {
   editedAt?(value: unknown): number | undefined;
   extractsOnlyFrom?(): object | undefined;
   adoptRemoteOnJoin?: boolean;
+  sessionBacked?: boolean;
   publishAfterPull?: boolean;
+  extractUsesBase?: boolean;
+  savesWhole?: boolean;
 }
 
 export type ScopeOptions = {
+  maxPayloadBytes?: number;
+  checkpointOutgoing?: () => void;
+  onOutgoingRecovery?: (file: LogFile) => void;
+  countOversized?: (count: number) => void;
+  writeDeadline?: (key: string, value: unknown) => number | undefined;
   expired?: (key: string, value: unknown, now: number) => boolean;
   tombstoneTTL?: number;
   compactAfterFiles?: number;
@@ -114,4 +142,13 @@ export type ScopeOptions = {
   damagedGiveUp?: number;
   persist?: (batches: LogFile[]) => Promise<void>;
   holdApply?: () => boolean;
+  persistApplying?: (batch: ApplyBatch) => Promise<void>;
+  launch?: string;
+  nativeSaveMs?: number;
+  monotonic?: () => number;
 };
+
+export function see(state: ScopeState, device: string, at: number) {
+  const known = own(state.seen, device);
+  if (known === undefined || at > known) putOwn(state.seen, device, at);
+}

@@ -1,10 +1,24 @@
 package com.ardia.browser
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PageMotionTest {
+    @Test
+    fun zoomWriteMustMatchTheNavigationEvenWhenReloadKeepsTheUrl() {
+        val url = "https://example.com/"
+        val before = PageState(url = url)
+        val reloaded = before.nextNavigation()
+
+        assertTrue(before.matchesNavigation(url, before.navigationGeneration))
+        assertFalse(reloaded.matchesNavigation(url, before.navigationGeneration))
+        assertFalse(reloaded.matchesNavigation("https://other.example/", reloaded.navigationGeneration))
+        assertTrue(reloaded.matchesNavigation(url, reloaded.navigationGeneration))
+    }
+
     @Test
     fun progressPublishesWholePercentsAtMostEveryHundredMilliseconds() {
         val throttle = ProgressThrottle()
@@ -210,6 +224,18 @@ class PageMotionTest {
         assertEquals(ScrollDirection.Up, tracker.direction)
 
         assertEquals(ScrollDirection.Down, tracker.offer(1_030.0, atEnd = false, nowMillis = 0))
+    }
+
+    @Test
+    fun switchingToAnotherScrollerKeepsTheDirectionAndTurnsUpFromTheNewOffset() {
+        val tracker = ScrollDirectionTracker()
+        assertEquals(ScrollDirection.Down, tracker.offer(600.0, atEnd = false, nowMillis = 0))
+
+        tracker.moveAnchor(4_000.0)
+        assertEquals(ScrollDirection.Down, tracker.direction)
+        assertNull(tracker.offer(4_080.0, atEnd = false, nowMillis = 0))
+
+        assertEquals(ScrollDirection.Up, tracker.offer(4_040.0, atEnd = false, nowMillis = 0))
     }
 
     @Test

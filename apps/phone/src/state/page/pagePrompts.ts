@@ -1,3 +1,4 @@
+import type { DownloadFailure } from "@ardia/phone-native";
 import { actionWords, dismissWords } from "../../lib/sharedWords.ts";
 export type FindResult = { query: string; activeIndex: number; total: number; isDone: boolean };
 
@@ -20,6 +21,7 @@ export type RequestKind =
   | { kind: "openExternal"; url: string; app: string }
   | { kind: "httpAuthentication"; realm: string | null; isProxy: boolean; failedBefore: boolean; isSecure: boolean }
   | { kind: "permission"; permission: SitePermission }
+  | { kind: "download"; fileName: string; canView: boolean }
   | {
       kind: "fileChooser";
       acceptTypes: string[];
@@ -86,6 +88,8 @@ export function requestPlan(request: Request): RequestPlan {
       return { kind: "dialog", dialog: { ...base, field: "credentials", confirm: "Sign In" } };
     case "permission":
       return { kind: "dialog", dialog: { ...base, confirm: "Allow", cancel: "Don’t Allow" } };
+    case "download":
+      return { kind: "dialog", dialog: { ...base, confirm: "Download", cancel: request.canView ? "View" : dismissWords.cancel } };
   }
 }
 
@@ -177,13 +181,25 @@ export function backLayer(state: BackState): BackLayer | null {
   return null;
 }
 
-export const downloadingToast = (fileName: string) => (fileName ? `Downloading ${fileName}` : "Downloading");
+export const opensInInstaller = (os: string, fileName: string) => os === "android" && /\.apk$/i.test(fileName.trim());
 
-export const downloadedToast = (fileName: string) => `Downloaded ${fileName}`;
+export const DOWNLOAD_FAILURE_WHY: Record<Exclude<DownloadFailure, "privateSessionEnded">, string> = {
+  network: "Check your connection and try again.",
+  server: "The site didn’t send the file.",
+  insecureRedirect: "The site moved it to an insecure address.",
+  tooManyRedirects: "The site kept redirecting.",
+  unsupported: "Ardia can’t save this kind of link.",
+  storage: "Ardia couldn’t write it to Downloads.",
+  noSpace: "Your phone is out of space.",
+};
 
-export const downloadFailedToast = (fileName: string) => (fileName ? `Couldn’t Download ${fileName}` : "Couldn’t Download File");
+export const downloadFailedTitle = (fileName: string) => (fileName ? `Couldn’t download ${fileName}` : "Couldn’t download the file");
 
-export const stoppedPrivateDownloadsToast = (count: number) => (count === 1 ? "Stopped 1 Private Download" : `Stopped ${count} Private Downloads`);
+export const downloadFailureWhy = (failure: DownloadFailure | null | undefined): string | null => (failure && failure !== "privateSessionEnded" ? DOWNLOAD_FAILURE_WHY[failure] : null);
+
+export const RETRYABLE_FAILURES: readonly DownloadFailure[] = ["network", "server", "storage"];
+
+export const downloadRetries = (failure: DownloadFailure | null | undefined, url: string, isPrivate: boolean) => !isPrivate && failure != null && RETRYABLE_FAILURES.includes(failure) && /^https?:\/\//i.test(url);
 
 export const leadImageAspect = (width: number, height: number, tallest: number): number | null =>
   width > 1 && height > 1 ? Math.max(width / height, tallest) : null;

@@ -1,18 +1,22 @@
 import { actionSheet, ContextMenuView, nativeMenusAvailable, settingsUI, type MenuItem as NativeMenuItem } from "@ardia/phone-native";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { findNodeHandle, Platform, View, type GestureResponderEvent, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { findNodeHandle, Platform, useColorScheme, View, type GestureResponderEvent, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import type { MenuAlign, Point } from "../../lib/menuPlace";
-import { sfName } from "./sfSymbolNames";
+import { menuSfName } from "./sfSymbolNames";
 import { handFocusOver } from "./coverFocus";
 import { useFocusReturn } from "./focusReturn";
 import type { Confirmation } from "./Dialog";
 import { FloatingMenu, isSubmenu, useMenuFloor, useMenuFrost, type MenuAction, type MenuItem, type MenuSubmenu } from "./Menu";
 import { useTheme } from "./theme";
+import { menuTint } from "../../lib/menuTint";
 import { dismissWords } from "../../lib/sharedWords";
 
 export type MenuHandlers = { onPress?: (event?: GestureResponderEvent) => void; onLongPress?: (event?: GestureResponderEvent) => void; openFor?: (opener: unknown) => void };
 
+export type MenuOpener = MutableRefObject<(() => void) | null>;
+
 type Props = {
+  opener?: MenuOpener;
   items: MenuItem[];
   trigger?: "tap" | "longPress";
   fixedOrder?: boolean;
@@ -25,7 +29,11 @@ type Props = {
   frost?: string | null;
   restoresAfterChoice?: boolean;
   place?: ViewStyle;
+  drawn?: boolean;
+  previewRadius?: number;
   dark?: boolean;
+  previewDark?: boolean;
+  spaceTint?: string | null;
   style?: StyleProp<ViewStyle>;
   testID?: string;
   children: (handlers: MenuHandlers) => ReactNode;
@@ -57,7 +65,7 @@ function convert(items: MenuItem[], prefix: string, actions: Map<string, () => v
   return filled.map((group, at) => (group.title === null && at === 0 ? group.items : [{ id: `${prefix}g${at}`, title: group.title ?? "", inline: true, children: group.items }])).flat();
 }
 
-const image = (item: MenuAction | MenuSubmenu) => item.systemImage ?? sfName(item.icon);
+const image = (item: MenuAction | MenuSubmenu) => item.systemImage ?? menuSfName(item.icon);
 
 function action(item: MenuAction, id: string, actions: Map<string, () => void>): NativeMenuItem {
   actions.set(id, item.onPress);
@@ -77,11 +85,17 @@ export const onNativeMenuOpened = (handler: (privately: boolean) => void) => {
 };
 
 export function MenuTrigger(props: Props) {
-  return nativeMenus() ? <NativeTrigger {...props} /> : <DrawnTrigger {...props} />;
+  return nativeMenus() && !props.drawn ? <NativeTrigger {...props} /> : <DrawnTrigger {...props} />;
 }
 
-function NativeTrigger({ items, trigger = "longPress", fixedOrder, onOpen, onClose, disabled, privately = false, dark, style, testID, children }: Props) {
+function NativeTrigger({ items, trigger = "longPress", fixedOrder, onOpen, onClose, disabled, privately = false, previewRadius, dark, previewDark, spaceTint, style, testID, children }: Props) {
   const theme = useTheme();
+  const systemDark = useColorScheme() === "dark";
+  const menuDark = dark ?? theme.dark;
+  const washDark = previewDark ?? (systemDark || theme.dark);
+  const tinted = spaceTint && !privately ? spaceTint : null;
+  const accent = tinted ? menuTint(tinted, menuDark).accent : undefined;
+  const wash = tinted ? menuTint(tinted, washDark).wash : undefined;
   const menu = nativeMenu(items);
   const actions = useRef(menu.actions);
   actions.current = menu.actions;
@@ -91,7 +105,7 @@ function NativeTrigger({ items, trigger = "longPress", fixedOrder, onOpen, onClo
     onOpen?.();
   }, [onOpen, privately]);
   return (
-    <ContextMenuView testID={testID} style={style} collapsable={false} items={disabled ? [] : menu.items} trigger={trigger} fixedOrder={fixedOrder} onSelect={select} onOpen={opened} onClose={onClose} appearance={{ dark: dark ?? theme.dark }}>
+    <ContextMenuView testID={testID} style={style} collapsable={false} items={disabled ? [] : menu.items} trigger={trigger} fixedOrder={fixedOrder} onSelect={select} onOpen={opened} onClose={onClose} previewRadius={previewRadius} appearance={{ dark: menuDark, ...(accent ? { accent } : {}), ...(wash ? { wash } : {}) }}>
       {children({})}
     </ContextMenuView>
   );
@@ -102,7 +116,7 @@ const pressPoint = (event?: GestureResponderEvent): Point | null => {
   return touch && typeof touch.pageX === "number" && typeof touch.pageY === "number" ? { x: touch.pageX, y: touch.pageY } : null;
 };
 
-function DrawnTrigger({ items, trigger = "longPress", onOpen, onClose, haptic, disabled = false, place, privately, align, frost: frostHere, restoresAfterChoice = false, style, testID, children }: Props) {
+function DrawnTrigger({ opener: openerHandle, items, trigger = "longPress", onOpen, onClose, haptic, disabled = false, place, privately, align, frost: frostHere, restoresAfterChoice = false, spaceTint, style, testID, children }: Props) {
   const anchor = useRef<ViewInstance>(null);
   const opener = useRef<unknown>(null);
   const cancelRestore = useRef<() => void>(() => undefined);
@@ -123,13 +137,16 @@ function DrawnTrigger({ items, trigger = "longPress", onOpen, onClose, haptic, d
     (event?: GestureResponderEvent, explicitOpener?: unknown) => {
       if (disabled) return;
       cancelRestore.current();
-      haptic?.();
       opener.current = explicitOpener ?? event?.currentTarget ?? null;
       setOpened({ at: trigger === "longPress" ? pressPoint(event) : null });
       onOpen?.();
     },
-    [disabled, haptic, onOpen, trigger],
+    [disabled, onOpen, trigger],
   );
+  const shown = opened !== null;
+  useLayoutEffect(() => {
+    if (shown) haptic?.();
+  }, [shown]);
   const dismiss = useCallback(
     (chosen?: boolean) => {
       setOpened(null);
@@ -148,11 +165,30 @@ function DrawnTrigger({ items, trigger = "longPress", onOpen, onClose, haptic, d
     },
     [onClose, restoresAfterChoice, returnFocus],
   );
+  const pendingOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (!openerHandle) return;
+    openerHandle.current = () => {
+      if (disabled) {
+        pendingOpen.current = true;
+        return;
+      }
+      open(undefined, anchor.current);
+    };
+    return () => {
+      openerHandle.current = null;
+    };
+  }, [openerHandle, disabled, open]);
+  useEffect(() => {
+    if (disabled || !pendingOpen.current) return;
+    pendingOpen.current = false;
+    open(undefined, anchor.current);
+  }, [disabled, open]);
   const held = trigger === "longPress";
   return (
     <View ref={anchor} testID={testID} style={style} collapsable={false}>
       {children(held ? { onLongPress: open, openFor: (target) => open(undefined, target) } : { onPress: open, openFor: (target) => open(undefined, target) })}
-      {opened && !disabled ? <FloatingMenu items={items} anchor={anchor} at={opened.at} floor={floor} align={align} place={place ?? {}} dimmed={held} privately={privately} frost={frost} onDismiss={dismiss} /> : null}
+      {opened && !disabled ? <FloatingMenu items={items} anchor={anchor} at={opened.at} floor={floor} align={align} place={place ?? {}} dimmed={held} privately={privately} spaceTint={spaceTint} frost={frost} onDismiss={dismiss} /> : null}
     </View>
   );
 }

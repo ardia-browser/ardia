@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View, type TextStyle } from "react-native";
+import { GesturePressable } from "../ui/GesturePressable";
 import { queryPrefixLength, type TrayRow } from "../../state/search/omnibox";
 import { countRender } from "../../state/app/interactionPerf";
 import type { Design } from "../../lib/design";
@@ -26,26 +27,30 @@ const ROW_LOOK: Record<Design, { glyph: number; favicon: number; switchGlyph: bo
 
 const LEADING: Record<TrayRow["kind"], SymbolName> = { query: "magnifyingglass", page: "globe", calc: "equalCircleFill", paste: "docOnDoc", browseForMe: "sparkleMagnifyingglass" };
 
+const leadingSymbol = (row: TrayRow): SymbolName => (row.kind === "paste" && row.offer === "link" ? "link" : row.kind === "query" && row.past ? "clockArrow" : LEADING[row.kind]);
+
 type Props = {
   row: TrayRow;
   typed: string;
   roles: ColorRoles;
   interactive?: boolean;
   highlightsPress?: boolean;
+  radius?: number;
   menu?: readonly { label: string; run: () => void }[];
   onActivate: (row: TrayRow) => void;
   onRefine: (row: TrayRow) => void;
   onMenu: (row: TrayRow, at: Point) => void;
 };
 
-export const SuggestionRow = memo(function SuggestionRow({ row, typed, roles, interactive = true, highlightsPress = true, menu = [], onActivate, onRefine, onMenu }: Props) {
+export const SuggestionRow = memo(function SuggestionRow({ row, typed, roles, interactive = true, highlightsPress = true, radius, menu = [], onActivate, onRefine, onMenu }: Props) {
   countRender("SuggestionRow");
   const design = useDesign();
   const material = design === "material";
   const ripple = useMaterialRipple();
   const twoLine = row.kind !== "query" || Boolean(row.detail);
   const panel = design === "redesigned";
-  const rowStyle = material ? [styles.materialRow, twoLine ? styles.materialRowTwoLine : null] : panel ? styles.panelRow : styles.row;
+  const rowCorners = radius === undefined ? null : { borderRadius: radius };
+  const rowStyle = material ? [styles.materialRow, twoLine ? styles.materialRowTwoLine : null] : [panel ? styles.panelRow : styles.row, rowCorners];
   const content = panel ? <PanelRowContent row={row} typed={typed} roles={roles} /> : <RowContent row={row} typed={typed} roles={roles} interactive={interactive} onRefine={onRefine} />;
   const menuActions = menu.map((item, index) => ({ name: `${MENU_ACTION}${index}`, label: item.label, run: item.run }));
   if (!interactive) {
@@ -65,18 +70,19 @@ export const SuggestionRow = memo(function SuggestionRow({ row, typed, roles, in
       </View>
     );
   }
+  const RowPressable = material ? GesturePressable : Pressable;
   return (
-    <Pressable
+    <RowPressable
       accessibilityRole="button"
       android_ripple={material ? ripple : undefined}
       onPress={() => onActivate(row)}
-      onLongPress={(event) => onMenu(row, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY })}
+      onLongPress={menu.length ? (event: { nativeEvent: { pageX: number; pageY: number } }) => onMenu(row, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }) : undefined}
       delayLongPress={tabsMotion.longPress}
       {...screenReaderActions(menuActions)}
       style={({ pressed }) => [rowStyle, !material && pressed && highlightsPress ? { backgroundColor: roles.rowHighlight } : null]}
     >
       {content}
-    </Pressable>
+    </RowPressable>
   );
 });
 
@@ -92,7 +98,7 @@ function RowContent({ row, typed, roles, interactive, onRefine }: { row: TrayRow
   return (
     <>
       <View testID={material ? "materialSearchIconSlot" : undefined} style={material ? styles.materialLeading : styles.leading}>
-        {row.kind === "page" ? <Favicon iconUrl={row.favicon} pageUrl={row.url} size={look.favicon} /> : <Symbol name={row.kind === "paste" && row.offer === "link" ? "link" : LEADING[row.kind]} size={look.glyph} color={roles.rowIcon} />}
+        {row.kind === "page" ? <Favicon iconUrl={row.favicon} pageUrl={row.url} size={look.favicon} /> : <Symbol name={leadingSymbol(row)} size={look.glyph} color={roles.rowIcon} />}
       </View>
       <View style={styles.label}>
         {row.kind === "query" ? (
@@ -161,7 +167,7 @@ function PanelRowContent({ row, typed, roles }: { row: TrayRow; typed: string; r
   return (
     <>
       <View style={styles.panelLeading}>
-        {row.kind === "page" ? <Favicon iconUrl={row.favicon} pageUrl={row.url} size={searchPanel.iconSlot} /> : <Symbol name={row.kind === "paste" && row.offer === "link" ? "link" : LEADING[row.kind]} size={searchPanel.glyph} color={roles.rowIcon} />}
+        {row.kind === "page" ? <Favicon iconUrl={row.favicon} pageUrl={row.url} size={searchPanel.iconSlot} /> : <Symbol name={leadingSymbol(row)} size={searchPanel.glyph} color={roles.rowIcon} />}
       </View>
       <View style={styles.panelLabel}>
         {row.kind === "query" ? (

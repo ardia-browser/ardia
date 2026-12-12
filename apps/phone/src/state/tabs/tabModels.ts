@@ -49,6 +49,12 @@ export function autoArchiveTitle(interval: AutoArchiveInterval): string {
   return `After ${duration >= 24 * HOUR ? plural(duration / (24 * HOUR), "day") : plural(duration / HOUR, "hour")}`;
 }
 
+export function autoArchiveSymbol(interval: AutoArchiveInterval): "infinity" | "calendar" | "clock" {
+  const duration = AUTO_ARCHIVE_INTERVALS[interval];
+  if (duration === null) return "infinity";
+  return duration >= 24 * HOUR ? "calendar" : "clock";
+}
+
 export function isAutoArchiveDue(lastActive: number, now: number, interval: AutoArchiveInterval, isBeingViewed: boolean): boolean {
   const duration = AUTO_ARCHIVE_INTERVALS[interval];
   if (duration === null || isBeingViewed || lastActive > now) return false;
@@ -106,5 +112,12 @@ export function tabMatchesQuery(tab: Pick<BrowserTab, "title" | "url" | "isPriva
 }
 
 export const ARCHIVE_CARD_THRESHOLD = 8;
+
+export type PlusMenuCloses = "incognito" | "all" | null;
+
+export function plusMenuCloses(incognito: boolean, privateTabs: number, tabs: number): PlusMenuCloses {
+  if (incognito) return privateTabs > 0 ? "incognito" : null;
+  return tabs > 0 ? "all" : null;
+}
 
 export const offersArchiveCard = (alreadyShown: boolean, openTabs: number) => !alreadyShown && openTabs >= ARCHIVE_CARD_THRESHOLD;

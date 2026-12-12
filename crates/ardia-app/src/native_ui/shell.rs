@@ -10,7 +10,7 @@ pub fn move_to_trash(path: &str) -> Trashed {
     os::move_to_trash(path)
 }
 
-pub type Opening = std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>;
+pub type Opening = futures::future::BoxFuture<'static, bool>;
 
 pub fn open_file_path(path: &str) -> Opening {
     let path = Path::new(path);

@@ -194,6 +194,9 @@ impl Tx<'_> {
             return;
         };
         if lead.pin.as_ref().is_some_and(TabPin::is_tile) {
+            if let Some(lane) = self.lane_beside_tile(anchor, newcomers) {
+                self.join_lane(&lane, newcomers);
+            }
             return;
         }
         let row = lead.pin.as_ref().is_some_and(TabPin::is_row);
@@ -221,6 +224,24 @@ impl Tx<'_> {
                 }
             }
         }
+    }
+
+    fn lane_beside_tile(&self, tile: &TabId, newcomers: &[TabId]) -> Option<TabId> {
+        let held = self
+            .s
+            .split_of(tile.as_str())
+            .map(|s| s.tab_ids())
+            .unwrap_or_default();
+        held.iter()
+            .filter(|p| !newcomers.contains(p))
+            .chain(newcomers)
+            .find(|t| {
+                self.s
+                    .tabs
+                    .get(*t)
+                    .is_some_and(|t| !t.pin.as_ref().is_some_and(TabPin::is_tile))
+            })
+            .cloned()
     }
 
     pub(super) fn first_regular(&self, w: &BrowserWindow, profile: &ProfileId) -> usize {

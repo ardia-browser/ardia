@@ -354,3 +354,38 @@ fn an_unloaded_top_app_splits_a_copy_where_waking_it_would_land() {
         check_invariants(&w.state);
     }
 }
+
+#[test]
+fn adding_a_loose_tab_to_a_top_app_split_beside_a_grouped_tab_keeps_the_group_whole() {
+    let mut w = World::new();
+    let win = w.open();
+    let mail = top_app(&mut w, &win, "https://mail.test/");
+    let grouped: Vec<TabId> = ["a", "b", "c"]
+        .iter()
+        .map(|n| w.open_tab(&win, &format!("https://{n}.test/")))
+        .collect();
+    let loose = w.open_tab(&win, "https://d.test/");
+    w.act(Action::CreateGroup {
+        tabs: grouped.clone(),
+        name: "G".into(),
+    });
+    for tab in [&grouped[1], &loose] {
+        w.act(Action::DropIntoSplit {
+            tab: tab.clone(),
+            anchor: mail.clone(),
+            side: SplitSide::Right,
+        });
+    }
+    let group = w.state.group_of(grouped[1].as_str()).expect("a group");
+    let order = w.order(&win);
+    let spots: Vec<usize> = group
+        .tab_ids
+        .iter()
+        .map(|t| order.iter().position(|o| o == t).expect("listed"))
+        .collect();
+    let (low, high) = (spots.iter().min().unwrap(), spots.iter().max().unwrap());
+    assert!(group.tab_ids.contains(&loose), "{order:?}");
+    assert_eq!(high - low + 1, spots.len(), "{order:?}");
+    assert!(is_tile(&w, &mail));
+    check_invariants(&w.state);
+}

@@ -672,7 +672,6 @@ proptest! {
                 frame: None,
             }).window.expect("a window");
             let Some(saved) = SavedLayout::of(&w.state, &from, None) else { continue };
-            let split_unpinned_group = has_split_unpinned_group(&w.state, &from);
             if saved.tabs.is_empty() {
                 continue;
             }
@@ -698,31 +697,9 @@ proptest! {
                     now.pinned_url = was.pinned_url.clone();
                 }
             }
-            if !split_unpinned_group {
-                prop_assert_eq!(layout_shape(read), layout_shape(saved));
-            }
+            prop_assert_eq!(layout_shape(read), layout_shape(saved));
         }
     }
-}
-
-fn has_split_unpinned_group(state: &BrowserState, window: &WindowId) -> bool {
-    let order = &state.windows[window].tab_ids;
-    state
-        .groups
-        .values()
-        .filter(|g| g.window_id == *window && !g.pinned)
-        .any(|g| {
-            let mut spots: Vec<usize> = g
-                .tab_ids
-                .iter()
-                .filter_map(|t| order.iter().position(|o| o == t))
-                .collect();
-            spots.sort_unstable();
-            match (spots.first(), spots.last()) {
-                (Some(first), Some(last)) => last - first + 1 != spots.len(),
-                _ => false,
-            }
-        })
 }
 
 fn replay(ops: &[Op]) {

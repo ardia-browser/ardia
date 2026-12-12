@@ -192,6 +192,31 @@ fn a_layered_panel_moves_the_command_bar_only_while_the_bar_still_follows_the_pa
         ..stock
     };
     assert_eq!(layered(chosen).ntp_bar_solid.to_hex(), "#0A0B0C");
+    let see_through = parse_theme_file(
+        "t.json",
+        r##"{"dark":{"panel":"#2E344080"},"light":{"panel":"#FFFFFF40"}}"##,
+    )
+    .roles
+    .expect("roles");
+    for dark in [true, false] {
+        let stock = *tokens::roles(dark);
+        let themed = crate::theme_file::layered(stock, dark, &see_through);
+        assert_eq!(
+            themed.ntp_bar_solid.a, 1.0,
+            "a translucent panel still gives the command bar a solid surface (dark={dark})"
+        );
+        assert_eq!(
+            themed.ntp_bar_solid,
+            themed.panel.over(stock.ntp_bar_solid),
+            "the bar shows the panel over the stock surface (dark={dark})"
+        );
+        let over_it = crate::theme_file::layered(themed, dark, &roles);
+        assert_eq!(
+            over_it.ntp_bar_solid.to_hex(),
+            if dark { DARK_INK } else { LIGHT_INK },
+            "a later layer's panel still moves a bar that follows a translucent panel (dark={dark})"
+        );
+    }
     let untouched =
         crate::theme_file::layered(stock, true, &crate::theme_file::ThemeRoles::default());
     assert_eq!(untouched, stock);

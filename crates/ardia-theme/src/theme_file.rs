@@ -297,11 +297,13 @@ pub fn layered(mut roles: ColorRoles, dark: bool, theme: &ThemeRoles) -> ColorRo
             _ => {}
         }
     }
-    let bar_tracks_panel = below.ntp_bar_solid == tokens::roles(dark).ntp_bar_solid
-        || below.ntp_bar_solid == below.panel;
+    let stock_bar = tokens::roles(dark).ntp_bar_solid;
+    let solid_bar = |panel: RgbaColor| panel.over(stock_bar);
+    let bar_tracks_panel =
+        below.ntp_bar_solid == stock_bar || below.ntp_bar_solid == solid_bar(below.panel);
     if bar_tracks_panel && roles.ntp_bar_solid == below.ntp_bar_solid && roles.panel != below.panel
     {
-        roles.ntp_bar_solid = roles.panel;
+        roles.ntp_bar_solid = solid_bar(roles.panel);
     }
     roles
 }

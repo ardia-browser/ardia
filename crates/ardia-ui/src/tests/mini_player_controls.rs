@@ -691,14 +691,9 @@ fn turning_into_a_call_releases_the_hover_players_pill(cx: &mut TestAppContext) 
     let key = key(&browser, &tab);
     assert_eq!(crate::media::volume::kept_pills(&key), 1);
 
-    browser.host.set_media_access(
-        &tab,
-        crate::host_data::MediaCapture {
-            camera: true,
-            microphone: true,
-            screen: false,
-        },
-    );
+    let mut call = report(true, 0.6);
+    call.actions.push("togglemicrophone".into());
+    browser.host.set_now_playing(&tab, Some(call), now_ms());
     tick(&browser, cx, 16);
     assert!(
         browser

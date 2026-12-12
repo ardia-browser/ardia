@@ -72,13 +72,20 @@ pub fn now_ms() -> f64 {
     motion_clock::now_ms() as f64
 }
 
+struct PendingTick {
+    redraw: crate::window::panes::Redraw,
+    deadline: Instant,
+    generation: u64,
+}
+
 crate::window::forget::window_state! {
-    static TICKS: HashMap<String, crate::window::panes::Redraw> where player_of;
+    static TICKS: HashMap<String, PendingTick> where player_of;
     static SEEKS: HashMap<String, SeekState> where player_of;
 }
 
 thread_local! {
     static ART_SEEN: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
+    static NEXT_TICK_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn player_of(key: &str, window: &str) -> bool {
@@ -129,19 +136,50 @@ pub fn next_remaining_tick_ms(remaining: f64, playback_rate: f64, looping: bool)
     Some(ms.clamp(MIN_SECOND_TICK_MS, MAX_SECOND_TICK_MS))
 }
 
-fn register_tick(key: &str, redraw: crate::window::panes::Redraw) -> bool {
+fn register_tick(
+    key: &str,
+    redraw: crate::window::panes::Redraw,
+    every: u64,
+    now: Instant,
+) -> Option<u64> {
+    let deadline = now + Duration::from_millis(every);
     TICKS.with(|t| {
         let mut ticks = t.borrow_mut();
-        let fresh = !ticks.contains_key(key);
-        ticks.insert(key.to_owned(), redraw);
-        fresh
+        if let Some(existing) = ticks.get_mut(key) {
+            existing.redraw = redraw;
+            if existing.deadline <= deadline {
+                return None;
+            }
+        }
+        let generation = NEXT_TICK_GEN.with(|g| {
+            let next = g.get().wrapping_add(1);
+            g.set(next);
+            next
+        });
+        ticks.insert(
+            key.to_owned(),
+            PendingTick {
+                redraw,
+                deadline,
+                generation,
+            },
+        );
+        Some(generation)
     })
 }
 
-fn finish_tick(key: &str, fallback: crate::window::panes::Redraw) -> crate::window::panes::Redraw {
-    TICKS
-        .with(|t| t.borrow_mut().remove(key))
-        .unwrap_or(fallback)
+fn finish_tick(key: &str, generation: u64) -> Option<crate::window::panes::Redraw> {
+    TICKS.with(|t| {
+        let mut ticks = t.borrow_mut();
+        if ticks
+            .get(key)
+            .is_some_and(|pending| pending.generation == generation)
+        {
+            ticks.remove(key).map(|pending| pending.redraw)
+        } else {
+            None
+        }
+    })
 }
 
 pub fn ticker(key: String, every: u64) -> AnyElement {
@@ -149,16 +187,18 @@ pub fn ticker(key: String, every: u64) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
-            if !register_tick(&key, redraw) {
+            let Some(generation) = register_tick(&key, redraw, every, Instant::now()) else {
                 return;
-            }
+            };
             let key = key.clone();
             window
                 .spawn(cx, async move |cx| {
                     cx.background_executor()
                         .timer(Duration::from_millis(every))
                         .await;
-                    let target = finish_tick(&key, redraw);
+                    let Some(target) = finish_tick(&key, generation) else {
+                        return;
+                    };
                     let _ = cx.update(|window, cx| target.run(window, cx));
                 })
                 .detach();
@@ -936,9 +976,13 @@ mod tests {
         });
         let floating = crate::window::panes::redraw_here();
         assert_ne!(docked, floating);
-        assert!(register_tick(key, docked));
-        assert!(!register_tick(key, floating));
-        assert_eq!(finish_tick(key, docked), floating);
-        assert_eq!(finish_tick(key, docked), docked);
+        let t0 = Instant::now();
+        let g1 = register_tick(key, docked, 815, t0).expect("first tick arms");
+        assert_eq!(register_tick(key, floating, 900, t0), None);
+        let g2 = register_tick(key, floating, 295, t0).expect("earlier deadline replaces pending");
+        assert_ne!(g1, g2);
+        assert_eq!(finish_tick(key, g1), None);
+        assert_eq!(finish_tick(key, g2), Some(floating));
+        assert_eq!(finish_tick(key, g2), None);
     }
 }

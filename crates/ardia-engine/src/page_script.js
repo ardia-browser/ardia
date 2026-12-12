@@ -2975,6 +2975,7 @@
     if (!scroller && document.scrollingElement) direction.rebase((scroller = document.scrollingElement).scrollTop);
   };
   const noteUndirectedInput = () => {
+    smallScrollers = new WeakMap();
     direction.undirected();
     noteInput();
   };

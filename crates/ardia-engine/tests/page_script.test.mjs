@@ -2211,6 +2211,21 @@ test("narrow inner chat scrollers stop scheduling theme settles and scroll-direc
   assert.equal(rectReads, 1, "cached non-band chat does zero extra rect reads");
   assert.equal(page.framesAsked, framesBefore, "cached small scroller asks for zero direction frames");
 
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("mousedown", { isTrusted: true }));
+  chat.clientWidth = 1280;
+  chat.clientHeight = 800;
+  chat.scrollTop = 200;
+  const framesBeforeExpand = page.framesAsked;
+  page.gesture(1, 20, chat);
+  chat.scrollTop = 0;
+  page.gesture(1, -20, chat);
+  assert.ok(page.framesAsked > framesBeforeExpand, "deliberate input invalidates cached small scroller after it expands");
+  assert.equal(
+    page.scrollStates().at(-1),
+    "top",
+    "expanded scroller returning to top still notifies toolbar auto-hide",
+  );
+
   const freshChat = new page.env.sandbox.HTMLElement({ localName: "div" });
   freshChat.getBoundingClientRect = () => ({ left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 });
   page.gesture(10, 40, page.env.document);
@@ -2291,7 +2306,11 @@ test("narrow inner chat scrollers stop scheduling theme settles and scroll-direc
   slidingPage.env.flushTimers();
   sheetTop = 0;
   contentInBand = true;
-  assert.deepEqual(slidingPage.resample(), { color: "#BE1414", source: "header" });
+  slidingPage.env.sandbox.dispatchEvent(new slidingPage.env.sandbox.Event("transitionend", { propertyName: "transform", target: sheet }));
+  slidingPage.env.flushTimers();
+  slidingPage.env.runFrames();
+  slidingPage.env.flushTimers();
+  assert.deepEqual(slidingPage.themes().at(-1), { color: "#BE1414", source: "header" });
   slideContent._style = { ...slideContent._style, backgroundColor: "rgb(20, 60, 200)" };
   slidingPage.env.sandbox.dispatchEvent(new slidingPage.env.sandbox.Event("scroll", { target: sheet }));
   slidingPage.env.flushTimers();

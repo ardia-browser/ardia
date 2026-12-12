@@ -21,7 +21,7 @@ MAC_ONLY = (
     "crates/ardia-app/tests/password_popover.rs", "crates/ardia-app/tests/quit_question_attached.rs",
     "crates/ardia-engine/tests/appkit_main_thread.rs", "crates/ardia-engine/tests/framework_load.rs",
     "*/macos/*", "*_macos.rs", "*_mac.rs",
-    "*.mm", "*.swift", "scripts/build-gpui-macos*",
+    "*.mm", "*.swift", "scripts/build-gpui-macos*", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
 )
 LINUX_ONLY = (
     "third_party/gpui/gpui_linux/*", "*/linux/*", "*_linux.rs", "crates/ardia-engine/src/linux.rs",
@@ -41,6 +41,7 @@ READ_ON_EVERY_PLATFORM = (
 MAC_BUNDLE = (
     "crates/ardia-app/*", "crates/ardia-ui/*", "crates/ardia-webkit/*", "crates/ardia-engine/*",
     "third_party/gpui/gpui_macos/*", "third_party/gpui/gpui_apple/*", "scripts/build-gpui-macos*",
+    "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
     "scripts/release/gpui-*", "*/resources/*", "*/icons/*", "*.icns", "*.xcassets/*", "*.swift", "*.mm",
 )
 BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpui_macos", "gpui_apple", "ardia-webkit"}}
@@ -445,9 +446,14 @@ def code_changes(base, paths):
         for side, revision in ((0, base), (2, "HEAD")):
             ranges = [(int(h[side]), int(h[side + 1] or 1)) for h in hunks if h[side + 1] != "0"]
             if ranges:
-                text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT)
-                platforms |= changed_platforms(text.decode("utf-8", "replace"), ranges, brace_end)
+                text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT).decode("utf-8", "replace")
+                platforms |= changed_platforms(text, ranges, brace_end)
                 platforms |= file_gate(revision, path)
+                if (path == "build.rs" or path.endswith("/build.rs")) and re.search(r"\bCARGO_CFG_TARGET_(?:OS|FAMILY)\b", text):
+                    named = {os_name for os_name in BACKENDS if re.search(rf"\b{os_name}\b", text)}
+                    if re.search(r"\bunix\b", text):
+                        named.update(("linux", "macos"))
+                    platforms |= named or set(ALL_OS)
         if platforms:
             changes[path] = platforms
     return changes
@@ -514,7 +520,7 @@ def plan(packages, paths, full=False, changes=None):
         "macos_crates_csv": ",".join(sorted(names_for("macos", macos_scope))),
         "windows_test_crates_csv": ",".join(sorted(windows_names)),
         "windows_lint_crates_csv": ",".join(sorted(name for name in windows_names if not name.startswith("gpui"))) or "none",
-        "windows_tests": "all" if full else "focused" if windows else "none",
+        "windows_tests": "all" if full or (windows and not linux) else "focused" if windows else "none",
         "windows_shards": list(range(1, WINDOWS_SHARDS + 1)) if full else [1],
         "crates": sorted(packages[p]["name"] for p in selected),
         "crates_csv": ",".join(sorted(name for name in linux_names if not name.startswith("gpui"))) or "none",

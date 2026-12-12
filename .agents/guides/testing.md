@@ -419,13 +419,13 @@ whenever `gpui_windows` is tested, and saves the cache, and the last shard runs 
 `GPUI Windows shards` job then checks the shard reports: one report from every shard, one shared test inventory,
 and every listed test passed on exactly one shard. A chunk that takes a minute or more prints its test names.
 Linux already runs every portable test, so a pull request runs only the Windows tests its diff can change
-(`windows_tests` from `scripts/ci/gpui-plan.py`). `all`, two shards of every Windows crate in scope with the
-harnesses, when it touches `crates/**/*windows*`, `third_party/**/*windows*`, the workspace manifest, lockfile or
-toolchain, `gpui.yml`, the `rust-*` actions or the `scripts/ci/gpui-*` scripts that run these tests, or when a Rust or `Cargo.toml` file it changes has a Windows `cfg` anywhere, before or after the change
-(`cfg(windows)`, `target_os = "windows"`, `CARGO_CFG_TARGET_OS ... "windows"`), since the guard can sit far from
-the lines it changes; `platform`, one shard of `gpui_windows` tests plus `gpui_platform`'s `attached_windows`
-harness (`--harnesses platform`), when `gpui_windows` is in scope otherwise; `none`, no Windows runner and a passing `GPUI Windows shards` notice, for the rest. `main`, release tags, every full plan
-and a pull request labelled `full-ci` (read live on a re-run) run `all`.
+(`windows_tests` from `scripts/ci/gpui-plan.py`). `all`, every test and harness of the Windows crates in scope
+(four shards on `main`, release tags, and `full-ci`; one shard for Windows-only crate edits when Linux portable
+tests are skipped so portable tests in those crates still run); `focused` (`--harnesses focused`), one shard of
+Windows-specific tests (including `not(unix)` branches) plus `gpui_windows` and `attached_windows` when a shared
+PR touches a Windows-gated hunk, parent module, `build.rs` target branch, or workspace/GPUI files — focused runs
+skip doctests, while full runs still run them on shard 1; `none`, no Windows runner and a passing `GPUI Windows shards`
+notice, for the rest. `main`, release tags, every full plan and a pull request labelled `full-ci` (read live on a re-run) run `all`.
 `GPUI Linux (x64)` is one job on a 32-vCPU Blacksmith runner that builds the test binaries once, runs them with
 nextest across every core, the doctests, the full-run shadow knockout and the attached harnesses, and saves the cache
 (`--shard 1/1`; `gpui-tests.py` still takes `--shard k/n` with nextest's `--partition count:k/n`).

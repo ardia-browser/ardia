@@ -169,7 +169,7 @@ jobs:
   lint:
     name: GPUI lint (Linux)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_linux_portable == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run_linux_portable == 'true' || needs.plan.outputs.run_windows_lint == 'true' || needs.plan.outputs.run_macos == 'true') }}
     runs-on: blacksmith-16vcpu-ubuntu-2404
     timeout-minutes: 20
     env:
@@ -204,8 +204,10 @@ jobs:
         if: needs.plan.outputs.full == 'true'
         run: scripts/gpui-checks.sh check
       - name: Clippy
+        if: needs.plan.outputs.run_linux_portable == 'true'
         run: scripts/gpui-checks.sh --crates "$GPUI_CRATES" clippy
       - uses: ./.github/actions/rust-cache-save
+        if: needs.plan.outputs.run_linux_portable == 'true'
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
@@ -514,8 +516,10 @@ jobs:
         if: needs.plan.outputs.full == 'true'
         run: scripts/gpui-checks.sh check
       - name: Clippy
+        if: needs.plan.outputs.run_linux_portable == 'true'
         run: scripts/gpui-checks.sh --crates "$GPUI_CRATES" clippy
       - uses: ./.github/actions/rust-cache-save
+        if: needs.plan.outputs.run_linux_portable == 'true'
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
@@ -683,7 +687,11 @@ jobs:
               failed=1
             fi
           }
-          check_job "GPUI lint (Linux)" "$NEED_LINUX" "$LINT_RESULT"
+          need_lint=false
+          if [ "$NEED_LINUX" = true ] || [ "$NEED_WINDOWS_LINT" = true ] || [ "$NEED_MACOS" = true ]; then
+            need_lint=true
+          fi
+          check_job "GPUI lint (Linux)" "$need_lint" "$LINT_RESULT"
           check_job "GPUI Linux (x64)" "$NEED_LINUX" "$LINUX_RESULT"
           check_job "GPUI Linux shards" true "$LINUX_SHARDS_RESULT"
           check_job "GPUI macOS (native)" "$NEED_MACOS" "$MACOS_RESULT"

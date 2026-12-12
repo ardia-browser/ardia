@@ -427,10 +427,14 @@ def resolve_mod_prefixes(root, files):
 
 
 def scan_source_tree(root, platform):
-    predicate = r'\bwindows\b' if platform == "windows" else r'target_os\s*=\s*"macos"'
-    cfg = re.compile(r'#(!?)\[cfg\((?!not\()[^\]]*' + predicate + r'[^\]]*\)\]')
+    if platform == "windows":
+        cond = r'(?:(?!not\()[^\]]*\bwindows\b[^\]]*|[^\]]*\bnot\s*\(\s*unix\s*\)[^\]]*)'
+        branch = re.compile(r'\bcfg!?\((?:[^;{}\]]*\bwindows\b|[^;{}\]]*\bnot\s*\(\s*unix\s*\))')
+    else:
+        cond = r'(?!not\()[^\]]*target_os\s*=\s*"macos"[^\]]*'
+        branch = re.compile(r'\bcfg!?\([^;{}\]]*target_os\s*=\s*"macos"')
+    cfg = re.compile(r'#(!?)\[cfg\(' + cond + r'\)\]')
     module = re.compile(cfg.pattern + r'\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
-    branch = re.compile(r'\bcfg!?\([^;{}\]]*' + predicate)
     prefixes = set()
     direct_tests = set()
     if not root.exists():
@@ -439,7 +443,7 @@ def scan_source_tree(root, platform):
     mod_prefixes = {root.resolve(): ""} if root.is_file() else resolve_mod_prefixes(root, files)
     for filepath in files:
         text = filepath.read_text(encoding="utf-8")
-        if platform not in text:
+        if platform not in text and not (platform == "windows" and "unix" in text):
             continue
         base_mod = mod_prefixes[filepath.resolve()]
         spans = inline_mod_spans(text)

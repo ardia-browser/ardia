@@ -1502,7 +1502,7 @@ class ScopeTest(unittest.TestCase):
                 "crates/ardia-app/swift/One.swift", "crates/ardia-app/tests/native_windows.rs",
                 "crates/ardia-app/src/view_mac.rs", "crates/ardia-app/tests/macos_integration/main.rs",
                 "third_party/gpui/gpui_macos/src/lib.rs", "third_party/gpui/gpui_apple/Cargo.toml",
-                "scripts/build-gpui-macos.sh",
+                "scripts/build-gpui-macos.sh", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
             ]),
             ({"windows_lint", "windows_tests"}, [
                 "third_party/gpui/gpui_windows/src/window.rs", "crates/ardia-app/src/fs_windows.rs",
@@ -1518,7 +1518,7 @@ class ScopeTest(unittest.TestCase):
                     scope = self.plan(path)
                     self.assertEqual({flag for flag in flags if scope[f"run_{flag}"]}, expected)
                     self.assertFalse(scope["full"])
-                    self.assertEqual(scope["windows_tests"], "focused" if "windows_tests" in expected else "none")
+                    self.assertEqual(scope["windows_tests"], "all" if "windows_tests" in expected and "linux_portable" not in expected else "focused" if "windows_tests" in expected else "none")
                     self.assertEqual(scope["windows_shards"], [1])
                     self.assertEqual(scope["macos_all_tests"] and scope["run_macos"], "macos" in expected)
                     for platform in ("linux", "windows"):
@@ -1638,6 +1638,33 @@ class ScopeTest(unittest.TestCase):
             self.assertTrue(toast_scope["run_windows_lint"] and toast_scope["run_windows_tests"])
             self.assertEqual(toast_scope["windows_tests"], "focused")
             self.assertFalse(toast_scope["run_macos"])
+
+    def test_build_script_target_branches_and_not_unix_focused_windows_tests(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.planner, "ROOT", Path(directory)):
+            root = Path(directory)
+            def git(*args):
+                subprocess.run(["git", "-c", "user.email=test@example.org", "-c", "user.name=test", "-c", "commit.gpgsign=false", *args], cwd=root, check=True)
+            git("init", "-q")
+            files = {
+                "crates/ardia-app-host/build.rs": 'fn main() {\n    let target = std::env::var("CARGO_CFG_TARGET_OS");\n    if target.as_deref() == Ok("windows") {\n        println!("arg=1");\n    }\n}\n',
+                "crates/ardia-app/build.rs": 'fn main() {\n    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") { return; }\n    println!("swift=1");\n}\n',
+                "crates/ardia-app/src/adopt.rs": '#[test]\nfn portable_only() {}\n#[test]\nfn non_unix_branch() {\n    #[cfg(not(unix))]\n    let _ = 1;\n}\n',
+            }
+            for rel, content in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(content)
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            (root / "crates/ardia-app-host/build.rs").write_text(files["crates/ardia-app-host/build.rs"].replace("arg=1", "arg=2"))
+            (root / "crates/ardia-app/build.rs").write_text(files["crates/ardia-app/build.rs"].replace("swift=1", "swift=2"))
+            git("add", "-A")
+            git("commit", "-qm", "edit")
+            changes = self.planner.code_changes("HEAD^", ["crates/ardia-app-host/build.rs", "crates/ardia-app/build.rs"])
+            self.assertEqual(changes["crates/ardia-app-host/build.rs"], {"windows"})
+            self.assertEqual(changes["crates/ardia-app/build.rs"], {"macos"})
+            _, direct = gpui.scan_source_tree(root / "crates/ardia-app/src", "windows")
+            self.assertIn(("adopt", "non_unix_branch"), direct)
+            self.assertNotIn(("adopt", "portable_only"), direct)
 
     def test_app_only_and_macos_only(self):
         scope = self.plan("crates/ardia-app/src/pane_macos.rs", "crates/ardia-app/swift/translate/Pane.swift")

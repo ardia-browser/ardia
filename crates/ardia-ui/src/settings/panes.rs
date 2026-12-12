@@ -41,7 +41,6 @@ pub const PICTURE_LARGE: f32 = 104.0;
 pub const PICTURE_MEDIUM: f32 = 84.0;
 pub const PICTURE_PRESS_SCALE: f32 = 0.985;
 pub const PILL_HEIGHT: f32 = 28.0;
-pub const POPUP_HEIGHT: f32 = 22.0;
 pub const TAB_CORNERS_DEFAULT: f64 = 10.0;
 
 pub fn bool_value(settings: &Settings, key: &str) -> bool {

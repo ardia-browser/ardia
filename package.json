@@ -16,6 +16,7 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2",
+    "playwright": "1.64.0",
     "tsrs": "7.1.0-beta.tsrs4",
     "turbo": "^2.11.13",
     "typescript": "~5.9.2",

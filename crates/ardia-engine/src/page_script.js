@@ -11,6 +11,7 @@
   const matchesPattern = function (text) {
     return apply(regExpExec, this, [text]) !== null;
   };
+  const getAttributeOf = Element.prototype.getAttribute;
   const clock = window.performance;
   const eventTime = typeof Event === "function" &&
     Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp")?.get;
@@ -1047,7 +1048,7 @@
       let seen = 0;
       for (const link of document.querySelectorAll('a[href^="otpauth" i]')) {
         if (++seen > LINKS_PER_SCAN) return;
-        noteCode(link.getAttribute("href"), config.generation);
+        noteCode(apply(getAttributeOf, link, ["href"]), config.generation);
       }
     });
     const scanQR = guard(() => {
@@ -1823,11 +1824,14 @@
       openingsNoted++;
       send("newTabLink", blankWindow ? { url, blankWindow: true } : { url });
     };
+    const bodyOf = getter(Document.prototype, "body");
+    const childCountOf = getter(Element.prototype, "childElementCount");
+    const textOf = getter(Node.prototype, "textContent");
     const leftEmpty = (opened) => {
       if (!opened) return false;
       try {
-        const body = opened.document.body;
-        return !body || (body.childElementCount === 0 && !apply(test, /\S/, [body.textContent || ""]));
+        const body = bodyOf(opened.document);
+        return !body || (childCountOf(body) === 0 && !apply(test, /\S/, [textOf(body) || ""]));
       } catch (e) {
         return false;
       }
@@ -1960,10 +1964,16 @@
         if (!apply(test, /^(about:blank)?$/i, [addressOf(args)]) || !apply(test, /^(_blank)?$/i, [args.length > 1 && args[1] != null ? `${args[1]}` : ""])) return;
         if (freshBlankWindow(opened)) click.openedWindow = opened;
       };
+      const pinOpenArgs = (args) => {
+        if (args.length && args[0] !== undefined && args[0] !== null) args[0] = `${args[0]}`;
+        if (args.length > 1 && args[1] !== undefined && args[1] !== null) args[1] = `${args[1]}`;
+        return args;
+      };
       const open = asNative(openDescriptor.value, (target, self, args) => {
-        guard(openedByUser)(args);
-        const opened = apply(target, self, args);
-        guard(openedBlankDuringClick)(args, opened, guard(seenBefore)(opened) !== false);
+        const pinned = pinOpenArgs(args);
+        guard(openedByUser)(pinned);
+        const opened = apply(target, self, pinned);
+        guard(openedBlankDuringClick)(pinned, opened, guard(seenBefore)(opened) !== false);
         return opened;
       });
       Object.defineProperty(window, "open", { ...openDescriptor, value: open });
@@ -2620,12 +2630,19 @@
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
     return !!el && el.isContentEditable;
   };
+  const documentSelection = Document.prototype.getSelection;
+  const selectionCollapsed = Object.getOwnPropertyDescriptor(Selection.prototype, "isCollapsed").get;
+  const selectionRangeCount = Object.getOwnPropertyDescriptor(Selection.prototype, "rangeCount").get;
+  const selectionText = Selection.prototype.toString;
+  const selectionRangeAt = Selection.prototype.getRangeAt;
+  const rangeRect = Range.prototype.getBoundingClientRect;
+  const trimText = String.prototype.trim;
   const reportSelection = guard(() => {
-    const sel = getSelection();
-    const text = sel && !sel.isCollapsed && sel.rangeCount ? sel.toString().trim() : "";
+    const sel = apply(documentSelection, document, []);
+    const text = sel && !apply(selectionCollapsed, sel, []) && apply(selectionRangeCount, sel, []) ? apply(trimText, apply(selectionText, sel, []), []) : "";
     const pinched = window.visualViewport && visualViewport.scale !== 1;
     if (!text || pinched || editableSelection(sel)) return hideSelection();
-    const r = sel.getRangeAt(0).getBoundingClientRect();
+    const r = apply(rangeRect, apply(selectionRangeAt, sel, [0]), []);
     if (!r.width && !r.height) return hideSelection();
     selectionShown = true;
     send("selection", { text: text.slice(0, 2000), rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
@@ -2789,16 +2806,24 @@
     noteInput();
   };
   const noteTrustedUndirectedInput = (e) => e.isTrusted && noteUndirectedInput();
+  const elementGetter = (name) => {
+    const get = Object.getOwnPropertyDescriptor(Element.prototype, name).get;
+    return (el) => apply(get, el, []);
+  };
+  const scrollTopOf = elementGetter("scrollTop");
+  const scrollHeightOf = elementGetter("scrollHeight");
+  const clientHeightOf = elementGetter("clientHeight");
+  const clientWidthOf = elementGetter("clientWidth");
   const measureScroll = guard(() => {
     const target = scrollTarget;
     scrollTarget = null;
     const doc = document.scrollingElement || document.documentElement;
     const el = target === document || target === doc ? doc : target;
-    if (!el || !doc || (el !== doc && (el.clientHeight < innerHeight * 0.5 || el.clientWidth < innerWidth * 0.5))) return;
-    if (el !== scroller) direction.rebase((scroller = el).scrollTop);
+    if (!el || !doc || (el !== doc && (clientHeightOf(el) < innerHeight * 0.5 || clientWidthOf(el) < innerWidth * 0.5))) return;
+    if (el !== scroller) direction.rebase(scrollTopOf(scroller = el));
     const now = performance.now();
     const style = getComputedStyle(el === doc ? document.documentElement : el);
-    const state = direction.scrolled(el.scrollTop, el.scrollHeight - el.clientHeight, innerHeight, now, now - inputAt < 1000, style.scrollSnapType, /^(vertical|sideways)/.test(style.writingMode));
+    const state = direction.scrolled(scrollTopOf(el), scrollHeightOf(el) - clientHeightOf(el), innerHeight, now, now - inputAt < 1000, style.scrollSnapType, /^(vertical|sideways)/.test(style.writingMode));
     if (state) send("scroll", { state });
   });
   const quiet = { passive: true, capture: true };

@@ -738,11 +738,13 @@ pub fn blocked_popups_prompt(
         .children(rows)
         .children(more)
         .into_any_element();
-    let popover = prompt_popover(c, "blocked-popups", BLOCKED_POPUPS_WIDTH, content, None);
+    let width = place.fit(BLOCKED_POPUPS_WIDTH);
+    let at = place.at(PageSurface::SiteButton, width);
+    let popover = prompt_popover(c, "blocked-popups", width, content, None);
     Some(placed(
         "site-blocked-popups",
         format!("popups:{}", first.id),
-        place.at(PageSurface::SiteButton, BLOCKED_POPUPS_WIDTH),
+        at,
         popover.into_any_element(),
     ))
 }

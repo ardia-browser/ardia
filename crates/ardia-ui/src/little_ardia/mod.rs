@@ -4,7 +4,7 @@ use std::time::Instant;
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
-use ardia_state::windows::{CommandBarPlacementState, CommandBarState};
+use ardia_state::windows::{CommandBarPlacementState, CommandBarState, Popover};
 use ardia_state::{Action, BrowserState, Interest, Topics, WindowId};
 use ardia_theme::layout::LITTLE_ARDIA_BAR_HEIGHT;
 use gpui::{
@@ -744,7 +744,10 @@ impl LittleArdiaWindowView {
                 | PaneOverlayMsg::ShowFullHistory),
             ) => self.history(msg, cx),
             Msg::CloseOverlays => {
-                if self.history_menu.close_history() || self.menu.take().is_some() {
+                if self.history_menu.close_history()
+                    || self.menu.take().is_some()
+                    || self.close_blocked_popups()
+                {
                     cx.notify();
                 } else {
                     self.close_panel(window, cx);
@@ -1067,11 +1070,32 @@ impl LittleArdiaWindowView {
                     self.handle(msg, window, cx);
                 }
             }
+            crate::site::SiteStep::Window(crate::site::SiteMsg::Answer(
+                tab,
+                answer @ crate::site::SiteAnswer::Popups(_),
+            )) => {
+                self.close_blocked_popups();
+                self.host.site_answer(tab, answer);
+            }
             crate::site::SiteStep::Window(msg) => {
                 log::debug!("{msg:?} has no surface in Little Ardia");
             }
         }
         cx.notify();
+    }
+
+    fn close_blocked_popups(&mut self) -> bool {
+        let open = self
+            .state
+            .window(self.window_id.as_str())
+            .is_some_and(|little| little.chrome.popover == Some(Popover::BlockedPopups));
+        if open {
+            self.host.dispatch(ardia_state::Action::SetPopover {
+                window: self.window_id.clone(),
+                popover: None,
+            });
+        }
+        open
     }
 
     fn on_host_data(
@@ -1206,6 +1230,8 @@ impl LittleArdiaWindowView {
             .is_some_and(|tab| tab.live.find.open)
         {
             self.find(crate::msg::FindMsg::Close, window, cx);
+        } else if self.close_blocked_popups() {
+            cx.notify();
         } else if self.prompts_drawn {
             log::debug!("Escape keeps Little Ardia open while a page prompt waits for an answer");
         } else if self.state.fullscreen_tab(self.window_id.as_str()).is_none()
@@ -1534,6 +1560,21 @@ impl LittleArdiaWindowView {
             )
         });
         self.prompts_drawn = prompt_layer.is_some();
+        let popups_layer = active
+            .as_ref()
+            .filter(|_| browser.chrome.popover == Some(Popover::BlockedPopups))
+            .and_then(|tab| {
+                crate::site::render::popover_layer(
+                    &chrome,
+                    &self.site,
+                    crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
+                    tab,
+                    &Popover::BlockedPopups,
+                    false,
+                    1.0,
+                )
+            });
+        let popups_open = popups_layer.is_some();
         let toast_layer = crate::popovers::toast::toasts(
             &chrome,
             find::toast_room(
@@ -1549,7 +1590,7 @@ impl LittleArdiaWindowView {
             nav_center(1.0),
         );
         let panel_open = self.panel.is_open();
-        let catcher_shown = panel_open || history_menu.is_some();
+        let catcher_shown = panel_open || history_menu.is_some() || popups_open;
         let panel_layer = crate::omnibox::motion::panel_layer(&chrome, &self.panel, window, cx);
         let menu = self.menu.clone();
         let page_full = self.state.fullscreen_tab(self.window_id.as_str()).is_some();
@@ -1617,7 +1658,8 @@ impl LittleArdiaWindowView {
                             )
                             .child(bar)
                             .children(find_layer)
-                            .children(prompt_layer),
+                            .children(prompt_layer)
+                            .children(popups_layer),
                     ),
             )
             .when_some(menu, |this, (target, at)| {

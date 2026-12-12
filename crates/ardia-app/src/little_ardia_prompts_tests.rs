@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_engine::mock::MockCall;
-use ardia_engine::{EngineEvent, GlobalCommand, MockBrowserEngine};
-use ardia_state::windows::WindowKind;
+use ardia_engine::{BlockedPopup, EngineEvent, GlobalCommand, MockBrowserEngine, TabCommand};
+use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{Action, TabId, WindowId};
 use ardia_ui::sidebar::motion_clock;
 use ardia_ui::{OpenWindowTarget, UiHost};
@@ -114,6 +114,38 @@ impl Little {
             request: json!({ "id": id, "app": "Music", "title": "Open Music?" }),
         });
         settle(&self.app, cx);
+    }
+
+    fn popup_is_blocked(&self, cx: &mut TestAppContext, id: &str) {
+        let page = self.app.engine_tab(&self.tab).expect("the tab has a page");
+        self.engine.emit(EngineEvent::PopupBlocked {
+            tab: page,
+            popup: BlockedPopup {
+                id: id.into(),
+                url: "https://news.example/share".into(),
+                origin: "https://news.example".into(),
+            },
+        });
+        settle(&self.app, cx);
+    }
+
+    fn popups_open(&self) -> bool {
+        self.app
+            .store()
+            .snapshot()
+            .window(self.little.as_str())
+            .is_some_and(|w| w.chrome.popover == Some(Popover::BlockedPopups))
+    }
+
+    fn opened_popup(&self, id: &str) -> Option<bool> {
+        self.engine.calls().into_iter().find_map(|call| match call {
+            MockCall::Tab(_, TabCommand::OpenBlockedPopup { popup_id, always })
+                if popup_id == id =>
+            {
+                Some(always)
+            }
+            _ => None,
+        })
     }
 
     fn open_browser_window(&self, cx: &mut TestAppContext) -> AnyWindowHandle {
@@ -331,4 +363,24 @@ fn the_pages_escape_closes_little_ardia_once_back_hides_its_ask_behind_a_new_tab
             .window(little.little.as_str())
             .is_none()
     );
+}
+
+#[gpui::test]
+fn a_pop_up_blocked_in_little_ardia_lists_there_and_only_once_opens_it_and_closes_the_list(
+    cx: &mut TestAppContext,
+) {
+    let _motion = SteppedMotion::start();
+    let little = Little::open(cx);
+    assert!(!little.shows(cx, "site-blocked-popups"));
+
+    little.popup_is_blocked(cx, "p-once");
+    assert!(little.popups_open());
+    assert!(
+        little.shows(cx, "site-blocked-popups"),
+        "the blocked pop-ups list shows in the Little Ardia window that blocked it"
+    );
+    little.press(cx, "popups-once");
+    assert_eq!(little.opened_popup("p-once"), Some(false));
+    assert!(!little.popups_open(), "answering closes the list");
+    assert!(!little.shows(cx, "site-blocked-popups"));
 }

@@ -1525,8 +1525,9 @@ impl RenderOnce for GroupBlock {
         let ui = group_ui(window, cx);
         let (open, moving) = ui.open(&self.id, !self.collapsed);
         let shown = ui.innermost(&self.id) || self.at_rest;
+        let leaving = ui.leaving();
         let (opacity, fading) = ui.box_opacity(&self.id, shown);
-        if moving || fading {
+        if moving || fading || leaving {
             window.request_animation_frame();
         }
         let gap = sidebar::row_gap();

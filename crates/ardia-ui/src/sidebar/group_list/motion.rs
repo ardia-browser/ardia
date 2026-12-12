@@ -42,6 +42,7 @@ impl Transition {
 struct Hovered {
     group: GroupId,
     ancestors: Vec<GroupId>,
+    left_at: Option<Instant>,
 }
 
 #[derive(Clone, Debug)]
@@ -114,21 +115,45 @@ impl Global for GroupUis {}
 
 impl GroupUi {
     pub fn set_hovered(&mut self, group: &GroupId, ancestors: Vec<GroupId>, hovered: bool) {
-        self.hovered.retain(|h| &h.group != group);
-        if hovered {
+        let now = crate::sidebar::motion_clock::now();
+        if let Some(entry) = self.hovered.iter_mut().find(|h| &h.group == group) {
+            if hovered {
+                entry.ancestors = ancestors;
+                entry.left_at = None;
+            } else if entry.left_at.is_none() {
+                entry.left_at = Some(now);
+            }
+        } else if hovered {
             self.hovered.push(Hovered {
                 group: group.clone(),
                 ancestors,
+                left_at: None,
             });
         }
+        self.expire_hovers(now);
     }
 
-    pub fn innermost(&self, group: &GroupId) -> bool {
-        self.hovered.iter().any(|h| &h.group == group)
+    fn expire_hovers(&mut self, now: Instant) {
+        self.hovered.retain(|h| {
+            h.left_at.is_none_or(|left_at| {
+                now.saturating_duration_since(left_at) < Duration::from_millis(HOVER_CARD_FADE_MS)
+            })
+        });
+    }
+
+    pub fn innermost(&mut self, group: &GroupId) -> bool {
+        self.expire_hovers(crate::sidebar::motion_clock::now());
+        self.hovered
+            .iter()
+            .any(|h| &h.group == group && h.left_at.is_none())
             && !self
                 .hovered
                 .iter()
                 .any(|h| &h.group != group && h.ancestors.contains(group))
+    }
+
+    pub fn leaving(&self) -> bool {
+        self.hovered.iter().any(|h| h.left_at.is_some())
     }
 
     pub fn open(&mut self, group: &GroupId, open: bool) -> (f32, bool) {
@@ -241,6 +266,15 @@ mod tests {
 
     #[test]
     fn only_the_innermost_hovered_group_lights_its_box() {
+        struct Clock;
+        impl Drop for Clock {
+            fn drop(&mut self) {
+                crate::sidebar::motion_clock::run_freely();
+            }
+        }
+
+        crate::sidebar::motion_clock::step_by_hand();
+        let _clock = Clock;
         let mut ui = GroupUi::default();
         let outer = GroupId::new("outer");
         let inner = GroupId::new("inner");
@@ -250,7 +284,107 @@ mod tests {
         assert!(!ui.innermost(&outer));
         assert!(ui.innermost(&inner));
         ui.set_hovered(&inner, vec![outer.clone()], false);
+        assert!(!ui.innermost(&outer));
+        crate::sidebar::motion_clock::advance(Duration::from_millis(HOVER_CARD_FADE_MS));
         assert!(ui.innermost(&outer));
+    }
+
+    #[test]
+    fn a_parent_box_does_not_flash_between_nested_group_hovers() {
+        struct Clock;
+        impl Drop for Clock {
+            fn drop(&mut self) {
+                crate::sidebar::motion_clock::run_freely();
+            }
+        }
+
+        crate::sidebar::motion_clock::step_by_hand();
+        let _clock = Clock;
+        let mut ui = GroupUi::default();
+        let outer = GroupId::new("outer");
+        let first = GroupId::new("first");
+        let second = GroupId::new("second");
+
+        ui.set_hovered(&outer, Vec::new(), true);
+        ui.set_hovered(&first, vec![outer.clone()], true);
+        assert!(!ui.innermost(&outer));
+        ui.set_hovered(&first, vec![outer.clone()], false);
+        assert!(
+            !ui.innermost(&outer),
+            "the outer box stays hidden while the pointer crosses to another child"
+        );
+        ui.set_hovered(&second, vec![outer.clone()], true);
+        assert!(!ui.innermost(&outer));
+        ui.set_hovered(&second, vec![outer.clone()], false);
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(HOVER_CARD_FADE_MS));
+        assert!(
+            ui.innermost(&outer),
+            "the outer hover returns after the handoff"
+        );
+    }
+
+    #[test]
+    fn departed_nested_hovers_keep_the_frames_coming_until_they_expire() {
+        struct Clock;
+        impl Drop for Clock {
+            fn drop(&mut self) {
+                crate::sidebar::motion_clock::run_freely();
+            }
+        }
+
+        crate::sidebar::motion_clock::step_by_hand();
+        let _clock = Clock;
+        let mut ui = GroupUi::default();
+        let outer = GroupId::new("outer");
+        let first = GroupId::new("first");
+        let second = GroupId::new("second");
+        let fade = Duration::from_millis(HOVER_CARD_FADE_MS);
+        let step = Duration::from_millis(10);
+
+        ui.set_hovered(&outer, Vec::new(), true);
+        ui.set_hovered(&first, vec![outer.clone()], true);
+        ui.set_hovered(&first, vec![outer.clone()], false);
+        assert!(ui.leaving());
+        crate::sidebar::motion_clock::advance(fade - step);
+        ui.set_hovered(&second, vec![outer.clone()], true);
+        ui.set_hovered(&second, vec![outer.clone()], false);
+        crate::sidebar::motion_clock::advance(step);
+        assert!(!ui.innermost(&outer));
+        assert!(
+            ui.leaving(),
+            "the second departed hover outlasts the first and still needs frames"
+        );
+        crate::sidebar::motion_clock::advance(fade);
+        assert!(ui.innermost(&outer));
+        assert!(!ui.leaving());
+    }
+
+    #[test]
+    fn a_remounted_departed_group_keeps_its_first_departure_time() {
+        struct Clock;
+        impl Drop for Clock {
+            fn drop(&mut self) {
+                crate::sidebar::motion_clock::run_freely();
+            }
+        }
+
+        crate::sidebar::motion_clock::step_by_hand();
+        let _clock = Clock;
+        let mut ui = GroupUi::default();
+        let outer = GroupId::new("outer");
+        let inner = GroupId::new("inner");
+        let fade = Duration::from_millis(HOVER_CARD_FADE_MS);
+
+        ui.set_hovered(&outer, Vec::new(), true);
+        ui.set_hovered(&inner, vec![outer.clone()], true);
+        ui.set_hovered(&inner, vec![outer.clone()], false);
+        crate::sidebar::motion_clock::advance(fade / 2);
+        ui.set_hovered(&inner, Vec::new(), false);
+        crate::sidebar::motion_clock::advance(fade / 2);
+        assert!(
+            ui.innermost(&outer),
+            "a second departure report must not restart the fade"
+        );
     }
 
     #[test]

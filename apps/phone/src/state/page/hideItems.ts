@@ -1,4 +1,6 @@
 export const MAX_HIDING_FILTER = 1024;
+export const PICKER_SECTION_START = "! Ardia Hidden Items";
+export const PICKER_SECTION_END = "! End Ardia Hidden Items";
 export const HIDE_ITEMS_SINGLE_ROW_MIN_WIDTH = 360;
 export const MATERIAL_HIDE_ITEMS_SINGLE_ROW_MIN_WIDTH = 380;
 export const HIDE_ITEMS_STACK_FONT_SCALE = 1.2;
@@ -24,6 +26,12 @@ export const UNSUPPORTED_COSMETIC_MARKERS = [
   "#$?#",
   "#@$?#",
 ] as const;
+
+export function stripFragment(url: string | null | undefined): string {
+  if (!url) return "";
+  const hash = url.indexOf("#");
+  return hash >= 0 ? url.slice(0, hash) : url;
+}
 
 export function normalizeHidingHost(host: string | null | undefined): string | null {
   if (!host) return null;
@@ -108,12 +116,24 @@ function parseCosmeticLine(line: string): { host: string; selector: string } | n
   return { host, selector };
 }
 
+function findPickerSection(lines: readonly string[]): { start: number; end: number } | null {
+  const start = lines.findIndex((line) => line.trim() === PICKER_SECTION_START);
+  if (start < 0) return null;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i]!.trim() === PICKER_SECTION_END) return { start, end: i };
+  }
+  return { start, end: lines.length };
+}
+
 export function hiddenSelectorsForHost(myFilters: string, host: string | null | undefined): string[] {
   const target = normalizeHidingHost(host);
   if (!target || !myFilters) return [];
+  const lines = myFilters.split(/\r?\n/);
+  const section = findPickerSection(lines);
+  if (!section) return [];
   const found: string[] = [];
-  for (const line of myFilters.split(/\r?\n/)) {
-    const parsed = parseCosmeticLine(line);
+  for (let i = section.start + 1; i < section.end; i++) {
+    const parsed = parseCosmeticLine(lines[i]!);
     if (parsed && parsed.host === target) found.push(parsed.selector);
   }
   return found;
@@ -148,22 +168,43 @@ export function addHiddenFilters(myFilters: string, host: string | null | undefi
   }
   const existing = matchedExisting.size;
   if (!additions.length) return { text: myFilters, added: 0, existing, rejected };
+  const section = findPickerSection(existingLines);
+  if (section) {
+    const next = [...existingLines];
+    if (section.end < next.length) {
+      next.splice(section.end, 0, ...additions);
+    } else {
+      while (next.length > section.start + 1 && next[next.length - 1] === "") next.pop();
+      next.push(...additions, PICKER_SECTION_END);
+    }
+    return { text: next.join("\n"), added: additions.length, existing, rejected };
+  }
+  const block = [PICKER_SECTION_START, ...additions, PICKER_SECTION_END].join("\n");
   const base = myFilters.replace(/(?:\r?\n)+$/, "");
-  const text = base ? `${base}\n${additions.join("\n")}` : additions.join("\n");
+  const text = base ? `${base}\n${block}` : block;
   return { text, added: additions.length, existing, rejected };
 }
 
 export function removeHiddenFiltersForHost(myFilters: string, host: string | null | undefined): { text: string; removedSelectors: string[] } {
   const target = normalizeHidingHost(host);
   if (!target || !myFilters) return { text: myFilters, removedSelectors: [] };
-  const kept: string[] = [];
+  const lines = myFilters.split(/\r?\n/);
+  const section = findPickerSection(lines);
+  if (!section) return { text: myFilters, removedSelectors: [] };
   const removedSelectors: string[] = [];
-  for (const line of myFilters.split(/\r?\n/)) {
+  const keptSection: string[] = [];
+  for (let i = section.start + 1; i < section.end; i++) {
+    const line = lines[i]!;
     const parsed = parseCosmeticLine(line);
     if (parsed && parsed.host === target) removedSelectors.push(parsed.selector);
-    else kept.push(line);
+    else keptSection.push(line);
   }
-  return { text: kept.join("\n").replace(/\n+$/, ""), removedSelectors };
+  if (!removedSelectors.length) return { text: myFilters, removedSelectors: [] };
+  const before = lines.slice(0, section.start);
+  const after = section.end < lines.length ? lines.slice(section.end + 1) : [];
+  const hasRemaining = keptSection.some((line) => line.trim().length > 0);
+  const combined = hasRemaining ? [...before, PICKER_SECTION_START, ...keptSection, PICKER_SECTION_END, ...after] : [...before, ...after];
+  return { text: combined.join("\n").replace(/(?:\r?\n)+$/, ""), removedSelectors };
 }
 
 export type PickerSelectionResult = { selected: boolean; tag: string | null };

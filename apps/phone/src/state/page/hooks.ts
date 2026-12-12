@@ -12,7 +12,7 @@ import { usePageUi } from "./store";
 import { display } from "../search/omnibox";
 import { useDefaultBrowser } from "../settings/defaultBrowser";
 import { useBlocking } from "../settings/actions";
-import { hiddenSelectorsForHost, urlHostname } from "./hideItems";
+import { hiddenSelectorsForHost, stripFragment, urlHostname } from "./hideItems";
 import type { Request } from "./pagePrompts";
 
 export const useMenuOpen = () => usePageUi((s) => s.menuOpen);
@@ -82,7 +82,7 @@ export function useMenuModel(id: string, live = true): MenuModel {
   const host = display(url).host || null;
   const filterHost = urlHostname(url);
   const persistedHiddenCount = !isPrivate && filterHost ? hiddenSelectorsForHost(myFilters, filterHost).length : 0;
-  const sessionHiddenCount = sessionHidden && sessionHidden.url === url ? sessionHidden.selectors.length : 0;
+  const sessionHiddenCount = sessionHidden && sessionHidden.url === stripFragment(url) ? sessionHidden.selectors.length : 0;
   const hiddenItemCount = persistedHiddenCount + sessionHiddenCount;
   return menuModel({
     url,

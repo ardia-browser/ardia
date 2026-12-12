@@ -596,7 +596,7 @@ test("hiding items on a non-default-port URL persists under the canonical hostna
     ctx.actions.finishHidingItems();
     await flush();
     assert.equal(ctx.pageUiStore.getState().hidingTabId, null);
-    assert.deepEqual(ctx.savedFilters, ["example.com##.banner"]);
+    assert.deepEqual(ctx.savedFilters, [hideItems.addHiddenFilters("", "example.com", [".banner"]).text]);
     assert.equal(useToasts.getState().toast?.title, "Hid 1 Item");
 
     ctx.actions.showHiddenItems();
@@ -635,7 +635,7 @@ test("showHiddenItems skips DOM unhide and reload if the tab navigates away whil
   const ctx = loadActions({
     os: "android",
     sharesWithPrint: false,
-    myFilters: "example.com##.banner",
+    myFilters: hideItems.addHiddenFilters("", "example.com", [".banner"]).text,
     onSaveFilters: async () => {
       await new Promise<void>((resolve) => {
         releaseSave = resolve;
@@ -689,6 +689,9 @@ test("private tabs hide items for the session without persisting to myFilters an
     assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
     assert.equal(useToasts.getState().toast?.title, "Hid 1 Item");
 
+    ctx.pagesStore.setState({ navigation: { [ctx.tab.id]: { url: `${ctx.tab.url}#section-2`, isLoading: false, pageZoom: 1, navigationGeneration: 1 } } });
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
+
     ctx.actions.showHiddenItems();
     await flush();
     assert.deepEqual(ctx.savedFilters, []);
@@ -717,7 +720,13 @@ test("finishHidingItems refuses to overwrite My Filters when blocking state and 
     await flush();
     assert.deepEqual(ctx.savedFilters, []);
     assert.equal(useToasts.getState().toast?.title, "Couldn’t Save Hidden Items");
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: [".banner"] });
     assert.ok(ctx.usageCounts.includes("hide_items_failed"));
+
+    ctx.actions.showHiddenItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], undefined);
+    assert.equal(useToasts.getState().toast?.title, "Showed 1 Hidden Item");
   } finally {
     dismissToast();
   }
@@ -788,10 +797,58 @@ test("unsupported hosts disclose temporary hides and disabled blockers warn that
     await flush();
     offCtx.actions.finishHidingItems();
     await flush();
-    assert.deepEqual(offCtx.savedFilters, ["example.com##.banner"]);
+    assert.deepEqual(offCtx.savedFilters, [hideItems.addHiddenFilters("", "example.com", [".banner"]).text]);
     assert.equal(useToasts.getState().toast?.title, "Hid 1 Item");
     assert.equal(useToasts.getState().toast?.detail, "Turn on Content Blockers to keep hidden after reload");
     assert.deepEqual(offCtx.usageCounts, ["hide_items_opened", "hide_items_saved"]);
+  } finally {
+    dismissToast();
+  }
+});
+
+test("overlapping finishHidingItems and showHiddenItems serialize My Filters edits and allow reopening picker during save", async () => {
+  let releaseFirstSave!: () => void;
+  let saveCalls = 0;
+  const ctx = loadActions({
+    os: "android",
+    sharesWithPrint: false,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".banner"] });
+      if (script.endsWith(".cancel()")) return JSON.stringify({ cancelled: true });
+      return "true";
+    },
+    onSaveFilters: async () => {
+      saveCalls++;
+      if (saveCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstSave = resolve;
+        });
+      }
+      return { ruleCount: 1, skippedCount: 0 };
+    },
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, null);
+
+    ctx.actions.startHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, ctx.tab.id);
+    ctx.actions.cancelHidingItems();
+    await flush();
+    assert.equal(ctx.pageUiStore.getState().hidingTabId, null);
+
+    ctx.actions.showHiddenItems();
+    await flush();
+    assert.equal(saveCalls, 1);
+    releaseFirstSave();
+    await flush();
+    await flush();
+    assert.equal(saveCalls, 2);
+    assert.equal(ctx.savedFilters.at(-1), "");
   } finally {
     dismissToast();
   }

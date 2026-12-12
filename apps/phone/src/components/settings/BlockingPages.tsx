@@ -39,6 +39,7 @@ const FILTER_SYNTAX = "Filter Syntax";
 import { BarButton, ButtonRow, CrossfadeText, Divider, EmptyState, Group, IconTile, NavRow, SettingsPage, ToggleRow, ValueRow } from "./SettingsKit";
 import { TRUSTED_SITES_EMPTY } from "./ExpoBlockingPages";
 import { actionWords, dismissWords } from "../../lib/sharedWords";
+import { showToast } from "../../state/toasts/store";
 
 export function FilterListsPage() {
   const theme = useTheme();
@@ -323,9 +324,13 @@ export function MyFiltersPage() {
     if (!changed || applyingNow.current) return;
     applyingNow.current = true;
     setApplying(true);
-    await applyMyFilters(text);
+    const result = await applyMyFilters(text);
     applyingNow.current = false;
     setApplying(false);
+    if (result?.isTooLarge) {
+      showToast({ title: "Custom Filter List Is Full", icon: "warning", outcome: "error" });
+      return;
+    }
     Keyboard.dismiss();
     setDraft(null);
   };

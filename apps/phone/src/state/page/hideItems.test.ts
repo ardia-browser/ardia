@@ -10,6 +10,8 @@ import {
   MAX_HIDING_FILTER,
   maxSelectorLengthForHost,
   normalizeHidingHost,
+  PICKER_SECTION_END,
+  PICKER_SECTION_START,
   pickerCancelScript,
   pickerDoneScript,
   pickerHideSelectedScript,
@@ -19,6 +21,7 @@ import {
   pickerUnhideScript,
   pickerWiderScript,
   removeHiddenFiltersForHost,
+  stripFragment,
   urlHostname,
 } from "./hideItems.ts";
 
@@ -56,13 +59,17 @@ test("inPickerGrammar and hidingFilter accept safe selectors and reject native-i
   assert.equal(hidingFilter("example.com", 'div[data-testid="a#@#b"]'), null);
 });
 
-test("addHiddenFilters distinguishes added, existing, and rejected selectors", () => {
+test("addHiddenFilters distinguishes added, existing, and rejected selectors without claiming hand-written rules", () => {
   const existing = "! My rules\nother.org##.ad\nexample.com##.banner";
   const first = addHiddenFilters(existing, "example.com", [".banner", ".popup", ".popup", "bad\\escape"]);
   assert.equal(first.added, 1);
   assert.equal(first.existing, 1);
   assert.deepEqual(first.rejected, ["bad\\escape"]);
-  assert.equal(first.text, "! My rules\nother.org##.ad\nexample.com##.banner\nexample.com##.popup");
+  assert.equal(
+    first.text,
+    ["! My rules", "other.org##.ad", "example.com##.banner", PICKER_SECTION_START, "example.com##.popup", PICKER_SECTION_END].join("\n"),
+  );
+  assert.deepEqual(hiddenSelectorsForHost(first.text, "example.com"), [".popup"]);
 
   const dupOnly = addHiddenFilters(first.text, "example.com", [".banner"]);
   assert.equal(dupOnly.added, 0);
@@ -77,14 +84,17 @@ test("addHiddenFilters distinguishes added, existing, and rejected selectors", (
   assert.equal(rejectedOnly.text, first.text);
 });
 
-test("hiddenSelectorsForHost and removeHiddenFiltersForHost count and remove only the host's hiding rules", () => {
+test("hiddenSelectorsForHost and removeHiddenFiltersForHost count and remove only picker-owned rules for the host", () => {
   const filters = [
     "! Comment",
     "||tracker.example^",
     "example.com#@#.keep",
+    "example.com##.hand-written",
+    PICKER_SECTION_START,
     "example.com##.banner",
     "example.com##aside.promo",
     "other.com##.banner",
+    PICKER_SECTION_END,
   ].join("\n");
 
   assert.deepEqual(hiddenSelectorsForHost(filters, "Example.com"), [".banner", "aside.promo"]);
@@ -92,8 +102,15 @@ test("hiddenSelectorsForHost and removeHiddenFiltersForHost count and remove onl
 
   const removed = removeHiddenFiltersForHost(filters, "example.com");
   assert.deepEqual(removed.removedSelectors, [".banner", "aside.promo"]);
-  assert.equal(removed.text, ["! Comment", "||tracker.example^", "example.com#@#.keep", "other.com##.banner"].join("\n"));
+  assert.equal(
+    removed.text,
+    ["! Comment", "||tracker.example^", "example.com#@#.keep", "example.com##.hand-written", PICKER_SECTION_START, "other.com##.banner", PICKER_SECTION_END].join("\n"),
+  );
   assert.deepEqual(hiddenSelectorsForHost(removed.text, "example.com"), []);
+
+  const removedLast = removeHiddenFiltersForHost(removed.text, "other.com");
+  assert.deepEqual(removedLast.removedSelectors, [".banner"]);
+  assert.equal(removedLast.text, ["! Comment", "||tracker.example^", "example.com#@#.keep", "example.com##.hand-written"].join("\n"));
 });
 
 test("hideItemsBarStacked stacks on 320pt narrow screens and enlarged text so controls never overlap", () => {
@@ -208,7 +225,8 @@ test("picker skips unsupported attribute markers and enforces maxSelectorLength 
   assert.equal(hid.selector!.includes("#@#"), false);
   const filter = hidingFilter("example.com", hid.selector!);
   assert.ok(filter);
-  assert.deepEqual(hiddenSelectorsForHost(filter!, "example.com"), [hid.selector!]);
+  const stored = addHiddenFilters("", "example.com", [hid.selector!]).text;
+  assert.deepEqual(hiddenSelectorsForHost(stored, "example.com"), [hid.selector!]);
   run(pickerUnhideScript([hid.selector!]));
   assert.equal(ad.style.getPropertyValue("display"), "");
 
@@ -224,7 +242,8 @@ test("addHiddenFilters preserves trailing U+00A0 in existing filter rules", () =
   const existing = "example.com##.cls\u00a0";
   const result = addHiddenFilters(existing, "example.com", [".banner"]);
   assert.equal(result.added, 1);
-  assert.equal(result.text, "example.com##.cls\u00a0\nexample.com##.banner");
+  assert.equal(result.text, `example.com##.cls\u00a0\n${PICKER_SECTION_START}\nexample.com##.banner\n${PICKER_SECTION_END}`);
+  assert.equal(stripFragment("https://example.com/page#top"), "https://example.com/page");
 });
 
 test("live hiding targets only the selected node and unhide preserves page-owned display:none", () => {

@@ -59,8 +59,8 @@ export function HideItemsBar({ onHeight }: { onHeight?: (height: number) => void
   );
 }
 
-export function MaterialHideItemsBar({ onHeight }: { onHeight?: (height: number) => void } = {}) {
-  const { scheme } = useMaterialTheme();
+export function MaterialHideItemsBar({ isPrivate = false, onHeight }: { isPrivate?: boolean; onHeight?: (height: number) => void } = {}) {
+  const { scheme } = useMaterialTheme(isPrivate);
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
   const side = Math.max(insets.left, insets.right) + materialBottomBar.edge;

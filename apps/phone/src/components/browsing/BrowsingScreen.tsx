@@ -621,7 +621,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
         {pulls ? <PullBlocker /> : null}
       </Shade>
       {finding && design === "material" ? <MaterialFindBar tabId={tab.id} /> : null}
-      {hidingItems && design === "material" ? <MaterialHideItemsBar onHeight={setHideBarHeight} /> : null}
+      {hidingItems && design === "material" ? <MaterialHideItemsBar isPrivate={tab.isPrivate} onHeight={setHideBarHeight} /> : null}
       {tabsMenu ? (
         <Menu
           items={tabsMenuItems(barOrder)}

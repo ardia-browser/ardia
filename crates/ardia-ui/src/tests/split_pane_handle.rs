@@ -3,7 +3,7 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::shortcuts::Platform;
 use ardia_state::tabs::SecurityState::{Dangerous, Insecure, Secure};
 use ardia_state::windows::{Popover, WindowKind};
-use ardia_state::{Action, PageUpdate, TabId};
+use ardia_state::{Action, PageUpdate, SplitId, TabId};
 use gpui::accesskit::Role;
 use gpui::{
     Focusable as _, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
@@ -219,13 +219,7 @@ fn toolbar_scene(
         b.new_tab(cx, "https://birch.test"),
         b.new_tab(cx, "https://coral.test"),
     ];
-    b.act(
-        cx,
-        Action::SplitTabs {
-            tabs: tabs.to_vec(),
-            orientation: Orientation::Horizontal,
-        },
-    );
+    split_tabs(&b, cx, &tabs, Orientation::Horizontal);
     for tab in &tabs {
         update_page(&b, cx, tab, |page| {
             page.security = Some(if *tab == tabs[0] { Dangerous } else { Secure });
@@ -237,6 +231,11 @@ fn toolbar_scene(
     select_pane(&b, cx, &tabs[0]);
     with_win(&b, cx, |w, _| w.activate_a11y_for_tests());
     (scene, b, tabs)
+}
+
+fn split_tabs(b: &Browser, cx: &mut TestAppContext, tabs: &[TabId], orientation: Orientation) {
+    let tabs = tabs.to_vec();
+    b.act(cx, Action::SplitTabs { tabs, orientation });
 }
 
 fn update_page(
@@ -473,12 +472,7 @@ fn reload_on_a_blank_pane_stays_disabled_in_the_menu(cx: &mut TestAppContext) {
     b.host.take_calls();
     b.click(cx, "menu-reload");
     assert_eq!(b.active(), tabs[0]);
-    assert!(
-        !b.host
-            .calls()
-            .iter()
-            .any(|call| matches!(call, HostCall::Reload { .. }))
-    );
+    assert_no_navigation(&b);
 }
 
 #[gpui::test]
@@ -491,17 +485,28 @@ fn native_pane_menu_discards_a_changed_command(cx: &mut TestAppContext) {
     changed_command(cx, true);
 }
 
+fn assert_no_navigation(b: &Browser) {
+    use HostCall::{Back, Forward, Reload, Stop};
+    let navigated =
+        |call: &HostCall| matches!(call, Stop(_) | Reload { .. } | Back(_) | Forward(_));
+    assert!(!b.host.calls().iter().any(navigated));
+}
+
+fn pick_native(b: &Browser, cx: &mut TestAppContext, key: &str) {
+    assert!(b.host.calls().iter().any(|call| matches!(call,
+        HostCall::ShowMenu(items) if items.iter().any(|item| item.id == key && item.enabled)
+    )));
+    assert!(b.host.resolve_menu(Some(key.into())));
+    cx.run_until_parked();
+}
+
 fn changed_command(cx: &mut TestAppContext, native: bool) {
     let (_scene, b, mut tabs) = three_panes(cx, true);
-    tabs[1] = b.new_tab(cx, "https://link.test");
+    let tab = b.new_tab(cx, "https://link.test");
+    tabs[1] = tab.clone();
+    let page = tabs[0].clone();
+    b.act(cx, Action::SplitLinkTab { tab, page });
     let tab = &tabs[1];
-    b.act(
-        cx,
-        Action::SplitLinkTab {
-            tab: tab.clone(),
-            page: tabs[0].clone(),
-        },
-    );
     select_pane(&b, cx, &tabs[0]);
     update_page(&b, cx, tab, |page| {
         page.can_go_back = Some(true);
@@ -521,29 +526,20 @@ fn changed_command(cx: &mut TestAppContext, native: bool) {
         ("menu-back", false, true, tab),
         ("menu-reload", true, true, &tabs[0]),
     ] {
+        b.host.take_calls();
         b.click(cx, menu);
         let key = row.strip_prefix("menu-").unwrap();
-        if native {
-            assert!(b.host.calls().iter().any(|call| matches!(call,
-                HostCall::ShowMenu(items) if items.iter().any(|item| item.id == key && item.enabled)
-            )));
-        } else {
-            let keys = if key == "back" {
-                "down"
-            } else {
-                "down down down"
-            };
-            b.keys(cx, keys);
+        if !native {
+            let first = key == "back";
+            b.keys(cx, if first { "down" } else { "down down down" });
             assert!(b.bounds(cx, row).is_some());
         }
-        b.host.take_calls();
         update_page(&b, cx, changed, |page| {
             page.loading = Some(loading);
             page.can_go_back = Some(back);
         });
         if native {
-            assert!(b.host.resolve_menu(Some(key.into())));
-            cx.run_until_parked();
+            pick_native(&b, cx, key);
         } else {
             assert_eq!(b.bounds(cx, "context-menu").is_none(), changed == tab);
             if changed != tab {
@@ -557,10 +553,7 @@ fn changed_command(cx: &mut TestAppContext, native: bool) {
         assert_eq!(b.active(), tabs[0]);
         assert!(page_holds_focus(&b, cx, &tabs[0]));
         assert_eq!(panes(&b, &tabs[0]), tabs);
-        assert!(!b.host.calls().iter().any(|call| matches!(
-            call,
-            HostCall::Stop(_) | HostCall::Reload { .. } | HostCall::Back(_)
-        )));
+        assert_no_navigation(&b);
     }
     assert_page_input(&b, cx, tab);
     assert!(b.host.calls().contains(&HostCall::Reload {
@@ -678,11 +671,8 @@ fn check_site_controls(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     assert_page_input(b, cx, tab);
     assert_eq!(popover(b), Some(Popover::SiteControls));
     assert!(b.bounds(cx, "site-controls").is_some());
-    assert!(
-        b.host
-            .calls()
-            .contains(&HostCall::RefreshSitePanel(tab.clone()))
-    );
+    let refresh = HostCall::RefreshSitePanel(tab.clone());
+    assert!(b.host.calls().contains(&refresh));
     b.keys(cx, "escape");
     assert_eq!(popover(b), None);
 }
@@ -833,13 +823,8 @@ fn capture(camera: bool, microphone: bool) -> MediaCapture {
     }
 }
 
-#[gpui::test]
-fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppContext) {
-    use crate::site::model::{BlockedPopupItem, PopupsAnswer, SiteAnswer, SitePage};
-
-    let (_scene, b, tabs) = three_panes(cx, true);
-    let tab = &tabs[1];
-    focus_first_page(&b, cx, &tabs);
+fn block_popup(b: &Browser, tab: &TabId) {
+    use crate::site::model::{BlockedPopupItem, SitePage};
     b.host.set_site_page(
         tab.clone(),
         Some(SitePage {
@@ -851,6 +836,54 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
             ..Default::default()
         }),
     );
+}
+
+#[gpui::test]
+fn native_pane_actions_do_not_follow_a_tab_switch(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, true);
+    let [other, tab, _] = &tabs;
+    let state = b.state();
+    let url = |id: &TabId| &state.tab(id.as_str()).unwrap().url;
+    assert_ne!(url(tab), url(other));
+    block_popup(&b, tab);
+    b.host.set_media_access(tab, capture(true, false));
+    b.host.hold_menus();
+    resize(&b, cx, 500., 600.);
+    focus_first_page(&b, cx, &tabs);
+    for key in ["editAddress", "siteControls", "popups"] {
+        b.host.take_calls();
+        select_pane(&b, cx, tab);
+        b.click(cx, selector("toolbar-pane-split", tab));
+        assert_eq!(&b.active(), tab);
+        select_pane(&b, cx, other);
+        pick_native(&b, cx, key);
+        assert!(!b.view(cx, |v| v.panel().is_open()));
+        assert_eq!(popover(&b), None);
+        assert_page_input(&b, cx, other);
+    }
+    for key in ["popups", "forward"] {
+        b.host.take_calls();
+        b.click(cx, selector("toolbar-pane-split", tab));
+        if key == "popups" {
+            b.host.set_site_page(tab.clone(), None);
+        } else {
+            update_page(&b, cx, tab, |page| page.can_go_forward = Some(false));
+        }
+        pick_native(&b, cx, key);
+        assert_no_navigation(&b);
+        assert_eq!(popover(&b), None);
+        assert_page_input(&b, cx, other);
+    }
+}
+
+#[gpui::test]
+fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppContext) {
+    use crate::site::model::{PopupsAnswer, SiteAnswer};
+
+    let (_scene, b, tabs) = three_panes(cx, true);
+    let tab = &tabs[1];
+    focus_first_page(&b, cx, &tabs);
+    block_popup(&b, tab);
     let camera = capture(true, false);
     b.host.set_media_access(tab, camera);
     let menu = selector("toolbar-pane-split", tab);
@@ -1154,12 +1187,7 @@ fn forward_from_handle(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     assert_eq!(forwards(b).as_slice(), std::slice::from_ref(tab));
 }
 
-fn stack(
-    b: &Browser,
-    cx: &mut TestAppContext,
-    upper: &TabId,
-    lower: &TabId,
-) -> ardia_state::SplitId {
+fn stack(b: &Browser, cx: &mut TestAppContext, upper: &TabId, lower: &TabId) -> SplitId {
     b.act(
         cx,
         Action::DropIntoSplit {
@@ -1248,13 +1276,7 @@ fn pane_controls_fit_through_resize_and_hover(cx: &mut TestAppContext) {
     check_toolbar(&b, cx);
     let split = b.state().split_of(tabs[0].as_str()).unwrap().id.clone();
     b.act(cx, Action::Unsplit { split });
-    b.act(
-        cx,
-        Action::SplitTabs {
-            tabs: tabs.to_vec(),
-            orientation: Orientation::Vertical,
-        },
-    );
+    split_tabs(&b, cx, &tabs, Orientation::Vertical);
     resize(&b, cx, 500., 500.);
     check_toolbar(&b, cx);
 }

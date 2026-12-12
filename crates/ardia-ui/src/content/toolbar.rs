@@ -1869,20 +1869,19 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
             });
         }
     }
-    if !folded {
-        controls = controls.child(crate::content::nav_buttons::ReloadButton {
-            id: "toolbar-reload",
-            tab: pane.tab.cloned(),
-            loading: tab.is_some_and(|t| t.live.loading),
-            place: crate::content::nav_buttons::NavPlace::centered(centers[3], row),
-            ink: bar.ink,
-            hint: crate::keybindings::hint(c.state, "reload"),
-            p: *c.p,
-            emit: c.emit.clone(),
-            window: c.window.id.clone(),
-            focus: focus.clone(),
-        });
-    }
+    let reload = (!folded).then(|| crate::content::nav_buttons::ReloadButton {
+        id: "toolbar-reload",
+        tab: pane.tab.cloned(),
+        loading: tab.is_some_and(|t| t.live.loading),
+        place: crate::content::nav_buttons::NavPlace::centered(centers[3], row),
+        ink: bar.ink,
+        hint: crate::keybindings::hint(c.state, "reload"),
+        p: *c.p,
+        emit: c.emit.clone(),
+        window: c.window.id.clone(),
+        focus: focus.clone(),
+    });
+    controls = controls.children(reload);
     let mut overflow = PaneOverflow::default();
     if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
         let (field, field_overflow) = address(

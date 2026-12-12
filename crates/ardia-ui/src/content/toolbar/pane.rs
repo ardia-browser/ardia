@@ -97,16 +97,12 @@ impl PaneBadges {
                     tab: tab.id.clone(),
                 })
             });
+            let site = Msg::TogglePopover(Popover::SiteControls);
+            let messages = focus.into_iter().chain([site]).collect();
             badge("url-lock", if self.incognito { 0. } else { left }, title)
                 .a11y_button(title)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(send_all(
-                    c.emit,
-                    focus
-                        .into_iter()
-                        .chain([Msg::TogglePopover(Popover::SiteControls)])
-                        .collect(),
-                ))
+                .on_click(send_all(c.emit, messages))
                 .child(icon(Icon::LockWarning, height.min(12.), color))
                 .into_any_element()
         });
@@ -214,25 +210,19 @@ pub fn pane_controls(
             c.p.destructive,
         ),
         Some(_) => (Icon::Ellipsis, "Pane Actions".into(), ink.icon),
-        None => (
-            if vertical {
-                Icon::SplitVertical
-            } else {
-                Icon::Split
-            },
-            "Split View".into(),
-            ink.icon,
-        ),
+        None if vertical => (Icon::SplitVertical, "Split View".into(), ink.icon),
+        None => (Icon::Split, "Split View".into(), ink.icon),
     };
     let glyph_size = toolbar::GLYPH.min(look.square);
     let split_emit = c.emit.clone();
     let menu = if folded || look.overflow.site_controls {
         MenuTarget::PaneToolbar(PaneMenu {
             tab: tab.id.clone(),
-            loading: folded.then_some(tab.live.loading),
-            back_closes: folded
-                && crate::content::nav_buttons::history_of(c.state, tab, c.host.as_ref())
-                    .back_closes,
+            window: c.window.id.clone(),
+            active: c.is_active(&tab.id),
+            history: folded
+                .then(|| crate::content::nav_buttons::history_of(c.state, tab, c.host.as_ref())),
+            loading: (folded && super::reload_enabled(tab)).then_some(tab.live.loading),
             site_controls: !tab.shows_new_tab(),
             popups: look
                 .overflow

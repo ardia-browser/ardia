@@ -22,6 +22,14 @@ std::unique_ptr<Binding> TakeBinding(std::map<int, std::unique_ptr<Binding>>& bi
   return nullptr;
 }
 
+template <typename Binding, typename... PerTab>
+void DropAllBindings(std::map<int, std::unique_ptr<Binding>>& bindings, PerTab&... per_tab) {
+  std::map<int, std::unique_ptr<Binding>> owned = std::move(bindings);
+  bindings.clear();
+  (per_tab.clear(), ...);
+  owned.clear();
+}
+
 }
 
 #endif

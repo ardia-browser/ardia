@@ -3032,7 +3032,7 @@ ShellHostView::~ShellHostView() {
   Hosts().erase(id_);
   if (!is_utility()) CloseUtilitiesWithoutBrowserWindows();
   LinuxExtensionsWindowClosing(id_);
-  bindings_.clear();
+  ardiacore::linux_tab_bindings::DropAllBindings(bindings_, devtools_had_focus_);
   CloseCompanions();
   TabStripModelObserver::StopObservingAll(this);
   view_observation_.Reset();
@@ -3612,7 +3612,7 @@ void ShellHostView::DetachBrowser() {
   UnregisterAccelerators();
   TabStripModelObserver::StopObservingAll(this);
   view_observation_.Reset();
-  bindings_.clear();
+  ardiacore::linux_tab_bindings::DropAllBindings(bindings_, devtools_had_focus_);
   browser_ = nullptr;
   browser_view_ = nullptr;
   Hosts().erase(id_);

@@ -44,7 +44,8 @@ template<class T> struct raw_ptr {
   T* get() const { return pointer; }
 };
 int& DestroyedViews() { static int destroyed = 0; return destroyed; }
-namespace views { struct WebView { bool visible = true; content::WebContents* contents = nullptr; ~WebView() { ++DestroyedViews(); } bool GetVisible() { return visible; } void SetVisible(bool value) { visible = value; } void SetWebContents(content::WebContents* value) { contents = value; } }; }
+std::function<void(content::WebContents*)>& OnViewportHidden() { static std::function<void(content::WebContents*)> hook; return hook; }
+namespace views { struct WebView { bool visible = true; content::WebContents* contents = nullptr; ~WebView() { ++DestroyedViews(); } bool GetVisible() { return visible; } void SetVisible(bool value) { visible = value; } void SetWebContents(content::WebContents* value) { content::WebContents* hidden = contents; contents = value; if (hidden && !value && OnViewportHidden()) OnViewportHidden()(hidden); } }; }
 namespace base { template<class C, class V> bool Contains(const C& container, const V& value) { return std::find(container.begin(), container.end(), value) != container.end(); } }
 std::map<const content::WebContents*, int>& Ids() { static std::map<const content::WebContents*, int> ids; return ids; }
 int TabId(content::WebContents* contents) { auto found = Ids().find(contents); return found == Ids().end() ? 0 : found->second; }
@@ -53,6 +54,12 @@ std::string String(const base::DictValue& value, std::string_view key) { auto* t
 namespace ardiacore::linux_contract { inline bool OwnsClaim(const std::string& owner, const std::string& claim) { return !owner.empty() && owner == claim; } }
 class ShellHostView;
 struct HostMessageHandler {};
+struct BrowserView {};
+struct TabStripModelObserver { static void StopObservingAll(void*) {} };
+struct ViewObservation { void Reset() {} };
+std::map<int, ShellHostView*>& Hosts() { static std::map<int, ShellHostView*> hosts; return hosts; }
+inline void ForgetOpenerHost(int) {}
+namespace ardiacore { struct LinuxPromptTab { int window = 0; std::string key; int shown = -1; }; }
 namespace ardiacore { struct LinuxPageChannel { int detached = 0; static std::map<const content::WebContents*, LinuxPageChannel>& All() { static std::map<const content::WebContents*, LinuxPageChannel> all; return all; } static LinuxPageChannel* FromWebContents(content::WebContents* contents) { return &All()[contents]; } void Detach() { ++detached; } }; inline void TrackLinuxAutofillFocus(content::WebContents*) {} inline void RedeliverLinuxPermissionPrompts(content::WebContents*) {} }
 namespace ardia::linux_pip { inline void ClearIntent(content::WebContents*) {} }
 namespace base { template<class F, class... Args> auto BindOnce(F function, Args... args) { return [=]() { function(args...); }; } }
@@ -150,6 +157,20 @@ class ShellHostView {
   int id_ = 41;
   std::map<int, std::unique_ptr<TabBinding>> bindings_;
   std::map<int, bool> devtools_had_focus_;
+  BrowserView* browser_view_ = nullptr;
+  std::map<std::string, int> close_dialogs_;
+  std::unique_ptr<int> dialogs_;
+  content::WeakDocumentPtr renderer_document_;
+  ViewObservation view_observation_;
+  bool is_utility() const { return false; }
+  void RememberWindowOutput() {}
+  bool RetireDocuments() { return true; }
+  void CloseCompanions() {}
+  void DropPlayer() {}
+  void UnregisterAccelerators() {}
+  void DetachBrowser();
+  std::string ExtensionTabKey(content::WebContents* contents) const;
+  int TabShown(content::WebContents* contents) const;
   std::vector<Sent> sent;
   content::WebContents* shell() const { return shell_contents; }
   BrowserWindowInterface* OwnerOf(content::WebContents* contents) const { return contents ? browser_ : nullptr; }
@@ -484,6 +505,40 @@ void ClosingManyTabsKeepsBindingsBounded() {
   assert(DestroyedViews() == destroyed + 64);
 }
 
+void DetachingTheWindowEmptiesBindingsBeforeAnyTabIsHidden() {
+  Profile profile;
+  views::Widget widget;
+  BrowserWindowInterface browser{&profile};
+  content::WebContents shell{&profile};
+  content::WebContents unbound{&profile};
+  std::vector<std::unique_ptr<content::WebContents>> pages;
+  ShellHostView host;
+  host.browser_ = &browser;
+  host.shell_contents = &shell;
+  host.widget = &widget;
+  Hosts()[host.id_] = &host;
+  for (int id = 1; id <= 5; ++id) {
+    pages.push_back(std::make_unique<content::WebContents>(&profile));
+    Ids()[pages.back().get()] = id;
+    host.bindings_[id] = std::make_unique<TabBinding>(&host, pages.back().get(), "key" + std::to_string(id));
+    host.bindings_[id]->viewport_ = host.AddChildView(std::make_unique<views::WebView>());
+    host.bindings_[id]->viewport_->SetWebContents(pages.back().get());
+    host.devtools_had_focus_[id] = id % 2;
+  }
+  int hidden = 0;
+  int still_bound = 0;
+  OnViewportHidden() = [&](content::WebContents* contents) {
+    ++hidden;
+    still_bound += !tab_for(&unbound).key.empty();
+    still_bound += tab_for(contents).window != 0;
+  };
+  host.DetachBrowser();
+  OnViewportHidden() = nullptr;
+  assert(hidden == 5 && still_bound == 0);
+  assert(host.bindings_.empty() && host.devtools_had_focus_.empty() && host.children.empty());
+  assert(!host.browser_ && !Hosts().contains(host.id_));
+}
+
 int main(int argc, char** argv) {
   assert(argc == 2);
   std::string mode = argv[1];
@@ -499,6 +554,7 @@ int main(int argc, char** argv) {
   else if (mode == "queued-replacement") QueuedDropAfterSameIdReplacement();
   else if (mode == "queued-transfer") QueuedDropOnTheSourceAfterTransfer();
   else if (mode == "many-closed-tabs") ClosingManyTabsKeepsBindingsBounded();
+  else if (mode == "detach-window") DetachingTheWindowEmptiesBindingsBeforeAnyTabIsHidden();
   else return 2;
 }
 '''
@@ -526,6 +582,10 @@ class PageHostJoinTests(unittest.TestCase):
         methods.append(body(host, 'void ShellHostView::ForgetClosedTab('))
         methods.append(body(host, 'TabBinding::~TabBinding('))
         methods.append(body(host, 'void TabBinding::RemoveViewports('))
+        methods.append(body(host, 'void ShellHostView::DetachBrowser('))
+        methods.append(body(host, 'std::string ShellHostView::ExtensionTabKey('))
+        methods.append(body(host, 'int TabShown(content::WebContents* contents) const').replace('int TabShown(', 'int ShellHostView::TabShown(', 1))
+        methods.append(body(host, 'prompts.tab_for = base::BindRepeating(').replace('prompts.tab_for = ', 'auto tab_for = ', 1) + ');')
         methods.append(body(host, 'void ShellHostView::SetPresentations(').replace(
             'base::OnceCallback<void(bool, base::Value)> done', 'std::function<void(bool, base::Value)> done').replace('std::move(done).Run(', 'done('))
         test = directory / 'join.cc'
@@ -576,6 +636,15 @@ class PageHostJoinTests(unittest.TestCase):
 
     def test_closing_many_tabs_keeps_bindings_bounded(self):
         self.run_case('many-closed-tabs')
+
+    def test_detaching_a_window_with_tabs_on_screen_hides_them_against_an_empty_binding_map(self):
+        self.run_case('detach-window')
+
+    def test_no_teardown_destroys_the_live_binding_map_in_place(self):
+        host = HOST.read_text()
+        self.assertEqual(re.findall(r'(?<!\w)bindings_(?:\.clear\(\)|\s*=[^=])', host), [])
+        for signature in ['ShellHostView::~ShellHostView(', 'void ShellHostView::DetachBrowser(']:
+            self.assertIn('linux_tab_bindings::DropAllBindings(bindings_, devtools_had_focus_);', body(host, signature))
 
     def test_the_closed_tab_drop_is_posted_and_guarded_by_weak_pointers(self):
         host = HOST.read_text()

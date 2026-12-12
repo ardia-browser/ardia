@@ -11,6 +11,8 @@ namespace tab_bindings = ardiacore::linux_tab_bindings;
 struct Binding;
 using Bindings = std::map<int, std::unique_ptr<Binding>>;
 
+bool dropping_all = false;
+
 struct Binding {
   Binding(Bindings* owner, std::map<int, bool>* focus, int id, int* destroyed)
       : owner(owner), focus(focus), id(id), destroyed(destroyed) {}
@@ -19,6 +21,7 @@ struct Binding {
   ~Binding() {
     assert(!owner->contains(id));
     assert(!focus->contains(id));
+    assert(!dropping_all || (owner->empty() && focus->empty()));
     assert(!tab_bindings::TakeBinding(*owner, this, *focus));
     for (const auto& [other, binding] : *owner) assert(binding && binding.get() != this);
     ++*destroyed;
@@ -63,5 +66,15 @@ int main() {
   assert(destroyed == 1002);
   while (!bindings.empty()) tab_bindings::TakeBinding(bindings, bindings.begin()->second.get(), focus).reset();
   assert(destroyed == 1004 && focus.empty());
+  dropping_all = true;
+  for (int id = 1; id <= 5; ++id) {
+    bindings[id] = std::make_unique<Binding>(&bindings, &focus, id, &destroyed);
+    focus[id] = id % 2;
+  }
+  tab_bindings::DropAllBindings(bindings, focus);
+  assert(destroyed == 1009 && bindings.empty() && focus.empty());
+  tab_bindings::DropAllBindings(bindings, focus);
+  assert(destroyed == 1009 && bindings.empty() && focus.empty());
+  dropping_all = false;
   std::puts("ok");
 }

@@ -682,9 +682,7 @@ impl AppCoordinator {
                 let mut bridge = self.bridge.lock();
                 bridge.engine_new_tabs.remove(tab);
                 if moved {
-                    bridge.icon_urls.remove(tab);
-                    bridge.favicon_pages.remove(tab);
-                    bridge.icon_themes.remove(tab);
+                    bridge.clear_tab_icon(tab);
                     bridge.theme_stale.remove(tab);
                     drop(bridge);
                     self.clear_recorded_visit(tab);
@@ -725,9 +723,7 @@ impl AppCoordinator {
         {
             let mut bridge = self.bridge.lock();
             bridge.engine_new_tabs.insert(tab.clone());
-            bridge.icon_urls.remove(tab);
-            bridge.favicon_pages.remove(tab);
-            bridge.icon_themes.remove(tab);
+            bridge.clear_tab_icon(tab);
             bridge.theme_stale.remove(tab);
         }
         self.clear_recorded_visit(tab);
@@ -978,8 +974,9 @@ impl AppCoordinator {
         let decision = {
             let mut bridge = self.bridge.lock();
             let own_icon = bridge
-                .favicon_pages
+                .tab_icons
                 .get(&tab.id)
+                .and_then(|icon| icon.page.as_deref())
                 .is_some_and(|shown| shown == url);
             let favicon = waiting_icon
                 .map(str::to_owned)
@@ -1143,7 +1140,7 @@ impl AppCoordinator {
                     let from_home = bridge
                         .tabs
                         .by_right(&tab)
-                        .and_then(|state_tab| bridge.tab_homes.get(state_tab))
+                        .and_then(|state_tab| bridge.tab_home(state_tab))
                         .and_then(|home| bridge.windows.by_left(home))
                         .is_some_and(|home_window| *home_window == window);
                     from_home && bridge.reparenting_tabs.remove(&tab)
@@ -2160,7 +2157,7 @@ impl AppCoordinator {
                 let mut bridge = self.bridge.lock();
                 if let Some(listed) = state.tab(known.as_str()) {
                     let current_profile = bridge.profiles.engine_of(&listed.profile_id);
-                    let tab_profile = bridge.tab_profiles.get(&known).copied();
+                    let tab_profile = bridge.tab_profile(&known);
                     let is_shown = state
                         .window(listed.window_id.as_str())
                         .is_some_and(|w| crate::reconcile::shown_tabs(&state, w).contains(&known));
@@ -2185,8 +2182,7 @@ impl AppCoordinator {
                 .is_some_and(|t| t.window_id != state_window);
             self.bridge
                 .lock()
-                .tab_homes
-                .insert(known.clone(), state_window.clone());
+                .set_tab_home(known.clone(), state_window.clone());
             if moved {
                 self.end_upload_arms_for_moved_tab(&known, &state_window);
             }
@@ -2859,10 +2855,10 @@ impl AppCoordinator {
             let state_tab = bridge.tabs.by_right(&tab).cloned();
             let bound_engine_profile = state_tab
                 .as_ref()
-                .and_then(|t| bridge.tab_engine_profiles.get(t).copied());
+                .and_then(|t| bridge.tab_engine_profile(t));
             let window_closing = state_tab
                 .as_ref()
-                .and_then(|t| bridge.tab_homes.get(t))
+                .and_then(|t| bridge.tab_home(t))
                 .and_then(|w| bridge.windows.by_left(w))
                 .is_some_and(|w| bridge.closing_windows.contains_key(w));
             (state_tab, bound_engine_profile, ours, window_closing)
@@ -2932,15 +2928,7 @@ impl AppCoordinator {
         let Some(state_window) = state_window else {
             return;
         };
-        let homed: Vec<TabId> = {
-            let bridge = self.bridge.lock();
-            bridge
-                .tab_homes
-                .iter()
-                .filter(|(_, home)| **home == state_window)
-                .map(|(tab, _)| tab.clone())
-                .collect()
-        };
+        let homed = self.bridge.lock().tabs_in_window(&state_window);
         for tab in &homed {
             self.unbind_tab(tab);
         }
@@ -3020,10 +3008,7 @@ impl AppCoordinator {
         }
         update.favicon = Some(None);
         update.icon_theme = Some(None);
-        let mut bridge = self.bridge.lock();
-        bridge.icon_urls.remove(tab);
-        bridge.favicon_pages.remove(tab);
-        bridge.icon_themes.remove(tab);
+        self.bridge.lock().clear_tab_icon(tab);
     }
 
     fn favicon_left_behind(&self, tab: &TabId, url: &str) -> bool {
@@ -3041,9 +3026,9 @@ impl AppCoordinator {
         let page = self
             .bridge
             .lock()
-            .favicon_pages
+            .tab_icons
             .get(tab)
-            .cloned()
+            .and_then(|icon| icon.page.clone())
             .unwrap_or(page);
         favicon_site_changed(&page, url)
     }
@@ -3063,8 +3048,10 @@ impl AppCoordinator {
             .unwrap_or_default();
         self.bridge
             .lock()
-            .favicon_pages
-            .insert(state_tab.clone(), page);
+            .tab_icons
+            .entry(state_tab.clone())
+            .or_default()
+            .page = Some(page);
         self.dispatch_quietly(Action::UpdatePage {
             tab: state_tab.clone(),
             update: PageUpdate {
@@ -3073,18 +3060,25 @@ impl AppCoordinator {
             },
         });
         let Some(url) = url.filter(|url| !url.is_empty()) else {
-            self.bridge.lock().icon_urls.remove(&state_tab);
+            if let Some(icon) = self.bridge.lock().tab_icons.get_mut(&state_tab) {
+                icon.url = None;
+            }
             self.set_icon_theme(&state_tab, None);
             return;
         };
-        let already = self.bridge.lock().icon_urls.get(&state_tab) == Some(&url);
+        let already = {
+            let mut bridge = self.bridge.lock();
+            let entry = bridge.tab_icons.entry(state_tab.clone()).or_default();
+            if entry.url.as_deref() == Some(url.as_str()) {
+                true
+            } else {
+                entry.url = Some(url.clone());
+                false
+            }
+        };
         if already {
             return;
         }
-        self.bridge
-            .lock()
-            .icon_urls
-            .insert(state_tab.clone(), url.clone());
         if url.starts_with("data:") {
             let theme = ardia_ui::primitives::favicon::cached_data_uri(&url)
                 .is_some()
@@ -3100,7 +3094,7 @@ impl AppCoordinator {
             self.set_icon_theme(&state_tab, Some(theme));
             return;
         }
-        let stale = self.bridge.lock().icon_themes.contains_key(&state_tab)
+        let stale = self.bridge.lock().tab_icon_theme(&state_tab).is_some()
             || self
                 .store
                 .snapshot()
@@ -3130,13 +3124,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn set_icon_theme(&self, tab: &TabId, theme: Option<ardia_theme::IconTheme>) {
-        {
-            let mut bridge = self.bridge.lock();
-            match theme {
-                Some(theme) => bridge.icon_themes.insert(tab.clone(), theme),
-                None => bridge.icon_themes.remove(tab),
-            };
-        }
+        self.bridge.lock().set_tab_icon_theme(tab, theme);
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),
             update: PageUpdate {

@@ -51,8 +51,8 @@ impl AppCoordinator {
         {
             let mut bridge = self.bridge.lock();
             bridge.engine_new_tabs.remove(tab);
-            bridge.icon_urls.remove(tab);
-            bridge.favicon_pages.remove(tab);
+            bridge.clear_tab_icon(tab);
+            bridge.theme_stale.remove(tab);
         }
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),
@@ -68,7 +68,6 @@ impl AppCoordinator {
                 ..PageUpdate::default()
             },
         });
-        self.bridge.lock().icon_themes.remove(tab);
     }
 
     pub(crate) fn return_to_engine_page(&self, tab: &TabId, page: EnginePage) {

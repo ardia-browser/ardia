@@ -405,9 +405,8 @@ impl AppCoordinator {
         bridge.webkit.finding.remove(tab);
         bridge.webkit.reported_urls.remove(tab);
         bridge.webkit.webkit_sites.remove(tab);
-        bridge.icon_urls.remove(tab);
-        bridge.icon_themes.remove(tab);
-        bridge.favicon_pages.remove(tab);
+        bridge.clear_tab_icon(tab);
+        bridge.theme_stale.remove(tab);
         drop(bridge);
         self.clear_recorded_visit(tab);
         self.mark_dirty();

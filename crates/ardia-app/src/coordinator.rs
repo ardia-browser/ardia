@@ -287,16 +287,33 @@ pub struct DeferredVisitUpdate {
     pub favicon: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabBinding {
+    pub window: WindowId,
+    pub profile: Option<(EngineProfileId, Option<u64>)>,
+    pub container: Option<ardia_state::ContainerId>,
+}
+
+impl TabBinding {
+    pub fn engine_profile(&self) -> Option<EngineProfileId> {
+        self.profile.map(|(id, _)| id)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TabIcon {
+    pub url: Option<String>,
+    pub page: Option<String>,
+    pub theme: Option<IconTheme>,
+}
+
 #[derive(Default)]
 pub struct Bridge {
     pub linux_page_holds: crate::linux_page_keys::PageHolds,
     pub path_pickers: crate::path_picker::PathPickers,
     pub windows: BiMap<WindowId, EngineWindowId>,
     pub tabs: BiMap<TabId, EngineTabId>,
-    pub tab_homes: HashMap<TabId, WindowId>,
-    pub tab_profiles: HashMap<TabId, EngineProfileId>,
-    pub tab_containers: HashMap<TabId, Option<ardia_state::ContainerId>>,
-    pub tab_engine_profiles: HashMap<TabId, (EngineProfileId, Option<u64>)>,
+    pub tab_bindings: HashMap<TabId, TabBinding>,
     pub profiles: ProfileMap,
     pub profile_keys: HashMap<ProfileId, String>,
     pub profile_paths: HashMap<ProfileId, String>,
@@ -354,9 +371,7 @@ pub struct Bridge {
     pub applied: HashMap<TabId, Applied>,
     pub default_page_zoom: HashMap<(EngineProfileId, u64), u64>,
     pub followed_page_zoom: Option<u64>,
-    pub icon_themes: HashMap<TabId, IconTheme>,
-    pub icon_urls: HashMap<TabId, String>,
-    pub favicon_pages: HashMap<TabId, String>,
+    pub tab_icons: HashMap<TabId, TabIcon>,
     pub recorded_visit_pages: HashMap<TabId, RecordedVisit>,
     pub next_visit_seq: u64,
     pub next_visit_timer_gen: u64,
@@ -5061,7 +5076,7 @@ impl UiHost for AppCoordinator {
         if face.is_some() {
             return Some(IconTheme::Default);
         }
-        let cached = self.bridge.lock().icon_themes.get(&tab_id).copied();
+        let cached = self.bridge.lock().tab_icon_theme(&tab_id);
         cached.or(tab.live.icon_theme)
     }
 

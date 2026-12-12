@@ -840,7 +840,7 @@ impl AppCoordinator {
                 .iter()
                 .filter_map(|(tab, engine_tab)| {
                     let listed = state.tab(tab.as_str())?;
-                    let home = bridge.tab_homes.get(tab)?;
+                    let home = bridge.tab_home(tab)?;
                     (*home != listed.window_id)
                         .then(|| (tab.clone(), *engine_tab, listed.window_id.clone()))
                 })
@@ -852,7 +852,7 @@ impl AppCoordinator {
             };
             match engine.adopt_tab(engine_window, engine_tab) {
                 Ok(Adoption::Adopted) => {
-                    self.bridge.lock().tab_homes.insert(tab, target);
+                    self.bridge.lock().set_tab_home(tab, target);
                     self.forget_page_views(engine_tab);
                 }
                 Ok(Adoption::Busy) => self.mark_dirty(),
@@ -988,12 +988,12 @@ impl AppCoordinator {
                             &bridge.profiles,
                             &bridge.profile_keys,
                             tab,
-                            bridge.tab_profiles.get(*tab).copied(),
+                            bridge.tab_profile(tab),
                         )
-                        || bridge.tab_containers.get(*tab).is_some_and(|bound| {
+                        || bridge.tab_bindings.get(*tab).is_some_and(|bound| {
                             current
                                 .tab(tab.as_str())
-                                .is_some_and(|listed| listed.container_id != *bound)
+                                .is_some_and(|listed| listed.container_id != bound.container)
                         })
                 })
                 .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
@@ -1205,15 +1205,7 @@ impl AppCoordinator {
                 .collect()
         };
         for (window, engine_window) in gone {
-            let homed: Vec<TabId> = {
-                let bridge = self.bridge.lock();
-                bridge
-                    .tab_homes
-                    .iter()
-                    .filter(|(_, home)| **home == window)
-                    .map(|(tab, _)| tab.clone())
-                    .collect()
-            };
+            let homed = self.bridge.lock().tabs_in_window(&window);
             for tab in &homed {
                 self.unbind_tab(tab);
             }
@@ -2744,28 +2736,24 @@ impl AppCoordinator {
         let (replaced, woke) = {
             let mut bridge = self.bridge.lock();
             let prev = bridge.tabs.by_left(tab).copied();
-            bridge.tabs.insert(tab.clone(), engine_tab);
-            bridge.tab_homes.insert(tab.clone(), window.clone());
-            if prev != Some(engine_tab) || !bridge.tab_containers.contains_key(tab) {
-                bridge.tab_containers.insert(
-                    tab.clone(),
-                    listed.and_then(|listed| listed.container_id.clone()),
-                );
-            }
-            match profile {
-                Some(profile) => {
-                    bridge.tab_profiles.insert(tab.clone(), profile);
-                    let epoch = bridge.profiles.epoch(profile);
-                    bridge
-                        .tab_engine_profiles
-                        .insert(tab.clone(), (profile, epoch));
-                }
-                None => {
-                    bridge.tab_profiles.remove(tab);
-                    bridge.tab_engine_profiles.remove(tab);
-                }
-            }
             let fresh = prev != Some(engine_tab);
+            bridge.tabs.insert(tab.clone(), engine_tab);
+            let container = if fresh {
+                listed.and_then(|listed| listed.container_id.clone())
+            } else if let Some(existing) = bridge.tab_bindings.get(tab) {
+                existing.container.clone()
+            } else {
+                listed.and_then(|listed| listed.container_id.clone())
+            };
+            let bound_profile = profile.map(|profile| (profile, bridge.profiles.epoch(profile)));
+            bridge.tab_bindings.insert(
+                tab.clone(),
+                crate::coordinator::TabBinding {
+                    window: window.clone(),
+                    profile: bound_profile,
+                    container,
+                },
+            );
             if fresh {
                 bridge.engine_new_tabs.remove(tab);
             }
@@ -2900,15 +2888,10 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             let engine_tab = bridge.tabs.remove_left(tab);
             bridge.engine_new_tabs.remove(tab);
-            bridge.tab_homes.remove(tab);
-            bridge.tab_profiles.remove(tab);
-            bridge.tab_containers.remove(tab);
-            bridge.tab_engine_profiles.remove(tab);
+            bridge.tab_bindings.remove(tab);
             bridge.applied.remove(tab);
             bridge.media.waiting_for_wake.remove(tab);
-            bridge.icon_themes.remove(tab);
-            bridge.icon_urls.remove(tab);
-            bridge.favicon_pages.remove(tab);
+            bridge.clear_tab_icon(tab);
             bridge.theme_stale.remove(tab);
             bridge.readers.remove(tab);
             bridge.devtools_open.remove(tab);
@@ -3107,6 +3090,73 @@ impl AppCoordinator {
 }
 
 impl crate::coordinator::Bridge {
+    pub(crate) fn tab_home(&self, tab: &TabId) -> Option<&WindowId> {
+        self.tab_bindings.get(tab).map(|binding| &binding.window)
+    }
+
+    pub(crate) fn tab_profile(&self, tab: &TabId) -> Option<EngineProfileId> {
+        self.tab_bindings
+            .get(tab)
+            .and_then(crate::coordinator::TabBinding::engine_profile)
+    }
+
+    pub(crate) fn tab_engine_profile(&self, tab: &TabId) -> Option<(EngineProfileId, Option<u64>)> {
+        self.tab_bindings
+            .get(tab)
+            .and_then(|binding| binding.profile)
+    }
+
+    pub(crate) fn set_tab_home(&mut self, tab: TabId, window: WindowId) {
+        if let Some(binding) = self.tab_bindings.get_mut(&tab) {
+            binding.window = window;
+        } else {
+            self.tab_bindings.insert(
+                tab,
+                crate::coordinator::TabBinding {
+                    window,
+                    profile: None,
+                    container: None,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn tabs_in_window(&self, window: &WindowId) -> Vec<TabId> {
+        self.tab_bindings
+            .iter()
+            .filter(|(_, binding)| &binding.window == window)
+            .map(|(tab, _)| tab.clone())
+            .collect()
+    }
+
+    pub(crate) fn tab_icon_theme(&self, tab: &TabId) -> Option<ardia_theme::IconTheme> {
+        self.tab_icons.get(tab).and_then(|icon| icon.theme)
+    }
+
+    pub(crate) fn set_tab_icon_theme(
+        &mut self,
+        tab: &TabId,
+        theme: Option<ardia_theme::IconTheme>,
+    ) {
+        match theme {
+            Some(theme) => {
+                self.tab_icons.entry(tab.clone()).or_default().theme = Some(theme);
+            }
+            None => {
+                if let Some(icon) = self.tab_icons.get_mut(tab) {
+                    icon.theme = None;
+                    if icon.url.is_none() && icon.page.is_none() {
+                        self.tab_icons.remove(tab);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn clear_tab_icon(&mut self, tab: &TabId) {
+        self.tab_icons.remove(tab);
+    }
+
     pub(crate) fn profile_generation(&self, profile: &ProfileId) -> u64 {
         self.profile_generations.get(profile).copied().unwrap_or(0)
     }
@@ -3126,6 +3176,11 @@ impl crate::coordinator::Bridge {
         self.replace_notes.retain(|tab, _| open(tab));
         self.action_states.retain(|tab, _| open(tab));
         self.hard_reload_on_bind.retain(|tab| open(tab));
+        self.tab_icons.retain(|tab, _| open(tab));
+        self.theme_stale.retain(|tab| open(tab));
+        self.launch_cards.retain(|tab| open(tab));
+        self.link_peeks.retain(|tab, _| open(tab));
+        self.closing_rows.retain(|tab| open(tab));
         self.site.keep_tabs(&open);
         self.typed_redirects.keep_tabs(&open);
         self.tab_pictures.retain_open(&open);
@@ -4415,7 +4470,7 @@ mod little_frame_tests {
         let link_tab = new_tab(&app, &window, "https://pending-link.example/", Some(work));
         app.bind_tab(&link_tab, pre_share_engine_tab, &window);
         assert_eq!(
-            app.bridge.lock().tab_profiles.get(&link_tab).copied(),
+            app.bridge.lock().tab_profile(&link_tab),
             Some(old_work_engine)
         );
         pump_settled(&app);
@@ -7500,6 +7555,94 @@ mod tests {
             engine_restore_url("https://example.com"),
             "https://example.com"
         );
+    }
+
+    #[test]
+    fn bridge_tab_binding_and_icon_stay_single_source_of_truth() {
+        let mut bridge = crate::coordinator::Bridge::default();
+        let tab = TabId::new("tab-a");
+        let win1 = WindowId::new("win-1");
+        let win2 = WindowId::new("win-2");
+        let profile = EngineProfileId::from_raw(7).expect("non-zero");
+        let container = ardia_state::ContainerId::new("work");
+        bridge.tab_bindings.insert(
+            tab.clone(),
+            crate::coordinator::TabBinding {
+                window: win1.clone(),
+                profile: Some((profile, Some(3))),
+                container: Some(container.clone()),
+            },
+        );
+        assert_eq!(bridge.tab_home(&tab), Some(&win1));
+        assert_eq!(bridge.tab_profile(&tab), Some(profile));
+        assert_eq!(bridge.tab_engine_profile(&tab), Some((profile, Some(3))));
+        assert_eq!(bridge.tabs_in_window(&win1), vec![tab.clone()]);
+
+        bridge.set_tab_home(tab.clone(), win2.clone());
+        assert_eq!(bridge.tab_home(&tab), Some(&win2));
+        assert_eq!(bridge.tab_profile(&tab), Some(profile));
+        assert_eq!(
+            bridge
+                .tab_bindings
+                .get(&tab)
+                .and_then(|binding| binding.container.as_ref()),
+            Some(&container)
+        );
+        assert!(bridge.tabs_in_window(&win1).is_empty());
+        assert_eq!(bridge.tabs_in_window(&win2), vec![tab.clone()]);
+
+        let themed = ardia_theme::IconTheme::Template {
+            mean: ardia_theme::RgbaColor::rgb8(20, 20, 20),
+            spread: 0.1,
+        };
+        bridge.tab_icons.insert(
+            tab.clone(),
+            crate::coordinator::TabIcon {
+                url: Some("https://example.com/favicon.ico".to_owned()),
+                page: Some("https://example.com/".to_owned()),
+                theme: Some(themed),
+            },
+        );
+        assert_eq!(bridge.tab_icon_theme(&tab), Some(themed));
+        bridge.set_tab_icon_theme(&tab, None);
+        assert_eq!(bridge.tab_icon_theme(&tab), None);
+        assert!(bridge.tab_icons.contains_key(&tab));
+        bridge.clear_tab_icon(&tab);
+        assert!(!bridge.tab_icons.contains_key(&tab));
+    }
+
+    #[test]
+    fn forget_closed_tabs_purges_icons_theme_stale_and_unbound_tab_sets() {
+        let mut bridge = crate::coordinator::Bridge::default();
+        let open_tab = TabId::new("tab-open");
+        let closed_tab = TabId::new("tab-closed");
+        for tab in [&open_tab, &closed_tab] {
+            bridge.tab_icons.insert(
+                tab.clone(),
+                crate::coordinator::TabIcon {
+                    url: Some("https://example.com/icon.png".to_owned()),
+                    page: Some("https://example.com/".to_owned()),
+                    theme: Some(ardia_theme::IconTheme::Default),
+                },
+            );
+            bridge.theme_stale.insert(tab.clone());
+            bridge.launch_cards.insert(tab.clone());
+            bridge
+                .link_peeks
+                .insert(tab.clone(), std::time::Instant::now());
+            bridge.closing_rows.insert(tab.clone());
+        }
+        bridge.forget_closed_tabs(|tab| tab == &open_tab);
+        assert!(bridge.tab_icons.contains_key(&open_tab));
+        assert!(!bridge.tab_icons.contains_key(&closed_tab));
+        assert!(bridge.theme_stale.contains(&open_tab));
+        assert!(!bridge.theme_stale.contains(&closed_tab));
+        assert!(bridge.launch_cards.contains(&open_tab));
+        assert!(!bridge.launch_cards.contains(&closed_tab));
+        assert!(bridge.link_peeks.contains_key(&open_tab));
+        assert!(!bridge.link_peeks.contains_key(&closed_tab));
+        assert!(bridge.closing_rows.contains(&open_tab));
+        assert!(!bridge.closing_rows.contains(&closed_tab));
     }
 }
 

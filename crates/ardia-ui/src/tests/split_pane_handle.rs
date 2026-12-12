@@ -1192,7 +1192,7 @@ fn a_short_stack_keeps_each_handle_in_its_own_page(cx: &mut TestAppContext) {
             assert_handle_hole(&b, cx, tab);
             b.click(cx, selector("pane-handle-split", tab));
             b.click(cx, "menu-forward");
-            assert_eq!(forwards(&b), [tab.clone()]);
+            assert_eq!(forwards(&b).as_slice(), std::slice::from_ref(tab));
         }
     }
     b.act(
@@ -1206,7 +1206,7 @@ fn a_short_stack_keeps_each_handle_in_its_own_page(cx: &mut TestAppContext) {
     assert_handle_hole(&b, cx, &lower);
     b.click(cx, selector("pane-handle-split", &lower));
     b.click(cx, "menu-forward");
-    assert_eq!(forwards(&b), [lower.clone()]);
+    assert_eq!(forwards(&b).as_slice(), std::slice::from_ref(&lower));
     resize(&b, cx, 1500., 1200.);
     assert!(!on_screen(&b, cx, "pane-handle", &lower));
     check_toolbar(&b, cx);

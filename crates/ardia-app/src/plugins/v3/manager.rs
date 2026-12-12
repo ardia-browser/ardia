@@ -57,8 +57,34 @@ struct Running {
 struct Entry {
     found: Found,
     running: Option<Running>,
-    problems: Vec<String>,
+    failure: Option<String>,
+    unsaved: Vec<String>,
     announced: bool,
+}
+
+impl Entry {
+    fn problems(&self) -> Vec<String> {
+        let mut problems = self
+            .found
+            .manifest
+            .as_ref()
+            .err()
+            .cloned()
+            .unwrap_or_default();
+        problems.extend(self.failure.iter().cloned());
+        problems.extend(self.unsaved.iter().cloned());
+        problems
+    }
+
+    fn rediscovered(&mut self, found: Found) {
+        let changed = self.found.dir != found.dir
+            || self.found.source != found.source
+            || self.found.manifest != found.manifest;
+        if changed {
+            self.failure = None;
+        }
+        self.found = found;
+    }
 }
 
 #[derive(Clone, Default)]
@@ -371,8 +397,7 @@ impl Manager {
                 kept
             });
             for found in found {
-                let problems = found.manifest.as_ref().err().cloned().unwrap_or_default();
-                if !problems.is_empty() {
+                if found.manifest.is_err() {
                     telemetry::failed(Failure::Manifest);
                 }
                 match plugins.get_mut(&found.id) {
@@ -382,8 +407,7 @@ impl Manager {
                         }) {
                             stale.push(found.id.clone());
                         }
-                        entry.problems = problems;
-                        entry.found = found;
+                        entry.rediscovered(found);
                     }
                     None => {
                         telemetry::note(Event::Discovered);
@@ -403,7 +427,8 @@ impl Manager {
                             Entry {
                                 found,
                                 running: None,
-                                problems,
+                                failure: None,
+                                unsaved: Vec::new(),
                                 announced: awaiting,
                             },
                         );
@@ -496,7 +521,7 @@ impl Manager {
             if let Some(entry) = self.plugins.lock().get_mut(id)
                 && entry.found.manifest.is_ok()
             {
-                entry.problems = vec![problem.clone()];
+                entry.failure = Some(problem.clone());
             }
             self.refresh_hot();
         }
@@ -656,7 +681,8 @@ impl Manager {
         }
         let joined = (Arc::clone(&ctx), runtime.clone());
         if let Some(entry) = plugins.get_mut(id) {
-            entry.problems.clear();
+            entry.failure = None;
+            entry.unsaved.clear();
             entry.running = Some(Running {
                 ctx,
                 runtime,

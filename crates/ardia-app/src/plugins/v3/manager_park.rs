@@ -46,13 +46,13 @@ impl Manager {
                 }) else {
                     continue;
                 };
-                let problems = found.manifest.clone().err().unwrap_or_default();
                 plugins.insert(
                     id.clone(),
                     Entry {
                         found,
                         running: None,
-                        problems,
+                        failure: None,
+                        unsaved: Vec::new(),
                         announced: false,
                     },
                 );
@@ -77,6 +77,9 @@ impl Manager {
 
     pub(super) fn disable_locked(&self, id: &str) -> bool {
         let stopped = self.stop_locked(id, true);
+        if let Some(entry) = self.plugins.lock().get_mut(id) {
+            entry.failure = None;
+        }
         self.unlink_programs(id, false);
         if !stopped {
             self.retire_leftovers(id);

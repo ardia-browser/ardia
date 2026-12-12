@@ -424,6 +424,103 @@ fn command_line_migration_survives_a_failed_start_and_restores_only_once() {
 }
 
 #[test]
+fn command_line_start_failure_survives_rediscovery_until_disable_or_a_clean_start() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    let storage = super::super::host::storage::storage_dir(&bench.data, "cli");
+    std::fs::create_dir_all(storage.parent().unwrap()).unwrap();
+    std::fs::write(&storage, b"blocked").unwrap();
+    fn reports_storage(manager: &super::super::Manager) -> bool {
+        manager
+            .official_detail("cli")
+            .unwrap()
+            .problems
+            .iter()
+            .any(|p| p.contains("storage"))
+    }
+    bench.manager.start();
+    assert!(!bench.manager.is_running("cli"));
+    assert!(reports_storage(&bench.manager));
+    bench.manager.discover();
+    assert!(
+        reports_storage(&bench.manager),
+        "a rediscovery with an unchanged plugin.json keeps the start failure"
+    );
+    assert!(bench.manager.enable("cli").is_err());
+    bench.manager.disable("cli");
+    assert!(
+        !reports_storage(&bench.manager),
+        "turning the plugin off drops its stale start failure"
+    );
+    assert!(bench.manager.enable("cli").is_err());
+    bench.manager.discover();
+    assert!(reports_storage(&bench.manager));
+    std::fs::remove_file(&storage).unwrap();
+    bench.manager.enable("cli").unwrap();
+    bench.manager.discover();
+    assert!(bench.manager.is_running("cli"));
+    assert!(
+        bench
+            .manager
+            .official_detail("cli")
+            .unwrap()
+            .problems
+            .is_empty(),
+        "a clean start drops the start failure"
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn a_failed_access_save_survives_rediscovery_until_a_save_lands() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    assert!(bench.manager.is_running("cli"));
+    fn reports_unsaved(manager: &super::super::Manager) -> bool {
+        manager
+            .official_detail("cli")
+            .unwrap()
+            .problems
+            .iter()
+            .any(|p| p.contains("couldn't save plugin access"))
+    }
+    let grants = bench
+        .data
+        .join(super::super::grants::GRANTS_FOLDER)
+        .join(super::super::grants::GRANTS_FILE);
+    let saved = std::fs::read(&grants).unwrap();
+    std::fs::remove_file(&grants).unwrap();
+    std::fs::create_dir_all(grants.join("blocked")).unwrap();
+    let reviewed = bench.manager.official_detail("cli").unwrap().access_hash;
+    bench.manager.set_toggle(
+        "cli",
+        ardia_ui::plugins::disclosure::AccessToggle::Enabled,
+        false,
+        &reviewed,
+    );
+    assert!(reports_unsaved(&bench.manager));
+    bench.manager.discover();
+    assert!(
+        reports_unsaved(&bench.manager),
+        "a rediscovery with an unchanged plugin.json keeps the save failure"
+    );
+    std::fs::remove_dir_all(&grants).unwrap();
+    std::fs::write(&grants, saved).unwrap();
+    assert!(bench.manager.set_toggle(
+        "cli",
+        ardia_ui::plugins::disclosure::AccessToggle::Enabled,
+        true,
+        &reviewed,
+    ));
+    assert!(
+        !reports_unsaved(&bench.manager),
+        "a save that lands drops the save failure"
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
 fn command_line_migration_restores_control_unless_the_person_stopped_it() {
     for (control, stopped) in [(true, true), (false, false), (true, false)] {
         let _scope = crate::control_scope::ControlScope::isolated();

@@ -264,7 +264,7 @@ impl Manager {
             .map(|(id, entry)| Inspected {
                 id: id.clone(),
                 manifest: entry.found.manifest.as_ref().ok().cloned(),
-                problems: entry.problems.clone(),
+                problems: entry.problems(),
                 ctx: entry
                     .running
                     .as_ref()

@@ -14,6 +14,25 @@ impl AppCoordinator {
         }
     }
 
+    pub(super) fn webkit_document_committed(&self, tab: &TabId) {
+        self.clear_recorded_visit(tab);
+        if let Some(icon) = self.bridge.lock().tab_icons.get_mut(tab) {
+            icon.page = None;
+        }
+    }
+
+    pub(super) fn move_webkit_icon_with_its_document(&self, tab: &TabId, url: &str) {
+        if let Some(icon) = self
+            .bridge
+            .lock()
+            .tab_icons
+            .get_mut(tab)
+            .filter(|icon| icon.page.is_some())
+        {
+            icon.page = Some(url.to_owned());
+        }
+    }
+
     pub(super) fn webkit_icons(&self, tab: &TabId, icons: Vec<String>) {
         let icon = icons.into_iter().next();
         self.favicon_for_tab(tab.clone(), icon.clone());
@@ -134,7 +153,7 @@ mod tests {
         let (app, tab, engine_profile) = webkit_visit_app(url);
 
         app.note_webkit_visit(&tab, &committed(url, "Live"), false);
-        app.clear_recorded_visit(&tab);
+        app.webkit_document_committed(&tab);
         app.note_webkit_visit(&tab, &committed(url, "Live"), false);
         assert_eq!(visit_of_page(&app, &engine_profile, url).0, 2);
 
@@ -217,8 +236,16 @@ mod tests {
             Some(docs_icon.into())
         );
 
-        app.clear_recorded_visit(&tab);
+        let mut provisional = committed(sheets, "Doc");
+        provisional.committed_url = docs.to_owned();
+        navigate_and_visit(&app, &tab, &provisional);
+        app.webkit_document_committed(&tab);
         navigate_and_visit(&app, &tab, &committed(sheets, "Sheet"));
+        assert_eq!(
+            favicon_of_page(&app, &engine_profile, sheets),
+            None,
+            "a new document never records the icon of the page it replaced"
+        );
         app.webkit_icons(&tab, vec![sheets_icon.into()]);
         assert_eq!(
             favicon_of_page(&app, &engine_profile, sheets),

@@ -704,12 +704,7 @@ impl AppCoordinator {
             update.url = Some(nav.url.clone());
             self.forget_icon_left_behind(tab, &nav.url, &mut update);
             if listed.favicon.is_some() && update.favicon.is_none() {
-                self.bridge
-                    .lock()
-                    .tab_icons
-                    .entry(tab.clone())
-                    .or_default()
-                    .page = Some(nav.url.clone());
+                self.move_webkit_icon_with_its_document(tab, &nav.url);
             }
         }
         if nav.title.is_empty() || blank {
@@ -798,7 +793,7 @@ impl AppCoordinator {
                 self.note_document(&tab, PageEngine::Webkit);
                 self.note_document_committed_for_file_arms();
                 crate::control_events::note_webkit_commit(&tab);
-                self.clear_recorded_visit(&tab);
+                self.webkit_document_committed(&tab);
                 self.webkit_services_committed(&tab);
             }
             WebKitEvent::PendingLoadEnded => self.finish_webkit_load(&tab),

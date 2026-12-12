@@ -607,6 +607,14 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
             "{selector} with the right edge tiled"
         );
     }
+    for selector in ["resize-edge-top", "resize-edge-bottom"] {
+        let grip = browser.bounds(cx, selector).expect("drawn");
+        assert_eq!(
+            grip.right(),
+            size.width,
+            "{selector} runs to the tiled right edge, leaving no gap where its corner was"
+        );
+    }
 
     decorate(&browser, cx, gpui::Decorations::Server);
     for (selector, _) in RESIZE_EDGES {

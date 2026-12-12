@@ -63,7 +63,7 @@ pub fn resize_edges(window: &Window) -> Option<AnyElement> {
     ]
     .into_iter()
     .filter(|edge| !side(*edge))
-    .map(edge_grip);
+    .map(|edge| edge_grip(edge, tiling));
     Some(
         div()
             .absolute()
@@ -73,7 +73,8 @@ pub fn resize_edges(window: &Window) -> Option<AnyElement> {
     )
 }
 
-fn edge_grip(edge: ResizeEdge) -> AnyElement {
+fn edge_grip(edge: ResizeEdge, tiling: Tiling) -> AnyElement {
+    let end = |tiled: bool| px(if tiled { 0.0 } else { CORNER });
     let (selector, cursor) = match edge {
         ResizeEdge::Top => ("resize-edge-top", CursorStyle::ResizeUpDown),
         ResizeEdge::Bottom => ("resize-edge-bottom", CursorStyle::ResizeUpDown),
@@ -92,17 +93,25 @@ fn edge_grip(edge: ResizeEdge) -> AnyElement {
     };
     let grip = div().absolute().debug_selector(move || selector.into());
     let grip = match edge {
-        ResizeEdge::Top => grip.top_0().left(px(CORNER)).right(px(CORNER)).h(px(EDGE)),
+        ResizeEdge::Top => grip
+            .top_0()
+            .left(end(tiling.left))
+            .right(end(tiling.right))
+            .h(px(EDGE)),
         ResizeEdge::Bottom => grip
             .bottom_0()
-            .left(px(CORNER))
-            .right(px(CORNER))
+            .left(end(tiling.left))
+            .right(end(tiling.right))
             .h(px(EDGE)),
-        ResizeEdge::Left => grip.left_0().top(px(CORNER)).bottom(px(CORNER)).w(px(EDGE)),
+        ResizeEdge::Left => grip
+            .left_0()
+            .top(end(tiling.top))
+            .bottom(end(tiling.bottom))
+            .w(px(EDGE)),
         ResizeEdge::Right => grip
             .right_0()
-            .top(px(CORNER))
-            .bottom(px(CORNER))
+            .top(end(tiling.top))
+            .bottom(end(tiling.bottom))
             .w(px(EDGE)),
         ResizeEdge::TopLeft => grip.top_0().left_0().size(px(CORNER)),
         ResizeEdge::TopRight => grip.top_0().right_0().size(px(CORNER)),

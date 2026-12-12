@@ -133,6 +133,66 @@ utils:
                 has:
                   field: value
                   matches: scrutinee-locks
+  rebinds-item-from-elsewhere:
+    all:
+      - has:
+          field: pattern
+          matches: binds-item
+      - not:
+          has:
+            field: value
+            matches: binds-item
+      - not:
+          has:
+            field: value
+            matches: scrutinee-locks
+  condition-rebinds-item-elsewhere:
+    any:
+      - kind: let_condition
+        matches: rebinds-item-from-elsewhere
+      - kind: let_chain
+        has:
+          kind: let_condition
+          matches: rebinds-item-from-elsewhere
+  scope-rebinds-item-elsewhere:
+    any:
+      - kind: block
+        inside:
+          kind: if_expression
+          field: consequence
+          has:
+            field: condition
+            matches: condition-rebinds-item-elsewhere
+      - kind: block
+        inside:
+          kind: while_expression
+          field: body
+          has:
+            field: condition
+            matches: condition-rebinds-item-elsewhere
+      - kind: block
+        inside:
+          kind: for_expression
+          field: body
+          matches: rebinds-item-from-elsewhere
+      - all:
+          - kind: match_arm
+          - has:
+              field: pattern
+              matches: binds-item
+          - inside:
+              kind: match_block
+              inside:
+                kind: match_expression
+                all:
+                  - not:
+                      has:
+                        field: value
+                        matches: binds-item
+                  - not:
+                      has:
+                        field: value
+                        matches: scrutinee-locks
 rule:
   any:
     - all:
@@ -197,17 +257,19 @@ rule:
             inside:
               stopBy:
                 matches: locked-body-binds-item
-              follows:
-                stopBy: end
-                kind: let_declaration
-                all:
-                  - has:
-                      field: pattern
-                      matches: binds-item
-                  - not:
-                      has:
-                        field: value
-                        matches: binds-item
+              any:
+                - follows:
+                    stopBy: end
+                    kind: let_declaration
+                    all:
+                      - has:
+                          field: pattern
+                          matches: binds-item
+                      - not:
+                          has:
+                            field: value
+                            matches: binds-item
+                - matches: scope-rebinds-item-elsewhere
         - inside:
             stopBy:
               kind: closure_expression

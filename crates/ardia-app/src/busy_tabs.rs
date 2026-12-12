@@ -343,12 +343,7 @@ impl AppCoordinator {
 
     fn can_sleep_tab(&self, state: &BrowserState, tab: &Tab, shown: &HashSet<TabId>) -> bool {
         let asleep = matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
-            || self
-                .bridge
-                .lock()
-                .applied
-                .get(&tab.id)
-                .is_some_and(|applied| applied.asleep);
+            || self.bridge.lock().runtime(&tab.id).asleep();
         !tab.url.is_empty()
             && !asleep
             && self.engine_tab(&tab.id).is_some()

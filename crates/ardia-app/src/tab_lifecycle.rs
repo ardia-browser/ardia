@@ -514,10 +514,7 @@ fn is_awake_engine_tab(
 ) -> bool {
     state.tab(tab.as_str()).is_some_and(|listed| {
         !matches!(listed.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
-            && !bridge
-                .applied
-                .get(tab)
-                .is_some_and(|applied| applied.asleep)
+            && !bridge.runtime(tab).asleep()
     })
 }
 
@@ -1740,10 +1737,7 @@ impl AppCoordinator {
     ) -> TabSleepFacts {
         let bridge = self.bridge.lock();
         let book = &bridge.lifecycle;
-        let capturing = bridge
-            .media_access
-            .get(&tab.id)
-            .is_some_and(|access| access.camera || access.microphone || access.screen);
+        let capturing = bridge.runtime(&tab.id).capturing();
         let playing = book.audible.contains(&tab.id);
         let lowered = tab.url.to_ascii_lowercase();
         TabSleepFacts {
@@ -1917,12 +1911,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn mark_slept(&self, tab: &TabId) {
-        self.bridge
-            .lock()
-            .applied
-            .entry(tab.clone())
-            .or_default()
-            .asleep = true;
+        self.bridge.lock().runtime_mut(tab).applied_mut().asleep = true;
         self.suspend_media_for_discard(tab);
         self.dispatch_quietly(Action::SleepTabs {
             tabs: vec![tab.clone()],
@@ -2070,10 +2059,7 @@ impl AppCoordinator {
                 .get(&tab.id)
                 .is_some_and(|session| session.now.is_playing())
             || bridge.media.book.pip_open.contains(&tab.id)
-            || bridge
-                .media_access
-                .get(&tab.id)
-                .is_some_and(|access| access.camera || access.microphone || access.screen)
+            || bridge.runtime(&tab.id).capturing()
     }
 
     pub(crate) fn sleep_when_asked(
@@ -3323,14 +3309,14 @@ pub(crate) mod tests {
             .simulate_capture(engine_tab, true)
             .expect("capture");
         world.pump();
-        assert!(world.app.bridge.lock().media_access.contains_key(tab));
+        assert!(world.app.bridge.lock().runtime(tab).media_access.is_some());
         taken(consent.as_ref());
         world
             .engine
             .simulate_renderer_crash(engine_tab)
             .expect("crash");
         world.pump();
-        assert!(!world.app.bridge.lock().media_access.contains_key(tab));
+        assert!(world.app.bridge.lock().runtime(tab).media_access.is_none());
         assert_eq!(counted(consent.as_ref(), "capture_indicators_cleared"), 1);
         world
             .engine
@@ -3443,7 +3429,7 @@ pub(crate) mod tests {
         assert!(!bridge.media.frames.contains_key(tab));
         assert!(!bridge.media.book.pip_open.contains(tab));
         assert!(!bridge.media.pip_kinds.contains_key(tab));
-        assert!(!bridge.media_access.contains_key(tab));
+        assert!(bridge.runtime(tab).media_access.is_none());
         drop(bridge);
         assert!(
             world
@@ -3980,7 +3966,7 @@ pub(crate) mod tests {
         {
             let mut bridge = world.app.bridge.lock();
             for tab in &world.hidden {
-                bridge.applied.entry(tab.clone()).or_default().asleep = true;
+                bridge.runtime_mut(tab).applied_mut().asleep = true;
             }
         }
         world.app.lifecycle_tick_at(tight, None, t0);

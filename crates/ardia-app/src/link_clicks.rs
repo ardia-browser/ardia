@@ -284,11 +284,13 @@ impl AppCoordinator {
             ardia_engine::EngineEvent::TabWillClose { tab } => {
                 let listed = self.state_tab(*tab);
                 let state = self.store.snapshot();
-                self.bridge.lock().link_peeks.retain(|peek, at| {
-                    Some(peek) != listed.as_ref()
-                        && at.elapsed() <= BLOCKED_REDIRECT_WINDOW
-                        && state.tab(peek.as_str()).is_some_and(|t| t.live.peek)
-                });
+                for (peek, runtime) in &mut self.bridge.lock().tab_runtime {
+                    runtime.link_peek = runtime.link_peek.filter(|at| {
+                        Some(peek) != listed.as_ref()
+                            && at.elapsed() <= BLOCKED_REDIRECT_WINDOW
+                            && state.tab(peek.as_str()).is_some_and(|t| t.live.peek)
+                    });
+                }
                 return;
             }
             _ => return,
@@ -299,7 +301,12 @@ impl AppCoordinator {
         if !crate::content_blocker::is_blocked_page(url) {
             return;
         }
-        let opened = self.bridge.lock().link_peeks.remove(&listed);
+        let opened = self
+            .bridge
+            .lock()
+            .tab_runtime
+            .get_mut(&listed)
+            .and_then(|runtime| runtime.link_peek.take());
         if opened.is_none_or(|at| at.elapsed() > BLOCKED_REDIRECT_WINDOW) {
             return;
         }

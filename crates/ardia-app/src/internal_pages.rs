@@ -50,9 +50,9 @@ impl AppCoordinator {
         let underneath = self.engine_page(tab).is_some() && *page != InternalPage::NewTab;
         {
             let mut bridge = self.bridge.lock();
-            bridge.engine_new_tabs.remove(tab);
+            bridge.leave_engine_new_tab(tab);
             bridge.clear_tab_icon(tab);
-            bridge.theme_stale.remove(tab);
+            bridge.take_theme_stale(tab);
         }
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),
@@ -108,7 +108,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn shows_engine_new_tab(&self, tab: &TabId) -> bool {
-        self.bridge.lock().engine_new_tabs.contains(tab)
+        self.bridge.lock().runtime(tab).engine.new_tab
     }
 
     pub(crate) fn back_from_internal_page(&self, tab: &TabId) -> bool {

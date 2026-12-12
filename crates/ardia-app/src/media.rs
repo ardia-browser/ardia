@@ -193,12 +193,7 @@ impl AppCoordinator {
         let tab = {
             let bridge = self.bridge.lock();
             let tab = bridge.tabs.by_right(&engine_tab)?;
-            if bridge
-                .applied
-                .get(tab)
-                .is_some_and(|applied| applied.asleep)
-                || bridge.media.waiting_for_wake.contains(tab)
-            {
+            if bridge.runtime(tab).asleep() || bridge.media.waiting_for_wake.contains(tab) {
                 return None;
             }
             tab.clone()
@@ -427,7 +422,15 @@ impl AppCoordinator {
             media.pip_kinds.remove(tab);
             let pip = media.book.pip_open.contains(tab);
             let card = media.book.forget(tab);
-            (card, pip, bridge.media_access.remove(tab).is_some())
+            (
+                card,
+                pip,
+                bridge
+                    .tab_runtime
+                    .get_mut(tab)
+                    .and_then(|runtime| runtime.media_access.take())
+                    .is_some(),
+            )
         };
         if self
             .store
@@ -474,7 +477,11 @@ impl AppCoordinator {
             if !bridge.media.waiting_for_wake.remove(tab) {
                 return false;
             }
-            if let Some(applied) = bridge.applied.get_mut(tab) {
+            if let Some(applied) = bridge
+                .tab_runtime
+                .get_mut(tab)
+                .and_then(|runtime| runtime.engine.applied.as_mut())
+            {
                 applied.asleep = false;
             }
         }

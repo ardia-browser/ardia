@@ -303,8 +303,8 @@ fn the_pages_escape_closes_little_ardia_once_back_hides_its_ask_behind_a_new_tab
         .app
         .bridge
         .lock()
-        .back_to_new_tab
-        .insert(little.tab.clone());
+        .runtime_mut(&little.tab)
+        .back_to_new_tab = true;
     UiHost::go_back(little.app.as_ref(), little.tab.clone());
     settle(&little.app, cx);
     assert!(

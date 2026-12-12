@@ -625,7 +625,7 @@ impl AppCoordinator {
                     batch.add(listed, update);
                 }
                 self.flush_pages(batch);
-                self.bridge.lock().engine_new_tabs.remove(&tab);
+                self.bridge.lock().leave_engine_new_tab(&tab);
                 true
             }
             EngineEvent::DocumentCommitted { .. } => {
@@ -680,10 +680,10 @@ impl AppCoordinator {
                 .is_some_and(|listed| listed.url != info.committed_url);
             {
                 let mut bridge = self.bridge.lock();
-                bridge.engine_new_tabs.remove(tab);
+                bridge.leave_engine_new_tab(tab);
                 if moved {
                     bridge.clear_tab_icon(tab);
-                    bridge.theme_stale.remove(tab);
+                    bridge.take_theme_stale(tab);
                     drop(bridge);
                     self.clear_recorded_visit(tab);
                 }
@@ -722,9 +722,10 @@ impl AppCoordinator {
         };
         {
             let mut bridge = self.bridge.lock();
-            bridge.engine_new_tabs.insert(tab.clone());
+            let page = &mut bridge.runtime_mut(tab).engine;
+            page.new_tab = true;
+            page.theme_stale = false;
             bridge.clear_tab_icon(tab);
-            bridge.theme_stale.remove(tab);
         }
         self.clear_recorded_visit(tab);
         let page = ardia_ui::InternalPage::NewTab;
@@ -827,7 +828,7 @@ impl AppCoordinator {
             if self.page_script_tints(&tab, batch) {
                 return None;
             }
-            self.bridge.lock().theme_stale.remove(&tab);
+            self.bridge.lock().take_theme_stale(&tab);
         }
         let blank = matches!(event,
             EngineEvent::UrlChanged { url, .. } | EngineEvent::TitleChanged { title: url, .. }
@@ -862,7 +863,7 @@ impl AppCoordinator {
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
             && cfg!(target_os = "macos")
-            && self.bridge.lock().theme_stale.remove(&tab)
+            && self.bridge.lock().take_theme_stale(&tab)
         {
             update.theme_color = Some(None);
         }
@@ -1209,14 +1210,11 @@ impl AppCoordinator {
             EngineEvent::DevToolsChanged { tab, open, .. } => {
                 if let Some(state_tab) = self.state_tab(tab) {
                     let window = self.window_of(&state_tab);
-                    {
-                        let mut bridge = self.bridge.lock();
-                        if open {
-                            bridge.devtools_open.insert(state_tab);
-                        } else {
-                            bridge.devtools_open.remove(&state_tab);
-                        }
-                    }
+                    self.bridge
+                        .lock()
+                        .runtime_mut(&state_tab)
+                        .engine
+                        .devtools_open = open;
                     self.forget_devtools_view(tab);
                     if let Some(window) = window {
                         self.touch(window);
@@ -1351,11 +1349,10 @@ impl AppCoordinator {
                 if let Some(tab) = self.engine_media_tab(tab) {
                     let mut bridge = self.bridge.lock();
                     let any = access.camera || access.microphone || access.screen;
-                    let changed = if any {
-                        bridge.media_access.insert(tab, access) != Some(access)
-                    } else {
-                        bridge.media_access.remove(&tab).is_some()
-                    };
+                    let access = any.then_some(access);
+                    let changed =
+                        std::mem::replace(&mut bridge.runtime_mut(&tab).media_access, access)
+                            != access;
                     drop(bridge);
                     if changed {
                         self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
@@ -3141,9 +3138,8 @@ impl AppCoordinator {
         if !muted {
             self.bridge
                 .lock()
-                .applied
-                .entry(state_tab.clone())
-                .or_default()
+                .runtime_mut(&state_tab)
+                .applied_mut()
                 .muted = false;
         }
         self.dispatch_quietly(Action::UpdatePage {
@@ -3164,7 +3160,11 @@ impl AppCoordinator {
         update: PageUpdate,
     ) -> Option<Option<(TabId, PageUpdate)>> {
         let mut bridge = self.bridge.lock();
-        if let Some(kept) = bridge.new_tab_shown.get_mut(tab) {
+        if let Some(kept) = bridge
+            .tab_runtime
+            .get_mut(tab)
+            .and_then(|runtime| runtime.new_tab_shown.as_mut())
+        {
             match event {
                 EngineEvent::UrlChanged { url, .. } => kept.0 = url.clone(),
                 EngineEvent::TitleChanged { title, .. }
@@ -3182,7 +3182,7 @@ impl AppCoordinator {
                 .tab(tab.as_str())
                 .is_some_and(|listed| listed.url.is_empty() && !listed.live.peek)
         {
-            bridge.back_to_new_tab.insert(tab.clone());
+            bridge.runtime_mut(tab).back_to_new_tab = true;
         }
         let _ = update;
         None
@@ -3211,7 +3211,7 @@ impl AppCoordinator {
             .tab(tab.as_str())
             .is_some_and(|listed| listed.live.theme_color.is_some());
         if had_theme {
-            self.bridge.lock().theme_stale.insert(tab.clone());
+            self.bridge.lock().runtime_mut(tab).engine.theme_stale = true;
         }
     }
 
@@ -3222,7 +3222,7 @@ impl AppCoordinator {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
             return;
         };
-        self.bridge.lock().theme_stale.remove(&state_tab);
+        self.bridge.lock().take_theme_stale(&state_tab);
         let color = value
             .get("color")
             .and_then(serde_json::Value::as_str)
@@ -3252,23 +3252,17 @@ impl AppCoordinator {
             return;
         };
         let hides = self.store.snapshot().settings.hide_toolbar_while_scrolling;
-        let changed = {
-            let mut bridge = self.bridge.lock();
-            if down && hides {
-                let hidden = bridge.scrolled_down.insert(state_tab.clone());
-                if hidden {
-                    crate::telemetry_events::note_toolbar_hidden(state_tab.as_str());
-                }
-                hidden
+        let hidden = down && hides;
+        let was_hidden = std::mem::replace(
+            &mut self.bridge.lock().runtime_mut(&state_tab).scrolled_down,
+            hidden,
+        );
+        if hidden != was_hidden {
+            if hidden {
+                crate::telemetry_events::note_toolbar_hidden(state_tab.as_str());
             } else {
-                let shown = bridge.scrolled_down.remove(&state_tab);
-                if shown {
-                    crate::telemetry_events::note_toolbar_shown(state_tab.as_str());
-                }
-                shown
+                crate::telemetry_events::note_toolbar_shown(state_tab.as_str());
             }
-        };
-        if changed {
             self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
         }
     }
@@ -3294,9 +3288,8 @@ impl AppCoordinator {
         };
         self.bridge
             .lock()
-            .applied
-            .entry(state_tab.clone())
-            .or_default()
+            .runtime_mut(&state_tab)
+            .applied_mut()
             .zoom = zoom;
         let differs = self
             .store
@@ -3565,7 +3558,7 @@ impl AppCoordinator {
                 self.mark_slept(&tab);
             }
             let engine_new_tab = is_chromium_new_tab_page(&info.url);
-            let left_new_tab = !engine_new_tab && self.bridge.lock().engine_new_tabs.remove(&tab);
+            let left_new_tab = !engine_new_tab && self.bridge.lock().leave_engine_new_tab(&tab);
             let app_page = !left_new_tab && self.internal_page_of(&tab).is_some();
             if engine_new_tab {
                 self.arrive_on_engine_new_tab(&tab, &info);

@@ -1109,7 +1109,7 @@ impl<'a> PanelProbe<'a> {
         }
     }
 
-    fn hit_edge(&self, cx: &TestAppContext, right: bool, top: bool, case: &str) {
+    fn hit_edge(&self, cx: &mut TestAppContext, right: bool, top: bool, case: &str) {
         let b = self.browser.bounds(cx, "page").expect("page");
         let hits = |x, y| {
             cx.hit_test_native_view(self.browser.handle.into(), point(x, y))
@@ -1276,7 +1276,7 @@ fn check_devtools_docking(
         b.act(cx, Action::ToggleSidebar { window });
         b.redraw(cx);
     };
-    let psize = |cx: &TestAppContext| {
+    let psize = |cx: &mut TestAppContext| {
         let s = b.bounds(cx, "page").expect("page").size;
         (f32::from(s.width).into(), f32::from(s.height).into())
     };

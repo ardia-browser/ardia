@@ -1750,6 +1750,20 @@ impl AppCoordinator {
             _ => None,
         };
         let arranged = self.arrangement_before(&action);
+        if let Action::ActivateTab { tab } = &action {
+            let state = self.store.snapshot();
+            if let Some(target) = state.tab(tab.as_str())
+                && !target.live.peek
+                && let Some(from) = state.active_tab(target.window_id.as_str())
+                && from.id != *tab
+            {
+                let now = self.clock_now();
+                self.bridge
+                    .lock()
+                    .strip_follow
+                    .clicked(&target.window_id, &from.id, tab, now);
+            }
+        }
         let outcome = self.store.dispatch(action)?;
         if let Some(before) = arranged {
             self.remember_move(before);

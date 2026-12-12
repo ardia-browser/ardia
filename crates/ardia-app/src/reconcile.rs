@@ -1410,7 +1410,6 @@ impl AppCoordinator {
                 if let Some(previous) = current {
                     self.cancel_scroll_for_engine_tab(previous);
                 }
-                let now = std::time::Instant::now();
                 let can_wake = current.is_some()
                     && window
                         .active_tab()
@@ -1438,7 +1437,6 @@ impl AppCoordinator {
                         engine_tab,
                         window.active_tab(),
                         current,
-                        now,
                     );
                     profile_page_shown = shown;
                 }
@@ -1501,7 +1499,6 @@ impl AppCoordinator {
         tabs_shown
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn activate_engine_tab(
         &self,
         window_id: &WindowId,
@@ -1510,8 +1507,8 @@ impl AppCoordinator {
         engine_tab: EngineTabId,
         active_tab: Option<&TabId>,
         current: Option<EngineTabId>,
-        now: std::time::Instant,
     ) -> bool {
+        let now = self.clock_now();
         self.bridge
             .lock()
             .strip_follow
@@ -1698,7 +1695,6 @@ impl AppCoordinator {
             pending.1,
             Some(&pending.2),
             pending.3,
-            std::time::Instant::now(),
         );
         if shown {
             self.bridge.lock().profile_switch_refocus.remove(window_id);

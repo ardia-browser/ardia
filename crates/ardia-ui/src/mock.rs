@@ -15,8 +15,8 @@ use gpui::{AnyWindowHandle, Image};
 use parking_lot::Mutex;
 
 use crate::host::{
-    CastCommand, ClearBrowsingData, Confirmation, HostTabView, ImportCommand, NativeMenuItem,
-    PageCommand, PageEngineCommand, UiHost, UpdateCommand, UtilityWindowKind,
+    CastCommand, ClearBrowsingData, Confirmation, HostCommand, HostTabView, ImportCommand,
+    NativeMenuItem, PageCommand, PageEngineCommand, UiHost, UpdateCommand, UtilityWindowKind,
 };
 use crate::host_data::{
     CastDeviceState, CastPanel, ExtensionItem, ExtensionList, ExtensionPopupView, HostSignal,
@@ -1282,6 +1282,106 @@ impl MockUiHost {
     }
 }
 
+impl MockUiHost {
+    fn navigate(&self, window: WindowId, tab: TabId, input: String) {
+        self.record(HostCall::Navigate {
+            window,
+            tab: tab.clone(),
+            input: input.clone(),
+        });
+        self.act(Action::Navigate {
+            tab: tab.clone(),
+            input,
+        });
+        let pending = self.store.read(|state| {
+            state
+                .tab(tab.as_str())
+                .and_then(|t| t.live.navigation.clone())
+        });
+        if let Some(url) = pending {
+            self.act(Action::UpdatePage {
+                tab,
+                update: PageUpdate {
+                    url: Some(url),
+                    loading: Some(false),
+                    progress: Some(1.0),
+                    ..PageUpdate::default()
+                },
+            });
+        }
+    }
+
+    fn zoom_step(&self, tab: TabId, direction: i32) {
+        self.record(HostCall::ZoomStep {
+            tab: tab.clone(),
+            direction,
+        });
+        let (current, default) = self.store.read(|state| {
+            (
+                state.tab(tab.as_str()).map_or(1.0, |t| t.zoom),
+                state.settings.page_zoom(),
+            )
+        });
+        let zoom = if direction == 0 {
+            default
+        } else {
+            zoom_after(current, direction)
+        };
+        self.act(Action::SetZoom { tab, zoom });
+    }
+
+    fn find_in_page(&self, tab: TabId, query: String, forward: bool) {
+        self.record(HostCall::Find {
+            tab: tab.clone(),
+            query: query.clone(),
+            forward,
+        });
+        let count = self.recorded.lock().find_matches;
+        let find = self
+            .store
+            .read(|state| state.tab(tab.as_str()).map(|t| t.live.find.clone()));
+        if let Some(find) = find {
+            let active = if count == 0 {
+                0
+            } else if find.query == query && find.count.is_some() {
+                if forward {
+                    find.active % count + 1
+                } else if find.active <= 1 {
+                    count
+                } else {
+                    find.active - 1
+                }
+            } else {
+                1
+            };
+            self.act(Action::SetFind {
+                tab,
+                find: FindState {
+                    open: true,
+                    query,
+                    count: Some(count),
+                    active,
+                    replace: find.replace,
+                },
+            });
+        }
+    }
+
+    fn toggle_open_when_done(&self, download_id: String) {
+        self.record(HostCall::OpenWhenDone(download_id.clone()));
+        let mut recorded = self.recorded.lock();
+        if let Some(at) = recorded
+            .open_when_done
+            .iter()
+            .position(|id| *id == download_id)
+        {
+            recorded.open_when_done.remove(at);
+        } else {
+            recorded.open_when_done.push(download_id);
+        }
+    }
+}
+
 impl UiHost for MockUiHost {
     fn watch_sidebar_edge(
         &self,
@@ -1642,21 +1742,6 @@ impl UiHost for MockUiHost {
         self.media.lock().session(tab_id).cloned()
     }
 
-    fn media_action(&self, tab_id: TabId, action: crate::media::session::MediaAction) {
-        self.media
-            .lock()
-            .action(&tab_id, action, crate::media::mini_player::now_ms());
-        self.record(HostCall::MediaAction {
-            tab: tab_id,
-            action,
-        });
-    }
-
-    fn dismiss_player(&self, tab_id: TabId) {
-        self.media.lock().dismiss(&tab_id);
-        self.record(HostCall::DismissPlayer(tab_id));
-    }
-
     fn display_request(&self, tab_id: &TabId) -> Option<crate::media::share::DisplayRequest> {
         self.display.lock().get(tab_id).cloned()
     }
@@ -1786,6 +1871,118 @@ impl UiHost for MockUiHost {
         self.act(action);
     }
 
+    fn send(&self, cmd: HostCommand) {
+        match cmd {
+            HostCommand::SleepTabsFromMenu(tabs) => self.dispatch(Action::SleepTabs { tabs }),
+            HostCommand::Navigate(window, tab, input) => self.navigate(window, tab, input),
+            HostCommand::GoBack(tab) => self.record(HostCall::Back(tab)),
+            HostCommand::GoForward(tab) => self.record(HostCall::Forward(tab)),
+            HostCommand::Reload(tab, ignore_cache) => self.record(HostCall::Reload {
+                tab,
+                hard: ignore_cache,
+            }),
+            HostCommand::StopLoading(tab) => self.record(HostCall::Stop(tab)),
+            HostCommand::RecoverCrashedPage(tab) => {
+                self.record(HostCall::Reload { tab, hard: false })
+            }
+            HostCommand::SetMuted(tab, muted) => {
+                self.record(HostCall::Mute {
+                    tab: tab.clone(),
+                    muted,
+                });
+                self.act(Action::SetMuted { tab, muted });
+            }
+            HostCommand::SetZoom(tab, factor) => {
+                self.record(HostCall::Zoom {
+                    tab: tab.clone(),
+                    factor,
+                });
+                self.act(Action::SetZoom { tab, zoom: factor });
+            }
+            HostCommand::ZoomStep(tab, direction) => self.zoom_step(tab, direction),
+            HostCommand::FindInPage {
+                tab,
+                query,
+                forward,
+            } => self.find_in_page(tab, query, forward),
+            HostCommand::ReplaceInPage {
+                tab,
+                query,
+                replacement,
+                all,
+            } => self.record(HostCall::Replace {
+                tab,
+                query,
+                replacement,
+                all,
+            }),
+            HostCommand::StopFinding(tab) => self.record(HostCall::StopFinding(tab)),
+            HostCommand::ToggleDevTools(tab) => self.record(HostCall::DevTools(tab)),
+            HostCommand::ShowDevToolsPanel(tab, panel) => {
+                self.record(HostCall::DevToolsPanel(tab, panel))
+            }
+            HostCommand::EnterPip(tab) | HostCommand::ToggleMediaPip(tab) => {
+                self.record(HostCall::Pip(tab))
+            }
+            HostCommand::Media(tab, action) => {
+                self.media
+                    .lock()
+                    .action(&tab, action, crate::media::mini_player::now_ms());
+                self.record(HostCall::MediaAction { tab, action });
+            }
+            HostCommand::DismissPlayer(tab) => {
+                self.media.lock().dismiss(&tab);
+                self.record(HostCall::DismissPlayer(tab));
+            }
+            HostCommand::ShareTab(tab) => self.record(HostCall::Share(tab)),
+            HostCommand::CopyScreenshot(tab) => self.record(HostCall::CopyScreenshot(tab)),
+            HostCommand::Download(id, command) => self.record(HostCall::Download { id, command }),
+            HostCommand::OpenDownload(path) => self.record(HostCall::OpenDownload(path)),
+            HostCommand::ToggleOpenWhenDone(id) => self.toggle_open_when_done(id),
+            HostCommand::RevealPath(path) => self.record(HostCall::Reveal(path)),
+            HostCommand::OpenPath(path) => self.record(HostCall::OpenPath(path)),
+            HostCommand::OpenFile(window) => self.record(HostCall::OpenFile(window)),
+            HostCommand::ResolvePermission {
+                request,
+                result,
+                remember,
+            } => self.record(HostCall::Permission {
+                request,
+                result,
+                remember,
+            }),
+            HostCommand::ResolvePasswordPrompt {
+                tab,
+                action,
+                username,
+                ..
+            } => self.record(HostCall::Password {
+                tab,
+                action,
+                username,
+            }),
+            HostCommand::ResolveAutofillPrompt {
+                tab,
+                prompt,
+                action,
+            } => self.record(HostCall::Autofill {
+                tab,
+                prompt,
+                action,
+            }),
+            HostCommand::Page(tab, command) => self.record(HostCall::PageCommand { tab, command }),
+            HostCommand::JumpToSelection(tab) => self.record(HostCall::JumpToSelection(tab)),
+            HostCommand::RefreshSitePanel(tab) => self.record(HostCall::RefreshSitePanel(tab)),
+            HostCommand::SiteAnswer(tab, answer) => self.record(HostCall::SiteAnswer(tab, answer)),
+            HostCommand::ToggleReader(tab) => self.record(HostCall::ToggleReader(tab)),
+            HostCommand::ClearSiteData(_)
+            | HostCommand::ExitPageFullScreen(_)
+            | HostCommand::RunBookmarklet(..)
+            | HostCommand::GoToOffset(..)
+            | HostCommand::ResolveUnresponsive(..) => {}
+        }
+    }
+
     fn note_typed_navigation(&self, tab: &TabId, url: &str) {
         self.record(HostCall::TypedNavigation {
             tab: tab.clone(),
@@ -1799,154 +1996,6 @@ impl UiHost for MockUiHost {
 
     fn is_launch_card(&self, tab: &TabId) -> bool {
         self.recorded.lock().launch_cards.contains(tab)
-    }
-
-    fn navigate(&self, window: WindowId, tab: TabId, input: String) {
-        self.record(HostCall::Navigate {
-            window,
-            tab: tab.clone(),
-            input: input.clone(),
-        });
-        self.act(Action::Navigate {
-            tab: tab.clone(),
-            input,
-        });
-        let pending = self.store.read(|state| {
-            state
-                .tab(tab.as_str())
-                .and_then(|t| t.live.navigation.clone())
-        });
-        if let Some(url) = pending {
-            self.act(Action::UpdatePage {
-                tab,
-                update: PageUpdate {
-                    url: Some(url),
-                    loading: Some(false),
-                    progress: Some(1.0),
-                    ..PageUpdate::default()
-                },
-            });
-        }
-    }
-
-    fn go_back(&self, tab: TabId) {
-        self.record(HostCall::Back(tab));
-    }
-
-    fn go_forward(&self, tab: TabId) {
-        self.record(HostCall::Forward(tab));
-    }
-
-    fn reload(&self, tab: TabId, ignore_cache: bool) {
-        self.record(HostCall::Reload {
-            tab,
-            hard: ignore_cache,
-        });
-    }
-
-    fn stop_loading(&self, tab: TabId) {
-        self.record(HostCall::Stop(tab));
-    }
-
-    fn set_muted(&self, tab: TabId, muted: bool) {
-        self.record(HostCall::Mute {
-            tab: tab.clone(),
-            muted,
-        });
-        self.act(Action::SetMuted { tab, muted });
-    }
-
-    fn set_zoom(&self, tab: TabId, factor: f64) {
-        self.record(HostCall::Zoom {
-            tab: tab.clone(),
-            factor,
-        });
-        self.act(Action::SetZoom { tab, zoom: factor });
-    }
-
-    fn zoom_step(&self, tab: TabId, direction: i32) {
-        self.record(HostCall::ZoomStep {
-            tab: tab.clone(),
-            direction,
-        });
-        let (current, default) = self.store.read(|state| {
-            (
-                state.tab(tab.as_str()).map_or(1.0, |t| t.zoom),
-                state.settings.page_zoom(),
-            )
-        });
-        let zoom = if direction == 0 {
-            default
-        } else {
-            zoom_after(current, direction)
-        };
-        self.act(Action::SetZoom { tab, zoom });
-    }
-
-    fn find_in_page(&self, tab: TabId, query: String, forward: bool) {
-        self.record(HostCall::Find {
-            tab: tab.clone(),
-            query: query.clone(),
-            forward,
-        });
-        let count = self.recorded.lock().find_matches;
-        let find = self
-            .store
-            .read(|state| state.tab(tab.as_str()).map(|t| t.live.find.clone()));
-        if let Some(find) = find {
-            let active = if count == 0 {
-                0
-            } else if find.query == query && find.count.is_some() {
-                if forward {
-                    find.active % count + 1
-                } else if find.active <= 1 {
-                    count
-                } else {
-                    find.active - 1
-                }
-            } else {
-                1
-            };
-            self.act(Action::SetFind {
-                tab,
-                find: FindState {
-                    open: true,
-                    query,
-                    count: Some(count),
-                    active,
-                    replace: find.replace,
-                },
-            });
-        }
-    }
-
-    fn stop_finding(&self, tab: TabId) {
-        self.record(HostCall::StopFinding(tab));
-    }
-
-    fn replace_in_page(&self, tab: TabId, query: String, replacement: String, all: bool) {
-        self.record(HostCall::Replace {
-            tab,
-            query,
-            replacement,
-            all,
-        });
-    }
-
-    fn toggle_devtools(&self, tab: TabId) {
-        self.record(HostCall::DevTools(tab));
-    }
-
-    fn enter_pip(&self, tab: TabId) {
-        self.record(HostCall::Pip(tab));
-    }
-
-    fn share_tab(&self, tab: TabId) {
-        self.record(HostCall::Share(tab));
-    }
-
-    fn copy_screenshot(&self, tab: TabId) {
-        self.record(HostCall::CopyScreenshot(tab));
     }
 
     #[cfg(test)]
@@ -2054,47 +2103,6 @@ impl UiHost for MockUiHost {
             self.store
                 .read(|state| state.tab(tab_id.as_str()).and_then(|t| t.live.icon_theme))
         })
-    }
-
-    fn download_command(&self, download_id: String, command: DownloadCommand) {
-        self.record(HostCall::Download {
-            id: download_id,
-            command,
-        });
-    }
-
-    fn reveal_path(&self, path: String) {
-        self.record(HostCall::Reveal(path));
-    }
-
-    fn resolve_permission(&self, request_id: String, result: PermissionResult, remember: bool) {
-        self.record(HostCall::Permission {
-            request: request_id,
-            result,
-            remember,
-        });
-    }
-
-    fn resolve_password_prompt(
-        &self,
-        tab_id: TabId,
-        action: PasswordPromptAction,
-        username: Option<String>,
-        _password: Option<String>,
-    ) {
-        self.record(HostCall::Password {
-            tab: tab_id,
-            action,
-            username,
-        });
-    }
-
-    fn resolve_autofill_prompt(&self, tab_id: TabId, prompt_id: i64, action: AutofillPromptAction) {
-        self.record(HostCall::Autofill {
-            tab: tab_id,
-            prompt: prompt_id,
-            action,
-        });
     }
 
     fn extension_command(&self, command: crate::host::ExtensionCommand) {
@@ -2563,10 +2571,6 @@ impl UiHost for MockUiHost {
         self.recorded.lock().page_favicons.get(url).cloned()
     }
 
-    fn open_file(&self, window_id: WindowId) {
-        self.record(HostCall::OpenFile(window_id));
-    }
-
     fn settings_value(
         &self,
         query: &crate::settings::data::SettingsQuery,
@@ -2729,14 +2733,6 @@ impl UiHost for MockUiHost {
         reply
     }
 
-    fn open_path(&self, path: String) {
-        self.record(HostCall::OpenPath(path));
-    }
-
-    fn open_download(&self, path: String) {
-        self.record(HostCall::OpenDownload(path));
-    }
-
     fn move_to_trash(
         &self,
         request: ardia_state::downloads::TrashRequest,
@@ -2755,39 +2751,10 @@ impl UiHost for MockUiHost {
             .any(|id| id == download_id)
     }
 
-    fn toggle_open_when_done(&self, download_id: String) {
-        self.record(HostCall::OpenWhenDone(download_id.clone()));
-        let mut recorded = self.recorded.lock();
-        if let Some(at) = recorded
-            .open_when_done
-            .iter()
-            .position(|id| *id == download_id)
-        {
-            recorded.open_when_done.remove(at);
-        } else {
-            recorded.open_when_done.push(download_id);
-        }
-    }
-
-    fn show_devtools_panel(&self, tab_id: TabId, panel: crate::host::DevToolsPanel) {
-        self.record(HostCall::DevToolsPanel(tab_id, panel));
-    }
-
-    fn jump_to_selection(&self, tab_id: TabId) {
-        self.record(HostCall::JumpToSelection(tab_id));
-    }
-
     fn run_app_command(&self, window_id: WindowId, command: &str) {
         self.record(HostCall::AppCommand {
             window: window_id,
             command: command.to_owned(),
-        });
-    }
-
-    fn page_command(&self, tab_id: TabId, command: PageCommand) {
-        self.record(HostCall::PageCommand {
-            tab: tab_id,
-            command,
         });
     }
 
@@ -2802,10 +2769,6 @@ impl UiHost for MockUiHost {
 
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {
         self.recorded.lock().installed_apps.get(tab_id).cloned()
-    }
-
-    fn toggle_reader(&self, tab_id: TabId) {
-        self.record(HostCall::ToggleReader(tab_id));
     }
 
     fn page_engine_command(&self, command: PageEngineCommand) {
@@ -2845,10 +2808,6 @@ impl UiHost for MockUiHost {
             .unwrap_or_default()
     }
 
-    fn refresh_site_panel(&self, tab_id: TabId) {
-        self.record(HostCall::RefreshSitePanel(tab_id));
-    }
-
     fn translate_view(&self, tab_id: &TabId) -> crate::site::model::TranslateView {
         self.recorded
             .lock()
@@ -2856,10 +2815,6 @@ impl UiHost for MockUiHost {
             .get(tab_id)
             .map(|panel| panel.translate.clone())
             .unwrap_or_default()
-    }
-
-    fn site_answer(&self, tab_id: TabId, answer: crate::site::SiteAnswer) {
-        self.record(HostCall::SiteAnswer(tab_id, answer));
     }
 
     fn page_selection(&self, tab_id: &TabId) -> Option<crate::site::model::PageSelection> {
@@ -2934,6 +2889,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn host_commands_preserve_recovery_and_player_fallbacks() {
+        let mock = MockUiHost::fresh();
+        let host: &dyn UiHost = mock.as_ref();
+        let tab = TabId::from("tab");
+        host.send(HostCommand::Reload(tab.clone(), true));
+        host.send(HostCommand::RecoverCrashedPage(tab.clone()));
+        host.send(HostCommand::ToggleMediaPip(tab.clone()));
+        assert_eq!(
+            mock.calls(),
+            vec![
+                HostCall::Reload {
+                    tab: tab.clone(),
+                    hard: true
+                },
+                HostCall::Reload {
+                    tab: tab.clone(),
+                    hard: false
+                },
+                HostCall::Pip(tab),
+            ]
+        );
+    }
+
+    #[test]
     fn zoom_steps_and_mock_host_updates() {
         assert_eq!(zoom_after(1.0, 1), 1.1);
         assert_eq!(zoom_after(1.0, -1), 0.9);
@@ -2950,9 +2929,13 @@ mod tests {
             .store()
             .read(|s| s.active_tab(window.as_str()).map(|t| t.id.clone()))
             .expect("a tab");
-        host.zoom_step(tab.clone(), 1);
-        host.set_muted(tab.clone(), true);
-        host.find_in_page(tab.clone(), "ardia".into(), true);
+        host.send(HostCommand::ZoomStep(tab.clone(), 1));
+        host.send(HostCommand::SetMuted(tab.clone(), true));
+        host.send(HostCommand::FindInPage {
+            tab: tab.clone(),
+            query: "ardia".into(),
+            forward: true,
+        });
         let state = host.store().snapshot();
         let shown = state.tab(tab.as_str()).expect("the tab");
         assert_eq!(

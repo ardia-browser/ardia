@@ -1258,7 +1258,7 @@ fn pip_tile(c: &Chrome, tab: &ardia_state::TabId, pip: bool) -> AnyElement {
     )
     .on_click(move |_, window, cx| {
         crate::press_telemetry::note_hover_card_press(false);
-        host.toggle_media_pip(id.clone());
+        host.send(crate::HostCommand::ToggleMediaPip(id.clone()));
         dismiss(&window_key, window, cx);
     })
     .into_any_element()

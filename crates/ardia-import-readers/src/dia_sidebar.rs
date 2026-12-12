@@ -59,7 +59,7 @@ struct Group {
     color: Option<String>,
 }
 
-pub(crate) fn read(db: &Snapshot, profile_id: &str) -> Result<DiaSidebar, String> {
+pub fn read(db: &Snapshot, profile_id: &str) -> Result<DiaSidebar, String> {
     if !db.table_exists("nodes") {
         return Err("Dia's sidebar file has no tabs".into());
     }
@@ -509,7 +509,7 @@ pub(crate) mod database {
 
     fn read_file(file: &Path, limit: usize) -> Result<Option<FileRead>, String> {
         let name = name_of(file);
-        let (handle, meta) = match crate::import_readers::open_regular(file) {
+        let (handle, meta) = match crate::open_regular(file) {
             Ok(opened) => opened,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("Couldn't read {name}: {e}")),
@@ -529,7 +529,7 @@ pub(crate) mod database {
     }
 
     fn unchanged(file: &Path, read: &FileRead) -> bool {
-        let Ok((mut handle, meta)) = crate::import_readers::open_regular(file) else {
+        let Ok((mut handle, meta)) = crate::open_regular(file) else {
             return false;
         };
         if state_of(&meta) != read.state {
@@ -705,14 +705,14 @@ pub(crate) mod database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     fn profile() -> PathBuf {
         fixture("home/Library/Application Support/Dia/User Data/Default")
     }
 
-    fn root_key() -> crate::import_readers::chromium_secrets::Key {
-        crate::import_readers::chromium_secrets::derive_key(b"ardia-fixture-secret")
+    fn root_key() -> crate::chromium_secrets::Key {
+        crate::chromium_secrets::derive_key(b"ardia-fixture-secret")
     }
 
     fn key() -> [u8; 32] {
@@ -773,7 +773,7 @@ mod tests {
 
     #[test]
     fn a_wrong_key_or_another_profiles_label_does_not_open() {
-        let wrong_root = crate::import_readers::chromium_secrets::derive_key(b"some-other-secret");
+        let wrong_root = crate::chromium_secrets::derive_key(b"some-other-secret");
         for wrong in [
             database::key(wrong_root.root_bytes(), "profile/Default/tabs"),
             database::key(root_key().root_bytes(), "profile/Profile 2/tabs"),

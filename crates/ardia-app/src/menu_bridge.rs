@@ -8,7 +8,7 @@ use ardia_state::windows::{
 };
 use ardia_state::{BrowserState, EntryId, ProfileId, TabId, WindowId};
 use ardia_ui::pages::PageKind;
-use ardia_ui::{PageCommand, UiHost, UtilityWindowKind};
+use ardia_ui::{HostCommand, PageCommand, UiHost, UtilityWindowKind};
 use serde_json::Value;
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
@@ -900,23 +900,23 @@ impl AppCoordinator {
                     .map(|()| CommandOutcome::Ran)
             }
             BridgeCommand::App(Command::Reload) => {
-                self.reload(need_tab()?, false);
+                self.send(HostCommand::Reload(need_tab()?, false));
                 ran
             }
             BridgeCommand::App(Command::ForceReload) => {
-                self.reload(need_tab()?, true);
+                self.send(HostCommand::Reload(need_tab()?, true));
                 ran
             }
             BridgeCommand::App(Command::Stop) => {
-                self.stop_loading(need_tab()?);
+                self.send(HostCommand::StopLoading(need_tab()?));
                 ran
             }
             BridgeCommand::App(Command::Back) => {
-                self.go_back(need_tab()?);
+                self.send(HostCommand::GoBack(need_tab()?));
                 ran
             }
             BridgeCommand::App(Command::Forward) => {
-                self.go_forward(need_tab()?);
+                self.send(HostCommand::GoForward(need_tab()?));
                 ran
             }
             BridgeCommand::App(cmd @ (Command::InspectElements | Command::JavaScriptConsole)) => {
@@ -943,7 +943,7 @@ impl AppCoordinator {
                     .map_err(|e| e.to_string())
             }
             BridgeCommand::App(Command::ToggleDevTools) => {
-                self.toggle_devtools(need_tab()?);
+                self.send(HostCommand::ToggleDevTools(need_tab()?));
                 ran
             }
             BridgeCommand::App(Command::FindInPage) => {
@@ -967,7 +967,11 @@ impl AppCoordinator {
                     .map(|t| t.live.find.query.clone())
                     .filter(|query| !query.is_empty())
                     .ok_or("there's nothing to find")?;
-                self.find_in_page(tab, query, cmd == Command::FindNext);
+                self.send(HostCommand::FindInPage {
+                    tab,
+                    query,
+                    forward: cmd == Command::FindNext,
+                });
                 ran
             }
             BridgeCommand::App(cmd @ (Command::ZoomIn | Command::ZoomOut | Command::ZoomReset))
@@ -978,7 +982,7 @@ impl AppCoordinator {
                     Command::ZoomOut => -1,
                     _ => 0,
                 };
-                self.zoom_step(need_tab()?, direction);
+                self.send(HostCommand::ZoomStep(need_tab()?, direction));
                 ran
             }
             BridgeCommand::App(
@@ -1014,7 +1018,7 @@ impl AppCoordinator {
                 ran
             }
             BridgeCommand::App(Command::Share) => {
-                self.share_tab(need_tab()?);
+                self.send(HostCommand::ShareTab(need_tab()?));
                 ran
             }
             BridgeCommand::App(cmd @ (Command::CopyUrl | Command::CopyUrlAsMarkdown)) => {

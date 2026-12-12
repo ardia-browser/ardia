@@ -523,7 +523,7 @@ pub fn load_export(path: &Path) -> Result<SafariData, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     #[test]
     fn direct_bookmarks_keep_roles_titles_and_reading_list_dates() {

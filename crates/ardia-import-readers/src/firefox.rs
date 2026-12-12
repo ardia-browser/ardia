@@ -547,9 +547,7 @@ pub fn load_session(profile: &Path) -> Result<OpenTabs, String> {
     let file = session_file(profile).ok_or_else(|| {
         session_problem(profile).unwrap_or_else(|| "No session store in this profile".to_owned())
     })?;
-    let data =
-        crate::import_readers::read_regular(&file, crate::import_readers::PROFILE_FILE_BYTES)
-            .map_err(|e| e.to_string())?;
+    let data = crate::read_regular(&file, crate::PROFILE_FILE_BYTES).map_err(|e| e.to_string())?;
     session(&decompress_mozlz4(&data)?)
 }
 
@@ -571,7 +569,7 @@ pub(crate) fn mozlz4(json: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     #[test]
     fn cookies_are_read_in_memory_with_their_unflushed_wal() {
@@ -584,7 +582,7 @@ mod tests {
              INSERT INTO moz_cookies VALUES ('.example.com', 'checkpointed', 'one', '/', 0, '');\
              PRAGMA wal_checkpoint(TRUNCATE);\
              INSERT INTO moz_cookies VALUES ('.example.com', 'only_in_wal', 'two', '/', 0, '');";
-        crate::import_readers::sqlite::write_database_then(&source, sql, || {
+        crate::sqlite::write_database_then(&source, sql, || {
             std::fs::copy(&source, &copy).unwrap();
             std::fs::copy(
                 format!("{}-wal", source.display()),
@@ -634,7 +632,7 @@ mod tests {
             }
         }
         sql.push_str("INSERT INTO moz_bookmarks VALUES (100, 1, 15, 0, 'Deep', 1, 0, 'deep');");
-        crate::import_readers::sqlite::write_database(&places, &sql);
+        crate::sqlite::write_database(&places, &sql);
         let (done, answer) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = done.send(bookmarks(&places).map(|tree| tree.link_count()));

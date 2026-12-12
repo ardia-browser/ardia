@@ -164,6 +164,11 @@ pub fn forget_opening(window: &WindowId) {
     });
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn opens_link_over_other_spaces(window: &WindowId, background: bool) -> bool {
+    !background && PENDING.with(|p| p.borrow().link_opens.contains_key(window))
+}
+
 pub fn take_opening(window: &WindowId) -> Opening {
     PENDING.with(|p| {
         let mut pending = p.borrow_mut();
@@ -867,6 +872,18 @@ mod tests {
         assert_eq!(returns.left_ardia(), 2);
         assert_eq!(returns.closed(&id("w1"), t0()), Closed::Kept);
         assert_eq!(returns.left_ardia(), 0);
+    }
+
+    #[test]
+    fn preparing_a_link_window_never_consumes_the_handoff_or_marks_a_shortcut() {
+        link_opened(&id("link"), None);
+        summon_opened(&id("shortcut"));
+        assert!(opens_link_over_other_spaces(&id("link"), false));
+        assert!(!opens_link_over_other_spaces(&id("link"), true));
+        assert!(!opens_link_over_other_spaces(&id("shortcut"), false));
+        assert!(take_opening(&id("link")).from_link);
+        assert!(!opens_link_over_other_spaces(&id("link"), false));
+        assert!(take_opening(&id("shortcut")).summoned);
     }
 
     #[test]

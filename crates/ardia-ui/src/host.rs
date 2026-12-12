@@ -190,31 +190,81 @@ pub enum CaptureCommand {
     },
 }
 
+pub enum HostCommand {
+    SleepTabsFromMenu(Vec<TabId>),
+    Navigate(WindowId, TabId, String),
+    GoBack(TabId),
+    GoForward(TabId),
+    GoToOffset(TabId, i32),
+    Reload(TabId, bool),
+    StopLoading(TabId),
+    RecoverCrashedPage(TabId),
+    ResolveUnresponsive(TabId, bool),
+    SetMuted(TabId, bool),
+    SetZoom(TabId, f64),
+    ZoomStep(TabId, i32),
+    FindInPage {
+        tab: TabId,
+        query: String,
+        forward: bool,
+    },
+    ReplaceInPage {
+        tab: TabId,
+        query: String,
+        replacement: String,
+        all: bool,
+    },
+    StopFinding(TabId),
+    ToggleDevTools(TabId),
+    ShowDevToolsPanel(TabId, DevToolsPanel),
+    EnterPip(TabId),
+    ToggleMediaPip(TabId),
+    Media(TabId, crate::media::session::MediaAction),
+    DismissPlayer(TabId),
+    ShareTab(TabId),
+    CopyScreenshot(TabId),
+    Download(String, DownloadCommand),
+    OpenDownload(String),
+    ToggleOpenWhenDone(String),
+    RevealPath(String),
+    OpenPath(String),
+    OpenFile(WindowId),
+    ResolvePermission {
+        request: String,
+        result: PermissionResult,
+        remember: bool,
+    },
+    ResolvePasswordPrompt {
+        tab: TabId,
+        generation: Option<u64>,
+        action: PasswordPromptAction,
+        username: Option<String>,
+        password: Option<String>,
+    },
+    ResolveAutofillPrompt {
+        tab: TabId,
+        prompt: i64,
+        action: AutofillPromptAction,
+    },
+    Page(TabId, PageCommand),
+    JumpToSelection(TabId),
+    ClearSiteData(TabId),
+    ExitPageFullScreen(TabId),
+    RunBookmarklet(TabId, String),
+    RefreshSitePanel(TabId),
+    SiteAnswer(TabId, crate::site::SiteAnswer),
+    ToggleReader(TabId),
+}
+
 pub trait UiHost: Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
-    fn sleep_tabs_from_menu(&self, tabs: Vec<TabId>) {
-        self.dispatch(Action::SleepTabs { tabs });
-    }
-    fn navigate(&self, window_id: WindowId, tab_id: TabId, input: String);
+    fn send(&self, cmd: HostCommand);
     fn note_typed_navigation(&self, _tab_id: &TabId, _url: &str) {}
     fn note_bar_load(&self, _tab_id: &TabId) {}
     fn is_launch_card(&self, _tab_id: &TabId) -> bool {
         false
     }
-    fn go_back(&self, tab_id: TabId);
-    fn go_forward(&self, tab_id: TabId);
-    fn reload(&self, tab_id: TabId, ignore_cache: bool);
-    fn stop_loading(&self, tab_id: TabId);
-    fn set_muted(&self, tab_id: TabId, muted: bool);
-    fn set_zoom(&self, tab_id: TabId, factor: f64);
-    fn zoom_step(&self, tab_id: TabId, direction: i32);
-    fn find_in_page(&self, tab_id: TabId, query: String, forward: bool);
-    fn stop_finding(&self, tab_id: TabId);
-    fn toggle_devtools(&self, tab_id: TabId);
-    fn enter_pip(&self, tab_id: TabId);
-    fn share_tab(&self, tab_id: TabId);
-    fn copy_screenshot(&self, tab_id: TabId);
     fn tab_native_views(&self, tab_id: TabId) -> Option<HostTabView>;
     fn resize_ack_latency(&self, _tab_id: &TabId) -> Option<std::time::Duration> {
         None
@@ -239,8 +289,6 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
     fn icon_theme_for(&self, tab_id: TabId) -> Option<IconTheme>;
-    fn download_command(&self, download_id: String, command: DownloadCommand);
-    fn reveal_path(&self, path: String);
     fn toast_command(&self, _command: &str) -> bool {
         false
     }
@@ -250,25 +298,6 @@ pub trait UiHost: Send + Sync + 'static {
     fn awaits_first_page(&self, _tab: &TabId) -> bool {
         false
     }
-    fn resolve_permission(&self, request_id: String, result: PermissionResult, remember: bool);
-    fn resolve_password_prompt(
-        &self,
-        tab_id: TabId,
-        action: PasswordPromptAction,
-        username: Option<String>,
-        password: Option<String>,
-    );
-    fn resolve_shown_password_prompt(
-        &self,
-        tab_id: TabId,
-        _generation: u64,
-        action: PasswordPromptAction,
-        username: Option<String>,
-        password: Option<String>,
-    ) {
-        self.resolve_password_prompt(tab_id, action, username, password);
-    }
-    fn resolve_autofill_prompt(&self, tab_id: TabId, prompt_id: i64, action: AutofillPromptAction);
     fn extension_command(&self, _command: ExtensionCommand) {}
     fn open_little_ardia_in_main(&self, window_id: WindowId);
     fn open_utility_window(&self, kind: UtilityWindowKind);
@@ -277,8 +306,6 @@ pub trait UiHost: Send + Sync + 'static {
     fn unregister_gpui_window(&self, window_id: WindowId);
     fn raise_window(&self, _window_id: WindowId) {}
     fn settings_pane_shown(&self, _pane: Option<&'static str>) {}
-
-    fn replace_in_page(&self, _tab_id: TabId, _query: String, _replacement: String, _all: bool) {}
 
     fn replace_note(&self, _tab_id: &TabId) -> Option<ReplaceNote> {
         None
@@ -360,10 +387,6 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn media_action(&self, _tab_id: TabId, _action: crate::media::session::MediaAction) {}
-
-    fn dismiss_player(&self, _tab_id: TabId) {}
-
     fn hover_player_waits_for_playback(&self, _tab_id: &TabId) -> bool {
         false
     }
@@ -437,10 +460,6 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn pip_window_is_key(&self) -> bool {
         false
-    }
-
-    fn toggle_media_pip(&self, tab_id: TabId) {
-        self.enter_pip(tab_id);
     }
 
     fn import_progress(&self) -> Option<ImportProgress> {
@@ -532,29 +551,8 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn open_file(&self, window_id: WindowId) {
-        let _ = window_id;
-    }
-
-    fn page_command(&self, tab_id: TabId, command: PageCommand) {
-        let _ = (tab_id, command);
-    }
-
-    fn show_devtools_panel(&self, tab_id: TabId, panel: DevToolsPanel) {
-        let _ = panel;
-        self.toggle_devtools(tab_id);
-    }
-
-    fn jump_to_selection(&self, tab_id: TabId) {
-        let _ = tab_id;
-    }
-
     fn run_app_command(&self, window_id: WindowId, command: &str) {
         let _ = (window_id, command);
-    }
-
-    fn clear_site_data(&self, tab_id: TabId) {
-        let _ = tab_id;
     }
 
     fn back_to_new_tab(&self, tab_id: &TabId) -> bool {
@@ -570,10 +568,6 @@ pub trait UiHost: Send + Sync + 'static {
     fn page_full_screen_takes_window(&self, tab_id: &TabId) -> bool {
         let _ = tab_id;
         true
-    }
-
-    fn exit_page_full_screen(&self, tab_id: TabId) {
-        let _ = tab_id;
     }
 
     fn act_window_full_screen(&self, window_id: WindowId, on: bool) {
@@ -636,10 +630,6 @@ pub trait UiHost: Send + Sync + 'static {
     fn media_access(&self, tab_id: &TabId) -> crate::host_data::MediaCapture {
         let _ = tab_id;
         crate::host_data::MediaCapture::default()
-    }
-
-    fn run_bookmarklet(&self, tab_id: TabId, url: String) {
-        let _ = (tab_id, url);
     }
 
     fn start_dictation(&self) {}
@@ -763,14 +753,6 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn open_path(&self, path: String) {
-        let _ = path;
-    }
-
-    fn open_download(&self, path: String) {
-        self.open_path(path);
-    }
-
     fn move_to_trash(
         &self,
         request: ardia_state::downloads::TrashRequest,
@@ -786,10 +768,6 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
-    fn toggle_open_when_done(&self, download_id: String) {
-        let _ = download_id;
-    }
-
     fn site_page(&self, tab_id: &TabId) -> Option<crate::site::SitePage> {
         let _ = tab_id;
         None
@@ -798,14 +776,6 @@ pub trait UiHost: Send + Sync + 'static {
     fn site_panel(&self, tab_id: &TabId) -> crate::site::SitePanel {
         let _ = tab_id;
         crate::site::SitePanel::default()
-    }
-
-    fn refresh_site_panel(&self, tab_id: TabId) {
-        let _ = tab_id;
-    }
-
-    fn site_answer(&self, tab_id: TabId, answer: crate::site::SiteAnswer) {
-        let _ = (tab_id, answer);
     }
 
     fn page_selection(&self, tab_id: &TabId) -> Option<crate::site::model::PageSelection> {
@@ -848,10 +818,6 @@ pub trait UiHost: Send + Sync + 'static {
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {
         let _ = tab_id;
         None
-    }
-
-    fn toggle_reader(&self, tab_id: TabId) {
-        let _ = tab_id;
     }
 
     fn note_system_dark(&self, dark: bool) {
@@ -1050,18 +1016,6 @@ pub trait UiHost: Send + Sync + 'static {
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         let _ = tab_id;
         None
-    }
-
-    fn go_to_offset(&self, tab_id: TabId, offset: i32) {
-        let _ = (tab_id, offset);
-    }
-
-    fn recover_crashed_page(&self, tab_id: TabId) {
-        self.reload(tab_id, false);
-    }
-
-    fn resolve_unresponsive(&self, tab_id: TabId, exit: bool) {
-        let _ = (tab_id, exit);
     }
 
     fn open_meadow(&self, night: bool, creeper: bool) -> Option<ardia_engine::NativeViewHandle> {

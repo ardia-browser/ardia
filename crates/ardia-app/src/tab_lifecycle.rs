@@ -3182,7 +3182,7 @@ pub(crate) mod tests {
 
     #[test]
     fn menu_sleeps_count_the_tabs_kept_awake_and_those_slept_past_automatic_protections() {
-        use ardia_ui::UiHost;
+        use ardia_ui::{HostCommand, UiHost};
         let started = crate::telemetry::test_client::start(true);
         let consent = ardia_telemetry::consent_now();
         let world = World::new(3);
@@ -3192,9 +3192,11 @@ pub(crate) mod tests {
             .set_soft_keeps(world.engine_tab(past), vec![13]);
         world.engine.set_soft_keeps(world.engine_tab(kept), vec![2]);
         taken(consent.as_ref());
-        world
-            .app
-            .sleep_tabs_from_menu(vec![past.clone(), kept.clone(), plain.clone()]);
+        world.app.send(HostCommand::SleepTabsFromMenu(vec![
+            past.clone(),
+            kept.clone(),
+            plain.clone(),
+        ]));
         world.pump();
         assert!(world.asleep(past) && world.asleep(plain));
         assert!(!world.asleep(kept));
@@ -3222,7 +3224,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_menu_sleep_kept_awake_records_which_protection_kept_it() {
-        use ardia_ui::UiHost;
+        use ardia_ui::{HostCommand, UiHost};
         let started = crate::telemetry::test_client::start(true);
         let consent = ardia_telemetry::consent_now();
         let world = World::new(2);
@@ -3234,13 +3236,17 @@ pub(crate) mod tests {
             .engine
             .set_soft_keeps(world.engine_tab(capturing), vec![16]);
         taken(consent.as_ref());
-        world.app.sleep_tabs_from_menu(vec![playing.clone()]);
+        world
+            .app
+            .send(HostCommand::SleepTabsFromMenu(vec![playing.clone()]));
         world.pump();
         assert!(!world.asleep(playing), "audio keeps the tab awake");
         let counts = taken(consent.as_ref());
         assert_eq!(field(&counts, "menu_sleeps_kept_awake"), 1);
         assert_eq!(counts.get("menu_sleep_kept_reason"), Some(&json!("audio")));
-        world.app.sleep_tabs_from_menu(vec![capturing.clone()]);
+        world
+            .app
+            .send(HostCommand::SleepTabsFromMenu(vec![capturing.clone()]));
         world.pump();
         let counts = taken(consent.as_ref());
         assert_eq!(

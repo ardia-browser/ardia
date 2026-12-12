@@ -140,7 +140,10 @@ pub fn set_volume(
     let silenced = ardia_state::mute::silenced(&state, listed);
     let step = volume_step(level, silenced, settled, restore);
     if let Some(volume) = step.volume {
-        host.media_action(tab.clone(), MediaAction::SetVolume(volume));
+        host.send(crate::HostCommand::Media(
+            tab.clone(),
+            MediaAction::SetVolume(volume),
+        ));
     }
     if let Some(mute) = step.mute {
         for action in ardia_state::mute::set_silenced(&state, listed, mute) {

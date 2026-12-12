@@ -637,7 +637,7 @@ pub mod firefox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import_readers::fixture;
+    use crate::fixture;
 
     #[test]
     fn chromium_profiles_bring_the_bitmap_for_each_page() {

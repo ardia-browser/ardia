@@ -16,6 +16,7 @@ use ardia_ui::media::session::{
     can_report_media, resume_commands,
 };
 
+use ardia_ui::{HostCommand, UiHost};
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
@@ -608,7 +609,7 @@ impl AppCoordinator {
             );
             generation
         };
-        ardia_ui::UiHost::reload(self, tab.clone(), false);
+        self.send(HostCommand::Reload(tab.clone(), false));
         self.media_after(WAKE_TO_PLAY, move |me| {
             let mut bridge = me.bridge.lock();
             if bridge
@@ -745,7 +746,7 @@ impl AppCoordinator {
 
     pub(crate) fn toggle_pip_for(&self, tab: TabId) {
         if !self.media_pip_open_for(&tab) {
-            ardia_ui::UiHost::enter_pip(self, tab);
+            self.send(HostCommand::EnterPip(tab));
             return;
         }
         if self.webkit_set_pip(&tab, false, false) {

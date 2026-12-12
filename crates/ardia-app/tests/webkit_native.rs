@@ -1099,7 +1099,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 app.poll_parked();
                 loaded_index()
             });
-        app.refresh_site_panel(tab.clone());
+        app.send(ardia_ui::HostCommand::RefreshSitePanel(tab.clone()));
         for _ in 0..20 {
             app.pump();
             app.poll_parked();

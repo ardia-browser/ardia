@@ -124,10 +124,8 @@ mod tests {
 
     #[test]
     fn safari_passwords_export_reads() {
-        let text = std::fs::read_to_string(crate::import_readers::fixture(
-            "safari/Safari Export/Passwords.csv",
-        ))
-        .unwrap();
+        let text =
+            std::fs::read_to_string(crate::fixture("safari/Safari Export/Passwords.csv")).unwrap();
         let creds = passwords(&text).unwrap();
         assert_eq!(creds[0].url, "https://apple.example/");
         assert_eq!(creds[0].username, "me@example.com");

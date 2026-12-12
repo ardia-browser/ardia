@@ -509,7 +509,9 @@ fn pip_button(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
             .when(open, |this| {
                 this.tooltip(tooltip("Exit Picture in Picture".into(), c.p))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, _| host.toggle_media_pip(id.clone()))
+                    .on_click(move |_, _, _| {
+                        host.send(crate::HostCommand::ToggleMediaPip(id.clone()))
+                    })
             })
             .child(
                 div()

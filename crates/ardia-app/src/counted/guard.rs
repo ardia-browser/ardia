@@ -157,10 +157,13 @@ const REVIEWED: &[(&str, &str)] = &[
     ("sync_engine/actions.rs pick_folder block", "no-telemetry"),
     ("sync_engine/actions.rs save_panel block", "no-telemetry"),
     (
+        "sync_engine/engine_thread.rs start_loop thread",
+        "sync-store-rewrite",
+    ),
+    (
         "sync_engine/mod.rs queue_setting_edit thread",
         "sync-store-rewrite",
     ),
-    ("sync_engine/mod.rs start_loop thread", "sync-store-rewrite"),
     ("sync_engine/owner_check.rs evaluate block", "no-telemetry"),
     (
         "sync_engine/recovery_kit.rs remove_temporary_kits_in_background thread",

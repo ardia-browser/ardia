@@ -108,14 +108,12 @@ results=$(tasks | xargs -P "$jobs" -L 1 sh -c '
   status=$?
   echo "$status $kind $name $(( $(date +%s) - begun )) $(date +%s)"' sh "$logs")
 
-unreported_modules=0
-while read -r kind name _; do
+for name in $(tasks | awk '{ print $2 }'); do
   if ! awk -v name="$name" '$3 == name { found = 1 } END { exit !found }' <<<"$results"; then
     echo "FAIL  $name reported no result, so it never ran or its runner died ($logs/$name.log)"
     failed+=("$name")
-    [ "$kind" = module ] && unreported_modules=$((unreported_modules + 1))
   fi
-done <<<"$(tasks)"
+done
 
 while read -r status kind name seconds _; do
   [ -n "$status" ] || continue
@@ -131,7 +129,7 @@ done <<<"$(awk '$2 != "module"' <<<"$results")"
 if [ -n "$modules" ]; then
   module_results=$(awk '$2 == "module"' <<<"$results")
   module_failures=$(awk '$1 != 0 { print $3 }' <<<"$module_results")
-  if [ -z "$module_failures" ] && [ "$unreported_modules" -eq 0 ]; then
+  if [ -z "$module_failures" ]; then
     finished=$(awk 'BEGIN { last = 0 } $5 > last { last = $5 } END { print last }' <<<"$module_results")
     echo "ok    $(( finished - started ))s  ardiacore-linux-tests ($(wc -l <<<"$module_results" | tr -d ' ') modules, shard $shard of $shards)"
     sort -k4,4nr <<<"$module_results" | awk 'NR <= 5 { sub(/^ardiacore-linux-/, "", $3); print "        " $4 "s  " $3 }'

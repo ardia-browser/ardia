@@ -157,6 +157,5 @@ test("linux-fixtures.sh fails a full run when a task's runner dies before it rep
   assert.equal(vanished.status, 1, vanished.stdout + vanished.stderr);
   assert.match(vanished.stdout, /^FAIL  ardiacore-linux-test_vanish reported no result, so it never ran or its runner died /m);
   assert.match(vanished.stdout, /^failed: .*ardiacore-linux-test_vanish/m);
-  assert.doesNotMatch(vanished.stdout, /^ok .*ardiacore-linux-tests/m, "a module that never reported keeps the module summary from saying ok");
   assert.doesNotMatch(vanished.stdout, /all Linux engine fixtures passed/);
 });

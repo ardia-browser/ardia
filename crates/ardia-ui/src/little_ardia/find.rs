@@ -5,7 +5,9 @@ use gpui::{AnyElement, AppContext, Context, Entity, Window};
 
 use super::LittleArdiaWindowView;
 use crate::HostCommand;
-use crate::content::find_bar::{FindPane, ReplaceRow, find_bar, find_font};
+use crate::content::find_bar::{
+    FindPane, REPLACE_HEIGHT, ReplaceRow, find_bar, find_bar_rect, find_font, row_height,
+};
 use crate::msg::FindMsg;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
 use crate::window::chrome::Chrome;
@@ -14,6 +16,7 @@ use crate::window::layout::Rect;
 pub struct LittleFind {
     pub input: Entity<TextInput>,
     pub replace: Entity<TextInput>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl LittleFind {
@@ -21,25 +24,38 @@ impl LittleFind {
         LittleFind {
             input: cx.new(|cx| TextInput::new(crate::content::find_bar::FIND_PLACEHOLDER, cx)),
             replace: cx.new(|cx| TextInput::new(crate::content::find_bar::REPLACE_PLACEHOLDER, cx)),
+            scroll: gpui::ScrollHandle::new(),
         }
     }
 }
 
-pub fn toast_room(tab: Option<&ardia_state::tabs::Tab>, page: Rect) -> Rect {
+pub fn overlay_rooms(
+    tab: Option<&ardia_state::tabs::Tab>,
+    page: Rect,
+    has_toasts: bool,
+) -> (Rect, Rect) {
     let Some(find) = tab
-        .filter(|tab| tab.live.find.open && !tab.url.is_empty())
+        .filter(|tab| has_toasts && tab.live.find.open && !tab.url.is_empty())
         .map(|tab| &tab.live.find)
     else {
-        return page;
+        return (page, page);
     };
+    let bar = find_bar_rect(page, None);
     let replace = if find.replace {
-        1.0 + crate::content::find_bar::REPLACE_HEIGHT
+        1.0 + row_height(bar.w, REPLACE_HEIGHT)
     } else {
         0.0
     };
-    let below =
-        crate::content::find_bar::FIND_TOP + crate::content::find_bar::FIND_HEIGHT + replace;
-    Rect::new(page.x, page.y + below, page.w, (page.h - below).max(0.0))
+    let gap = ardia_theme::layout::panel::POPOVER_MARGIN;
+    let available = (page.h - gap - ardia_theme::tokens::toast_layout::CAPSULE_HEIGHT).max(0.);
+    let below = (bar.bottom() - page.y + replace).min(available);
+    (
+        Rect {
+            h: (below + gap).min(available),
+            ..page
+        },
+        Rect::new(page.x, page.y + below, page.w, page.h - below),
+    )
 }
 
 pub fn little_find_bar(
@@ -56,6 +72,7 @@ pub fn little_find_bar(
                 rect: page,
                 corner_plate: None,
                 input: Some(&find.input),
+                scroll: Some(&find.scroll),
             },
             &tab.live.find,
             Some(ReplaceRow {
@@ -151,6 +168,7 @@ impl LittleArdiaWindowView {
                     input.set_style(style, cx);
                     input.set_text(query, true, cx);
                 });
+                self.find.scroll.set_offset(Default::default());
                 crate::primitives::text_input::focus_input(&self.find.input, window, cx);
             }
             FindMsg::Close => {

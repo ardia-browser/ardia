@@ -328,6 +328,33 @@ fn a_little_ardia_toast_sits_below_an_open_find_bar(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn little_ardia_keeps_the_copy_toast_visible_with_replace_at_minimum_size(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let host = MockUiHost::fresh();
+    host.dispatch(Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new().set("interfaceScale", 1.5),
+        from_sync: false,
+    });
+    let (handle, _) = little_ardia(cx, &host, false);
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    let [width, height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
+    visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+    for keys in ["alt-cmd-f", "shift-cmd-c"] {
+        cx.simulate_keystrokes(handle.into(), &super::support::chord(keys));
+        cx.run_until_parked();
+    }
+    assert!(visual.debug_bounds("find-replace-input").is_some());
+    let card = visual.debug_bounds("little-ardia-card").expect("page");
+    let bar = visual.debug_bounds("find-bar").expect("find and replace");
+    let toast = visual.debug_bounds("toast").expect("copy confirmation");
+    assert!(toast.top() >= bar.bottom());
+    assert!(toast.bottom() <= card.bottom(), "{toast:?} in {card:?}");
+    assert!(
+        toast.size.height >= crate::scale::px(ardia_theme::tokens::toast_layout::CAPSULE_HEIGHT)
+    );
+}
+
+#[gpui::test]
 fn little_ardia_toast_rearms_expiry_from_first_paint(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let host = MockUiHost::fresh();

@@ -31,6 +31,10 @@ pub const FIND_APPEAR_RISE: f32 = 6.0;
 const BUTTON_BOX: f32 = 26.0;
 const BUTTON_GLYPH: f32 = 14.0;
 const BUTTON_RADIUS: f32 = 4.0;
+const INLINE_WIDTH: f32 = 264.;
+const ACTION_ROW: f32 = BUTTON_BOX + 2.;
+const DECORATED_WIDTH: f32 = 112.;
+const BUTTONS_WIDTH: f32 = 3. * BUTTON_BOX + 12.;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MatchCount {
@@ -59,27 +63,28 @@ fn divider(length: f32, color: Hsla) -> impl IntoElement {
     div().flex_none().w(px(1.)).h(px(length)).bg(color)
 }
 
-fn counter(find: &FindState, c: &Chrome) -> Option<AnyElement> {
+fn counter(find: &FindState, c: &Chrome, live: bool) -> Option<AnyElement> {
     let p = c.p;
+    let label = div()
+        .when(live, |this| this.debug_selector(|| "find-count".into()))
+        .flex_none()
+        .max_w_full()
+        .text_size(px(crate::primitives::tokens::type_size::small()));
     match match_count(find) {
         MatchCount::Hidden => None,
         MatchCount::NoResults => Some(
-            div()
-                .flex_none()
-                .mr(px(6.))
-                .text_size(px(crate::primitives::tokens::type_size::small()))
+            label
                 .text_color(p.destructive)
                 .child(crate::i18n::t("No results"))
                 .into_any_element(),
         ),
         MatchCount::Counted { active, count } => Some(
-            div()
-                .flex_none()
-                .mr(px(6.))
+            label
                 .flex()
+                .flex_wrap()
+                .justify_center()
                 .items_center()
                 .gap(px(6.))
-                .text_size(px(crate::primitives::tokens::type_size::small()))
                 .font_features(crate::primitives::fade_label::tabular_digits())
                 .child(div().text_color(p.text).child(active.to_string()))
                 .child(divider(12., p.divider))
@@ -96,14 +101,23 @@ pub fn with_shortcut(title: &str, hint: Option<String>) -> SharedString {
     }
 }
 
-fn find_button(id: &'static str, glyph: Icon, c: &Chrome) -> IconButton {
+fn find_button(id: &'static str, glyph: Icon, c: &Chrome, live: bool) -> IconButton {
     IconButton::new(id, glyph, c.p)
+        .when(live, |button| button.selector(id))
         .square(BUTTON_BOX, BUTTON_RADIUS)
         .glyph(BUTTON_GLYPH)
 }
 
 pub const REPLACE_HEIGHT: f32 = 38.0;
 pub const REPLACE_PLACEHOLDER: &str = "Replace";
+
+pub(crate) fn row_height(width: f32, height: f32) -> f32 {
+    if width < INLINE_WIDTH {
+        height + ACTION_ROW
+    } else {
+        height
+    }
+}
 
 pub struct ReplaceRow<'a> {
     pub input: &'a Entity<TextInput>,
@@ -148,14 +162,24 @@ impl ReplaceDrafts {
     }
 }
 
-fn text_button(
-    id: &'static str,
-    title: &'static str,
-    enabled: bool,
-    msg: Msg,
-    c: &Chrome,
-) -> AnyElement {
+fn replace_button(c: &Chrome, width: f32, live: bool, has_query: bool, all: bool) -> AnyElement {
     let p = c.p;
+    let id = match (all, live) {
+        (false, true) => "find-replace-one",
+        (false, false) => "find-replace-one-pane",
+        (true, true) => "find-replace-all",
+        (true, false) => "find-replace-all-pane",
+    };
+    let enabled = has_query && live;
+    let title = if all { "All" } else { REPLACE_PLACEHOLDER };
+    let msg = Msg::Find(FindMsg::Replace { all });
+    if !all && width < 72. {
+        return find_button(id, Icon::SwapVertical, c, true)
+            .disabled(!enabled)
+            .tooltip(title, p)
+            .on_click(c.emit.click(msg))
+            .into_any_element();
+    }
     let hover = p.toolbar_hover;
     let pressed = p.toolbar_pressed;
     div()
@@ -164,8 +188,10 @@ fn text_button(
         .aria_disabled(!enabled)
         .debug_selector(move || id.to_owned())
         .flex_none()
+        .min_w(px(BUTTON_BOX))
         .h(px(24.))
-        .px(px(8.))
+        .justify_center()
+        .px(px(if width < DECORATED_WIDTH { 4. } else { 8. }))
         .rounded(px(4.))
         .flex()
         .items_center()
@@ -180,49 +206,27 @@ fn text_button(
                 .active(move |style| style.bg(pressed))
                 .on_click(c.emit.click(msg))
         })
-        .child(title)
+        .child(crate::i18n::t(title))
         .into_any_element()
 }
 
-fn replace_row(c: &Chrome, row: ReplaceRow<'_>, has_query: bool, live: bool) -> AnyElement {
+fn replace_row(
+    c: &Chrome,
+    row: ReplaceRow<'_>,
+    has_query: bool,
+    live: bool,
+    width: f32,
+) -> AnyElement {
     let p = c.p;
     let note = row
         .note
         .filter(|note| note.shown_at(ardia_state::store::now_ms()));
-    div()
-        .h(px(REPLACE_HEIGHT))
-        .pl(px(12.))
-        .pr(px(6.))
+    let actions = div()
         .flex()
+        .flex_wrap()
         .items_center()
+        .justify_center()
         .gap(px(4.))
-        .child(
-            div()
-                .flex_none()
-                .size(px(16.))
-                .mr(px(4.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(Icon::SwapVertical, 14., p.text_secondary)),
-        )
-        .child(div().flex_1().min_w_0().child(if live {
-            row.input.clone().into_any_element()
-        } else {
-            let draft = row.draft.filter(|draft| !draft.is_empty());
-            div()
-                .text_size(px(find_font()))
-                .text_color(if draft.is_some() {
-                    p.text
-                } else {
-                    p.placeholder
-                })
-                .truncate()
-                .child(SharedString::from(
-                    draft.unwrap_or(REPLACE_PLACEHOLDER).to_owned(),
-                ))
-                .into_any_element()
-        }))
         .when_some(note, |this, note| {
             let remaining = (crate::host::REPLACE_NOTE_MS
                 - (ardia_state::store::now_ms() - note.at_ms))
@@ -235,14 +239,14 @@ fn replace_row(c: &Chrome, row: ReplaceRow<'_>, has_query: bool, live: bool) -> 
                     )))
                     .debug_selector(|| "find-replace-note".into())
                     .flex_none()
-                    .mr(px(2.))
+                    .max_w_full()
                     .text_size(px(crate::primitives::tokens::type_size::small()))
                     .text_color(if note.error {
                         p.destructive
                     } else {
                         p.text_secondary
                     })
-                    .child(note.text)
+                    .child(crate::i18n::text(&note.text))
                     .with_animation(
                         SharedString::from(format!("find-replace-note-life:{}", note.at_ms)),
                         Animation::new(Duration::from_millis(remaining)),
@@ -256,29 +260,16 @@ fn replace_row(c: &Chrome, row: ReplaceRow<'_>, has_query: bool, live: bool) -> 
                     ),
             )
         })
-        .child(text_button(
-            if live {
-                "find-replace-one"
-            } else {
-                "find-replace-one-pane"
-            },
-            "Replace",
-            has_query && live,
-            Msg::Find(FindMsg::Replace { all: false }),
-            c,
-        ))
-        .child(text_button(
-            if live {
-                "find-replace-all"
-            } else {
-                "find-replace-all-pane"
-            },
-            "All",
-            has_query && live,
-            Msg::Find(FindMsg::Replace { all: true }),
-            c,
-        ))
-        .into_any_element()
+        .child(replace_button(c, width, live, has_query, false))
+        .child(replace_button(c, width, live, has_query, true));
+    find_row(
+        c,
+        width,
+        live.then_some(row.input),
+        row.draft.unwrap_or_default(),
+        true,
+        actions,
+    )
 }
 
 pub const SELECTION_QUERY_LIMIT: usize = 500;
@@ -293,28 +284,103 @@ pub struct FindPane<'a> {
     pub rect: Rect,
     pub corner_plate: Option<Rect>,
     pub input: Option<&'a Entity<TextInput>>,
+    pub scroll: Option<&'a gpui::ScrollHandle>,
 }
 
 pub fn find_bar_rect(page: Rect, corner_plate: Option<Rect>) -> Rect {
-    let width = FIND_WIDTH.min(page.w - 2.0 * FIND_RIGHT).max(0.0);
-    let left = page.right() - FIND_RIGHT - width;
+    let margin = ((page.w - BUTTONS_WIDTH) / 2.).clamp(2., FIND_RIGHT);
+    let width = FIND_WIDTH.min(page.w - 2.0 * margin).max(0.0);
+    let left = page.right() - margin - width;
     let edge =
         crate::window::caption_buttons::top_below_corner_plate(corner_plate, left, width, page.y);
-    Rect::new(left, edge + FIND_TOP, width, FIND_HEIGHT)
+    Rect::new(left, edge + FIND_TOP, width, row_height(width, FIND_HEIGHT))
 }
 
-fn shown_query(find: &FindState, p: &crate::look::Palette) -> AnyElement {
-    let empty = find.query.is_empty();
-    div()
-        .text_size(px(find_font()))
-        .text_color(if empty { p.placeholder } else { p.text })
-        .truncate()
-        .child(if empty {
-            SharedString::new_static(FIND_PLACEHOLDER)
-        } else {
-            SharedString::from(find.query.clone())
+fn find_row(
+    c: &Chrome,
+    width: f32,
+    input: Option<&Entity<TextInput>>,
+    text: &str,
+    replace: bool,
+    actions: gpui::Div,
+) -> AnyElement {
+    let p = c.p;
+    let (id, placeholder, glyph) = if replace {
+        (
+            "find-replace-input",
+            REPLACE_PLACEHOLDER,
+            Icon::SwapVertical,
+        )
+    } else {
+        ("find-input", FIND_PLACEHOLDER, Icon::Search)
+    };
+    let (size, gap, right, height) = if replace {
+        (14., 4., 6., REPLACE_HEIGHT)
+    } else {
+        (15., 2., 4., FIND_HEIGHT)
+    };
+    let field = div()
+        .flex()
+        .items_center()
+        .gap(px(gap))
+        .when(width >= DECORATED_WIDTH, |this| {
+            this.child(
+                div()
+                    .flex_none()
+                    .size(px(16.))
+                    .mr(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(glyph, size, p.text_secondary)),
+            )
         })
-        .into_any_element()
+        .child(
+            div()
+                .when(input.is_some(), |this| {
+                    this.debug_selector(move || id.into())
+                })
+                .flex_1()
+                .min_w_0()
+                .font_weight(FontWeight::NORMAL)
+                .child(match input {
+                    Some(input) => input.clone().into_any_element(),
+                    None => div()
+                        .text_size(px(find_font()))
+                        .text_color(if text.is_empty() {
+                            p.placeholder
+                        } else {
+                            p.text
+                        })
+                        .truncate()
+                        .child(if text.is_empty() {
+                            SharedString::new_static(crate::i18n::t(placeholder))
+                        } else {
+                            SharedString::from(text.to_owned())
+                        })
+                        .into_any_element(),
+                }),
+        );
+    let row = div()
+        .flex_none()
+        .min_h(px(row_height(width, height)))
+        .flex()
+        .justify_center()
+        .gap(px(gap));
+    if width < INLINE_WIDTH {
+        row.flex_col()
+            .px(px(if width < DECORATED_WIDTH { 2. } else { 8. }))
+            .py(px(5.))
+            .child(field.mx(px(4.)).h(px(BUTTON_BOX)))
+            .child(actions)
+    } else {
+        row.pl(px(12.))
+            .pr(px(right))
+            .items_center()
+            .child(field.flex_1().min_w(px(72.)))
+            .child(actions.min_w_0())
+    }
+    .into_any_element()
 }
 
 pub fn find_bar(
@@ -334,36 +400,16 @@ pub fn find_bar(
         ..
     } = find_bar_rect(page, pane.corner_plate);
     let has_query = !find.query.is_empty();
-    let search = div()
-        .h(px(FIND_HEIGHT))
-        .pl(px(12.))
-        .pr(px(4.))
+    let buttons = div()
+        .flex_none()
+        .max_w_full()
         .flex()
+        .flex_wrap()
+        .justify_center()
         .items_center()
         .gap(px(2.))
         .child(
-            div()
-                .flex_none()
-                .size(px(16.))
-                .mr(px(4.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(Icon::Search, 15., p.text_secondary)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .font_weight(FontWeight::NORMAL)
-                .child(match pane.input {
-                    Some(input) => input.clone().into_any_element(),
-                    None => shown_query(find, p),
-                }),
-        )
-        .children(counter(find, c))
-        .child(
-            find_button("find-previous", Icon::ChevronUp, c)
+            find_button("find-previous", Icon::ChevronUp, c, live)
                 .disabled(none)
                 .tooltip(
                     with_shortcut(
@@ -378,7 +424,7 @@ pub fn find_bar(
                 ),
         )
         .child(
-            find_button("find-next", Icon::ChevronDown, c)
+            find_button("find-next", Icon::ChevronDown, c, live)
                 .disabled(none)
                 .tooltip(
                     with_shortcut("Next", crate::keybindings::hint(c.state, "findNext")),
@@ -386,12 +432,35 @@ pub fn find_bar(
                 )
                 .on_click(c.emit.click(Msg::FindIn(pane.tab.clone(), FindMsg::Next))),
         )
-        .child(div().mx(px(4.)).child(divider(18., p.divider)))
+        .when(width >= DECORATED_WIDTH, |this| {
+            this.child(div().mx(px(4.)).child(divider(18., p.divider)))
+        })
         .child(
-            find_button("find-close", Icon::XMark, c)
+            find_button("find-close", Icon::XMark, c, live)
                 .tooltip("Done (Esc)", p)
                 .on_click(c.emit.click(Msg::FindIn(pane.tab.clone(), FindMsg::Close))),
         );
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_center()
+        .gap_x(px(8.))
+        .gap_y(px(2.))
+        .children(counter(find, c, live))
+        .child(buttons);
+    let rows = div()
+        .id("find-rows")
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .overflow_y_scroll()
+        .when_some(pane.scroll, |this, scroll| this.track_scroll(scroll))
+        .child(find_row(c, width, pane.input, &find.query, false, actions))
+        .when_some(replace.filter(|_| find.replace), |this, row| {
+            this.child(div().flex_none().w_full().h(px(1.)).bg(p.divider))
+                .child(replace_row(c, row, has_query, live, width))
+        });
     crate::primitives::controls::glass_panel(
         SharedString::from(format!("find-bar:{}", pane.tab)),
         p.glass,
@@ -406,15 +475,12 @@ pub fn find_bar(
     .top(px(top))
     .left(px(left))
     .w(px(width))
+    .max_h(px((page.bottom() - top).max(0.)))
     .flex()
     .flex_col()
     .overflow_hidden()
     .text_color(p.text)
-    .child(search)
-    .when_some(replace.filter(|_| find.replace), |this, row| {
-        this.child(div().w_full().h(px(1.)).bg(p.divider))
-            .child(replace_row(c, row, has_query, live))
-    })
+    .child(rows)
     .with_animation(
         SharedString::from(format!("find-bar-appear:{}", pane.tab)),
         Animation::new(FIND_APPEAR)

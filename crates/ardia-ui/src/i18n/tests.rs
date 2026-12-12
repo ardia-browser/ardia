@@ -18,6 +18,13 @@ fn simplified_chinese_tags_pick_simplified_chinese() {
 }
 
 #[test]
+fn french_tags_pick_french() {
+    for tag in ["fr", "fr-FR", "fr_FR.UTF-8", "FR-ca", "fr-BE", "fr-CH"] {
+        assert_eq!(locale_for_tag(tag), Locale::French, "{tag}");
+    }
+}
+
+#[test]
 fn traditional_chinese_and_other_tags_fall_back_to_english() {
     for tag in [
         "zh-Hant",
@@ -29,7 +36,6 @@ fn traditional_chinese_and_other_tags_fall_back_to_english() {
         "en-US",
         "en",
         "ja-JP",
-        "fr",
         "",
         "C",
         "POSIX",
@@ -81,46 +87,106 @@ fn simplified_chinese_translates_known_copy_and_passes_unknown_text_through() {
 }
 
 #[test]
+fn french_translates_known_copy_and_passes_unknown_text_through() {
+    with_locale(Locale::French, || {
+        assert_eq!(t("General"), "Général");
+        assert_eq!(t("Settings"), "Réglages");
+        assert_eq!(tr("a tab named by the user"), "a tab named by the user");
+        assert_eq!(text("Profiles").as_ref(), "Profils");
+    });
+    assert_eq!(active(), Locale::English);
+}
+
+#[test]
 fn sync_follows_the_language_setting() {
     with_locale(Locale::English, || {
         assert!(sync(Language::SimplifiedChinese));
         assert_eq!(active(), Locale::SimplifiedChinese);
         assert!(!sync(Language::SimplifiedChinese));
+        assert!(sync(Language::French));
+        assert_eq!(active(), Locale::French);
         assert!(sync(Language::English));
         assert_eq!(active(), Locale::English);
     });
 }
 
+const KEPT_IN_ENGLISH_IN_FRENCH: [&str; 32] = [
+    "Cookies",
+    "Documents",
+    "Extension",
+    "Extensions",
+    "Finder",
+    "Images",
+    "Liquid Glass",
+    "Little Ardia",
+    "Menu",
+    "Minutes",
+    "Nature",
+    "Notifications",
+    "Options",
+    "Orange",
+    "Peek",
+    "Photos",
+    "Plugins",
+    "Plugins…",
+    "Podcasts",
+    "Services",
+    "Simple",
+    "Site",
+    "Sites",
+    "Sources",
+    "Split View",
+    "Stable",
+    "Substitutions",
+    "Terminal",
+    "Transformations",
+    "Tweed",
+    "Version",
+    "Zoom",
+];
+
+const TRANSLATED: [Locale; 2] = [Locale::SimplifiedChinese, Locale::French];
+
 #[test]
-fn the_table_parses_with_no_empty_or_untrimmed_translations() {
-    let parsed: HashMap<String, String> =
-        serde_json::from_str(ZH_HANS_SOURCE).expect("zh_hans.json parses");
-    assert!(parsed.len() > 1000, "{} entries", parsed.len());
-    for (english, chinese) in &parsed {
-        assert!(!english.is_empty());
-        assert!(!chinese.trim().is_empty(), "{english:?} has no translation");
-        assert_ne!(english, chinese, "{english:?} is not translated");
-        assert_eq!(
-            english.starts_with(char::is_whitespace),
-            chinese.starts_with(char::is_whitespace),
-            "{english:?} -> {chinese:?} leading space"
-        );
-        assert_eq!(
-            english.ends_with(char::is_whitespace),
-            chinese.ends_with(char::is_whitespace),
-            "{english:?} -> {chinese:?} trailing space"
-        );
+fn the_tables_parse_with_no_empty_or_untrimmed_translations() {
+    for (name, source) in [("zh_hans.json", ZH_HANS_SOURCE), ("fr.json", FR_SOURCE)] {
+        let parsed: HashMap<String, String> =
+            serde_json::from_str(source).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(parsed.len() > 1000, "{name}: {} entries", parsed.len());
+        for (english, translated) in &parsed {
+            assert!(!english.is_empty());
+            assert!(
+                !translated.trim().is_empty(),
+                "{name}: {english:?} has no translation"
+            );
+            if !(name == "fr.json" && KEPT_IN_ENGLISH_IN_FRENCH.contains(&english.as_str())) {
+                assert_ne!(english, translated, "{name}: {english:?} is not translated");
+            }
+            assert_eq!(
+                english.starts_with(char::is_whitespace),
+                translated.starts_with(char::is_whitespace),
+                "{name}: {english:?} -> {translated:?} leading space"
+            );
+            assert_eq!(
+                english.ends_with(char::is_whitespace),
+                translated.ends_with(char::is_whitespace),
+                "{name}: {english:?} -> {translated:?} trailing space"
+            );
+        }
     }
 }
 
 #[test]
 fn every_translation_keeps_its_placeholders() {
-    for (english, chinese) in entries(Locale::SimplifiedChinese) {
-        assert_eq!(
-            placeholders(english),
-            placeholders(chinese),
-            "{english:?} -> {chinese:?}"
-        );
+    for locale in TRANSLATED {
+        for (english, translated) in entries(locale) {
+            assert_eq!(
+                placeholders(english),
+                placeholders(translated),
+                "{}: {english:?} -> {translated:?}",
+                locale.tag()
+            );
+        }
     }
 }
 
@@ -213,7 +279,7 @@ fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 #[test]
-fn every_wrapped_literal_has_a_simplified_chinese_translation() {
+fn every_wrapped_literal_has_a_translation_in_every_language() {
     let mut files = Vec::new();
     sources(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
@@ -225,8 +291,10 @@ fn every_wrapped_literal_has_a_simplified_chinese_translation() {
         let source = std::fs::read_to_string(file).expect("a source file reads");
         for literal in wrapped_literals(&source) {
             seen += 1;
-            if lookup(Locale::SimplifiedChinese, &literal).is_none() {
-                missing.push(format!("{}: {literal:?}", file.display()));
+            for locale in TRANSLATED {
+                if lookup(locale, &literal).is_none() {
+                    missing.push(format!("{} {}: {literal:?}", locale.tag(), file.display()));
+                }
             }
         }
     }

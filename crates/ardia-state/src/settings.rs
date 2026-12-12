@@ -50,7 +50,7 @@ string_enum!(LiveFolderIcon { Folder = "folder", Service = "service" } default F
 string_enum!(EngineMode { Automatic = "automatic", Chromium = "chromium", Webkit = "webkit" } default Automatic);
 string_enum!(ReaderTextSize { Small = "small", Medium = "medium", Large = "large", Larger = "larger", Largest = "largest" } default Medium);
 string_enum!(ReaderFont { Serif = "serif", Sans = "sans" } default Serif);
-string_enum!(Language { System = "system", English = "en", SimplifiedChinese = "zh-Hans" } default System);
+string_enum!(Language { System = "system", English = "en", SimplifiedChinese = "zh-Hans", French = "fr" } default System);
 
 impl SelectedTabGlowSetting {
     pub const fn glow(self) -> ardia_theme::SelectedTabGlow {

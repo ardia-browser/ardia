@@ -566,4 +566,20 @@ class SyncControllerTest {
         h.timers.advance(15_000)
         assertEquals(afterForeground + 1, h.device.syncs)
     }
+
+    @Test
+    fun readingListSaveAndRemovePublishAndRequestCycleAndRejectPrivateTabs() {
+        val h = launched()
+        val before = h.device.syncs
+        assertFalse(runBlocking { h.controller.saveReadingListItem("https://example.com/private", "Private", 100L, null, "p1", fromPrivateTab = true) })
+        assertEquals(before, h.device.syncs)
+
+        assertTrue(runBlocking { h.controller.saveReadingListItem("https://example.com/article", "Article", 200L, null, "p1", fromPrivateTab = false) })
+        assertEquals(before + 1, h.device.syncs)
+        assertTrue(h.device.calls.contains("readingListSave"))
+
+        assertTrue(runBlocking { h.controller.removeReadingListItem("https://example.com/article", "p1") })
+        assertEquals(before + 2, h.device.syncs)
+        assertTrue(h.device.calls.contains("readingListRemove"))
+    }
 }

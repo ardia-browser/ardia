@@ -5,6 +5,7 @@ pub mod extensions;
 pub mod history;
 pub mod passwords;
 pub mod pinned;
+pub mod reading_list;
 pub mod settings;
 pub mod tabs;
 #[cfg(test)]
@@ -34,6 +35,7 @@ pub const PROFILE_TOP_APPS: &str = "pta:";
 pub const PROFILE_OPEN_TABS: &str = "ptab:";
 pub const BOOKMARK: &str = "bm:";
 pub const HISTORY: &str = "h:";
+pub const READING_LIST: &str = "rl:";
 pub const SEND: &str = "send:";
 pub const RECEIVES_TABS: &str = "send";
 
@@ -149,14 +151,16 @@ impl CycleContext {
             .unwrap_or(false)
     }
 
-    pub fn type_synced(&self, data_type: &str, profile: &ProfileId) -> bool {
-        let owns_data = self
-            .view
+    pub fn owns_data(&self, profile: &ProfileId) -> bool {
+        self.view
             .state()
             .profiles
             .get(profile)
-            .is_none_or(|p| p.data_id.is_none());
-        type_synced_for(&self.doc.lock(), data_type, owns_data)
+            .is_none_or(|p| p.data_id.is_none())
+    }
+
+    pub fn type_synced(&self, data_type: &str, profile: &ProfileId) -> bool {
+        type_synced_for(&self.doc.lock(), data_type, self.owns_data(profile))
     }
 
     pub fn link_extra(&self, profile: &ProfileId, key: &str) -> Option<Value> {
@@ -515,6 +519,9 @@ fn profile_adapter_list(
     }
     if cx.type_synced("history", profile) {
         list.push(history::adapter(cx, profile));
+    }
+    if cx.owns_data(profile) {
+        list.push(reading_list::adapter(cx, profile));
     }
     list.push(Box::new(InTodaysNames(tabs::DeviceTabsAdapter::new(
         cx,

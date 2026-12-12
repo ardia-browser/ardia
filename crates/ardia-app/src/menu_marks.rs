@@ -31,6 +31,7 @@ const PRIVATE_WINDOW_OFF: &[&str] = &[
     "setBookmarksBar",
     "toggleBookmarksBar",
     "toggleAdaptiveDarkModeForSite",
+    "addToReadingList",
 ];
 
 const SPLIT_PANE_MOVES: &[(&str, PaneDirection)] = &[
@@ -342,6 +343,16 @@ pub fn menu_marks(
             .is_some_and(|tree| tree.find_url(&page.url).is_some())
     {
         marks.retitle("bookmarkPage", "Edit Bookmark…");
+    }
+    if let Some(page) = page(Command::AddToReadingList) {
+        if !ardia_state::reading_list::is_web_url(&page.url) {
+            marks.disable(["addToReadingList"]);
+        } else if state
+            .reading_list_of(&page.profile_id)
+            .is_some_and(|list| list.contains(&page.url))
+        {
+            marks.retitle("addToReadingList", "Remove from Reading List");
+        }
     }
     if !settings.open_links_in_little_ardia {
         marks.retitle(

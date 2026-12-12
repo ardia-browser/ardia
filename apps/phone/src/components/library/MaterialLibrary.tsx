@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, BackHandler, FlatList, Keyboard, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, BackHandler, FlatList, Keyboard, ScrollView, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import type { PressableEvent } from "react-native-gesture-handler";
 import { GesturePressable as Pressable } from "../ui/GesturePressable";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { predictiveBack } from "@ardia/phone-native";
 import type { BookmarkItem } from "../../platform/sync";
-import { copyLink, menuOpenedHaptic } from "../../state/browse/tabMenus";
+import { copyLink, menuOpenedHaptic, shareUrl } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
+import { readingListMatches, readingListSections, type ReadingListItem } from "../../state/library/readingList";
+import { openReadingListItem, removeFromReadingList, toggleReadingListRead, useReadingListItems } from "../../state/library/readingListStore";
 import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
 import { clockTime, downloadSubtitle, type FileKind } from "../../state/library/libraryText";
 import { useRunningDownloads } from "../../state/downloads/running";
@@ -60,7 +62,7 @@ const MATERIAL_RUNNING_BAR = 4;
 const EMPTY_ICON = 48;
 const HEADER_HEIGHT = 48;
 
-export const LIBRARY_ICONS: Record<LibrarySection, SymbolName> = { history: "clockArrow", bookmarks: "star", downloads: "arrowDownCircle" };
+export const LIBRARY_ICONS: Record<LibrarySection, SymbolName> = { history: "clockArrow", bookmarks: "star", readingList: "eyeglasses", downloads: "arrowDownCircle" };
 
 export const MATERIAL_FILE_ICONS: Record<FileKind, SymbolName> = { image: "docText", video: "video", audio: "docText", pdf: "docText", archive: "archivebox", document: "docPlaintext" };
 
@@ -246,7 +248,15 @@ function MaterialLibraryView({ open, onGone }: { open: boolean; onGone: () => vo
         )}
         {searching || folderKey !== null || alone ? <View style={[styles.divider, { backgroundColor: scheme.outlineVariant }]} /> : <LibraryTabs section={section} />}
         <View style={[styles.content, { paddingBottom: insets.bottom }]}>
-          {section === "history" ? <HistoryList open={open} query={query} showMenu={showMenu} /> : section === "bookmarks" ? <BookmarkList query={query} folderKey={folderKey} showMenu={showMenu} /> : <DownloadList open={open} showMenu={showMenu} />}
+          {section === "history" ? (
+            <HistoryList open={open} query={query} showMenu={showMenu} />
+          ) : section === "bookmarks" ? (
+            <BookmarkList query={query} folderKey={folderKey} showMenu={showMenu} />
+          ) : section === "readingList" ? (
+            <ReadingListList query={query} showMenu={showMenu} />
+          ) : (
+            <DownloadList open={open} showMenu={showMenu} />
+          )}
         </View>
         {menu ? <FloatingMenu items={menu.items} place={menu.atEnd ? { top: menu.y, right: edges.right + MENU_END_INSET } : { top: menu.y, left: edges.left + materialSize.listInset }} onDismiss={() => setMenu(null)} /> : null}
         {confirmation ? <ConfirmDialog confirmation={confirmation} onClose={() => setConfirmation(null)} /> : null}
@@ -313,29 +323,39 @@ function LibraryTabs({ section }: { section: LibrarySection }) {
   const { scheme } = useMaterialTheme();
   const ripple = useMaterialRipple();
   return (
-    <View testID="materialLibraryTabs" accessibilityRole="tablist" style={[styles.tabs, { backgroundColor: scheme.surface, borderBottomColor: scheme.outlineVariant }]}>
-      {LIBRARY_SECTIONS.map((item) => {
-        const active = item === section;
-        return (
-          <Pressable
-            key={item}
-            testID={`materialLibraryTab-${item}`}
-            accessibilityRole="tab"
-            accessibilityLabel={LIBRARY_NAMES[item]}
-            accessibilityState={{ selected: active }}
-            android_ripple={ripple}
-            onPress={() => showLibrarySection(item)}
-            style={styles.tab}
-          >
-            <View style={styles.tabContent}>
-              <Text numberOfLines={1} style={[materialType.titleSmall, { color: active ? scheme.primary : scheme.onSurfaceVariant }]}>
-                {LIBRARY_NAMES[item]}
-              </Text>
-              {active ? <View testID="materialLibraryIndicator" style={[styles.indicator, { backgroundColor: scheme.primary }]} /> : null}
-            </View>
-          </Pressable>
-        );
-      })}
+    <View style={[styles.tabsBar, { backgroundColor: scheme.surface, borderBottomColor: scheme.outlineVariant }]}>
+      <ScrollView
+        horizontal
+        bounces={false}
+        overScrollMode="never"
+        showsHorizontalScrollIndicator={false}
+        testID="materialLibraryTabs"
+        accessibilityRole="tablist"
+        contentContainerStyle={styles.tabsContent}
+      >
+        {LIBRARY_SECTIONS.map((item) => {
+          const active = item === section;
+          return (
+            <Pressable
+              key={item}
+              testID={`materialLibraryTab-${item}`}
+              accessibilityRole="tab"
+              accessibilityLabel={LIBRARY_NAMES[item]}
+              accessibilityState={{ selected: active }}
+              android_ripple={ripple}
+              onPress={() => showLibrarySection(item)}
+              style={styles.tab}
+            >
+              <View style={styles.tabContent}>
+                <Text numberOfLines={1} style={[materialType.titleSmall, { color: active ? scheme.primary : scheme.onSurfaceVariant }]}>
+                  {LIBRARY_NAMES[item]}
+                </Text>
+                {active ? <View testID="materialLibraryIndicator" style={[styles.indicator, { backgroundColor: scheme.primary }]} /> : null}
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 }
@@ -544,6 +564,66 @@ function BookmarkRow({ item, showMenu }: { item: BookmarkItem; showMenu: ShowMen
   );
 }
 
+type ReadingListGroup = { key: string; title: string | null; data: readonly ReadingListItem[] };
+
+function ReadingListList({ query, showMenu }: { query: string; showMenu: ShowMenu }) {
+  const items = useReadingListItems();
+  const trimmed = query.trim();
+  const groups = useMemo<ReadingListGroup[] | null>(() => {
+    if (trimmed) {
+      const found = readingListMatches(items, trimmed);
+      return found.length ? [{ key: "matches", title: null, data: found }] : null;
+    }
+    const sections = readingListSections(items);
+    return sections.length ? sections.map((section) => ({ key: section.id, title: section.title, data: section.items })) : null;
+  }, [items, trimmed]);
+  const renderItem = useCallback(({ item }: { item: ReadingListItem }) => <ReadingListRow item={item} showMenu={showMenu} />, [showMenu]);
+  const renderHeader = useCallback(({ section }: { section: ReadingListGroup }) => (section.title ? <SectionHeader title={section.title} /> : null), []);
+  if (!items.length) return <EmptyState icon="eyeglasses" title="Reading List is Empty" message="Pages you add to your Reading List show up here." />;
+  if (!groups) return noResults(trimmed);
+  return (
+    <SectionList
+      bounces={false}
+      overScrollMode="never"
+      testID="materialLibraryReadingList"
+      sections={groups}
+      keyExtractor={(item) => item.url}
+      renderItem={renderItem}
+      renderSectionHeader={renderHeader}
+      stickySectionHeadersEnabled={false}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      initialNumToRender={14}
+      windowSize={9}
+    />
+  );
+}
+
+function ReadingListRow({ item, showMenu }: { item: ReadingListItem; showMenu: ShowMenu }) {
+  const unread = item.readAt === null;
+  const menuItems: MenuItem[] = [
+    { label: unread ? "Mark as Read" : "Mark as Unread", icon: unread ? "checkmarkCircle" : "eyeglasses", onPress: () => toggleReadingListRead(item) },
+    ...(shareable(item.url)
+      ? [
+          { label: actionWords.copyLink, icon: iconRoles.copyLink, onPress: () => copyLink(item.url) },
+          { label: actionWords.share, icon: iconRoles.share, onPress: () => shareUrl(item.url, item.title) },
+        ]
+      : []),
+    { label: "Delete", icon: "trash", destructive: true, onPress: () => removeFromReadingList(item.url) },
+  ];
+  return (
+    <ListItem
+      testID="materialLibraryReadingListRow"
+      leading={pageFavicon(item.url)}
+      headline={item.title || item.url}
+      supporting={historyHost(item.url)}
+      hint="Opens the page."
+      onPress={() => openReadingListItem(item.url, item.title)}
+      onLongPress={(event) => showMenu(menuItems, event)}
+    />
+  );
+}
+
 function DownloadList({ open, showMenu }: { open: boolean; showMenu: ShowMenu }) {
   const files = useLibrary((s) => s.files);
   const loaded = useLibrary((s) => s.filesLoaded);
@@ -675,8 +755,9 @@ const styles = StyleSheet.create({
   title: { flex: 1, paddingHorizontal: 4 },
   input: { flex: 1, paddingVertical: 0 },
   divider: { height: 1 },
-  tabs: { height: materialSize.touchTarget, flexDirection: "row", borderBottomWidth: 1 },
-  tab: { flex: 1, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  tabsBar: { height: materialSize.touchTarget, borderBottomWidth: 1 },
+  tabsContent: { flexGrow: 1, flexDirection: "row" },
+  tab: { flexGrow: 1, alignItems: "center", justifyContent: "center", overflow: "hidden", paddingHorizontal: 12 },
   tabContent: { height: materialSize.touchTarget, justifyContent: "center", minWidth: materialSize.icon },
   indicator: { position: "absolute", left: 0, right: 0, bottom: 0, height: INDICATOR, borderTopLeftRadius: INDICATOR, borderTopRightRadius: INDICATOR },
   content: { flex: 1 },

@@ -58,6 +58,8 @@ export type BookmarkItem = { key: string; title: string; url: string | null; add
 
 export type SyncedHistoryItem = { url: string; title: string; visits: number; lastVisit: number };
 
+export type SyncedReadingListItem = { url: string; title: string; addedAt: number; readAt: number | null };
+
 type SyncedProfileTheme = { colors: string[]; darkColors: string[] | null; mode?: "auto" | "light" | "dark"; look?: ThemeLook | null; dark?: ThemeLook | null };
 
 export type SyncedProfile = {
@@ -71,6 +73,7 @@ export type SyncedProfile = {
   pinned: { tiles: PinnedTile[]; sections: PinnedSection[] };
   bookmarks: BookmarkItem[];
   history: SyncedHistoryItem[];
+  readingList?: SyncedReadingListItem[];
   sendTargets: string[] | null;
 };
 
@@ -138,6 +141,8 @@ type SyncNative = {
   setShareTelemetryPrivate?(isPrivate: boolean): void;
   sendState?(key: string): Promise<SendState | null>;
   pinToMac(url: string, title: string, profileSyncId: string | null, fromPrivateTab: boolean): Promise<boolean>;
+  saveReadingListItem?(url: string, title: string, addedAt: number, readAt: number | null, profileSyncId: string | null, fromPrivateTab: boolean): Promise<boolean>;
+  removeReadingListItem?(url: string, profileSyncId: string | null): Promise<boolean>;
   clearIncoming(): Promise<void>;
   localDidChange(): void;
   inbox(): Promise<PhoneInbox[]>;
@@ -181,6 +186,12 @@ export const sync = {
     native().sendState ? native().sendState!(key) : Promise.resolve(null),
   pinToMac: (tab: { url: string; title: string; profileSyncId?: string | null; fromPrivateTab?: boolean }) =>
     native().pinToMac(tab.url, tab.title, tab.profileSyncId ?? null, tab.fromPrivateTab ?? false),
+  saveReadingListItem: (item: { url: string; title: string; addedAt: number; readAt?: number | null; profileSyncId?: string | null; fromPrivateTab?: boolean }): Promise<boolean> =>
+    native().saveReadingListItem
+      ? native().saveReadingListItem!(item.url, item.title, item.addedAt, item.readAt ?? null, item.profileSyncId ?? null, item.fromPrivateTab ?? false)
+      : Promise.resolve(false),
+  removeReadingListItem: (item: { url: string; profileSyncId?: string | null }): Promise<boolean> =>
+    native().removeReadingListItem ? native().removeReadingListItem!(item.url, item.profileSyncId ?? null) : Promise.resolve(false),
   clearIncoming: () => native().clearIncoming(),
   localDidChange: () => native().localDidChange(),
   inbox: () => native().inbox(),

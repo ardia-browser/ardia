@@ -890,6 +890,32 @@ fn bookmark_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> 
     }
 }
 
+fn reading_list_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
+    if f.incognito || !ardia_state::reading_list::is_web_url(&tab.url) {
+        return Vec::new();
+    }
+    let saved = state
+        .reading_list_of(&tab.profile_id)
+        .is_some_and(|list| list.contains(&tab.url));
+    let actions = crate::pages::reading_list::toggle_actions(
+        state,
+        tab.window_id.clone(),
+        tab,
+        ardia_state::store::now_ms(),
+    );
+    let mut item = if saved {
+        MenuItem::new("removeReadingList", "Remove from Reading List")
+    } else {
+        MenuItem::new("addReadingList", "Add to Reading List")
+    }
+    .icon(Icon::Incognito)
+    .shortcut(hint_when(f.active, state, "addToReadingList"));
+    for action in actions {
+        item = item.msg(store(action));
+    }
+    vec![item.entry()]
+}
+
 fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntry>) -> MenuEntry {
     let mut names = vec![
         MenuItem::new("rename", "Rename…")
@@ -1105,6 +1131,7 @@ pub fn tab_menu_full(
     places.push(move_to(state, window, tab, &f));
     places.extend(container_entries(state, tab));
     places.extend(bookmark_items(state, tab, &f));
+    places.extend(reading_list_items(state, tab, &f));
     if !f.incognito {
         places.extend(send_tab_entry(tab, targets));
     }

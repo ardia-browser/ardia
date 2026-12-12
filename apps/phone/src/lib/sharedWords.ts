@@ -53,6 +53,7 @@ export const destinationWords = {
   archive: "Archive",
   history: "History",
   bookmarks: "Bookmarks",
+  readingList: "Reading List",
   downloads: "Downloads",
 } as const;
 

@@ -6,6 +6,8 @@ import type { BookmarkItem } from "../../platform/sync";
 import type { Point } from "../../lib/menuPlace";
 import { copyLink, menuOpenedHaptic, shareUrl } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
+import { readingListMatches, readingListSections, type ReadingListItem } from "../../state/library/readingList";
+import { openReadingListItem, removeFromReadingList, toggleReadingListRead, useReadingListItems } from "../../state/library/readingListStore";
 import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
 import { clockTime, downloadSubtitle } from "../../state/library/libraryText";
 import { useHistoryList } from "../../state/library/hooks";
@@ -143,6 +145,8 @@ export function LibraryView() {
     <HistoryList query={query} bottom={listBottom} onMenu={showMenu} />
   ) : section === "bookmarks" ? (
     <BookmarkList bookmarks={bookmarks} query={query} bottom={listBottom} onMenu={showMenu} />
+  ) : section === "readingList" ? (
+    <ReadingListList query={query} bottom={listBottom} onMenu={showMenu} />
   ) : (
     <DownloadList bottom={listBottom} onMenu={showMenu} />
   );
@@ -395,6 +399,70 @@ function BookmarkRow({ item, iconSize, onMenu }: { item: BookmarkItem; iconSize:
         {historyHost(url)}
       </Text>
     </LibraryRow>
+  );
+}
+
+function ReadingListList({ query, bottom, onMenu }: { query: string; bottom: number; onMenu: MenuOpener }) {
+  const frame = useSheetFrame();
+  const items = useReadingListItems();
+  const iconSize = useRowIcon();
+  const trimmed = query.trim();
+  const matches = useMemo(() => (trimmed ? readingListMatches(items, trimmed) : null), [items, trimmed]);
+  const sections = useMemo<{ id: string; title: string | null; data: readonly ReadingListItem[] }[]>(
+    () => (matches ? [{ id: "matches", title: null, data: matches }] : readingListSections(items).map((section) => ({ id: section.id, title: section.title, data: section.items }))),
+    [items, matches],
+  );
+  if (!items.length) return <EmptyState title="Reading List is Empty" message="Pages you add to your Reading List show up here." icon="eyeglasses" />;
+  if (matches && !matches.length) return noResults(trimmed);
+  return (
+    <AnimatedSectionList
+      bounces={false}
+      overScrollMode="never"
+      testID="libraryReadingList"
+      sections={sections}
+      keyExtractor={(item) => item.url}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      stickySectionHeadersEnabled
+      {...frame?.list(false)}
+      contentContainerStyle={{ paddingBottom: bottom }}
+      renderSectionHeader={({ section }) => (section.title ? <SectionHeader title={section.title} /> : null)}
+      renderItem={({ item, index, section }) => (
+        <CardCell index={index} count={section.data.length} inset={cardInset(iconSize)}>
+          <ReadingListRow item={item} iconSize={iconSize} onMenu={onMenu} />
+        </CardCell>
+      )}
+    />
+  );
+}
+
+function ReadingListRow({ item, iconSize, onMenu }: { item: ReadingListItem; iconSize: number; onMenu: MenuOpener }) {
+  const theme = useTheme();
+  const unread = item.readAt === null;
+  const remove = () => removeFromReadingList(item.url);
+  return (
+    <SwipeToDelete onDelete={remove}>
+      <LibraryRow
+        title={item.title || item.url}
+        icon={<Favicon iconUrl={null} pageUrl={item.url} size={iconSize} />}
+        onPress={() => openReadingListItem(item.url, item.title)}
+        onLongPress={(at) =>
+          onMenu(
+            [
+              { label: unread ? "Mark as Read" : "Mark as Unread", icon: unread ? "checkmarkCircle" : "eyeglasses", onPress: () => toggleReadingListRead(item) },
+              ...linkItems(item.url, item.title),
+              "divider",
+              { label: "Delete", icon: "trash", destructive: true, onPress: remove },
+            ],
+            at,
+          )
+        }
+      >
+        <Text style={[font.footnote, { color: theme.secondaryLabel }]} numberOfLines={1}>
+          {historyHost(item.url)}
+        </Text>
+      </LibraryRow>
+    </SwipeToDelete>
   );
 }
 

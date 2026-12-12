@@ -221,6 +221,23 @@ class DemoSyncDevice(private val now: Long = System.currentTimeMillis()) : SyncD
         return true
     }
 
+    override fun saveReadingListItem(url: String, title: String, addedAt: Long, readAt: Long?, profileSyncId: String?, fromPrivateTab: Boolean): Boolean {
+        if (fromPrivateTab || !on) return false
+        val profile = connected.profile(profileSyncId ?: selectedProfileId) ?: return false
+        val entry = ReadingListItem(url, title, addedAt.toDouble(), readAt?.toDouble())
+        val updated = (listOf(entry) + profile.readingList.filterNot { it.url == url })
+            .sortedWith(compareByDescending<ReadingListItem> { it.addedAt }.thenBy { it.url })
+        connected = connected.copy(profiles = connected.profiles.map { if (it.syncId == profile.syncId) it.copy(readingList = updated) else it })
+        return true
+    }
+
+    override fun removeReadingListItem(url: String, profileSyncId: String?): Boolean {
+        if (!on) return false
+        val profile = connected.profile(profileSyncId ?: selectedProfileId) ?: return false
+        connected = connected.copy(profiles = connected.profiles.map { if (it.syncId == profile.syncId) it.copy(readingList = it.readingList.filterNot { item -> item.url == url }) else it })
+        return true
+    }
+
     override fun takeReceived(): List<ReceivedTab> = emptyList()
 
     override fun close() {}

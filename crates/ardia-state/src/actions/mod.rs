@@ -370,6 +370,16 @@ impl<'a> Tx<'a> {
         )
     }
 
+    fn reading_list_mut(&mut self, profile: &ProfileId) -> &mut crate::reading_list::ReadingList {
+        let key = self.s.engine_profile(profile);
+        self.out.changes.note(Topics::READING_LIST, false);
+        Arc::make_mut(
+            Arc::make_mut(&mut self.s.reading_list)
+                .entry(key)
+                .or_default(),
+        )
+    }
+
     fn settle_groups(&mut self) {
         if !self.out.changes.topics.intersects(Topics::GROUPS) {
             return;
@@ -922,6 +932,24 @@ impl<'a> Tx<'a> {
                 },
             ),
             Action::ReplaceHistory { profile, entries } => self.replace_history(profile, entries),
+            Action::SaveReadingListItem {
+                profile,
+                url,
+                title,
+                added_at,
+                read_at,
+            } => self.save_reading_list_item(profile, url, title, added_at, read_at),
+            Action::RemoveReadingListItem { profile, url } => {
+                self.remove_reading_list_item(profile, url)
+            }
+            Action::SetReadingListRead {
+                profile,
+                url,
+                read_at,
+            } => self.set_reading_list_read(profile, url, read_at),
+            Action::ReplaceReadingList { profile, items } => {
+                self.replace_reading_list(profile, items)
+            }
             Action::AddBookmark {
                 profile,
                 parent,

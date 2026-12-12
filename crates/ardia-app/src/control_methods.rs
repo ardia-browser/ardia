@@ -111,6 +111,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("moveTabToProfile", Decision::NeedsArgument),
     ("moveTabToWindow", Decision::NeedsArgument),
     ("bookmarkPage", Decision::Run),
+    ("addToReadingList", Decision::Run),
     ("addBookmarkToFolder", Decision::NeedsArgument),
     ("openBookmark", Decision::NeedsArgument),
     ("addFolderToSidebar", Decision::NeedsArgument),
@@ -131,6 +132,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("showHistory", Decision::Run),
     ("clearBrowsingData", Decision::NeedsPerson),
     ("manageBookmarks", Decision::Run),
+    ("showReadingList", Decision::Run),
     ("exportBookmarks", Decision::NeedsPerson),
     ("bookmarkAllTabs", Decision::NeedsPerson),
     ("setBookmarksBar", Decision::Run),
@@ -181,6 +183,7 @@ const TAB_COMMANDS: &[&str] = &[
     "moveTabDown",
     "duplicateTab",
     "bookmarkPage",
+    "addToReadingList",
 ];
 
 pub fn catalog_command(id: &str) -> Option<Command> {

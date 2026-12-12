@@ -58,6 +58,7 @@ data class SyncedProfile(
     val pinned: PinnedArea = PinnedArea(),
     val bookmarks: List<BookmarkItem> = emptyList(),
     val history: List<HistoryItem> = emptyList(),
+    val readingList: List<ReadingListItem> = emptyList(),
     val sendTargets: List<String>? = null,
     val loginsOwner: String? = null,
 )
@@ -139,6 +140,9 @@ data class BookmarkItem(
 
 @Serializable
 data class HistoryItem(val url: String, val title: String, val visits: Int, val lastVisit: Double)
+
+@Serializable
+data class ReadingListItem(val url: String, val title: String, val addedAt: Double, val readAt: Double? = null)
 
 @Serializable
 data class SyncedLook(val interfaceStyle: String? = null, val appearance: String? = null) {

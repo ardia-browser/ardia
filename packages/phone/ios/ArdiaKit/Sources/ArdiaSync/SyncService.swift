@@ -909,6 +909,81 @@ public final class SyncService {
     return .pinned
   }
 
+  @discardableResult
+  public func saveReadingListItem(url: URL, title: String, addedAt: Date, readAt: Date?, profileSyncId: String? = nil) async -> Bool {
+    let page = url.absoluteString
+    if isDemo {
+      guard let profile = profileSyncId ?? selectedProfile?.syncId else { return false }
+      snapshot = SyncSnapshot(
+        devices: snapshot.devices,
+        profiles: snapshot.profiles.map { current in
+          guard current.syncId == profile else { return current }
+          var next = current
+          next.readingList = ([ReadingListItem(url: page, title: title, addedAt: addedAt, readAt: readAt)] + current.readingList.filter { $0.url != page })
+            .sorted { $0.addedAt > $1.addedAt || ($0.addedAt == $1.addedAt && $0.url < $1.url) }
+          return next
+        },
+        search: snapshot.search,
+        look: snapshot.look,
+        syncedAt: now(),
+        logins: snapshot.logins,
+        loginsTruncated: snapshot.loginsTruncated
+      )
+      return true
+    }
+    guard let engine, let profile = profileSyncId ?? selectedProfile?.syncId else { return false }
+    let fresh: SyncSnapshot?
+    do {
+      fresh = try await engine.saveReadingListItem(url: page, title: title, addedAt: addedAt, readAt: readAt, profileSyncId: profile)
+    } catch {
+      return false
+    }
+    guard self.engine === engine else { return false }
+    if var fresh {
+      fresh.syncedAt = snapshot.syncedAt
+      if !Self.same(fresh, snapshot) { snapshot = fresh }
+    }
+    Task { await runCycle() }
+    return true
+  }
+
+  @discardableResult
+  public func removeReadingListItem(url: URL, profileSyncId: String? = nil) async -> Bool {
+    let page = url.absoluteString
+    if isDemo {
+      guard let profile = profileSyncId ?? selectedProfile?.syncId else { return false }
+      snapshot = SyncSnapshot(
+        devices: snapshot.devices,
+        profiles: snapshot.profiles.map { current in
+          guard current.syncId == profile else { return current }
+          var next = current
+          next.readingList = current.readingList.filter { $0.url != page }
+          return next
+        },
+        search: snapshot.search,
+        look: snapshot.look,
+        syncedAt: now(),
+        logins: snapshot.logins,
+        loginsTruncated: snapshot.loginsTruncated
+      )
+      return true
+    }
+    guard let engine, let profile = profileSyncId ?? selectedProfile?.syncId else { return false }
+    let fresh: SyncSnapshot?
+    do {
+      fresh = try await engine.removeReadingListItem(url: page, profileSyncId: profile)
+    } catch {
+      return false
+    }
+    guard self.engine === engine else { return false }
+    if var fresh {
+      fresh.syncedAt = snapshot.syncedAt
+      if !Self.same(fresh, snapshot) { snapshot = fresh }
+    }
+    Task { await runCycle() }
+    return true
+  }
+
   public struct LoginSeal: Sendable, Equatable {
     public let sealed: String
     let engine: ObjectIdentifier

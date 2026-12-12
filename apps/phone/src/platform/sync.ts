@@ -18,6 +18,7 @@ export type {
   SyncedDevice,
   SyncedHistoryItem,
   SyncedProfile,
+  SyncedReadingListItem,
   SyncedSearch,
   SyncedView,
   SyncEvent,

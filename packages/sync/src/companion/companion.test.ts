@@ -4,7 +4,17 @@ import { canonical } from "../canon.ts";
 import { Clock } from "../hlc.ts";
 import { compact, syncScope, visible } from "../scope.ts";
 import { emptyScope, type Adapter, type SyncRecord, type Listing, type LogFile, type ScopeState, type Transport } from "../scopeState.ts";
-import { companionAcknowledge, companionAddBookmark, companionRemoveBookmark, companionRemovalsDone, companionSend, runCompanionCycle, type CycleInput } from "./cycle.ts";
+import {
+  companionAcknowledge,
+  companionAddBookmark,
+  companionRemoveBookmark,
+  companionRemovalsDone,
+  companionSend,
+  companionView,
+  runCompanionCycle,
+  type CycleInput,
+} from "./cycle.ts";
+import { companionRemoveReadingListItem, companionSaveReadingListItem } from "./readingList.ts";
 import { companionSendPublished } from "./sendState.ts";
 import { companionSaveLogin } from "./saves.ts";
 import { companionChangeFolder, companionForgetView, companionLoad, companionUnload, loaded, type CompanionState, type Host } from "./state.ts";
@@ -2544,4 +2554,99 @@ test("companionSendPublished reports oversized sends skipped by the Drive payloa
   const out = await phone.cycle(options);
   assert.equal(out.status, "ok");
   assert.deepEqual(companionSendPublished({ key: "send-oversized" }), { published: false, state: "oversized" });
+});
+
+test("reading list items sync across phones through Ardia Sync, share with data-sharing profiles, and survive Mac sync", async () => {
+  const { folder, mac, phone } = await joined();
+  await phone.cycle();
+  const url = "https://read.example/essay";
+  const second = "https://read.example/notes";
+  assert.deepEqual(companionSaveReadingListItem({ profile: "notaprofile", u: url, t: "Essay", a: folder.now, r: null }), { saved: false, refused: true });
+  assert.deepEqual(companionSaveReadingListItem({ profile: P1, u: "javascript:alert(1)", t: "Bad", a: folder.now, r: null }), { saved: false, refused: true });
+  assert.deepEqual(companionRemoveReadingListItem({ profile: "notaprofile", u: url }), { saved: false, refused: true });
+
+  const addedAt = folder.now;
+  assert.deepEqual(companionSaveReadingListItem({ profile: P1, u: url, t: "Essay", a: addedAt, r: null }), { saved: true });
+  assert.deepEqual(companionSaveReadingListItem({ profile: P3, u: second, t: "Notes", a: addedAt + 50, r: null }), { saved: true });
+  const immediate = companionView();
+  assert.deepEqual(immediate.profiles.find((p) => p.syncId === P1)!.readingList, [
+    { url: second, title: "Notes", addedAt: addedAt + 50, readAt: null },
+    { url, title: "Essay", addedAt, readAt: null },
+  ]);
+  assert.deepEqual(immediate.profiles.find((p) => p.syncId === P3)!.readingList, immediate.profiles.find((p) => p.syncId === P1)!.readingList);
+
+  await phone.cycle();
+  assert.equal(phone.state().readingList?.length ?? 0, 0);
+  await mac.sync();
+
+  const phone2 = new Phone(folder, "phone20000000000000000000").launch();
+  const pulled = await phone2.cycle();
+  assert.deepEqual(pulled.view!.profiles.find((p) => p.syncId === P1)!.readingList, [
+    { url: second, title: "Notes", addedAt: addedAt + 50, readAt: null },
+    { url, title: "Essay", addedAt, readAt: null },
+  ]);
+  assert.deepEqual(pulled.view!.profiles.find((p) => p.syncId === P3)!.readingList, pulled.view!.profiles.find((p) => p.syncId === P1)!.readingList);
+
+  folder.now += 2000;
+  const readAt = folder.now;
+  assert.deepEqual(companionSaveReadingListItem({ profile: P1, u: url, t: "Essay", a: addedAt, r: readAt }), { saved: true });
+  assert.deepEqual(companionRemoveReadingListItem({ profile: P1, u: second }), { saved: true });
+  assert.deepEqual(companionView().profiles.find((p) => p.syncId === P1)!.readingList, [{ url, title: "Essay", addedAt, readAt }]);
+  await phone2.cycle();
+
+  phone.launch();
+  folder.now += 2000;
+  const syncedBack = await phone.cycle();
+  assert.deepEqual(syncedBack.view!.profiles.find((p) => p.syncId === P1)!.readingList, [{ url, title: "Essay", addedAt, readAt }]);
+
+  folder.now += 2000;
+  const reAddedAt = folder.now;
+  assert.deepEqual(companionSaveReadingListItem({ profile: P1, u: second, t: "Notes Again", a: reAddedAt, r: null }), { saved: true });
+  await phone.cycle();
+  await phone.cycle({ retiring: true });
+
+  phone2.launch();
+  folder.now += 2000;
+  const afterRetire = await phone2.cycle();
+  assert.deepEqual(afterRetire.view!.profiles.find((p) => p.syncId === P1)!.readingList, [
+    { url: second, title: "Notes Again", addedAt: reAddedAt, readAt: null },
+    { url, title: "Essay", addedAt, readAt },
+  ]);
+});
+
+test("reading list handles offline add-then-remove, key-order-independent dedup, and 2,000-item view cap", async () => {
+  const { folder, phone } = await joined();
+  await phone.cycle();
+  const ephemeral = "https://read.example/offline-ephemeral";
+  assert.deepEqual(companionSaveReadingListItem({ profile: P1, u: ephemeral, t: "Ephemeral", a: folder.now, r: null }), { saved: true });
+  assert.deepEqual(companionRemoveReadingListItem({ profile: P1, u: ephemeral }), { saved: true });
+  assert.deepEqual(companionView().profiles.find((p) => p.syncId === P1)!.readingList, []);
+  await phone.cycle();
+  assert.equal(phone.state().readingList?.length ?? 0, 0);
+
+  const foreignUrl = "https://read.example/reordered";
+  const writer = new Clock("foreign0000000000000000000", null, () => folder.now);
+  const reorderedOps = [{ k: `rl:${foreignUrl}`, h: writer.tick(), v: { r: null, a: 1234, t: "Reordered" } }];
+  folder.add(s1, JSON.stringify({ v: 1, kind: "log", device: "foreign0000000000000000000", seq: 1, at: folder.now, ops: reorderedOps } satisfies LogFile));
+  folder.now += 1000;
+  await phone.cycle();
+  const logsBefore = folder.logs(s1).length;
+  assert.deepEqual(companionSaveReadingListItem({ profile: P1, u: foreignUrl, t: "Reordered", a: 1234, r: null }), { saved: true });
+  folder.now += 1000;
+  await phone.cycle();
+  assert.equal(folder.logs(s1).length, logsBefore);
+  assert.equal(phone.state().readingList?.length ?? 0, 0);
+
+  const manyOps = Array.from({ length: 2_005 }, (_, i) => ({
+    k: `rl:https://cap.example/${i}`,
+    h: writer.tick(),
+    v: { t: `Item ${i}`, a: 10_000 + i, r: null },
+  }));
+  folder.add(s1, JSON.stringify({ v: 1, kind: "log", device: "foreign0000000000000000000", seq: 2, at: folder.now, ops: manyOps } satisfies LogFile));
+  folder.now += 1000;
+  const capped = await phone.cycle();
+  const items = capped.view!.profiles.find((p) => p.syncId === P1)!.readingList;
+  assert.equal(items.length, 2_000);
+  assert.equal(items[0]!.url, "https://cap.example/2004");
+  assert.equal(items[1_999]!.url, "https://cap.example/5");
 });

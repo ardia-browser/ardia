@@ -21,7 +21,7 @@ test("the deck script's many tabs give every seventh a title long enough to trun
 test("a launch sheet or Settings closes the search panel first, as a link does, so its field can't take the keyboard back under the sheet", () => {
   const none = { opensSettings: false, settingsPage: null, openSheet: null };
   assert.equal(launchSheetClosesSearch(none), false);
-  for (const openSheet of ["spaces", "archive", "settings", "history", "bookmarks", "downloads"]) assert.equal(launchSheetClosesSearch({ ...none, openSheet }), true, openSheet);
+  for (const openSheet of ["spaces", "archive", "settings", "history", "bookmarks", "readingList", "downloads"]) assert.equal(launchSheetClosesSearch({ ...none, openSheet }), true, openSheet);
   assert.equal(launchSheetClosesSearch({ ...none, opensSettings: true }), true);
   assert.equal(launchSheetClosesSearch({ ...none, settingsPage: "sync" }), true);
   assert.equal(launchSheetClosesSearch({ ...none, openSheet: "nothing" }), false);

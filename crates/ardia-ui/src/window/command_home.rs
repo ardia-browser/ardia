@@ -90,6 +90,7 @@ pub fn home(command: Command) -> CommandHome {
         | MoveTabToProfile
         | MoveTabToWindow
         | BookmarkPage
+        | AddToReadingList
         | AddBookmarkToFolder
         | OpenBookmark
         | AddFolderToSidebar
@@ -110,6 +111,7 @@ pub fn home(command: Command) -> CommandHome {
         | ShowHistory
         | ClearBrowsingData
         | ManageBookmarks
+        | ShowReadingList
         | ExportBookmarks
         | BookmarkAllTabs
         | SetBookmarksBar

@@ -177,6 +177,7 @@ enum SyncPayloads {
       ] as [String: Any],
       "bookmarks": profile.bookmarks.map(bookmark),
       "history": profile.history.map { ["url": $0.url, "title": $0.title, "visits": $0.visits, "lastVisit": milliseconds($0.lastVisit)] as [String: Any?] },
+      "readingList": profile.readingList.map(readingListItem),
       "sendTargets": profile.sendTargets,
     ]
   }
@@ -201,6 +202,15 @@ enum SyncPayloads {
       "added": milliseconds(item.added),
       "root": item.root?.rawValue,
       "children": item.children?.map(bookmark),
+    ]
+  }
+
+  static func readingListItem(_ item: ReadingListItem) -> [String: Any?] {
+    [
+      "url": item.url,
+      "title": item.title,
+      "addedAt": milliseconds(item.addedAt),
+      "readAt": milliseconds(item.readAt),
     ]
   }
 

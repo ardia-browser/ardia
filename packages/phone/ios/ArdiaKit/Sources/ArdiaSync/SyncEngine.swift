@@ -255,6 +255,27 @@ public actor SyncEngine {
     return saved.existing != true
   }
 
+  @discardableResult
+  public func saveReadingListItem(url: String, title: String, addedAt: Date, readAt: Date?, profileSyncId: String) throws -> SyncSnapshot? {
+    try checkLive()
+    try load()
+    try mutate("companionSaveReadingListItem", ReadingListSaveInput(profile: profileSyncId, u: url, t: title, a: addedAt.millisecondsSince1970, r: readAt?.millisecondsSince1970))
+    return try? currentView()
+  }
+
+  @discardableResult
+  public func removeReadingListItem(url: String, profileSyncId: String) throws -> SyncSnapshot? {
+    try checkLive()
+    try load()
+    try mutate("companionRemoveReadingListItem", ReadingListRemoveInput(profile: profileSyncId, u: url))
+    return try? currentView()
+  }
+
+  private func currentView() throws -> SyncSnapshot {
+    let json = try script().call(.sync, "companionView")
+    return try Self.decoder.decode(SyncSnapshot.self, from: Data(json.utf8))
+  }
+
   public func sealPassword(_ password: String, origin: String, username: String) throws -> String {
     try checkLive()
     return try host.keys.sealPassword(password, origin: origin, username: username)
@@ -479,6 +500,19 @@ private struct BookmarkInput: Encodable {
   var u: String
   var t: String
   var at: Double
+}
+
+private struct ReadingListSaveInput: Encodable {
+  var profile: String
+  var u: String
+  var t: String
+  var a: Double
+  var r: Double?
+}
+
+private struct ReadingListRemoveInput: Encodable {
+  var profile: String
+  var u: String
 }
 
 private struct LoginInput: Encodable {

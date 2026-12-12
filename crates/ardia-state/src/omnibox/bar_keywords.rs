@@ -92,6 +92,10 @@ pub const BAR_KEYWORDS: &[(&str, &[&str])] = &[
     ("copyUrl", &["copy link"]),
     ("copyUrlAsMarkdown", &["markdown link"]),
     ("bookmarkPage", &["add bookmark", "bookmark"]),
+    (
+        "addToReadingList",
+        &["reading list", "read later", "add to reading list"],
+    ),
     ("share", &["airdrop", "share link", "send link"]),
     ("zoomReset", &["reset zoom"]),
     ("devTools", &["inspect", "devtools", "console"]),
@@ -135,6 +139,10 @@ pub const BAR_KEYWORDS: &[(&str, &[&str])] = &[
     ("newLittleArdia", &["little arc", "mini window"]),
     ("showHistory", &["show history"]),
     ("manageBookmarks", &["manage bookmarks", "show bookmarks"]),
+    (
+        "showReadingList",
+        &["reading list", "show reading list", "read later"],
+    ),
     ("openSettings", &["preferences", "prefs", "options"]),
     (
         "clearBrowsingData",

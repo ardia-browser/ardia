@@ -82,6 +82,10 @@ interface RunningSync {
 
     fun addBookmark(url: String, title: String, profileSyncId: String): String
 
+    fun saveReadingListItem(url: String, title: String, addedAt: Long, readAt: Long?, profileSyncId: String): SyncSnapshot?
+
+    fun removeReadingListItem(url: String, profileSyncId: String): SyncSnapshot?
+
     fun stop(local: LocalBrowsing): Boolean
 
     fun forget()
@@ -277,6 +281,22 @@ class SyncEngine(
     }
 
     @Synchronized
+    override fun saveReadingListItem(url: String, title: String, addedAt: Long, readAt: Long?, profileSyncId: String): SyncSnapshot? {
+        checkLive()
+        load()
+        mutate("companionSaveReadingListItem", syncJson.encodeToString(ReadingListSaveInput(profileSyncId, url, title, addedAt.toDouble(), readAt?.toDouble())))
+        return runCatching { syncJson.decodeFromString<SyncSnapshot>(script.call(SharedScript.SYNC, "companionView")) }.getOrNull()
+    }
+
+    @Synchronized
+    override fun removeReadingListItem(url: String, profileSyncId: String): SyncSnapshot? {
+        checkLive()
+        load()
+        mutate("companionRemoveReadingListItem", syncJson.encodeToString(ReadingListRemoveInput(profileSyncId, url)))
+        return runCatching { syncJson.decodeFromString<SyncSnapshot>(script.call(SharedScript.SYNC, "companionView")) }.getOrNull()
+    }
+
+    @Synchronized
     override fun stop(local: LocalBrowsing): Boolean {
         checkLive()
         val outcome = cycle(local, retiring = true)
@@ -457,6 +477,12 @@ private data class AckInput(val items: List<Item>) {
 
 @Serializable
 private data class BookmarkInput(val profile: String, val key: String, val u: String, val t: String, val at: Double)
+
+@Serializable
+private data class ReadingListSaveInput(val profile: String, val u: String, val t: String, val a: Double, val r: Double? = null)
+
+@Serializable
+private data class ReadingListRemoveInput(val profile: String, val u: String)
 
 @Serializable
 private data class LoginSaveInput(val profile: String, val owner: String, val origin: String, val username: String, val sealed: String)

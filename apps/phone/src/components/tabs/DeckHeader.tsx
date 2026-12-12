@@ -42,6 +42,7 @@ export function libraryMenuItems(material = false): MenuItem[] {
   return [
     { label: destinationWords.history, icon: "clockArrow", onPress: () => openLibraryFromDeck("history") },
     { label: destinationWords.bookmarks, icon: material ? "folderFill" : "star", onPress: () => openLibraryFromDeck("bookmarks") },
+    { label: destinationWords.readingList, icon: "eyeglasses", onPress: () => openLibraryFromDeck("readingList") },
     { label: destinationWords.downloads, icon: "arrowDownCircle", onPress: () => openLibraryFromDeck("downloads") },
   ];
 }

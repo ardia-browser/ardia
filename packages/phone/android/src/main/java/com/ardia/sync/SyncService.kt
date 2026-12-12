@@ -56,6 +56,10 @@ interface SyncDevice {
 
     fun addBookmark(url: String, title: String, profileSyncId: String?, fromPrivateTab: Boolean): Boolean
 
+    fun saveReadingListItem(url: String, title: String, addedAt: Long, readAt: Long?, profileSyncId: String?, fromPrivateTab: Boolean): Boolean = false
+
+    fun removeReadingListItem(url: String, profileSyncId: String?): Boolean = false
+
     fun takeReceived(): List<ReceivedTab>
 
     fun close()
@@ -481,6 +485,33 @@ class SyncService(
         val profile = profileSyncId ?: selectedProfile?.syncId ?: return false
         return try {
             current.addBookmark(url, title, profile)
+            true
+        } catch (error: Exception) {
+            false
+        }
+    }
+
+    @Synchronized
+    override fun saveReadingListItem(url: String, title: String, addedAt: Long, readAt: Long?, profileSyncId: String?, fromPrivateTab: Boolean): Boolean {
+        if (fromPrivateTab) return false
+        val current = engine ?: return false
+        val profile = profileSyncId ?: selectedProfile?.syncId ?: return false
+        return try {
+            val fresh = current.saveReadingListItem(url, title, addedAt, readAt, profile)
+            if (fresh != null) snapshot = fresh.copy(syncedAt = snapshot.syncedAt)
+            true
+        } catch (error: Exception) {
+            false
+        }
+    }
+
+    @Synchronized
+    override fun removeReadingListItem(url: String, profileSyncId: String?): Boolean {
+        val current = engine ?: return false
+        val profile = profileSyncId ?: selectedProfile?.syncId ?: return false
+        return try {
+            val fresh = current.removeReadingListItem(url, profile)
+            if (fresh != null) snapshot = fresh.copy(syncedAt = snapshot.syncedAt)
             true
         } catch (error: Exception) {
             false

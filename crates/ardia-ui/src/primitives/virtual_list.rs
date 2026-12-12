@@ -319,6 +319,7 @@ fn list_of(key: &str, window: &str) -> bool {
         "bookmark-folder:",
         "downloads-popover:",
         "downloads-page:",
+        "reading-list-page:",
     ]
     .iter()
     .any(|prefix| crate::window::forget::owns_after(key, prefix, window))

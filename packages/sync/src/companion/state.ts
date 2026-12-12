@@ -3,7 +3,7 @@ import { canonical } from "../canon.ts";
 import { restoreJournal } from "../scope.ts";
 import { dropBase, putBase, putRecord } from "../scopeKeys.ts";
 import { emptyScope, type Listing, type LogFile, type ScopeState } from "../scopeState.ts";
-import type { Ack, BookmarkOp, PendingLogin, PendingSend } from "./adapters.ts";
+import type { Ack, BookmarkOp, PendingLogin, PendingSend, ReadingListOp } from "./adapters.ts";
 
 export type Host = {
   now?(): string;
@@ -24,6 +24,7 @@ export type CompanionState = {
   sends: PendingSend[];
   acks: Ack[];
   bookmarks: BookmarkOp[];
+  readingList?: ReadingListOp[];
   logins?: PendingLogin[];
   floors: Record<string, Record<string, number>>;
   pulled: Record<string, true>;
@@ -57,7 +58,7 @@ export function loaded(): CompanionState {
   return companion;
 }
 
-const freshState = (device: string): CompanionState => ({ v: 1, device, clock: null, scopes: {}, sends: [], acks: [], bookmarks: [], floors: {}, pulled: {} });
+const freshState = (device: string): CompanionState => ({ v: 1, device, clock: null, scopes: {}, sends: [], acks: [], bookmarks: [], readingList: [], floors: {}, pulled: {} });
 
 export function companionLoad(input: { device: string; folder?: string; state?: CompanionState | null; journal?: Record<string, LogFile[]> | null; fresh?: boolean; ghosts?: string[] }) {
   if (!input.state && !input.fresh) throw new Error("no saved state for this device");
@@ -68,6 +69,7 @@ export function companionLoad(input: { device: string; folder?: string; state?: 
   state.sends ??= [];
   state.acks ??= [];
   state.bookmarks ??= [];
+  state.readingList ??= [];
   state.logins ??= [];
   state.floors ??= {};
   state.pulled ??= {};
@@ -184,7 +186,7 @@ function fingerprint(c: CompanionState): string {
         s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, s.vv, s.extra, s.seen, s.skippedOversized,
       ];
     });
-  return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);
+  return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.readingList, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);
 }
 
 export function save(force = false): boolean {

@@ -19,6 +19,7 @@ import {
   type SendRecord,
 } from "./adapters.ts";
 import { fromLegacyUrl } from "./legacy.ts";
+import { dropReadingList, readingListAdapter } from "./readingList.ts";
 import { pruneQueuedLogins, queuedLogins } from "./saves.ts";
 import { buildView, dataOwner, defaultProfileId, liveProfiles, type View } from "./view.ts";
 import { host, loaded, readCarrier, save, viewIsNew, type CompanionState } from "./state.ts";
@@ -60,6 +61,7 @@ const oversizedKinds = new Map([
   ["tabs", "tab list"],
   ["h", "history item"],
   ["bm", "bookmark"],
+  ["rl", "reading list item"],
   ["send", "sent tab"],
   ["dev", "device"],
 ]);
@@ -242,6 +244,13 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
                   c.bookmarks = dropFrom(c.bookmarks, s, keys);
                 },
               }),
+              readingListAdapter({
+                scope,
+                ops: () => c.readingList ?? [],
+                drop: (s, urls) => {
+                  c.readingList = dropReadingList(c.readingList ?? [], s, urls);
+                },
+              }),
               queuedLogins(c, scope),
             ]
           : []),
@@ -304,7 +313,7 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
     saved: save(recovered || published > 0 || changed > 0),
   };
   if (!retiring) {
-    const view = buildView(c.scopes, device);
+    const view = buildView(c.scopes, device, c.readingList ?? []);
     if (viewIsNew(JSON.stringify(view))) out.view = view;
   }
   return out;
@@ -312,7 +321,7 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
 
 export function companionView(): View {
   const c = loaded();
-  const view = buildView(c.scopes, c.device);
+  const view = buildView(c.scopes, c.device, c.readingList ?? []);
   viewIsNew(JSON.stringify(view));
   return view;
 }

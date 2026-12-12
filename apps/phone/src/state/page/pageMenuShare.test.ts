@@ -181,7 +181,16 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     "../../lib/platformCopy": { copy: () => ({ pinFeedbackInMenu: false, alreadyPinnedToast: "" }) },
     "../../platform/launch": { launchValues: () => ({}) },
     "../sync/store": { syncData: () => ({}) },
-    "../library/store": { libraryBack: () => false, useLibrary: libraryStore, closeLibrary: () => undefined },
+    "../../lib/sharedWords": {
+      actionWords: { show: "Show" },
+      blockingWords: { enabledToast: () => "", disabledToast: () => "" },
+    },
+    "../library/store": { libraryBack: () => false, openLibrary: () => undefined, useLibrary: libraryStore, closeLibrary: () => undefined },
+    "../library/readingListStore": {
+      addToReadingList: () => undefined,
+      isUrlInReadingList: () => false,
+      removeFromReadingList: () => undefined,
+    },
     "../toasts/store": { showToast },
   };
 

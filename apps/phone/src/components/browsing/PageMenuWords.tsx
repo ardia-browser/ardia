@@ -27,7 +27,9 @@ import {
   shareOffersPrint,
   showFind,
   showReader,
+  toggleCurrentInReadingList,
 } from "../../state/page/actions";
+import { useIsInReadingList } from "../../state/library/readingListStore";
 import { actionColumns } from "../../state/page/menuActionColumns";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
 import { useTitleFeedback } from "../../state/page/hooks";
@@ -79,6 +81,7 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
   const offersSummary = usePageSummariesEnabled() && canSummarizePages();
   const isPrivate = useTab(tabId)?.isPrivate ?? false;
   const offersPasswords = usePasswordFillOffered(tabId);
+  const inReadingList = useIsInReadingList(tabId);
   const actions: Action[] = [
     { icon: "docPlaintext", label: "Reader", enabled: model.tiles, onPress: showReader },
     { icon: "textMagnifyingglass", label: "Find on Page", enabled: model.find, onPress: showFind },
@@ -88,6 +91,7 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
   const { columns, measure } = useActionColumns(actions.map((action) => action.label));
   const square = columns === actions.length;
   const summarizes = offersSummary;
+  const addsToReadingList = model.isWebPage && !isPrivate;
   const sends = model.isWebPage && devices.length > 0;
   const blocks = model.pageRows;
   const translates = model.pageRows;
@@ -112,6 +116,7 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
       </View>
       <Group bottomRadius={lastBottom("actions")}>
         {summarizes ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
+        {addsToReadingList ? <Row icon="eyeglasses" title={inReadingList ? "Remove from Reading List" : "Add to Reading List"} enabled={model.isWebPage} onPress={toggleCurrentInReadingList} /> : null}
         {sends ? <SendRow devices={devices} /> : null}
         {blocks ? (
           <ToggleRow which="blockers" icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} title={blockingWords.contentBlockers} value={model.blockersEnabled} enabled={model.siteSwitches} detail={model.blockedCount} systemSwitch={nativeControls} onChange={setBlockersOn} />

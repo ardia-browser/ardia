@@ -109,6 +109,7 @@ export type {
   SyncFolderPick,
   SyncedHistoryItem,
   SyncedProfile,
+  SyncedReadingListItem,
   SyncedLook,
   SyncedSearch,
   SyncedView,

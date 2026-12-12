@@ -857,6 +857,30 @@ impl AppCoordinator {
             BridgeCommand::App(Command::ManageBookmarks) => self
                 .open_internal_page(&need_window()?, PageKind::Bookmarks)
                 .map(|()| CommandOutcome::Ran),
+            BridgeCommand::App(Command::ShowReadingList) => {
+                let window = need_window()?;
+                self.open_internal_page(&window, PageKind::ReadingList)?;
+                ardia_ui::pages::reading_list::request_search_focus(&window);
+                self.touch(window);
+                self.wake();
+                ran
+            }
+            BridgeCommand::App(Command::AddToReadingList) => {
+                let window = need_window()?;
+                let tab_id = need_tab()?;
+                let Some(tab) = state.tab(tab_id.as_str()).cloned() else {
+                    return ran;
+                };
+                for action in ardia_ui::pages::reading_list::toggle_actions(
+                    &state,
+                    window,
+                    &tab,
+                    ardia_state::store::now_ms(),
+                ) {
+                    act(action)?;
+                }
+                ran
+            }
             BridgeCommand::App(Command::ClearBrowsingData) => {
                 let window = need_window()?;
                 self.open_internal_page(&window, PageKind::History)?;

@@ -827,6 +827,32 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn preview_boost(&self, tab_id: TabId, boost: ardia_state::boosts::Boost) -> bool {
+        let _ = (tab_id, boost);
+        false
+    }
+
+    fn clear_boost_preview(&self, tab_id: TabId) {
+        let _ = tab_id;
+    }
+
+    fn boost_zap_start(&self, tab_id: TabId) {
+        let _ = tab_id;
+    }
+
+    fn boost_zap_stop(&self, tab_id: TabId) {
+        let _ = tab_id;
+    }
+
+    fn boost_zap_related(&self, tab_id: TabId, level: u32) {
+        let _ = (tab_id, level);
+    }
+
+    fn take_zap_pick(&self, tab_id: &TabId) -> Option<crate::site::model::ZapPick> {
+        let _ = tab_id;
+        None
+    }
+
     fn note_system_dark(&self, dark: bool) {
         let _ = dark;
     }

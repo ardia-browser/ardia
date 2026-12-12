@@ -25,6 +25,7 @@ string_enum!(Command {
     Capture = "capture",
     CaptureVisiblePage = "captureVisiblePage",
     CaptureFullPage = "captureFullPage",
+    BoostThisSite = "boostThisSite",
     SetAppearance = "setAppearance",
     Reload = "reload",
     ForceReload = "forceReload",
@@ -473,6 +474,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         .page(),
     spec(Command::CaptureFullPage, "Capture Full Page")
         .symbol("camera.viewfinder")
+        .page(),
+    spec(Command::BoostThisSite, "Boost This Site…")
+        .bar("Boost This Site")
+        .symbol("paintbrush")
         .page(),
     spec(Command::SetAppearance, "Appearance").chooses("appearance", APPEARANCE),
     spec(Command::Reload, "Refresh")

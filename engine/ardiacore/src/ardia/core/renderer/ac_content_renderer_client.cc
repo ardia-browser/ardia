@@ -6,6 +6,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
@@ -26,6 +27,8 @@
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "ardia/core/ac_page_limits.h"
+#include "ardia/core/renderer/ac_boost_page.h"
+#include "ardia/core/renderer/ac_picture_in_picture_script.h"
 #include "ardia/core/ac_page_script_report.h"
 #include "ardia/core/ac_prerender_posts.h"
 #include "ardia/core/mojom/ardiacore.mojom.h"
@@ -65,24 +68,6 @@ namespace {
 std::string& PageScript() {
   static base::NoDestructor<std::string> script;
   return *script;
-}
-
-constexpr char kPictureInPictureCandidates[] =
-    "const videos = [...document.querySelectorAll('video')].filter((v) => "
-    "v.readyState > 0 && v.clientWidth * v.clientHeight > 0);";
-
-constexpr char kHasPictureInPictureCandidateScript[] =
-    "return videos.length > 0;";
-
-constexpr char kPictureInPictureForUserScript[] =
-    "videos.sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || "
-    "b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight);"
-    "if (!videos.length) return false;"
-    "if (document.pictureInPictureElement === videos[0]) return true;"
-    "return videos[0].requestPictureInPicture().then(() => true, () => false);";
-
-std::string PictureInPictureScript(const char* body) {
-  return std::string("(() => {") + kPictureInPictureCandidates + body + "})()";
 }
 
 bool FitsUtf8(v8::Isolate* isolate, v8::Local<v8::String> text, size_t limit) {
@@ -140,6 +125,7 @@ class ACPageObserver : public content::RenderFrameObserver,
   }
 
   void RunAtDocumentStart() {
+    boost_.RunAtDocumentStart(render_frame());
     if (installed_for_web_ || !IsWebDocument()) {
       return;
     }
@@ -152,6 +138,14 @@ class ACPageObserver : public content::RenderFrameObserver,
       return;
     }
     InstallPageScript(context);
+  }
+
+  void RunBoostAtDocumentEnd() { boost_.RunAtDocumentEnd(render_frame()); }
+
+  void SetBoost(const std::string& css,
+                const std::vector<std::string>& scripts,
+                bool next_document) override {
+    boost_.Set(render_frame(), css, scripts, next_document);
   }
 
   bool IsWebDocument() {
@@ -533,6 +527,7 @@ class ACPageObserver : public content::RenderFrameObserver,
   std::map<int, EvaluateCallback> evaluations_;
   int last_evaluation_ = 0;
   std::string page_color_;
+  BoostPage boost_;
   PageScriptReport<blink::DocumentToken> page_script_;
   bool installed_for_web_ = false;
   bool installing_ = false;
@@ -589,6 +584,14 @@ void ACContentRendererClient::RunScriptsAtDocumentStart(
     observer->RunAtDocumentStart();
   }
   ChromeContentRendererClient::RunScriptsAtDocumentStart(render_frame);
+}
+
+void ACContentRendererClient::RunScriptsAtDocumentEnd(
+    content::RenderFrame* render_frame) {
+  if (ACPageObserver* observer = ACPageObserver::For(render_frame)) {
+    observer->RunBoostAtDocumentEnd();
+  }
+  ChromeContentRendererClient::RunScriptsAtDocumentEnd(render_frame);
 }
 
 }

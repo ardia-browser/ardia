@@ -456,6 +456,7 @@ impl AppCoordinator {
         }
         let state = self.store().snapshot();
         self.apply_tab_settings(&state, &engine);
+        self.apply_boosts(&state, &engine);
         self.apply_auto_pip_for(&state, &engine);
         self.apply_video_upscaling(state.settings.video_upscaling, &engine);
         self.apply_adaptive_dark(&state, &engine);

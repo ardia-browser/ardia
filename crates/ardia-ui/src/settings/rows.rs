@@ -871,6 +871,12 @@ pub const ROWS: &[Row] = &[
     row("profiles.webStore", Profiles, "Extensions", "Get extensions", Button("Open Web Store", Act::ProfileUrl("https://chromewebstore.google.com")))
         .says("Add to Ardia installs into this profile.")
         .keys("install extension chrome web store"),
+    row("profiles.boosts", Profiles, "Boosts", "Boosts", Button("New Boost", Act::Command("settings:boost:new")))
+        .says("Colours, fonts, hidden elements, CSS and JavaScript that restyle a site. Create one from Site Controls or the tab menu. A Google font is downloaded once from Google when you pick it.")
+        .keys("boost restyle theme site zap custom css userscript google fonts"),
+    row("profiles.importBoost", Profiles, "Boosts", "Add a Boost", Button("Import Boost…", Act::Command("settings:boost:import")))
+        .says("Paste a share code to add someone's Boost.")
+        .keys("share code paste install boost import boost"),
     row("profiles.exportBookmarks", Profiles, "Data", "Export bookmarks", Control::Custom(C::ExportBookmarks))
         .says("As an HTML file any browser can import.")
         .keys("backup html netscape bookmarks.html save bookmarks transfer"),

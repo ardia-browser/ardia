@@ -1564,6 +1564,10 @@ impl AppCoordinator {
                     if let Some(tab) = self.state_tab(tab) {
                         self.note_page_selection(&tab, &message.json);
                     }
+                } else if message.kind == "zapPicked" && message.main_frame {
+                    if let Some(tab) = self.state_tab(tab) {
+                        self.note_zap_pick(&tab, &message.json);
+                    }
                 } else if message.kind == "commandWheel" && message.main_frame {
                     if let (Some(tab), Some(data)) = (self.state_tab(tab), message.data()) {
                         self.command_wheel_from_page(tab, &data);

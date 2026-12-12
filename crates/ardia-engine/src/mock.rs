@@ -2299,6 +2299,9 @@ impl BrowserEngine for MockBrowserEngine {
                 TabAction::ShowCastDialog => true,
                 TabAction::ShowAutofillSuggestions { .. } => false,
                 TabAction::StopCapture => std::mem::replace(&mut state.tab(tab)?.capture, false),
+                TabAction::PreviewBoost { json } => {
+                    serde_json::from_str::<Value>(json).is_ok_and(|boost| boost.is_object())
+                }
                 TabAction::HasLiveFrame { frame } => {
                     !frame.is_empty() && !state.gone_frames.contains(frame)
                 }
@@ -3062,6 +3065,28 @@ mod tests {
         );
         let default = engine.default_profile().unwrap();
         assert_eq!(block_on(engine.delete_profile(default)), Ok(false));
+    }
+
+    #[test]
+    fn boosts_reach_the_profile_and_previews_answer_whether_they_parsed() {
+        let (engine, window, profile) = engine_with_window();
+        let tab = background_tab(&engine, window);
+        engine.set_profile_boosts(profile, "[]").unwrap();
+        assert!(engine.preview_boost(tab, "{\"id\":\"a\"}").unwrap());
+        assert!(!engine.preview_boost(tab, "not json").unwrap());
+        engine.clear_boost_preview(tab).unwrap();
+        let calls = engine.calls();
+        assert!(calls.contains(&MockCall::Profile(
+            profile,
+            ProfileCommand::SetBoosts { json: "[]".into() }
+        )));
+        assert!(calls.contains(&MockCall::Tab(tab, TabCommand::ClearBoostPreview)));
+        assert!(calls.contains(&MockCall::TabAction(
+            tab,
+            TabAction::PreviewBoost {
+                json: "not json".into()
+            }
+        )));
     }
 
     #[test]

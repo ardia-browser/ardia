@@ -33,6 +33,7 @@ enum Scene {
     PlayerLive,
     SharePicker,
     SiteControls,
+    BoostEditor,
     Bookmarks,
     BookmarksFolder,
     Report,
@@ -102,6 +103,27 @@ use Said::{Ending, Exactly, Starting};
 use Scene as S;
 
 const OLD: &[Old] = &[
+    old(
+        "boosts/BoostText.tsx",
+        "{family}",
+        S::BoostEditor,
+        Role::Button,
+        Exactly("Helvetica Neue"),
+    ),
+    old(
+        "boosts/BoostText.tsx",
+        "{tooltip}",
+        S::BoostEditor,
+        Role::Button,
+        Exactly("Change page zoom"),
+    ),
+    old(
+        "boosts/BoostColors.tsx",
+        "\"Colour wheel\"",
+        S::BoostEditor,
+        Role::Slider,
+        Exactly("Colour wheel"),
+    ),
     old(
         "bookmarks/BarItem.tsx",
         "{title || tooltip}",
@@ -885,6 +907,7 @@ fn render(scene: Scene, cx: &mut TestAppContext) -> Vec<Node> {
         S::PlayerLive => scenes::player(cx, true),
         S::SharePicker => scenes::share_picker(cx),
         S::SiteControls => scenes::site_controls(cx),
+        S::BoostEditor => browser::boost_editor(cx),
         S::Bookmarks => scenes::bookmarks(cx, false),
         S::BookmarksFolder => scenes::bookmarks(cx, true),
         S::Report => scenes::report(cx),
@@ -1001,6 +1024,7 @@ scene_tests! {
     old_labels_in_the_live_player => S::PlayerLive,
     old_labels_in_the_share_picker => S::SharePicker,
     old_labels_in_site_controls => S::SiteControls,
+    old_labels_in_the_boost_editor => S::BoostEditor,
     old_labels_in_the_bookmarks_bar => S::Bookmarks,
     old_labels_in_a_bookmarks_folder => S::BookmarksFolder,
     old_labels_in_the_report_sheet => S::Report,

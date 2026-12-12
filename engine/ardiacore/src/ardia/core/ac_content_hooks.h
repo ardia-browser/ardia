@@ -22,6 +22,7 @@ class DevToolsAgentHost;
 class DevToolsAgentHostClient;
 class DevToolsSocketFactory;
 class RenderFrameHost;
+class RenderWidgetHostView;
 class RenderWidgetHost;
 class WebContents;
 
@@ -30,6 +31,7 @@ extern int (*g_ardia_own_visible_capture_count)(WebContents* contents);
 
 bool ArdiaHasAccessedInitialMainDocument(WebContents* contents);
 
+void ArdiaSetPageColorFilter(RenderWidgetHostView* view, const float* matrix);
 bool ArdiaIsVisiblyCapturedByOthers(WebContents* contents);
 
 bool ArdiaMainFrameHandlesEnterPictureInPicture(WebContents* contents);

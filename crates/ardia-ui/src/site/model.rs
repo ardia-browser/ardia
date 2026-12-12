@@ -492,6 +492,13 @@ pub struct PageSelection {
     pub rect: SelectionRect,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ZapPick {
+    pub selector: String,
+    pub matches: u32,
+    pub levels: Vec<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupsAnswer {
     AlwaysDeny,

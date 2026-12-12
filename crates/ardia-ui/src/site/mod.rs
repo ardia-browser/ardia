@@ -85,6 +85,7 @@ pub struct SiteUi {
     zoom_target: Option<TabId>,
     pub zoom_hovered: bool,
     pub selection_shown: Option<(TabId, model::PageSelection)>,
+    pub boosts: Option<gpui::Entity<crate::boosts::panel::BoostsPanel>>,
     seen: RefCell<HashMap<String, Instant>>,
     refreshed: RefCell<Option<TabId>>,
     featured: RefCell<Option<(TabId, Vec<&'static str>)>>,
@@ -440,6 +441,27 @@ impl BrowserWindowView {
         }
         if *popover == Popover::SiteControls {
             self.site.note_panel_closed();
+        }
+    }
+
+    pub(crate) fn follow_boosts_panel(
+        &mut self,
+        browser: &ardia_state::windows::BrowserWindow,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = self.site.boosts.clone() else {
+            return;
+        };
+        let open = matches!(
+            &browser.chrome.popover,
+            Some(Popover::Custom(name)) if name == crate::boosts::BOOSTS_POPOVER
+        );
+        let active = self.active_tab().map(|tab| tab.id.clone());
+        if panel.update(cx, |panel, cx| panel.follow(open, active.as_ref(), cx)) {
+            self.host.dispatch(ardia_state::Action::SetPopover {
+                window: self.window_id.clone(),
+                popover: None,
+            });
         }
     }
 

@@ -394,6 +394,10 @@ impl BrowserWindowView {
                 cx,
             )
         });
+        let mut site = crate::site::SiteUi::new();
+        site.boosts = Some(cx.new(|_| {
+            crate::boosts::panel::BoostsPanel::new(Arc::clone(&host), window_id.clone())
+        }));
         let rename_focus = rename_input.focus_handle(cx);
         let sidebar_edge = crate::window::sidebar_peek::SidebarEdge::new(window, cx);
         let toast_focus = [cx.focus_handle(), cx.focus_handle()];
@@ -531,7 +535,7 @@ impl BrowserWindowView {
             rename_input,
             people,
             report_sheet,
-            site: crate::site::SiteUi::new(),
+            site,
             downloads_motion: crate::popovers::downloads::Motion::default(),
             split_empty: Default::default(),
             natives: NativeViews::default(),
@@ -1071,6 +1075,7 @@ impl BrowserWindowView {
             crate::window::commands::running_from_menu(|| self.run_command(&command, window, cx));
             return;
         }
+        self.follow_boosts_panel(&browser, cx);
         let now = crate::sidebar::motion_clock::now();
         let switched = browser.profile_id != self.shown_profile;
         if self

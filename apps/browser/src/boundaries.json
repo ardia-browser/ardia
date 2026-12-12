@@ -3508,6 +3508,16 @@
       "detected": false
     },
     {
+      "id": "chromium-page-message:zapPicked",
+      "source": "page",
+      "guard": "Main frame only. On the Mac the app keeps a pick only for a tab whose picker the Boost editor started, refuses a selector with a control character, a line or paragraph separator or anything safe_selector refuses, a match count that isn't a whole number up to 100 and more than 15 levels, and hands each pick over once",
+      "checks": [
+        "crates/ardia-app/src/zap.rs#parse_zap_pick",
+        "crates/ardia-app/src/zap.rs#a_pick_is_kept_only_while_the_tab_is_picking_and_handed_over_once"
+      ],
+      "detected": false
+    },
+    {
       "id": "cloud-vault:server-envelopes",
       "source": "sync",
       "guard": "Everything the Cloud Vault plugin reads from its server is treated as hostile: the server address must be https (http only on loopback), key settings must be pbkdf2-sha256 with 600000 to 10000000 iterations and a 16 to 64 byte salt, and the wrapped vault key and every item are AES-256-GCM envelopes whose associated data binds the user, item id, version, kind and schema, so a swapped, edited or cross-user envelope fails to open and is set aside as damaged without breaking the rest of the vault, and an item whose version is older than one this device already saw is refused as a rollback. A deletion counts only when its sealed tombstone opens under the vault key and its marker agrees with the deleted flag, 409 conflict and missing entries count only for ids in the batch the device sent, a missing item never erases the device's trusted copy, and the sync cursor only ever advances to the highest revision the device actually applied, whatever the server's nextRevision claims, and a page that sets hasMore without advancing it ends the pull",
@@ -3726,6 +3736,16 @@
         "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
       ],
       "detected": false
+    },
+    {
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/boosts.rs#BoostsAdapter",
+      "source": "sync",
+      "guard": "Boost records decoded with valid_boost before use: every field's type, a boostable domain, a size from the allowed list and CSS and JS of at most 1 MiB, or the record is left alone; a tombstone removes only the Boost it names",
+      "checks": [
+        "crates/ardia-sync/src/adapters/boosts.rs#impl Adapter for BoostsAdapter",
+        "crates/ardia-sync/src/adapters/boosts.rs#a_hostile_record_from_another_device_never_lands",
+        "crates/ardia-state/src/boosts/valid.rs#pub fn valid_boost"
+      ]
     }
   ]
 }

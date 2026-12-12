@@ -459,6 +459,15 @@ pub trait BrowserEngine {
         self.profile_command(profile, ProfileCommand::SetFlag { flag, on })
     }
 
+    fn set_profile_boosts(&self, profile: EngineProfileId, json: &str) -> EngineResult<()> {
+        self.profile_command(
+            profile,
+            ProfileCommand::SetBoosts {
+                json: json.to_owned(),
+            },
+        )
+    }
+
     fn set_active_profile(
         &self,
         window: EngineWindowId,
@@ -611,6 +620,19 @@ pub trait BrowserEngine {
                 json: json.to_owned(),
             },
         )
+    }
+
+    fn preview_boost(&self, tab: EngineTabId, json: &str) -> EngineResult<bool> {
+        self.tab_action(
+            tab,
+            TabAction::PreviewBoost {
+                json: json.to_owned(),
+            },
+        )
+    }
+
+    fn clear_boost_preview(&self, tab: EngineTabId) -> EngineResult<()> {
+        self.tab_command(tab, TabCommand::ClearBoostPreview)
     }
 
     fn show_cast_dialog(&self, tab: EngineTabId) -> EngineResult<bool> {

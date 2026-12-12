@@ -26,6 +26,7 @@ pub const SELECTION_FOR_FIND_SCRIPT: &str = "post(\"result\", JSON.stringify((()
 pub struct SiteBook {
     panels: HashMap<TabId, PagePanel>,
     selections: HashMap<TabId, PageSelection>,
+    pub(crate) zaps: crate::zap::ZapPicks,
     auto_pip_turn_on: u64,
 }
 
@@ -64,15 +65,17 @@ impl SiteBook {
     pub fn forget_tab(&mut self, tab: &TabId) {
         self.panels.remove(tab);
         self.selections.remove(tab);
+        self.zaps.forget_tab(tab);
     }
 
     pub fn keep_tabs(&mut self, open: impl Fn(&TabId) -> bool) {
         self.panels.retain(|tab, _| open(tab));
         self.selections.retain(|tab, _| open(tab));
+        self.zaps.keep_tabs(open);
     }
 
     pub fn tab_count(&self) -> usize {
-        self.panels.len() + self.selections.len()
+        self.panels.len() + self.selections.len() + self.zaps.tab_count()
     }
 }
 

@@ -1226,6 +1226,21 @@ impl BrowserWindowView {
                 window,
                 cx,
             ),
+            Command::BoostThisSite => {
+                if active
+                    .as_ref()
+                    .is_some_and(|tab| crate::boosts::boost_host(tab).is_some())
+                {
+                    send(
+                        self,
+                        Msg::TogglePopover(ardia_state::windows::Popover::Custom(
+                            crate::boosts::BOOSTS_POPOVER.to_owned(),
+                        )),
+                        window,
+                        cx,
+                    );
+                }
+            }
             Command::ToggleMute => {
                 if let Some(active) = &active {
                     let actions =

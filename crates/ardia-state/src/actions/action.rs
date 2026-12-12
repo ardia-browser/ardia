@@ -688,6 +688,27 @@ pub enum Action {
         profile: ProfileId,
         removed: crate::bookmarks::RemovedBookmarks,
     },
+    AddBoost {
+        profile: ProfileId,
+        boost: Box<crate::boosts::Boost>,
+    },
+    ImportBoost {
+        profile: ProfileId,
+        boost: Box<crate::boosts::Boost>,
+    },
+    UpdateBoost {
+        profile: ProfileId,
+        id: String,
+        patch: Box<crate::boosts::BoostPatch>,
+    },
+    DeleteBoost {
+        profile: ProfileId,
+        id: String,
+    },
+    ReplaceBoosts {
+        profile: ProfileId,
+        boosts: Vec<crate::boosts::Boost>,
+    },
 }
 
 #[cfg(test)]

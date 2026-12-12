@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 mod action;
 mod bookmarks_edit;
+mod boosts_edit;
 mod changes;
 mod closing;
 mod container_ops;
@@ -975,6 +976,11 @@ impl<'a> Tx<'a> {
             Action::RestoreBookmarks { profile, removed } => {
                 self.restore_bookmarks(profile, removed)
             }
+            Action::AddBoost { profile, boost } => self.add_boost(&profile, *boost),
+            Action::ImportBoost { profile, boost } => self.import_boost(&profile, *boost),
+            Action::UpdateBoost { profile, id, patch } => self.update_boost(&profile, &id, &patch),
+            Action::DeleteBoost { profile, id } => self.delete_boost(&profile, &id),
+            Action::ReplaceBoosts { profile, boosts } => self.replace_boosts(&profile, boosts),
         }
     }
 }

@@ -532,6 +532,7 @@ dependencies = [
  "unicode-script",
  "unicode-segmentation",
  "url",
+ "uuid",
  "winapi-util",
  "zeroize",
 ]

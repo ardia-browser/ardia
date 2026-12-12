@@ -79,6 +79,7 @@ struct Dirty {
     bookmarks: bool,
     air_traffic: bool,
     typed_redirects: bool,
+    boosts: bool,
 }
 
 impl Dirty {
@@ -89,11 +90,17 @@ impl Dirty {
             bookmarks: changes.topics.intersects(Topics::BOOKMARKS),
             air_traffic: changes.topics.intersects(Topics::AIR_TRAFFIC),
             typed_redirects: changes.topics.intersects(Topics::TYPED_REDIRECTS),
+            boosts: changes.topics.intersects(Topics::BOOSTS),
         }
     }
 
     fn any(self) -> bool {
-        self.session || self.downloads || self.bookmarks || self.air_traffic || self.typed_redirects
+        self.session
+            || self.downloads
+            || self.bookmarks
+            || self.air_traffic
+            || self.typed_redirects
+            || self.boosts
     }
 
     fn union(self, other: Dirty) -> Dirty {
@@ -103,6 +110,7 @@ impl Dirty {
             bookmarks: self.bookmarks || other.bookmarks,
             air_traffic: self.air_traffic || other.air_traffic,
             typed_redirects: self.typed_redirects || other.typed_redirects,
+            boosts: self.boosts || other.boosts,
         }
     }
 }
@@ -241,6 +249,7 @@ pub fn load_state(
     state.downloads = Arc::new(downloads);
     state.air_traffic = Arc::new(air_traffic);
     state.typed_redirects = Arc::new(typed_redirects);
+    state.boosts = Arc::new(crate::boosts::load(dir));
     state.bookmarks = Arc::new(bookmarks);
     let mut files = loaded.files;
     files.downloads_aside = refused;
@@ -584,6 +593,7 @@ impl BrowserStore {
                 bookmarks: true,
                 air_traffic: true,
                 typed_redirects: true,
+                boosts: true,
             },
             SAVE_DELAY,
         );
@@ -604,6 +614,7 @@ impl BrowserStore {
             && !dirty.bookmarks
             && !dirty.air_traffic
             && !dirty.typed_redirects
+            && !dirty.boosts
         {
             COSMETIC_SAVE_DELAY
         } else {
@@ -935,6 +946,12 @@ fn save_dirty(
                 .map(|_| ())
                 .map_err(|e| format!("typed redirects: {e}")),
             &mut failed.typed_redirects,
+        );
+    }
+    if dirty.boosts {
+        note(
+            crate::boosts::save(dir, &state.boosts).map_err(|e| format!("boosts: {e}")),
+            &mut failed.boosts,
         );
     }
     let error = (!errors.is_empty()).then(|| errors.join("; "));
@@ -1517,6 +1534,7 @@ mod fence_tests {
                 session: true,
                 downloads: true,
                 bookmarks: false,
+                boosts: false,
                 air_traffic: false,
                 typed_redirects: false,
             },

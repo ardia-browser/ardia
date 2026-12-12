@@ -27,8 +27,8 @@ test("tune-runner.sh enables nodiscard, sysctl writeback tuning, parallel git ch
   assert.match(text, /if \[ "\$eatmydata" != true \]/);
 });
 
-test("gpui.yml and linux.yml never enable eatmydata so durability tests keep real fsync", () => {
-  for (const name of ["gpui.yml", "linux.yml"]) {
+test("gpui.yml, linux.yml and linux-engine-fixtures.yml never enable eatmydata so durability tests and ASan binaries keep clean LD_PRELOAD", () => {
+  for (const name of ["gpui.yml", "linux.yml", "linux-engine-fixtures.yml"]) {
     const text = readFileSync(join(REPO, ".github/workflows", name), "utf8");
     assert.doesNotMatch(text, /eatmydata:\s*["']?true["']?/, `${name} must not preload eatmydata`);
   }

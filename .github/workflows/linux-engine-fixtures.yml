@@ -144,8 +144,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       - uses: ./.github/actions/tune-runner
-        with:
-          eatmydata: "true"
       - id: scope
         name: Fixture modules this change reaches
         if: github.event_name == 'pull_request'

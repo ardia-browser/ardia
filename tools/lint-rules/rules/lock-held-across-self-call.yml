@@ -111,7 +111,9 @@ rule:
         - not:
             inside:
               stopBy:
-                kind: block
+                any:
+                  - kind: block
+                  - kind: match_arm
               follows:
                 stopBy: end
                 kind: let_declaration
@@ -127,6 +129,12 @@ rule:
             stopBy:
               kind: closure_expression
               regex: ^move
+              not:
+                inside:
+                  kind: parenthesized_expression
+                  inside:
+                    kind: call_expression
+                    field: function
             any:
               - kind: block
                 inside:

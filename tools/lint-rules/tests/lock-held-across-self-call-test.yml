@@ -35,3 +35,5 @@ invalid:
   - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { let hook = hook; hook(); } }"
   - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { let hook = hook.clone(); hook(); } }"
   - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { (|| hook())(); } }"
+  - "fn f(me: &B, external: fn()) { let hook = external; match me.hook.lock().as_ref() { Some(hook) => hook(), None => {} } }"
+  - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { (move || hook())(); } }"

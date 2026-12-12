@@ -1087,13 +1087,13 @@ function StagedTray() {
   const listNative = useMemo(() => Gesture.Native(), []);
   const dismissActive = useSharedValue(false);
   const listActive = useSharedValue(false);
-  const trayDrag = (testId: string, list: boolean, active: SharedValue<boolean>) => {
-    const pan = Gesture.Pan()
+  const trayDrag = (testId: string, list: boolean, active: SharedValue<boolean>) =>
+    Gesture.Pan()
       .withTestId(testId)
       .enabled(!closing)
       .activeOffsetY([-10, 10])
-      .failOffsetX([-24, 24]);
-    return (list ? pan.simultaneousWithExternalGesture(listNative) : pan)
+      .failOffsetX([-24, 24])
+      .simultaneousWithExternalGesture(list ? listNative : Gesture.Manual().enabled(false))
       .onStart(() => {
         active.value = true;
         cancelAnimation(drag);
@@ -1155,7 +1155,6 @@ function StagedTray() {
         }
         runOnJS(onSettle)(wasReleased);
       });
-  };
   const dismissDrag = useMemo(() => trayDrag("trayDismissDrag", false, dismissActive), [closing]);
   const listDrag = useMemo(() => trayDrag("trayListDrag", true, listActive), [closing]);
   const trayList = useMemo<TrayList>(() => ({ drag: listDrag, scroll: { native: listNative, atTop: listAtTop, scrolls: listScrolls } }), [listDrag, listNative]);

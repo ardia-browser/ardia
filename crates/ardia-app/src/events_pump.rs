@@ -1448,6 +1448,7 @@ impl AppCoordinator {
                 let tab = self.state_tab(page);
                 self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
                 if let Some(tab) = tab {
+                    self.forget_blocked_popups_of_left_document(&tab);
                     self.mark_page_theme_stale(&tab);
                     self.capture_document_committed(&tab);
                     self.ask_to_refocus_page(&tab);

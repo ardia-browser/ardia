@@ -313,6 +313,10 @@ impl PromptBook {
         self.popups.get(tab).map_or(&[], Vec::as_slice)
     }
 
+    pub fn forget_popups(&mut self, tab: &TabId) -> Vec<BlockedPopup> {
+        self.popups.remove(tab).unwrap_or_default()
+    }
+
     pub fn take_popup(&mut self, tab: &TabId, popup_id: &str) -> Option<BlockedPopup> {
         let popups = self.popups.get_mut(tab)?;
         let at = popups.iter().position(|popup| popup.id == popup_id)?;

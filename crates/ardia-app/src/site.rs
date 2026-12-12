@@ -748,17 +748,12 @@ impl AppCoordinator {
 
     pub(crate) fn popup_was_blocked(&self, tab: &TabId, origin: &str, first: bool) {
         self.signal.emit(HostTopics::SITE);
+        if !first {
+            return;
+        }
         let Some(window) = self.window_of(tab) else {
             return;
         };
-        let without_indicator = self
-            .store
-            .snapshot()
-            .window(window.as_str())
-            .is_some_and(|w| w.kind == ardia_state::windows::WindowKind::LittleArdia);
-        if !first && !without_indicator {
-            return;
-        }
         let (Some(engine), Some(dir)) = (
             self.engine(),
             self.store
@@ -789,13 +784,32 @@ impl AppCoordinator {
             let active = state
                 .window(window.as_str())
                 .is_some_and(|w| w.active_tab() == Some(&tab) && w.chrome.popover.is_none());
-            if ask && active {
+            let waiting = !me.bridge.lock().prompts.blocked_popups(&tab).is_empty();
+            if ask && active && waiting {
                 me.dispatch_quietly(ardia_state::Action::SetPopover {
                     window,
                     popover: Some(Popover::BlockedPopups),
                 });
             }
         });
+    }
+
+    pub(crate) fn forget_blocked_popups_of_left_document(&self, tab: &TabId) {
+        if self.bridge.lock().prompts.forget_popups(tab).is_empty() {
+            return;
+        }
+        let state = self.store.snapshot();
+        if let Some(window) = self.window_of(tab).filter(|window| {
+            state.window(window.as_str()).is_some_and(|w| {
+                w.active_tab() == Some(tab) && w.chrome.popover == Some(Popover::BlockedPopups)
+            })
+        }) {
+            self.dispatch_quietly(ardia_state::Action::SetPopover {
+                window,
+                popover: None,
+            });
+        }
+        self.signal.emit(HostTopics::SITE);
     }
 
     pub(crate) fn note_page_selection(&self, tab: &TabId, json: &str) {

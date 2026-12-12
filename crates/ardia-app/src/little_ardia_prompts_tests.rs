@@ -129,6 +129,13 @@ impl Little {
         settle(&self.app, cx);
     }
 
+    fn document_commits(&self, cx: &mut TestAppContext) {
+        let page = self.app.engine_tab(&self.tab).expect("the tab has a page");
+        self.engine
+            .emit(EngineEvent::DocumentCommitted { tab: page });
+        settle(&self.app, cx);
+    }
+
     fn popups_open(&self) -> bool {
         self.app
             .store()
@@ -393,10 +400,13 @@ fn a_pop_up_blocked_in_little_ardia_lists_there_and_only_once_opens_it_and_close
     );
     settle(&little.app, cx);
     assert!(!little.popups_open(), "the page's Escape closes the list");
+    little.popup_is_blocked(cx, "p-same-page");
+    assert!(!little.popups_open(), "the same page does not ask again");
+    little.document_commits(cx);
     little.popup_is_blocked(cx, "p-again");
     assert!(
         little.shows(cx, "site-blocked-popups"),
-        "with no indicator to reopen it, the next blocked pop-up shows the list again"
+        "a reload forgets the pop-ups of the page it left and asks again"
     );
     little.press(cx, "popups-deny");
     assert!(!little.popups_open());
@@ -410,5 +420,22 @@ fn a_pop_up_blocked_in_little_ardia_lists_there_and_only_once_opens_it_and_close
     assert!(
         !little.popups_open(),
         "a site whose pop-ups are always denied is not asked about again"
+    );
+
+    little.document_commits(cx);
+    little
+        .engine
+        .set_service_handler("ac_site_settings_get", |_, _| Ok(json!({})));
+    little
+        .engine
+        .gate()
+        .hold_services(&["ac_site_settings_get"]);
+    little.popup_is_blocked(cx, "p-left-behind");
+    little.document_commits(cx);
+    little.engine.gate().release_all();
+    settle(&little.app, cx);
+    assert!(
+        !little.popups_open(),
+        "a reply that lands after the page moved on opens no empty list"
     );
 }

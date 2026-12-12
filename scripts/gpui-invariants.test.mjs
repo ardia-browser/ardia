@@ -348,30 +348,69 @@ const stripClick = /\.click(?:_with)?\(\s*cx\s*,[^;]*?"strip-[^"]*"/g;
 
 function unsettledStripClicks(code) {
   const settles = /\bsettle_strip\(\s*cx\s*\)\s*;\s*$/;
-  const clicks = [...code.matchAll(stripClick)];
-  const unsettled = clicks
+  return [...code.matchAll(stripClick)]
     .filter((click) => !settles.test(code.slice(0, click.index).replace(/[\w.]*$/, "")))
     .map((click) => click[0]);
-  return clicks.length && !/\bSteppedClock::start\(\)/.test(code) ? [...unsettled, "no SteppedClock"] : unsettled;
 }
 
-test("the unsettled strip click check wants a stepped, settled strip before the press", () => {
-  const settled = "let _clock = SteppedClock::start();\nbrowser.settle_strip(cx);\n    browser.click(cx, \"strip-tab-count\");";
-  assert.deepEqual(unsettledStripClicks(settled), []);
-  assert.deepEqual(unsettledStripClicks("let _clock = SteppedClock::start();\nf.browser.click(cx, \"strip-group-close\");"), [".click(cx, \"strip-group-close\""]);
-  assert.deepEqual(unsettledStripClicks("browser.settle_strip(cx);\nbrowser.click_with(cx, \"strip-tab\", m);"), ["no SteppedClock"]);
-  assert.deepEqual(unsettledStripClicks("browser.click(cx, \"strip-tab-count\");"), [".click(cx, \"strip-tab-count\"", "no SteppedClock"]);
-  assert.deepEqual(unsettledStripClicks("let _clock = SteppedClock::start();\nbrowser.click(cx, selector(\"strip-close\", &playing));"), [".click(cx, selector(\"strip-close\""]);
-  assert.deepEqual(unsettledStripClicks("let _clock = SteppedClock::start();\nb.click(cx, &format!(\"strip-tab:{tab}\"));"), [".click(cx, &format!(\"strip-tab:{tab}\""]);
-  assert.deepEqual(unsettledStripClicks("let _clock = SteppedClock::start();\nbrowser.settle_strip(cx);\nbrowser.click(cx, key(\"strip-tab\", &t));"), []);
+function rustFns(code) {
+  const lines = code.split("\n");
+  const starts = lines.flatMap((line, at) => {
+    const named = /^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)/.exec(line);
+    return named ? [{ name: named[1], at }] : [];
+  });
+  return starts.map(({ name, at }, index) => {
+    const attributes = [];
+    for (let above = at - 1; above >= 0 && /^\s*#\[/.test(lines[above]); above -= 1) attributes.push(lines[above].trim());
+    const body = lines.slice(at, index + 1 < starts.length ? starts[index + 1].at : lines.length).join("\n");
+    return { name, body, test: attributes.some((attribute) => /^#\[(?:gpui::)?test\b/.test(attribute)) };
+  });
+}
+
+function clocklessStripTests(code) {
+  const fns = rustFns(code);
+  const byName = new Map(fns.map((fn) => [fn.name, fn]));
+  const calls = (fn) => [...fn.body.slice(fn.body.indexOf("(")).matchAll(/\b(\w+)\s*\(/g)]
+    .map((call) => byName.get(call[1]))
+    .filter((callee) => callee && callee !== fn);
+  const reaches = (fn, found, seen = new Set()) => {
+    if (seen.has(fn)) return false;
+    seen.add(fn);
+    return found(fn.body) || calls(fn).some((callee) => reaches(callee, found, seen));
+  };
+  const presses = (body) => new RegExp(stripClick.source).test(body);
+  const steps = (body) => /\bSteppedClock::start\(\)/.test(body);
+  return fns.filter((fn) => fn.test && reaches(fn, presses) && !reaches(fn, steps)).map((fn) => `${fn.name}: no SteppedClock`);
+}
+
+const stripClickProblems = (code) => [...unsettledStripClicks(code), ...clocklessStripTests(code)];
+
+test("the unsettled strip click check wants a settled strip right before the press", () => {
+  assert.deepEqual(unsettledStripClicks("browser.settle_strip(cx);\n    browser.click(cx, \"strip-tab-count\");"), []);
+  assert.deepEqual(unsettledStripClicks("f.browser.click(cx, \"strip-group-close\");"), [".click(cx, \"strip-group-close\""]);
+  assert.deepEqual(unsettledStripClicks("browser.click(cx, selector(\"strip-close\", &playing));"), [".click(cx, selector(\"strip-close\""]);
+  assert.deepEqual(unsettledStripClicks("b.click(cx, &format!(\"strip-tab:{tab}\"));"), [".click(cx, &format!(\"strip-tab:{tab}\""]);
+  assert.deepEqual(unsettledStripClicks("browser.settle_strip(cx);\nbrowser.click(cx, key(\"strip-tab\", &t));"), []);
+  assert.deepEqual(unsettledStripClicks("browser.settle_strip(cx);\nbrowser.click_with(cx, \"strip-tab\", m);"), []);
   assert.deepEqual(unsettledStripClicks("browser.click(cx, name);\nlet s = \"strip-tab\";"), []);
   assert.deepEqual(unsettledStripClicks("browser.click(cx, \"group-close\");"), []);
 });
 
+test("the strip clock check wants each pressing test to start its own SteppedClock", () => {
+  const press = "    browser.settle_strip(cx);\n    browser.click(cx, \"strip-tab-count\");\n";
+  const borrowed = `#[gpui::test]\nfn steps_but_never_presses(cx: &mut TestAppContext) {\n    let _clock = SteppedClock::start();\n}\n\n#[gpui::test]\nfn presses_without_a_clock(cx: &mut TestAppContext) {\n${press}}\n`;
+  assert.deepEqual(clocklessStripTests(borrowed), ["presses_without_a_clock: no SteppedClock"]);
+  const own = `#[gpui::test]\nfn presses_on_its_clock(cx: &mut TestAppContext) {\n    let _clock = SteppedClock::start();\n${press}}\n`;
+  assert.deepEqual(clocklessStripTests(own), []);
+  const helpers = `fn open(cx: &mut TestAppContext) -> World {\n    let clock = SteppedClock::start();\n    World { clock }\n}\n\nimpl World {\n    fn press_count(&self, cx: &mut TestAppContext) {\n    ${press.trim()}\n    }\n}\n\n#[gpui::test]\nfn presses_through_helpers(cx: &mut TestAppContext) {\n    let w = open(cx);\n    w.press_count(cx);\n}\n\n#[gpui::test]\nfn presses_through_a_helper_without_open(cx: &mut TestAppContext) {\n    let w = World::default();\n    w.press_count(cx);\n}\n`;
+  assert.deepEqual(clocklessStripTests(helpers), ["presses_through_a_helper_without_open: no SteppedClock"]);
+  assert.deepEqual(clocklessStripTests(`#[test]\nfn presses_nothing() {\n    browser.click(cx, \"group-close\");\n}\n`), []);
+});
+
 test("UI tests press top-strip controls only once the strip rests on a stepped clock", () => {
   const offenders = files(`${ui}/tests`, (path) => path.endsWith(".rs"))
-    .flatMap((path) => unsettledStripClicks(withoutComments(read(path))).map((click) => `${path}: ${click}`));
-  assert.deepEqual(offenders, [], "hold a SteppedClock and call browser.settle_strip(cx) right before clicking a strip-* control, so a loaded machine cannot glide the strip between the click's aim and its press");
+    .flatMap((path) => stripClickProblems(withoutComments(read(path))).map((problem) => `${path}: ${problem}`));
+  assert.deepEqual(offenders, [], "start a SteppedClock in each test that presses a strip-* control (directly or through a helper it calls) and call browser.settle_strip(cx) right before the click, so a loaded machine cannot glide the strip between the click's aim and its press");
 });
 
 test("UI window-rect hit tests never pick from an unordered HashMap", () => {

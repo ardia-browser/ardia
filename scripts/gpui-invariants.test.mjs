@@ -361,7 +361,9 @@ function rustFns(code) {
   });
   return starts.map(({ name, at }, index) => {
     const attributes = [];
-    for (let above = at - 1; above >= 0 && /^\s*#\[/.test(lines[above]); above -= 1) attributes.push(lines[above].trim());
+    for (let above = at - 1; above >= 0 && /^\s*(?:#\[.*)?$/.test(lines[above]); above -= 1) {
+      if (lines[above].trim()) attributes.push(lines[above].trim());
+    }
     const body = lines.slice(at, index + 1 < starts.length ? starts[index + 1].at : lines.length).join("\n");
     return { name, body, test: attributes.some((attribute) => /^#\[(?:gpui::)?test\b/.test(attribute)) };
   });
@@ -404,6 +406,9 @@ test("the strip clock check wants each pressing test to start its own SteppedClo
   assert.deepEqual(clocklessStripTests(own), []);
   const helpers = `fn open(cx: &mut TestAppContext) -> World {\n    let clock = SteppedClock::start();\n    World { clock }\n}\n\nimpl World {\n    fn press_count(&self, cx: &mut TestAppContext) {\n    ${press.trim()}\n    }\n}\n\n#[gpui::test]\nfn presses_through_helpers(cx: &mut TestAppContext) {\n    let w = open(cx);\n    w.press_count(cx);\n}\n\n#[gpui::test]\nfn presses_through_a_helper_without_open(cx: &mut TestAppContext) {\n    let w = World::default();\n    w.press_count(cx);\n}\n`;
   assert.deepEqual(clocklessStripTests(helpers), ["presses_through_a_helper_without_open: no SteppedClock"]);
+  const spaced = `#[gpui::test]\n\nfn presses_after_a_blank_line(cx: &mut TestAppContext) {\n${press}}\n`;
+  assert.deepEqual(clocklessStripTests(spaced), ["presses_after_a_blank_line: no SteppedClock"]);
+  assert.deepEqual(clocklessStripTests(`#[gpui::test]\n\n#[cfg(target_os = "macos")]\n\nfn steps_after_blank_lines(cx: &mut TestAppContext) {\n    let _clock = SteppedClock::start();\n${press}}\n`), []);
   assert.deepEqual(clocklessStripTests(`#[test]\nfn presses_nothing() {\n    browser.click(cx, \"group-close\");\n}\n`), []);
 });
 

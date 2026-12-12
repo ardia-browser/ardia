@@ -228,7 +228,7 @@ impl AppCoordinator {
                     bridge
                         .placeholders
                         .insert(little.clone(), placeholder.clone());
-                    bridge.strays.insert(little, engine_tab);
+                    bridge.strays.insert(little, (engine_tab, true));
                 }
                 if let Some(target) = rewrite {
                     self.with_stray_rewrites(|rewrites| {

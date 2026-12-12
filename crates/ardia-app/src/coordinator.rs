@@ -511,7 +511,7 @@ pub struct Bridge {
     pub closing_tabs: HashSet<EngineTabId>,
     pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
-    pub strays: HashMap<WindowId, EngineTabId>,
+    pub strays: HashMap<WindowId, (EngineTabId, bool)>,
     pub gpui: HashMap<WindowId, AnyWindowHandle>,
     pub gpui_requested: HashSet<WindowId>,
     pub cast_routes: Vec<CastRoute>,

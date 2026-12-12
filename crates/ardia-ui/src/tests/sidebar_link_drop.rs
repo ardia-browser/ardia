@@ -16,16 +16,30 @@ fn file_drop(browser: &Browser, cx: &mut TestAppContext, event: gpui::FileDropEv
     browser.redraw(cx);
 }
 
+fn page_link() -> gpui::ExternalItems {
+    gpui::ExternalItems {
+        urls: vec![DROPPED.into()],
+        text: Some(DROPPED.into()),
+        ..Default::default()
+    }
+}
+
 fn enter_link_at(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
+    enter_items_at(browser, cx, at, page_link());
+}
+
+fn enter_items_at(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    at: Point<Pixels>,
+    items: gpui::ExternalItems,
+) {
     file_drop(
         browser,
         cx,
         gpui::FileDropEvent::ItemsEntered {
             position: at,
-            items: gpui::ExternalItems {
-                urls: vec![DROPPED.into()],
-                ..Default::default()
-            },
+            items,
         },
     );
     assert!(
@@ -318,4 +332,32 @@ fn a_link_dropped_on_a_pinned_row_is_pinned_in_the_background(cx: &mut TestAppCo
         Some(TabPin::Row),
         "a link dropped among pinned rows is pinned there"
     );
+}
+
+#[gpui::test]
+fn a_dragged_url_opens_one_tab_whatever_else_the_drag_carries(cx: &mut TestAppContext) {
+    let payloads = [
+        gpui::ExternalItems {
+            text: Some(DROPPED.into()),
+            ..Default::default()
+        },
+        gpui::ExternalItems {
+            urls: vec![DROPPED.into(), format!(" {DROPPED} ")],
+            text: Some(DROPPED.into()),
+            ..Default::default()
+        },
+        gpui::ExternalItems {
+            urls: vec![DROPPED.into()],
+            text: Some("dropped.example/saved".into()),
+            ..Default::default()
+        },
+    ];
+    for items in payloads {
+        let (browser, first) = two_tabs_first_shown(cx);
+        let before = browser.tab_count();
+        let at = empty_sidebar_point(&browser, cx);
+        enter_items_at(&browser, cx, at, items);
+        release_link_at(&browser, cx, at);
+        assert_saved_in_background(&browser, &first, before, true);
+    }
 }

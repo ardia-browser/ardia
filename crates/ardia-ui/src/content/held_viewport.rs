@@ -50,8 +50,14 @@ impl Raster {
     }
 
     pub fn device_dots(self, points: f32) -> f32 {
-        let dots = points * self.dots_per_point();
+        let sane = self.sane();
+        let dots = points * sane.interface * sane.device;
         (dots.abs() - 0.5).ceil().copysign(dots)
+    }
+
+    pub fn points(self, dots: f32) -> f32 {
+        let sane = self.sane();
+        dots / sane.device / sane.interface
     }
 
     pub fn snap_pane(self, base_x: f32, local_x: f32, w: f32) -> (f32, f32) {
@@ -101,7 +107,6 @@ pub fn quantize_held_card(
     gap: f32,
     raster: Raster,
 ) -> Rect {
-    let dots = raster.dots_per_point();
     let (mut left, mut right) = raster.snap_pane(card.x, 0.0, card.w);
     let full = raster.snap_pane(native_page.x, 0.0, native_page.w);
     let cut_span = |sizes: &[f64]| {
@@ -142,7 +147,12 @@ pub fn quantize_held_card(
         left += trim_left;
         right = (right - (excess - trim_left)).max(left);
     }
-    Rect::new(left / dots, card.y, (right - left) / dots, card.h)
+    Rect::new(
+        raster.points(left),
+        card.y,
+        raster.points(right - left),
+        card.h,
+    )
 }
 
 fn cut_within(
@@ -152,7 +162,6 @@ fn cut_within(
     gap: f32,
     raster: Raster,
 ) -> Vec<(f32, f32)> {
-    let dots = raster.dots_per_point();
     let spans: Vec<(f32, f32)> = cut(native_page.w, sizes, gap)
         .into_iter()
         .map(|(at, w)| raster.snap_pane(native_page.x, at, w))
@@ -182,7 +191,7 @@ fn cut_within(
                 let min_w = (left - tail_cap).max(0.0).min(max_w);
                 (free_dev * *share as f32).round().clamp(min_w, max_w)
             };
-            let out = ((cursor - vis_left) / dots, dev_w / dots);
+            let out = (raster.points(cursor - vis_left), raster.points(dev_w));
             cursor += dev_w + gap_after(index);
             used += dev_w;
             out

@@ -1011,16 +1011,16 @@ impl<'a> PanelProbe<'a> {
                         let id = view.natives.view_of(*tab, wid, cx).expect("native").id();
                         let vis = window.debug_bounds(sel.as_str()).expect(sel);
                         let v = [snap_dev(vis.left(), scale), snap_dev(vis.right(), scale)];
-                        if watch == Some(idx) && view.ui.native_page.is_some() {
+                        let nv = scene
+                            .attached_native_views()
+                            .find(|n| n.id == id)
+                            .expect("nv");
+                        if watch == Some(idx) && nv.round_visible_clip {
                             let e = window.debug_bounds("agent-edge").expect("agent-edge");
                             let eb = [snap_dev(e.left(), scale), snap_dev(e.right(), scale)];
                             assert_eq!(eb, v, "{sel}: agent-edge drifted");
                             checked += 1;
                         }
-                        let nv = scene
-                            .attached_native_views()
-                            .find(|n| n.id == id)
-                            .expect("nv");
                         let s = nv.bounds.intersect(&nv.content_mask.bounds);
                         let (l, sl, r) = (nv.bounds.origin.x.0, s.origin.x.0, nv.hole_corner_radii);
                         PageFrame {
@@ -1137,30 +1137,22 @@ impl<'a> PanelProbe<'a> {
         let (is_split, sw) = (self.targets.len() > 1, |f: PageFrame| {
             f.shown[1] - f.shown[0]
         });
-        let held = |b: &Browser, cx: &TestAppContext| {
-            b.handle
-                .read_with(cx, |v, _| v.ui.native_page.is_some())
-                .expect("open")
-        };
         self.set_agent(is_split.then_some(0));
         let closed = self.read(cx);
-        assert!(!held(self.browser, cx), "{case}");
+        assert!(
+            closed.iter().all(|f| !f.clip && sw(*f) == f.width),
+            "{case}"
+        );
         if full.is_some() {
-            let c = closed[0];
-            assert_eq!(
-                (c.width, c.bounds[0], c.clip),
-                (sw(c), c.shown[0], false),
-                "{case}"
-            );
+            assert_eq!(closed[0].bounds[0], closed[0].shown[0], "{case}");
         }
         let open_rows = self.slide(true, steps, cx);
-        assert!(!held(self.browser, cx), "{case}");
         let open = open_rows.last().expect("open").clone();
         assert!(
             closed
                 .iter()
                 .zip(&open)
-                .all(|(c, o)| o.width < c.width && !o.clip),
+                .all(|(c, o)| o.width < c.width && !o.clip && sw(*o) == o.width),
             "{case}"
         );
         let mut all = Vec::new();
@@ -1224,13 +1216,14 @@ impl<'a> PanelProbe<'a> {
 
         if full.is_some() || is_split {
             let mut rows = self.slide(false, &[25, 25], cx);
-            assert!(held(self.browser, cx), "{case}");
+            let mid = rows.last().expect("mid");
+            assert!(
+                mid.iter()
+                    .zip(&closed)
+                    .all(|(m, c)| m.width == c.width && sw(*m) < c.width - 1.0 && m.clip),
+                "{case}"
+            );
             if let Some(top) = full {
-                let m = rows.last().expect("mid")[0];
-                assert!(
-                    m.width == closed[0].width && sw(m) < closed[0].width - 1.0 && m.clip,
-                    "{case}"
-                );
                 self.hit_edge(cx, true, top, case);
             }
             rows.extend(self.slide(true, steps, cx));
@@ -1243,7 +1236,6 @@ impl<'a> PanelProbe<'a> {
 
         self.set_agent(is_split.then_some(1));
         let close_rows = self.slide(false, steps, cx);
-        assert!(!held(self.browser, cx), "{case}");
         check(Some(&open), close_rows, &[1, 0], &closed);
 
         let mut ro_rows = self.slide(true, &[25, 25], cx);
@@ -1433,6 +1425,7 @@ fn side_panel_slide_holds_split_panes_at_their_closed_widths(cx: &mut TestAppCon
         (821.0, 2.0, 1.0, Some(480.0)),
         (803.0 * 1.1, 2.0, 1.1, None),
         (1280.0, 2.0, 0.9, None),
+        (1127.0 * 1.1, 1.5, 1.1, None),
     ] {
         let case = format!("w={win_w} scale={scale} ui={ui_scale} rail={left_rail:?}");
         let browser = Browser::open(cx);

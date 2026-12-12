@@ -5640,10 +5640,11 @@ impl BrowserWindowView {
             .active_tab(self.window_id.as_str())
             .map(|tab| tab.id.clone());
         let panel_card = layout.card;
+        let dock_holds = self.dock_holds_page(now);
         let held_page = self.prepare_held_page(
             &mut layout,
             active_id.as_ref(),
-            self.dock_holds_page(now),
+            dock_holds,
             side_panel.is_some() && panel_motion.moving,
             window,
         );

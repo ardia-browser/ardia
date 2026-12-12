@@ -11,7 +11,7 @@ use std::time::Duration;
 use crate::scale::px;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
 use ardia_state::omnibox::url::resolve_input;
-use ardia_state::{BookmarkId, ProfileId, TabId, WindowId};
+use ardia_state::{Action, BookmarkId, ProfileId, TabId, WindowId};
 use ardia_theme::tokens::{radius, space};
 use gpui::{
     AnyElement, App, ElementId, Entity, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton,
@@ -485,6 +485,39 @@ impl PageCtx {
             return;
         }
         match choice {
+            "bookmarkCopy" => self.host.dispatch(Action::CopyBookmarks {
+                profile: self.profile.clone(),
+                ids: ids.to_vec(),
+            }),
+            "bookmarkCut" => {
+                self.host.dispatch(Action::CutBookmarks {
+                    profile: self.profile.clone(),
+                    ids: ids.to_vec(),
+                });
+                self.ui.update(cx, |ui, cx| {
+                    ui.selection.clear();
+                    cx.notify();
+                });
+            }
+            "bookmarkPaste" => {
+                let (parent, index) = if node.as_str().is_empty() {
+                    (
+                        self.ui
+                            .read(cx)
+                            .folder
+                            .clone()
+                            .unwrap_or_else(|| tree.bar()),
+                        None,
+                    )
+                } else {
+                    paste_target(&tree, node)
+                };
+                self.host.dispatch(Action::PasteBookmarks {
+                    profile: self.profile.clone(),
+                    parent: Some(parent),
+                    index,
+                });
+            }
             "edit" => self.open_editor(Some(node.clone()), is_folder, None, window, cx),
             "addGroup" => crate::bookmarks_bar::add_folder_to_sidebar(
                 &self.host,
@@ -522,12 +555,21 @@ impl PageCtx {
         cx: &App,
     ) -> Vec<crate::host::NativeMenuItem> {
         match kind {
-            MenuKind::Organize => native::organize_menu(crate::bookmarks_bar::exports_bookmarks()),
+            MenuKind::Organize => native::organize_menu(
+                crate::bookmarks_bar::exports_bookmarks(),
+                self.host.store().snapshot().bookmark_clipboard.is_some(),
+            ),
             MenuKind::Rows { node, ids } => {
                 let _ = cx;
                 self.tree()
                     .and_then(|tree| row_target(&tree, node, ids, searching))
-                    .map(|target| native::page_row_menu(&target, true))
+                    .map(|target| {
+                        native::page_row_menu(
+                            &target,
+                            true,
+                            self.host.store().snapshot().bookmark_clipboard.is_some(),
+                        )
+                    })
                     .unwrap_or_default()
             }
         }
@@ -597,6 +639,20 @@ fn bookmark_profile(profile: &ProfileId) -> ProfileId {
         profile.incognito_original()
     } else {
         profile.clone()
+    }
+}
+
+fn paste_target(tree: &BookmarkTree, node: &BookmarkId) -> (BookmarkId, Option<usize>) {
+    match tree.get(node.as_str()) {
+        Some(BookmarkNode::Folder { id, .. }) => (id.clone(), None),
+        Some(BookmarkNode::Url { id, parent_id, .. }) => (
+            parent_id.clone(),
+            tree.children(parent_id.as_str())
+                .iter()
+                .position(|child| child == id)
+                .map(|index| index + 1),
+        ),
+        None => (tree.bar(), None),
     }
 }
 
@@ -1355,6 +1411,44 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
                 keys.ui.update(cx, |ui, cx| {
                     ui.selection.select_all(&all);
                     cx.notify();
+                });
+            } else if (key == "x" || key == "c") && command {
+                let selected = keys.ui.read(cx).selection.in_order(&key_list);
+                if selected.is_empty() {
+                    return;
+                }
+                let action = if key == "x" {
+                    Action::CutBookmarks {
+                        profile: keys.profile.clone(),
+                        ids: selected,
+                    }
+                } else {
+                    Action::CopyBookmarks {
+                        profile: keys.profile.clone(),
+                        ids: selected,
+                    }
+                };
+                keys.host.dispatch(action);
+                if key == "x" {
+                    keys.ui.update(cx, |ui, cx| {
+                        ui.selection.clear();
+                        cx.notify();
+                    });
+                }
+            } else if key == "v" && command {
+                let Some(tree) = keys.tree() else {
+                    return;
+                };
+                let parent = keys
+                    .ui
+                    .read(cx)
+                    .folder
+                    .clone()
+                    .unwrap_or_else(|| tree.bar());
+                keys.host.dispatch(Action::PasteBookmarks {
+                    profile: keys.profile.clone(),
+                    parent: Some(parent),
+                    index: None,
                 });
             }
         })

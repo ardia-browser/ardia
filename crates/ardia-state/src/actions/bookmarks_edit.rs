@@ -1,5 +1,5 @@
 use super::*;
-use crate::bookmarks::{MAX_BOOKMARK_DEPTH, RemovedBookmarks};
+use crate::bookmarks::{BookmarkClipboard, MAX_BOOKMARK_DEPTH, RemovedBookmarks};
 
 impl Tx<'_> {
     fn bookmark_tree(&self, profile: &ProfileId) -> Option<&BookmarkTree> {
@@ -151,6 +151,112 @@ impl Tx<'_> {
         }
         self.bookmarks_mut(&profile).restore_removed(&removed);
         self.remember_folder_looks(removed.looks);
+        Ok(())
+    }
+
+    fn removal_from(&self, profile: &ProfileId, ids: &[BookmarkId]) -> Option<RemovedBookmarks> {
+        let mut removed = self
+            .bookmark_tree(profile)
+            .map(|tree| tree.removal_of(ids))
+            .filter(|removed| !removed.places.is_empty())?;
+        removed.looks = self
+            .s
+            .folder_looks_of(removed.nodes.iter().map(|node| node.id()));
+        Some(removed)
+    }
+
+    pub(super) fn copy_bookmarks(
+        &mut self,
+        profile: ProfileId,
+        ids: Vec<BookmarkId>,
+    ) -> Result<(), ActionError> {
+        let removed = self
+            .removal_from(&profile, &ids)
+            .ok_or(BookmarkError::Missing)?;
+        self.s.bookmark_clipboard = Some(BookmarkClipboard::Copy(removed));
+        self.out.changes.in_memory = true;
+        Ok(())
+    }
+
+    pub(super) fn cut_bookmarks(
+        &mut self,
+        profile: ProfileId,
+        ids: Vec<BookmarkId>,
+    ) -> Result<(), ActionError> {
+        let removed = self
+            .removal_from(&profile, &ids)
+            .ok_or(BookmarkError::Missing)?;
+        let ids = removed.places.into_iter().map(|place| place.id).collect();
+        self.s.bookmark_clipboard = Some(BookmarkClipboard::Cut { profile, ids });
+        self.out.changes.in_memory = true;
+        Ok(())
+    }
+
+    pub(super) fn paste_bookmarks(
+        &mut self,
+        profile: ProfileId,
+        parent: Option<BookmarkId>,
+        index: Option<usize>,
+    ) -> Result<(), ActionError> {
+        let clipboard = self
+            .s
+            .bookmark_clipboard
+            .clone()
+            .ok_or(ActionError::Invalid("nothing is on the bookmark clipboard"))?;
+        let ids = self.ids;
+        match clipboard {
+            BookmarkClipboard::Copy(removed) => {
+                let parent = parent.unwrap_or_else(|| self.bookmarks_mut(&profile).bar());
+                if removed.has_folders() && !self.folder_room(&profile, &parent, removed.height()) {
+                    return Err(ActionError::Invalid(
+                        "bookmark folders can't nest that deep",
+                    ));
+                }
+                let (_, copies) = self
+                    .bookmarks_mut(&profile)
+                    .add_copies(ids, &parent, index, &removed)?;
+                let by_old: std::collections::HashMap<_, _> = copies.into_iter().collect();
+                let looks = removed
+                    .looks
+                    .into_iter()
+                    .filter_map(|(old, look)| Some((by_old.get(&old)?.clone(), look)))
+                    .collect();
+                self.remember_folder_looks(looks);
+            }
+            BookmarkClipboard::Cut {
+                profile: from,
+                ids: cut,
+            } => {
+                let removed = self
+                    .removal_from(&from, &cut)
+                    .ok_or(BookmarkError::Missing)?;
+                let parent = parent.unwrap_or_else(|| self.bookmarks_mut(&profile).bar());
+                if self.s.engine_profile(&from) == self.s.engine_profile(&profile) {
+                    let skipped = index.map_or(0, |at| {
+                        removed
+                            .places
+                            .iter()
+                            .filter(|place| place.parent == parent && place.index < at)
+                            .count()
+                    });
+                    let index = index.map(|at| at - skipped);
+                    self.move_bookmarks(profile, cut, parent, index)?;
+                } else {
+                    if removed.has_folders()
+                        && !self.folder_room(&profile, &parent, removed.height())
+                    {
+                        return Err(ActionError::Invalid(
+                            "bookmark folders can't nest that deep",
+                        ));
+                    }
+                    self.bookmarks_mut(&profile)
+                        .adopt(&removed, &parent, index)?;
+                    self.bookmarks_mut(&from).remove_many(&cut);
+                    self.remember_folder_looks(removed.looks);
+                }
+                self.s.bookmark_clipboard = None;
+            }
+        }
         Ok(())
     }
 }

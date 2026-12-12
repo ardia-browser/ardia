@@ -974,6 +974,13 @@ impl<'a> Tx<'a> {
             Action::RestoreBookmarks { profile, removed } => {
                 self.restore_bookmarks(profile, removed)
             }
+            Action::CopyBookmarks { profile, ids } => self.copy_bookmarks(profile, ids),
+            Action::CutBookmarks { profile, ids } => self.cut_bookmarks(profile, ids),
+            Action::PasteBookmarks {
+                profile,
+                parent,
+                index,
+            } => self.paste_bookmarks(profile, parent, index),
         }
     }
 }

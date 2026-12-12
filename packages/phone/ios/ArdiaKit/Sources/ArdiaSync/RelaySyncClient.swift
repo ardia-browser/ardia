@@ -283,8 +283,8 @@ public final class RelaySyncClient: @unchecked Sendable {
   public func removeFiles(scopeTag: String, fileIDs: [String]) async throws {
     guard !fileIDs.isEmpty else { return }
     let body = try JSONSerialization.data(withJSONObject: ["file_ids": fileIDs])
-    let path = "/v1/chains/\(chainTag)/scopes/\(scopeTag)/remove"
-    let (status, data, retry) = try await signedRequest(method: "POST", path: path, query: "", body: body)
+    let path = "/v1/chains/\(chainTag)/scopes/\(scopeTag)/ops"
+    let (status, data, retry) = try await signedRequest(method: "DELETE", path: path, query: "", body: body)
     guard (200...299).contains(status) else {
       throw classifyError(status: status, data: data, retryAfter: retry)
     }

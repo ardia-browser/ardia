@@ -1520,33 +1520,41 @@ public final class SyncService {
     await engine.forget()
   }
 
+  private func retirementEngine(deviceId: String) -> SyncEngine? {
+    guard let entropy = syncKey(for: deviceId), let location = meta.folder else { return nil }
+    if let url = location.relayURL {
+      guard let client = makeRelayClient(url: url, deviceId: deviceId, entropy: entropy) else { return nil }
+      return try? SyncEngine(directory: files.directory, deviceId: deviceId, entropy: entropy, relay: client, chainSeen: meta.chainSeen, coordinationTimeout: coordinationTimeout, coordinationSchedule: coordinationSchedule, lease: SyncLease.current, now: now)
+    }
+    guard case .resolved(let grant, _) = SyncFolderAccess.resolve(location) else { return nil }
+    return try? SyncEngine(directory: files.directory, deviceId: deviceId, entropy: entropy, folder: grant, coordinationTimeout: coordinationTimeout, coordinationSchedule: coordinationSchedule, lease: SyncLease.current, now: now)
+  }
+
   @discardableResult
   private func finishPendingRetire(giveUp: Bool, generation: Int? = nil) async -> String? {
     guard let deviceId = meta.retiringDeviceId else { return nil }
     var landed = false
-    if let entropy = keyStore.load(account: deviceId), entropy.count == 32, let location = meta.folder,
-       case .resolved(let grant, _) = SyncFolderAccess.resolve(location) {
-      if let engine = try? SyncEngine(directory: files.directory, deviceId: deviceId, entropy: entropy, folder: grant, coordinationTimeout: coordinationTimeout, coordinationSchedule: coordinationSchedule, lease: SyncLease.current, now: now) {
-        do {
-          landed = try await engine.stop(LocalBrowsing(deviceName: meta.deviceName, tabs: nil, visits: nil))
-        } catch SyncError.stateUnreadable {
-          await retirementWillForget?()
-          guard stillOwned, generation.map(unchanged(since:)) ?? true else {
-            await engine.retire()
-            return nil
-          }
-          await engine.forget()
-          await retireAsGhost(deviceId)
-          landed = true
-        } catch {
+    if let engine = retirementEngine(deviceId: deviceId) {
+      do {
+        landed = try await engine.stop(LocalBrowsing(deviceName: meta.deviceName, tabs: nil, visits: nil))
+      } catch SyncError.stateUnreadable {
+        await retirementWillForget?()
+        guard stillOwned, generation.map(unchanged(since:)) ?? true else {
           await engine.retire()
+          return nil
         }
+        await engine.forget()
+        await retireAsGhost(deviceId)
+        landed = true
+      } catch {
+        await engine.retire()
       }
     } else {
       landed = keyStore.load(account: deviceId) == nil
     }
     guard stillOwned, landed || giveUp, meta.retiringDeviceId == deviceId, generation.map(unchanged(since:)) ?? true else { return nil }
     keyStore.delete(account: deviceId)
+    keyStore.delete(account: Self.relayDeviceKeyAccount(deviceId))
     files.removeSyncData()
     meta.retiringDeviceId = nil
     saveMeta()

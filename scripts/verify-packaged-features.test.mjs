@@ -39,6 +39,7 @@ import {
   judgeCopy,
   judgeExtensionsList,
   judgeExtensionsPage,
+  judgeSettingsPage,
   judgeUboMissing,
   judgeUpdates,
   knownGaps,
@@ -223,6 +224,14 @@ test("the extensions checks need uBlock Origin loaded and a finished, rendered e
   assert.deepEqual([loading.ok, loading.symptom], [false, null], "a page still loading never passes and is never the known gap");
   assert.equal(judgeExtensionsPage({ ...rendered, manager: false }).symptom, "not-rendered");
   assert.equal(judgeExtensionsPage(null).symptom, null);
+});
+
+test("Settings needs the localized bundle to render its main view", () => {
+  const rendered = { url: "chrome://settings/", readyState: "complete", main: true };
+  assert.equal(judgeSettingsPage(rendered).ok, true);
+  assert.equal(judgeSettingsPage({ ...rendered, main: false }).ok, false);
+  assert.equal(judgeSettingsPage({ ...rendered, readyState: "loading" }).ok, false);
+  assert.equal(judgeSettingsPage({ ...rendered, url: "about:blank" }).ok, false);
 });
 
 test("known gaps turn a failure showing the known symptom into XFAIL, never an unanswered probe, and a pass into an XPASS", () => {
@@ -677,7 +686,7 @@ function readFrames(buffer) {
   return { messages, rest: buffer.subarray(at) };
 }
 
-async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about:blank" }], answers = {} } = {}) {
+async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about:blank" }], answers = {}, crashOnNavigate = false } = {}) {
   const seen = [];
   const sockets = new Set();
   const server = http.createServer((req, res) => {
@@ -700,7 +709,11 @@ async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about
       for (const text of messages) {
         const { id, method } = JSON.parse(text);
         seen.push(method);
-        const results = { "Target.createTarget": { targetId: "t1" }, "Target.closeTarget": { success: true }, "Page.enable": {}, "Page.navigate": { frameId: "f1" }, ...answers };
+        if (crashOnNavigate && method === "Page.navigate") {
+          socket.end(frame(JSON.stringify({ method: "Inspector.targetCrashed" })));
+          continue;
+        }
+        const results = { "Target.createTarget": { targetId: "t1" }, "Target.closeTarget": { success: true }, "Page.enable": {}, "Inspector.enable": {}, "Page.navigate": { frameId: "f1" }, ...answers };
         if (method in results) socket.write(frame(JSON.stringify({ id, result: results[method] })));
       }
     });
@@ -891,6 +904,20 @@ test("uboReady and DevTools sends leave no timer holding Node open until their d
   }
   assert.ok(devtools.seen.includes("Runtime.evaluate"), `uboReady asked uBlock Origin (${devtools.seen.join(", ")})`);
   assert.equal(liveTimers(), before, `uboReady and send left ${liveTimers() - before} timers running, so a smoke that awaits them lingers until their 20 s deadline`);
+});
+
+test("a Settings renderer crash fails the packaged check without reloading the page", async () => {
+  const devtools = await silentDevtools({ crashOnNavigate: true });
+  const out = mkdtempSync(join(tmpdir(), "features-out-"));
+  try {
+    const report = await runFeatureChecks({ cdpPort: devtools.port, platform: "macos", out, only: ["settings.page"], timeoutSeconds: 5 });
+    assert.equal(report.ok, false);
+    assert.equal(report.results[0].detail, "chrome://settings renderer crashed");
+    assert.equal(devtools.seen.filter((method) => method === "Page.navigate").length, 1);
+  } finally {
+    await devtools.close();
+    rmSync(out, { recursive: true, force: true });
+  }
 });
 
 test("a connected DevTools page that stops answering Runtime.evaluate can't hold a probe past the shared deadline", async () => {

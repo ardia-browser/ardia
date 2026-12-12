@@ -23,6 +23,7 @@ features.md and a screenshot of any page check that failed to --out:
   copy.platform      Settings › Sync names no iCloud Drive, "this Mac" or Open iCloud Settings on Windows or Linux
   extensions.listed  extensions.list answers, and the built-in uBlock Origin is a loaded extension
   extensions.page    chrome://extensions finishes loading and renders its extensions manager
+  settings.page      chrome://settings loads its localized JavaScript and renders the main settings view
 A check named in KNOWN_GAPS for the platform (an open issue) that fails while the probe got an answer is reported
 as XFAIL and doesn't fail the run; a probe that got no answer (a closed socket, a timeout, no DevTools) is a FAIL
 even then. A known gap that passes is XPASS and fails the run until it leaves KNOWN_GAPS, so a fix can't go
@@ -70,6 +71,7 @@ export const CHECKS = [
   { id: "copy.platform", title: "Settings copy names no other platform" },
   { id: "extensions.listed", title: "Extensions are listed, uBlock Origin among them" },
   { id: "extensions.page", title: "chrome://extensions renders" },
+  { id: "settings.page", title: "chrome://settings renders" },
 ];
 
 export const KNOWN_GAPS = {
@@ -629,20 +631,48 @@ export const EXTENSIONS_PROBE = `(() => {
   };
 })()`;
 
-export async function checkExtensionsPage({ cdpPort, out, deadline, open = openPage }) {
+const SETTINGS_PROBE = `({
+  url: location.href,
+  readyState: document.readyState,
+  main: Boolean(document.querySelector("settings-ui")?.shadowRoot?.querySelector("settings-main")?.shadowRoot?.childElementCount),
+})`;
+
+export function judgeSettingsPage(probe) {
+  if (!probe) return unanswered("chrome://settings never answered DevTools");
+  const { url, readyState, main } = probe;
+  const ok = url === "chrome://settings/" && readyState === "complete" && main;
+  return { ok, detail: `url ${url}, readyState ${readyState}, settings-main ${main ? "rendered" : "missing"}` };
+}
+
+export function checkExtensionsPage(options) {
+  return checkWebUIPage(options, "extensions", EXTENSIONS_PROBE, judgeExtensionsPage);
+}
+
+async function checkWebUIPage({ cdpPort, out, deadline, open = openPage }, host, expression, judge) {
+  const url = `chrome://${host}`;
   return attempt(deadline, 1000, async () => {
     const page = await open(cdpPort, deadline);
+    let crashed = false;
     try {
-      await page.navigate("chrome://extensions");
-      const probe = await pollUntil(() => page.evaluate(EXTENSIONS_PROBE), {
+      page.session.on("Inspector.targetCrashed", () => {
+        crashed = true;
+        page.session.close();
+      });
+      await page.session.send("Inspector.enable", {}, { timeout: left(deadline, 5000) });
+      await page.navigate(url).catch((error) => {
+        if (!crashed) throw error;
+      });
+      const probe = await pollUntil(() => page.evaluate(expression), {
         timeoutMs: left(deadline, 20_000),
         everyMs: 250,
-        settled: (value) => value?.readyState === "complete" && judgeExtensionsPage(value).ok,
+        settled: (value) => value?.readyState === "complete" && judge(value).ok,
+        fatal: () => crashed,
       });
-      if (probe.value === undefined) return unanswered(`chrome://extensions ${probe.error ? `lost DevTools: ${probe.error.message}` : "never answered DevTools"}`);
-      const verdict = judgeExtensionsPage(probe.value);
+      if (crashed) return { ...unanswered(`${url} renderer crashed`), final: true };
+      if (probe.value === undefined) return unanswered(`${url} ${probe.error ? `lost DevTools: ${probe.error.message}` : "never answered DevTools"}`);
+      const verdict = judge(probe.value);
       if (verdict.ok) return verdict;
-      const file = await screenshot(page.session, join(out, "features-extensions.page.png"), deadline);
+      const file = await screenshot(page.session, join(out, `features-${host}.page.png`), deadline);
       return { ...verdict, final: true, screenshot: file };
     } finally {
       await page.close();
@@ -698,6 +728,7 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
       settle("copy.platform", fromStatus((value) => judgeCopy(value.syncCopy, platform))),
       settle("extensions.listed", () => checkExtensionsListed({ control, cdpPort, deadline })),
       settle("extensions.page", () => checkExtensionsPage({ cdpPort, out, deadline })),
+      settle("settings.page", () => checkWebUIPage({ cdpPort, out, deadline }, "settings", SETTINGS_PROBE, judgeSettingsPage)),
     ]);
   } finally {
     await fixture.close();

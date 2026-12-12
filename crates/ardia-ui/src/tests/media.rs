@@ -271,15 +271,12 @@ fn a_shared_tab_shows_the_share_bar_until_dismissed(cx: &mut TestAppContext) {
     let tab = browser.active();
     let capturer = browser.new_tab(cx, "https://meet.example/room");
     browser.act(cx, Action::ActivateTab { tab: tab.clone() });
-    browser.host.set_share_bar(
-        &tab,
-        &capturer,
-        crate::media::share::TabShare {
-            captured: tab.clone(),
-            origin: "https://meet.example".into(),
-            dismissed: Default::default(),
-        },
-    );
+    let share = crate::media::share::TabShare {
+        captured: tab.clone(),
+        origin: "https://meet.example".into(),
+        dismissed: Default::default(),
+    };
+    browser.host.set_share_bar(&tab, &capturer, share.clone());
     for _ in 0..3 {
         browser.redraw(cx);
     }
@@ -288,6 +285,7 @@ fn a_shared_tab_shows_the_share_bar_until_dismissed(cx: &mut TestAppContext) {
         .host
         .screen_share_command(crate::host::ScreenShareCommand::DismissBar {
             capturer: capturer.clone(),
+            share,
             tab: tab.clone(),
         });
     browser.redraw(cx);

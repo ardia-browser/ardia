@@ -589,13 +589,24 @@ impl AppCoordinator {
     }
 
     pub fn open_file_path(&self, path: &str) -> bool {
+        self.open_file_path_or(path, |_| log::warn!("a file didn't open"))
+    }
+
+    pub(crate) fn open_file_path_or(
+        &self,
+        path: &str,
+        failed: impl FnOnce(&AppCoordinator) + 'static,
+    ) -> bool {
         let mut opening = crate::native_ui::open_file_path(path);
         if let Some(opened) = futures::FutureExt::now_or_never(&mut opening) {
             return opened;
         }
+        let me = self.weak();
         self.spawn_under(crate::counted::token(), async move {
-            if !opening.await {
-                log::warn!("a file didn't open");
+            if !opening.await
+                && let Some(me) = me.upgrade()
+            {
+                failed(&me);
             }
         });
         true

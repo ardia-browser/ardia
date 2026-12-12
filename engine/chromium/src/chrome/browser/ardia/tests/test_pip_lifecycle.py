@@ -6,6 +6,29 @@ import unittest
 
 
 class PipLifecycleTests(unittest.TestCase):
+    def test_hide_blocks_input_and_cancels_the_press_across_reopen(self):
+        compiler = shutil.which('c++')
+        if not compiler:
+            self.skipTest('C++ compiler unavailable')
+        tests = Path(__file__).resolve().parent
+        pip = tests.parent / 'pip'
+        overlay = (pip / 'ac_pip_window.cc').read_text()
+        progress = (pip / 'ac_pip_controls.cc').read_text()
+        with tempfile.TemporaryDirectory(prefix='ardia-pip-fade-') as directory:
+            root = Path(directory)
+            methods = overlay[overlay.index('void ArdiaVideoOverlayWindow::ShowInactive'):
+                              overlay.index('void ArdiaVideoOverlayWindow::OnCloseButtonPressed')]
+            (root / 'overlay.inc').write_text(methods.replace(' ArdiaVideoOverlayWindow::', ' '))
+            (root / 'progress.inc').write_text(progress[progress.index('bool ArdiaProgressBar::OnMousePressed'):
+                                                        progress.index('ui::Cursor ArdiaProgressBar::GetCursor')])
+            binary = root / 'fixture'
+            subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-I', directory,
+                            str(tests / 'pip_fade.cc'), '-o', str(binary)], check=True)
+            for control in ('play', 'replay', 'forward', 'seek', 'mute', 'back', 'close'):
+                for scenario in ('before-reset', 'during', 'held', 'reopen', 'player-gone'):
+                    with self.subTest(control=control, scenario=scenario):
+                        subprocess.run([str(binary), control, scenario], check=True, timeout=3)
+
     def test_pending_placement_cancels_on_hide_destroy_input_drag_resize_and_timeout(self):
         compiler = shutil.which('c++')
         if not compiler:
@@ -62,7 +85,7 @@ template<class M,class T> auto BindOnce(M method,WeakPtr<T> weak) {
 template<class F,class... A> requires(!std::is_member_function_pointer_v<F>)
 auto BindOnce(F f,A...args){return std::bind_front(f,std::move(args)...);}
 struct OneShotTimer {
- std::move_only_function<void()> action;
+ std::function<void()> action;
  static inline std::set<OneShotTimer*> timers;
  OneShotTimer(){timers.insert(this);}
  ~OneShotTimer(){timers.erase(this);}
@@ -73,7 +96,7 @@ void Timers(){for(auto* t:OneShotTimer::timers)if(t->action){auto f=std::move(t-
 struct MayBlock {};
 enum class TaskShutdownBehavior {SKIP_ON_SHUTDOWN};
 struct Traits {Traits(MayBlock,TaskShutdownBehavior){}};
-std::deque<std::move_only_function<void()>> tasks;
+std::deque<std::function<void()>> tasks;
 struct ThreadPool {
  template<class F,class R> static void PostTaskAndReplyWithResult(int,Traits,F f,R reply){
   tasks.push_back([f=std::move(f),reply=std::move(reply)]()mutable{reply(f());});

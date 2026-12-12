@@ -1750,21 +1750,24 @@ impl AppCoordinator {
             _ => None,
         };
         let arranged = self.arrangement_before(&action);
-        if let Action::ActivateTab { tab } = &action {
-            let state = self.store.snapshot();
-            if let Some(target) = state.tab(tab.as_str())
-                && !target.live.peek
-                && let Some(from) = state.active_tab(target.window_id.as_str())
-                && from.id != *tab
-            {
-                let now = self.clock_now();
-                self.bridge
-                    .lock()
-                    .strip_follow
-                    .clicked(&target.window_id, &from.id, tab, now);
-            }
-        }
+        let click = match &action {
+            Action::ActivateTab { tab } => self.store.read(|state| {
+                let target = state.tab(tab.as_str())?;
+                let from = state.active_tab(target.window_id.as_str())?;
+                Some((Arc::clone(from), self.clock_now()))
+            }),
+            _ => None,
+        };
         let outcome = self.store.dispatch(action)?;
+        if let Some((from, at)) = click
+            && let Some(shown) = self.store.snapshot().active_tab(from.window_id.as_str())
+            && shown.id != from.id
+        {
+            self.bridge
+                .lock()
+                .strip_follow
+                .clicked(&from.window_id, &from.id, &shown.id, at);
+        }
         if let Some(before) = arranged {
             self.remember_move(before);
         }

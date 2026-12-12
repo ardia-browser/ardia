@@ -26,12 +26,12 @@ export function ExpoPasswordsPage() {
     return () => returns.remove();
   }, []);
   const page = [navigationTitle(COPY.title), navigationBarTitleDisplayMode("inline"), tint(PlatformColor("systemBlue"))];
-  if (view === "unsupported" || (view === "syncOff" && !syncAvailable)) {
+  if (view === "unread" || view === "unsupported" || (view === "syncOff" && !syncAvailable)) {
     return (
       <ContentUnavailableView
         title={view === "syncOff" ? COPY.syncOffTitle : COPY.unsupportedTitle}
         systemImage="key.fill"
-        description={view === "syncOff" ? COPY.syncUnavailableDetail : COPY.unsupportedDetail}
+        description={view === "syncOff" ? COPY.syncUnavailableDetail : view === "unread" ? COPY.unreadDetail : COPY.unsupportedDetail}
         modifiers={modifierList(...page, frame({ maxWidth: FILL, maxHeight: FILL }), settingsChrome(), neverBounces())}
       />
     );

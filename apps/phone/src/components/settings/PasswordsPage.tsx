@@ -49,7 +49,7 @@ export function PasswordsPage() {
       ) : (
         <EmptyState
           title={view === "syncOff" ? copy.syncOffTitle : copy.unsupportedTitle}
-          message={view === "syncOff" ? copy.syncUnavailableDetail : copy.unsupportedDetail}
+          message={view === "syncOff" ? copy.syncUnavailableDetail : view === "unread" ? copy.unreadDetail : copy.unsupportedDetail}
           icon="lockFill"
         />
       )}

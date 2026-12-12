@@ -14,12 +14,12 @@ export function passwordsMirroredBucket(count: number): PasswordsMirroredBucket 
 
 export const passwordsOffered = (state: PasswordsState | null, syncEnabled: boolean) => syncEnabled && state?.supported === true;
 
-export type PasswordsView = "ready" | "syncOff" | "unsupported";
+export type PasswordsView = "ready" | "syncOff" | "unread" | "unsupported";
 
 export function passwordsView(state: PasswordsState | null, syncEnabled: boolean, syncAvailable: boolean): PasswordsView {
   if (passwordsOffered(state, syncEnabled)) return "ready";
   if (!syncEnabled && (!syncAvailable || state?.supported !== false)) return "syncOff";
-  return "unsupported";
+  return state === null ? "unread" : "unsupported";
 }
 
 export const passwordsLeftAfterStop = (removed: unknown) => removed === false;
@@ -39,10 +39,10 @@ export function passwordsLeftCopy(platform: "android" | "ios"): PasswordsLeftCop
     : { title: "Passwords Are Still on This Phone", footer: "Ardia couldn’t remove your desktop’s passwords from this phone. Removing them also turns off filling passwords from your desktop.", action: "Remove Passwords" };
 }
 
-export type PasswordsCopy = { title: string; autofill: string; on: string; off: string; footerOff: string; footerOn: string; offerToSave: string; offerToSaveFooter: string; clearNeverSaved: string; syncOffTitle: string; syncOffDetail: string; syncUnavailableDetail: string; setUpSync: string; unsupportedTitle: string; unsupportedDetail: string };
+export type PasswordsCopy = { title: string; autofill: string; on: string; off: string; footerOff: string; footerOn: string; offerToSave: string; offerToSaveFooter: string; clearNeverSaved: string; syncOffTitle: string; syncOffDetail: string; syncUnavailableDetail: string; setUpSync: string; unsupportedTitle: string; unsupportedDetail: string; unreadDetail: string };
 
 export function passwordsCopy(platform: "android" | "ios"): PasswordsCopy {
-  const common = { title: "Passwords", autofill: "AutoFill Passwords", on: "On", off: "Off", offerToSave: "Offer to Save Passwords", clearNeverSaved: "Clear Never-Saved Sites", syncOffTitle: "Sync Is Off", setUpSync: "Set Up Sync", unsupportedTitle: "Passwords Unavailable" };
+  const common = { title: "Passwords", autofill: "AutoFill Passwords", on: "On", off: "Off", offerToSave: "Offer to Save Passwords", clearNeverSaved: "Clear Never-Saved Sites", syncOffTitle: "Sync Is Off", setUpSync: "Set Up Sync", unsupportedTitle: "Passwords Unavailable", unreadDetail: "Password settings aren’t available yet. If this continues, reopen Passwords to try again." };
   return platform === "ios"
     ? {
         ...common,

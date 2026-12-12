@@ -539,7 +539,7 @@ impl Manager {
         }
     }
 
-    pub(super) fn report(&self, id: &str, problem: &str) {
+    pub(in super::super) fn report(&self, id: &str, problem: &str) {
         log::warn!(target: "ardia_app::plugins::v3", "{id}: couldn't save access: {problem}");
         let book = self.book.lock();
         if book.behind()

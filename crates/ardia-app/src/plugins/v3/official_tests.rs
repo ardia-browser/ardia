@@ -829,6 +829,40 @@ fn unblock_grants((grants, kept): (PathBuf, Vec<u8>)) {
 
 const UNSAVED: &str = "couldn't save plugin access";
 
+fn add_alpha(bench: &Bench) {
+    let other = bench.manager.roots()[0].0.join("alpha");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join("plugin.json"),
+        r#"{"manifest":3,"id":"alpha","name":"Alpha","main":"main.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(other.join("main.ts"), "").unwrap();
+    bench.manager.discover();
+}
+
+#[test]
+fn a_save_failure_reported_after_a_newer_save_landed_leaves_no_unsaved_problem() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    add_alpha(&bench);
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    let blocked = block_grants(&bench);
+    let late = bench.manager.set_grant("cli", enabled, false).unwrap_err();
+    unblock_grants(blocked);
+    assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
+    let on_disk = super::super::grants::GrantBook::load(&bench.data);
+    assert!(!on_disk.get("cli").unwrap().enabled);
+    bench.manager.report("cli", &late);
+    assert!(
+        !listed(&bench.manager, UNSAVED),
+        "a newer save already put cli's change on disk: {:?}",
+        shown(&bench.manager)
+    );
+    app.retire_plugins_v3();
+}
+
 #[test]
 fn a_clean_start_keeps_an_access_save_that_never_reached_disk() {
     let _scope = crate::control_scope::ControlScope::isolated();
@@ -860,15 +894,7 @@ fn a_landed_save_clears_every_plugins_unsaved_access_problem() {
     let (bench, app) = migration_bench(true);
     bench.manager.start();
     assert!(bench.manager.is_running("cli"));
-    let other = bench.manager.roots()[0].0.join("alpha");
-    std::fs::create_dir_all(&other).unwrap();
-    std::fs::write(
-        other.join("plugin.json"),
-        r#"{"manifest":3,"id":"alpha","name":"Alpha","main":"main.ts"}"#,
-    )
-    .unwrap();
-    std::fs::write(other.join("main.ts"), "").unwrap();
-    bench.manager.discover();
+    add_alpha(&bench);
     let blocked = block_grants(&bench);
     let reviewed = bench.manager.official_detail("cli").unwrap().access_hash;
     let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
@@ -893,15 +919,7 @@ fn uninstalling_another_plugin_saves_the_book_and_clears_unsaved_access() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let (bench, app) = migration_bench(true);
     bench.manager.start();
-    let other = bench.manager.roots()[0].0.join("alpha");
-    std::fs::create_dir_all(&other).unwrap();
-    std::fs::write(
-        other.join("plugin.json"),
-        r#"{"manifest":3,"id":"alpha","name":"Alpha","main":"main.ts"}"#,
-    )
-    .unwrap();
-    std::fs::write(other.join("main.ts"), "").unwrap();
-    bench.manager.discover();
+    add_alpha(&bench);
     let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
     assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
     let blocked = block_grants(&bench);

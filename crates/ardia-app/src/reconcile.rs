@@ -3161,6 +3161,7 @@ impl crate::coordinator::Bridge {
     fn forget_closed_tabs(&mut self, state: &BrowserState) {
         self.tab_runtime.retain(|tab, runtime| {
             let Some(listed) = state.tab(tab.as_str()) else {
+                self.link_peek_count -= usize::from(runtime.has_link_peek());
                 return false;
             };
             if listed.page.is_asleep() {
@@ -7610,6 +7611,7 @@ mod tests {
         {
             let mut bridge = world.app.bridge.lock();
             bridge.set_hard_reload_on_bind(tab, true);
+            bridge.set_link_peek(tab, Instant::now());
             let runtime = bridge.runtime_mut(tab);
             runtime.engine = crate::coordinator::EngineTabState {
                 applied: Some(Default::default()),
@@ -7627,7 +7629,6 @@ mod tests {
             runtime.new_tab_shown = Some(Default::default());
             runtime.action_states = Some(Default::default());
             runtime.launch_card = true;
-            runtime.link_peek = Some(std::time::Instant::now());
             runtime.closing = true;
             runtime.replace_note = Some(ardia_ui::host::ReplaceNote {
                 text: String::new(),
@@ -7646,9 +7647,31 @@ mod tests {
         assert!(runtime.new_tab_shown.is_some());
         assert!(runtime.action_states.is_some());
         assert!(runtime.launch_card);
-        assert!(runtime.link_peek.is_some());
+        assert!(runtime.has_link_peek());
         assert!(runtime.closing);
         assert!(runtime.replace_note.is_some());
+    }
+
+    #[test]
+    fn link_peek_count_tracks_replacement_expiry_consumption_and_close() {
+        let world = World::new(0);
+        let mut bridge = crate::coordinator::Bridge::default();
+        let open = &world.front;
+        let closed = TabId::new("tab-closed");
+        let start = Instant::now();
+        let now = start + crate::link_clicks::BLOCKED_REDIRECT_WINDOW + Duration::from_secs(1);
+        bridge.set_link_peek(open, start);
+        bridge.set_link_peek(open, now);
+        bridge.set_link_peek(&closed, start);
+        assert_eq!(bridge.link_peek_count, 2);
+        bridge.retain_link_peeks(now, |_| true);
+        assert_eq!(bridge.link_peek_count, 1);
+        assert_eq!(bridge.take_link_peek(open), Some(now));
+        assert_eq!(bridge.take_link_peek(open), None);
+        assert_eq!(bridge.link_peek_count, 0);
+        bridge.set_link_peek(&closed, now);
+        bridge.forget_closed_tabs(&world.app.store().snapshot());
+        assert_eq!(bridge.link_peek_count, 0);
     }
 
     #[test]
@@ -7669,8 +7692,8 @@ mod tests {
             let runtime = bridge.runtime_mut(tab);
             runtime.engine.theme_stale = true;
             runtime.launch_card = true;
-            runtime.link_peek = Some(std::time::Instant::now());
             runtime.closing = true;
+            bridge.set_link_peek(tab, Instant::now());
         }
         bridge.forget_closed_tabs(&world.app.store().snapshot());
         assert!(bridge.tab_icons.contains_key(&open_tab));
@@ -7678,7 +7701,8 @@ mod tests {
         let kept = &bridge.tab_runtime[&open_tab];
         assert!(kept.engine.theme_stale);
         assert!(kept.launch_card);
-        assert!(kept.link_peek.is_some());
+        assert!(kept.has_link_peek());
+        assert_eq!(bridge.link_peek_count, 1);
         assert!(kept.closing);
         assert!(!bridge.tab_runtime.contains_key(&closed_tab));
     }

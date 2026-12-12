@@ -328,10 +328,14 @@ pub(crate) struct TabRuntime {
     pub action_states: Option<ardia_engine::ExtensionActionStates>,
     pub media_access: Option<ardia_engine::MediaAccess>,
     pub replace_note: Option<ardia_ui::host::ReplaceNote>,
-    pub link_peek: Option<std::time::Instant>,
+    link_peek: Option<std::time::Instant>,
 }
 
 impl TabRuntime {
+    pub(crate) fn has_link_peek(&self) -> bool {
+        self.link_peek.is_some()
+    }
+
     pub(crate) fn asleep(&self) -> bool {
         self.engine.applied.is_some_and(|applied| applied.asleep)
     }
@@ -355,6 +359,33 @@ impl Bridge {
 
     pub(crate) fn runtime_mut(&mut self, tab: &TabId) -> &mut TabRuntime {
         self.tab_runtime.entry(tab.clone()).or_default()
+    }
+
+    pub(crate) fn set_link_peek(&mut self, tab: &TabId, at: std::time::Instant) {
+        if self.runtime_mut(tab).link_peek.replace(at).is_none() {
+            self.link_peek_count += 1;
+        }
+    }
+
+    pub(crate) fn take_link_peek(&mut self, tab: &TabId) -> Option<std::time::Instant> {
+        let at = self.tab_runtime.get_mut(tab)?.link_peek.take()?;
+        self.link_peek_count -= 1;
+        Some(at)
+    }
+
+    pub(crate) fn retain_link_peeks(
+        &mut self,
+        now: std::time::Instant,
+        keep: impl Fn(&TabId) -> bool,
+    ) {
+        for (tab, runtime) in &mut self.tab_runtime {
+            if runtime.link_peek.is_some_and(|at| {
+                now.duration_since(at) > crate::link_clicks::BLOCKED_REDIRECT_WINDOW || !keep(tab)
+            }) {
+                runtime.link_peek = None;
+                self.link_peek_count -= 1;
+            }
+        }
     }
 
     pub(crate) fn hard_reload_on_bind(&self, tab: &TabId) -> bool {
@@ -391,6 +422,7 @@ pub struct Bridge {
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,
+    pub(crate) link_peek_count: usize,
     may_have_hard_reloads: bool,
     pub profiles: ProfileMap,
     pub profile_keys: HashMap<ProfileId, String>,

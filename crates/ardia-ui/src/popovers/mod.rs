@@ -6,6 +6,7 @@ pub mod extension_dialogs;
 pub mod extension_menus;
 pub mod extensions;
 pub mod menu_items;
+pub mod menu_symbols;
 pub mod panel;
 pub mod pin_prompts;
 pub mod prompts;

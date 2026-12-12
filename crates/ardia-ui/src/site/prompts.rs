@@ -676,6 +676,8 @@ pub fn engine_offer_prompt(
     )
 }
 
+const ROWS_GIVE_WAY_FIRST: f32 = 1000.0;
+
 pub fn blocked_popups_prompt(
     c: &Chrome,
     place: &PromptPlace,
@@ -736,11 +738,12 @@ pub fn blocked_popups_prompt(
         .flex()
         .flex_col()
         .min_h(px(0.))
-        .child(div().flex_shrink_0().child(body))
+        .child(body)
         .child(panel_separator(c))
         .child(
             div()
                 .id("blocked-popups-list")
+                .flex_shrink(ROWS_GIVE_WAY_FIRST)
                 .flex()
                 .flex_col()
                 .min_h(px(0.))

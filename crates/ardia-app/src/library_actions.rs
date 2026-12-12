@@ -292,21 +292,28 @@ pub fn is_archive(path: &str) -> bool {
     ARCHIVE_ENDINGS.iter().any(|ending| lower.ends_with(ending))
 }
 
-pub fn open_download_with(
+pub fn open_download_with<Opening, Open, Reveal>(
     path: &str,
-    open: impl FnOnce(&str) -> bool,
-    reveal: impl FnOnce(&str),
-) -> bool {
-    if !is_archive(path) {
-        return open(path);
+    open: Open,
+    reveal: Reveal,
+) -> impl std::future::Future<Output = bool> + use<Opening, Open, Reveal>
+where
+    Opening: std::future::Future<Output = bool>,
+    Open: FnOnce(&str) -> Opening,
+    Reveal: FnOnce(&str),
+{
+    let archive = is_archive(path).then(|| (path.to_owned(), crate::counted::token()));
+    let opening = open(path);
+    async move {
+        if !opening.await {
+            return false;
+        }
+        if let Some((path, consent)) = archive {
+            ardia_telemetry::counts::add_for(consent.as_ref(), "download_archives_opened", 1);
+            reveal(&path);
+        }
+        true
     }
-    let consent = crate::counted::token();
-    if !open(path) {
-        return false;
-    }
-    ardia_telemetry::counts::add_for(consent.as_ref(), "download_archives_opened", 1);
-    reveal(path);
-    true
 }
 
 pub fn browsing_data_kinds(request: &ClearBrowsingData) -> Vec<BrowsingDataKind> {
@@ -582,15 +589,27 @@ impl AppCoordinator {
     }
 
     pub fn open_file_path(&self, path: &str) -> bool {
-        crate::native_ui::open_file_path(path)
+        let mut opening = crate::native_ui::open_file_path(path);
+        if let Some(opened) = futures::FutureExt::now_or_never(&mut opening) {
+            return opened;
+        }
+        self.spawn_under(crate::counted::token(), async move {
+            if !opening.await {
+                log::warn!("a file didn't open");
+            }
+        });
+        true
     }
 
-    pub fn open_download_file(&self, path: &str) -> bool {
-        open_download_with(
-            path,
-            |path| self.open_file_path(path),
-            |path| ardia_ui::UiHost::reveal_path(self, path.to_owned()),
-        )
+    pub fn open_download_file(&self, path: &str) -> oneshot::Receiver<bool> {
+        let opening = open_download_with(path, crate::native_ui::open_file_path, |path| {
+            crate::native_ui::reveal_path(path);
+        });
+        let (answer, reply) = oneshot::channel();
+        self.spawn_under(crate::counted::token(), async move {
+            let _ = answer.send(opening.await);
+        });
+        reply
     }
 
     pub fn trash_download(&self, request: TrashRequest) -> oneshot::Receiver<bool> {
@@ -640,7 +659,7 @@ impl AppCoordinator {
             .open_when_done
             .remove(download.id.as_str());
         if wanted && download.state == DownloadState::Finished && !download.path.is_empty() {
-            self.open_download_file(&download.path);
+            drop(self.open_download_file(&download.path));
         }
     }
 
@@ -1343,14 +1362,14 @@ mod tests {
         let calls = std::cell::RefCell::new(Vec::new());
         let present = ["/d/Report.zip", "/d/a.pdf"];
         let run = |path: &str| {
-            open_download_with(
+            futures::executor::block_on(open_download_with(
                 path,
                 |path| {
                     calls.borrow_mut().push(("open", path.to_owned()));
-                    present.contains(&path)
+                    std::future::ready(present.contains(&path))
                 },
                 |path| calls.borrow_mut().push(("reveal", path.to_owned())),
-            )
+            ))
         };
         assert!(run("/d/Report.zip"));
         assert!(run("/d/a.pdf"));

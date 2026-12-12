@@ -1598,7 +1598,7 @@ class ScopeTest(unittest.TestCase):
             for path, (_, _, platforms) in zip(paths, cases):
                 self.assertEqual(changes.get(path, set()), platforms, path)
                 scope = self.planner.plan(self.packages, [path], changes={path: platforms})
-                self.assertEqual(scope["windows_tests"], "focused" if "windows" in platforms else "none")
+                self.assertEqual(scope["windows_tests"], "all" if "windows" in platforms else "none")
                 self.assertEqual(scope["windows_shards"], [1])
                 self.assertEqual(scope["run_macos"], "macos" in platforms)
                 self.assertEqual(scope["run_linux_os"], "linux" in platforms)
@@ -1639,7 +1639,7 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(changes["crates/ardia-app/src/posix_child.rs"], {"linux", "macos"})
             toast_scope = self.planner.plan(self.packages, ["crates/ardia-app/src/notifications_toast.rs"], changes={"crates/ardia-app/src/notifications_toast.rs": changes["crates/ardia-app/src/notifications_toast.rs"]})
             self.assertTrue(toast_scope["run_windows_lint"] and toast_scope["run_windows_tests"])
-            self.assertEqual(toast_scope["windows_tests"], "focused")
+            self.assertEqual(toast_scope["windows_tests"], "all")
             self.assertFalse(toast_scope["run_macos"])
 
     def test_build_script_target_branches_and_not_unix_focused_windows_tests(self):
@@ -1651,7 +1651,7 @@ class ScopeTest(unittest.TestCase):
             files = {
                 "crates/ardia-app-host/build.rs": 'fn main() {\n    let target = std::env::var("CARGO_CFG_TARGET_OS");\n    if target.as_deref() == Ok("windows") {\n        println!("arg=1");\n    }\n}\n',
                 "crates/ardia-app/build.rs": 'fn main() {\n    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") { return; }\n    println!("swift=1");\n}\n',
-                "crates/ardia-app/src/adopt.rs": '#[test]\nfn portable_only() {}\n#[test]\nfn non_unix_branch() {\n    #[cfg(not(unix))]\n    let _ = 1;\n}\n#[cfg(not(target_os = "linux"))]\n#[test]\nfn not_linux_test() {}\n#[cfg(target_os = "macos")]\n#[crate::test]\nfn macos_crate_test() {}\n',
+                "crates/ardia-app/src/adopt.rs": '#[test]\nfn portable_only() {}\n#[test]\nfn non_unix_branch() {\n    #[cfg(not(unix))]\n    let _ = 1;\n}\n#[test]\nfn cfg_macro_not_windows_fallback() {\n    if cfg!(not(windows)) {\n        assert_eq!(1, 1);\n    } else {\n        assert_eq!(2, 2);\n    }\n}\n#[cfg(not(windows))]\n#[test]\nfn unix_only_attr_test() {}\n#[cfg(not(target_os = "linux"))]\n#[test]\nfn not_linux_test() {}\n#[cfg(target_os = "macos")]\n#[crate::test]\nfn macos_crate_test() {}\n',
                 "crates/ardia-app/src/import_run.rs": 'fn msg() -> &\'static str {\n    if cfg!(target_os = "macos") {\n        "mac"\n    } else if cfg!(target_os = "linux") {\n        "linux"\n    } else {\n        "win1"\n    }\n}\n',
             }
             for rel, content in files.items():
@@ -1672,8 +1672,12 @@ class ScopeTest(unittest.TestCase):
             self.assertTrue(self.planner.package_depth("windows", ["crates/ardia-app/src/control_ops/windows.rs"])["build"])
             _, direct = gpui.scan_source_tree(root / "crates/ardia-app/src", "windows")
             self.assertIn(("adopt", "non_unix_branch"), direct)
+            self.assertIn(("adopt", "cfg_macro_not_windows_fallback"), direct)
             self.assertIn(("adopt", "not_linux_test"), direct)
+            self.assertNotIn(("adopt", "unix_only_attr_test"), direct)
             self.assertNotIn(("adopt", "portable_only"), direct)
+            self.assertEqual(self.planner.plan(self.packages, ["crates/ardia-app/src/import_run.rs"], changes=changes)["windows_tests"], "all")
+            self.assertEqual(self.plan("third_party/gpui/gpui/src/lib.rs")["windows_tests"], "focused")
             _, mac_direct = gpui.scan_source_tree(root / "crates/ardia-app/src", "macos")
             self.assertIn(("adopt", "macos_crate_test"), mac_direct)
             self.assertIn(("adopt", "not_linux_test"), mac_direct)

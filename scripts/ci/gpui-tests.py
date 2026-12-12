@@ -449,7 +449,10 @@ def text_has_platform_cfg(text, platform, cfg_platforms, balanced_parens, first_
             close = balanced_parens(text, match.end() - 1)
             inner = text[match.end():close]
             cond = first_arg(inner) if raw.startswith("cfg_attr") else inner
-        if platform in cfg_platforms(cond):
+        platforms = cfg_platforms(cond)
+        if platform in platforms:
+            return True
+        if raw.startswith("cfg!") and platforms and ("linux" in platforms) != (platform in platforms):
             return True
     return False
 

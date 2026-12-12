@@ -553,7 +553,7 @@ def plan(packages, paths, full=False, changes=None):
         "macos_crates_csv": ",".join(sorted(names_for("macos", macos_scope))),
         "windows_test_crates_csv": ",".join(sorted(windows_names)),
         "windows_lint_crates_csv": ",".join(sorted(name for name in windows_names if not name.startswith("gpui"))) or "none",
-        "windows_tests": "all" if full or (windows and not linux) else "focused" if windows else "none",
+        "windows_tests": "all" if full or "windows" in native else "focused" if windows else "none",
         "windows_shards": list(range(1, WINDOWS_SHARDS + 1)) if full else [1],
         "crates": sorted(packages[p]["name"] for p in selected),
         "crates_csv": ",".join(sorted(name for name in linux_names if not name.startswith("gpui"))) or "none",

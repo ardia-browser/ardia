@@ -117,6 +117,56 @@ const { html, video } = Astro.props;
     font-weight: 600;
     color: var(--ink);
   }
+  .notes :global(.platform-label) {
+    position: relative;
+    z-index: 0;
+    display: inline-block;
+    margin-right: 0.55em;
+    padding: 0.08em 0.12em 0.12em;
+    color: #39342c;
+    font-family: var(--mono);
+    font-size: calc(var(--t-label) + 0.08rem);
+    font-stretch: 87.5%;
+    font-weight: 650;
+    letter-spacing: 0.075em;
+    line-height: 1.25;
+    text-transform: uppercase;
+    white-space: nowrap;
+    vertical-align: 0.12em;
+    transform: rotate(var(--platform-tilt, -1.3deg));
+  }
+  .notes :global(.platform-label)::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -0.2em -0.16em -0.16em -0.28em;
+    background-color: var(--platform-paint);
+    background-image:
+      linear-gradient(175deg, transparent 0 9%, rgb(255 255 255 / 0.18) 10% 12%, transparent 13% 100%),
+      var(--impasto);
+    background-size: auto, 42px 42px;
+    background-blend-mode: soft-light, soft-light;
+    clip-path: polygon(
+      0 34%, 4% 25%, 9% 29%, 13% 13%, 20% 21%, 27% 9%, 34% 17%,
+      44% 5%, 53% 14%, 63% 7%, 71% 17%, 81% 5%, 88% 17%, 97% 9%,
+      100% 20%, 97% 34%, 100% 44%, 96% 54%, 98% 66%, 93% 75%,
+      88% 69%, 81% 84%, 73% 76%, 67% 91%, 57% 79%, 49% 95%,
+      40% 81%, 30% 93%, 23% 78%, 15% 88%, 12% 72%, 5% 78%, 4% 60%, 0 54%
+    );
+    filter: drop-shadow(0 1px 0 rgb(87 67 39 / 0.16));
+  }
+  .notes :global(.platform-label[data-platforms="macos"]) {
+    --platform-paint: #f1cf7a;
+    --platform-tilt: -1.3deg;
+  }
+  .notes :global(.platform-label[data-platforms="linux"]) {
+    --platform-paint: #b7c58c;
+    --platform-tilt: 0.9deg;
+  }
+  .notes :global(.platform-label[data-platforms="windows"]) {
+    --platform-paint: #b7c9d4;
+    --platform-tilt: -0.7deg;
+  }
   .notes :global(code) {
     font-family: var(--mono);
     font-size: 0.8em;

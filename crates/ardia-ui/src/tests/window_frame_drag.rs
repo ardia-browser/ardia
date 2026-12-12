@@ -645,3 +645,100 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
         );
     }
 }
+
+fn presses_below_the_band(browser: &Browser, cx: &mut TestAppContext) -> Vec<(i32, i32, u64, u64)> {
+    let size = browser
+        .handle
+        .update(cx, |_, window, _| window.viewport_size())
+        .expect("open");
+    let edge = crate::window::client_frame::EDGE;
+    let mut outcomes = Vec::new();
+    for y in [edge + 0.5, edge + 2.0, edge + 3.5] {
+        let mut x = crate::window::client_frame::CORNER + 1.0;
+        while x < f32::from(size.width) - crate::window::client_frame::CORNER - 1.0 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(800));
+            let _ = ardia_telemetry::counts::take(sharing_on_now().as_ref());
+            press_left(browser, cx, point(px(x), px(y)));
+            let counts = ardia_telemetry::counts::take(sharing_on_now().as_ref());
+            let count = |field: &str| {
+                counts
+                    .get(field)
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0)
+            };
+            outcomes.push((
+                x as i32,
+                (y * 2.0) as i32,
+                count("window_drags_native"),
+                count("window_resizes_native"),
+            ));
+            x += 37.0;
+        }
+    }
+    outcomes
+}
+
+fn sharing_on_now() -> Option<ardia_telemetry::consent::Consent> {
+    ardia_telemetry::consent_now()
+}
+
+fn opened_as(
+    cx: &mut TestAppContext,
+    patch: SettingsPatch,
+    decorations: gpui::Decorations,
+) -> Browser {
+    let browser = Browser::open(cx);
+    let _tab = browser.new_tab(cx, "https://example.com");
+    configure(&browser, cx, patch);
+    decorate(&browser, cx, decorations);
+    browser.settle_strip(cx);
+    browser
+}
+
+#[gpui::test]
+fn the_own_frame_takes_no_press_below_its_resize_band_from_the_window_drag_regions(
+    cx: &mut TestAppContext,
+) {
+    let _linux = DrawnAsLinux::on();
+    let _clock = super::support::SteppedClock::start();
+    let _sharing = sharing_on("own-frame-keeps-top-drags");
+    let own_frame = gpui::Decorations::Client {
+        tiling: gpui::Tiling::default(),
+    };
+    for (layout, address, hidden_tabs) in [
+        ("sidebar", "toolbar", false),
+        ("sidebar", "sidebar", false),
+        ("sidebar", "toolbar", true),
+        ("top", "toolbar", false),
+    ] {
+        let patch = || {
+            SettingsPatch::new()
+                .set("windowButtons", "hidden")
+                .set("tabLayout", layout)
+                .set("addressBar", address)
+                .set("autoHideTabs", hidden_tabs)
+        };
+        let case = format!("{layout} tabs, address in the {address}, hidden tabs {hidden_tabs}");
+        let desktop = opened_as(cx, patch(), gpui::Decorations::Server);
+        let desktop = presses_below_the_band(&desktop, cx);
+        let own = opened_as(cx, patch(), own_frame);
+        assert!(
+            own.bounds(cx, "resize-edge-top").is_some(),
+            "{case}: the own frame has its top edge"
+        );
+        let own = presses_below_the_band(&own, cx);
+        assert!(
+            own.iter().all(|(_, _, _, resizes)| *resizes == 0),
+            "{case}: nothing below the band resizes: {own:?}"
+        );
+        assert_eq!(
+            own, desktop,
+            "{case}: the own frame leaves every press below its band as it was"
+        );
+        assert!(
+            own.iter().any(|(_, _, drags, _)| *drags > 0),
+            "{case}: the top of the window still moves it: {own:?}"
+        );
+    }
+}

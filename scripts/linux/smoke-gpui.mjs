@@ -1293,7 +1293,7 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
 export const RECORDINGS = { wayland: "wayland-smoke.mp4", x11: "x11-smoke.mp4" };
 export const RECORDER_LOG = "recorder.log";
 export const RECORDER_START_MS = 10_000;
-export const RECORDER_POLL_MS = 20;
+const RECORDER_POLL_MS = 20;
 export const RECORDER_STOP_MS = 15_000;
 
 export function onPath(command, path = process.env.PATH ?? "") {
@@ -1384,7 +1384,7 @@ function logTail(path) {
   }
 }
 
-export async function startRecorder({ tool, args, env, file, log, startMs = RECORDER_START_MS, onSpawn = () => {} }) {
+export async function startRecorder({ tool, args, env, file, log, startMs = RECORDER_START_MS, stopMs = RECORDER_STOP_MS, onSpawn = () => {} }) {
   rmSync(file, { force: true });
   const name = basename(tool);
   const fd = openSync(log, "w");
@@ -1424,7 +1424,7 @@ export async function startRecorder({ tool, args, env, file, log, startMs = RECO
   if (stopping) return recording;
   if (exitInfo) throw new Error(`recording: ${name} stopped before it started recording (${describe()})${logTail(log)}`);
   if (existsSync(file)) return recording;
-  await stop();
+  await stop(stopMs);
   throw new Error(`recording: ${name} did not open ${basename(file)} within ${startMs / 1000} s of starting (${RECORDER_LOG}${logTail(log)})`);
 }
 
@@ -1956,7 +1956,7 @@ export async function runSmoke(options) {
     const { tool, args } = recorderCommand({ ...spec, file, wfRecorder: options.wfRecorder, ffmpeg: options.ffmpeg });
     let spawned = null;
     try {
-      await startRecorder({ tool, args, env, file, log: join(outRoot, RECORDER_LOG), startMs: options.recorderStartMs, onSpawn: (handle) => {
+      await startRecorder({ tool, args, env, file, log: join(outRoot, RECORDER_LOG), startMs: options.recorderStartMs, stopMs: options.recorderStopMs, onSpawn: (handle) => {
         spawned = handle;
         recording.hold(handle);
       } });

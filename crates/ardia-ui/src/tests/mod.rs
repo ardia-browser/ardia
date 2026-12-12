@@ -120,6 +120,7 @@ mod shortcut_keywords;
 mod shortcut_rebinds;
 mod sidebar_edges;
 mod sidebar_field_corners;
+mod sidebar_field_path;
 mod sidebar_holds;
 mod sidebar_lanes;
 mod sidebar_link_drop;

@@ -600,7 +600,7 @@ fn pip_button(c: &Chrome, key: &str, tab: &TabId) -> AnyElement {
         .items_center()
         .justify_center()
         .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed).scale(press_scale::ICON))
+        .active(move |s| pressed_scale(s.bg(pressed), press_scale::ICON))
         .tooltip(tooltip(tip.into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {

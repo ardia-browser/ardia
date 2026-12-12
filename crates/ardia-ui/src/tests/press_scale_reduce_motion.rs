@@ -127,6 +127,10 @@ fn held_still_then_shrinks_with_motion(
 }
 
 fn playing() -> NowPlaying {
+    playing_with_video(false)
+}
+
+fn playing_with_video(video: bool) -> NowPlaying {
     NowPlaying::sanitized(&serde_json::json!({
         "title": "A Song",
         "artist": "A Band",
@@ -137,6 +141,7 @@ fn playing() -> NowPlaying {
         "timestamp": crate::media::mini_player::now_ms(),
         "actions": ["play", "pause"],
         "controllable": true,
+        "hasVideo": video,
     }))
     .expect("a report")
 }
@@ -192,9 +197,7 @@ fn an_onboarding_button_does_not_shrink_on_press_under_reduce_motion(cx: &mut Te
     held_still_then_shrinks_with_motion(cx, handle.into(), "onboarding-next", PRESS_SCALE);
 }
 
-#[gpui::test]
-fn a_mini_players_art_does_not_shrink_on_press_under_reduce_motion(cx: &mut TestAppContext) {
-    let _clock = SteppedClock::start();
+fn hover_mini_player(cx: &mut TestAppContext, video: bool) -> (Browser, TabId) {
     let browser = Browser::open(cx);
     let music = browser.new_tab(cx, "https://music.example.com/play");
     browser.new_tab(cx, "https://example.org/");
@@ -205,9 +208,11 @@ fn a_mini_players_art_does_not_shrink_on_press_under_reduce_motion(cx: &mut Test
             pin: Some(TabPin::TILE),
         },
     );
-    browser
-        .host
-        .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
+    browser.host.set_now_playing(
+        &music,
+        Some(playing_with_video(video)),
+        crate::media::mini_player::now_ms(),
+    );
     settle(cx, browser.handle.into());
     let tile = browser
         .bounds(cx, leaked(format!("tile:{}", music.as_str())))
@@ -233,12 +238,33 @@ fn a_mini_players_art_does_not_shrink_on_press_under_reduce_motion(cx: &mut Test
         );
     }
     settle(cx, browser.handle.into());
+    (browser, music)
+}
+
+#[gpui::test]
+fn a_mini_players_art_does_not_shrink_on_press_under_reduce_motion(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, _) = hover_mini_player(cx, false);
     held_still_then_shrinks_with_motion(
         cx,
         browser.handle.into(),
         "mini-player-art",
         press_scale::CONTROL,
     );
+}
+
+#[gpui::test]
+fn a_mini_players_picture_in_picture_button_does_not_shrink_on_press_under_reduce_motion(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let (browser, music) = hover_mini_player(cx, true);
+    let pip = leaked(format!(
+        "mini:{}:{}:pip",
+        browser.window.as_str(),
+        music.as_str()
+    ));
+    held_still_then_shrinks_with_motion(cx, browser.handle.into(), pip, press_scale::ICON);
 }
 
 #[gpui::test]

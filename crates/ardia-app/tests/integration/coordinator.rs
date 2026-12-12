@@ -20,7 +20,7 @@ use ardia_state::tabs::{PermissionKind, SitePrompt};
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{BrowserState, BrowserStore, DataDir, ProfileId, TabId, WindowId};
 use ardia_theme::IconTheme;
-use ardia_ui::{UiHost, UtilityWindowKind};
+use ardia_ui::{HostCommand, UiHost, UtilityWindowKind};
 use base64::Engine as _;
 use serde_json::{Value, json};
 
@@ -479,8 +479,11 @@ fn boot_background_navigation_split_and_profile_switching() {
         ),
         ("https://example.com/a", "example.com", 1.0, false)
     );
-    h.app
-        .navigate(window.clone(), nav.clone(), "https://example.org/b".into());
+    h.app.send(HostCommand::Navigate(
+        window.clone(),
+        nav.clone(),
+        "https://example.org/b".into(),
+    ));
     h.pump();
     assert!(h.calls().contains(&MockCall::Tab(
         nav_et,
@@ -496,7 +499,7 @@ fn boot_background_navigation_split_and_profile_switching() {
             && listed.live.can_go_back
             && listed.live.navigation.is_none()
     );
-    h.app.go_back(nav.clone());
+    h.app.send(HostCommand::GoBack(nav.clone()));
     h.pump();
     let state = h.state();
     assert_eq!(
@@ -614,8 +617,11 @@ fn reopening_closed_tabs_and_pending_restore_navigation() {
     h.pump();
     let reopened = h.active(&window);
     assert!(h.app.engine_tab(&reopened).is_none());
-    h.app
-        .navigate(window, reopened.clone(), "https://new.example/".into());
+    h.app.send(HostCommand::Navigate(
+        window,
+        reopened.clone(),
+        "https://new.example/".into(),
+    ));
     h.pump();
     let waker = futures::task::noop_waker();
     let mut context = std::task::Context::from_waker(&waker);
@@ -991,7 +997,7 @@ fn changing_the_default_page_zoom_sends_no_site_zoom_for_tabs_that_followed_it()
     let zoomed = h.open(&window, "https://same.example/b");
     let plain_engine = h.live(&plain);
     let zoomed_engine = h.live(&zoomed);
-    h.app.set_zoom(zoomed.clone(), 1.5);
+    h.app.send(HostCommand::SetZoom(zoomed.clone(), 1.5));
     h.pump();
     let site_zooms = |h: &Harness, engine_tab: EngineTabId| {
         h.calls()
@@ -1065,7 +1071,7 @@ fn menu_commands_platform_focus_window_close_and_dock_profiles() {
             Some(Popover::Custom(format!("command:{cmd}")))
         );
     }
-    h.app.zoom_step(tab.clone(), 1);
+    h.app.send(HostCommand::ZoomStep(tab.clone(), 1));
     h.pump();
     let calls = h.calls();
     assert!(calls.contains(&MockCall::Tab(et, TabCommand::Reload)));
@@ -1290,8 +1296,11 @@ fn prompts_resync_refusals_and_generation_guards() {
         (&listed.live.prompts[..], listed.title.as_str()),
         (&[camera][..], "camera.example")
     );
-    h.app
-        .resolve_permission("p1".into(), PermissionResult::Accept, true);
+    h.app.send(HostCommand::ResolvePermission {
+        request: "p1".into(),
+        result: PermissionResult::Accept,
+        remember: true,
+    });
     h.pump();
     assert!(h.state().tab(tab.as_str()).unwrap().live.prompts.is_empty());
     assert!(h.calls().iter().any(|c| matches!(
@@ -1339,14 +1348,18 @@ fn prompts_resync_refusals_and_generation_guards() {
     assert_eq!(shown(), 2);
     for (refuse, expected) in [(true, 2), (false, 0)] {
         h.engine.refuse_prompt_answers(refuse);
-        h.app
-            .resolve_autofill_prompt(shop.clone(), 3, ardia_engine::AutofillPromptAction::Decline);
-        h.app.resolve_password_prompt(
-            shop.clone(),
-            ardia_engine::PasswordPromptAction::Save,
-            None,
-            None,
-        );
+        h.app.send(HostCommand::ResolveAutofillPrompt {
+            tab: shop.clone(),
+            prompt: 3,
+            action: ardia_engine::AutofillPromptAction::Decline,
+        });
+        h.app.send(HostCommand::ResolvePasswordPrompt {
+            tab: shop.clone(),
+            generation: None,
+            action: ardia_engine::PasswordPromptAction::Save,
+            username: None,
+            password: None,
+        });
         h.pump();
         assert_eq!(shown(), expected);
     }
@@ -1368,23 +1381,23 @@ fn prompts_resync_refusals_and_generation_guards() {
     h.pump();
     h.engine.simulate_password_prompt(shop_et, pw(2)).unwrap();
     h.pump();
-    h.app.resolve_shown_password_prompt(
-        shop.clone(),
-        1,
-        ardia_engine::PasswordPromptAction::Save,
-        None,
-        None,
-    );
+    h.app.send(HostCommand::ResolvePasswordPrompt {
+        tab: shop.clone(),
+        generation: Some(1),
+        action: ardia_engine::PasswordPromptAction::Save,
+        username: None,
+        password: None,
+    });
     h.pump();
     assert_eq!(shown(), 1);
     assert!(h.engine.password_prompt(shop_et).unwrap().is_some());
-    h.app.resolve_shown_password_prompt(
-        shop.clone(),
-        2,
-        ardia_engine::PasswordPromptAction::Save,
-        None,
-        None,
-    );
+    h.app.send(HostCommand::ResolvePasswordPrompt {
+        tab: shop.clone(),
+        generation: Some(2),
+        action: ardia_engine::PasswordPromptAction::Save,
+        username: None,
+        password: None,
+    });
     h.pump();
     assert_eq!(shown(), 0);
 }
@@ -1512,17 +1525,21 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
     h.pump();
     assert_eq!(h.state().downloads.get("d1").unwrap().progress(), Some(0.1));
     assert!(h.state().tab(media.as_str()).unwrap().live.audible);
-    h.app.set_muted(media.clone(), true);
+    h.app.send(HostCommand::SetMuted(media.clone(), true));
     h.pump();
     assert!(h.calls().contains(&MockCall::Tab(
         media_et,
         TabCommand::SetMuted { muted: true }
     )));
-    h.app.find_in_page(media.clone(), "media".into(), true);
+    h.app.send(HostCommand::FindInPage {
+        tab: media.clone(),
+        query: "media".into(),
+        forward: true,
+    });
     h.pump();
     let find = h.state().tab(media.as_str()).unwrap().live.find.clone();
     assert!(find.open && find.count == Some(2));
-    h.app.stop_finding(media.clone());
+    h.app.send(HostCommand::StopFinding(media.clone()));
     h.pump();
     assert!(!h.state().tab(media.as_str()).unwrap().live.find.open);
     h.engine.emit(EngineEvent::FullscreenChanged {
@@ -3116,8 +3133,11 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
     h.app.run_command("togglePin", None).unwrap();
     h.pump();
     assert!(h.state().tab(tab.as_str()).unwrap().is_pinned());
-    h.app
-        .navigate(window, tab.clone(), "https://pin.example/away".into());
+    h.app.send(HostCommand::Navigate(
+        window,
+        tab.clone(),
+        "https://pin.example/away".into(),
+    ));
     h.pump();
     let old_page = h.live(&tab);
     assert_eq!(

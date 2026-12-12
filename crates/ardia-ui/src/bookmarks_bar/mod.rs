@@ -25,7 +25,7 @@ use gpui::{
 
 use self::fit::{ItemHit, Spot, ZoneItem};
 use crate::content::toolbar::{ToolbarInk, ink};
-use crate::host::{NativeMenuItem, UiHost, UtilityWindowKind};
+use crate::host::{HostCommand, NativeMenuItem, UiHost, UtilityWindowKind};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::pages::bookmarks::edits;
@@ -493,7 +493,7 @@ pub fn open_bookmark_url(host: &Arc<dyn UiHost>, window: &WindowId, url: &str, m
             .active_tab(window.as_str())
             .map(|t| t.id.clone());
         if let Some(tab) = active {
-            host.run_bookmarklet(tab, url.trim().to_owned());
+            host.send(HostCommand::RunBookmarklet(tab, url.trim().to_owned()));
         }
         return;
     }
@@ -2101,11 +2101,12 @@ pub fn run_command(
             let active = state.active_tab(ctx.window.as_str()).map(|t| t.id.clone());
             if let (Some(url), Some(tab)) = (url, active) {
                 if is_bookmarklet(&url) {
-                    ctx.host.run_bookmarklet(tab, url);
+                    ctx.host.send(HostCommand::RunBookmarklet(tab, url));
                 } else if keeps_pinned_page(&state, &ctx.window, OpenMode::Current) {
                     open_beside_pinned_tab(&ctx.host, &ctx.window, &url);
                 } else {
-                    ctx.host.navigate(ctx.window.clone(), tab, url);
+                    ctx.host
+                        .send(HostCommand::Navigate(ctx.window.clone(), tab, url));
                 }
             }
         }

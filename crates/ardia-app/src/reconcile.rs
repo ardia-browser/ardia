@@ -4711,7 +4711,7 @@ mod tests {
     use ardia_engine::mock::MockCall;
     use ardia_engine::services::{SecretValue, ServiceArgs, ServiceName};
     use ardia_engine::{NativeWindowHandle, PageHole};
-    use ardia_ui::UiHost;
+    use ardia_ui::{HostCommand, UiHost};
     use parking_lot::Mutex;
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -7039,7 +7039,7 @@ mod tests {
         }
         assert_eq!(world.app.engine_tab(&tab), None);
         let _ = ardia_telemetry::counts::take(consent.as_ref());
-        world.app.reload(tab.clone(), false);
+        world.app.send(HostCommand::Reload(tab.clone(), false));
         world.pump();
         let recovered = world.app.engine_tab(&tab).expect("recovered");
         assert_eq!(
@@ -7210,7 +7210,9 @@ mod tests {
                     .lock()
                     .profile_failures
                     .insert(private_profile.clone(), PROFILE_ATTEMPTS);
-                world.app.reload(private_tab.clone(), false);
+                world
+                    .app
+                    .send(HostCommand::Reload(private_tab.clone(), false));
             } else {
                 let _ = world.app.resolve_profile(&private_profile);
             }
@@ -7280,7 +7282,7 @@ mod tests {
         unbind_and_close(&world, &tab);
         world.pump();
         assert!(world.app.store().snapshot().tabs[&tab].page.is_asleep());
-        world.app.reload(tab.clone(), false);
+        world.app.send(HostCommand::Reload(tab.clone(), false));
         world.pump();
         assert!(world.app.store().snapshot().tabs[&tab].page.is_asleep());
         assert_eq!(world.app.engine_tab(&tab), None);
@@ -7315,7 +7317,7 @@ mod tests {
                 .as_deref(),
             Some("https://example.com/after-internal")
         );
-        world.app.reload(tab.clone(), false);
+        world.app.send(HostCommand::Reload(tab.clone(), false));
         world.pump();
         let recovered = world.app.engine_tab(&tab).expect("materialized");
         assert_eq!(
@@ -7334,7 +7336,7 @@ mod tests {
             },
         );
         unbind_and_close(&world, &tab);
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         let recovered = world.app.engine_tab(&tab).unwrap();
         assert_eq!(hard_reload_count(&world, recovered), 1);
@@ -7360,7 +7362,7 @@ mod tests {
             .lock()
             .closing_windows
             .insert(ew, crate::counted::token());
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         assert_eq!(world.app.engine_tab(&tab), None);
         assert_eq!(
@@ -7395,7 +7397,7 @@ mod tests {
             world.app.store().snapshot().tabs[&bg].page.kind,
             PageKind::Idle
         );
-        world.app.reload(bg.clone(), true);
+        world.app.send(HostCommand::Reload(bg.clone(), true));
         world.pump();
         let opened = world.app.engine_tab(&bg).unwrap();
         assert_eq!(
@@ -7409,12 +7411,14 @@ mod tests {
             let tab = world.front.clone();
             unbind_and_close(&world, &tab);
             world.engine.defer_tab_opens(true);
-            world.app.reload(tab.clone(), !regular_first);
+            world
+                .app
+                .send(HostCommand::Reload(tab.clone(), !regular_first));
             world.pump();
             let opening = world.app.engine_tab(&tab).unwrap();
             if regular_first {
                 assert!(!world.app.bridge.lock().hard_reload_on_bind(&tab));
-                world.app.reload(tab.clone(), true);
+                world.app.send(HostCommand::Reload(tab.clone(), true));
             }
             assert!(world.app.bridge.lock().hard_reload_on_bind(&tab));
             assert_eq!(hard_reload_count(&world, opening), 0);
@@ -7428,7 +7432,7 @@ mod tests {
         let tab = world.hidden[0].clone();
         unbind_and_close(&world, &tab);
         world.engine.defer_tab_opens(true);
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         assert!(world.app.bridge.lock().hard_reload_on_bind(&tab));
         world
@@ -7503,7 +7507,7 @@ mod tests {
             Ok("released".into())
         );
         assert_eq!(world.app.engine_tab(&tab), Some(old_tab));
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         let replacement = world.app.engine_tab(&tab).unwrap();
         assert_ne!(replacement, old_tab);
@@ -7513,12 +7517,12 @@ mod tests {
         let tab = world.front.clone();
         unbind_and_close(&world, &tab);
         world.engine.defer_tab_opens(true);
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         let opening = world.app.engine_tab(&tab).unwrap();
         assert!(world.app.bridge.lock().hard_reload_on_bind(&tab));
         world.engine.finish_tab_open(opening);
-        world.app.reload(tab.clone(), true);
+        world.app.send(HostCommand::Reload(tab.clone(), true));
         assert!(!world.app.bridge.lock().hard_reload_on_bind(&tab));
         world.pump();
         assert_eq!(hard_reload_count(&world, opening), 1);

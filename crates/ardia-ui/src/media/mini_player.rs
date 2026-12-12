@@ -12,7 +12,7 @@ use gpui::{
     Styled, StyledImage, Window, canvas, div, img, prelude::*, relative, rgba,
 };
 
-use crate::host::UiHost;
+use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::media::marquee::marquee;
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
@@ -361,10 +361,10 @@ fn seek_bar(
                         }
                         let p = fraction_at(state.bounds, event.position.x);
                         end_seek(&up_key);
-                        host.media_action(
+                        host.send(HostCommand::Media(
                             tab.clone(),
                             MediaAction::SeekTo(f64::from(p) * duration),
-                        );
+                        ));
                         window.refresh();
                     });
                 },
@@ -601,7 +601,7 @@ pub fn mini_player(
     let act = |action: MediaAction| {
         let host = Arc::clone(c.host);
         let id = tab.id.clone();
-        move |_: &mut Window, _: &mut App| host.media_action(id.clone(), action)
+        move |_: &mut Window, _: &mut App| host.send(HostCommand::Media(id.clone(), action))
     };
     let tick_ms = playing
         .then(|| {

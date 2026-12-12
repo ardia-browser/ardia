@@ -1294,11 +1294,11 @@ impl AppCoordinator {
                                 }
                                 if verdict == crate::control_decide::PermissionVerdict::Deny {
                                     ardia_telemetry::counts::count("cli_decide_permissions_denied");
-                                    me.resolve_permission(
-                                        request.id,
-                                        ardia_engine::PermissionResult::Deny,
-                                        false,
-                                    );
+                                    me.send(ardia_ui::HostCommand::ResolvePermission {
+                                        request: request.id,
+                                        result: ardia_engine::PermissionResult::Deny,
+                                        remember: false,
+                                    });
                                     return;
                                 }
                                 let changed =

@@ -2021,7 +2021,7 @@ impl SettingsWindowView {
             }
             "settings:showPluginsFolder" => {
                 if let Some(folder) = self.host.plugin_folder() {
-                    self.host.reveal_path(folder);
+                    self.host.send(crate::HostCommand::RevealPath(folder));
                 }
             }
             other if other.starts_with("settings:pluginOff:") => {

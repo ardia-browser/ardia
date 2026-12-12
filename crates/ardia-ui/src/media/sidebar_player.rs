@@ -12,6 +12,7 @@ use gpui::{
     prelude::*,
 };
 
+use crate::HostCommand;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::media::marquee::marquee;
 use crate::media::mini_player::{
@@ -1107,7 +1108,7 @@ fn icon_button(
 fn act(c: &Chrome, tab: &TabId, action: MediaAction) -> impl Fn(&mut Window, &mut App) + 'static {
     let host = Arc::clone(c.host);
     let tab = tab.clone();
-    move |_, _| host.media_action(tab.clone(), action)
+    move |_, _| host.send(HostCommand::Media(tab.clone(), action))
 }
 
 fn play_button(
@@ -1244,7 +1245,7 @@ fn controls(
                                 "Picture in Picture"
                             },
                             enabled && !pinned,
-                            move |_, _| pip_host.toggle_media_pip(pip_tab.clone()),
+                            move |_, _| pip_host.send(HostCommand::ToggleMediaPip(pip_tab.clone())),
                         ))
                     } else {
                         this.child(div().w(px(BUTTON)))
@@ -1739,7 +1740,9 @@ fn card(
                                             "Close Player",
                                             settled,
                                             move |_, _| {
-                                                close_host.dismiss_player(close_tab.clone())
+                                                close_host.send(HostCommand::DismissPlayer(
+                                                    close_tab.clone(),
+                                                ))
                                             },
                                         )),
                                 ),

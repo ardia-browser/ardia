@@ -644,6 +644,7 @@ pub struct SidePanelEntry {
     pub hidden: bool,
     pub shown_tabs: std::collections::HashSet<TabId>,
     pub closed_tabs: std::collections::HashSet<TabId>,
+    pub closed_pages: std::collections::HashMap<String, std::collections::HashSet<TabId>>,
     pub cards: Vec<SidePanelCard>,
     pub synced_for: Option<TabId>,
     pub sync_queued: bool,
@@ -1810,39 +1811,107 @@ impl AppCoordinator {
             && let Some(entry) = self.bridge.lock().side_panels.get_mut(window)
         {
             entry.closed_tabs.remove(tab);
+            for (_, tabs) in entry.closed_pages.drain() {
+                entry.closed_tabs.retain(|closed| !tabs.contains(closed));
+            }
         }
         self.sync_side_panel_on(window, page);
     }
 
     pub(crate) fn close_side_panel_on_tab(&self, window: &WindowId) {
-        self.close_side_panel_on(window, self.panel_page(window));
+        let shown = {
+            let bridge = self.bridge.lock();
+            bridge
+                .side_panels
+                .get(window)
+                .filter(|entry| !entry.hidden)
+                .and_then(|entry| entry.tab.clone())
+        };
+        self.close_side_panel_on(window, shown.or_else(|| self.panel_page(window)));
     }
 
     fn close_side_panel_on(&self, window: &WindowId, tab: Option<TabId>) {
+        let tab = tab.or_else(|| {
+            self.bridge
+                .lock()
+                .side_panels
+                .get(window)
+                .and_then(|entry| entry.tab.clone())
+        });
+        let per_tab = tab
+            .as_ref()
+            .is_some_and(|tab| self.panel_turned_on_per_tab(window, tab));
         let others = {
             let state = self.store.snapshot();
             let mut bridge = self.bridge.lock();
             let Some(entry) = bridge.side_panels.get_mut(window) else {
                 return;
             };
-            let Some(tab) = tab.or_else(|| entry.tab.clone()) else {
+            let Some(tab) = tab else {
                 drop(bridge);
                 self.shut_side_panel(window);
                 return;
             };
-            entry.shown_tabs.remove(&tab);
-            entry.closed_tabs.insert(tab);
-            entry.shown_tabs.iter().any(|id| {
+            let live = |id: &TabId| {
                 state
                     .tab(id.as_str())
                     .is_some_and(|t| &t.window_id == window)
-            })
+            };
+            if !per_tab
+                && let Some(card) = entry.cards.iter().find(|card| card.owners.contains(&tab))
+            {
+                entry
+                    .closed_pages
+                    .entry(card.url.clone())
+                    .or_default()
+                    .insert(tab.clone());
+            }
+            entry.shown_tabs.remove(&tab);
+            entry.closed_tabs.insert(tab);
+            let shows_closed_page = |id: &TabId| {
+                entry.cards.iter().any(|card| {
+                    card.owners.contains(id) && entry.closed_pages.contains_key(&card.url)
+                })
+            };
+            entry
+                .shown_tabs
+                .iter()
+                .any(|id| live(id) && !shows_closed_page(id))
         };
         if others {
             self.hide_side_panel(window);
         } else {
             self.shut_side_panel(window);
         }
+    }
+
+    fn panel_turned_on_per_tab(&self, window: &WindowId, closing: &TabId) -> bool {
+        let Some(extension_id) = self
+            .bridge
+            .lock()
+            .side_panels
+            .get(window)
+            .map(|entry| entry.extension_id.clone())
+        else {
+            return false;
+        };
+        let Some(engine) = self.engine() else {
+            return false;
+        };
+        let profile = self.engine_profile_of(closing);
+        let state = self.store.snapshot();
+        state
+            .tabs
+            .values()
+            .filter(|tab| &tab.window_id == window && &tab.id != closing)
+            .filter(|tab| self.engine_profile_of(&tab.id) == profile)
+            .filter_map(|tab| self.engine_tab(&tab.id))
+            .any(
+                |engine_tab| match engine.side_panel_url(engine_tab, &extension_id) {
+                    Ok(url) => url.is_none_or(|url| !url.starts_with("chrome-extension://")),
+                    Err(_) => false,
+                },
+            )
     }
 
     fn hide_side_panel(&self, window: &WindowId) {
@@ -1913,6 +1982,22 @@ impl AppCoordinator {
             }
             return;
         };
+        let page_closed = self
+            .bridge
+            .lock()
+            .side_panels
+            .get_mut(window)
+            .is_some_and(|entry| {
+                let closed = entry.closed_pages.contains_key(&url);
+                if closed {
+                    entry.shown_tabs.remove(&tab);
+                }
+                closed
+            });
+        if page_closed {
+            self.hide_side_panel(window);
+            return;
+        }
         let (warm, kept_for_tab) = self
             .bridge
             .lock()
@@ -1978,13 +2063,15 @@ impl AppCoordinator {
                     .is_some_and(|t| &t.window_id == window)
             };
             let closed = entry.closed_tabs.clone();
+            let closed_pages = entry.closed_pages.clone();
             let mut dropped = Vec::new();
             entry.cards.retain(|card| {
                 let kept = card.engine_tab == opened
-                    || card
-                        .owners
-                        .iter()
-                        .any(|id| live(id) && !closed.contains(id));
+                    || (!closed_pages.contains_key(&card.url)
+                        && card
+                            .owners
+                            .iter()
+                            .any(|id| live(id) && !closed.contains(id)));
                 if !kept {
                     dropped.push(card.engine_tab);
                 }

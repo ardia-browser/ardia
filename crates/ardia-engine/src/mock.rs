@@ -131,6 +131,8 @@ struct MockState {
     held_native_display_picks: Vec<Responder<Option<String>>>,
     tracing: bool,
     extension_popups: BTreeMap<String, String>,
+    tab_side_panels: BTreeMap<(EngineTabId, String), String>,
+    side_panels_off_by_default: BTreeSet<String>,
     side_panels_on_action_click: HashSet<String>,
     no_extension_views: bool,
     tabs_without_side_panels: HashSet<EngineTabId>,
@@ -651,6 +653,20 @@ impl MockBrowserEngine {
                 .insert(extension_id.to_owned(), url.to_owned()),
             None => state.extension_popups.remove(extension_id),
         };
+    }
+
+    pub fn set_side_panel_off_by_default(&self, extension_id: &str) {
+        self.state
+            .lock()
+            .side_panels_off_by_default
+            .insert(extension_id.to_owned());
+    }
+
+    pub fn set_tab_side_panel(&self, tab: EngineTabId, extension_id: &str, path: &str) {
+        self.state
+            .lock()
+            .tab_side_panels
+            .insert((tab, extension_id.to_owned()), path.to_owned());
     }
 
     pub fn set_extension_views_unsupported(&self, unsupported: bool) {
@@ -2461,10 +2477,15 @@ impl BrowserEngine for MockBrowserEngine {
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>> {
         let mut state = self.state.lock();
         state.tab(tab)?;
-        Ok(
-            (!extension_id.is_empty() && !state.tabs_without_side_panels.contains(&tab))
-                .then(|| format!("chrome-extension://{extension_id}/panel.html")),
-        )
+        if state.tabs_without_side_panels.contains(&tab) {
+            return Ok(None);
+        }
+        let path = match state.tab_side_panels.get(&(tab, extension_id.to_owned())) {
+            Some(path) => path.as_str(),
+            None if state.side_panels_off_by_default.contains(extension_id) => return Ok(None),
+            None => "panel.html",
+        };
+        Ok((!extension_id.is_empty()).then(|| format!("chrome-extension://{extension_id}/{path}")))
     }
 
     fn evaluate_js(&self, tab: EngineTabId, code: &str) -> Reply<Option<Value>> {

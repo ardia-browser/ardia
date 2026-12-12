@@ -656,6 +656,11 @@ fn the_side_panel_shortcut_reopens_a_panel_closed_on_this_tab_before_the_panel_r
     });
     let window = h.window();
     let first = h.active();
+    h.engine.set_tab_side_panel(
+        h.app.engine_tab(&first).expect("live first tab"),
+        "alpha",
+        "first-tab-panel.html",
+    );
     h.loaded_extensions(&window);
     h.app
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {

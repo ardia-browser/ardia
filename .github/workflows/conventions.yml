@@ -51,6 +51,8 @@ jobs:
           node-version: 24
       - name: Repository conventions and dated skips
         run: node apps/browser/src/conventions.test.mjs
+      - name: YouTube WebKit rule conversion fixture
+        run: python3 -B crates/ardia-app/resources/ubol-webkit.test.py
       - name: GPUI route parity, layout, timer and smoke invariants
         run: node --test scripts/gpui-invariants.test.mjs scripts/gpui-ux-invariants.test.mjs
       - name: Desktop network byte accounting

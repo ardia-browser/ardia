@@ -1,0 +1,90 @@
+{
+  "version": "2026.1204.2038",
+  "network": [
+    {
+      "source": "ublock-filters",
+      "id": 848,
+      "priority": 10,
+      "action": {"type": "block"},
+      "condition": {
+        "domainType": "thirdParty",
+        "initiatorDomains": ["youtube.com"],
+        "resourceTypes": ["media"],
+        "urlFilter": "_ad_"
+      }
+    },
+    {
+      "source": "ublock-filters",
+      "id": 3635,
+      "priority": 10,
+      "action": {"type": "block"},
+      "condition": {"urlFilter": "||youtube.com/youtubei/v1/log_event"}
+    },
+    {
+      "source": "easylist",
+      "id": 102,
+      "priority": 30,
+      "action": {"type": "allow"},
+      "condition": {
+        "initiatorDomains": ["music.youtube.com", "tv.youtube.com"],
+        "resourceTypes": ["xmlhttprequest"],
+        "urlFilter": "||youtube.com/get_video_info?"
+      }
+    },
+    {
+      "source": "easylist",
+      "id": 106,
+      "priority": 11,
+      "action": {"type": "redirect", "redirect": {"extensionPath": "/web_accessible_resources/noop-1s.mp4"}},
+      "condition": {
+        "initiatorDomains": ["laurelberninteriors.com", "safeframe.googlesyndication.com"],
+        "urlFilter": "||googlevideo.com/videoplayback?"
+      }
+    },
+    {
+      "source": "ublock-filters",
+      "id": 6736,
+      "expectedSkipReason": "redirect-not-expressible",
+      "action": {"type": "redirect", "redirect": {"transform": {"queryTransform": {"removeParams": ["pp"]}}}},
+      "condition": {
+        "resourceTypes": ["sub_frame", "xmlhttprequest"],
+        "urlFilter": "||youtube.com/*^pp="
+      }
+    },
+    {
+      "source": "easylist",
+      "id": 2036,
+      "priority": 10,
+      "action": {"type": "block"},
+      "condition": {"urlFilter": "||youtube.com/pagead/"}
+    },
+    {
+      "source": "easylist",
+      "id": 2037,
+      "priority": 10,
+      "action": {"type": "block"},
+      "condition": {"urlFilter": "||youtube.com/youtubei/v1/player/ad_break"}
+    },
+    {
+      "source": "easyprivacy",
+      "id": 7243,
+      "priority": 10,
+      "action": {"type": "block"},
+      "condition": {"urlFilter": "||youtube.com/api/stats/ads?"}
+    },
+    {
+      "source": "easyprivacy",
+      "id": 7249,
+      "priority": 10,
+      "action": {"type": "block"},
+      "condition": {"urlFilter": "||youtube.com/get_video?"}
+    }
+  ],
+  "specificCosmetics": {
+    "source": "easylist",
+    "hostnames": ["youtube.com"],
+    "selectorLists": ["0,1"],
+    "selectorListRefs": [0],
+    "selectors": [".ytd-watch-flexy > .ytd-watch-next-secondary-results-renderer > ytd-ad-slot-renderer.ytd-watch-next-secondary-results-renderer", ".ytd-watch-flexy > ytd-merch-shelf-renderer > #main.ytd-merch-shelf-renderer"]
+  }
+}

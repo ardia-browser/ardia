@@ -55,6 +55,14 @@ mod macos {
 <img src="/blocked-by-rules.png"><img src="/allowed.png">
 <script>setTimeout(() => window.open("/popup"), 50);</script>
 </body></html>"#;
+    const YOUTUBE: &str = r#"
+<!doctype html><title>YouTube stand-in</title>
+<div id="youtube-ad-slot">ad</div>
+<div id="youtube-normal-element">player controls</div>
+<img src="/youtube-ad-resource">
+<video src="/youtube-video-resource" autoplay muted preload="auto"></video>
+"#;
+    const YOUTUBE_VIDEO: &[u8] = include_bytes!("../resources/youtube-video-standin.mp4");
 
     const UPLOAD: &str = r#"<!doctype html><title>upload</title><input id="one" type="file" accept="image/*,.txt"><input id="many" type="file" multiple>
 <script>for (const field of document.querySelectorAll("input")) field.addEventListener("change", () => { document.body.dataset[field.id] = [...field.files].map((f) => f.name).join(","); });</script>"#;
@@ -115,6 +123,19 @@ mod macos {
         }
         let (status, kind, extra, content): (&str, &str, &str, Vec<u8>) = match path.as_str() {
             "/" | "/again" | "/third" | "/held" => ("200 OK", "text/html", "", INDEX.as_bytes().to_vec()),
+            "/youtube-native" => (
+                "200 OK",
+                "text/html",
+                "",
+                YOUTUBE.as_bytes().to_vec(),
+            ),
+            "/youtubei/v1/player" => (
+                "200 OK",
+                "application/json",
+                "",
+                b"{\"playabilityStatus\":\"OK\"}".to_vec(),
+            ),
+            "/youtube-video-resource" => ("200 OK", "video/mp4", "", YOUTUBE_VIDEO.to_vec()),
             "/hsts" => (
                 "200 OK",
                 "text/html",
@@ -233,9 +254,15 @@ mod macos {
             r#"{"version":"native-test","digest":"nativetest","rulesets":[{"id":"native","enabled":true}]}"#,
         );
         let rule = r#"{"action":{"type":"block"},"trigger":{"url-filter":"blocked-by-rules"}}"#;
+        let youtube_ad =
+            r#"{"action":{"type":"block"},"trigger":{"url-filter":"youtube-ad-resource"}}"#;
+        let youtube_cosmetic = r##"{"action":{"selector":"#youtube-ad-slot","type":"css-display-none"},
+            "trigger":{"url-filter":".*"}}"##;
         let _ = std::fs::write(
             folder.join("native.rules"),
-            deflate(&format!("b1\t{rule}\n")),
+            deflate(&format!(
+                "b1\t{rule}\nb1\t{youtube_ad}\nc1\t{youtube_cosmetic}\n"
+            )),
         );
         resources
     }
@@ -1478,6 +1505,52 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 .lock()
                 .is_ok_and(|r| r.contains("/blocked-by-rules.png")),
         );
+        let youtube_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let youtube_tab = TabId::new("native-youtube-rules");
+        let _ = page::open(spec(
+            &youtube_tab,
+            format!("{base}/youtube-native"),
+            &youtube_seen,
+        ));
+        let youtube_loaded = wait(10, titled(&youtube_seen, "YouTube stand-in"));
+        let player = evaluated_on(
+            &youtube_tab,
+            "fetch('/youtubei/v1/player').then(r => post('result', String(r.status)))",
+        );
+        let video_requested = wait(5, || {
+            server
+                .requests
+                .lock()
+                .is_ok_and(|requests| requests.contains("/youtube-video-resource"))
+        });
+        let video_loaded = evaluated_on(
+            &youtube_tab,
+            "const video = document.querySelector('video'); post('result', String(video.readyState > 0 && video.error === null))",
+        );
+        let cosmetic_visibility = evaluated_on(
+            &youtube_tab,
+            concat!(
+                "post('result', JSON.stringify([",
+                "getComputedStyle(document.querySelector('#youtube-ad-slot')).display,",
+                "getComputedStyle(document.querySelector('#youtube-normal-element')).display",
+                "]))"
+            ),
+        );
+        let youtube_requests = server.requests.lock().ok();
+        run.check(
+            "YouTube ad resources are blocked while player and video stand-ins load",
+            youtube_loaded
+                && player.as_deref() == Some("200")
+                && video_requested
+                && video_loaded.as_deref() == Some("true")
+                && cosmetic_visibility.as_deref() == Some("[\"none\",\"block\"]")
+                && youtube_requests.as_ref().is_some_and(|requests| {
+                    requests.contains("/youtubei/v1/player")
+                        && requests.contains("/youtube-video-resource")
+                        && !requests.contains("/youtube-ad-resource")
+                }),
+        );
+        page::close(&youtube_tab);
         run.check(
             "a popup without a gesture is blocked",
             wait(5, || {

@@ -378,10 +378,10 @@ sweep that runs for a minute holds one core while every other test finishes arou
 per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
 The 4-vCPU Windows runner is the slowest GPUI lane, so `GPUI Windows (x64) build` compiles the test binaries
-once (`gpui-tests.py windows-build`), runs the doctests while it packs every test, harness and non-test binary,
-workspace cdylib and workspace build-script `OUT_DIR` (the `gpui_windows` debug shaders, the `fake_engine` DLL)
-into one zstd tar beside a `manifest.json` of their repo-relative paths, uploads it as `gpui-windows-tests`, and
-saves the cache. The `GPUI Windows (x64) shard k` matrix jobs then run no Rust toolchain: each unpacks the archive
+once (`gpui-tests.py windows-build`), packs every test, harness and non-test binary, workspace cdylib and
+workspace build-script `OUT_DIR` (the `gpui_windows` debug shaders, the `fake_engine` DLL) into one zstd tar beside a
+`manifest.json` of their repo-relative paths, then runs the doctests (after the pack, so a doctest rebuild can't
+change a file tar is reading), uploads the archive as `gpui-windows-tests`, and saves the cache. The `GPUI Windows (x64) shard k` matrix jobs then run no Rust toolchain: each unpacks the archive
 into the same `D:\a\ardia\ardia` checkout (the binaries carry compiled-in `CARGO_MANIFEST_DIR` and `OUT_DIR`
 paths, so the manifest refuses any other root), lists the same chunks and runs chunk `k` of every `n`
 (`--archive ... --shard k/n`). Shard 1 reports the build's doctests, the second shard (or a lone one) runs the

@@ -1767,8 +1767,12 @@ class WindowsArchiveTest(unittest.TestCase):
         harnesses = list(gpui.WINDOWS_HARNESSES)
         build, files = self.built(harnesses)
         packed = self.root / "artifact"
+        def doctests(flags):
+            self.assertTrue((packed / gpui.WINDOWS_TESTS_ARCHIVE).is_file(), "the doctests run only once tar is done reading")
+            return 89, 10
+
         with patch.object(gpui, "build_all_tests", side_effect=build) as compiled, \
-                patch.object(gpui, "run_doctests", return_value=(89, 10)), \
+                patch.object(gpui, "run_doctests", side_effect=doctests), \
                 contextlib.redirect_stdout(io.StringIO()):
             gpui.build_windows_tests(["ardia-app", "gpui_windows"], packed, run_harnesses="all", root=self.root)
         self.assertEqual(compiled.call_count, 1)

@@ -966,7 +966,8 @@ def build_windows_tests(packages, out_dir, *, run_harnesses=False, root=REPO):
     files = runtime_files(runtime | {exe for exe, _ in executables.values()} | {entry[3] for entry in standard})
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / WINDOWS_TESTS_ARCHIVE
-    doctests = run_lanes([[lambda: pack_windows_tests(files, archive, root)]], beside=lambda: run_doctests(pkg_flags))
+    print(pack_windows_tests(files, archive, root), end="", flush=True)
+    doctests = run_doctests(pkg_flags)
     manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root)
     (out_dir / WINDOWS_TESTS_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     print(

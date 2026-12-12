@@ -810,6 +810,7 @@ pub const PICTURE_SETTLE: Duration = Duration::from_millis(1500);
 type Watched = (Option<(TabId, String, bool)>, u64);
 
 struct SyncStamp {
+    profiles: Arc<ardia_state::state::ProfileMap>,
     windows: Arc<ardia_state::state::WindowMap>,
     tabs: Arc<ardia_state::state::TabMap>,
     groups: Arc<ardia_state::groups::Groups>,
@@ -820,6 +821,7 @@ struct SyncStamp {
 impl SyncStamp {
     fn of(state: &BrowserState) -> Self {
         Self {
+            profiles: Arc::clone(&state.profiles),
             windows: Arc::clone(&state.windows),
             tabs: Arc::clone(&state.tabs),
             groups: Arc::clone(&state.groups),
@@ -829,7 +831,8 @@ impl SyncStamp {
     }
 
     fn matches(&self, state: &BrowserState) -> bool {
-        Arc::ptr_eq(&self.windows, &state.windows)
+        Arc::ptr_eq(&self.profiles, &state.profiles)
+            && Arc::ptr_eq(&self.windows, &state.windows)
             && Arc::ptr_eq(&self.tabs, &state.tabs)
             && Arc::ptr_eq(&self.groups, &state.groups)
             && Arc::ptr_eq(&self.splits, &state.splits)
@@ -2406,6 +2409,26 @@ pub fn overlay_with_backdrop(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sync_stamp_goes_stale_when_any_input_of_the_tab_filter_changes() {
+        let state = BrowserState::default();
+        let stamp = super::SyncStamp::of(&state);
+        assert!(stamp.matches(&state));
+        let changes: [fn(&mut BrowserState); 6] = [
+            |s| s.profiles = Arc::new((*s.profiles).clone()),
+            |s| s.windows = Arc::new((*s.windows).clone()),
+            |s| s.tabs = Arc::new((*s.tabs).clone()),
+            |s| s.groups = Arc::new((*s.groups).clone()),
+            |s| s.splits = Arc::new((*s.splits).clone()),
+            |s| s.settings = Arc::new((*s.settings).clone()),
+        ];
+        for change in changes {
+            let mut changed = state.clone();
+            change(&mut changed);
+            assert!(!stamp.matches(&changed));
+        }
+    }
+
     #[test]
     fn a_ctrl_tab_switcher_stays_held_through_shift_on_windows_and_linux() {
         use ardia_state::shortcuts::Platform;

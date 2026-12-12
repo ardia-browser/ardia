@@ -12,6 +12,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "ardia/win/page_links_registration.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/global_routing_id.h"
@@ -44,6 +45,7 @@ class PageLinks : public content::WebContentsUserData<PageLinks>,
   static std::optional<gfx::PointF> RecentClickPoint(const std::string& page);
 
   void FrameCommitted(content::RenderFrameHost* frame, bool restored);
+  void FrameDeleted(content::RenderFrameHost* frame);
   void ReattachForTest();
   void RendererReady();
   void ResampleTheme();
@@ -64,6 +66,7 @@ class PageLinks : public content::WebContentsUserData<PageLinks>,
   struct Context {
     std::string frame_token;
   };
+  using ContextKey = std::pair<content::DevToolsAgentHost*, int>;
   struct NewTabLink {
     GURL url;
     base::TimeTicks at;
@@ -82,37 +85,71 @@ class PageLinks : public content::WebContentsUserData<PageLinks>,
   std::string Tag();
   void RuntimeEnabled(std::optional<base::DictValue> answer);
   void AddScript(bool run_now);
-  void SendConfig(int context);
+  void SendConfig(content::DevToolsAgentHost* host, int context);
   void NoteReportForTest(const std::string& kind,
                          const std::string& url,
                          const std::string& outcome);
   void ScriptAdded(std::optional<base::DictValue> added);
   std::string SourceForNewDocuments();
-  void ContextCreated(const base::DictValue& params);
+  void ContextCreated(content::DevToolsAgentHost* host,
+                      const base::DictValue& params);
   content::RenderFrameHost* ActiveFrameWithToken(const std::string& token);
   void Call(const std::string& method, base::DictValue params, Answer answer);
+  void CallOn(content::DevToolsAgentHost* host,
+              const std::string& method,
+              base::DictValue params,
+              Answer answer);
   void Evaluate(int context, const std::string& expression);
+  void Evaluate(content::DevToolsAgentHost* host,
+                int context,
+                const std::string& expression);
+  void AttachFrame(content::RenderFrameHost* frame);
+  void RegisterFrameHost(content::DevToolsAgentHost* host);
+  void FrameHostRuntimeEnabled(content::DevToolsAgentHost* host,
+                               std::optional<base::DictValue> answer);
+  void FrameHostBindingAdded(content::DevToolsAgentHost* host,
+                             std::optional<base::DictValue> answer);
+  void FrameHostScriptAdded(content::DevToolsAgentHost* host,
+                            int config_generation,
+                            std::optional<base::DictValue> answer);
+  void CancelPendingForHost(content::DevToolsAgentHost* host);
   void PushConfig();
   std::string ConfigJson();
   std::string PageKey();
   bool PeeksOtherSites();
-  void Heard(int context, const std::string& payload);
   void ResampleThemeNow();
-  void PeekLink(const base::DictValue& data, int context, bool main);
+  void Heard(content::DevToolsAgentHost* host,
+             int context,
+             const std::string& payload);
+  void PeekLink(content::DevToolsAgentHost* host,
+                const base::DictValue& data,
+                int context,
+                bool main);
   void NoteNewTabLink(const base::DictValue& data);
   void DropStaleNewTabLinks();
-  void FallBack(const base::DictValue& data,
+  void FallBack(content::DevToolsAgentHost* host,
+                const base::DictValue& data,
                 const GURL& url,
                 int context,
                 const std::string& reason);
-  void Refuse(int context, base::DictValue refusal);
+  void Refuse(content::DevToolsAgentHost* host,
+              int context,
+              base::DictValue refusal);
   void OpenWindow(base::DictValue payload);
   gfx::PointF ClampedToPage(gfx::PointF point);
 
   scoped_refptr<content::DevToolsAgentHost> host_;
   int next_id_ = 1;
   std::map<int, Answer> pending_;
-  std::map<int, Context> contexts_;
+  std::map<int, content::DevToolsAgentHost*> pending_hosts_;
+  std::map<ContextKey, Context> contexts_;
+  std::map<content::DevToolsAgentHost*,
+           scoped_refptr<content::DevToolsAgentHost>> frame_hosts_;
+  std::map<content::DevToolsAgentHost*, std::string> frame_scripts_;
+  std::map<content::DevToolsAgentHost*, links::FrameScriptRegistration>
+      frame_registration_;
+  std::map<content::GlobalRenderFrameHostId,
+           content::DevToolsAgentHost*> frame_agents_;
   std::optional<std::string> script_id_;
   std::optional<std::string> replacing_;
   int registered_config_ = 0;

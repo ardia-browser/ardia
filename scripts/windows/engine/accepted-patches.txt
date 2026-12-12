@@ -128,6 +128,7 @@ chromium-win-hosted-popups-and-menus.patch
 chromium-win-strict-login-list.patch
 chromium-win-keep-every-login.patch
 chromium-win-devtools-other-clients.patch
+chromium-win-devtools-agent-host-for-frame.patch
 chromium-win-autoplay-policy.patch
 chromium-win-hosted-theme-change.patch
 chromium-win-renderer-efficiency.patch

@@ -316,6 +316,12 @@ void TabState::RenderFrameCreated(content::RenderFrameHost* frame) {
   }
 }
 
+void TabState::RenderFrameDeleted(content::RenderFrameHost* frame) {
+  if (PageLinks* links = PageLinks::FromWebContents(web_contents())) {
+    links->FrameDeleted(frame);
+  }
+}
+
 void TabState::RenderFrameHostChanged(content::RenderFrameHost* old_host,
                                       content::RenderFrameHost* new_host) {
   if (!key_.empty()) {

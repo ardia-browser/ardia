@@ -80,6 +80,7 @@ class TabState : public content::WebContentsObserver,
   void WebContentsDestroyed() override;
   void BeforeUnloadFired(bool proceed) override;
   void RenderFrameCreated(content::RenderFrameHost* frame) override;
+  void RenderFrameDeleted(content::RenderFrameHost* frame) override;
   void RenderFrameHostChanged(content::RenderFrameHost* old_host,
                               content::RenderFrameHost* new_host) override;
 

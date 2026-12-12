@@ -18,14 +18,33 @@ utils:
     all:
       - kind: type_cast_expression
       - regex: \bas\s+usize$
-      - has:
-          stopBy: end
-          any:
-            - kind: pointer_type
-            - pattern: $P.as_ptr()
-            - pattern: Arc::as_ptr($$$)
-            - pattern: Rc::as_ptr($$$)
-            - pattern: std::ptr::from_ref($$$)
+      - any:
+          - has:
+              stopBy: end
+              any:
+                - kind: pointer_type
+                - pattern: $P.as_ptr()
+                - pattern: Arc::as_ptr($$$)
+                - pattern: Rc::as_ptr($$$)
+                - pattern: std::ptr::from_ref($$$)
+          - has:
+              field: value
+              all:
+                - kind: identifier
+                - pattern: $POINTER
+                - inside:
+                    stopBy: end
+                    kind: block
+                    has:
+                      stopBy: end
+                      kind: let_declaration
+                      all:
+                        - has:
+                            field: pattern
+                            pattern: $POINTER
+                        - has:
+                            field: type
+                            kind: pointer_type
   key-argument:
     inside:
       kind: arguments

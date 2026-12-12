@@ -53,6 +53,7 @@ libc = "0.2"
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
+ed25519-dalek = { version = "2", default-features = false }
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -80,7 +81,6 @@ attached-harness = ["gpui_platform/x11"]
 [dev-dependencies]
 ardia-import-readers = { workspace = true, features = ["test-hooks"] }
 tempfile = "3"
-ed25519-dalek = { version = "2", default-features = false }
 proptest = "1"
 ardia-state = { workspace = true, features = ["test-hooks"] }
 gpui = { workspace = true, features = ["test-support"] }

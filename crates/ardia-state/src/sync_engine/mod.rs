@@ -13,5 +13,5 @@ pub use scope::{
     Adapter, ApplyRecords, CycleResult, ExtractContext, Extraction, FileKind, FileMeta, Listing,
     LogFile, Op, ScopeOptions, ScopeState, SnapshotFile, SyncFile, SyncRecord, SyncScopeArgs,
     Transport, TransportError, compact, flush, parse_sync_file, pull, pull_settled,
-    restore_journal, sync_scope,
+    resequence_journal_before_pull, restore_journal, sync_scope,
 };

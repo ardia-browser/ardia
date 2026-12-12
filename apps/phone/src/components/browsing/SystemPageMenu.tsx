@@ -79,7 +79,7 @@ function SystemPageMenuContent({ tabId, scroll, token }: { tabId: string; token:
 
 const SCREEN_BOTTOM_RADIUS = Math.max(menuLayout.sheetRadius, screenCornerRadius(tabsLayout.displayCornerRadius));
 const FLOATING_SHEET_INSET = 8;
-const SITE_PAGE_DETENTS: PresentationDetent[] = ["large"];
+const SITE_PAGE_DETENTS: PresentationDetent[] = ["medium", "large"];
 const SITE_BACK = { label: "Back", systemImage: "chevron.left" } as const;
 export const SYSTEM_MENU_EDGES = { top: concentricRadius(menuLayout.sheetRadius, pageMenuCards.padding), bottom: concentricRadius(concentricRadius(SCREEN_BOTTOM_RADIUS, FLOATING_SHEET_INSET), pageMenuCards.padding) } as const;
 

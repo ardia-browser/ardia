@@ -507,7 +507,6 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       GPUI_CRATES: ${{ needs.plan.outputs.windows_lint_crates_csv }}
-      XWIN_CACHE_DIR: ${{ runner.temp }}/cargo-xwin
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -517,6 +516,7 @@ jobs:
       - uses: ./.github/actions/tune-runner
       - name: Cross-compile tools for cargo-xwin
         run: |
+          echo "XWIN_CACHE_DIR=$RUNNER_TEMP/cargo-xwin" >> "$GITHUB_ENV"
           if ! command -v clang-cl >/dev/null 2>&1 || ! command -v lld-link >/dev/null 2>&1 || ! command -v llvm-lib >/dev/null 2>&1 || ! command -v llvm-rc >/dev/null 2>&1; then
             scripts/linux/apt-install.sh clang lld llvm
           fi

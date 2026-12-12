@@ -1878,6 +1878,8 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 @implementation ABPopupOriginStrip {
   NSImageView *_glyph;
   NSTextField *_origin;
+  NSButton *_copy;
+  NSString *_url;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -1889,10 +1891,27 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   _origin.font = [NSFont systemFontOfSize:12];
   _origin.textColor = NSColor.labelColor;
   _origin.lineBreakMode = NSLineBreakByTruncatingHead;
+  _copy = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:@"Copy URL"]
+                             target:self
+                             action:@selector(copyURL)];
+  _copy.bordered = NO;
+  _copy.imagePosition = NSImageOnly;
+  _copy.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightMedium];
+  _copy.contentTintColor = NSColor.secondaryLabelColor;
+  _copy.toolTip = @"Copy URL";
+  _copy.enabled = NO;
   [self addSubview:_glyph];
   [self addSubview:_origin];
+  [self addSubview:_copy];
   [self setFrameSize:frame.size];
   return self;
+}
+
+- (void)copyURL {
+  if (!_url.length) return;
+  NSPasteboard *board = NSPasteboard.generalPasteboard;
+  [board clearContents];
+  [board setString:_url forType:NSPasteboardTypeString];
 }
 
 - (BOOL)isOpaque {
@@ -1912,7 +1931,11 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
     _glyph.frame = glyphTarget;
   }
   const CGFloat left = inset + glyph + gap;
-  NSRect originTarget = NSMakeRect(left, floor((size.height - text) / 2), MAX(size.width - left - inset, 0), text);
+  NSRect copyTarget = NSMakeRect(MAX(size.width - inset - glyph, left), floor((size.height - glyph) / 2), glyph, glyph);
+  if (!NSEqualRects(_copy.frame, copyTarget)) {
+    _copy.frame = copyTarget;
+  }
+  NSRect originTarget = NSMakeRect(left, floor((size.height - text) / 2), MAX(NSMinX(copyTarget) - gap - left, 0), text);
   if (!NSEqualRects(_origin.frame, originTarget)) {
     _origin.frame = originTarget;
   }
@@ -1928,6 +1951,8 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 
 - (void)showURL:(NSString *)url security:(NSString *)level {
   _origin.stringValue = PopupOriginText(url);
+  _url = [url copy];
+  _copy.enabled = _url.length > 0;
   NSString *scheme = [NSURLComponents componentsWithString:url].scheme.lowercaseString;
   if (!level) level = [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"ws"] ? @"insecure" : @"none";
   const bool secureScheme = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"wss"];

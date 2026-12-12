@@ -354,6 +354,27 @@ fn close_tab_dismisses_command_bar_and_keeps_window_when_appropriate(cx: &mut Te
 }
 
 #[gpui::test]
+fn cmd_w_on_the_last_tab_of_a_private_window_leaves_it_empty_behind_the_command_bar(
+    cx: &mut TestAppContext,
+) {
+    let private = Browser::open_kind(cx, WindowKind::Incognito, |host| {
+        patch_setting(host, "newTabOpens", "commandBar");
+    });
+    let tab = private.active();
+    assert!(private.state().leaves_empty_window(&tab));
+    private.keys(cx, "cmd-w");
+    let s = private.state();
+    assert!(s.tab(tab.as_str()).is_none());
+    assert!(s.window(private.window.as_str()).is_some());
+
+    let private = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
+    let tab = private.active();
+    assert!(!private.state().leaves_empty_window(&tab));
+    private.keys(cx, "cmd-w");
+    assert!(private.state().window(private.window.as_str()).is_none());
+}
+
+#[gpui::test]
 fn little_ardia_command_bar_and_escape_behaviors(cx: &mut TestAppContext) {
     let l = Little::open(cx);
     l.keys(cx, "cmd-l");

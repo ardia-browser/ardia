@@ -422,7 +422,7 @@ fn row_hovered(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if crate::media::volume::held_under(&mini_owner(window_key)) {
+    if mini_held(window_key) {
         return;
     }
     if hovered {
@@ -714,6 +714,11 @@ fn mini_owner(window_key: &str) -> String {
     format!("mini:{window_key}")
 }
 
+fn mini_held(window_key: &str) -> bool {
+    with_state(window_key, |s| s.shown.is_some())
+        && crate::media::volume::held_under(&mini_owner(window_key))
+}
+
 fn card_hover(key: String, generation: u64) -> impl Fn(&bool, &mut Window, &mut App) {
     move |hovered, window, cx| {
         let left = with_state(&key, |s| {
@@ -725,7 +730,7 @@ fn card_hover(key: String, generation: u64) -> impl Fn(&bool, &mut Window, &mut 
             }
             let was_hovered = std::mem::replace(&mut s.card_hovered, *hovered);
             was_hovered && !*hovered
-        }) && !crate::media::volume::held_under(&mini_owner(&key));
+        }) && !mini_held(&key);
         if left {
             dismiss(&key, window, cx);
         }

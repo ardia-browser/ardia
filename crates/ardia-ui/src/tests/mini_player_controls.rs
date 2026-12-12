@@ -594,3 +594,56 @@ fn a_keyboard_focused_slider_keeps_the_card_until_focus_leaves(cx: &mut TestAppC
         "focus leaving with the pointer away dismisses the card",
     );
 }
+
+#[gpui::test]
+fn a_focused_slider_dragged_off_the_card_leaves_no_hold_after_the_card_fades(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    let player = open_hover_player(&browser, cx, &tab);
+    browser
+        .handle
+        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
+        .expect("the window is open");
+    cx.run_until_parked();
+    let mut steps = 0;
+    while !slider_focused(&browser, cx) {
+        browser
+            .handle
+            .update(cx, |_, window, cx| window.focus_next(cx))
+            .expect("the window is open");
+        tick(&browser, cx, 16);
+        steps += 1;
+        assert!(steps < 300, "focus order reaches the hover player's slider");
+    }
+    for _ in 0..16 {
+        tick(&browser, cx, 16);
+    }
+    let track = browser
+        .bounds(cx, "mini-player-volume-track")
+        .expect("the slider shows");
+    let outside = point(player.right() + px(80.), track.center().y);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(track.center(), gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(outside, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(outside, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    card_goes(&browser, cx, "letting go off the card dismisses it");
+    for _ in 0..30 {
+        tick(&browser, cx, 16);
+    }
+    assert!(
+        !mini_held(&browser),
+        "the fading card's focused slider never takes the hold back"
+    );
+    let reopened = open_hover_player(&browser, cx, &tab);
+    assert!(
+        reopened.size.width > px(0.),
+        "a later hover still opens the card"
+    );
+}

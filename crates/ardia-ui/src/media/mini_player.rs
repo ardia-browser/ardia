@@ -634,6 +634,8 @@ fn volume_pill(c: &Chrome, key: &str, tab: &Tab, session: &Session) -> AnyElemen
     let tokens = media_tokens(c);
     let window_key = c.window.id.as_str().to_owned();
     let focus_key = key.to_owned();
+    let hold_window = c.window.id.as_str().to_owned();
+    let hold_tab = tab.id.clone();
     let host = Arc::clone(c.host);
     let tab_for_press = tab.clone();
     VolumePill {
@@ -658,7 +660,11 @@ fn volume_pill(c: &Chrome, key: &str, tab: &Tab, session: &Session) -> AnyElemen
         mute_id: format!("{key}:mute"),
         mute_tip: mute_title(c, tab),
         on_mute: Box::new(move |_, _| toggle_mute(&host, &tab_for_press)),
-        hold: Box::new(move |focused| crate::media::volume::note_focus(&focus_key, focused)),
+        hold: Box::new(move |focused| {
+            let shown =
+                crate::sidebar::hover_card::shown_tab(&hold_window).as_ref() == Some(&hold_tab);
+            crate::media::volume::note_focus(&focus_key, focused && shown)
+        }),
         on_release: Some(std::rc::Rc::new(
             move |window: &mut Window, cx: &mut App| {
                 if !crate::sidebar::hover_card::pointer_on_card(

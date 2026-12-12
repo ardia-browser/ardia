@@ -1562,12 +1562,16 @@ fn a_pointer_resting_where_the_hidden_pill_sits_never_opens_it_as_the_card_grows
     assert_eq!(
         crate::media::volume::pill_openness(&key, &tab, crate::sidebar::motion_clock::now()),
         0.0,
-        "the pill moved away from the still pointer, so it stays shut"
+        "a hover that began on the closed card never opens the pill"
     );
     assert!(near(width(volume_pill(&browser, cx)), 24.0));
     let taken = super::page_chrome_counts::taken(&sharing);
     assert_eq!(taken("media_volume_pill_opens"), 0);
     open_volume(&browser, cx);
     let taken = super::page_chrome_counts::taken(&sharing);
-    assert_eq!(taken("media_volume_pill_opens"), 1, "a real hover counts once");
+    assert_eq!(
+        taken("media_volume_pill_opens"),
+        1,
+        "a real hover counts once"
+    );
 }

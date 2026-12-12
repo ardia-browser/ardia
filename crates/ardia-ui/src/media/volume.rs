@@ -532,6 +532,8 @@ impl RenderOnce for VolumePill {
         let enabled = self.enabled;
         let bounds_key = key.clone();
         let bounds_tab = self.tab.clone();
+        let move_key = key.clone();
+        let move_tab = self.tab.clone();
         div()
             .id(gpui::SharedString::from(format!(
                 "{key}:volume-pill:{}",
@@ -550,13 +552,26 @@ impl RenderOnce for VolumePill {
             .flex_row()
             .items_center()
             .on_hover(move |hovered, window, _| {
-                let now = crate::sidebar::motion_clock::now();
                 if enabled || !*hovered {
-                    hover_pill(&hover_key, &hover_tab, *hovered, now);
-                } else {
-                    with_pill(&hover_key, &hover_tab, |motion| motion.hovered = true);
+                    hover_pill(
+                        &hover_key,
+                        &hover_tab,
+                        *hovered,
+                        crate::sidebar::motion_clock::now(),
+                    );
+                    window.refresh();
                 }
-                window.refresh();
+            })
+            .on_mouse_move(move |_, window, _| {
+                if enabled && !pill_motion(&move_key, &move_tab).hovered() {
+                    hover_pill(
+                        &move_key,
+                        &move_tab,
+                        true,
+                        crate::sidebar::motion_clock::now(),
+                    );
+                    window.refresh();
+                }
             })
             .child(
                 canvas(

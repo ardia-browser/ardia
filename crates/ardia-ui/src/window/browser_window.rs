@@ -200,6 +200,7 @@ pub struct BrowserWindowView {
     uncover_tick: Option<Task<()>>,
     sidebar_pane: PaneSlot<SidebarSpec>,
     card_pane: PaneSlot<CardSpec>,
+    store_epoch: Entity<u64>,
     overlay_was_occluding: bool,
     pub(crate) pointer_exited: bool,
     keeps_key_appearance: Option<bool>,
@@ -602,6 +603,7 @@ impl BrowserWindowView {
             uncover_tick: None,
             sidebar_pane: PaneSlot::new(crate::window::panes::draw_sidebar, cx),
             card_pane: PaneSlot::new(crate::window::panes::draw_card, cx),
+            store_epoch: cx.new(|_| 0),
             overlay_was_occluding: false,
             pointer_exited: false,
             keeps_key_appearance: None,
@@ -1242,20 +1244,30 @@ impl BrowserWindowView {
         self.restore_focus_after_peek(window, cx);
         if quiet {
             self.card_pane.invalidate(cx);
+            self.redraw_for_store(cx);
         } else if library_only {
             ardia_telemetry::counts::count("window_library_updates_kept_parts");
             self.sidebar_state = None;
             self.sidebar_pane.redraw_keeping_parts(cx);
             self.card_pane.redraw_keeping_parts(cx);
+            self.redraw_for_store(cx);
         } else if tab_details_only {
             ardia_telemetry::counts::count("window_tab_updates_kept_rows");
             self.sidebar_state = None;
             self.sidebar_pane.redraw_keeping_parts(cx);
             self.card_pane.invalidate(cx);
+            self.redraw_for_store(cx);
         } else {
             self.sidebar_state = None;
             cx.notify();
         }
+    }
+
+    fn redraw_for_store(&self, cx: &mut App) {
+        self.store_epoch.update(cx, |epoch, cx| {
+            *epoch = epoch.wrapping_add(1);
+            cx.notify();
+        });
     }
 
     fn settle_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5493,6 +5505,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let _ = self.store_epoch.read(cx);
         let now = crate::sidebar::motion_clock::now();
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         crate::primitives::retired_images::drain_retired(cx);

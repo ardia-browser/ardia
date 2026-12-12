@@ -13,7 +13,8 @@ use gpui::{
 
 use crate::content::pane_drag::PaneDragSource;
 use crate::content::toolbar::{
-    PaneBadges, PaneControlLook, ink_for, pane_controls, pane_owns_incognito, toolbar_width,
+    PaneBadges, PaneControlLook, PaneOverflow, ink_for, pane_controls, pane_owns_incognito,
+    toolbar_width,
 };
 use crate::msg::{Emit, Msg};
 use crate::primitives::tokens::hover_fade;
@@ -192,7 +193,7 @@ fn pane_handle(
             radius: BUTTON / 2.0,
             ids: ["pane-handle-split", "pane-handle-close"],
             source: PaneDragSource::Handle,
-            overflow: overflow.map(|_| c.host.media_access(&tab.id)),
+            overflow: overflow.map(|_| PaneOverflow::Folded(c.host.media_access(&tab.id))),
             badges,
         },
     );

@@ -28,8 +28,8 @@ mod pane;
 
 use pane::pane_buttons;
 pub use pane::{
-    PaneBadges, PaneControlLook, empty_pane_height, has_lower_row, lower_pane_bar, pane_controls,
-    toolbar_width,
+    PaneBadges, PaneControlLook, PaneOverflow, empty_pane_height, has_lower_row, lower_pane_bar,
+    pane_controls, toolbar_width,
 };
 
 pub const FIELD_TEXT_LEFT: f32 = 8.0;
@@ -852,7 +852,7 @@ fn address(
     leading: bool,
     focus: Option<Msg>,
     blank: bool,
-) -> AnyElement {
+) -> (AnyElement, Option<PaneOverflow>) {
     let c = bar.c;
     let ink = &bar.ink;
     let row = bar.row;
@@ -886,6 +886,7 @@ fn address(
     let hover_reader = on_hover && !inputs.reader_active;
     let hover_translate = on_hover && !inputs.translated;
     let hover_zoom = on_hover && !inputs.zoom_open;
+    let mut overflow = None;
     if in_split {
         let mut room = width - badges.field_min(row);
         let mut reserve = |visible: bool, count: usize| {
@@ -904,7 +905,10 @@ fn address(
         shown.reader = reserve(shown.reader && !hover_reader, 1);
         shown.open_in_app = reserve(shown.open_in_app, 1);
         tools = reserve(tools, 3);
-        shown.site_controls = reserve(shown.site_controls, 1);
+        if !reserve(true, 1) {
+            shown.site_controls = false;
+            overflow = Some(PaneOverflow::SiteControls);
+        }
         shown.zoom |= reserve(hover_zoom && hovered && inputs.zoomed, 1);
         shown.translate |= reserve(hover_translate && hovered && inputs.translate_offered, 1);
         shown.reader |= reserve(hover_reader && hovered && inputs.reader_available, 1);
@@ -957,7 +961,7 @@ fn address(
     } else {
         field_text(c, ink, tab, hovered)
     };
-    div()
+    let field = div()
         .id("url-field")
         .a11y_button("Edit Address")
         .aria_value(if blank {
@@ -1146,7 +1150,8 @@ fn address(
                     )
                 }),
         )
-        .into_any_element()
+        .into_any_element();
+    (field, overflow)
 }
 
 fn action_button(
@@ -1876,8 +1881,9 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
             focus: focus.clone(),
         });
     }
+    let mut overflow = None;
     if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
-        controls = controls.child(address(
+        let (field, field_overflow) = address(
             &bar,
             shown,
             feed,
@@ -1887,7 +1893,9 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
             pane.owns_incognito,
             focus,
             extension_new_tab,
-        ));
+        );
+        controls = controls.child(field);
+        overflow = field_overflow;
     } else if show_field && shows_incognito_badge(c, pane.owns_incognito) {
         controls = controls.child(
             div()
@@ -1919,13 +1927,14 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
         controls = controls.child(trailing(&bar, shown, actions, plan.items, plan.trailing));
     }
     if let Some(shown) = tab.filter(|_| pane.in_split && width > 0.0) {
-        let overflow = folded.then(|| {
-            if plan.field_width < badges.field_min(row) + row.field_button {
+        if folded {
+            let capture = if plan.field_width < badges.field_min(row) + row.field_button {
                 c.host.media_access(&shown.id)
             } else {
                 MediaCapture::default()
-            }
-        });
+            };
+            overflow = Some(PaneOverflow::Folded(capture));
+        }
         controls = controls.child(pane_buttons(
             &bar,
             shown,

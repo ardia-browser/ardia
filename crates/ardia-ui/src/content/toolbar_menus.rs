@@ -161,7 +161,11 @@ pub fn url_bar_menu(
     sections(vec![first, second])
 }
 
-pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, id: &TabId) -> Vec<MenuEntry> {
+pub fn pane_toolbar_menu(
+    c: &crate::window::chrome::Chrome,
+    id: &TabId,
+    folded: bool,
+) -> Vec<MenuEntry> {
     use crate::content::nav_buttons;
     use ardia_state::windows::Popover;
     let Some(tab) = c.state.tab(id.as_str()) else {
@@ -171,7 +175,6 @@ pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, id: &TabId) -> Vec<M
     if split.is_empty() {
         return split;
     }
-    let history = nav_buttons::history_of(c.state, tab, c.host.as_ref());
     let item = |key, title, icon| {
         let mut item = MenuItem::new(key, title).icon(icon);
         if !c.is_active(id) {
@@ -182,6 +185,15 @@ pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, id: &TabId) -> Vec<M
         item
     };
     let page_item = |key, title, icon| item(key, title, icon).msg(Msg::FocusPanePage);
+    let site_controls = (!crate::content::toolbar::is_new_tab_page(Some(tab))).then(|| {
+        page_item("siteControls", "Site Controls", Icon::Sliders)
+            .msg(Msg::TogglePopover(Popover::SiteControls))
+            .entry()
+    });
+    if !folded {
+        return sections(vec![site_controls.into_iter().collect(), split]);
+    }
+    let history = nav_buttons::history_of(c.state, tab, c.host.as_ref());
     let mut back = page_item(
         "back",
         if history.back_closes {
@@ -219,13 +231,7 @@ pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, id: &TabId) -> Vec<M
             .msg(Msg::EditPaneAddress)
             .entry(),
     ];
-    if !crate::content::toolbar::is_new_tab_page(Some(tab)) {
-        page.push(
-            page_item("siteControls", "Site Controls", Icon::Sliders)
-                .msg(Msg::TogglePopover(Popover::SiteControls))
-                .entry(),
-        );
-    }
+    page.extend(site_controls);
     if c.state.settings.show_sidebar_button {
         let shown = c.layout.sidebar.is_some() || c.layout.strip.is_some();
         page.push(

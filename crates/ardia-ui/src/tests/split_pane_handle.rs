@@ -630,6 +630,43 @@ fn a_folded_pane_keeps_site_controls_address_editing_and_drag(cx: &mut TestAppCo
     assert_eq!(panes(&b, &tabs[0]), tabs);
 }
 
+fn translation(translated: bool) -> crate::site::SitePanel {
+    crate::site::SitePanel {
+        translate: crate::site::model::TranslateView {
+            available: true,
+            translated,
+            source: Some("fr".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn pane_button(
+    b: &Browser,
+    cx: &mut TestAppContext,
+    tab: &TabId,
+    label: &str,
+) -> Option<gpui::Bounds<Pixels>> {
+    with_win(b, cx, |w, _| {
+        let pane = w.debug_bounds(&format!("pane:{tab}")).unwrap();
+        let tree = w.a11y_tree_for_tests().unwrap();
+        let scale = w.scale_factor();
+        tree.nodes.iter().find_map(|(_, node)| {
+            if node.role() != Role::Button || !node.label()?.starts_with(label) {
+                return None;
+            }
+            let rect = node.bounds()?;
+            let [x, y, right, bottom] =
+                [rect.x0, rect.y0, rect.x1, rect.y1].map(|v| px(v as f32 / scale));
+            let bounds = gpui::Bounds::from_corners(point(x, y), point(right, bottom));
+            (pane.left()..pane.right())
+                .contains(&bounds.center().x)
+                .then_some(bounds)
+        })
+    })
+}
+
 #[gpui::test]
 fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, true);
@@ -638,26 +675,11 @@ fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
     let click = |cx: &mut TestAppContext, label: &str, expected: HostCall| {
         move_to(&b, cx, point(px(400.), px(300.)), None);
         let bounds = |cx: &mut TestAppContext| {
-            with_win(&b, cx, |w, _| {
-                let tree = w.a11y_tree_for_tests().unwrap();
-                let rect = tree
-                    .nodes
-                    .iter()
-                    .find_map(|(_, node)| {
-                        if node.role() == Role::Button && node.label()?.starts_with(label) {
-                            node.bounds()
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or_else(|| panic!("missing {label}"));
-                let scale = w.scale_factor();
-                [rect.x0, rect.y0, rect.x1, rect.y1].map(|v| px(v as f32 / scale))
-            })
+            pane_button(&b, cx, &tab, label).unwrap_or_else(|| panic!("missing {label}"))
         };
         let before = bounds(cx);
         assert!(!b.view(cx, |view| view.ui().url_hover));
-        let at = point((before[0] + before[2]) / 2., (before[1] + before[3]) / 2.);
+        let at = before.center();
         move_to(&b, cx, at, None);
         assert!(b.view(cx, |view| view.ui().url_hover));
         assert_eq!(bounds(cx), before, "{label} moved on hover");
@@ -668,15 +690,6 @@ fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
         assert_eq!(b.active(), tab);
         assert_eq!(panes(&b, &tabs[0]), tabs);
         assert_eq!(popover(&b), None);
-    };
-    let translation = |translated| crate::site::SitePanel {
-        translate: crate::site::model::TranslateView {
-            available: true,
-            translated,
-            source: Some("fr".into()),
-            ..Default::default()
-        },
-        ..Default::default()
     };
     b.host.set_site_panel(tab.clone(), translation(true));
     click(
@@ -708,6 +721,75 @@ fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
             command: crate::host::PageCommand::OpenInApp,
         },
     );
+}
+
+#[gpui::test]
+fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, true);
+    b.act(
+        cx,
+        Action::UpdatePage {
+            tab: tabs[0].clone(),
+            update: PageUpdate {
+                security: Some(SecurityState::Secure),
+                ..Default::default()
+            },
+        },
+    );
+    focus_first_page(&b, cx, &tabs);
+    for (compact, tab, folded, full, middle, wide) in [
+        (false, &tabs[1], 943., 946., 967., 1018.),
+        (true, &tabs[0], 952., 955., 979., 1009.),
+    ] {
+        setting(&b, cx, "compactToolbar", compact);
+        b.host.set_site_panel(tab.clone(), translation(true));
+        let menu = selector("toolbar-pane-split", tab);
+        let widths = [folded, full, middle, wide - 3.];
+        for width in widths
+            .into_iter()
+            .chain([wide])
+            .chain(widths.into_iter().rev())
+        {
+            b.act(
+                cx,
+                Action::ActivateTab {
+                    tab: tabs[0].clone(),
+                },
+            );
+            move_to(&b, cx, point(px(400.), px(300.)), None);
+            resize(&b, cx, width, 500.);
+            let original = pane_button(&b, cx, tab, "Show Original").unwrap();
+            move_to(&b, cx, original.center(), None);
+            assert!(b.view(cx, |view| view.ui().url_hover));
+            assert_eq!(pane_button(&b, cx, tab, "Show Original"), Some(original));
+            assert_eq!(on_screen(&b, cx, "toolbar-pane-close", tab), width >= full);
+            check_toolbar(&b, cx);
+            let site = pane_button(&b, cx, tab, "Site Controls");
+            assert_eq!(site.is_some(), width == folded || width == wide, "{width}");
+            b.host.take_calls();
+            if width == wide {
+                b.click_at(cx, site.unwrap().center());
+            } else {
+                b.click(cx, menu);
+                assert_eq!(b.active(), tabs[0]);
+                assert_eq!(b.bounds(cx, "menu-forward").is_some(), width == folded);
+                assert!(b.bounds(cx, "menu-closeSplit").is_some());
+                b.click(cx, "menu-siteControls");
+            }
+            assert_page_input(&b, cx, tab);
+            assert_eq!(popover(&b), Some(Popover::SiteControls));
+            assert!(b.bounds(cx, "site-controls").is_some());
+            assert!(
+                b.host
+                    .calls()
+                    .contains(&HostCall::RefreshSitePanel(tab.clone()))
+            );
+            assert_eq!(panes(&b, &tabs[0]), tabs);
+            b.keys(cx, "escape");
+            assert_eq!(popover(&b), None);
+        }
+        b.host.set_site_panel(tab.clone(), Default::default());
+    }
 }
 
 #[gpui::test]

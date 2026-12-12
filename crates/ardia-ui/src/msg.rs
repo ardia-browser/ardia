@@ -33,7 +33,10 @@ pub enum MenuTarget {
     },
     Reload(TabId),
     SplitPane(TabId),
-    PaneToolbar(TabId),
+    PaneToolbar {
+        tab: TabId,
+        folded: bool,
+    },
     UrlBar(TabId, Option<ardia_state::omnibox::PasteAction>),
     Site(crate::site::menus::SiteMenu),
     LittleProfile,

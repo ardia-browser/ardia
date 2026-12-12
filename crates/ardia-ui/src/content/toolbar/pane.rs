@@ -136,12 +136,18 @@ pub fn toolbar_width(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PaneOverflow {
+    SiteControls,
+    Folded(MediaCapture),
+}
+
 pub(super) fn pane_buttons(
     bar: &Bar,
     tab: &Tab,
     right: f32,
     width: f32,
-    overflow: Option<MediaCapture>,
+    overflow: Option<PaneOverflow>,
     badges: PaneBadges,
 ) -> AnyElement {
     let row = bar.row;
@@ -177,7 +183,7 @@ pub struct PaneControlLook {
     pub radius: f32,
     pub ids: [&'static str; 2],
     pub source: crate::content::pane_drag::PaneDragSource,
-    pub overflow: Option<MediaCapture>,
+    pub overflow: Option<PaneOverflow>,
     pub badges: PaneBadges,
 }
 
@@ -193,8 +199,9 @@ pub fn pane_controls(
         .state
         .split_of(tab.id.as_str())
         .is_some_and(|split| split.orientation == ardia_state::model::Orientation::Vertical);
+    let folded = matches!(look.overflow, Some(PaneOverflow::Folded(_)));
     let (glyph, title, color): (_, SharedString, _) = match look.overflow {
-        Some(capture) if capture.any() => (
+        Some(PaneOverflow::Folded(capture)) if capture.any() => (
             capture_icon(capture.camera, capture.screen),
             format!(
                 "Pane Actions ({})",
@@ -203,8 +210,8 @@ pub fn pane_controls(
             .into(),
             c.p.destructive,
         ),
-        Some(_) => (Icon::Ellipsis, "Pane Actions".into(), ink.icon),
-        None => (
+        Some(PaneOverflow::Folded(_)) => (Icon::Ellipsis, "Pane Actions".into(), ink.icon),
+        Some(PaneOverflow::SiteControls) | None => (
             if vertical {
                 Icon::SplitVertical
             } else {
@@ -217,7 +224,10 @@ pub fn pane_controls(
     let glyph_size = toolbar::GLYPH.min(look.square);
     let split_emit = c.emit.clone();
     let menu = if look.overflow.is_some() {
-        crate::msg::MenuTarget::PaneToolbar(tab.id.clone())
+        crate::msg::MenuTarget::PaneToolbar {
+            tab: tab.id.clone(),
+            folded,
+        }
     } else {
         crate::msg::MenuTarget::SplitPane(tab.id.clone())
     };
@@ -273,7 +283,7 @@ pub fn pane_controls(
         })
         .child(icon(glyph, glyph_size, color))
         .into_any_element();
-    let close = look.overflow.is_none().then(|| {
+    let close = (!folded).then(|| {
         div()
             .flex_none()
             .debug_selector(move || format!("{close_id}:{close_selector}"))

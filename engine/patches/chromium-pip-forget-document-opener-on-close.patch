@@ -1,0 +1,11 @@
+diff --git a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+--- a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
++++ b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+@@ -654,6 +654,7 @@ void PictureInPictureWindowManager::CreateWindowInternal(
+ }
+ 
+ void PictureInPictureWindowManager::CloseWindowInternal() {
++  document_web_contents_observer_.reset();
+   video_web_contents_observer_.reset();
+ 
+ #if !BUILDFLAG(IS_ANDROID)

@@ -117,6 +117,7 @@ chromium chromium-linux-private-links.patch linux,win
 chromium chromium-linux-devtools-open-tab.patch linux,win
 chromium chromium-media-session-main-frame-handler.patch
 chromium chromium-pip-user-agent-ignores-page-opt-out.patch
+chromium chromium-pip-forget-document-opener-on-close.patch
 chromium chromium-widevine-without-cdm.patch
 chromium chromium-angle-metal-shader-cache.patch mac
 chromium chromium-ungoogled-disable-default-extensions.patch

@@ -169,6 +169,7 @@ jobs:
               - "apps/docs/**"
               - "infra/docs/**"
               - "infra/hexclave-cli/**"
+              - ".github/workflows/checks.yml"
             phone:
               - "apps/phone/**"
               - "packages/phone/**"
@@ -239,7 +240,7 @@ jobs:
       - name: Repository tests
         run: node --run test:root
       - name: Verify the Hexclave docs upload
-        if: needs.changes.result != 'success' || needs.changes.outputs.docs == 'true'
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') }}
         run: |
           npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
           infra/docs/deploy.sh build

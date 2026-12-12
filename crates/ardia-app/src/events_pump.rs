@@ -2349,6 +2349,7 @@ impl AppCoordinator {
         match engine.tab_action(tab, action) {
             Ok(true) => {
                 ardia_telemetry::counts::count("popup_windows_opened");
+                self.note_share_popup(tab, window, opener);
                 true
             }
             Ok(false) => {

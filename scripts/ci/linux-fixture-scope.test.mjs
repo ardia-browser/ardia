@@ -106,6 +106,7 @@ function fullRunner(t) {
   put("engine/chromium/src/chrome/browser/ardia/tests/test_chromium.py", probe("chromium", 1.5));
   put("engine/ardiacore-linux/tests/test_module.py", probe("module", 0.3));
   put("engine/ardiacore-linux/tests/test_broken.py", "import os, unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertNotEqual(os.environ.get('FIXTURE_BREAK'), '1')\n");
+  put("engine/ardiacore-linux/tests/test_vanish.py", "import os, signal, subprocess, unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        if os.environ.get('FIXTURE_VANISH') == '1':\n            wrapper = int(subprocess.check_output(['ps', '-o', 'ppid=', '-p', str(os.getppid())]).strip())\n            os.kill(wrapper, signal.SIGKILL)\n");
   put("engine/patches/build/tests/test_ok.py", "import unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        pass\n");
   put("engine/ardiacore-desktop/tests/test_ok.py", "import unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        pass\n");
   put("engine/ardiacore-linux/tests/bootstrap.test.mjs", "import test from 'node:test';\ntest('ok', () => {});\n");
@@ -136,7 +137,7 @@ test("linux-fixtures.sh runs the Chromium suite and the ardiacore-linux modules 
   for (const name of ["chromium-ardia-tests", "patches-build-tests", "ardiacore-desktop-tests", "ardiacore-linux-bootstrap"]) {
     assert.match(together.stdout, new RegExp(`^ok    \\d+s  ${name}$`, "m"));
   }
-  assert.match(together.stdout, /^ok    \d+s  ardiacore-linux-tests \(2 modules, shard 1 of 1\)$/m);
+  assert.match(together.stdout, /^ok    \d+s  ardiacore-linux-tests \(3 modules, shard 1 of 1\)$/m);
   assert.match(together.stdout, /^ {8}\d+s  test_module$/m);
   assert.match(together.stdout, /^all Linux engine fixtures passed \(shard 1 of 1\)$/m);
 });
@@ -148,4 +149,13 @@ test("linux-fixtures.sh fails a full run on any failed module or suite and names
   assert.match(broken.stdout, /^FAIL  ardiacore-linux-tests test_broken \(.*ardiacore-linux-test_broken\.log\)$/m);
   assert.match(broken.stdout, /^failed: ardiacore-linux-test_broken$/m);
   assert.doesNotMatch(broken.stdout, /all Linux engine fixtures passed/);
+});
+
+test("linux-fixtures.sh fails a full run when a task's runner dies before it reports, instead of passing what never ran", (t) => {
+  const run = fullRunner(t);
+  const vanished = run(1, { FIXTURE_VANISH: "1" });
+  assert.equal(vanished.status, 1, vanished.stdout + vanished.stderr);
+  assert.match(vanished.stdout, /^FAIL  ardiacore-linux-test_vanish reported no result, so it never ran or its runner died /m);
+  assert.match(vanished.stdout, /^failed: .*ardiacore-linux-test_vanish/m);
+  assert.doesNotMatch(vanished.stdout, /all Linux engine fixtures passed/);
 });

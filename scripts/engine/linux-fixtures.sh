@@ -108,6 +108,13 @@ results=$(tasks | xargs -P "$jobs" -L 1 sh -c '
   status=$?
   echo "$status $kind $name $(( $(date +%s) - begun )) $(date +%s)"' sh "$logs")
 
+for name in $(tasks | awk '{ print $2 }'); do
+  if ! awk -v name="$name" '$3 == name { found = 1 } END { exit !found }' <<<"$results"; then
+    echo "FAIL  $name reported no result, so it never ran or its runner died ($logs/$name.log)"
+    failed+=("$name")
+  fi
+done
+
 while read -r status kind name seconds _; do
   [ -n "$status" ] || continue
   if [ "$status" -eq 0 ]; then

@@ -41,7 +41,7 @@ READ_ON_EVERY_PLATFORM = (
 MAC_BUNDLE = (
     "crates/ardia-app/*", "crates/ardia-ui/*", "crates/ardia-webkit/*", "crates/ardia-engine/*",
     "third_party/gpui/gpui_macos/*", "third_party/gpui/gpui_apple/*", "scripts/build-gpui-macos*",
-    "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
+    "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh", "scripts/lib/releases.sh",
     "scripts/release/gpui-*", "*/resources/*", "*/icons/*", "*.icns", "*.xcassets/*", "*.swift", "*.mm",
 )
 BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpui_macos", "gpui_apple"}}
@@ -263,6 +263,39 @@ def changed_platforms(text, ranges, brace_end):
             end = end + next_table.start() if next_table else len(text)
         if any(left < end and right > start for left, right in edits):
             platforms.update(targets)
+        if raw.startswith("cfg!") and not re.search(r"\belse\s+if\s+$", text[max(0, start - 32):start]):
+            remaining = set(ALL_OS) - targets
+            cursor = end
+            while remaining:
+                else_if_cfg = re.match(r"\s*else\s+if\s+cfg!\(", text[cursor:])
+                if else_if_cfg:
+                    cond_close = balanced_parens(text, cursor + else_if_cfg.end() - 1)
+                    branch_targets = cfg_platforms(text[cursor + else_if_cfg.end():cond_close]) & remaining
+                    branch_open = re.search(r"\{", text[cond_close + 1:])
+                    if not branch_open:
+                        break
+                    branch_end = brace_end(text, cond_close + 1 + branch_open.start())
+                    if any(left < branch_end and right > cursor for left, right in edits):
+                        platforms.update(branch_targets or remaining)
+                    remaining -= branch_targets
+                    cursor = branch_end
+                    continue
+                else_if = re.match(r"\s*else\s+if\b", text[cursor:])
+                if else_if:
+                    branch_open = re.search(r"\{", text[cursor + else_if.end():])
+                    if not branch_open:
+                        break
+                    branch_end = brace_end(text, cursor + else_if.end() + branch_open.start())
+                    if any(left < branch_end and right > cursor for left, right in edits):
+                        platforms.update(remaining)
+                    cursor = branch_end
+                    continue
+                else_block = re.match(r"\s*else\s*\{", text[cursor:])
+                if else_block:
+                    branch_end = brace_end(text, cursor + else_block.end() - 1)
+                    if any(left < branch_end and right > cursor for left, right in edits):
+                        platforms.update(remaining)
+                break
     return platforms
 
 
@@ -556,6 +589,8 @@ def package_depth(platform, paths):
             "packages/ardiacore/*", "apps/cli/install.sh", "scripts/release/official-plugins.py",
             "scripts/verify-packaged-features*", "scripts/ci/free-disk.sh",
         )
+    else:
+        build += ("crates/ardia-app/src/control_ops/windows.rs",)
     relevant = [path for path in paths if platform_path(path) in (None, platform)]
     full = any(matches(path, release) for path in relevant)
     return {"full": full, "build": full or any(platform_path(path) == platform or matches(path, build) for path in relevant)}

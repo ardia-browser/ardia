@@ -426,15 +426,38 @@ def resolve_mod_prefixes(root, files):
     return prefixes
 
 
+_PLANNER_CFG = None
+
+
+def planner_cfg_helpers():
+    global _PLANNER_CFG
+    if _PLANNER_CFG is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("gpui_plan_cfg", Path(__file__).with_name("gpui-plan.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PLANNER_CFG = (module.cfg_platforms, module.balanced_parens, module.first_arg)
+    return _PLANNER_CFG
+
+
+def text_has_platform_cfg(text, platform, cfg_platforms, balanced_parens, first_arg):
+    for match in re.finditer(r'#!?\[cfg\(([^\]]+)\)\]|\bcfg(?:_attr)?!?\(', text):
+        raw = match.group(0)
+        if match.group(1) is not None:
+            cond = match.group(1)
+        else:
+            close = balanced_parens(text, match.end() - 1)
+            inner = text[match.end():close]
+            cond = first_arg(inner) if raw.startswith("cfg_attr") else inner
+        if platform in cfg_platforms(cond):
+            return True
+    return False
+
+
 def scan_source_tree(root, platform):
-    if platform == "windows":
-        cond = r'(?:(?!not\()[^\]]*\bwindows\b[^\]]*|[^\]]*\bnot\s*\(\s*unix\s*\)[^\]]*)'
-        branch = re.compile(r'\bcfg!?\((?:[^;{}\]]*\bwindows\b|[^;{}\]]*\bnot\s*\(\s*unix\s*\))')
-    else:
-        cond = r'(?!not\()[^\]]*target_os\s*=\s*"macos"[^\]]*'
-        branch = re.compile(r'\bcfg!?\([^;{}\]]*target_os\s*=\s*"macos"')
-    cfg = re.compile(r'#(!?)\[cfg\(' + cond + r'\)\]')
-    module = re.compile(cfg.pattern + r'\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
+    cfg_platforms, balanced_parens, first_arg = planner_cfg_helpers()
+    cfg_attr = re.compile(r'#(!?)\[cfg\(([^\]]+)\)\]')
+    mod_after = re.compile(r'\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
     prefixes = set()
     direct_tests = set()
     if not root.exists():
@@ -443,19 +466,22 @@ def scan_source_tree(root, platform):
     mod_prefixes = {root.resolve(): ""} if root.is_file() else resolve_mod_prefixes(root, files)
     for filepath in files:
         text = filepath.read_text(encoding="utf-8")
-        if platform not in text and not (platform == "windows" and "unix" in text):
+        if "cfg" not in text and not (platform == "windows" and "include_str!" in text):
             continue
         base_mod = mod_prefixes[filepath.resolve()]
         spans = inline_mod_spans(text)
-        for match in cfg.finditer(text):
+        for match in cfg_attr.finditer(text):
+            if platform not in cfg_platforms(match.group(2)):
+                continue
             if match.group(1) == "!":
                 prefixes.add(f"{base_mod}::" if base_mod else "")
                 break
-        for match in module.finditer(text):
-            name = match.group(2)
-            owner = enclosing_mod_prefix(base_mod, spans, match.start())
-            sub = f"{owner}::{name}::" if owner else f"{name}::"
-            prefixes.add(sub)
+            followed = mod_after.match(text, match.end())
+            if followed:
+                name = followed.group(1)
+                owner = enclosing_mod_prefix(base_mod, spans, match.start())
+                sub = f"{owner}::{name}::" if owner else f"{name}::"
+                prefixes.add(sub)
         if "macro_rules!" in text and f'cfg!(target_os = "{platform}")' in text:
             prefixes.add(f"{base_mod}::" if base_mod else "")
         for match in TEST_FN.finditer(text):
@@ -463,12 +489,12 @@ def scan_source_tree(root, platform):
             if not TEST_ATTR.search(attrs):
                 continue
             owner = enclosing_mod_prefix(base_mod, spans, match.start())
-            if cfg.search(attrs):
+            if text_has_platform_cfg(attrs, platform, cfg_platforms, balanced_parens, first_arg):
                 direct_tests.add((owner, fn_name))
                 continue
             open_pos = text.find("{", match.end())
             body = brace_body(text, open_pos) if open_pos != -1 else ""
-            if branch.search(body) or (platform == "windows" and re.search(r'include_str!\("[^"]*scripts/(windows/|release/windows-)', body)):
+            if text_has_platform_cfg(body, platform, cfg_platforms, balanced_parens, first_arg) or (platform == "windows" and re.search(r'include_str!\("[^"]*scripts/(windows/|release/windows-)', body)):
                 direct_tests.add((owner, fn_name))
     return prefixes, direct_tests
 

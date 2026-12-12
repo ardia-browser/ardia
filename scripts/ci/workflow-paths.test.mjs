@@ -760,7 +760,7 @@ function plannedScopes(packages, queries) {
     "spec.loader.exec_module(planner)",
     "data = json.load(sys.stdin)",
     "plans = [planner.plan(data['packages'], [path]) for path in data['paths']]",
-    "print(json.dumps([{key: plan[key] for key in ('crates', 'run_linux_portable', 'linux_crates_csv', 'windows_test_crates_csv')} for plan in plans]))",
+    "print(json.dumps([{key: plan[key] for key in ('crates', 'run_linux_portable', 'run_windows_tests', 'linux_crates_csv', 'windows_test_crates_csv')} for plan in plans]))",
   ].join("\n");
   const run = spawnSync("python3", ["-I", "-c", script, join(REPO, "scripts/ci/gpui-plan.py")], {
     input: JSON.stringify({ packages: Object.fromEntries(Object.entries(packages).map(([dir, { name, dependencies }]) => [dir, { name, dependencies: dependencies.map((dep) => ({ path: join(REPO, dep) })) }])), paths: queries }),
@@ -784,9 +784,14 @@ function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: trig
       misses.add(`${from}, but gpui-plan.py doesn't select ${name ?? `every crate that compiles ${input.crate}`} when it changes`);
     }
     const consumer = byPath.get(input.file);
-    const offMacos = consumer.run_linux_portable && [consumer.linux_crates_csv, consumer.windows_test_crates_csv].some((csv) => !name || csv.split(",").includes(name));
+    const hasCrate = (csv) => !name || csv.split(",").includes(name);
+    const offMacos = (consumer.run_linux_portable && hasCrate(consumer.linux_crates_csv))
+      || (consumer.run_windows_tests && hasCrate(consumer.windows_test_crates_csv));
     if (offMacos && !input.macos) {
-      for (const read of input.reads.filter((read) => !byPath.get(read).run_linux_portable && !byPath.get(read).windows_test_crates_csv.split(",").includes(name))) {
+      for (const read of input.reads.filter((read) => {
+        const scope = byPath.get(read);
+        return !scope.run_linux_portable && !(scope.run_windows_tests && hasCrate(scope.windows_test_crates_csv));
+      })) {
         misses.add(`${input.file} reads ${read} on Linux and Windows, but gpui-plan.py skips the Linux and Windows tests when only it changes`);
       }
     }

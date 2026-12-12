@@ -950,16 +950,17 @@ test("on Windows the Agent check workflow uses the MSVC toolchain, lld-link, and
   assert.match(toolchain, /CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link/);
   assert.match(toolchain, /CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=lld-link/);
   const gpui = readFileSync(join(here, "..", "..", ".github", "workflows", "gpui.yml"), "utf8");
-  const windowsJob = gpui.match(/^  windows:\n(?:(?!^  [a-z-]+:\n).*\n)*/m)[0];
+  const windowsJob = gpui.match(/^  windows-build:\n(?:(?!^  [a-z-]+:\n).*\n)*/m)[0];
   for (const name of ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"]) {
     const value = windowsJob.match(new RegExp(`${name}: "([^"]*)"`))[1];
     assert.match(toolchain, new RegExp(`echo "${name}=${value}"`), `${name} matches gpui.yml's Windows job, so its cache is reused`);
   }
   const optLevel = windowsJob.match(/CARGO_PROFILE_TEST_OPT_LEVEL: "([^"]*)"/)[1];
+  const literalOptLevel = workflowText.match(/^      CARGO_PROFILE_TEST_OPT_LEVEL: "(\d)"$/m);
   const jobOptLevel = workflowText.match(/^      CARGO_PROFILE_TEST_OPT_LEVEL: \$\{\{ inputs\.runner == '(\w+)' && '(\d)' \|\| '(\d)' \}\}$/m);
-  assert.ok(jobOptLevel, "the job env picks the test opt-level per runner");
+  assert.ok(literalOptLevel || jobOptLevel, "the job env sets the test opt-level");
   for (const runner of ["windows", "windows-arm"]) {
-    const value = runner === jobOptLevel[1] ? jobOptLevel[2] : jobOptLevel[3];
+    const value = literalOptLevel ? literalOptLevel[1] : runner === jobOptLevel[1] ? jobOptLevel[2] : jobOptLevel[3];
     assert.equal(value, optLevel, `${runner} starts at gpui.yml's Windows test opt-level, so the Toolchain step's package overrides see it`);
   }
   assert.doesNotMatch(toolchain, /CARGO_PROFILE_TEST_OPT_LEVEL=/, "a later-step opt-level would skip the package overrides gpui.yml's Windows job builds with");
@@ -968,7 +969,7 @@ test("on Windows the Agent check workflow uses the MSVC toolchain, lld-link, and
 
 test("windows restores gpui.yml's Windows Cargo cache read-only, with the same paths and key prefix", () => {
   const gpui = readFileSync(join(here, "..", "..", ".github", "workflows", "gpui.yml"), "utf8");
-  const windowsJob = gpui.match(/^  windows:\n(?:(?!^  [a-z-]+:\n).*\n)*/m)[0];
+  const windowsJob = gpui.match(/^  windows-build:\n(?:(?!^  [a-z-]+:\n).*\n)*/m)[0];
   const prefix = windowsJob.match(/cache_prefix: (\S+)/)[1];
   assert.equal(windowsJob.includes("cache_path:"), false, "gpui.yml's Windows job saves rust-env's default paths");
   const rustEnv = readFileSync(join(here, "..", "..", ".github", "actions", "rust-env", "action.yml"), "utf8");

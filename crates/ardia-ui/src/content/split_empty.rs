@@ -12,7 +12,7 @@ use gpui::{
     Styled, Subscription, Window, div, prelude::*,
 };
 
-use crate::content::toolbar::{PaneBadges, lower_pane_bar};
+use crate::content::toolbar::empty_pane_height;
 use crate::msg::Msg;
 use crate::omnibox::{CommandPanel, PanelRequest};
 use crate::primitives::favicon::render_favicon;
@@ -301,22 +301,10 @@ impl BrowserWindowView {
     pub(crate) fn split_empty_fits(&self, tab: &TabId) -> usize {
         self.layout.map_or(usize::MAX, |layout| {
             let page = layout.page();
-            let pane = self.active_pane(page, tab);
-            let badges = self
-                .state
-                .tab(tab.as_str())
-                .map(|tab| PaneBadges::new(tab, false))
-                .unwrap_or_default();
-            let bar = lower_pane_bar(
-                &self.state,
-                &layout,
-                Rect {
-                    y: pane.y - page.y,
-                    ..pane
-                },
-                badges,
-            );
-            rows_that_fit(pane.h - bar)
+            let mut pane = self.active_pane(page, tab);
+            pane.y -= page.y;
+            let tab = self.state.tab(tab.as_str()).map(AsRef::as_ref);
+            rows_that_fit(empty_pane_height(&self.state, &layout, pane, tab))
         })
     }
 
@@ -728,8 +716,7 @@ pub fn split_empty_state(
         .split_of(tab.id.as_str())
         .map(|s| s.tab_ids())
         .unwrap_or_default();
-    let bar = lower_pane_bar(c.state, c.layout, rect, PaneBadges::new(tab, false));
-    let fits = rows_that_fit(rect.h - bar);
+    let fits = rows_that_fit(empty_pane_height(c.state, c.layout, rect, Some(tab)));
     let items: Vec<Suggestion> = ranked(&pane.panel.result.items, &pane_ids, &typed_text)
         .into_iter()
         .take(fits)

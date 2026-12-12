@@ -207,7 +207,7 @@ pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, id: &TabId) -> Vec<M
     } else {
         page_item("reload", "Reload", Icon::Reload).shortcut(hint(c.state, "reload"))
     }
-    .enabled(nav_buttons::reload_enabled(tab))
+    .enabled(crate::content::toolbar::reload_enabled(tab))
     .msg(nav_buttons::reload_click(
         tab,
         tab.live.loading,

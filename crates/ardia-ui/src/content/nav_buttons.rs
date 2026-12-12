@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use crate::content::load_fill::ease_enter;
-use crate::content::toolbar::ToolbarInk;
+use crate::content::toolbar::{ToolbarInk, reload_enabled};
 use crate::host::UiHost;
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
@@ -591,10 +591,6 @@ pub struct ReloadButton {
     pub focus: Option<Msg>,
 }
 
-pub fn reload_enabled(tab: &Tab) -> bool {
-    !tab.url.is_empty()
-}
-
 pub fn reload_click(tab: &Tab, loading: bool, platform: bool, shift: bool) -> Msg {
     if loading {
         return Msg::Stop(tab.id.clone());
@@ -618,7 +614,7 @@ pub fn reload_click(tab: &Tab, loading: bool, platform: bool, shift: bool) -> Ms
 }
 
 pub fn reload_middle_click(tab: &Tab, platform: bool, shift: bool, alt: bool) -> Vec<Msg> {
-    if tab.url.is_empty() {
+    if !reload_enabled(tab) {
         return Vec::new();
     }
     let background = open_mode_for(platform, shift, alt, true) == OpenMode::Background;

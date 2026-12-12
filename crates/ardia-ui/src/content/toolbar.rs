@@ -22,7 +22,15 @@ use crate::primitives::controls::IconButton;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
-use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::layout::Rect;
+
+mod pane;
+
+use pane::pane_buttons;
+pub use pane::{
+    PaneBadges, PaneControlLook, empty_pane_height, has_lower_row, lower_pane_bar, pane_controls,
+    toolbar_width,
+};
 
 pub const FIELD_TEXT_LEFT: f32 = 8.0;
 pub const FIELD_TRAILING_INSET: f32 = 4.0;
@@ -286,6 +294,10 @@ pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
             divider: p.divider,
         },
     }
+}
+
+pub fn reload_enabled(tab: &Tab) -> bool {
+    !tab.url.is_empty()
 }
 
 pub fn is_new_tab_page(tab: Option<&Tab>) -> bool {
@@ -827,93 +839,6 @@ fn insecure(tab: &Tab) -> bool {
         tab.live.security,
         SecurityState::Insecure | SecurityState::Dangerous
     )
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PaneBadges {
-    incognito: bool,
-    warning: bool,
-}
-
-impl PaneBadges {
-    pub fn new(tab: &Tab, incognito: bool) -> Self {
-        Self {
-            incognito,
-            warning: insecure(tab),
-        }
-    }
-
-    pub fn width(self) -> f32 {
-        (usize::from(self.incognito) + usize::from(self.warning)) as f32 * LOCK_WIDTH
-    }
-
-    fn fits(self, width: f32) -> bool {
-        width >= toolbar::COMPACT.button + self.width()
-    }
-
-    fn field_min(self, row: &toolbar::ToolbarRow) -> f32 {
-        let leading = if self.incognito || self.warning {
-            LOCK_LEFT + self.width() + LOCK_GAP
-        } else {
-            FIELD_TEXT_LEFT
-        };
-        leading + row.field_button + FIELD_TRAILING_INSET
-    }
-
-    fn elements(
-        self,
-        c: &Chrome,
-        tab: &Tab,
-        ink: ToolbarInk,
-        height: f32,
-        left: f32,
-    ) -> impl Iterator<Item = AnyElement> {
-        let badge = |id: &'static str, margin: f32, title: &'static str| {
-            div()
-                .id(id)
-                .debug_selector(move || id.into())
-                .flex_none()
-                .ml(px(margin))
-                .w(px(LOCK_WIDTH))
-                .h(px(height))
-                .flex()
-                .items_center()
-                .justify_center()
-                .tooltip(crate::primitives::controls::tooltip(title.into(), c.p))
-        };
-        let incognito = self.incognito.then(|| {
-            badge("url-incognito", left, "Incognito")
-                .a11y(crate::primitives::a11y::Role::Group, "Incognito")
-                .child(icon(Icon::Incognito, 12., ink.secondary))
-                .into_any_element()
-        });
-        let warning = self.warning.then(|| {
-            let title = "Connection is not secure";
-            let color = if tab.live.security == SecurityState::Dangerous {
-                c.p.destructive
-            } else {
-                ink.secondary
-            };
-            let focus = (!c.is_active(&tab.id)).then(|| {
-                Msg::Store(ardia_state::Action::ActivateTab {
-                    tab: tab.id.clone(),
-                })
-            });
-            badge("url-lock", if self.incognito { 0. } else { left }, title)
-                .a11y_button(title)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(send_all(
-                    c.emit,
-                    focus
-                        .into_iter()
-                        .chain([Msg::TogglePopover(Popover::SiteControls)])
-                        .collect(),
-                ))
-                .child(icon(Icon::LockWarning, 12., color))
-                .into_any_element()
-        });
-        incognito.into_iter().chain(warning)
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1787,30 +1712,6 @@ pub struct PaneBar<'a> {
     pub focused: bool,
 }
 
-pub fn toolbar_width(
-    c: &Chrome,
-    left: f32,
-    width: f32,
-    upper: bool,
-    badges: Option<PaneBadges>,
-) -> f32 {
-    let available = if upper {
-        let room = crate::window::caption_buttons::toolbar_corner_room(
-            c.layout,
-            crate::window::caption_buttons::platform(),
-            c.layout.card.w,
-        );
-        width.min(c.layout.card.w - room - left).max(0.0)
-    } else {
-        width
-    };
-    match badges {
-        Some(badges) if !badges.fits(available) => 0.0,
-        Some(_) => available.floor(),
-        None => available,
-    }
-}
-
 fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
     let row = toolbar::row(c.state.settings.compact_toolbar);
     let ink = ink_for(c, pane.tab.map(|t| t.as_ref()));
@@ -2091,182 +1992,6 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
         .into_any_element()
 }
 
-fn pane_buttons(
-    bar: &Bar,
-    tab: &Tab,
-    right: f32,
-    width: f32,
-    overflow: Option<MediaCapture>,
-    badges: PaneBadges,
-) -> AnyElement {
-    let row = bar.row;
-    let available = width - badges.width();
-    let square = row.button.min(available);
-    div()
-        .id("toolbar-pane-buttons")
-        .absolute()
-        .right(px(right.min(available - square)))
-        .top(px(row.center - square / 2.0))
-        .flex()
-        .items_center()
-        .children(pane_controls(
-            bar.c,
-            tab,
-            PaneControlLook {
-                ink: bar.ink,
-                square,
-                radius: row.button_radius,
-                ids: ["toolbar-pane-split", "toolbar-pane-close"],
-                source: crate::content::pane_drag::PaneDragSource::Toolbar,
-                overflow,
-                badges,
-            },
-        ))
-        .into_any_element()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PaneControlLook {
-    pub ink: ToolbarInk,
-    pub square: f32,
-    pub radius: f32,
-    pub ids: [&'static str; 2],
-    pub source: crate::content::pane_drag::PaneDragSource,
-    pub overflow: Option<MediaCapture>,
-    pub badges: PaneBadges,
-}
-
-pub fn pane_controls(
-    c: &Chrome,
-    tab: &Tab,
-    look: PaneControlLook,
-) -> impl Iterator<Item = AnyElement> {
-    let ink = look.ink;
-    let [split_id, close_id] = look.ids;
-    let source = look.source;
-    let vertical = c
-        .state
-        .split_of(tab.id.as_str())
-        .is_some_and(|split| split.orientation == ardia_state::model::Orientation::Vertical);
-    let (glyph, title, color): (_, SharedString, _) = match look.overflow {
-        Some(capture) if capture.any() => (
-            capture_icon(capture.camera, capture.screen),
-            format!(
-                "Pane Actions ({})",
-                capture_tooltip(capture.camera, capture.microphone, capture.screen)
-            )
-            .into(),
-            c.p.destructive,
-        ),
-        Some(_) => (Icon::Ellipsis, "Pane Actions".into(), ink.icon),
-        None => (
-            if vertical {
-                Icon::SplitVertical
-            } else {
-                Icon::Split
-            },
-            "Split View".into(),
-            ink.icon,
-        ),
-    };
-    let glyph_size = toolbar::GLYPH.min(look.square);
-    let split_emit = c.emit.clone();
-    let menu = if look.overflow.is_some() {
-        crate::msg::MenuTarget::PaneToolbar(tab.id.clone())
-    } else {
-        crate::msg::MenuTarget::SplitPane(tab.id.clone())
-    };
-    let split_selector = tab.id.clone();
-    let close_selector = tab.id.clone();
-    let (hover, pressed) = (ink.hover, ink.pressed);
-    let split = div()
-        .id(split_id)
-        .debug_selector(move || format!("{split_id}:{split_selector}"))
-        .a11y_button(title.clone())
-        .flex_none()
-        .size(px(look.square))
-        .rounded(px(look.radius))
-        .flex()
-        .items_center()
-        .justify_center()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .tooltip(crate::primitives::controls::tooltip(title, c.p))
-        .on_mouse_down(MouseButton::Left, {
-            let drag_look = crate::content::pane_drag::PaneButtonLook {
-                size: look.square,
-                radius: look.radius,
-                glyph,
-                glyph_size,
-                fill: ink.pressed,
-                ink: color,
-            };
-            let tab = tab.id.clone();
-            move |event, window, cx| {
-                cx.stop_propagation();
-                crate::content::pane_drag::press_from(
-                    source,
-                    tab.clone(),
-                    drag_look.clone(),
-                    event,
-                    window,
-                    cx,
-                )
-            }
-        })
-        .on_click(move |event, window, cx| {
-            cx.stop_propagation();
-            if !crate::content::pane_drag::click_allowed(window, cx) {
-                return;
-            }
-            source.note_use();
-            split_emit.send(
-                Msg::Menu(Some((menu.clone(), event.position()))),
-                window,
-                cx,
-            )
-        })
-        .child(icon(glyph, glyph_size, color))
-        .into_any_element();
-    let close = look.overflow.is_none().then(|| {
-        div()
-            .flex_none()
-            .debug_selector(move || format!("{close_id}:{close_selector}"))
-            .child(
-                IconButton::new(close_id, Icon::XMark, c.p)
-                    .square(look.square, look.radius)
-                    .glyph(toolbar::GLYPH)
-                    .weight(crate::icon_picker::symbols::SymbolWeight::Medium)
-                    .color(ink.icon)
-                    .fills(ink.hover, ink.pressed)
-                    .tooltip("Close Pane", c.p)
-                    .on_click(c.emit.click(Msg::CloseTab(tab.id.clone()))),
-            )
-            .into_any_element()
-    });
-    look.badges
-        .elements(c, tab, ink, look.square.min(LOCK_WIDTH), 0.0)
-        .chain([split])
-        .chain(close)
-}
-
-pub fn has_lower_row(layout: &ChromeLayout, pane_y: f32) -> bool {
-    pane_y > 0.5 && layout.toolbar > 0.0
-}
-
-pub fn lower_pane_bar(
-    state: &ardia_state::BrowserState,
-    layout: &ChromeLayout,
-    rect: Rect,
-    badges: PaneBadges,
-) -> f32 {
-    if has_lower_row(layout, rect.y) && badges.fits(rect.w) {
-        toolbar::row(state.settings.compact_toolbar).height
-    } else {
-        0.0
-    }
-}
-
 pub fn lower_pane(c: &Chrome, tab: &TabId, rect: Rect, content: AnyElement) -> AnyElement {
     let shown = c
         .state
@@ -2276,12 +2001,7 @@ pub fn lower_pane(c: &Chrome, tab: &TabId, rect: Rect, content: AnyElement) -> A
         return content;
     };
     let owns_incognito = pane_owns_incognito(c, Some(shown), false);
-    let bar = lower_pane_bar(
-        c.state,
-        c.layout,
-        rect,
-        PaneBadges::new(shown, owns_incognito),
-    );
+    let bar = PaneBadges::new(shown, owns_incognito).bar_height(c.state, c.layout, rect);
     if bar == 0.0 {
         crate::window::hover_hold::retain_toolbar_fields(c.window.id.as_str(), |id| id != tab);
         return content;

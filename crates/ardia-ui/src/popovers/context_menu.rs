@@ -1351,9 +1351,7 @@ pub fn take_focus_back(window: gpui::WindowId) -> Option<FocusBack> {
 }
 
 pub fn forget_focus_back(window: gpui::WindowId) {
-    FOCUS_BACK.with_borrow_mut(|back| {
-        back.remove(&window);
-    });
+    drop(take_focus_back(window));
 }
 
 #[cfg(test)]

@@ -55,6 +55,8 @@ use crate::window::panes::{CardSpec, ChromeSource, PaneSlot, SidebarSpec};
 use crate::window::profile_pager::{PagerOutcome, ProfilePager, neighbour_backdrop};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 
+mod menu_focus;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Destination {
     Active,
@@ -1791,21 +1793,9 @@ impl BrowserWindowView {
                     None => self.run_command(&command, window, cx),
                 }
             }
-            Msg::RestoreMenuFocus => {
-                if let Some(target) = self.take_menu_focus_target(window, cx) {
-                    window.focus(&target, cx);
-                }
-            }
-            Msg::FocusPanePage => {
-                if crate::popovers::context_menu::take_focus_back(self.gpui_window).is_some() {
-                    self.refocus_page(window, cx);
-                }
-            }
-            Msg::EditPaneAddress => {
-                crate::popovers::context_menu::forget_focus_back(self.gpui_window);
-                let placement = CommandBarPlacementState::Centred;
-                self.open_panel_placed(false, None, Some(placement), window, cx);
-            }
+            Msg::RestoreMenuFocus => self.restore_menu_focus(window, cx),
+            Msg::FocusPanePage => self.focus_pane_page(window, cx),
+            Msg::EditPaneAddress => self.edit_pane_address(window, cx),
             Msg::OpenCommandPanel { new_tab, text } => self.open_panel(new_tab, text, window, cx),
             Msg::PickSuggestion(index) => {
                 self.panel_msg(crate::omnibox::PanelMsg::Pick(index), window, cx)
@@ -3923,12 +3913,6 @@ impl BrowserWindowView {
         {
             self.focus_engine_page(tab, FocusRestore::None, window, cx);
         }
-    }
-
-    fn take_menu_focus_target(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
-        let (menu, back) = crate::popovers::context_menu::take_focus_back(self.gpui_window)?;
-        crate::popovers::context_menu::gives_focus_back(&menu, window.focused(cx).as_ref(), window)
-            .then(|| back.unwrap_or_else(|| self.focus.clone()))
     }
 
     fn chrome_free_for_page(&self, window: &Window, cx: &App) -> bool {

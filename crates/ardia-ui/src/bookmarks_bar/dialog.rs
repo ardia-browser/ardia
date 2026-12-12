@@ -11,7 +11,7 @@ use gpui::{
 
 use super::BarCtx;
 use crate::content::split_view::pane_rects;
-use crate::content::toolbar::{PaneBadges, lower_pane_bar, pane_owns_incognito};
+use crate::content::toolbar::lower_pane_bar;
 use crate::pages::bookmarks::{edits, model, resolved_url, tree_row};
 use crate::primitives::controls::{ButtonKind, PushButton};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
@@ -111,12 +111,7 @@ fn active_pane(c: &Chrome) -> Option<PaneBar> {
         .find(|(tab, _)| *tab == active.id)?;
     Some(PaneBar {
         rect,
-        bar: lower_pane_bar(
-            c.state,
-            c.layout,
-            rect,
-            PaneBadges::new(active, pane_owns_incognito(c, Some(active), false)),
-        ),
+        bar: lower_pane_bar(c, active, rect),
     })
 }
 

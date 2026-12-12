@@ -199,6 +199,10 @@ pub fn pill_openness(key: &str, tab: &TabId, now: Instant) -> f32 {
     pill_motion(key, tab).openness(now).clamp(0.0, 1.0)
 }
 
+pub fn pill_held(key: &str, tab: &TabId) -> bool {
+    pill_motion(key, tab).to >= 1.0
+}
+
 pub fn hover_pill(key: &str, tab: &TabId, hovered: bool, now: Instant) {
     with_pill(key, tab, |motion| {
         motion.hovered = hovered;
@@ -561,6 +565,9 @@ impl RenderOnce for VolumePill {
                     );
                     window.refresh();
                 }
+            })
+            .when(enabled, |this| {
+                this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             })
             .on_mouse_move(move |_, window, _| {
                 if enabled && !pill_motion(&move_key, &move_tab).hovered() {

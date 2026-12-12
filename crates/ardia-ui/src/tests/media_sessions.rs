@@ -1575,3 +1575,47 @@ fn a_pointer_resting_where_the_hidden_pill_sits_never_opens_it_as_the_card_grows
         "a real hover counts once"
     );
 }
+
+#[gpui::test]
+fn the_transport_takes_presses_again_as_soon_as_the_pill_starts_folding(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
+    browser
+        .host
+        .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
+    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    hover(&browser, cx, rest.center());
+    open_volume(&browser, cx);
+    let key = player_key(&browser);
+    let play = browser
+        .bounds(cx, leaked(format!("{key}:play:true")))
+        .expect("play");
+    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    move_pointer(
+        &browser,
+        cx,
+        gpui::point(card.center().x, card.top() + gpui::px(12.0)),
+    );
+    let mut frames = 0;
+    while volume_pill(&browser, cx).right() > play.left() {
+        step_frames(&browser, cx, 1);
+        frames += 1;
+        assert!(frames < 20, "the pill folds off the play button");
+    }
+    assert!(
+        crate::media::volume::pill_openness(&key, &tab, crate::sidebar::motion_clock::now()) > 0.0,
+        "still folding"
+    );
+    browser.click_at(cx, play.center());
+    assert!(
+        browser.host.calls().iter().any(|call| matches!(
+            call,
+            HostCall::MediaAction {
+                action: crate::media::session::MediaAction::Toggle,
+                ..
+            }
+        )),
+        "an uncovered play button works while the pill is still folding"
+    );
+}

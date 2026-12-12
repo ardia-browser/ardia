@@ -396,3 +396,34 @@ fn the_hover_players_speaker_grows_into_a_volume_pill_that_mutes_in_place(cx: &m
         "leaving folds it back to the speaker"
     );
 }
+
+#[gpui::test]
+fn a_press_on_the_open_pills_edge_never_seeks_the_bar_beneath_it(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    open_hover_player(&browser, cx, &tab);
+    let resting = pill(&browser, cx);
+    move_to(&browser, cx, resting.center());
+    for _ in 0..16 {
+        tick(&browser, cx, 16);
+    }
+    let open = pill(&browser, cx);
+    let edge = point(open.right() - px(3.), open.center().y);
+    move_to(&browser, cx, edge);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_click(edge, Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        !browser.host.calls().iter().any(|call| matches!(
+            call,
+            HostCall::MediaAction {
+                action: crate::media::session::MediaAction::SeekTo(_),
+                ..
+            }
+        )),
+        "the pill takes the press, so the hidden seek bar never seeks"
+    );
+    assert!(!tab_muted(&browser, &tab));
+}

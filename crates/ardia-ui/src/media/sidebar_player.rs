@@ -20,7 +20,9 @@ use crate::media::mini_player::{
     toggle_mute,
 };
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
-use crate::media::volume::{PillLook, VolumePill, pill_openness, prune_pills, volume_dragging};
+use crate::media::volume::{
+    PillLook, VolumePill, pill_held, pill_openness, prune_pills, volume_dragging,
+};
 use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{focus_ring, keyboard_focus, keyboard_only, tooltip};
@@ -1180,7 +1182,7 @@ fn controls(
     let pip_host = Arc::clone(c.host);
     let pip_tab = tab.id.clone();
     let open = pill_openness(key, &tab.id, crate::sidebar::motion_clock::now());
-    let live = enabled && open <= 0.0;
+    let live = enabled && !pill_held(key, &tab.id);
     div()
         .px(px(ROW_INSET + 2.0))
         .flex()

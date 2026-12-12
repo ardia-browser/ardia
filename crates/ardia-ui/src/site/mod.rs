@@ -14,6 +14,7 @@ use ardia_state::TabId;
 use ardia_state::windows::Popover;
 use gpui::{Context, Task, Window};
 
+use crate::HostCommand;
 use crate::msg::Msg;
 use crate::sidebar::motion_clock;
 use crate::window::browser_window::BrowserWindowView;
@@ -231,7 +232,7 @@ impl SiteUi {
                     SiteAnswer::EngineOffer { .. } => self.offer_remember = false,
                     _ => {}
                 }
-                host.site_answer(tab, answer);
+                host.send(HostCommand::SiteAnswer(tab, answer));
             }
             SiteMsg::Guarded { key, then } => {
                 if self.input_allowed(&key, motion_clock::now()) {
@@ -357,7 +358,7 @@ impl BrowserWindowView {
             SiteAnswer::Popups(_) => self.close_site_popover(&Popover::BlockedPopups, window, cx),
             _ => {}
         }
-        self.host.site_answer(tab, answer);
+        self.host.send(HostCommand::SiteAnswer(tab, answer));
     }
 
     fn close_site_popover(

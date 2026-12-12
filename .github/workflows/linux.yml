@@ -6,6 +6,7 @@ on:
       - "crates/ardia-app/**"
       - "crates/ardia-app-host/**"
       - "crates/ardia-engine/**"
+      - "crates/ardia-import-readers/**"
       - "crates/ardia-profile/**"
       - "crates/ardia-shell/**"
       - "crates/ardia-state/**"

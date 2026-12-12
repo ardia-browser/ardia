@@ -303,7 +303,7 @@ impl AppCoordinator {
                     last_closes_window: false,
                 })
                 .map_err(|e| ControlError::new("failed", e.to_string()))?;
-                if self.bridge.lock().closing_rows.contains(&tab) {
+                if self.bridge.lock().runtime(&tab).closing {
                     return Ok(json!({ "tab": tab.as_str(), "closed": false, "asking": true }));
                 }
                 Ok(json!({ "closed": tab.as_str() }))

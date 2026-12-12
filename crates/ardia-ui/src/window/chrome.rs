@@ -20,6 +20,7 @@ use crate::window::layout::ChromeLayout;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChromeUi {
+    pub live_feed: Option<Arc<crate::sidebar::live_folders::LiveFeed>>,
     pub menu: Option<(MenuTarget, Point<Pixels>)>,
     pub rename: Option<RenameTarget>,
     pub url_hover: bool,

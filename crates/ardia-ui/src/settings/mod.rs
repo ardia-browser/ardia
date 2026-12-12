@@ -397,7 +397,7 @@ impl SettingsWindowView {
         );
         let host_link = HostLink::new(
             host.host_signal(),
-            HostTopics::SYNC | HostTopics::PLUGINS | HostTopics::PEOPLE,
+            HostTopics::SYNC | HostTopics::PLUGINS | HostTopics::PEOPLE | HostTopics::UPDATES,
             window,
             cx,
             Self::on_host_data,
@@ -2021,7 +2021,7 @@ impl SettingsWindowView {
             }
             "settings:showPluginsFolder" => {
                 if let Some(folder) = self.host.plugin_folder() {
-                    self.host.reveal_path(folder);
+                    self.host.send(crate::HostCommand::RevealPath(folder));
                 }
             }
             other if other.starts_with("settings:pluginOff:") => {

@@ -1321,6 +1321,24 @@ impl Theme {
         self.roles.dark
     }
 
+    pub fn command_bar_selected(&self) -> RgbaColor {
+        let given = self.roles.command_bar_selected;
+        if given != tokens::roles(self.roles.dark).command_bar_selected {
+            return given;
+        }
+        match self.power_up_color {
+            Some(color) => color.with_alpha(
+                color.a
+                    * if self.roles.dark {
+                        tokens::COMMAND_BAR_POWER_UP_ALPHA_DARK
+                    } else {
+                        tokens::COMMAND_BAR_POWER_UP_ALPHA_LIGHT
+                    },
+            ),
+            None => given,
+        }
+    }
+
     pub fn treatment(&self) -> WindowTreatment {
         match &self.backdrop.custom {
             Some(custom) => WindowTreatment::custom(custom.clone(), self.roles.dark),
@@ -2271,3 +2289,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "command_bar_theme_tests.rs"]
+mod command_bar_theme_tests;

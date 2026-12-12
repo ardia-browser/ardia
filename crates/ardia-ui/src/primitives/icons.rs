@@ -108,6 +108,8 @@ icons! {
     Clipboard => "clipboard", "<rect x=\"3.25\" y=\"2.75\" width=\"9.5\" height=\"11.5\" rx=\"1.75\"/><path d=\"M6 2.75h4v1.5H6Z\"/>";
     Cast => "airplayvideo", "<path d=\"M3.75 11.25h-.5a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5h9.5a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-.5\"/><path d=\"M5.5 13.75h5L8 11Z\" fill=\"#000\"/>";
     PictureInPicture => "pip", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><rect x=\"8\" y=\"8\" width=\"4.25\" height=\"3.25\" rx=\".75\" fill=\"#000\"/>";
+    PipEnter => "pip.enter", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><rect x=\"8.75\" y=\"8.25\" width=\"3.5\" height=\"3\" rx=\".75\" fill=\"#000\"/><path d=\"M4.5 5.25 7.25 8M7.25 5.75V8H5\"/>";
+    PipExit => "pip.exit", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><rect x=\"8.75\" y=\"8.25\" width=\"3.5\" height=\"3\" rx=\".75\" fill=\"#000\"/><path d=\"M7.25 8 4.5 5.25M4.5 7.5V5.25h2.25\"/>";
     Eye => "eye", "<path d=\"M1.5 8s2.4-4.75 6.5-4.75S14.5 8 14.5 8s-2.4 4.75-6.5 4.75S1.5 8 1.5 8Z\"/><circle cx=\"8\" cy=\"8\" r=\"2\"/>";
     Sparkles => "sparkles", "<path d=\"M7 2.5l1.1 3.4 3.4 1.1-3.4 1.1L7 11.5 5.9 8.1 2.5 7l3.4-1.1ZM12.5 10.5l.5 1.5 1.5.5-1.5.5-.5 1.5-.5-1.5-1.5-.5 1.5-.5Z\"/>";
     Undo => "arrow.uturn.backward", "<path d=\"M5.5 3.25 2.75 6l2.75 2.75M2.75 6h7a3.5 3.5 0 0 1 0 7H7\"/>";

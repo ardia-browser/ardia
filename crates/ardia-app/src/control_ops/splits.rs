@@ -6,7 +6,8 @@ use ardia_state::{SplitId, TabId};
 use serde_json::{Value, json};
 
 use super::kit::{ANY_WINDOW, bad, didnt, expect, now, shown, tab_of, window_of};
-use super::table::{Run, SocketMethod, old_method};
+use super::schema;
+use super::table::{Run, SocketMethod};
 use crate::control_methods::eligible_kind;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -212,11 +213,96 @@ fn set_orientation(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, Contr
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    old_method!("splits.list", Run::Now(list)),
-    old_method!("splits.create", Run::Now(create)),
-    old_method!("splits.separate", Run::Now(separate)),
-    old_method!("splits.removeTab", Run::Now(remove_tab)),
-    old_method!("splits.resize", Run::Now(resize)),
-    old_method!("splits.flip", Run::Now(flip)),
-    old_method!("splits.setOrientation", Run::Now(set_orientation)),
+    SocketMethod {
+        name: "splits.list",
+        mutates: false,
+        description: "Split views and their panes",
+        params: || schema::obj(json!({ "window": schema::window() }), &[]),
+        result: "[split]",
+        run: Run::Now(list),
+        wait: None,
+    },
+    SocketMethod {
+        name: "splits.create",
+        mutates: true,
+        description: "Show tabs of one window side by side",
+        params: || {
+            schema::obj(
+                json!({
+                    "tabs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 3, "description": "2 to 3 tab ids of one window"},
+                    "orientation": schema::one_of(&["horizontal", "vertical"], "Side by side (horizontal) or stacked (vertical)")
+                }),
+                &["tabs"],
+            )
+        },
+        result: "split",
+        run: Run::Now(create),
+        wait: None,
+    },
+    SocketMethod {
+        name: "splits.separate",
+        mutates: true,
+        description: "End a split view; its tabs stay open",
+        params: || {
+            schema::obj(
+                json!({ "split": schema::id("A split id from splits.list") }),
+                &["split"],
+            )
+        },
+        result: "{ok}",
+        run: Run::Now(separate),
+        wait: None,
+    },
+    SocketMethod {
+        name: "splits.removeTab",
+        mutates: true,
+        description: "Take one tab out of its split view",
+        params: || schema::obj(json!({ "tab": schema::tab() }), &["tab"]),
+        result: "{ok}",
+        run: Run::Now(remove_tab),
+        wait: None,
+    },
+    SocketMethod {
+        name: "splits.resize",
+        mutates: true,
+        description: "Set the panes' sizes (any positive numbers; they're made proportional)",
+        params: || {
+            schema::obj(
+                json!({
+                    "split": schema::text("A split id"),
+                    "sizes": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000}, "minItems": 2, "maxItems": 4, "description": "One size per pane"}
+                }),
+                &["split", "sizes"],
+            )
+        },
+        result: "split",
+        run: Run::Now(resize),
+        wait: None,
+    },
+    SocketMethod {
+        name: "splits.flip",
+        mutates: true,
+        description: "Reverse the panes' order",
+        params: || schema::obj(json!({ "split": schema::text("A split id") }), &["split"]),
+        result: "split",
+        run: Run::Now(flip),
+        wait: None,
+    },
+    SocketMethod {
+        name: "splits.setOrientation",
+        mutates: true,
+        description: "Side by side or stacked",
+        params: || {
+            schema::obj(
+                json!({
+                    "split": schema::text("A split id"),
+                    "orientation": schema::one_of(&["horizontal", "vertical"], "horizontal or vertical")
+                }),
+                &["split", "orientation"],
+            )
+        },
+        result: "split",
+        run: Run::Now(set_orientation),
+        wait: None,
+    },
 ];

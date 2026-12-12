@@ -19,6 +19,7 @@ use crate::scale::px;
 use crate::sidebar::model::Sections;
 use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::parts::PaneParts;
 
 pub struct ChromeProps {
     state: Arc<BrowserState>,
@@ -161,20 +162,40 @@ pub trait PaneSpec: PartialEq + Clone + 'static {}
 
 impl<T: PartialEq + Clone + 'static> PaneSpec for T {}
 
+#[derive(Default)]
+struct Panes(std::collections::HashMap<EntityId, Rc<PaneParts>>);
+
+impl gpui::Global for Panes {}
+
 pub struct Pane<S: PaneSpec> {
+    parts: Rc<PaneParts>,
     props: Option<(Rc<ChromeProps>, S)>,
     draw: fn(&Chrome, &S, &mut Window, &mut App) -> AnyElement,
     renders: u64,
-    id: Option<EntityId>,
 }
 
 impl<S: PaneSpec> Pane<S> {
-    fn new(draw: fn(&Chrome, &S, &mut Window, &mut App) -> AnyElement) -> Self {
+    fn new(
+        draw: fn(&Chrome, &S, &mut Window, &mut App) -> AnyElement,
+        parts: Rc<PaneParts>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let pane = cx.entity_id();
+        cx.default_global::<Panes>()
+            .0
+            .insert(pane, Rc::clone(&parts));
+        cx.on_release(move |_, cx| {
+            if cx.has_global::<Panes>() {
+                cx.global_mut::<Panes>().0.remove(&pane);
+            }
+            take_holed(pane);
+        })
+        .detach();
         Pane {
+            parts,
             props: None,
             draw,
             renders: 0,
-            id: None,
         }
     }
 
@@ -193,12 +214,11 @@ impl<S: PaneSpec> Pane<S> {
 impl<S: PaneSpec> Render for Pane<S> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = cx.entity_id();
-        self.id = Some(pane);
         self.renders += 1;
         let stamp = self.renders;
         let body = drawing_in(pane, || {
             self.props.as_ref().map(|(props, spec)| {
-                crate::window::parts::building_in(pane, props, stamp, || {
+                crate::window::parts::building_in(&self.parts, props, stamp, || {
                     props.with_window(window, |chrome, window| {
                         (self.draw)(chrome, spec, window, cx)
                     })
@@ -270,16 +290,8 @@ impl Element for PaneScope {
     }
 }
 
-impl<S: PaneSpec> Drop for Pane<S> {
-    fn drop(&mut self) {
-        if let Some(pane) = self.id {
-            crate::window::parts::forget(pane);
-            take_holed(pane);
-        }
-    }
-}
-
 pub struct PaneSlot<S: PaneSpec> {
+    parts: Rc<PaneParts>,
     entity: Entity<Pane<S>>,
     notified: bool,
     live: bool,
@@ -291,10 +303,12 @@ impl<S: PaneSpec> PaneSlot<S> {
         draw: fn(&Chrome, &S, &mut Window, &mut App) -> AnyElement,
         cx: &mut Context<V>,
     ) -> Self {
-        let entity = cx.new(|_| Pane::new(draw));
-        let pane = entity.entity_id();
-        let _stir_watch = cx.observe(&entity, move |_, _, _| note_stirred(pane));
+        let parts = Rc::new(PaneParts::default());
+        let entity = cx.new(|cx| Pane::new(draw, Rc::clone(&parts), cx));
+        let watched = Rc::clone(&parts);
+        let _stir_watch = cx.observe(&entity, move |_, _, _| watched.stirred.set(true));
         PaneSlot {
+            parts,
             entity,
             notified: false,
             live: false,
@@ -317,16 +331,15 @@ impl<S: PaneSpec> PaneSlot<S> {
 
     pub fn invalidate(&mut self, cx: &mut App) {
         self.notified = true;
-        crate::window::parts::invalidate(self.entity.entity_id(), cx);
+        self.parts.invalidate(cx);
         cx.notify(self.entity.entity_id());
     }
 
     pub fn place(&mut self, source: &ChromeSource, spec: &S, cx: &mut App) -> AnyElement {
         let changed = self.entity.update(cx, |pane, _| pane.accept(source, spec));
         let notified = std::mem::take(&mut self.notified);
-        let live = self.live && crate::window::parts::active(self.entity.entity_id());
-        crate::window::parts::note_live(self.entity.entity_id(), live);
-        let stirred = take_stirred(self.entity.entity_id());
+        let live = self.parts.set_live(self.live);
+        let stirred = self.parts.stirred.take();
         let fresh = draws_fresh_now(self.entity.entity_id(), live, stirred, changed, notified);
         let view = if fresh {
             self.entity.clone().into_any_element()
@@ -338,18 +351,6 @@ impl<S: PaneSpec> PaneSlot<S> {
         };
         div().absolute().inset_0().child(view).into_any_element()
     }
-}
-
-thread_local! {
-    static STIRRED: RefCell<std::collections::HashSet<EntityId>> = RefCell::new(std::collections::HashSet::new());
-}
-
-pub fn note_stirred(pane: EntityId) {
-    STIRRED.with(|stirred| stirred.borrow_mut().insert(pane));
-}
-
-fn take_stirred(pane: EntityId) -> bool {
-    STIRRED.with(|stirred| stirred.borrow_mut().remove(&pane))
 }
 
 thread_local! {
@@ -427,14 +428,19 @@ pub fn redraw_part() -> Redraw {
 
 impl Redraw {
     pub fn run(self, window: &mut Window, cx: &mut App) {
-        if let Some(pane) = self.pane {
-            crate::window::parts::note_activity(pane);
+        let parts = self
+            .pane
+            .and_then(|pane| cx.try_global::<Panes>()?.0.get(&pane).cloned());
+        if let Some(parts) = &parts {
+            parts.note_activity();
         }
         match (self.part, self.pane) {
             (Some(part), _) => cx.notify(part),
             (None, Some(pane)) => {
-                if !self.keeps_parts {
-                    crate::window::parts::invalidate(pane, cx);
+                if !self.keeps_parts
+                    && let Some(parts) = parts
+                {
+                    parts.invalidate(cx);
                 }
                 cx.notify(pane)
             }

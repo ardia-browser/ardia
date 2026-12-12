@@ -1338,6 +1338,7 @@ impl BrowserWindowView {
                 corner_plate,
                 input: live.then_some(&self.find_input),
                 scroll: self.find_scrolls.get(&tab.id),
+                in_flow: false,
             },
             &tab.live.find,
             Some(replace),

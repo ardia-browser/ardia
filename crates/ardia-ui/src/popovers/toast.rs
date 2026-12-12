@@ -1344,7 +1344,7 @@ pub fn stack_top(
     edge + gap
 }
 
-pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<AnyElement> {
+pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Stateful<gpui::Div>> {
     let shown: Vec<&Toast> = shown_toasts(c.state, c.window).collect();
     if shown.is_empty() {
         return None;
@@ -1387,8 +1387,7 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<AnyElement> 
                     ))
                     .child(measure(toast.id))
                     .into_any_element()
-            }))
-            .into_any_element(),
+            })),
     )
 }
 

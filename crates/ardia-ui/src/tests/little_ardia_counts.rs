@@ -343,6 +343,25 @@ fn little_ardia_keeps_the_copy_toast_visible_with_replace_at_minimum_size(cx: &m
     assert!(
         toast.size.height >= crate::scale::px(ardia_theme::tokens::toast_layout::CAPSULE_HEIGHT)
     );
+    for keys in ["cmd-l", "cmd-c", "escape", "alt-cmd-f"] {
+        cx.simulate_keystrokes(handle.into(), &super::support::chord(keys));
+        cx.run_until_parked();
+    }
+    let bar = visual.debug_bounds("find-bar").expect("find and replace");
+    let copy = visual.debug_bounds("toast-slot:0").expect("copy");
+    let hint = visual.debug_bounds("toast-slot:1").expect("shortcut hint");
+    assert!(visual.debug_bounds("toast-keys").is_some());
+    assert!(bar.size.height > gpui::px(0.) && copy.top() >= bar.bottom());
+    assert!(hint.size.height > toast.size.height);
+    assert!(
+        hint.top()
+            >= copy.bottom() + crate::scale::px(ardia_theme::tokens::toast_layout::STACK_GAP)
+    );
+    assert!(hint.bottom() <= card.bottom(), "{hint:?} in {card:?}");
+    cx.simulate_keystrokes(handle.into(), "escape");
+    cx.run_until_parked();
+    assert!(visual.debug_bounds("find-bar").is_none());
+    assert!(visual.debug_bounds("toasts").expect("notices").top() < copy.top());
 }
 
 #[gpui::test]

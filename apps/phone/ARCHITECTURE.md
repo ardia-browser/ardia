@@ -6308,8 +6308,9 @@ docked Material menu, Duo):
   the sheet stops at its tallest and the rows keep the bottom inset, so the last row scrolls clear of the home
   indicator. The sheet is painted in the menu's fill (`presentationBackground`), and the fill runs under the landscape
   side insets with the rows padded by the larger of them, so no band of the sheet's own background shows beside the
-  rows. The four action tiles are square up to 96 pt (`pageMenuCards.tileMaxHeight`) and 64 pt tall in landscape,
-  so a wide sheet gets wide, short tiles instead of tiles as tall as they are wide, on every page menu look. The gap between groups and between tiles is the same 12 pt as the inset
+  rows. The four action tiles are a fixed 56 pt tall (`pageMenuCards.tileHeight`) with a 26 pt glyph and 12 pt corners
+  in portrait and landscape, so a wide sheet gets wide, short tiles instead of tiles as tall as they are wide, on every
+  page menu look; tiles that wrap at large text keep growing with their captions. The gap between groups and between tiles is the same 12 pt as the inset
   (`pageMenuCards.sectionGap`, `tileGap`). Content Blockers (the site's ads, trackers and cookie banners together) is a system SwiftUI `Toggle` hosted in the row
   (`Host` with `labelsHidden`, the row's words hidden from VoiceOver so the switch reads as one element). It and
   Desktop Site close the menu because they reload the page, as Safari's Request Desktop Website does; Night Shade,

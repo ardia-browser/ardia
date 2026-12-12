@@ -58,14 +58,12 @@ function inRows<T>(items: T[], perRow: number): T[][] {
 }
 
 function useActionColumns(labels: readonly string[]) {
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const [measured, setMeasured] = useState<number | null>(null);
   const estimated = width - pageMenuCards.padding * 2;
   const available = measured ?? estimated;
   const columns = actionColumns(labels, available, pageMenuCards.tileGap, { fontSize: font.caption.fontSize, fontScale, advance: pageMenuCards.captionAdvance, maxLines: pageMenuCards.captionLines });
-  const side = (available - pageMenuCards.tileGap * (columns - 1)) / columns;
-  const tileHeight = Math.max(0, Math.min(side, width > height ? pageMenuCards.largeTextTileHeight : pageMenuCards.tileMaxHeight));
-  return { columns, tileHeight, measure: (next: number) => (next > 0 ? setMeasured((now) => (Math.abs((now ?? estimated) - next) < 0.5 ? now : next)) : undefined) };
+  return { columns, measure: (next: number) => (next > 0 ? setMeasured((now) => (Math.abs((now ?? estimated) - next) < 0.5 ? now : next)) : undefined) };
 }
 
 function MenuScroll({ scrollRef, showing, ...props }: ScrollViewProps & { scrollRef?: RefObject<ScrollViewInstance | null>; showing?: number }) {
@@ -88,8 +86,8 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
     { icon: iconRoles.copyLink, label: actionWords.copyLink, enabled: model.tiles, onPress: copyCurrentLink },
     { icon: iconRoles.share, label: actionWords.share, enabled: model.tiles, onPress: shareCurrentPage },
   ];
-  const { columns, tileHeight, measure } = useActionColumns(actions.map((action) => action.label));
-  const square = columns === actions.length;
+  const { columns, measure } = useActionColumns(actions.map((action) => action.label));
+  const compact = columns === actions.length;
   const summarizes = offersSummary;
   const sends = model.isWebPage && devices.length > 0;
   const blocks = model.pageRows;
@@ -111,7 +109,7 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
         {inRows(actions, columns).map((row, index) => (
           <View key={index} testID="pageMenuActionRow" style={styles.actions}>
             {row.map((action) => (
-              <ActionTile key={action.label} {...action} tileHeight={square ? tileHeight : null} large={large} />
+              <ActionTile key={action.label} {...action} compact={compact} large={large} />
             ))}
           </View>
         ))}
@@ -206,13 +204,13 @@ function BarButton({ icon, label, enabled, onPress }: { icon: SymbolName; label:
   );
 }
 
-function ActionTile({ icon, label, enabled, tileHeight, large, onPress }: Action & { tileHeight: number | null; large: boolean }) {
+function ActionTile({ icon, label, enabled, compact, large, onPress }: Action & { compact: boolean; large: boolean }) {
   const theme = useTheme();
   const ink = usePageMenuInk();
   return (
     <View testID={`pageMenuAction:${label}`} style={styles.action}>
       <PressInPlace label={label} disabled={!enabled} onPress={onPress} grow style={styles.actionPress}>
-        <View style={[styles.tile, tileHeight === null ? styles.tileLarge : { height: tileHeight }, { backgroundColor: ink.cell }]}>
+        <View style={[styles.tile, compact ? styles.tileCompact : styles.tileLarge, { backgroundColor: ink.cell }]}>
           <Symbol name={icon} size={pageMenuCards.tileGlyph} color={enabled ? theme.label : theme.tertiaryLabel} />
         </View>
         <Text
@@ -361,6 +359,7 @@ const styles = StyleSheet.create({
   action: { flex: 1 },
   actionPress: { gap: pageMenuCards.tileLabelGap, alignItems: "stretch" },
   tile: { borderRadius: pageMenuCards.tileRadius, ...smoothCorners, alignItems: "center", justifyContent: "center" },
+  tileCompact: { height: pageMenuCards.tileHeight },
   tileLarge: { minHeight: pageMenuCards.largeTextTileHeight },
   medium: { fontWeight: "500" },
   group: { borderRadius: pageMenuCards.groupRadius, ...smoothCorners, overflow: "hidden" },

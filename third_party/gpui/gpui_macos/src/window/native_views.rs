@@ -451,10 +451,19 @@ impl NativeViews {
             .map(|responder| objc2::rc::Weak::from_retained(&responder));
     }
 
-    fn forget_responder(&mut self, id: NativeViewId) {
-        if let Some(attached) = self.views.iter_mut().find(|attached| attached.id == id) {
+    fn forget_kept_responder(&mut self, id: NativeViewId, declined: *mut AnyObject) -> bool {
+        let Some(attached) = self.views.iter_mut().find(|attached| attached.id == id) else {
+            return false;
+        };
+        let kept = attached
+            .responder
+            .as_ref()
+            .and_then(objc2::rc::Weak::load)
+            .is_some_and(|kept| ptr::eq(Retained::as_ptr(&kept).cast::<AnyObject>(), declined));
+        if kept {
             attached.responder = None;
         }
+        kept
     }
 
     fn input_responder(&self, id: NativeViewId) -> Option<Retained<NSView>> {
@@ -2703,8 +2712,9 @@ pub(super) unsafe fn route_make_first_responder(
                 let views = &mut lock.native_views;
                 let took_input = views.containing(current) == Some(requested);
                 if !took_input {
-                    views.declined = Some(requested);
-                    views.forget_responder(requested);
+                    if !views.forget_kept_responder(requested, responder) {
+                        views.declined = Some(requested);
+                    }
                 } else {
                     views.keep_responder(requested, current);
                     if views.declined == Some(requested) {
@@ -4498,11 +4508,16 @@ mod tests {
             views.keep_responder(id(2), Retained::as_ptr(&page) as *mut AnyObject);
             assert_eq!(views.input_responder(id(1)).as_deref(), Some(&*widget));
 
-            views.forget_responder(id(1));
+            assert!(
+                !views.forget_kept_responder(id(1), Retained::as_ptr(&page) as *mut AnyObject),
+                "the page itself declining is not the kept widget declining"
+            );
+            assert_eq!(views.input_responder(id(1)).as_deref(), Some(&*widget));
+            assert!(views.forget_kept_responder(id(1), widget_ptr));
             assert_eq!(
                 views.input_responder(id(1)).as_deref(),
                 Some(&*page),
-                "a widget that declined keyboard input is not asked again"
+                "a widget that declined keyboard input is forgotten, and the page itself is asked next"
             );
 
             views.keep_responder(id(1), widget_ptr);

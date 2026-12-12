@@ -361,10 +361,12 @@ fn release_superseded(
     if gone.superseded {
         return;
     }
-    for recorded in pages.values_mut() {
-        if recorded.page == gone.page {
-            recorded.superseded = false;
-        }
+    if let Some(newest) = pages
+        .values_mut()
+        .filter(|recorded| recorded.page == gone.page)
+        .max_by_key(|recorded| recorded.recorded_seq)
+    {
+        newest.superseded = false;
     }
 }
 
@@ -1027,6 +1029,8 @@ impl AppCoordinator {
                 }
             } else {
                 let recorded_page = page.clone();
+                bridge.next_visit_seq = bridge.next_visit_seq.wrapping_add(1);
+                let recorded_seq = bridge.next_visit_seq;
                 for (other, recorded) in bridge.recorded_visit_pages.iter_mut() {
                     if *other != tab.id && recorded.page == page {
                         recorded.superseded = true;
@@ -1041,6 +1045,7 @@ impl AppCoordinator {
                         title: title.to_owned(),
                         favicon: favicon.clone(),
                         superseded: false,
+                        recorded_seq,
                         last_meta_at: None,
                         deferred: None,
                         timer_gen: None,

@@ -274,6 +274,7 @@ pub struct RecordedVisit {
     pub title: String,
     pub favicon: Option<String>,
     pub superseded: bool,
+    pub recorded_seq: u64,
     pub last_meta_at: Option<std::time::Instant>,
     pub deferred: Option<DeferredVisitUpdate>,
     pub timer_gen: Option<u64>,
@@ -357,6 +358,7 @@ pub struct Bridge {
     pub icon_urls: HashMap<TabId, String>,
     pub favicon_pages: HashMap<TabId, String>,
     pub recorded_visit_pages: HashMap<TabId, RecordedVisit>,
+    pub next_visit_seq: u64,
     pub next_visit_timer_gen: u64,
     pub theme_stale: HashSet<TabId>,
     pub icons: crate::favicons::IconCache,
@@ -8598,6 +8600,92 @@ mod tests {
             title_of(&app),
             "(2) Inbox",
             "with the newer tab gone the older tab's titles reach History again"
+        );
+    }
+
+    #[test]
+    fn closing_the_newest_of_three_tabs_only_releases_the_next_newest_tab() {
+        use ardia_engine::EngineEvent;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = plain_app();
+        let tab_a = app.active_tab().expect("active tab");
+        let engine_a = app.engine_tab(&tab_a).expect("bound tab a");
+        let state = app.store().snapshot();
+        let window = state.tab(tab_a.as_str()).expect("tab a").window_id.clone();
+        let profile = state.tab(tab_a.as_str()).expect("tab a").profile_id.clone();
+        let engine_profile = state.engine_profile(&profile);
+        let new_tab = |app: &AppCoordinator| {
+            let tab = app
+                .store()
+                .dispatch(Action::NewTab {
+                    window: window.clone(),
+                    tab: ardia_state::actions::NewTab::default(),
+                })
+                .expect("new tab")
+                .tab
+                .expect("tab id");
+            app.reconcile();
+            let engine = app.engine_tab(&tab).expect("bound tab");
+            (tab, engine)
+        };
+        let (tab_b, engine_b) = new_tab(&app);
+        let (tab_c, engine_c) = new_tab(&app);
+        let url = "https://mail.example/inbox/three";
+        let title_of = |app: &AppCoordinator| {
+            app.store()
+                .snapshot()
+                .history
+                .get(&engine_profile)
+                .and_then(|history| history.get(url).map(|entry| entry.title.clone()))
+                .expect("visit")
+        };
+        let visit = |engine_tab, text: &str| {
+            mock.emit(EngineEvent::UrlChanged {
+                tab: engine_tab,
+                url: url.into(),
+            });
+            mock.emit(EngineEvent::TitleChanged {
+                tab: engine_tab,
+                title: text.into(),
+            });
+            app.pump();
+        };
+        let title = |engine_tab, text: &str| {
+            mock.emit(EngineEvent::TitleChanged {
+                tab: engine_tab,
+                title: text.into(),
+            });
+            app.pump();
+        };
+
+        visit(engine_a, "Title A");
+        visit(engine_b, "Title B");
+        visit(engine_c, "Title C");
+        assert_eq!(title_of(&app), "Title C");
+
+        app.clear_recorded_visit(&tab_c);
+        title(engine_a, "Stale A");
+        assert_eq!(
+            title_of(&app),
+            "Title C",
+            "closing C keeps A superseded while B is still open"
+        );
+        title(engine_b, "Title B2");
+        assert_eq!(
+            title_of(&app),
+            "Title B2",
+            "closing C releases only the next newest tab B"
+        );
+        title(engine_a, "Still Stale A");
+        assert_eq!(title_of(&app), "Title B2");
+
+        app.clear_recorded_visit(&tab_b);
+        title(engine_a, "Title A2");
+        assert_eq!(
+            title_of(&app),
+            "Title A2",
+            "closing B releases the remaining tab A"
         );
     }
 }

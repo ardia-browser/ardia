@@ -696,21 +696,6 @@ impl Folder {
             .transpose()
     }
 
-    pub(crate) fn symlink_metadata_at(&self, name: &str) -> io::Result<Option<std::fs::Metadata>> {
-        let Some(file) =
-            absent(self.open_entry_raw(name, fs::FILE_READ_ATTRIBUTES, nt::FILE_OPEN, 0))?
-        else {
-            return Ok(None);
-        };
-        if unsafe { fs::GetFileType(file.as_raw_handle()) } != fs::FILE_TYPE_DISK {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "not a real disk entry",
-            ));
-        }
-        file.metadata().map(Some)
-    }
-
     pub fn regular_size(&self, name: &str) -> io::Result<Option<u64>> {
         Ok(self
             .metadata_at(name)?

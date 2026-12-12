@@ -403,10 +403,12 @@ impl AppCoordinator {
         bridge.webkit.applied_muted.remove(tab);
         bridge.webkit.stores.remove(tab);
         bridge.webkit.finding.remove(tab);
-        bridge.icon_urls.remove(tab);
-        bridge.icon_themes.remove(tab);
-        bridge.favicon_pages.remove(tab);
+        bridge.webkit.reported_urls.remove(tab);
+        bridge.webkit.webkit_sites.remove(tab);
+        bridge.clear_tab_icon(tab);
+        bridge.take_theme_stale(tab);
         drop(bridge);
+        self.clear_recorded_visit(tab);
         self.mark_dirty();
     }
 
@@ -468,14 +470,7 @@ impl AppCoordinator {
         }
         {
             let mut bridge = self.bridge.lock();
-            let book = &mut bridge.webkit;
-            let open = |tab: &TabId| state.tab(tab.as_str()).is_some();
-            book.kept_for_cli.retain(open);
-            book.visits.retain(|tab, _| open(tab));
-            book.documents.retain(|tab, _| open(tab));
-            book.cooling.retain(open);
-            book.pending_moves.retain(|tab, _| open(tab));
-            book.last_moved.retain(|tab, _| open(tab));
+            retain_open_webkit_tabs(&mut bridge.webkit, state);
         }
         page::keep_copied_history(|tab| {
             state.tab(tab.as_str()).is_some()
@@ -2745,6 +2740,28 @@ fn webkit_mute_change(
             .as_deref()
             .is_some_and(|pending| ardia_state::mute::silenced_at(state, listed, pending));
     (applied != Some(wanted)).then_some(wanted)
+}
+
+pub(super) fn retain_open_webkit_tabs(book: &mut WebKitBook, state: &BrowserState) {
+    let open = |tab: &TabId| state.tab(tab.as_str()).is_some();
+    book.offers.retain(|tab, _| open(tab));
+    book.switching.retain(open);
+    book.moving.retain(open);
+    book.kept_for_cli.retain(open);
+    book.visits.retain(|tab, _| open(tab));
+    book.documents.retain(|tab, _| open(tab));
+    book.reported_urls.retain(|tab, _| open(tab));
+    book.probing_video.retain(open);
+    book.visited.retain(|tab, _| open(tab));
+    book.applied_muted.retain(|tab, _| open(tab));
+    book.stores.retain(|tab, _| open(tab));
+    book.finding.retain(|tab, _| open(tab));
+    book.engine_back.retain(|tab, _| open(tab));
+    book.real_can_go_back.retain(|tab, _| open(tab));
+    book.webkit_sites.retain(|tab, _| open(tab));
+    book.cooling.retain(open);
+    book.pending_moves.retain(|tab, _| open(tab));
+    book.last_moved.retain(|tab, _| open(tab));
 }
 
 #[cfg(test)]

@@ -59,28 +59,44 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         Some(&entry.value)
     }
 
-    pub(crate) fn remove(&mut self, key: &K) {
-        if let Some(removed) = self.entries.remove(key) {
-            self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
-        }
+    pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
+        let removed = self.entries.remove(key)?;
+        self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+        Some(removed.value)
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) {
         self.insert_sized(key, value, 0);
     }
 
+    pub(crate) fn insert_evicting(&mut self, key: K, value: V, on_evict: impl FnMut(V)) {
+        self.insert_sized_evicting(key, value, 0, on_evict);
+    }
+
     pub(crate) fn insert_sized(&mut self, key: K, value: V, bytes: usize) {
+        self.insert_sized_evicting(key, value, bytes, |_| {});
+    }
+
+    pub(crate) fn insert_sized_evicting(
+        &mut self,
+        key: K,
+        value: V,
+        bytes: usize,
+        mut on_evict: impl FnMut(V),
+    ) {
         if let Some(previous) = self.entries.remove(&key) {
             self.total_bytes = self.total_bytes.saturating_sub(previous.bytes);
+            on_evict(previous.value);
         }
         if bytes > self.max_bytes {
+            on_evict(value);
             return;
         }
         if self.entries.len() >= self.cap {
-            self.evict_oldest_batch();
+            self.evict_oldest_batch(&mut on_evict);
         }
         if self.total_bytes > self.max_bytes - bytes {
-            self.evict_for_bytes(bytes);
+            self.evict_for_bytes(bytes, &mut on_evict);
         }
         self.clock = self.clock.wrapping_add(1);
         self.total_bytes = self.total_bytes.saturating_add(bytes);
@@ -111,7 +127,7 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         self.clock = 0;
     }
 
-    fn evict_oldest_batch(&mut self) {
+    fn evict_oldest_batch(&mut self, on_evict: &mut impl FnMut(V)) {
         let target_evict = (self.cap / 4).max(1).min(self.entries.len());
         let mut stamps: Vec<(u64, K)> = self
             .entries
@@ -123,11 +139,12 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         for (_, key) in stamps.into_iter().take(target_evict) {
             if let Some(removed) = self.entries.remove(&key) {
                 self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+                on_evict(removed.value);
             }
         }
     }
 
-    fn evict_for_bytes(&mut self, incoming: usize) {
+    fn evict_for_bytes(&mut self, incoming: usize, on_evict: &mut impl FnMut(V)) {
         let max_kept = self.max_bytes - incoming;
         let target = (self.max_bytes - self.max_bytes / 4).min(max_kept);
         let mut stamps: Vec<(u64, K)> = self
@@ -142,6 +159,7 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
             }
             if let Some(removed) = self.entries.remove(&key) {
                 self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+                on_evict(removed.value);
             }
         }
     }

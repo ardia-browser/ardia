@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { latestWins, passwordsAfterRefresh, passwordsCopy, passwordsLeftAfterStop, passwordsLeftByStopAfter, passwordsLeftCopy, passwordsMirroredBucket, passwordsOffered, passwordsReadyLine, passwordsStillOnPhone, passwordsTelemetry, type PasswordsState, whenSettled } from "./passwords.ts";
+import { latestWins, passwordsAfterRefresh, passwordsCopy, passwordsLeftAfterStop, passwordsLeftByStopAfter, passwordsLeftCopy, passwordsMirroredBucket, passwordsOffered, passwordsReadyLine, passwordsStillOnPhone, passwordsTelemetry, passwordsView, type PasswordsState, whenSettled } from "./passwords.ts";
 import { buildRecord, EVENT_FIELDS, recordProblems } from "./telemetrySchema.ts";
 
 test("the mirrored count is sent only as a coarse bucket", () => {
@@ -9,12 +9,20 @@ test("the mirrored count is sent only as a coarse bucket", () => {
   for (const count of [0, 5, 50, 500, 5000]) assert.ok(rule.values.includes(passwordsMirroredBucket(count)));
 });
 
-test("Passwords shows only on a phone that can fill them, with sync on", () => {
+test("Password controls require Sync and confirmed support", () => {
   const ready = { supported: true, providerEnabled: true, count: 3 };
   assert.equal(passwordsOffered(ready, true), true);
   assert.equal(passwordsOffered(ready, false), false);
   assert.equal(passwordsOffered({ ...ready, supported: false }, true), false);
   assert.equal(passwordsOffered(null, true), false);
+  assert.equal(passwordsView(ready, true, true), "ready");
+  assert.equal(passwordsView(ready, false, true), "syncOff");
+  assert.equal(passwordsView(null, false, true), "syncOff");
+  assert.equal(passwordsView({ ...ready, supported: false }, false, false), "syncOff");
+  assert.equal(passwordsView(null, false, false), "syncOff");
+  assert.equal(passwordsView({ ...ready, supported: false }, false, true), "unsupported");
+  assert.equal(passwordsView({ ...ready, supported: false }, true, true), "unsupported");
+  assert.equal(passwordsView(null, true, true), "unread");
 });
 
 test("the ready line counts what the phone can fill, and explains in-app filling while it is off", () => {

@@ -1083,7 +1083,9 @@ impl OnboardingWindowView {
             .unwrap_or_default();
         let profile = self.profile();
         let visits: Vec<(String, u32)> = self
-            .state
+            .host
+            .store()
+            .snapshot()
             .history_of(&profile)
             .map(|h| h.entries().map(|e| (e.url.clone(), e.visits)).collect())
             .unwrap_or_default();

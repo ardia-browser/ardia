@@ -204,6 +204,7 @@ impl SiteSheet {
 
 pub struct SettingsWindowView {
     pub(crate) host: Arc<dyn UiHost>,
+    pub(crate) asked_decorations: gpui::WindowDecorations,
     pub(crate) state: Arc<BrowserState>,
     pub(crate) look: Look,
     app_appearance: Option<ardia_state::settings::Appearance>,
@@ -289,7 +290,7 @@ impl Focusable for SettingsWindowView {
 
 impl SettingsWindowView {
     pub fn new(host: Arc<dyn UiHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let state = host.store().snapshot();
+        let state = crate::store_link::utility_snapshot(host.store());
         crate::scale::sync(&state, cx);
         crate::look::note_window_glass(window);
         let look = Look::new(&state, "", window.appearance());
@@ -396,7 +397,7 @@ impl SettingsWindowView {
         );
         let host_link = HostLink::new(
             host.host_signal(),
-            HostTopics::SYNC | HostTopics::PLUGINS | HostTopics::PEOPLE,
+            HostTopics::SYNC | HostTopics::PLUGINS | HostTopics::PEOPLE | HostTopics::UPDATES,
             window,
             cx,
             Self::on_host_data,
@@ -405,6 +406,9 @@ impl SettingsWindowView {
         let sync_status = host.sync_status();
         let mut view = SettingsWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
+            asked_decorations: crate::window::client_frame::wanted_decorations(
+                state.settings.window_buttons,
+            ),
             host,
             state,
             look,
@@ -1052,7 +1056,7 @@ impl SettingsWindowView {
 
     fn sync(&mut self, topics: Topics, window: &mut Window, cx: &mut Context<Self>) {
         let shown_before = panes::selected_profile(self);
-        self.state = self.host.store().snapshot();
+        self.state = crate::store_link::utility_snapshot(self.host.store());
         crate::settings::general_subpages::follow_filters_profile(self, cx);
         if topics.intersects(Topics::FOCUS)
             && shown_before.is_some()
@@ -1062,6 +1066,11 @@ impl SettingsWindowView {
         }
         self.system.top_tabs = Some(self.shows_top_tabs());
         crate::scale::sync(&self.state, cx);
+        crate::window::client_frame::follow_decorations(
+            self.state.settings.window_buttons,
+            &mut self.asked_decorations,
+            window,
+        );
         self.sync_app_appearance(cx);
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.sync_input_styles(cx);
@@ -1723,7 +1732,7 @@ impl SettingsWindowView {
                     });
                     view.recording = None;
                     view.interceptor = None;
-                    view.state = view.host.store().snapshot();
+                    view.state = crate::store_link::utility_snapshot(view.host.store());
                     if let Some(before) = before
                         && before != view.hide_tabs_keys_here(&id).flatten()
                     {
@@ -2012,7 +2021,7 @@ impl SettingsWindowView {
             }
             "settings:showPluginsFolder" => {
                 if let Some(folder) = self.host.plugin_folder() {
-                    self.host.reveal_path(folder);
+                    self.host.send(crate::HostCommand::RevealPath(folder));
                 }
             }
             other if other.starts_with("settings:pluginOff:") => {
@@ -2789,6 +2798,7 @@ impl SettingsWindowView {
             .children(subpages::sheet(self, cx))
             .children(sync_sheets::sheet(self, cx))
             .child(self.people.clone())
+            .children(crate::window::client_frame::resize_edges(window))
     }
 }
 

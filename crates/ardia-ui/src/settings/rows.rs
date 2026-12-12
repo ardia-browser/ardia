@@ -381,9 +381,9 @@ impl Row {
             | When::Updater
             | When::OfficialPlugins
             | When::OfficialCli
+            | When::NoOfficialCli
             | When::OfficialAi
             | When::GlobalShortcut => true,
-            When::NoOfficialCli => !system.official_cli || settings.cli_control,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -580,7 +580,7 @@ const GLOWS: Options = &[("full", "Full"), ("soft", "Soft"), ("off", "Off")];
 const WINDOW_BUTTONS: Options = &[
     ("native", "Native"),
     ("trafficLights", "Traffic lights"),
-    ("hidden", "Hidden"),
+    ("hidden", "From the desktop"),
 ];
 const SELECTED_TOP_APP: Options = &[
     ("ring", "Ring"),
@@ -1101,8 +1101,8 @@ pub const ROWS: &[Row] = &[
         .says("How round tab corners are. 10 pt is Dia's.")
         .keys("corner corners radius rounded round square tab shape tab corners rounded tabs pill"),
     row("appearance.windowButtons", Appearance, "Window buttons", "Window buttons", Popup("windowButtons", WINDOW_BUTTONS))
-        .says("Minimize, maximize and close at the top right, traffic lights at the top left, or none for tiling window managers.")
-        .keys("window controls title bar titlebar close button minimize maximize traffic lights gnome kde native decorations linux hidden none tiling i3 sway hyprland button layout desktop")
+        .says("Ardia's own minimize, maximize and close at the top right, traffic lights at the top left, or the desktop's own title bar and buttons where the desktop draws them.")
+        .keys("window controls title bar titlebar close button minimize maximize traffic lights gnome kde native decorations linux hidden none tiling i3 sway hyprland button layout desktop system frame client side server side")
         .when(When::WindowButtons, ""),
     row("automations.calendarAccess", Automations, "Calendar", "Calendar access", Note)
         .keys("connect calendar google calendar outlook icloud")
@@ -1938,32 +1938,29 @@ mod tests {
     }
 
     #[test]
-    fn the_control_switch_only_shows_where_the_command_line_plugin_is_not_offered() {
-        let settings = Settings::default();
+    fn the_control_switch_stays_available_until_command_line_is_installed() {
+        let on = Settings::default();
+        let off = Settings {
+            cli_control: false,
+            ..Settings::default()
+        };
         let control = row("advanced.programControl");
         let linux = linux_system();
         assert!(linux.official_cli);
-        assert!(!control.shown_in(&settings, &linux));
-        assert!(!found_by_title(control, &settings, &linux));
+        assert!(control.shown_in(&on, &linux));
+        assert!(control.shown_in(&off, &linux));
+        assert!(found_by_title(control, &off, &linux));
         let windows = windows_system();
         assert!(!windows.official_cli);
-        assert!(control.shown_in(&settings, &windows));
-        let on = Settings {
-            cli_control: true,
-            ..Settings::default()
-        };
-        assert!(
-            control.shown_in(&on, &linux),
-            "control left on without Command Line keeps its switch so it can be turned off"
-        );
+        assert!(control.shown_in(&off, &windows));
         let installed = System {
             official_cli_installed: true,
             ..linux
         };
         assert!(!control.shown_in(&on, &installed));
-        assert!(!control.shown_in(&settings, &installed));
+        assert!(!control.shown_in(&off, &installed));
         assert!(
-            search_in("let programs control ardia", &settings, &linux)
+            search_in("let programs control ardia", &off, &linux)
                 .iter()
                 .any(|hit| hit.id == "plugins.cli"),
             "searching for the old switch finds the Command Line plugin"

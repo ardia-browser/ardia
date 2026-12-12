@@ -14,12 +14,12 @@ use ardia_engine::{
 };
 use ardia_state::windows::{Toast, ToastKind};
 use ardia_state::{Action, ProfileId, TabId};
-use ardia_ui::UiHost as _;
 use ardia_ui::host_data::HostTopics;
 use ardia_ui::site::model::{
     BlockerList, BlockerStats, ContentBlockerCommand, ContentBlockerView, HiddenElement,
     HiddenList, covers_host, hiding_host, parse_hiding_filter,
 };
+use ardia_ui::{HostCommand, UiHost as _};
 use futures::channel::oneshot;
 use serde_json::{Value, json};
 
@@ -1246,7 +1246,7 @@ impl AppCoordinator {
                     },
                 });
             } else {
-                me.reload(tab, false);
+                me.send(HostCommand::Reload(tab, false));
             }
         });
     }
@@ -1487,7 +1487,7 @@ impl AppCoordinator {
                 && self.saved_engine_profile(&tab.profile_id) == saved
                 && self.engine_tab(&tab.id).is_some()
             {
-                self.reload(tab.id.clone(), false);
+                self.send(HostCommand::Reload(tab.id.clone(), false));
             }
         }
     }
@@ -1541,7 +1541,7 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("element_picker_context_menu_starts");
         }
         if self.reader_status(tab).active {
-            self.toggle_reader(tab.clone());
+            self.send(HostCommand::ToggleReader(tab.clone()));
         }
         let Some(document) = self.picker_document(tab) else {
             return;
@@ -1778,6 +1778,29 @@ fn note_blocker_write(adds_list: bool, removes_list: bool, result: &Result<Value
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_app_hands_its_blocker_view_to_the_site_menu_and_settings() {
+        use ardia_engine::MockBrowserEngine;
+        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let engine = Arc::new(MockBrowserEngine::started());
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        let view = ContentBlockerView {
+            enabled: true,
+            ..ContentBlockerView::default()
+        };
+        app.bridge.lock().blocker.view = Some(view.clone());
+        assert_eq!(
+            ardia_ui::host::UiHost::content_blocker(app.as_ref()),
+            Some(view)
+        );
+    }
 
     #[test]
     fn a_loaded_profile_inherits_blocker_settings_under_an_expired_socket_ticket() {

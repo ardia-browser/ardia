@@ -412,10 +412,16 @@ impl Manager {
             .plugins
             .lock()
             .get(name)
-            .map(|entry| entry.problems.clone())
+            .map(super::Entry::problems)
             .unwrap_or_default();
         if !self.intact_cached(name, &receipt) && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
             problems.push(TAMPERED_OFFICIAL.to_owned());
+        }
+        if !running
+            && problems.is_empty()
+            && let Some(reason) = self.start_problem(name)
+        {
+            problems.push(reason.to_owned());
         }
         Some(PluginDetail {
             name: name.to_owned(),
@@ -482,23 +488,16 @@ impl Manager {
         if self.owns_official(id) {
             return None;
         }
-        let (found, running, mut problems) = {
+        let (found, running, problems) = {
             let plugins = self.plugins.lock();
             let entry = plugins.get(id)?;
             (
                 entry.found.clone(),
                 entry.running.is_some(),
-                entry.problems.clone(),
+                entry.problems(),
             )
         };
         let manifest = found.manifest.as_ref().ok();
-        if let Err(broken) = &found.manifest {
-            for problem in broken {
-                if !problems.contains(problem) {
-                    problems.push(problem.clone());
-                }
-            }
-        }
         let grants = self.book.lock().get(id).cloned();
         let enabled = manifest
             .zip(grants.as_ref())
@@ -598,10 +597,14 @@ impl Manager {
         name: &str,
         reviewed: Option<&str>,
     ) -> bool {
-        let Some(receipt) = self.official_receipt(name) else {
-            return false;
+        let reason = match self.official_receipt(name) {
+            None => Some(official::NOT_OURS),
+            Some(receipt) if !self.intact_cached(name, &receipt) => Some(TAMPERED_OFFICIAL),
+            Some(_) if self.refuses_in_safe_mode() => Some(super::super::safe_mode::SAFE_MODE_ON),
+            Some(_) => None,
         };
-        if !self.intact_cached(name, &receipt) || self.refuses_in_safe_mode() {
+        if let Some(reason) = reason {
+            log::warn!(target: "ardia_app::plugins::v3", "{name} didn't turn on: {reason}");
             return false;
         }
         self.turn_on_with_access(name, reviewed)

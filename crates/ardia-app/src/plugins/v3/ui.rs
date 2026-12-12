@@ -342,12 +342,13 @@ impl UiState {
                 }
             }
             UiOp::ReadClipboard(reply) => {
-                let text = if self.isolated_clipboard {
-                    self.clipboard.clone()
+                if self.isolated_clipboard {
+                    reply.resolve(self.clipboard.clone().map_or(Value::Null, Value::String));
                 } else {
-                    cx.read_from_clipboard().and_then(|item| item.text())
-                };
-                reply.resolve(text.map_or(Value::Null, Value::String));
+                    ardia_ui::primitives::text_input::read_clipboard_text(cx, move |text, _| {
+                        reply.resolve(text.map_or(Value::Null, Value::String));
+                    });
+                }
             }
             UiOp::WriteClipboard(text, reply) => {
                 if text.len() > MAX_CLIPBOARD_BYTES {

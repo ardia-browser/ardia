@@ -1,22 +1,27 @@
+import { Platform } from "react-native";
 import { trayMaxHeight } from "../../lib/trayMotion";
 import { GLASS_SHEET_TOP_GAP } from "../../lib/sheetFrame";
 import { browseLayout, capsule, controlSize, floatingBarLayout, floatingPanelLayout, font, glyphSlot, space, stroke } from "../ui/tokens";
+
+const FIELD_TEXT_INSET = Platform.OS === "ios" ? 3 : 0;
+const FIELD_LEADING = space.xl;
+const FIELD_EDGE = stroke.chrome;
 
 export const searchPanel = {
   fieldHeight: browseLayout.searchFieldHeight,
   accessorySlot: controlSize.hitTarget,
   fieldInset: space.l,
   dockGap: space.s,
-  fieldLeading: space.xl,
+  fieldLeading: FIELD_LEADING,
   fieldTrailing: space.s,
-  fieldEdge: stroke.chrome,
+  fieldEdge: FIELD_EDGE,
   maxTextScale: floatingBarLayout.maxTextScale,
   rowsTop: 5,
   rowPitch: 51,
   rowsShown: 4,
   bottom: space.l,
   rowInset: space.l,
-  rowLeading: 10,
+  rowLeading: FIELD_EDGE + FIELD_LEADING + FIELD_TEXT_INSET,
   rowTrailing: 10,
   iconSlot: glyphSlot.field,
   iconGap: 9,

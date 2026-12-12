@@ -600,6 +600,12 @@ pub enum Action {
         title: String,
         favicon: Option<String>,
     },
+    UpdateVisit {
+        profile: ProfileId,
+        url: String,
+        title: String,
+        favicon: Option<String>,
+    },
     RemoveHistory {
         profile: ProfileId,
         url: String,

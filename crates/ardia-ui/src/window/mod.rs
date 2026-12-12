@@ -5,6 +5,7 @@ pub mod caption_buttons;
 pub mod capture;
 pub mod chrome;
 pub mod chrome_look;
+pub mod client_frame;
 pub mod command_home;
 pub mod commands;
 pub mod dock_rails;

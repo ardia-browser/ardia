@@ -841,7 +841,7 @@ pub fn effects_msgs(
             .unwrap_or_default(),
         SwipeCommit::Step(HistoryDirection::Forward) => vec![Msg::Forward(tab)],
         SwipeCommit::Offset(offset) => {
-            host.go_to_offset(tab, offset);
+            host.send(crate::HostCommand::GoToOffset(tab, offset));
             Vec::new()
         }
     }

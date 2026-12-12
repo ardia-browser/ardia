@@ -100,7 +100,11 @@ pub fn open_url(
         OpenMode::Window => {
             open_window(host, window, url, false);
         }
-        OpenMode::Current => host.navigate(window.clone(), current.clone(), url.to_owned()),
+        OpenMode::Current => host.send(crate::HostCommand::Navigate(
+            window.clone(),
+            current.clone(),
+            url.to_owned(),
+        )),
         OpenMode::Split => {
             let opened = host.store().dispatch(Action::OpenSplitPane {
                 window: window.clone(),

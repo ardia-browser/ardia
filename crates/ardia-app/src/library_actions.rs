@@ -1403,6 +1403,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_archive_is_revealed_only_after_its_open_answers_yes() {
+        let _sharing = crate::telemetry::test_client::start(true);
+        for answer in [true, false] {
+            let reveals = std::cell::Cell::new(0);
+            let (answered, waiting) = futures::channel::oneshot::channel::<bool>();
+            let mut opening = Box::pin(open_download_with(
+                "/d/Report.zip",
+                |_| async move { waiting.await.unwrap_or(false) },
+                |_| reveals.set(reveals.get() + 1),
+            ));
+            assert_eq!(futures::FutureExt::now_or_never(&mut opening), None);
+            assert_eq!(reveals.get(), 0, "Finder waits while the open is pending");
+            answered.send(answer).expect("the open is still waiting");
+            assert_eq!(futures::executor::block_on(opening), answer);
+            assert_eq!(
+                reveals.get(),
+                usize::from(answer),
+                "revealed once after a yes, never after a no"
+            );
+        }
+    }
+
     use super::*;
 
     fn downloads_app(launch: &str) -> (Arc<AppCoordinator>, Arc<ardia_engine::MockBrowserEngine>) {
@@ -1492,7 +1515,11 @@ mod tests {
                 },
             });
             app.pump();
-            app.resolve_permission(id.into(), PermissionResult::Accept, false);
+            app.send(ardia_ui::HostCommand::ResolvePermission {
+                request: id.into(),
+                result: PermissionResult::Accept,
+                remember: false,
+            });
             app.pump();
         };
         let later = || ardia_state::store::now_ms() as f64 + FOLLOW_UP_MS + 1.0;

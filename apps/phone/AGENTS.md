@@ -41,12 +41,11 @@ On iPhone, missing on Android:
 | Downloads ask first (`Download “name”?` with View or Cancel, and Download) | Android still starts a page's download straight away |
 | A certificate error offers Show Details and Visit Website, which lets that host, port and certificate through for the session | Android cancels every certificate error and shows only Try Again |
 | A long press on a link shows a live preview of the page above the menu | Android shows the menu only |
-| The page runs under the status bar and the bottom bar, with UIKit's soft scroll edge under each and no tone strip | the page stops at the bars and the page view paints the bands they cover in the bars' colours (`obscuredColors`); WebView has no `obscuredContentInsets` and no scroll edge effect |
+| The page runs under the status bar and the bottom bar, with UIKit's soft scroll edge under the status bar and no tone strip | the page stops at the bars and the page view paints the bands they cover in the bars' colours (`obscuredColors`); WebView has no `obscuredContentInsets` and no scroll edge effect |
 | Pull to refresh ends when the reload commits, with the system's grey spinner | the spinner waits for the load to finish, with an 8 s fallback (`pull_refresh_timeouts`), in the accent blue |
-| The page loading line in the address capsule is driven natively from the web view, so it starts and finishes on time while JavaScript is busy | the same line is drawn on the UI thread, but its start and finish reach it through the JS thread's page state, so under JS load they can land late |
 | Grid tiles zoom open into the page and the page zooms back into its tile | the grid cuts to the page and back (`tabSwitchCuts()`), like the Android stack |
 | Grid tiles reorder by dragging, and drag out to other apps as links | grid order follows tab position, with no drag; long press opens the menu |
-| Page menu system switches, adjustable Page Zoom stepper, and Site Settings pushed inside the sheet ([#8608](https://github.com/ardia-browser/ardia/issues/8608)) | drawn switches and separate zoom buttons, with Site Settings swapping in place |
+| Page menu system switches and adjustable Page Zoom stepper ([#8608](https://github.com/ardia-browser/ardia/issues/8608)) | drawn switches and separate zoom buttons |
 
 On Android, missing on iPhone:
 

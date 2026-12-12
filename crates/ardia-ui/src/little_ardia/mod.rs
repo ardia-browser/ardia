@@ -14,7 +14,7 @@ use gpui::{
 
 use crate::content::toolbar::is_new_tab_page;
 use crate::content::web_slot::{PageSlots, SlotCorners, web_slot};
-use crate::host::UiHost;
+use crate::host::{HostCommand, UiHost};
 use crate::keybindings::{Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
@@ -88,6 +88,7 @@ fn runs_in_the_app(id: &str) -> bool {
 
 pub struct LittleArdiaWindowView {
     pub(crate) host: Arc<dyn UiHost>,
+    pub(crate) asked_decorations: gpui::WindowDecorations,
     pub(crate) window_id: WindowId,
     pub(crate) state: Arc<BrowserState>,
     pub(crate) look: Look,
@@ -188,6 +189,9 @@ impl LittleArdiaWindowView {
         });
         let mut view = LittleArdiaWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
+            asked_decorations: crate::window::client_frame::wanted_decorations(
+                state.settings.window_buttons,
+            ),
             host,
             window_id,
             state,
@@ -269,11 +273,17 @@ impl LittleArdiaWindowView {
         }
         self.state = self.host.store().snapshot();
         crate::scale::sync(&self.state, cx);
+        crate::window::client_frame::follow_decorations(
+            self.state.settings.window_buttons,
+            &mut self.asked_decorations,
+            window,
+        );
         let Some(little) = self.state.window(self.window_id.as_str()).cloned() else {
             self.release(cx);
             window.remove_window();
             return;
         };
+        self.sync_find(&little, cx);
         self.schedule_toasts(cx);
         let full_page = self
             .state
@@ -525,7 +535,7 @@ impl LittleArdiaWindowView {
                     .active_tab(self.window_id.as_str())
                     .map(|t| t.id.clone())
                 {
-                    self.host.run_bookmarklet(tab, url);
+                    self.host.send(HostCommand::RunBookmarklet(tab, url));
                 }
             }
             Outcome::Command(id) => {
@@ -553,7 +563,8 @@ impl LittleArdiaWindowView {
             .map(|t| t.id.clone())
             && !target.is_empty()
         {
-            self.host.navigate(self.window_id.clone(), tab, target);
+            self.host
+                .send(HostCommand::Navigate(self.window_id.clone(), tab, target));
         }
         self.sync(Topics::ALL, window, cx);
     }
@@ -754,10 +765,19 @@ impl LittleArdiaWindowView {
                 self.menu = menu;
                 cx.notify();
             }
+            Msg::RefineMenu { open, into } => {
+                if self.menu.as_ref() == Some(&open) {
+                    self.menu = Some(into);
+                    cx.notify();
+                }
+            }
             Msg::Command(id) => self.run_command(&id, window, cx),
             Msg::Find(find) | Msg::FindIn(_, find) => self.find(find, window, cx),
             Msg::Site(msg) => self.site_msg(msg, window, cx),
-            Msg::Navigate { tab, input } => self.host.navigate(self.window_id.clone(), tab, input),
+            Msg::Navigate { tab, input } => {
+                self.host
+                    .send(HostCommand::Navigate(self.window_id.clone(), tab, input))
+            }
             Msg::DismissToast(id) => self.dismiss_toast(id),
             Msg::ToastHeld { id, by, held } => {
                 if held {
@@ -775,7 +795,7 @@ impl LittleArdiaWindowView {
             Msg::ToastAction { id, command } => {
                 self.dismiss_toast(id);
                 match crate::popovers::toast::reveal_target(&command) {
-                    Some(path) => self.host.reveal_path(path.to_owned()),
+                    Some(path) => self.host.send(HostCommand::RevealPath(path.to_owned())),
                     None if self.host.toast_command(&command) => {}
                     None => self.run_command(&command, window, cx),
                 }
@@ -851,25 +871,26 @@ impl LittleArdiaWindowView {
             "copyUrl" => self.copy_url(cx),
             "reload" | "forceReload" => {
                 if let Some(tab) = tab {
-                    self.host.reload(tab, id == "forceReload");
+                    self.host
+                        .send(HostCommand::Reload(tab, id == "forceReload"));
                 }
             }
             "back" => {
                 if let Some(tab) = tab {
-                    self.host.go_back(tab);
+                    self.host.send(HostCommand::GoBack(tab));
                 }
             }
             "forward" => {
                 if let Some(tab) = tab {
-                    self.host.go_forward(tab);
+                    self.host.send(HostCommand::GoForward(tab));
                 }
             }
             "zoomIn" | "zoomOut" | "zoomReset" => {
                 if let Some(tab) = tab {
                     match id {
-                        "zoomIn" => self.host.zoom_step(tab, 1),
-                        "zoomOut" => self.host.zoom_step(tab, -1),
-                        _ => self.host.zoom_step(tab, 0),
+                        "zoomIn" => self.host.send(HostCommand::ZoomStep(tab, 1)),
+                        "zoomOut" => self.host.send(HostCommand::ZoomStep(tab, -1)),
+                        _ => self.host.send(HostCommand::ZoomStep(tab, 0)),
                     }
                 }
             }
@@ -1083,6 +1104,7 @@ impl LittleArdiaWindowView {
     ) {
         if topics.contains(crate::host_data::HostTopics::PAGE) {
             self.on_page_swipes(window, cx);
+            self.redraw_for_replace_note(cx);
         }
         if topics.contains(crate::host_data::HostTopics::SITE) {
             cx.notify();
@@ -1517,14 +1539,20 @@ impl LittleArdiaWindowView {
             ),
             None => div().into_any_element(),
         };
-        let find_layer = active.as_ref().and_then(|tab| {
-            find::little_find_bar(
-                &chrome,
-                &self.find,
-                tab,
-                crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
-            )
-        });
+        let mut toast_layer = crate::popovers::toast::toasts(&chrome, card, &self.toast_stack);
+        let find_layer = active
+            .as_ref()
+            .filter(|tab| tab.live.find.open && !tab.url.is_empty())
+            .map(|tab| {
+                let toasts = toast_layer
+                    .take()
+                    .zip(shown_toasts.last())
+                    .map(|(stack, last)| {
+                        let slide = self.toast_stack.offset(last.id, now);
+                        find::toasts_under_find(stack, slide, swipe_alpha)
+                    });
+                find::little_find_bar(&chrome, &self.find, tab, card, toasts)
+            });
         let prompt_layer = active.as_ref().and_then(|tab| {
             crate::site::render::page_layer(
                 &chrome,
@@ -1536,14 +1564,6 @@ impl LittleArdiaWindowView {
             )
         });
         self.prompts_drawn = prompt_layer.is_some();
-        let toast_layer = crate::popovers::toast::toasts(
-            &chrome,
-            find::toast_room(
-                active.as_deref(),
-                crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
-            ),
-            &self.toast_stack,
-        );
         let history_menu = self.history_menu.render_history_under(
             &chrome,
             crate::window::layout::Rect::new(0.0, card.y, width, card.h),
@@ -1666,6 +1686,7 @@ impl LittleArdiaWindowView {
             .when_some(panel_layer, |this, layer| {
                 this.child(deferred(layer).with_priority(2))
             })
+            .children(crate::window::client_frame::resize_edges(window))
             .into_any_element()
     }
 }
@@ -1856,15 +1877,9 @@ fn little_bar(
                             let menu_tab = tab.id.clone();
                             this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                                 cx.stop_propagation();
-                                let paste = cx
-                                    .read_from_clipboard()
-                                    .and_then(|item| item.text())
-                                    .and_then(|text| ardia_state::omnibox::classify_paste(&text));
-                                emit.send(
-                                    Msg::Menu(Some((
-                                        crate::msg::MenuTarget::UrlBar(menu_tab.clone(), paste),
-                                        event.position,
-                                    ))),
+                                emit.open_url_bar_menu(
+                                    menu_tab.clone(),
+                                    event.position,
                                     window,
                                     cx,
                                 );

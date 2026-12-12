@@ -917,7 +917,12 @@ mostly a coincidence: the 0.2.48 rise came from the sign-in carry's whole-jar `N
 run on the main thread right after the same tab changes that schedule a save.
 
 `app_freeze` (sharing on, and only for a freeze whose consent epoch at its start is still current): `freeze_thread`,
-`freeze_duration` (400ms_1s … over_30s), `freeze_ms`, `input_wait_ms`, `gc_ms`, `gc_count`, `heap_mb_floor`,
+`freeze_duration` (400ms_1s … over_30s), `freeze_ms`, `freeze_ongoing` (true on the report the watchdog sends while
+the main thread is still stuck 10 s in, persisted and flushed at once so a hang that is force quit still arrives on the
+next launch; at most 2 a session, apart from the 5 below; false on the report sent when a freeze ends, which a freeze
+that was reported live still sends if it does end, so count `freeze_ongoing` = false for finished freezes, as the
+dashboard's freeze count, freeze length and daily freezes do; its Freezes card keeps both, to show where a hang that
+never ended was stuck), `input_wait_ms`, `gc_ms`, `gc_count`, `heap_mb_floor`,
 `activity`, `js_activity` (main-thread freezes: the JS-only job alongside), `tabs_floor`, `windows`, `sync_on`, `layout`, `action_in_flight` (the journeys' pending new tab, switch,
 navigation or launch), `memory_pressure`, `thermal`, `on_battery`, `uptime`, `signature` (`sig_` and the FNV-1a, in hex, of the top three frames
 from our own images), `samples`, `freeze_frames`/`freeze_images` in the crash reports' shape, and `freeze_system_cache` (the

@@ -273,10 +273,9 @@ fn a_personal_manifest_3_plugin_gets_its_commands_from_the_bar_shortcuts_and_the
             .collect();
         assert_eq!(ours, vec![(ACTION, TITLE)], "the command bar lists it");
         assert!(
-            bar::actions(true, cx).is_empty(),
-            "a plugin without private-window access stays out of private windows"
+            !bar::actions(true, cx).is_empty(),
+            "an enabled plugin's commands also reach private windows"
         );
-        assert!(!bar::run_action(ACTION, true, cx));
         assert!(bar::run_action(ACTION, false, cx));
     });
     world.wait_until(cx, &state, ID, "command", json!("youtube-summary.active#1"));
@@ -374,9 +373,9 @@ fn a_personal_manifest_3_plugin_gets_its_commands_from_the_bar_shortcuts_and_the
         window: private.clone(),
     });
     assert_eq!(
-        run(json!({ "command": COMMAND })).map_err(|(code, _)| code),
-        Err("refused"),
-        "a plugin without private-window access isn't run while a private window is in front"
+        run(json!({ "command": COMMAND })),
+        Ok(json!({ "ok": true, "plugin": ID })),
+        "an enabled plugin runs commands even while a private window is in front"
     );
     let mut forged = (*app.store().snapshot()).clone();
     let windows = Arc::make_mut(&mut forged.windows);
@@ -466,10 +465,11 @@ command.on((event) => set("command", event.command));
         assert_eq!(
             ids,
             vec![
+                "plugin:deaf/deaf.run".to_owned(),
                 "plugin:first/shared.run".to_owned(),
                 "plugin:second/shared.run".to_owned()
             ],
-            "a plugin that can't hear commands lists none"
+            "all enabled plugins list their declared commands"
         );
         assert!(bar::run_action("plugin:second/shared.run", false, cx));
     });
@@ -482,10 +482,10 @@ command.on((event) => set("command", event.command));
             "plugin:second/shared.run".into()
         ])
     );
-    assert_eq!(
+    assert!(matches!(
         world.manager.resolve_declared("deaf.run"),
-        Resolved::Unknown
-    );
+        Resolved::Found(found) if found.plugin == "deaf" && found.command == "deaf.run"
+    ));
     let first = match world.manager.resolve_declared("plugin:first/shared.run") {
         Resolved::Found(found) => found,
         other => panic!("first resolves to {other:?}"),
@@ -515,8 +515,15 @@ command.on((event) => set("command", event.command));
     assert!(world.manager.disable("second"));
     world.apply(cx, &state);
     cx.update(|cx| {
-        let ids: Vec<String> = bar::actions(false, cx).into_iter().map(|a| a.id).collect();
-        assert_eq!(ids, vec!["plugin:first/shared.run".to_owned()]);
+        let mut ids: Vec<String> = bar::actions(false, cx).into_iter().map(|a| a.id).collect();
+        ids.sort();
+        assert_eq!(
+            ids,
+            vec![
+                "plugin:deaf/deaf.run".to_owned(),
+                "plugin:first/shared.run".to_owned()
+            ]
+        );
     });
     world.manager.shutdown();
 }

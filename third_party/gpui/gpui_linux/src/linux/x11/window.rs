@@ -2009,6 +2009,14 @@ impl PlatformWindow for X11Window {
         self.0.native_views.set_focused_callback(callback);
     }
 
+    fn routes_native_view_input(&self) -> bool {
+        self.0.native_views.routes_input()
+    }
+
+    fn set_native_view_input(&self, steps: &[gpui::NativeViewInputStep]) {
+        self.0.native_views.set_input(steps);
+    }
+
     fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
         let full_scene = scene.scene();
         crate::fast::composition::x11::draw_composed(self, scene);

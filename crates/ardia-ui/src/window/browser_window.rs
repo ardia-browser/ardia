@@ -21,12 +21,12 @@ use gpui::{
 };
 
 use crate::chrome_slots::{Portal, SlotId};
-use crate::content::find_bar::find_bar;
+use crate::content::find_bar::{find_bar, fit_split_finds};
 use crate::content::peek_overlay::peek_overlay;
 use crate::content::split_view::{pane_rects, resized, split_view};
 use crate::content::toolbar::{is_new_tab_page, shows_extension_new_tab_page};
 use crate::content::web_slot::{PageSlots, SlotCorners, docked_corners, placeholder, web_slot};
-use crate::host::UiHost;
+use crate::host::{HostCommand, UiHost};
 use crate::host_data::{HostLink, HostTopics};
 use crate::keybindings::{self, Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
@@ -113,6 +113,7 @@ pub struct SidebarResizeDrag;
 
 pub struct BrowserWindowView {
     pub(crate) host: Arc<dyn UiHost>,
+    pub(crate) asked_decorations: gpui::WindowDecorations,
     pub(crate) window_id: WindowId,
     pub(crate) state: Arc<BrowserState>,
     pub(crate) look: Look,
@@ -172,7 +173,7 @@ pub struct BrowserWindowView {
     sidebar_state: Option<(Arc<BrowserState>, Rc<Sections>)>,
     applied_revision: u64,
     gpui_window: gpui::WindowId,
-    focus_watch: HashMap<usize, Subscription>,
+    focus_watch: HashMap<TabId, (gpui::NativeViewId, Subscription)>,
     mounted_viewports: Vec<TabId>,
     stock_attached: Vec<TabId>,
     focused_viewport: Option<(TabId, Option<TabId>)>,
@@ -183,7 +184,7 @@ pub struct BrowserWindowView {
     last_bar: Option<CommandBarState>,
     fresh_tab: Option<crate::window::fresh_tab::FreshTab>,
     find_tab: Option<TabId>,
-    replace_drafts: crate::content::find_bar::ReplaceDrafts,
+    find_memory: crate::content::find_bar::FindMemory,
     synced: Option<(
         Arc<ardia_state::settings::Settings>,
         Arc<Vec<ProfileId>>,
@@ -514,6 +515,9 @@ impl BrowserWindowView {
         });
         let mut view = BrowserWindowView {
             host,
+            asked_decorations: crate::window::client_frame::wanted_decorations(
+                state.settings.window_buttons,
+            ),
             window_id,
             state: Arc::clone(&state),
             look,
@@ -587,7 +591,7 @@ impl BrowserWindowView {
             last_bar: None,
             fresh_tab: None,
             find_tab: None,
-            replace_drafts: Default::default(),
+            find_memory: Default::default(),
             page_full_screen: Default::default(),
             full_screen_counts: Default::default(),
             peek_focus: None,
@@ -1037,6 +1041,11 @@ impl BrowserWindowView {
             }
         }
         crate::scale::sync(&self.state, cx);
+        crate::window::client_frame::follow_decorations(
+            self.state.settings.window_buttons,
+            &mut self.asked_decorations,
+            window,
+        );
         self.sync_app_appearance(cx);
         let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
             self.release(cx);
@@ -1209,13 +1218,7 @@ impl BrowserWindowView {
         self.drop_switch_hold_that_lost_its_outgoing(cx);
         self.warmed_pages
             .retain(|tab, _| state.tab(tab.as_str()).is_some_and(|t| t.window_id == own));
-        let attached: Vec<usize> = self
-            .natives
-            .attached()
-            .map(|(_, pointer)| pointer)
-            .collect();
-        self.focus_watch
-            .retain(|pointer, _| attached.contains(pointer));
+        self.forget_page_watches_without_a_view();
         self.sync_shortcuts(cx);
         self.schedule_toasts(&browser.chrome.toasts, cx);
         if let Some(rename) = &self.ui.rename {
@@ -1325,23 +1328,23 @@ impl BrowserWindowView {
     ) -> AnyElement {
         let replace = crate::content::find_bar::ReplaceRow {
             input: &self.replace_input,
-            draft: self.replace_drafts.draft(&tab.id),
+            draft: self.find_memory.draft(&tab.id),
             note: self.host.replace_note(&tab.id),
         };
         find_bar(
             chrome,
-            crate::content::find_bar::FindPane {
-                tab: &tab.id,
+            self.find_memory.pane(
+                &tab.id,
                 rect,
                 corner_plate,
-                input: live.then_some(&self.find_input),
-            },
+                live.then_some(&self.find_input),
+            ),
             &tab.live.find,
             Some(replace),
         )
     }
 
-    fn sync_replace_drafts(&mut self, cx: &mut Context<Self>) {
+    fn sync_find(&mut self, cx: &mut Context<Self>) {
         let shown: Vec<TabId> = self
             .find_panes()
             .into_iter()
@@ -1353,14 +1356,10 @@ impl BrowserWindowView {
             .map(|tab| tab.id.clone())
             .filter(|tab| shown.contains(tab));
         let text = self.replace_input.read(cx).text().to_owned();
-        if let Some(next) = self.replace_drafts.sync(&text, live.as_ref(), &shown) {
+        if let Some(next) = self.find_memory.sync(&self.state, &text, live, &shown) {
             self.replace_input
                 .update(cx, |input, cx| input.set_text(next, false, cx));
         }
-    }
-
-    fn sync_find(&mut self, cx: &mut Context<Self>) {
-        self.sync_replace_drafts(cx);
         let Some(active) = self.find_target() else {
             return;
         };
@@ -1787,7 +1786,7 @@ impl BrowserWindowView {
                     cx,
                 );
                 match crate::popovers::toast::reveal_target(&command) {
-                    Some(path) => self.host.reveal_path(path.to_owned()),
+                    Some(path) => self.host.send(HostCommand::RevealPath(path.to_owned())),
                     None if self.host.toast_command(&command) => {}
                     None => self.run_command(&command, window, cx),
                 }
@@ -1821,6 +1820,12 @@ impl BrowserWindowView {
                 }
                 self.ui.menu = menu;
                 cx.notify();
+            }
+            Msg::RefineMenu { open, into } => {
+                if self.ui.menu.as_ref() == Some(&open) {
+                    self.ui.menu = Some(into);
+                    cx.notify();
+                }
             }
             Msg::NativeMenuClosed => self.retry_commit_refocus_after_menu(window, cx),
             Msg::EditPinnedUrl(tab) => {
@@ -2540,7 +2545,8 @@ impl BrowserWindowView {
             Destination::NewTab | Destination::Group(_) => None,
         };
         if let Some(tab) = target {
-            self.host.navigate(self.window_id.clone(), tab, input);
+            self.host
+                .send(HostCommand::Navigate(self.window_id.clone(), tab, input));
             self.on_store(Topics::ALL, window, cx);
             return;
         }
@@ -2633,9 +2639,14 @@ impl BrowserWindowView {
                     window,
                     cx,
                 );
+                self.find_memory.reveal_query(&tab);
                 if !query.is_empty() {
                     self.find_tab = Some(tab.clone());
-                    self.host.find_in_page(tab, query.clone(), true);
+                    self.host.send(HostCommand::FindInPage {
+                        tab,
+                        query: query.clone(),
+                        forward: true,
+                    });
                 }
                 let style = self.find_style();
                 self.replace_input
@@ -2647,7 +2658,7 @@ impl BrowserWindowView {
                 crate::primitives::text_input::focus_input(&self.find_input, window, cx);
             }
             FindMsg::Close => {
-                self.host.stop_finding(tab.clone());
+                self.host.send(HostCommand::StopFinding(tab.clone()));
                 self.dispatch(
                     Action::SetFind {
                         tab,
@@ -2666,8 +2677,12 @@ impl BrowserWindowView {
             FindMsg::Replace { all } => {
                 if !state.query.is_empty() {
                     let replacement = self.replace_input.read(cx).text().to_owned();
-                    self.host
-                        .replace_in_page(tab, state.query, replacement, all);
+                    self.host.send(HostCommand::ReplaceInPage {
+                        tab,
+                        query: state.query,
+                        replacement,
+                        all,
+                    });
                 }
             }
             FindMsg::Next | FindMsg::Previous if state.query.is_empty() => {
@@ -2675,8 +2690,11 @@ impl BrowserWindowView {
             }
             FindMsg::Next | FindMsg::Previous => {
                 ardia_telemetry::counts::count("find_steps");
-                self.host
-                    .find_in_page(tab, state.query, find == FindMsg::Next);
+                self.host.send(HostCommand::FindInPage {
+                    tab,
+                    query: state.query,
+                    forward: find == FindMsg::Next,
+                });
             }
         }
     }
@@ -2710,7 +2728,7 @@ impl BrowserWindowView {
                 let query = input.read(cx).text().to_owned();
                 self.find_tab = Some(tab.clone());
                 if query.is_empty() {
-                    self.host.stop_finding(tab.clone());
+                    self.host.send(HostCommand::StopFinding(tab.clone()));
                 }
                 self.host.dispatch(Action::SetFind {
                     tab: tab.clone(),
@@ -2723,7 +2741,11 @@ impl BrowserWindowView {
                     },
                 });
                 if !query.is_empty() {
-                    self.host.find_in_page(tab, query, true);
+                    self.host.send(HostCommand::FindInPage {
+                        tab,
+                        query,
+                        forward: true,
+                    });
                 }
                 self.on_store(Topics::ALL, window, cx);
             }
@@ -3335,27 +3357,40 @@ impl BrowserWindowView {
     fn watch_page_focus(
         &mut self,
         tab: &TabId,
-        handle: ardia_engine::NativeViewHandle,
         view: &NativeView,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let std::collections::hash_map::Entry::Vacant(slot) =
-            self.focus_watch.entry(handle.as_ptr() as usize)
-        else {
+        let id = view.id();
+        if self
+            .focus_watch
+            .get(tab)
+            .is_some_and(|(watched, _)| *watched == id)
+        {
             return;
-        };
+        }
         let focus = view.focus_handle(cx);
         let focused = tab.clone();
         let blurred = tab.clone();
-        slot.insert(gpui::Subscription::join(
-            cx.on_focus(&focus, window, move |view, window, cx| {
-                view.pane_focused(focused.clone(), window, cx)
-            }),
-            cx.on_blur(&focus, window, move |view, _, _| {
-                view.viewport_blurred(&blurred)
-            }),
-        ));
+        self.focus_watch.insert(
+            tab.clone(),
+            (
+                id,
+                gpui::Subscription::join(
+                    cx.on_focus(&focus, window, move |view, window, cx| {
+                        view.pane_focused(focused.clone(), window, cx)
+                    }),
+                    cx.on_blur(&focus, window, move |view, _, _| {
+                        view.viewport_blurred(&blurred)
+                    }),
+                ),
+            ),
+        );
+    }
+
+    fn forget_page_watches_without_a_view(&mut self) {
+        let attached: Vec<&TabId> = self.natives.attached().collect();
+        self.focus_watch.retain(|tab, _| attached.contains(&tab));
     }
 
     fn viewport_blurred(&mut self, tab: &TabId) {
@@ -4111,7 +4146,7 @@ impl BrowserWindowView {
             Step::EnterWindow | Step::LeaveWindow => {
                 self.cover_then_toggle(step == Step::EnterWindow, window, cx);
             }
-            Step::ExitPage(tab) => self.host.exit_page_full_screen(tab),
+            Step::ExitPage(tab) => self.host.send(HostCommand::ExitPageFullScreen(tab)),
         }
         self.lift_covers(window, cx);
         self.record_window_full_screen(window, cx);
@@ -4714,9 +4749,6 @@ impl BrowserWindowView {
                 |tab| stock.contains_key(tab) || frame.mounted.iter().any(|(kept, _)| kept == tab),
                 cx,
             );
-            for pointer in &detached {
-                self.focus_watch.remove(pointer);
-            }
             if !detached.is_empty() {
                 ardia_telemetry::counts::add("tab_viewports_detached", detached.len() as u64);
             }
@@ -4727,12 +4759,11 @@ impl BrowserWindowView {
                 .filter(|tab| !stock.contains_key(tab))
                 .collect();
             if !gone.is_empty() {
-                for pointer in self.natives.retain(me, |tab| !gone.contains(tab), cx) {
-                    self.focus_watch.remove(&pointer);
-                }
+                self.natives.retain(me, |tab| !gone.contains(tab), cx);
                 ardia_telemetry::counts::add("tab_viewports_detached", gone.len() as u64);
             }
         }
+        self.forget_page_watches_without_a_view();
         let mounted: Vec<TabId> = frame.mounted.iter().map(|(tab, _)| tab.clone()).collect();
         if self
             .focused_viewport
@@ -4824,9 +4855,7 @@ impl BrowserWindowView {
                 }
                 _ => self.natives.round(&tab, false, shape, window, cx),
             }
-            if let Some(handle) = handle {
-                self.watch_page_focus(&tab, handle, &view, window, cx);
-            }
+            self.watch_page_focus(&tab, &view, window, cx);
             views.insert(tab, view);
         }
         crate::window::viewports::publish(me, views);
@@ -4837,8 +4866,18 @@ impl BrowserWindowView {
         crate::window::viewports::report(self.gpui_window)
     }
 
-    pub fn watches_page_focus(&self, handle: ardia_engine::NativeViewHandle) -> bool {
-        self.focus_watch.contains_key(&(handle.as_ptr() as usize))
+    pub fn keeps_a_page_focus_watch(&self, tab: &TabId) -> bool {
+        self.focus_watch.contains_key(tab)
+    }
+
+    pub fn watches_page_focus(&self, tab: &TabId, cx: &App) -> bool {
+        self.natives
+            .view_of(tab, self.gpui_window, cx)
+            .is_some_and(|view| {
+                self.focus_watch
+                    .get(tab)
+                    .is_some_and(|(watched, _)| *watched == view.id())
+            })
     }
 
     fn attach_natives(
@@ -4851,9 +4890,8 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) -> HashMap<TabId, (Option<NativeView>, Option<NativeView>)> {
         let page_had_focus = self.natives.page_holds_focus(window, cx);
-        for pointer in self.natives.release_retired(self.gpui_window, cx) {
-            self.focus_watch.remove(&pointer);
-        }
+        self.natives.release_retired(self.gpui_window, cx);
+        self.forget_page_watches_without_a_view();
         self.drop_switch_hold_that_lost_its_outgoing(cx);
         let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
@@ -4890,8 +4928,8 @@ impl BrowserWindowView {
             if let Some(view) = &page {
                 view.set_scales_by_layer(tab.live.peek);
             }
-            if let (Some(view), Some(handle)) = (&page, handle) {
-                self.watch_page_focus(&tab.id, handle, view, window, cx);
+            if let Some(view) = &page {
+                self.watch_page_focus(&tab.id, view, window, cx);
             }
             let is_peek = tab.live.peek && !tab.live.fullscreen;
             let is_split = self.state.split_of(tab.id.as_str()).is_some();
@@ -5486,6 +5524,7 @@ impl BrowserWindowView {
     ) -> impl IntoElement + use<> {
         let now = crate::sidebar::motion_clock::now();
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
+        crate::primitives::retired_images::drain_retired(cx);
         if self.ui.menu.is_none()
             && let Some((menu_focus, back)) =
                 crate::popovers::context_menu::take_focus_back(window.window_handle().window_id())
@@ -5498,7 +5537,7 @@ impl BrowserWindowView {
             let target = back.unwrap_or_else(|| self.focus.clone());
             window.defer(cx, move |window, cx| window.focus(&target, cx));
         }
-        crate::live::feed::publish_for(&self.host);
+        self.ui.live_feed = crate::live::feed::for_host(self.host.as_ref(), cx);
         crate::chrome_slots::sync_thread(cx);
         let state = Arc::clone(&self.state);
         let Some(browser) = state.window(self.window_id.as_str()).cloned() else {
@@ -5962,7 +6001,7 @@ impl BrowserWindowView {
         }
         let find_target = self.find_target().map(|tab| tab.id.clone());
         let find_plate = crate::window::caption_buttons::page_corner_plate(&layout);
-        let finds: Vec<(Arc<Tab>, Rect, bool)> = self
+        let mut finds: Vec<(Arc<Tab>, Rect, bool)> = self
             .find_panes()
             .into_iter()
             .filter_map(|tab| {
@@ -5981,6 +6020,7 @@ impl BrowserWindowView {
                 Some((tab, rect, live))
             })
             .collect();
+        fit_split_finds(page, stock_shown, &mut finds);
         let active_downloads = state
             .downloads
             .items()
@@ -6644,7 +6684,11 @@ impl BrowserWindowView {
                 this.child(deferred(toasts).with_priority(2))
             })
             .when_some(
-                crate::sidebar::tab_switcher::overlay(&chrome),
+                crate::sidebar::tab_switcher::overlay_with_backdrop(
+                    &chrome,
+                    crate::window::looks_active_in(window, cx),
+                    self.backdrop.panel_fallback(window),
+                ),
                 |this, switcher| this.child(deferred(switcher).with_priority(2)),
             )
             .when_some(
@@ -6676,7 +6720,8 @@ impl BrowserWindowView {
         if crate::sidebar::hover_card::has_pending_leave(self.window_id.as_str()) {
             window.request_animation_frame();
         }
-        body.into_any_element()
+        body.children(crate::window::client_frame::resize_edges(window))
+            .into_any_element()
     }
 }
 

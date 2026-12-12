@@ -497,7 +497,7 @@ pub fn head(view: &SettingsWindowView) -> Option<AnyElement> {
                             .text_size(px(crate::primitives::tokens::type_size::small()))
                             .line_height(px(crate::primitives::tokens::line_height::small()))
                             .text_color(p.text_secondary)
-                            .child(crate::settings::panes::profile_stats(&view.state, &profile)),
+                            .child(crate::settings::panes::profile_stats(view, &profile)),
                     ),
             )
             .into_any_element(),

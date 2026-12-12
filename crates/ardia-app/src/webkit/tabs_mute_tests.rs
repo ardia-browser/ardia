@@ -160,3 +160,38 @@ fn a_site_muted_page_stays_muted_until_its_navigation_to_an_unmuted_host_commits
     commit(&world, &playing, "https://elsewhere.example/");
     assert_eq!(reconciled_mute(&world, &playing, true), Some(false));
 }
+
+#[test]
+fn closed_tabs_are_pruned_from_webkit_side_maps() {
+    let world = World::new(1);
+    let open = world.front.clone();
+    let closed = TabId::from("closed-webkit-tab");
+    {
+        let mut bridge = world.app.bridge.lock();
+        let book = &mut bridge.webkit;
+        book.switching.insert(open.clone());
+        book.switching.insert(closed.clone());
+        book.moving.insert(closed.clone());
+        book.reported_urls
+            .insert(open.clone(), "https://open.example/".into());
+        book.reported_urls
+            .insert(closed.clone(), "https://closed.example/".into());
+        book.webkit_sites
+            .insert(closed.clone(), "closed.example".into());
+        book.real_can_go_back.insert(closed.clone(), true);
+        book.cooling.insert(closed.clone());
+    }
+    let state = world.app.store().snapshot();
+    {
+        let mut bridge = world.app.bridge.lock();
+        retain_open_webkit_tabs(&mut bridge.webkit, &state);
+        assert!(bridge.webkit.switching.contains(&open));
+        assert!(!bridge.webkit.switching.contains(&closed));
+        assert!(!bridge.webkit.moving.contains(&closed));
+        assert!(bridge.webkit.reported_urls.contains_key(&open));
+        assert!(!bridge.webkit.reported_urls.contains_key(&closed));
+        assert!(!bridge.webkit.webkit_sites.contains_key(&closed));
+        assert!(!bridge.webkit.real_can_go_back.contains_key(&closed));
+        assert!(!bridge.webkit.cooling.contains(&closed));
+    }
+}

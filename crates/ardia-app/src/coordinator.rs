@@ -6085,6 +6085,10 @@ impl UiHost for AppCoordinator {
         }
     }
 
+    fn content_blocker(&self) -> Option<ardia_ui::site::model::ContentBlockerView> {
+        self.content_blocker_view()
+    }
+
     fn content_blocker_command(&self, command: ardia_ui::site::model::ContentBlockerCommand) {
         drop(AppCoordinator::content_blocker_command(self, command));
     }

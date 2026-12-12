@@ -301,7 +301,7 @@ impl AppCoordinator {
     }
 
     fn forget_share_popup(&self, popup: EngineTabId) {
-        {
+        let idle = {
             let mut bridge = self.bridge.lock();
             let share = &mut bridge.share;
             if share.popups.remove(&popup).is_none() {
@@ -309,7 +309,12 @@ impl AppCoordinator {
             }
             share.popup_shares.remove(&popup);
             share.popup_capturing.remove(&popup);
+            let before = share.requests.len();
             share.requests.retain(|_, held| held.popup != Some(popup));
+            share.requests.len() != before && share.clear_previews_if_idle()
+        };
+        if idle {
+            crate::screen_capture::clear_thumbs();
         }
         self.signal.emit(HostTopics::PAGE);
     }
@@ -339,13 +344,20 @@ impl AppCoordinator {
 
     fn take_requests(&self, owned: impl Fn(&TabId, &Pending) -> bool) -> Vec<(TabId, Pending)> {
         let mut taken = Vec::new();
-        self.bridge.lock().share.requests.retain(|tab, held| {
-            let keep = !owned(tab, held);
-            if !keep {
-                taken.push((tab.clone(), held.clone()));
-            }
-            keep
-        });
+        let idle = {
+            let mut bridge = self.bridge.lock();
+            bridge.share.requests.retain(|tab, held| {
+                let keep = !owned(tab, held);
+                if !keep {
+                    taken.push((tab.clone(), held.clone()));
+                }
+                keep
+            });
+            !taken.is_empty() && bridge.share.clear_previews_if_idle()
+        };
+        if idle {
+            crate::screen_capture::clear_thumbs();
+        }
         taken
     }
 
@@ -2592,6 +2604,45 @@ mod tests {
         }
         app.settle_popup_shares_of_closed_tabs(&app.store.snapshot());
         assert!(stopped(&engine, popup));
+    }
+
+    fn seed_preview(app: &AppCoordinator, tab: &TabId) -> u64 {
+        let mut bridge = app.bridge.lock();
+        let image = std::sync::Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Jpeg,
+            vec![1, 2, 3],
+        ));
+        bridge
+            .share
+            .previews
+            .insert(tab.clone(), (image, std::time::Instant::now()));
+        bridge.share.preview_gen
+    }
+
+    #[test]
+    fn a_popup_picker_closed_by_navigation_or_close_drops_its_previews() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let popup = huddle_popup(&app, &engine, &tab);
+
+        popup_asks_to_share(&app, &engine, popup, 38);
+        let before = seed_preview(&app, &tab);
+        load_popup(&app, &engine, popup, "https://huddle.example/left");
+        {
+            let bridge = app.bridge.lock();
+            assert!(bridge.share.previews.is_empty());
+            assert_ne!(
+                bridge.share.preview_gen, before,
+                "late previews can't refill it"
+            );
+        }
+
+        popup_asks_to_share(&app, &engine, popup, 39);
+        let before = seed_preview(&app, &tab);
+        engine.emit(EngineEvent::TabWillClose { tab: popup });
+        pump_share(&app);
+        let bridge = app.bridge.lock();
+        assert!(bridge.share.previews.is_empty());
+        assert_ne!(bridge.share.preview_gen, before);
     }
 
     #[test]

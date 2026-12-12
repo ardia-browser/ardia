@@ -48,9 +48,10 @@ impl PaneBadges {
         leading + row.field_button + FIELD_TRAILING_INSET
     }
 
-    pub(super) fn bar_height(self, state: &BrowserState, layout: &ChromeLayout, rect: Rect) -> f32 {
-        if has_lower_row(layout, rect.y) && self.fits(rect.w) {
-            toolbar::row(state.settings.compact_toolbar).height
+    pub fn bar_height(self, state: &BrowserState, layout: &ChromeLayout, rect: Rect) -> f32 {
+        let height = toolbar::row(state.settings.compact_toolbar).height;
+        if has_lower_row(layout, rect.y) && self.fits(rect.w) && rect.h >= height {
+            height
         } else {
             0.0
         }
@@ -70,7 +71,7 @@ impl PaneBadges {
                 .debug_selector(move || id.into())
                 .flex_none()
                 .ml(px(margin))
-                .w(px(LOCK_WIDTH))
+                .w(px(LOCK_WIDTH.min(height)))
                 .h(px(height))
                 .flex()
                 .items_center()
@@ -80,7 +81,7 @@ impl PaneBadges {
         let incognito = self.incognito.then(|| {
             badge("url-incognito", left, "Incognito")
                 .a11y(crate::primitives::a11y::Role::Group, "Incognito")
-                .child(icon(Icon::Incognito, 12., ink.secondary))
+                .child(icon(Icon::Incognito, height.min(12.), ink.secondary))
                 .into_any_element()
         });
         let warning = self.warning.then(|| {
@@ -105,7 +106,7 @@ impl PaneBadges {
                         .chain([Msg::TogglePopover(Popover::SiteControls)])
                         .collect(),
                 ))
-                .child(icon(Icon::LockWarning, 12., color))
+                .child(icon(Icon::LockWarning, height.min(12.), color))
                 .into_any_element()
         });
         incognito.into_iter().chain(warning)
@@ -136,10 +137,11 @@ pub fn toolbar_width(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PaneOverflow {
-    SiteControls,
-    Folded(MediaCapture),
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PaneOverflow {
+    pub folded: Option<MediaCapture>,
+    pub site_controls: bool,
+    pub popups_inline: bool,
 }
 
 pub(super) fn pane_buttons(
@@ -147,7 +149,7 @@ pub(super) fn pane_buttons(
     tab: &Tab,
     right: f32,
     width: f32,
-    overflow: Option<PaneOverflow>,
+    overflow: PaneOverflow,
     badges: PaneBadges,
 ) -> AnyElement {
     let row = bar.row;
@@ -183,7 +185,7 @@ pub struct PaneControlLook {
     pub radius: f32,
     pub ids: [&'static str; 2],
     pub source: crate::content::pane_drag::PaneDragSource,
-    pub overflow: Option<PaneOverflow>,
+    pub overflow: PaneOverflow,
     pub badges: PaneBadges,
 }
 
@@ -199,9 +201,9 @@ pub fn pane_controls(
         .state
         .split_of(tab.id.as_str())
         .is_some_and(|split| split.orientation == ardia_state::model::Orientation::Vertical);
-    let folded = matches!(look.overflow, Some(PaneOverflow::Folded(_)));
-    let (glyph, title, color): (_, SharedString, _) = match look.overflow {
-        Some(PaneOverflow::Folded(capture)) if capture.any() => (
+    let folded = look.overflow.folded.is_some();
+    let (glyph, title, color): (_, SharedString, _) = match look.overflow.folded {
+        Some(capture) if capture.any() => (
             capture_icon(capture.camera, capture.screen),
             format!(
                 "Pane Actions ({})",
@@ -210,8 +212,8 @@ pub fn pane_controls(
             .into(),
             c.p.destructive,
         ),
-        Some(PaneOverflow::Folded(_)) => (Icon::Ellipsis, "Pane Actions".into(), ink.icon),
-        Some(PaneOverflow::SiteControls) | None => (
+        Some(_) => (Icon::Ellipsis, "Pane Actions".into(), ink.icon),
+        None => (
             if vertical {
                 Icon::SplitVertical
             } else {
@@ -223,10 +225,11 @@ pub fn pane_controls(
     };
     let glyph_size = toolbar::GLYPH.min(look.square);
     let split_emit = c.emit.clone();
-    let menu = if look.overflow.is_some() {
+    let menu = if folded || look.overflow.site_controls {
         crate::msg::MenuTarget::PaneToolbar {
             tab: tab.id.clone(),
             folded,
+            popups_inline: look.overflow.popups_inline,
         }
     } else {
         crate::msg::MenuTarget::SplitPane(tab.id.clone())
@@ -290,7 +293,7 @@ pub fn pane_controls(
             .child(
                 IconButton::new(close_id, Icon::XMark, c.p)
                     .square(look.square, look.radius)
-                    .glyph(toolbar::GLYPH)
+                    .glyph(glyph_size)
                     .weight(crate::icon_picker::symbols::SymbolWeight::Medium)
                     .color(ink.icon)
                     .fills(ink.hover, ink.pressed)

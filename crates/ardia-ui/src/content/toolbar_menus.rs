@@ -165,6 +165,7 @@ pub fn pane_toolbar_menu(
     c: &crate::window::chrome::Chrome,
     id: &TabId,
     folded: bool,
+    popups_inline: bool,
 ) -> Vec<MenuEntry> {
     use crate::content::nav_buttons;
     use ardia_state::windows::Popover;
@@ -185,13 +186,34 @@ pub fn pane_toolbar_menu(
         item
     };
     let page_item = |key, title, icon| item(key, title, icon).msg(Msg::FocusPanePage);
-    let site_controls = (!crate::content::toolbar::is_new_tab_page(Some(tab))).then(|| {
-        page_item("siteControls", "Site Controls", Icon::Sliders)
-            .msg(Msg::TogglePopover(Popover::SiteControls))
-            .entry()
-    });
+    let mut page = Vec::new();
+    if folded {
+        page.push(
+            item("editAddress", "Edit Address", Icon::Pencil)
+                .msg(Msg::EditPaneAddress)
+                .entry(),
+        );
+    }
+    if !crate::content::toolbar::is_new_tab_page(Some(tab)) {
+        page.push(
+            page_item("siteControls", "Site Controls", Icon::Sliders)
+                .msg(Msg::TogglePopover(Popover::SiteControls))
+                .entry(),
+        );
+    }
+    if !popups_inline && !crate::site::render::site_page_of(c, tab).popups.is_empty() {
+        page.push(
+            page_item(
+                "popups",
+                crate::content::toolbar::BLOCKED_POPUPS,
+                Icon::PopupBlocked,
+            )
+            .msg(Msg::TogglePopover(Popover::BlockedPopups))
+            .entry(),
+        );
+    }
     if !folded {
-        return sections(vec![site_controls.into_iter().collect(), split]);
+        return sections(vec![page, split]);
     }
     let history = nav_buttons::history_of(c.state, tab, c.host.as_ref());
     let mut back = page_item(
@@ -226,12 +248,6 @@ pub fn pane_toolbar_menu(
         false,
         false,
     ));
-    let mut page = vec![
-        item("editAddress", "Edit Address", Icon::Pencil)
-            .msg(Msg::EditPaneAddress)
-            .entry(),
-    ];
-    page.extend(site_controls);
     if c.state.settings.show_sidebar_button {
         let shown = c.layout.sidebar.is_some() || c.layout.strip.is_some();
         page.push(

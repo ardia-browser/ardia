@@ -491,9 +491,11 @@ pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
             toolbar_menus::reload_menu(state, tab, crate::site::menus::reload_blocker(c, tab))
         }
         MenuTarget::SplitPane(tab) => toolbar_menus::split_menu(state, &window.id, tab),
-        MenuTarget::PaneToolbar { tab, folded } => {
-            toolbar_menus::pane_toolbar_menu(c, tab, *folded)
-        }
+        MenuTarget::PaneToolbar {
+            tab,
+            folded,
+            popups_inline,
+        } => toolbar_menus::pane_toolbar_menu(c, tab, *folded, *popups_inline),
         MenuTarget::UrlBar(tab, paste) => toolbar_menus::url_bar_menu(state, tab, paste.as_ref()),
         MenuTarget::DownloadsButton => {
             crate::popovers::downloads::downloads_button_menu(state, &window.id)

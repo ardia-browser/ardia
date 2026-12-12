@@ -13,8 +13,8 @@ use gpui::{
 
 use crate::content::pane_drag::PaneDragSource;
 use crate::content::toolbar::{
-    PaneBadges, PaneControlLook, PaneOverflow, ink_for, pane_controls, pane_owns_incognito,
-    toolbar_width,
+    LOCK_WIDTH, PaneBadges, PaneControlLook, PaneOverflow, ink_for, pane_controls,
+    pane_owns_incognito, toolbar_width,
 };
 use crate::msg::{Emit, Msg};
 use crate::primitives::tokens::hover_fade;
@@ -124,14 +124,21 @@ pub fn pane_handles(
             pane_bar,
             covered,
         }) {
-            handles.push((id.clone(), pane_handle(c, tab, *rect, plate, None)));
-        } else if pane_bar && in_split && !covered && rect.w > 2.0 * HAIRLINE {
+            if let Some(handle) = pane_handle(c, tab, *rect, plate, None) {
+                handles.push((id.clone(), handle));
+            }
+        } else if pane_bar && in_split && !covered {
             let badges = PaneBadges::new(
                 tab,
                 pane_owns_incognito(c, Some(tab), upper && rect.x <= 0.5),
             );
-            if toolbar_width(c, rect.x, rect.w, upper, Some(badges)) == 0.0 {
-                overflow.push(pane_handle(c, tab, *rect, plate, Some(badges)));
+            let fits = if upper {
+                toolbar_width(c, rect.x, rect.w, true, Some(badges)) > 0.0
+            } else {
+                badges.bar_height(c.state, c.layout, *rect) > 0.0
+            };
+            if !fits {
+                overflow.extend(pane_handle(c, tab, *rect, plate, Some(badges)));
             }
         }
     }
@@ -170,62 +177,98 @@ pub fn pane_handles(
 fn pane_handle(
     c: &Chrome,
     tab: &Tab,
-    rect: Rect,
+    mut rect: Rect,
     plate: Option<Rect>,
     overflow: Option<PaneBadges>,
-) -> AnyElement {
+) -> Option<AnyElement> {
     let badges = overflow.unwrap_or_default();
-    let stacked = overflow.is_some() && BUTTON + badges.width() + 2.0 * HAIRLINE > rect.w;
-    let extra = if stacked { 0.0 } else { badges.width() };
-    let height = HEIGHT + if stacked { badges.width() } else { 0.0 };
-    let width = if overflow.is_some() {
-        (WIDTH - BUTTON + extra).min(rect.w)
-    } else {
-        WIDTH
-    };
-    let padding = space::XXS.min(((width - BUTTON - extra) / 2.0 - HAIRLINE).max(0.0));
-    let controls = pane_controls(
-        c,
-        tab,
-        PaneControlLook {
-            ink: ink_for(c, None),
-            square: BUTTON.min(width - 2.0 * HAIRLINE),
-            radius: BUTTON / 2.0,
-            ids: ["pane-handle-split", "pane-handle-close"],
-            source: PaneDragSource::Handle,
-            overflow: overflow.map(|_| PaneOverflow::Folded(c.host.media_access(&tab.id))),
-            badges,
-        },
-    );
-    let selector = tab.id.clone();
-    let edge = crate::window::caption_buttons::top_below_corner_plate(
+    let buttons = if overflow.is_some() { 1.0 } else { 2.0 };
+    let span = buttons * BUTTON + badges.width();
+    let border = 2.0 * HAIRLINE;
+    let mut width = rect.w.min(span + 2.0 * space::XXS + border);
+    let mut edge = crate::window::caption_buttons::top_below_corner_plate(
         plate,
         rect.x + (rect.w - width) / 2.0,
         width,
         rect.y,
     );
-    div()
+    if let Some(plate) = plate
+        && edge > rect.y
+        && plate.x > rect.x
+        && rect.bottom() - edge < HEIGHT.min(plate.x - rect.x)
+    {
+        rect.w = plate.x - rect.x;
+        width = width.min(rect.w);
+        edge = rect.y;
+    }
+    let room = rect.bottom() - edge;
+    if width <= border || room <= border {
+        return None;
+    }
+    let stacked = width < span + border && room > width;
+    let height = room.min(if stacked {
+        span + HEIGHT - BUTTON
+    } else {
+        HEIGHT
+    });
+    if stacked {
+        width = width.min(WIDTH - BUTTON);
+    }
+    let (along, across) = if stacked {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let inner = along - border;
+    let equal = inner / (buttons + badges.width() / LOCK_WIDTH);
+    let square = BUTTON
+        .min(across - border)
+        .min(equal.max((inner - badges.width()) / buttons));
+    let diameter = HEIGHT.min(width).min(height);
+    let controls = pane_controls(
+        c,
+        tab,
+        PaneControlLook {
+            ink: ink_for(c, None),
+            square,
+            radius: square / 2.0,
+            ids: ["pane-handle-split", "pane-handle-close"],
+            source: PaneDragSource::Handle,
+            overflow: PaneOverflow {
+                folded: overflow.map(|_| c.host.media_access(&tab.id)),
+                ..Default::default()
+            },
+            badges,
+        },
+    );
+    let selector = tab.id.clone();
+    let handle = div()
         .absolute()
         .left(px(rect.x))
-        .top(px(edge + TOP))
+        .top(px(rect.y))
         .w(px(rect.w))
+        .h(px(rect.h))
+        .pt(px(edge - rect.y + TOP.min(room - height)))
+        .overflow_hidden()
         .flex()
         .justify_center()
         .child(
-            hud_plate(HudShape::Capsule, HEIGHT, c.look.dark)
+            hud_plate(HudShape::Capsule, diameter, c.look.dark)
                 .id(SharedString::from(format!("pane-handle:{}", tab.id)))
                 .debug_selector(move || format!("pane-handle:{selector}"))
                 .occlude()
+                .w(px(width))
                 .h(px(height))
-                .px(px(padding))
+                .flex_none()
                 .flex()
-                .when(stacked, |this| this.flex_col().justify_center())
+                .when(stacked, |this| this.flex_col())
+                .justify_center()
                 .items_center()
                 .children(controls)
                 .map(|plate| {
                     crate::content::web_slot::page_hole_shell(
                         plate,
-                        hud_radius(HudShape::Capsule, HEIGHT),
+                        hud_radius(HudShape::Capsule, diameter),
                     )
                 })
                 .with_animation(
@@ -233,8 +276,8 @@ fn pane_handle(
                     Animation::new(hover_fade::SHOW),
                     |plate, appear| plate.opacity(appear),
                 ),
-        )
-        .into_any_element()
+        );
+    Some(handle.into_any_element())
 }
 
 #[derive(IntoElement)]

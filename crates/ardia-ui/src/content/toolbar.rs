@@ -37,6 +37,7 @@ pub const FIELD_TRAILING_INSET: f32 = 4.0;
 pub const FIELD_GLYPH: f32 = 13.0;
 pub const LOCK_LEFT: f32 = 7.0;
 pub const LOCK_WIDTH: f32 = 18.0;
+pub const BLOCKED_POPUPS: &str = "Pop-ups blocked on this page";
 pub const LOCK_GAP: f32 = 4.0;
 pub const EXTENSION_GLYPH: f32 = 14.0;
 pub const FIELD_MIN_WIDTH: f32 = 160.0;
@@ -852,7 +853,7 @@ fn address(
     leading: bool,
     focus: Option<Msg>,
     blank: bool,
-) -> (AnyElement, Option<PaneOverflow>) {
+) -> (AnyElement, PaneOverflow) {
     let c = bar.c;
     let ink = &bar.ink;
     let row = bar.row;
@@ -871,7 +872,7 @@ fn address(
         translated: translate.available && translate.translated,
         zoomed: (tab.zoom - c.state.settings.page_zoom()).abs() > 0.001,
         zoom_open: popover_is(c, &Popover::Zoom),
-        popups: tab.live.blocked_popups.len(),
+        popups: crate::site::render::site_page_of(c, tab).popups.len(),
         installed_app: installed_app.clone().map(SharedString::from),
         insecure: insecure(tab),
     };
@@ -886,7 +887,7 @@ fn address(
     let hover_reader = on_hover && !inputs.reader_active;
     let hover_translate = on_hover && !inputs.translated;
     let hover_zoom = on_hover && !inputs.zoom_open;
-    let mut overflow = None;
+    let mut overflow = PaneOverflow::default();
     if in_split {
         let mut room = width - badges.field_min(row);
         let mut reserve = |visible: bool, count: usize| {
@@ -900,6 +901,7 @@ fn address(
         };
         show_capture = reserve(show_capture, 1);
         shown.popups = reserve(shown.popups, 1);
+        overflow.popups_inline = shown.popups;
         shown.zoom = reserve(shown.zoom && !hover_zoom, 1);
         shown.translate = reserve(shown.translate && !hover_translate, 1);
         shown.reader = reserve(shown.reader && !hover_reader, 1);
@@ -907,7 +909,7 @@ fn address(
         tools = reserve(tools, 3);
         if !reserve(true, 1) {
             shown.site_controls = false;
-            overflow = Some(PaneOverflow::SiteControls);
+            overflow.site_controls = true;
         }
         shown.zoom |= reserve(hover_zoom && hovered && inputs.zoomed, 1);
         shown.translate |= reserve(hover_translate && hovered && inputs.translate_offered, 1);
@@ -1118,7 +1120,7 @@ fn address(
                     this.child(bar.field(
                         "url-popups",
                         Icon::PopupBlocked,
-                        "Pop-ups blocked on this page",
+                        BLOCKED_POPUPS,
                         popover_is(c, &Popover::BlockedPopups),
                         focus_first(Msg::TogglePopover(Popover::BlockedPopups)),
                     ))
@@ -1881,7 +1883,7 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
             focus: focus.clone(),
         });
     }
-    let mut overflow = None;
+    let mut overflow = PaneOverflow::default();
     if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
         let (field, field_overflow) = address(
             &bar,
@@ -1933,7 +1935,7 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
             } else {
                 MediaCapture::default()
             };
-            overflow = Some(PaneOverflow::Folded(capture));
+            overflow.folded = Some(capture);
         }
         controls = controls.child(pane_buttons(
             &bar,

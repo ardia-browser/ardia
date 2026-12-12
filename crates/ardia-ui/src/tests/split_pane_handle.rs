@@ -245,14 +245,13 @@ fn toolbar_scene(
             },
         );
     }
-    b.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    select_pane(&b, cx, &tabs[0]);
     with_win(&b, cx, |w, _| w.activate_a11y_for_tests());
     (scene, b, tabs)
+}
+
+fn select_pane(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+    b.act(cx, Action::ActivateTab { tab: tab.clone() });
 }
 
 fn resize(b: &Browser, cx: &mut TestAppContext, width: f32, height: f32) {
@@ -299,10 +298,14 @@ fn assert_handle_hole(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     let plate = b
         .bounds(cx, selector("pane-handle", tab))
         .expect("visible capsule");
+    let button = b.bounds(cx, selector("pane-handle-split", tab)).unwrap();
+    assert_eq!(button.intersect(&plate), button);
     let scale = with_win(b, cx, |w, _| w.scale_factor());
     let [left, top, right, bottom] = [plate.left(), plate.top(), plate.right(), plate.bottom()]
         .map(|edge| f64::from(f32::from(edge) * scale));
     let slot = page_slot(b, tab);
+    let full = f64::from(15.0 * crate::scale::current() * scale);
+    let radius = full.min((right - left).min(bottom - top) / 2.);
     assert!(left >= slot.x - 1.0 && right <= slot.x + slot.width + 1.0);
     assert!(top >= slot.y - 1.0 && bottom <= slot.y + slot.height + 1.0);
     let holes = b.host.measured_page_holes_for(tab);
@@ -313,7 +316,7 @@ fn assert_handle_hole(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
                 && (frame.y - top).abs() < 1.0
                 && (frame.x + frame.width - right).abs() < 1.0
                 && (frame.y + frame.height - bottom).abs() < 1.0
-                && (hole.radius - f64::from(15.0 * crate::scale::current() * scale)).abs() < 0.01
+                && (hole.radius - radius).abs() < if radius < full { 0.51 } else { 0.01 }
         }),
         "missing capsule cutout for {plate:?} in {holes:?}"
     );
@@ -358,28 +361,49 @@ fn check_toolbar(b: &Browser, cx: &mut TestAppContext) {
             };
             let mut targets = Vec::new();
             let mut field = None;
+            if let Some(close) = w.debug_bounds(&format!("toolbar-pane-close:{tab}")) {
+                let [x, y, end, bottom] =
+                    [close.left(), close.top(), close.right(), close.bottom()]
+                        .map(crate::scale::points);
+                assert!(
+                    x >= left - tolerance && end <= right + tolerance && x < end,
+                    "{tab}"
+                );
+                assert!(
+                    y >= top - tolerance
+                        && bottom <= top + layout.toolbar_row + tolerance
+                        && y < bottom,
+                    "{tab}"
+                );
+            }
             for (_, node) in &tree.nodes {
                 let label = node.label().unwrap_or_default().split(" (").next().unwrap();
+                let in_field = matches!(
+                    label,
+                    "Connection is not secure"
+                        | "Site Controls"
+                        | "Show Original"
+                        | "Hide Reader"
+                        | "Open in Example"
+                        | "Copy URL"
+                        | "Bookmark This Page"
+                        | "Pop-ups blocked on this page"
+                        | "This page is using your camera"
+                );
                 if node.role() != Role::Button
-                    || !matches!(
-                        label,
-                        "Go Back"
-                            | "Go Forward"
-                            | "Refresh"
-                            | "Edit Address"
-                            | "Split View"
-                            | "Close Pane"
-                            | "Pane Actions"
-                            | "Hide Tabs"
-                            | "Show Tabs"
-                            | "Connection is not secure"
-                            | "Site Controls"
-                            | "Show Original"
-                            | "Hide Reader"
-                            | "Open in Example"
-                            | "Copy URL"
-                            | "Bookmark This Page"
-                    )
+                    || !(in_field
+                        || matches!(
+                            label,
+                            "Go Back"
+                                | "Go Forward"
+                                | "Refresh"
+                                | "Edit Address"
+                                | "Split View"
+                                | "Close Pane"
+                                | "Pane Actions"
+                                | "Hide Tabs"
+                                | "Show Tabs"
+                        ))
                 {
                     continue;
                 }
@@ -400,7 +424,7 @@ fn check_toolbar(b: &Browser, cx: &mut TestAppContext) {
                 if label == "Edit Address" {
                     field = Some((x, end));
                 } else {
-                    targets.push((x, end, label));
+                    targets.push((x, end, label, in_field));
                 }
             }
             let action = w
@@ -410,17 +434,8 @@ fn check_toolbar(b: &Browser, cx: &mut TestAppContext) {
             assert!(crate::scale::points(action.left()) >= left - tolerance);
             assert!(crate::scale::points(action.right()) <= right + tolerance);
             if let Some((start, end)) = field {
-                for &(x, right, label) in &targets {
-                    if matches!(
-                        label,
-                        "Connection is not secure"
-                            | "Site Controls"
-                            | "Show Original"
-                            | "Hide Reader"
-                            | "Open in Example"
-                            | "Copy URL"
-                            | "Bookmark This Page"
-                    ) {
+                for &(x, right, label, in_field) in &targets {
+                    if in_field {
                         assert!(
                             x >= start - tolerance && right <= end + tolerance,
                             "{tab}: {label} outside field"
@@ -514,12 +529,7 @@ fn folded_and_expanded_navigation_act_on_the_chosen_pane(cx: &mut TestAppContext
     assert_page_input(&b, cx, &tabs[1]);
     assert_eq!(forwards(&b), [tabs[1].clone()]);
     resize(&b, cx, 1280., 500.);
-    b.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    select_pane(&b, cx, &tabs[0]);
     b.click_at(cx, point(px(610.), px(30.)));
     assert_page_input(&b, cx, &tabs[1]);
     assert_eq!(forwards(&b), [tabs[1].clone()]);
@@ -549,12 +559,7 @@ fn folded_and_expanded_navigation_act_on_the_chosen_pane(cx: &mut TestAppContext
 fn closing_an_inactive_pane_then_the_split_keeps_page_input(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, true);
     let outside = b.new_tab(cx, "https://outside.test");
-    b.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    select_pane(&b, cx, &tabs[0]);
     b.host
         .set_native_views(outside.clone(), Some(handle_of(0x4000)), None);
     resize(&b, cx, 500., 400.);
@@ -590,12 +595,7 @@ fn a_folded_pane_keeps_site_controls_address_editing_and_drag(cx: &mut TestAppCo
     );
     b.keys(cx, "escape");
     assert!(popover(&b).is_none());
-    b.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    select_pane(&b, cx, &tabs[0]);
     b.click(cx, menu);
     assert_eq!(b.active(), tabs[0]);
     let edit = b.bounds(cx, "menu-editAddress").expect("Edit Address");
@@ -750,12 +750,7 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
             .chain([wide])
             .chain(widths.into_iter().rev())
         {
-            b.act(
-                cx,
-                Action::ActivateTab {
-                    tab: tabs[0].clone(),
-                },
-            );
+            select_pane(&b, cx, &tabs[0]);
             move_to(&b, cx, point(px(400.), px(300.)), None);
             resize(&b, cx, width, 500.);
             let original = pane_button(&b, cx, tab, "Show Original").unwrap();
@@ -793,6 +788,89 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
 }
 
 #[gpui::test]
+fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppContext) {
+    use crate::site::model::{BlockedPopupItem, PopupsAnswer, SiteAnswer, SitePage};
+
+    let (_scene, b, tabs) = three_panes(cx, true);
+    let tab = &tabs[1];
+    focus_first_page(&b, cx, &tabs);
+    b.host.set_site_page(
+        tab.clone(),
+        Some(SitePage {
+            popups: vec![BlockedPopupItem {
+                id: "blocked".into(),
+                url: "https://birch.test/popup".into(),
+                origin: "https://birch.test".into(),
+            }],
+            ..Default::default()
+        }),
+    );
+    b.host.set_media_access(
+        tab,
+        MediaCapture {
+            camera: true,
+            ..Default::default()
+        },
+    );
+    let menu = selector("toolbar-pane-split", tab);
+    for width in [967., 1018., 967., 943., 500., 943., 967.] {
+        select_pane(&b, cx, &tabs[0]);
+        resize(&b, cx, width, 600.);
+        check_toolbar(&b, cx);
+        let inline = pane_button(&b, cx, tab, "Pop-ups blocked on this page");
+        assert_eq!(inline.is_some(), width == 1018. || width == 943.);
+        let capture = if width == 500. {
+            "Pane Actions (This page is using your camera)"
+        } else {
+            "This page is using your camera"
+        };
+        assert!(pane_button(&b, cx, tab, capture).is_some());
+        b.host.take_calls();
+        b.click(cx, menu);
+        assert_eq!(b.active(), tabs[0]);
+        if let Some(button) = inline {
+            assert!(b.bounds(cx, "menu-popups").is_none());
+            b.keys(cx, "escape");
+            b.click_at(cx, button.center());
+        } else {
+            assert!(b.bounds(cx, "menu-siteControls").is_some());
+            b.click(cx, "menu-popups");
+        }
+        assert_page_input(&b, cx, tab);
+        assert_eq!(popover(&b), Some(Popover::BlockedPopups));
+        b.click(cx, "popups-once");
+        assert!(b.host.calls().contains(&HostCall::SiteAnswer(
+            tab.clone(),
+            SiteAnswer::Popups(PopupsAnswer::OnlyOnce)
+        )));
+        assert_eq!(popover(&b), None);
+        assert_eq!(panes(&b, &tabs[0]), tabs);
+    }
+    let split = b.state().split_of(tab.as_str()).unwrap().id.clone();
+    b.act(
+        cx,
+        Action::ResizeSplit {
+            split,
+            sizes: vec![0.492, 0.016, 0.492],
+        },
+    );
+    resize(&b, cx, 967., 600.);
+    assert_handle_hole(&b, cx, tab);
+    let handle = selector("pane-handle-split", tab);
+    b.click(cx, handle);
+    b.click(cx, "menu-popups");
+    assert_eq!(popover(&b), Some(Popover::BlockedPopups));
+    assert!(b.bounds(cx, "popups-once").is_some());
+    b.keys(cx, "escape");
+    assert_eq!(popover(&b), None);
+    b.host.set_site_page(tab.clone(), None);
+    b.redraw(cx);
+    b.click(cx, handle);
+    assert!(b.bounds(cx, "menu-popups").is_none());
+    b.keys(cx, "escape");
+}
+
+#[gpui::test]
 fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = toolbar_scene(cx, true, WindowKind::Incognito);
     b.act(
@@ -802,7 +880,13 @@ fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext
         },
     );
     let split = b.state().split_of(tabs[0].as_str()).unwrap().id.clone();
-    for (share, camera) in [(0.205, false), (0.205, true), (0.12, true)] {
+    for (share, camera) in [
+        (0.205, false),
+        (0.205, true),
+        (0.12, true),
+        (0.026, true),
+        (0.205, true),
+    ] {
         b.act(
             cx,
             Action::ResizeSplit {
@@ -828,18 +912,20 @@ fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext
             .bounds(cx, selector("toolbar-pane-split", &tabs[0]))
             .or_else(|| b.bounds(cx, selector("pane-handle-split", &tabs[0])))
             .unwrap();
-        assert!(
-            badge.left() >= pane.left()
-                && badge.size.width >= px(12.)
-                && badge.size.height >= px(12.)
-        );
+        let minimum = if share == 0.026 { px(10.) } else { px(12.) };
+        assert!(badge.size.width >= minimum && badge.size.height >= minimum);
+        assert!(badge.left() >= pane.left());
         assert!(
             (badge.right() <= lock.left() && lock.right() <= actions.left())
                 || (badge.bottom() <= lock.top() && lock.bottom() <= actions.top())
         );
         assert!(actions.right() <= pane.right());
-        if share == 0.12 {
+        if share <= 0.12 {
             assert_handle_hole(&b, cx, &tabs[0]);
+            let plate = b.bounds(cx, selector("pane-handle", &tabs[0])).unwrap();
+            for target in [badge, lock, actions] {
+                assert_eq!(target.intersect(&plate), target);
+            }
         }
         with_win(&b, cx, |w, _| {
             assert_eq!(w.debug_bounds_count("url-incognito"), 1);
@@ -921,12 +1007,7 @@ fn click_last_pane_menu(b: &Browser, cx: &mut TestAppContext, tabs: &[TabId; 3],
         b.click(cx, "menu-forward");
         assert_eq!(forwards(b), [tabs[2].clone()]);
         assert_eq!(b.active(), tabs[2]);
-        b.act(
-            cx,
-            Action::ActivateTab {
-                tab: tabs[0].clone(),
-            },
-        );
+        select_pane(b, cx, &tabs[0]);
     }
 }
 
@@ -1062,18 +1143,77 @@ fn sharing_with_the_address_in_the_sidebar_keeps_hover_handles(cx: &mut TestAppC
     assert!(matches!(menu, Some((MenuTarget::SplitPane(tab), _)) if tab == second));
 }
 
-#[gpui::test]
-fn a_stacked_pane_gives_the_empty_toolbar_row_back_to_the_page(cx: &mut TestAppContext) {
-    let (_scene, b, [lower, upper, _]) = three_panes(cx, true);
+fn stack(
+    b: &Browser,
+    cx: &mut TestAppContext,
+    upper: &TabId,
+    lower: &TabId,
+) -> ardia_state::SplitId {
     b.act(
         cx,
         Action::DropIntoSplit {
             tab: lower.clone(),
-            anchor: upper,
+            anchor: upper.clone(),
             side: ardia_state::splits::SplitSide::Bottom,
         },
     );
-    let split = b.state().split_of(lower.as_str()).unwrap().id.clone();
+    b.state().split_of(upper.as_str()).unwrap().id.clone()
+}
+
+#[gpui::test]
+fn a_short_stack_keeps_each_handle_in_its_own_page(cx: &mut TestAppContext) {
+    let (_scene, b, [upper, lower, _]) = three_panes(cx, true);
+    let split = stack(&b, cx, &upper, &lower);
+    b.act(
+        cx,
+        Action::ResizeSplit {
+            split: split.clone(),
+            sizes: vec![0.04, 0.96],
+        },
+    );
+    b.act(
+        cx,
+        Action::RestackSplit {
+            split: split.clone(),
+            stack_sizes: [0.05, 0.95],
+        },
+    );
+    for height in [1000., 400., 1000.] {
+        resize(&b, cx, 500., height);
+        let plate = b.bounds(cx, selector("pane-handle", &upper)).unwrap();
+        let lock = b.bounds(cx, "url-lock").unwrap();
+        assert_eq!(lock.intersect(&plate), lock);
+        b.click_at(cx, lock.center());
+        assert_eq!(popover(&b), Some(Popover::SiteControls));
+        b.keys(cx, "escape");
+        for tab in [&upper, &lower] {
+            assert_handle_hole(&b, cx, tab);
+            b.click(cx, selector("pane-handle-split", tab));
+            b.click(cx, "menu-forward");
+            assert_eq!(forwards(&b), [tab.clone()]);
+        }
+    }
+    b.act(
+        cx,
+        Action::RestackSplit {
+            split,
+            stack_sizes: [0.95, 0.05],
+        },
+    );
+    resize(&b, cx, 1500., 400.);
+    assert_handle_hole(&b, cx, &lower);
+    b.click(cx, selector("pane-handle-split", &lower));
+    b.click(cx, "menu-forward");
+    assert_eq!(forwards(&b), [lower.clone()]);
+    resize(&b, cx, 1500., 1200.);
+    assert!(!on_screen(&b, cx, "pane-handle", &lower));
+    check_toolbar(&b, cx);
+}
+
+#[gpui::test]
+fn a_stacked_pane_gives_the_empty_toolbar_row_back_to_the_page(cx: &mut TestAppContext) {
+    let (_scene, b, [lower, upper, _]) = three_panes(cx, true);
+    let split = stack(&b, cx, &upper, &lower);
     for share in [0.12, 0.5] {
         b.act(
             cx,

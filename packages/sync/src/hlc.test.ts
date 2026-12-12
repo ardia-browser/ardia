@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Clock, hlcWall } from "./hlc.ts";
+import { Clock, MOST_CLOCK_LEAD, hlcWall } from "./hlc.ts";
 
 const stamp = (wall: number, counter: number, device: string) =>
   `${wall.toString(36).padStart(9, "0")}.${counter.toString(36).padStart(4, "0")}.${device}`;
@@ -59,14 +59,14 @@ test("a stamp that isn't one is ignored, like hlc.rs", () => {
     clock.observe(bad);
     assert.equal(clock.last, before, bad);
   }
-  for (const good of ["zzzzzzzzz.0000.dev", "0mwwsalis.0000.", "0mwwsalis.0000.a.b"]) assert.match(new Clock("b", good, () => 0).last, shaped, good);
+  for (const good of ["zzzzzzzzz.0000.dev", "0mwwsalis.0000.", "0mwwsalis.0000.a.b"]) assert.match(new Clock("b", good, () => 36 ** 9).last, shaped, good);
 });
 
 test("a counter past the last digit reads as the next wall, like hlc.rs", () => {
   const wall = 1_790_000_000_000;
-  assert.equal(new Clock("a", stamp(wall, 36 ** 4 + 5, "b"), () => 0).last, stamp(wall + 1, 0, "a"));
+  assert.equal(new Clock("a", stamp(wall, 36 ** 4 + 5, "b"), () => wall).last, stamp(wall + 1, 0, "a"));
   const last = 36 ** 9 - 1;
-  assert.equal(new Clock("a", stamp(last, 36 ** 4 + 5, "b"), () => 0).last, stamp(last, 36 ** 4 - 1, "a"));
+  assert.equal(new Clock("a", stamp(last, 36 ** 4 + 5, "b"), () => last).last, stamp(last, 36 ** 4 - 1, "a"));
 });
 
 test("an edit time that isn't a finite wall still stamps a readable HLC", () => {
@@ -74,4 +74,30 @@ test("an edit time that isn't a finite wall still stamps a readable HLC", () => 
   for (const time of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 36 ** 9 + 5, 1_000.7]) assert.match(clock.at(time), shaped, String(time));
   assert.equal(clock.at(1_000.7), stamp(1_000, 0, "a"));
   assert.equal(new Clock("a", null, () => 36 ** 9 + 5).at(36 ** 9 + 5), stamp(36 ** 9 - 1, 0, "a"));
+});
+
+test("a peer stamp far ahead neither pins nor drags the clock, like hlc.rs", () => {
+  const fixed = () => 1_790_000_000_000;
+  const pinned = new Clock("dev", "zzzzzzzzz.zzzz.peer", fixed);
+  const first = pinned.tick();
+  const second = pinned.tick();
+  assert.ok(second > first, `${second} must sort after ${first}`);
+  assert.equal(hlcWall(first), fixed());
+  const dragged = new Clock("dev", null, fixed);
+  dragged.observe(stamp(fixed() + 365 * 86_400_000, 0, "peer"));
+  assert.equal(hlcWall(dragged.tick()), fixed());
+  const near = new Clock("dev", null, fixed);
+  const lead = stamp(fixed() + 60_000, 7, "peer");
+  near.observe(lead);
+  assert.ok(near.tick() > lead, "a small lead is still followed");
+});
+
+test("only stamps within the lead are accepted, like hlc.rs", () => {
+  const fixed = () => 1_790_000_000_000;
+  const clock = new Clock("dev", null, fixed);
+  assert.ok(clock.accepts(stamp(fixed() + MOST_CLOCK_LEAD, 0, "p")));
+  assert.ok(!clock.accepts(stamp(fixed() + MOST_CLOCK_LEAD + 1, 0, "p")));
+  assert.ok(!clock.accepts("zzzzzzzzz.zzzz.p"));
+  assert.ok(!clock.accepts("garbage"));
+  assert.ok(clock.accepts(stamp(0, 0, "p")));
 });

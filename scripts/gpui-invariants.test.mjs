@@ -1054,6 +1054,101 @@ test("background mode belongs to the shell open command", () => {
   assert.deepEqual(unsafeLaunches('open -g -n \\\n  --env "ARDIA_BACKGROUND=1" "$bundle"'), []);
 });
 
+function checkRustStructure(paths, ceilings, source = read) {
+  const changes = [];
+  const testRoots = [];
+  const lineLimit = 600;
+  const oversized = new Map();
+  const productionLines = { ...ceilings.productionLines };
+  const structBools = { ...ceilings.structBools };
+  function check(remaining, key, count, limit) {
+    if (count <= limit) return;
+    const allowed = remaining[key] ?? limit;
+    delete remaining[key];
+    if (count > allowed) changes.push(`${key} ${count} exceeds ${allowed}`);
+    if (count < allowed) changes.push(`${key} lower baseline to ${count}`);
+  }
+  for (const path of paths) {
+    const text = source(path);
+    const code = maskLiterals(withoutComments(text));
+    if (!/\/(?:tests|race_lab|fixtures)\/|[/_]tests?\.rs$/.test(path) && !/^\s*#!\[cfg\(test\)\]/.test(text)) {
+      const lines = production(text).split("\n").filter((line) => line.trim()).length;
+      if (lines > lineLimit) oversized.set(path, lines);
+      const dir = /\/(?:lib|main|mod)\.rs$/.test(path) ? posix.dirname(path) : path.slice(0, -3);
+      const gated = /^#\[cfg\((?:test|all\(test,.*\))\)\]\s*(?:#\[path = "([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))?\s+)?mod (\w+);/gm;
+      for (const match of text.matchAll(gated)) {
+        if (code[match.index] !== "#") continue;
+        const [, file, name] = match;
+        const target = file ? posix.join(posix.dirname(path), file) : posix.join(dir, name);
+        testRoots.push(target.replace(/(?:\/mod)?\.rs$/, ""));
+      }
+    }
+    for (const match of code.matchAll(/\bstruct\s+((?:r#)?\w+)[^;{}]*\{/g)) {
+      const open = match.index + match[0].length - 1;
+      const fields = topLevelArgs(code.slice(open, closingBrace(code, open) + 1));
+      const bools = fields.filter((field) => /\b\w+\s*:\s*bool$/.test(field)).length;
+      check(structBools, `${path}::${match[1]}`, bools, 3);
+    }
+  }
+  for (const [path, lines] of oversized) {
+    if (!testRoots.some((root) => path === `${root}.rs` || path.startsWith(`${root}/`))) {
+      check(productionLines, path, lines, lineLimit);
+    }
+  }
+  for (const key of [...Object.keys(productionLines), ...Object.keys(structBools)]) {
+    changes.push(`${key} remove baseline entry`);
+  }
+  assert.deepEqual(changes, [], "split growing files or structs and tighten scripts/gpui-structure-baseline.json when shrinking them");
+}
+
+test("Rust files stay within 600 production lines and structs within three bool fields", () => {
+  const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter(Boolean).sort();
+  checkRustStructure(paths, JSON.parse(read("scripts/gpui-structure-baseline.json")));
+});
+
+test("the Rust ratchet catches new and growing files and structs at their exact boundaries", () => {
+  const path = "crates/demo/src/lib.rs";
+  const clean = { productionLines: {}, structBools: {} };
+  const check = (text, ceilings = clean) => checkRustStructure([path], ceilings, () => text);
+  const lines = "const _: () = ();\n".repeat(600);
+  const flags = "struct Flags<'a> { label: &'a str, pub a: bool, pub(crate) b: bool, c: bool,";
+  const large = lines + flags + " d: bool }\n";
+  const ceilings = { productionLines: { [path]: 601 }, structBools: { [`${path}::Flags`]: 4 } };
+  check(lines + "\n#[cfg(test)]\nmod tests { fn test() {} }");
+  const suite = "crates/demo/src/suite/case.rs";
+  checkRustStructure([suite, path], clean, (file) => file === path ? "#[cfg(test)]\nmod suite;" : lines + "fn extra() {}");
+  check(flags + " nested: Option<bool>, callback: fn(arg: bool) }");
+  check(`const S: &str = r#"${flags} d: bool }"#;`);
+  assert.throws(() => check(lines + "fn one_more() {}"), /601 exceeds 600/);
+  assert.throws(() => check(flags + " d: bool }"), /4 exceeds 3/);
+  check(large, ceilings);
+  assert.throws(() => check(large + "fn one_more() {}", ceilings), /602 exceeds 601/);
+  assert.throws(() => check(large.replace("d: bool", "d: bool, e: bool"), ceilings), /5 exceeds 4/);
+  assert.throws(() => check(large, { ...ceilings, productionLines: { [path]: 602 } }), /lower baseline to 601/);
+  assert.throws(() => check(lines, ceilings), /remove baseline entry/);
+});
+
+function unwiredClippyKeys(config, manifest) {
+  const lints = block(manifest, /^\[workspace\.lints\.clippy\]\s*\n([^[]+)/m, "workspace Clippy lints");
+  const enabled = new Set(matches(lints, /^\s*(\w+)\s*=\s*(?:\{\s*level\s*=\s*)?"(?:warn|deny|forbid)"/gm));
+  const lintFor = new Map([
+    ["too-many-arguments-threshold", "too_many_arguments"],
+    ["type-complexity-threshold", "type_complexity"],
+  ]);
+  return config.split("\n").map((line) => line.trim().split("=")[0].trim()).filter((key) => key && !enabled.has(lintFor.get(key)));
+}
+
+test("every clippy.toml key configures an enabled workspace lint", () => {
+  assert.deepEqual(unwiredClippyKeys(read("clippy.toml"), read("Cargo.toml")), []);
+});
+
+test("unknown thresholds and disabled or missing Clippy lints fail the wiring check", () => {
+  const manifest = '[workspace.lints.clippy]\ntype_complexity = "allow"\n[other]\ntoo_many_arguments = "warn"';
+  const keys = ["type-complexity-threshold", "too-many-arguments-threshold", "max-struct-bools"];
+  assert.deepEqual(unwiredClippyKeys(keys.map((key) => `${key} = 1`).join("\n"), manifest), keys);
+});
+
 const tracked = (...paths) => execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
 const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?\b(?:allow|expect))\s*\([^)\]]*\bdead_code\b/.test(withoutComments(text));
 const publicItem = /^[ \t]*pub(?:\((?:crate|super)\))?\s+(?:(?:const|async|unsafe)\s+)*(?:fn|struct|enum|const|static|type|trait)\s+([A-Za-z_]\w*)/gm;

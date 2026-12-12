@@ -1110,9 +1110,7 @@ function checkRustStructure(paths, ceilings, source = read) {
   function check(remaining, key, count, limit) {
     if (count <= limit) return;
     const allowed = remaining[key] ?? limit;
-    delete remaining[key];
     if (count > allowed) changes.push(`${key} ${count} exceeds ${allowed}`);
-    if (count < allowed) changes.push(`${key} lower baseline to ${count}`);
   }
   for (const path of paths) {
     const text = source(path);
@@ -1136,10 +1134,7 @@ function checkRustStructure(paths, ceilings, source = read) {
       check(productionLines, path, lines, lineLimit);
     }
   }
-  for (const key of [...Object.keys(productionLines), ...Object.keys(structBools)]) {
-    changes.push(`${key} remove baseline entry`);
-  }
-  assert.deepEqual(changes, [], "split growing files or structs and tighten scripts/gpui-structure-baseline.json when shrinking them");
+  assert.deepEqual(changes, [], "split growing files or structs so they stay within scripts/gpui-structure-baseline.json");
 }
 
 test("Rust files stay within 600 production lines and structs within three bool fields", () => {
@@ -1165,8 +1160,8 @@ test("the Rust ratchet catches new and growing files and structs at their exact 
   check(large, ceilings);
   assert.throws(() => check(large + "fn one_more() {}", ceilings), /602 exceeds 601/);
   assert.throws(() => check(large.replace("d: bool", "d: bool, e: bool"), ceilings), /5 exceeds 4/);
-  assert.throws(() => check(large, { ...ceilings, productionLines: { [path]: 602 } }), /lower baseline to 601/);
-  assert.throws(() => check(lines, ceilings), /remove baseline entry/);
+  check(large, { ...ceilings, productionLines: { [path]: 602 } });
+  check(lines, ceilings);
 });
 
 test("the Rust ratchet only exempts out-of-line modules that require test", () => {

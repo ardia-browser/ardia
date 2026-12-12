@@ -230,9 +230,10 @@ impl gpui::RenderOnce for ReplaceFeedback {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let key = SharedString::from(format!("find-replace-note:{}", self.note.at_ms));
         window.use_keyed_state::<gpui::Task<()>>(key, cx, |_, cx| {
-            let timer = cx.background_executor().timer(self.remaining);
+            let gone_at = crate::sidebar::motion_clock::now() + self.remaining;
+            let executor = cx.background_executor().clone();
             cx.spawn(async move |this, cx| {
-                timer.await;
+                crate::sidebar::motion_clock::sleep_until(executor, gone_at).await;
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
         });

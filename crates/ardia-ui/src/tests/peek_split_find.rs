@@ -615,6 +615,38 @@ fn replace_feedback_wraps_then_leaves_the_controls_in_place(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn replace_feedback_leaves_on_the_motion_clock_when_the_executor_runs_ahead(
+    cx: &mut TestAppContext,
+) {
+    use crate::host::{REPLACE_NOTE_MS, ReplaceNote};
+    use crate::sidebar::motion_clock;
+    use std::time::Duration;
+
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (mut h, _, _) = split_two(cx);
+    let tab = h.active();
+    h.keys("alt-cmd-f");
+    h.typed("section 6");
+    let _clock = super::support::SteppedClock::start();
+    let note = ReplaceNote::of(false, 0, false, motion_clock::now_ms()).expect("non-editable page");
+    h.host.set_replace_note(tab, note);
+    assert!(h.bounds("find-replace-note").is_some());
+    let life = Duration::from_millis(REPLACE_NOTE_MS as u64);
+    h.cx.executor().advance_clock(life);
+    h.b.redraw(h.cx);
+    assert!(
+        h.bounds("find-replace-note").is_some(),
+        "the motion clock has not reached the end of the note"
+    );
+    motion_clock::advance(life);
+    h.cx.executor().advance_clock(life);
+    assert!(
+        h.bounds("find-replace-note").is_none(),
+        "the note re-arms until the motion clock passes its end, then leaves on its own"
+    );
+}
+
+#[gpui::test]
 fn a_short_find_panel_keeps_its_glass_and_reveals_the_refocused_query(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     let mut h = Harness::open(cx);

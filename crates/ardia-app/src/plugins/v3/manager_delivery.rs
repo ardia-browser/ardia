@@ -241,6 +241,7 @@ impl Manager {
         };
         let approved_update = name == super::super::CONTROL_PLUGIN
             && outcome == Migration::Already
+            && approved != migrate::LegacyApproval::Approved
             && self.book.lock().pending_control_grant(&manifest).is_none();
         let should_start = outcome == Migration::Migrated
             || (outcome == Migration::Already && !self.is_running(name));

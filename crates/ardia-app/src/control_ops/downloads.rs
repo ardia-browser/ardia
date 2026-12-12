@@ -353,7 +353,11 @@ pub const METHODS: &[SocketMethod] = &[
     old_method!("downloads.resume", Run::Later(resume)),
     old_method!("downloads.cancel", Run::Later(cancel)),
     old_method!("downloads.keep", Run::Later(keep)),
-    old_method!("downloads.open", Run::Later(open)),
+    old_method!(
+        "downloads.open",
+        Run::Later(open),
+        super::table::A_PERSON_ANSWERS
+    ),
     old_method!("downloads.reveal", Run::Now(reveal)),
     old_method!("downloads.remove", Run::Now(remove)),
     old_method!("downloads.clear", Run::Now(clear)),

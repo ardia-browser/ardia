@@ -7,6 +7,7 @@ use ardia_state::model::TabPin;
 use ardia_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
+use crate::control_apply_closes as closes;
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
 use crate::control_ops::{NO_GROUP_ICON, NO_ROW_ICON, Op, result_ref};
 use crate::control_workspace::{
@@ -2084,7 +2085,7 @@ impl<'a> Runner<'a> {
             },
         });
         if self.s().group(target.id.as_str()).is_some() {
-            return Err(fail(format!("group {} is still there.", target.id)));
+            named.outcomes = Some(closes::group_waits(self.c, op.name, &target).map_err(fail)?);
         }
         named.tabs = Some(tabs);
         Ok(named)
@@ -2133,7 +2134,7 @@ impl<'a> Runner<'a> {
                         tabs: vec![id.clone()],
                         last_closes_window: false,
                     });
-                    "asleep"
+                    closes::unloaded(self.c, id)
                 }
                 Some(t) if !t.page.has_page() => "already",
                 Some(_) => {
@@ -2188,14 +2189,12 @@ impl<'a> Runner<'a> {
             tabs: ids.clone(),
             last_closes_window: false,
         });
-        let state = self.s();
-        if let Some(left) = ids
-            .iter()
-            .find(|id| state.tab(id.as_str()).is_some() && !state.in_pinned_container(id.as_str()))
-        {
-            return Err(fail(format!("tab {left} is still open.")));
-        }
-        Ok(OpResult::tabs(&ids))
+        let outcomes = closes::tab_close_outcomes(self.c, &self.s(), &ids)
+            .map_err(|left| fail(format!("tab {left} is still open.")))?;
+        Ok(OpResult {
+            outcomes,
+            ..OpResult::tabs(&ids)
+        })
     }
 
     fn rename(&self, op: &Op) -> Done<OpResult> {

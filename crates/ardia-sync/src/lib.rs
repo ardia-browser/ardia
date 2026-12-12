@@ -1130,12 +1130,9 @@ impl SyncEngine {
                 }
             };
             #[cfg(test)]
-            {
-                let held = self.hooks.lock().setting_edit_held.take();
-                if let Some(held) = held {
-                    held();
-                }
-            }
+            let held = self.hooks.lock().setting_edit_held.take();
+            #[cfg(test)]
+            held.into_iter().for_each(|held| held());
             if let Some(edit) = edit {
                 let _ = edit(self);
             }
@@ -1267,12 +1264,9 @@ impl SyncEngine {
             }
             let setup = inner.writer.based_on().setup.clone();
             #[cfg(test)]
-            {
-                let began = self.hooks.lock().cycle_began.clone();
-                if let Some(began) = began {
-                    began(&doc);
-                }
-            }
+            let began = self.hooks.lock().cycle_began.clone();
+            #[cfg(test)]
+            began.into_iter().for_each(|began| began(&doc));
             match (doc.folder.clone(), doc.device_id.clone()) {
                 (Some(f), Some(d)) => (f, d, setup),
                 _ => return,
@@ -1283,12 +1277,9 @@ impl SyncEngine {
             return;
         };
         #[cfg(test)]
-        {
-            let hook = self.hooks.lock().vault_taken.take();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
+        let hook = self.hooks.lock().vault_taken.take();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
         let was_offline = self.inner.lock().status.state == SyncState::Offline;
         let chain = vault.status();
         if chain != ChainStatus::Ok {
@@ -1852,12 +1843,9 @@ impl SyncEngine {
             links::freeze_removals(&mut meta, scopes, &state);
         }
         #[cfg(test)]
-        {
-            let hook = self.hooks.lock().snapshot_taken.clone();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
+        let hook = self.hooks.lock().snapshot_taken.clone();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
         let cx = self.context(&inner, device, Some(&view));
         let mut app_list = adapters::app_adapters(&cx, retiring);
         self.sync_one(
@@ -2245,12 +2233,9 @@ impl SyncEngine {
             self.run_cycle_now(true, false);
         }
         #[cfg(test)]
-        {
-            let hook = self.hooks.lock().retired.take();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
+        let hook = self.hooks.lock().retired.take();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
         let committed = {
             let mut inner = self.inner.lock();
             let Inner {
@@ -2410,12 +2395,9 @@ impl SyncEngine {
 
     fn edit_setting(&self, op: commits::DocOp, ack: Option<choices::ChoiceAck>) -> bool {
         #[cfg(test)]
-        {
-            let staged = self.hooks.lock().setting_staged.take();
-            if let Some(staged) = staged {
-                staged();
-            }
-        }
+        let staged = self.hooks.lock().setting_staged.take();
+        #[cfg(test)]
+        staged.into_iter().for_each(|staged| staged());
         if let Err(problem) = self.save_setting_alone(&op) {
             log::warn!(
                 "[sync] the sync setting couldn't be saved, so it wasn't applied: {problem}"
@@ -2695,12 +2677,9 @@ impl SyncEngine {
         let stamps: Vec<String> = {
             let mut clock = self.edit_clock.lock();
             #[cfg(test)]
-            {
-                let hook = self.hooks.lock().edit_clock_held.clone();
-                if let Some(hook) = hook {
-                    hook();
-                }
-            }
+            let hook = self.hooks.lock().edit_clock_held.clone();
+            #[cfg(test)]
+            hook.into_iter().for_each(|hook| hook());
             if clock.device() != device {
                 let mut fresh = Clock::new(&device, saved_clock.as_deref());
                 fresh.observe(&clock.last());

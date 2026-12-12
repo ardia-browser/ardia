@@ -13,10 +13,29 @@ utils:
       - pattern: $R.$F.$L.lock()
       - pattern: $R.$L.lock()
       - has:
-          stopBy: end
+          stopBy:
+            matches: statement-drops-its-guard
           any:
             - pattern: $R.$F.$L.lock()
             - pattern: $R.$L.lock()
+  binds-a-guard:
+    any:
+      - pattern: $_.$_.lock()
+      - pattern: $_.$_.$_.lock()
+      - pattern: $_.$_.lock().unwrap()
+      - pattern: $_.$_.$_.lock().unwrap()
+      - pattern: $_.$_.lock().expect($$$)
+      - pattern: $_.$_.$_.lock().expect($$$)
+  statement-drops-its-guard:
+    any:
+      - kind: expression_statement
+        regex: ;$
+      - all:
+          - kind: let_declaration
+          - not:
+              has:
+                field: value
+                matches: binds-a-guard
   body-calls-owner:
     has:
       stopBy: end
@@ -48,6 +67,34 @@ utils:
         has:
           kind: let_condition
           matches: lock-binds-item
+  locked-body-binds-item:
+    any:
+      - kind: block
+        inside:
+          kind: if_expression
+          field: consequence
+          has:
+            field: condition
+            matches: locked-condition-binds-item
+      - kind: block
+        inside:
+          kind: while_expression
+          field: body
+          has:
+            field: condition
+            matches: locked-condition-binds-item
+      - all:
+          - kind: match_arm
+          - has:
+              field: pattern
+              matches: binds-item
+          - inside:
+              kind: match_block
+              inside:
+                kind: match_expression
+                has:
+                  field: value
+                  matches: scrutinee-locks
 rule:
   any:
     - all:
@@ -111,9 +158,7 @@ rule:
         - not:
             inside:
               stopBy:
-                any:
-                  - kind: block
-                  - kind: match_arm
+                matches: locked-body-binds-item
               follows:
                 stopBy: end
                 kind: let_declaration
@@ -135,30 +180,4 @@ rule:
                   inside:
                     kind: call_expression
                     field: function
-            any:
-              - kind: block
-                inside:
-                  kind: if_expression
-                  field: consequence
-                  has:
-                    field: condition
-                    matches: locked-condition-binds-item
-              - kind: block
-                inside:
-                  kind: while_expression
-                  field: body
-                  has:
-                    field: condition
-                    matches: locked-condition-binds-item
-              - all:
-                  - kind: match_arm
-                  - has:
-                      field: pattern
-                      matches: binds-item
-                  - inside:
-                      kind: match_block
-                      inside:
-                        kind: match_expression
-                        has:
-                          field: value
-                          matches: scrutinee-locks
+            matches: locked-body-binds-item

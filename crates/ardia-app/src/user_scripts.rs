@@ -1644,12 +1644,9 @@ impl Shared {
 
     fn publish(&self, used: &Dir, path: &str, token: &str, encoded: &str) -> Published {
         #[cfg(test)]
-        {
-            let hook = self.before_publish.lock().clone();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
+        let hook = self.before_publish.lock().clone();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
         #[cfg(test)]
         if self
             .refused_publishes
@@ -1679,12 +1676,9 @@ impl Shared {
             }
         };
         #[cfg(test)]
-        {
-            let hook = self.after_publish_lock.lock().clone();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
+        let hook = self.after_publish_lock.lock().clone();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
         if !self.still_in_place(scripts) {
             return Published::Stale;
         }
@@ -1713,12 +1707,9 @@ impl Shared {
         }
         drop(held);
         #[cfg(test)]
-        {
-            let hook = self.after_publish.lock().clone();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
+        let hook = self.after_publish.lock().clone();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
         Published::Done
     }
 

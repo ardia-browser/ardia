@@ -596,6 +596,13 @@ fn replace_feedback_wraps_then_leaves_the_controls_in_place(cx: &mut TestAppCont
             }
         };
         check_feedback(&mut h);
+        let feedback = h.bounds("find-replace-note").expect("feedback");
+        let field = h.bounds("find-replace-input").expect("replacement");
+        assert_eq!(
+            feedback.top() >= field.bottom(),
+            width < 1000.,
+            "the note wraps under the field only in a narrow pane: {feedback:?} vs {field:?}"
+        );
         let before_expiry = Duration::from_millis(REPLACE_NOTE_MS as u64 - 1);
         motion_clock::advance(before_expiry);
         h.cx.executor().advance_clock(before_expiry);

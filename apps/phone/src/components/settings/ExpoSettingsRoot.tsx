@@ -3,37 +3,31 @@ import { Form, HStack, Image, NavigationLink, Section, Text, VStack } from "@exp
 import { accessibilityElement, contentTransition, font, foregroundStyle, listSectionSpacing, navigationBarTitleDisplayMode, navigationTitle, padding, tint } from "@expo/ui/swift-ui/modifiers";
 import { useSyncStatus } from "../../state/sync/hooks";
 import { syncRowSubtitle } from "../../state/sync/syncRules";
-import { settingsRouteKey, settingsRouteOffered, type SettingsRoute } from "../../state/settings/nav";
-import { PICTURE_IN_PICTURE_COPY } from "../../state/media/copy";
-import { neverBounces, contentMargins, modifierList, settingsChrome, settingsLayout, SettingsIconTile, settingsTint, settingsUIAvailable, useWarningInk, type SettingsTintName } from "../ui";
+import { settingsRouteKey } from "../../state/settings/nav";
+import { neverBounces, contentMargins, modifierList, settingsChrome, settingsLayout, SettingsIconTile, settingsTint, settingsUIAvailable, useWarningInk } from "../ui";
 import { ExpoPaneLabel } from "./ExpoRowLabel";
 import { ExpoSettingsDone } from "./ExpoSettingsDone";
+import { visibleSettingsPanes, type SettingsPanePage } from "./settingsRootPanes";
 import { syncOffered } from "../../state/sync/offer";
 import { browseForMeOffered } from "../../state/browseForMe/store";
 import { pageSummariesSwitchable } from "../../state/pageSummary/enabled";
 import { destinationWords } from "../../lib/sharedWords";
 import { usePasswordsOffered } from "../../state/settings/passwords";
 
-type SettingsPaneRoute = Extract<SettingsRoute["page"], "general" | "tabs" | "pictureInPicture" | "appearance" | "search" | "siteSettings" | "experimental">;
-
-type PaneLook = { page: SettingsPaneRoute; title: string; systemImage: string; tint: SettingsTintName };
-
-const SETTINGS_PANES: readonly PaneLook[] = [
-  { page: "general", title: "General", systemImage: "gearshape.fill", tint: "neutral" },
-  { page: "tabs", title: "Tabs", systemImage: "square.on.square.fill", tint: "orange" },
-  { page: "pictureInPicture", title: PICTURE_IN_PICTURE_COPY.title, systemImage: "pip.fill", tint: "green" },
-  { page: "appearance", title: "Appearance", systemImage: "circle.lefthalf.filled", tint: "nightShade" },
-  { page: "search", title: "Search", systemImage: "magnifyingglass", tint: "blue" },
-  { page: "siteSettings", title: "Site settings", systemImage: "globe", tint: "bottomBar" },
-  { page: "experimental", title: "Experimental", systemImage: "sparkles", tint: "purple" },
-];
+const PANE_SYSTEM_IMAGES: Record<SettingsPanePage, string> = {
+  general: "gearshape.fill",
+  tabs: "square.on.square.fill",
+  pictureInPicture: "pip.fill",
+  appearance: "circle.lefthalf.filled",
+  search: "magnifyingglass",
+  siteSettings: "globe",
+  experimental: "sparkles",
+};
 
 const SYNC_TILE = 56;
 const TOP_SECTION_SPACING = 12;
 
 const experimentalOffered = () => browseForMeOffered() || pageSummariesSwitchable();
-
-const paneShown = (pane: PaneLook) => (pane.page === "experimental" ? experimentalOffered() : pane.page === "pictureInPicture" ? settingsRouteOffered({ page: "pictureInPicture" }) : true);
 
 export function ExpoSettingsRoot() {
   const passwords = usePasswordsOffered();
@@ -55,9 +49,9 @@ export function ExpoSettingsRoot() {
           </Section>
         ) : null}
         <Section>
-          {SETTINGS_PANES.filter(paneShown).map((pane) => (
+          {visibleSettingsPanes(experimentalOffered).map((pane) => (
             <NavigationLink key={pane.page} value={settingsRouteKey({ page: pane.page })}>
-              <ExpoPaneLabel title={pane.title} systemImage={pane.systemImage} tint={pane.tint} />
+              <ExpoPaneLabel title={pane.title} systemImage={PANE_SYSTEM_IMAGES[pane.page]} tint={pane.tint} />
             </NavigationLink>
           ))}
         </Section>

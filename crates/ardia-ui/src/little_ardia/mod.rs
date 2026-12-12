@@ -763,6 +763,12 @@ impl LittleArdiaWindowView {
                 self.menu = menu;
                 cx.notify();
             }
+            Msg::RefineMenu { open, into } => {
+                if self.menu.as_ref() == Some(&open) {
+                    self.menu = Some(into);
+                    cx.notify();
+                }
+            }
             Msg::Command(id) => self.run_command(&id, window, cx),
             Msg::Find(find) | Msg::FindIn(_, find) => self.find(find, window, cx),
             Msg::Site(msg) => self.site_msg(msg, window, cx),
@@ -1866,15 +1872,9 @@ fn little_bar(
                             let menu_tab = tab.id.clone();
                             this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                                 cx.stop_propagation();
-                                let paste = cx
-                                    .read_from_clipboard()
-                                    .and_then(|item| item.text())
-                                    .and_then(|text| ardia_state::omnibox::classify_paste(&text));
-                                emit.send(
-                                    Msg::Menu(Some((
-                                        crate::msg::MenuTarget::UrlBar(menu_tab.clone(), paste),
-                                        event.position,
-                                    ))),
+                                emit.open_url_bar_menu(
+                                    menu_tab.clone(),
+                                    event.position,
                                     window,
                                     cx,
                                 );

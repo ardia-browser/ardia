@@ -11,6 +11,8 @@ const scratch = mkdtempSync(join(tmpdir(), "deadline-test-"));
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const alive = (pid) => spawnSync("kill", ["-0", String(pid)]).status === 0;
+const exits = (pid) =>
+  spawnSync("bash", ["-c", 'for _ in $(seq 400); do state="$(ps -o stat= -p "$1")"; [[ -z "$state" || "$state" == Z* ]] && exit 0; sleep 0.05; done; exit 1', "-", String(pid)]).status === 0;
 const settle = (ms) => spawnSync("sleep", [String(ms / 1000)]);
 
 const shellQuoted = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
@@ -58,13 +60,51 @@ test("a helper in its own process group is stopped when its parent exits on its 
 
 test("a helper started in a new session that closed every inherited descriptor is stopped when its parent exits", () => {
   const pidFile = join(scratch, "new-session.pid");
-  const launcher = `import subprocess, sys, time\nhelper = subprocess.Popen(["sleep", "30"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nopen(sys.argv[1], "w").write(str(helper.pid))\ntime.sleep(0.5)\n`;
-  const run = spawnSync(deadline, ["--timeout", "60", "--", "python3", "-c", launcher, pidFile], { encoding: "utf8", timeout: 25000 });
+  const tmp = join(scratch, "new-session-tmp");
+  mkdirSync(tmp);
+  const launcher = `import glob, os, subprocess, sys, time
+helper = subprocess.Popen(["sleep", "30"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+open(sys.argv[1], "w").write(str(helper.pid))
+for _ in range(2000):
+    if any(line.startswith(f"{helper.pid}\\t") for record in glob.glob(os.path.join(os.environ["TMPDIR"], "deadline-seen.*")) for line in open(record)):
+        sys.exit(0)
+    time.sleep(0.01)
+sys.exit(3)
+`;
+  const run = spawnSync(deadline, ["--timeout", "60", "--", "python3", "-c", launcher, pidFile], { encoding: "utf8", env: { ...process.env, TMPDIR: tmp }, timeout: 60000 });
   assert.ifError(run.error);
-  assert.equal(run.status, 0);
-  settle(300);
-  assert.equal(alive(Number(readFileSync(pidFile, "utf8"))), false);
+  const helper = Number(readFileSync(pidFile, "utf8"));
+  if (run.status !== 0) process.kill(helper, "SIGKILL");
+  assert.equal(run.status, 0, "the watcher never recorded the helper while its parent was alive");
+  const stopped = exits(helper);
+  if (!stopped) process.kill(helper, "SIGKILL");
+  assert.ok(stopped);
 });
+
+for (const step of ["leader=$!", "watcher=$!"]) {
+  test(`a TERM that reaches deadline at ${step}, right after it starts the command, stops the command and exits 130 (#8762)`, () => {
+    const dir = mkdtempSync(join(scratch, "early-term-"));
+    const ready = join(dir, "ready");
+    const helperPid = join(dir, "helper.pid");
+    const commandPid = join(dir, "command.pid");
+    assert.equal(spawnSync("mkfifo", [ready]).status, 0);
+    const line = readFileSync(deadline, "utf8").split("\n").indexOf(step) + 1;
+    assert.ok(line > 0, `deadline has no line ${step}`);
+    const fired = join(dir, "fired");
+    const termAtStep = `+$((at = LINENO))$( [[ $at == ${line} && ! -e ${shellQuoted(fired)} ]] && { : > ${shellQuoted(fired)}; read -r _ < ${shellQuoted(ready)}; kill -TERM $$; } ) `;
+    const command = `echo $$ > ${shellQuoted(commandPid)}; sleep 30 & echo $! > ${shellQuoted(helperPid)}; echo > ${shellQuoted(ready)}; wait`;
+    const traced = 'PS4="$1"; shift; set -x; . "$0" "$@"';
+    const run = spawnSync("bash", ["-c", traced, deadline, termAtStep, "--timeout", "60", "--", "bash", "-c", command], { stdio: "ignore", timeout: 60000 });
+    assert.ifError(run.error);
+    const helper = Number(readFileSync(helperPid, "utf8"));
+    const leader = Number(readFileSync(commandPid, "utf8"));
+    const stopped = exits(helper) && exits(leader);
+    if (!stopped) for (const pid of [helper, leader]) spawnSync("kill", ["-KILL", String(pid)]);
+    assert.equal(run.signal, null, "deadline died of the TERM before it could stop the command");
+    assert.equal(run.status, 130);
+    assert.ok(stopped, "the command or its helper outlived deadline");
+  });
+}
 
 test("a command that exits on its own keeps its status and its helpers are stopped too", () => {
   const pidFile = join(scratch, "exit.pid");

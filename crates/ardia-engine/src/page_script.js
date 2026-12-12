@@ -395,7 +395,6 @@
   };
   let noteEmbedInputAge = () => {};
   const frameActivated = (() => {
-    if (isTop) return () => false;
     const nativeDateNow = Date.now;
     const nativeSetTimeout = window.setTimeout;
     const listenOn = EventTarget.prototype.addEventListener;
@@ -409,6 +408,58 @@
       const activation = apply(userActivationGet, navigator, []);
       return !!activation && !!apply(isActiveGet, activation, []);
     };
+    if (isTop) {
+      const eventTargetGet = Object.getOwnPropertyDescriptor(Event.prototype, "target")?.get;
+      const pressingDeviceGet = window.UIEvent && Object.getOwnPropertyDescriptor(UIEvent.prototype, "sourceCapabilities")?.get;
+      const mediaPausedGet = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "paused")?.get;
+      const focusedElementGet = Object.getOwnPropertyDescriptor(Document.prototype, "activeElement")?.get;
+      const mediaTarget = (e) => {
+        const target = apply(eventTargetGet, e, []);
+        apply(mediaPausedGet, target, []);
+        return target;
+      };
+      let mediaPressedAt = -Infinity;
+      let focusMoves = 0;
+      const noteFocus = guard((e) => {
+        focusMoves++;
+        if (e.type !== "focusin" || !e.isTrusted || !pressingDeviceGet || !apply(pressingDeviceGet, e, [])) return;
+        mediaTarget(e);
+        mediaPressedAt = now();
+      });
+      apply(listenOn, window, ["focusin", noteFocus, true]);
+      apply(listenOn, window, ["focusout", noteFocus, true]);
+      let hoveredMedia = null;
+      let quietOverFocusMoves = -1;
+      const notePointer = guard((e) => {
+        if (!e.isTrusted) return;
+        if (e.type === "pointerout") {
+          if (apply(eventTargetGet, e, []) !== hoveredMedia) return;
+          hoveredMedia = null;
+          quietOverFocusMoves = -1;
+          return;
+        }
+        if (e.type === "pointerover") {
+          hoveredMedia = null;
+          quietOverFocusMoves = -1;
+          hoveredMedia = mediaTarget(e);
+        } else if (apply(eventTargetGet, e, []) !== hoveredMedia) return;
+        if (hoveredMedia && !isActive() && now() - startedAt >= INHERITED_ACTIVATION_WINDOW_MS) quietOverFocusMoves = focusMoves;
+      });
+      let watchingPointer = false;
+      const watchPointer = () => {
+        if (watchingPointer) return;
+        watchingPointer = true;
+        for (const type of ["pointerover", "pointermove", "pointerout"]) apply(listenOn, window, [type, notePointer, true]);
+      };
+      const pressedFocusedMedia = () =>
+        !!hoveredMedia && quietOverFocusMoves === focusMoves && !!focusedElementGet && apply(focusedElementGet, document, []) === hoveredMedia;
+      return () => {
+        watchPointer();
+        if (!isActive() || (now() - mediaPressedAt >= TRUSTED_INPUT_LIFESPAN_MS && !pressedFocusedMedia())) return false;
+        usedHere = true;
+        return true;
+      };
+    }
     const chain = [window];
     try {
       while (chain[chain.length - 1] !== window.top && chain[chain.length - 1].parent.document) chain.push(chain[chain.length - 1].parent);

@@ -638,6 +638,7 @@ impl SwipeClaim {
 const TEXT_DRAG_SLOP: f32 = 3.0;
 const EDGE_SCROLL_TICK: Duration = Duration::from_millis(16);
 const PASTE_HOLDS_RETURN_FOR: Duration = Duration::from_secs(1);
+const MENU_WAITS_FOR_CLIPBOARD_AT_MOST: Duration = Duration::from_millis(300);
 const EDGE_SCROLL_MAX_STEP: f32 = 40.0;
 
 fn edge_scroll_step(x: Pixels, left: Pixels, right: Pixels) -> Pixels {
@@ -817,6 +818,76 @@ pub struct EngineClipboard(
 );
 
 impl gpui::Global for EngineClipboard {}
+
+fn engine_answer_or(
+    answer: Option<String>,
+    unanswered: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    match answer {
+        Some(text) => Some(text).filter(|text| !text.is_empty()),
+        None => unanswered(),
+    }
+}
+
+fn copied_text(cx: &App) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+pub fn with_clipboard_text(
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(Option<String>, &mut Window, &mut App) + 'static,
+) {
+    let Some(engine) = cx.try_global::<EngineClipboard>().cloned() else {
+        let text = copied_text(cx);
+        then(text, window, cx);
+        return;
+    };
+    let mut reading = (engine.0)();
+    if let Some(answer) = futures::FutureExt::now_or_never(&mut reading) {
+        let text = engine_answer_or(answer, || copied_text(cx));
+        then(text, window, cx);
+        return;
+    }
+    let gave_up = cx
+        .background_executor()
+        .timer(MENU_WAITS_FOR_CLIPBOARD_AT_MOST);
+    window
+        .spawn(cx, async move |cx| {
+            let answer = match futures::future::select(reading, gave_up).await {
+                futures::future::Either::Left((answer, _)) => Some(answer),
+                futures::future::Either::Right(_) => None,
+            };
+            cx.update(|window, cx| {
+                let text = answer.and_then(|answer| engine_answer_or(answer, || copied_text(cx)));
+                then(text, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+}
+
+pub fn read_clipboard_text(cx: &mut App, then: impl FnOnce(Option<String>, &mut App) + 'static) {
+    let Some(engine) = cx.try_global::<EngineClipboard>().cloned() else {
+        let text = copied_text(cx);
+        then(text, cx);
+        return;
+    };
+    let mut reading = (engine.0)();
+    if let Some(answer) = futures::FutureExt::now_or_never(&mut reading) {
+        let text = engine_answer_or(answer, || copied_text(cx));
+        then(text, cx);
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let answer = reading.await;
+        cx.update(|cx| {
+            let text = engine_answer_or(answer, || copied_text(cx));
+            then(text, cx);
+        });
+    })
+    .detach();
+}
 
 fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
@@ -2586,11 +2657,7 @@ impl TextInput {
     }
 
     fn paste_engine_answer(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
-        let text = match answer {
-            Some(text) => Some(text).filter(|text| !text.is_empty()),
-            None => clipboard_text(cx),
-        };
-        if let Some(text) = text {
+        if let Some(text) = engine_answer_or(answer, || clipboard_text(cx)) {
             self.insert_pasted(&text, cx);
         }
     }
@@ -4705,6 +4772,97 @@ mod tests {
         input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
         cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "https://example.com/afrom gpui");
+    }
+
+    #[gpui::test]
+    fn url_bar_menus_and_plugins_read_the_engine_clipboard_not_gpuis_own(cx: &mut TestAppContext) {
+        type Answers =
+            std::rc::Rc<std::cell::RefCell<Vec<futures::channel::oneshot::Sender<Option<String>>>>>;
+        let answers: Answers = Default::default();
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let answer = |answers: &Answers, text: Option<&str>| {
+            let send = answers.borrow_mut().remove(0);
+            send.send(text.map(str::to_owned)).ok();
+        };
+        let (_input, cx) = field(cx, false);
+        cx.write_to_clipboard(ClipboardItem::new_string("from gpui".to_owned()));
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Option<String>>::new()));
+
+        for (engine, expected) in [
+            (Some("https://ardia.dev/"), Some("https://ardia.dev/")),
+            (Some(""), None),
+            (None, Some("from gpui")),
+        ] {
+            let record = seen.clone();
+            cx.update(|window, cx| {
+                with_clipboard_text(window, cx, move |text, _, _| record.borrow_mut().push(text))
+            });
+            assert!(seen.borrow().is_empty(), "the menu waits for the engine");
+            answer(&answers, engine);
+            cx.run_until_parked();
+            assert_eq!(
+                seen.borrow_mut().drain(..).collect::<Vec<_>>(),
+                vec![expected.map(str::to_owned)]
+            );
+
+            let record = seen.clone();
+            cx.update(|_, cx| {
+                read_clipboard_text(cx, move |text, _| record.borrow_mut().push(text))
+            });
+            answer(&answers, engine);
+            cx.run_until_parked();
+            assert_eq!(
+                seen.borrow_mut().drain(..).collect::<Vec<_>>(),
+                vec![expected.map(str::to_owned)]
+            );
+        }
+
+        let record = seen.clone();
+        cx.update(|window, cx| {
+            with_clipboard_text(window, cx, move |text, _, _| record.borrow_mut().push(text))
+        });
+        cx.run_until_parked();
+        assert!(seen.borrow().is_empty());
+        cx.executor()
+            .advance_clock(MENU_WAITS_FOR_CLIPBOARD_AT_MOST);
+        cx.run_until_parked();
+        assert_eq!(
+            seen.borrow_mut().drain(..).collect::<Vec<_>>(),
+            vec![None],
+            "a stalled engine opens the menu without a paste item instead of never"
+        );
+        answers.borrow_mut().clear();
+
+        let (emit, sent) = crate::msg::Emit::recording();
+        cx.update(|window, cx| {
+            emit.open_url_bar_menu(
+                ardia_state::TabId::new("a"),
+                gpui::point(gpui::px(4.), gpui::px(5.)),
+                window,
+                cx,
+            )
+        });
+        assert!(matches!(
+            sent.borrow().as_slice(),
+            [crate::msg::Msg::Menu(Some((crate::msg::MenuTarget::UrlBar(tab, None), _)))]
+                if tab.as_str() == "a"
+        ));
+        answer(&answers, Some("https://ardia.dev/"));
+        cx.run_until_parked();
+        assert!(matches!(
+            &sent.borrow()[1..],
+            [crate::msg::Msg::RefineMenu {
+                open: (crate::msg::MenuTarget::UrlBar(_, None), _),
+                into: (crate::msg::MenuTarget::UrlBar(tab, Some(_)), _),
+            }] if tab.as_str() == "a"
+        ));
     }
 
     #[gpui::test]

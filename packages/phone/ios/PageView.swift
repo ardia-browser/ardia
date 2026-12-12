@@ -43,7 +43,6 @@ final class PageView: ExpoView {
   var closesOnSwipeBack = false
   var reopensOnSwipeForward = false
   var pullToRefresh = true
-  var pinchesToDeck = false { didSet { if oldValue && !pinchesToDeck && activePinchMode == .deck { MainActor.assumeIsolated { endPinchNow() } } } }
   var summaryColors = LookColors()
   var summaryDark: Bool?
   private(set) var page: WebTab?
@@ -102,7 +101,6 @@ final class PageView: ExpoView {
   var stageNavigation: Int?
   var leaving: (stage: PageSummaryStage, webView: WKWebView?, wasCommitted: Bool)?
   var pinchNavigation: Int?
-  var activePinchMode: PinchMode?
   var lastHold: PagePinchWatcher.Hold?
   var pageShot: UIImage?
   var deliveredShotSize: CGSize?
@@ -150,8 +148,14 @@ final class PageView: ExpoView {
   private var pinchWatcher: PagePinchWatcher {
     if let madePinchWatcher { return madePinchWatcher }
     let made = PagePinchWatcher(container: self)
-    made.moment = { [weak self] in self?.pinchMomentForWatcher() }
-    made.mayBegin = { [weak self] in self?.canBeginPinch() ?? false }
+    made.moment = { [weak self] in
+      guard let self, PageSummarySwitch.shared.isOn, self.summarySession == nil else { return nil }
+      return self.pinchMoment()
+    }
+    made.mayBegin = { [weak self] in
+      guard let self, let webView = self.hostedWebView else { return false }
+      return self.summaryStage == nil && self.leaving == nil && webView.alpha > 0.99 && webView.transform.isIdentity
+    }
     made.onTaken = { [weak self] in self?.pinchTaken() }
     made.onHeld = { [weak self] in self?.pinchHeld($0) }
     made.onLetGo = { [weak self] in self?.pinchLetGo(fired: $0) }
@@ -244,7 +248,6 @@ final class PageView: ExpoView {
       drawnTask?.cancel()
       drawnTask = nil
       hostedWebView?.endEditing(true)
-      endPinchNow()
       detachScrollEdges()
       PhoneHandoff.withdraw(self)
       return

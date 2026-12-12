@@ -119,7 +119,9 @@ UI update still happens.
   `asksWhen`. A visible instance runs every command, since the person sees whatever opens. In a background instance
   `downloads.open` is refused too ("opening a download needs the person"), since it launches another app, and so is
   `downloads.reveal` ("revealing a download needs the person"): a background instance only logs a reveal, so it
-  can't claim Finder showed the file. `runCommand` resolves its target in one place, `commandTarget` (`state/commands/commandTarget.ts`). Linux and Windows
+  can't claim Finder showed the file. A visible instance answers `downloads.open` once Launch Services has opened the
+  file, off the main thread (#8820), and waits up to 110 s for it, since a Gatekeeper prompt holds that answer until the
+  person decides; a refused open fails as "opening … failed". `runCommand` resolves its target in one place, `commandTarget` (`state/commands/commandTarget.ts`). Linux and Windows
   ignore `onlyIfShown` for now and ask as before. `littleArdia.close` and `windows.close` on a Little Ardia reply
   only once the window is closed, so a Cancel on its quit prompt answers `refused`, `profiles.update
   {syncTabs: false}` retires the open-tab records as the Settings switch does (`setOpenTabsSynced`), `settings.set

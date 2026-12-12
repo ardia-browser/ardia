@@ -1831,6 +1831,12 @@ impl BrowserWindowView {
                 self.ui.menu = menu;
                 cx.notify();
             }
+            Msg::RefineMenu { open, into } => {
+                if self.ui.menu.as_ref() == Some(&open) {
+                    self.ui.menu = Some(into);
+                    cx.notify();
+                }
+            }
             Msg::NativeMenuClosed => self.retry_commit_refocus_after_menu(window, cx),
             Msg::EditPinnedUrl(tab) => {
                 let state = Arc::clone(&self.state);

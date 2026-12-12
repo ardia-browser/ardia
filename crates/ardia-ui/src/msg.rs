@@ -203,6 +203,10 @@ pub enum Msg {
     UrlButtonsHover(bool),
     CloseOverlays,
     Menu(Option<(MenuTarget, Point<Pixels>)>),
+    RefineMenu {
+        open: (MenuTarget, Point<Pixels>),
+        into: (MenuTarget, Point<Pixels>),
+    },
     NativeMenuClosed,
     Rename(Option<RenameTarget>),
     TileLetters(Option<TabId>),
@@ -479,6 +483,36 @@ impl Emit {
 
     pub fn send(&self, msg: Msg, window: &mut Window, cx: &mut App) {
         (self.0)(msg, window, cx);
+    }
+
+    pub fn open_url_bar_menu(
+        &self,
+        tab: TabId,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let sink = Rc::clone(&self.0);
+        let opened = (MenuTarget::UrlBar(tab.clone(), None), position);
+        let answered = Rc::new(std::cell::Cell::new(false));
+        let opened_without_paste = Rc::new(std::cell::Cell::new(false));
+        let (answer, refine) = (Rc::clone(&answered), Rc::clone(&opened_without_paste));
+        let open = opened.clone();
+        crate::primitives::text_input::with_clipboard_text(window, cx, move |text, window, cx| {
+            answer.set(true);
+            let paste = text.and_then(|text| ardia_state::omnibox::classify_paste(&text));
+            let into = (MenuTarget::UrlBar(tab, paste), position);
+            let msg = if refine.get() {
+                Msg::RefineMenu { open, into }
+            } else {
+                Msg::Menu(Some(into))
+            };
+            sink(msg, window, cx);
+        });
+        if !answered.get() {
+            opened_without_paste.set(true);
+            (self.0)(Msg::Menu(Some(opened)), window, cx);
+        }
     }
 
     pub fn defer(&self, msg: Msg, window: &mut Window, cx: &mut App) {

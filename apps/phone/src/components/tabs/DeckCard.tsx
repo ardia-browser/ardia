@@ -200,7 +200,7 @@ export function cardPose(g: DeckGeometry, role: DeckRole, relative: number, sp: 
   y += lift;
   opacity *= shown;
   const settle = role === "stay" ? 1 : Math.max(0, (pp - 0.7) / 0.3);
-  const liftFade = Math.max(0, 1 - Math.abs(lift) / DECK_LIFT_FADE);
+  const liftFade = Math.max(0, 1 + lift / DECK_LIFT_FADE);
   return { x, y, scale, corner, opacity, header: Math.min(1, settle) * Math.min(1, liftFade) * shown, visible: deckVisibleWidth(g, relative, isLast), lift, fade: 1 - shown };
 }
 

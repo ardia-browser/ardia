@@ -458,6 +458,7 @@ struct ControlSocketSlot {
     path: Option<std::path::PathBuf>,
     data_dir: Option<std::path::PathBuf>,
     server: Option<crate::ipc::socket::ControlServer>,
+    problem: Option<String>,
     scope: crate::control_scope::ControlScope,
     epoch: u64,
     retry_scheduled: bool,
@@ -482,6 +483,7 @@ impl Default for ControlSocketSlot {
             path: None,
             data_dir: None,
             server: None,
+            problem: None,
             scope: crate::control_scope::ControlScope::PROCESS,
             epoch: 0,
             retry_scheduled: false,
@@ -857,10 +859,16 @@ impl AppCoordinator {
         data_dir: std::path::PathBuf,
         path: Option<std::path::PathBuf>,
     ) {
+        let disabled = path.is_none().then(|| {
+            let note = "Control socket disabled. Restart Ardia without --no-ipc to enable it.";
+            log::info!("{note}");
+            note.to_owned()
+        });
         let old = {
             let mut slot = self.control_socket.lock();
             slot.data_dir = Some(data_dir);
             slot.path = path;
+            slot.problem = disabled;
             slot.scope = crate::control_scope::ControlScope::current();
             slot.epoch += 1;
             slot.cancel_retry();
@@ -872,6 +880,12 @@ impl AppCoordinator {
         }
         crate::control_signals::register_wake(self);
         let _ = self.ensure_control_socket();
+        self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn control_socket_problem(&self) -> Option<String> {
+        self.control_socket.lock().problem.clone()
     }
 
     #[cfg(all(test, unix))]
@@ -1019,6 +1033,7 @@ impl AppCoordinator {
         }
         match crate::ipc::socket::ControlServer::start(path.clone(), self) {
             Ok(server) => {
+                let mut recovered = false;
                 let superseded = {
                     let mut slot = self.control_socket.lock();
                     if self.is_shutting_down()
@@ -1028,6 +1043,7 @@ impl AppCoordinator {
                         Some(server)
                     } else {
                         slot.server = Some(server);
+                        recovered = slot.problem.take().is_some();
                         slot.cancel_retry();
                         None
                     }
@@ -1036,6 +1052,10 @@ impl AppCoordinator {
                 drop(superseded);
                 drop(one_start_at_a_time);
                 if installed {
+                    if recovered {
+                        log::info!("control socket is available again");
+                        self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
+                    }
                     if let Some(dir) = data_dir {
                         crate::instance::deliver_queued(&dir, None, self);
                     }
@@ -1045,8 +1065,21 @@ impl AppCoordinator {
                 }
             }
             Err(problem) => {
+                let note = format!(
+                    "Control socket unavailable. {problem} Turn Command Line off and on to retry."
+                );
+                let changed = {
+                    let mut slot = self.control_socket.lock();
+                    if slot.epoch != epoch || self.is_shutting_down() {
+                        return false;
+                    }
+                    slot.problem.replace(note.clone()).as_ref() != Some(&note)
+                };
                 drop(one_start_at_a_time);
-                log::warn!("the control socket isn't available: {problem}");
+                if changed {
+                    log::warn!("{note}");
+                    self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
+                }
                 if problem.kind() == std::io::ErrorKind::AddrInUse {
                     self.schedule_control_socket_retry(epoch);
                 }
@@ -1079,6 +1112,7 @@ impl AppCoordinator {
         let server = {
             let mut slot = self.control_socket.lock();
             slot.path = None;
+            slot.problem = None;
             slot.epoch += 1;
             slot.cancel_retry();
             slot.server.take()
@@ -1750,7 +1784,24 @@ impl AppCoordinator {
             _ => None,
         };
         let arranged = self.arrangement_before(&action);
+        let click = match &action {
+            Action::ActivateTab { tab } => self.store.read(|state| {
+                let target = state.tab(tab.as_str())?;
+                let from = state.active_tab(target.window_id.as_str())?;
+                Some((Arc::clone(from), self.clock_now()))
+            }),
+            _ => None,
+        };
         let outcome = self.store.dispatch(action)?;
+        if let Some((from, at)) = click
+            && let Some(shown) = self.store.snapshot().active_tab(from.window_id.as_str())
+            && shown.id != from.id
+        {
+            self.bridge
+                .lock()
+                .strip_follow
+                .clicked(&from.window_id, &from.id, &shown.id, at);
+        }
         if let Some(before) = arranged {
             self.remember_move(before);
         }
@@ -5472,6 +5523,7 @@ impl UiHost for AppCoordinator {
             if v3.is_some_and(|manager| manager.turn_on_installed_official(&name, Some(&reviewed)))
             {
                 self.set_control_by_user(true);
+                self.sync_control_server();
             }
         } else {
             plugin_route(v3.as_ref()).turn_on(&name, &reviewed);
@@ -5677,7 +5729,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn open_download(&self, path: String) {
-        self.open_download_file(&path);
+        drop(self.open_download_file(&path));
     }
 
     fn move_to_trash(
@@ -6322,7 +6374,14 @@ impl UiHost for AppCoordinator {
         let v3 = self.plugins_v3();
         let mut detail = plugin_route(v3.as_ref()).detail(name)?;
         if name == crate::plugins::v3::CONTROL_PLUGIN && detail.official {
-            detail.enabled = self.program_control_on();
+            let control_on = self.program_control_on();
+            if control_on && !detail.enabled && !detail.active && detail.problems.is_empty() {
+                detail.problems.push(
+                    "Control is on, but the plugin is disabled. Turn Command Line off and on to restart it."
+                        .to_owned(),
+                );
+            }
+            detail.enabled = control_on;
         }
         Some(detail)
     }
@@ -6385,12 +6444,21 @@ impl UiHost for AppCoordinator {
         let (answer, reply) = futures::channel::oneshot::channel();
         let weak = self.weak();
         self.spawn(async move {
-            let outcome = delivered.await.unwrap_or_else(|_| Err(String::new()));
-            if outcome == Ok(true)
-                && let Some(request) = control_request
+            let outcome = delivered
+                .await
+                .unwrap_or_else(|_| Err("The plugin installer stopped. Try again.".into()));
+            if let Err(problem) = &outcome {
+                log::warn!("Couldn't install {name}: {problem}");
+            }
+            if let Ok(activated) = &outcome
+                && name == crate::plugins::v3::CONTROL_PLUGIN
                 && let Some(coordinator) = weak.upgrade()
             {
-                coordinator.enable_control_after_install(request);
+                if *activated && let Some(request) = control_request {
+                    coordinator.enable_control_after_install(request);
+                } else if coordinator.program_control_on() {
+                    coordinator.sync_control_server();
+                }
             }
             let _ = answer.send(outcome.map(|_| ()));
         });

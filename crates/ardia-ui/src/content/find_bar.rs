@@ -303,6 +303,21 @@ pub struct FindPane<'a> {
 
 pub(crate) fn fit_split_bars<'a>(page: Rect, panes: impl Iterator<Item = &'a mut Rect>) {
     let mut bars: Vec<_> = panes.filter(|pane| pane.w < page.w).collect();
+    bars.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let mut start = 0;
+    while start < bars.len() {
+        let mut bottom = bars[start].bottom();
+        let mut end = start + 1;
+        while end < bars.len() && bars[end].y < bottom {
+            bottom = bottom.max(bars[end].bottom());
+            end += 1;
+        }
+        fit_row_of_bars(page, &mut bars[start..end]);
+        start = end;
+    }
+}
+
+fn fit_row_of_bars(page: Rect, bars: &mut [&mut Rect]) {
     bars.sort_by(|a, b| a.x.total_cmp(&b.x));
     let same_column = |a: &&mut Rect, b: &&mut Rect| a.x == b.x;
     let columns = bars.chunk_by(same_column).count();
@@ -581,6 +596,44 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn narrow_bars_widen_only_against_the_bars_in_their_own_row() {
+        let page = Rect::new(0., 0., 200., 400.);
+        let mut top_left = Rect::new(0., 0., 30., 198.);
+        let mut top_right = Rect::new(34., 0., 166., 198.);
+        let mut bottom_left = Rect::new(0., 202., 150., 198.);
+        let mut bottom_right = Rect::new(154., 202., 46., 198.);
+        let (mut alone_left, mut alone_right) = (bottom_left, bottom_right);
+        fit_split_bars(page, [&mut alone_left, &mut alone_right].into_iter());
+        fit_split_bars(
+            page,
+            [
+                &mut top_left,
+                &mut top_right,
+                &mut bottom_left,
+                &mut bottom_right,
+            ]
+            .into_iter(),
+        );
+        for (row, (left, right)) in [(&top_left, &top_right), (&bottom_left, &bottom_right)]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(
+                left.w >= MIN_FIND_PANE && right.w >= MIN_FIND_PANE,
+                "row {row}: {left:?} {right:?}"
+            );
+            assert!(left.right() <= right.x, "row {row}: {left:?} {right:?}");
+            assert!(right.right() <= page.right(), "row {row}: {right:?}");
+        }
+        assert_eq!(top_left.x, 0.);
+        assert_eq!(
+            (bottom_left, bottom_right),
+            (alone_left, alone_right),
+            "the top row's split point never moves the bottom row's bars"
+        );
+    }
 
     fn find(query: &str, count: Option<u32>, active: u32) -> FindState {
         FindState {

@@ -115,12 +115,18 @@ rule:
               follows:
                 stopBy: end
                 kind: let_declaration
-                has:
-                  field: pattern
-                  matches: binds-item
+                all:
+                  - has:
+                      field: pattern
+                      matches: binds-item
+                  - not:
+                      has:
+                        field: value
+                        matches: binds-item
         - inside:
             stopBy:
               kind: closure_expression
+              regex: ^move
             any:
               - kind: block
                 inside:

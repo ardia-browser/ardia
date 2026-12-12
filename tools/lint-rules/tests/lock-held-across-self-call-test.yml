@@ -32,3 +32,6 @@ invalid:
   - "fn f(me: &B) { if let Some((n, hook)) = me.hook.lock().as_ref() { hook(*n); } }"
   - "fn f(me: &B) { match me.hook.lock().as_ref() { Some((n, hook)) => hook(*n), None => {} } }"
   - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { if me.ready { hook(); } } }"
+  - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { let hook = hook; hook(); } }"
+  - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { let hook = hook.clone(); hook(); } }"
+  - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { (|| hook())(); } }"

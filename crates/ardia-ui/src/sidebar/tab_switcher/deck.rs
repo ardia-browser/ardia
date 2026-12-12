@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use ardia_state::TabId;
@@ -10,6 +9,7 @@ use gpui::{
     linear_gradient, liquid_glass, point, prelude::*, rgba,
 };
 
+use crate::primitives::a11y::Accessible;
 use crate::primitives::glass::{self, GlassState};
 use crate::primitives::glass_glow::gradient_rim;
 use crate::scale::px;
@@ -79,13 +79,15 @@ pub struct DeckLayout {
 
 pub struct DeckRenderArgs<'a> {
     pub chrome: &'a Chrome<'a>,
-    pub window_key: &'a str,
-    pub ids: &'a [TabId],
+    pub window_key: &'a Arc<str>,
+    pub total_count: usize,
+    pub active_id: Option<&'a TabId>,
+    pub visible_ids: &'a [(usize, TabId)],
     pub index: usize,
     pub frame: FrameSample,
     pub panel_dark: bool,
     pub colors: &'a SwitcherColors,
-    pub pictures: &'a HashMap<TabId, Arc<RenderImage>>,
+    pub pictures: &'a [(TabId, Arc<RenderImage>)],
     pub overflows: bool,
     pub scroll_content: f32,
     pub scroll_viewport: f32,
@@ -95,29 +97,33 @@ pub fn pill_width(viewport_width: f32) -> f32 {
     PILL_WIDTH.min(viewport_width)
 }
 
-fn hermite(a: f32, ys: &[f32; 5], ms: &[f32; 5]) -> f32 {
-    if a <= DEPTH_KNOTS[0] {
-        return ys[0];
+#[inline]
+fn eval_depth(a: f32) -> (f32, f32, f32, f32) {
+    if a <= 0.0 {
+        return (SCALE_VALUES[0], OPACITY_VALUES[0], Y_VALUES[0], X_VALUES[0]);
     }
-    let last = DEPTH_KNOTS.len() - 1;
-    if a >= DEPTH_KNOTS[last] {
-        return ys[last];
+    if a >= MAX_VISIBLE_DIST {
+        return (SCALE_VALUES[4], OPACITY_VALUES[4], Y_VALUES[4], X_VALUES[4]);
     }
-    for i in 0..last {
-        let x0 = DEPTH_KNOTS[i];
-        let x1 = DEPTH_KNOTS[i + 1];
-        if a <= x1 {
-            let h = x1 - x0;
-            let t = (a - x0) / h;
-            let t2 = t * t;
-            let t3 = t2 * t;
-            return (2.0 * t3 - 3.0 * t2 + 1.0) * ys[i]
-                + (t3 - 2.0 * t2 + t) * h * ms[i]
-                + (-2.0 * t3 + 3.0 * t2) * ys[i + 1]
-                + (t3 - t2) * h * ms[i + 1];
-        }
-    }
-    ys[last]
+    let i = (a as usize).min(3);
+    let x0 = DEPTH_KNOTS[i];
+    let h = DEPTH_KNOTS[i + 1] - x0;
+    let t = (a - x0) / h;
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+    let h10 = (t3 - 2.0 * t2 + t) * h;
+    let h01 = -2.0 * t3 + 3.0 * t2;
+    let h11 = (t3 - t2) * h;
+    let eval = |ys: &[f32; 5], ms: &[f32; 5]| {
+        h00 * ys[i] + h10 * ms[i] + h01 * ys[i + 1] + h11 * ms[i + 1]
+    };
+    (
+        eval(&SCALE_VALUES, &SCALE_TANGENTS),
+        eval(&OPACITY_VALUES, &OPACITY_TANGENTS),
+        eval(&Y_VALUES, &Y_TANGENTS),
+        eval(&X_VALUES, &X_TANGENTS),
+    )
 }
 
 fn stage_width_for(count: usize, window_width: f32) -> f32 {
@@ -188,16 +194,14 @@ pub fn layout_for(count: usize, focus_pos: f32, window_width: f32) -> DeckLayout
     for i in lo..=hi {
         let d = i as f32 - safe_focus;
         let a = d.abs();
-        if a > MAX_VISIBLE_DIST {
+        if a >= MAX_VISIBLE_DIST - 0.001 {
             continue;
         }
-        let scale = hermite(a, &SCALE_VALUES, &SCALE_TANGENTS);
-        let opacity = hermite(a, &OPACITY_VALUES, &OPACITY_TANGENTS);
-        let y_shift = hermite(a, &Y_VALUES, &Y_TANGENTS);
+        let (scale, opacity, y_shift, x_abs) = eval_depth(a);
         let dx = if count == 2 {
             d * PAIR_STEP * compress + pair_bias
         } else {
-            d.signum() * hermite(a, &X_VALUES, &X_TANGENTS) * compress
+            d.signum() * x_abs * compress
         };
         let x = center_x - CARD_WIDTH * 0.5 + dx;
         let y = STAGE_TOP_PAD + y_shift;
@@ -215,6 +219,7 @@ pub fn layout_for(count: usize, focus_pos: f32, window_width: f32) -> DeckLayout
             z_order,
         });
     }
+    cards.sort_by_key(|pose| pose.z_order);
 
     DeckLayout {
         panel_width,
@@ -288,7 +293,10 @@ fn render_deck_card(
     };
 
     let shots = panes.iter().map(|pane| {
-        let picture = args.pictures.get(&pane.id).cloned();
+        let picture = args
+            .pictures
+            .iter()
+            .find_map(|(id, image)| (id == &pane.id).then(|| Arc::clone(image)));
         let radius = if split {
             PANE_RADIUS
         } else {
@@ -342,32 +350,38 @@ fn render_deck_card(
         Hsla::from(rgba(0xDCE3F0FF)).opacity(0.14 * (1.0 - pose.focus_weight))
     };
 
-    let debug_id = entry.clone();
-    let key = args.window_key.to_owned();
+    let card_id = SharedString::from(format!("switcher-card:{entry}"));
+    let debug_id = card_id.clone();
+    let card_label = SharedString::from(crate::window::chrome::display_title(panes[0]));
+    let key = Arc::clone(args.window_key);
     let emit = c.emit.clone();
 
     let mut card = div()
-        .id(SharedString::from(format!("switcher-card:{entry}")))
-        .debug_selector(move || format!("switcher-card:{debug_id}"))
+        .id(card_id)
+        .debug_selector(move || debug_id.to_string())
+        .a11y_button(card_label)
         .absolute()
         .left(px(pose.x))
         .top(px(pose.y))
         .w(px(pose.width))
         .h(px(pose.height))
         .rounded(px(CARD_RADIUS))
-        .opacity(pose.opacity)
-        .opacity_group()
-        .scale(pose.scale)
+        .when(pose.opacity < 0.999, |this| {
+            this.opacity(pose.opacity).opacity_group()
+        })
+        .when((pose.scale - 1.0).abs() > 1e-4, |this| {
+            this.scale(pose.scale)
+        })
         .occlude()
         .when(args.overflows, |this| {
             this.on_scroll(tab_switcher::deck_wheel_handler(
-                key.clone(),
+                Arc::clone(&key),
                 args.scroll_content,
                 args.scroll_viewport,
             ))
         })
         .on_mouse_move(tab_switcher::highlight_on_move_handler(
-            key.clone(),
+            Arc::clone(&key),
             entry.clone(),
         ))
         .on_mouse_down(
@@ -443,7 +457,7 @@ fn render_deck_card(
                                 )),
                         )
                     })
-                    .when(!is_center, |this| {
+                    .when(!is_center && pose.focus_weight < 0.999, |this| {
                         this.child(
                             div()
                                 .absolute()
@@ -486,24 +500,14 @@ fn render_deck_card(
                 )
             })
             .when(!split, |this| {
+                let label_id = panes[0].id.clone();
                 this.child(
                     div()
+                        .debug_selector(move || format!("switcher-pane-label:{label_id}"))
                         .absolute()
                         .left(px(CARD_INSET))
-                        .right(px(CARD_INSET))
                         .bottom(px(CARD_INSET))
-                        .h(px(CARD_LABEL_HEIGHT))
-                        .opacity(0.0)
-                        .flex()
-                        .items_center()
-                        .children(panes.iter().map(|pane| {
-                            tab_switcher::render_pane_label(
-                                c,
-                                pane,
-                                tab_switcher::pane_label_ink(pane, entry, args.colors),
-                                args.colors,
-                            )
-                        })),
+                        .size(px(1.0)),
                 )
             }),
     )
@@ -511,12 +515,12 @@ fn render_deck_card(
 }
 
 fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option<AnyElement> {
-    let count = args.ids.len();
+    let count = args.total_count;
     if count == 0 {
         return None;
     }
     let active_idx = args.index.min(count - 1);
-    let active_id = &args.ids[active_idx];
+    let active_id = args.active_id?;
     let active_tab = args.chrome.state.tab(active_id.as_str())?;
     let c = args.chrome;
     let dark = args.panel_dark;
@@ -680,18 +684,15 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
 
 pub fn render_body(args: &DeckRenderArgs<'_>, layout: &DeckLayout) -> AnyElement {
     let c = args.chrome;
-    let center_idx = if args.ids.is_empty() {
+    let center_idx = if args.total_count == 0 {
         0
     } else {
-        (args.frame.focus_pos.round().max(0.0) as usize).min(args.ids.len() - 1)
+        (args.frame.focus_pos.round().max(0.0) as usize).min(args.total_count - 1)
     };
 
-    let mut ordered = layout.cards.clone();
-    ordered.sort_by_key(|pose| pose.z_order);
-
-    let mut card_elements = Vec::with_capacity(ordered.len());
-    for pose in ordered {
-        let Some(entry) = args.ids.get(pose.index) else {
+    let mut card_elements = Vec::with_capacity(layout.cards.len());
+    for &pose in &layout.cards {
+        let Some((_, entry)) = args.visible_ids.iter().find(|(idx, _)| *idx == pose.index) else {
             continue;
         };
         let pane_ids = tab_switcher::entry_panes(c.state, args.window_key, entry);

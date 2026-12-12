@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -25,8 +24,8 @@ pub const OPEN_START_SCALE: f32 = 0.96;
 pub const OPEN_LIFT_PX: f32 = 5.0;
 pub const FAST_JUMP_THRESHOLD: f32 = 6.0;
 
-thread_local! {
-    static MOTION_TRACKS: RefCell<HashMap<String, MotionTrack>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static MOTION_TRACKS: HashMap<String, MotionTrack>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,16 +68,25 @@ impl Spring {
         }
         let clamped_dt = dt.min(MAX_FRAME_DT);
         let omega = std::f32::consts::TAU / response;
-        let stiffness = omega * omega;
-        let damper = 2.0 * damping.max(0.1) * omega;
-        let mut remaining = clamped_dt;
-        while remaining > 0.0 {
-            let h = remaining.min(MAX_STEP_DT);
-            let displacement = self.value - self.target;
-            let accel = -stiffness * displacement - damper * self.velocity;
-            self.velocity += accel * h;
-            self.value += self.velocity * h;
-            remaining -= h;
+        if (damping - 1.0).abs() <= 1e-4 {
+            let e = (-omega * clamped_dt).exp();
+            let x0 = self.value - self.target;
+            let c2 = self.velocity + omega * x0;
+            let shifted = x0 + c2 * clamped_dt;
+            self.value = self.target + shifted * e;
+            self.velocity = (c2 - omega * shifted) * e;
+        } else {
+            let stiffness = omega * omega;
+            let damper = 2.0 * damping.max(0.1) * omega;
+            let mut remaining = clamped_dt;
+            while remaining > 0.0 {
+                let h = remaining.min(MAX_STEP_DT);
+                let displacement = self.value - self.target;
+                let accel = -stiffness * displacement - damper * self.velocity;
+                self.velocity += accel * h;
+                self.value += self.velocity * h;
+                remaining -= h;
+            }
         }
         if self.is_settled() {
             self.value = self.target;
@@ -125,6 +133,7 @@ impl MotionTrack {
         target_index: usize,
         target_focus: f32,
         target_scroll: f32,
+        track_scroll: bool,
         reduced_motion: bool,
     ) -> bool {
         let dt = now
@@ -152,16 +161,17 @@ impl MotionTrack {
         } else if (target_focus - self.focus.value).abs() > FAST_JUMP_THRESHOLD {
             self.focus.snap(target_focus);
             self.scroll.snap(target_scroll);
-        } else {
+        } else if track_scroll {
             self.scroll.target = target_scroll;
         }
 
         self.open.target = 1.0;
         self.focus.target = target_focus;
 
-        let open_moving = self.open.step(dt, OPEN_RESPONSE, 1.0);
-        let focus_moving = self.focus.step(dt, FOCUS_RESPONSE, 1.0);
-        let scroll_moving = self.scroll.step(dt, SCROLL_RESPONSE, 1.0);
+        let open_moving = !self.open.is_settled() && self.open.step(dt, OPEN_RESPONSE, 1.0);
+        let focus_moving = !self.focus.is_settled() && self.focus.step(dt, FOCUS_RESPONSE, 1.0);
+        let scroll_moving =
+            track_scroll && !self.scroll.is_settled() && self.scroll.step(dt, SCROLL_RESPONSE, 1.0);
         let pulsing = now.saturating_duration_since(self.pulse_started) < PULSE_DURATION;
 
         open_moving || focus_moving || scroll_moving || pulsing
@@ -193,10 +203,6 @@ pub fn clear_track(window: &str) {
     });
 }
 
-pub fn kept_track_count(window: &str) -> usize {
-    MOTION_TRACKS.with(|tracks| usize::from(tracks.borrow().contains_key(window)))
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct FrameSample {
     pub open_t: f32,
@@ -211,19 +217,25 @@ pub fn sample_frame(
     target_index: usize,
     target_focus: f32,
     target_scroll: f32,
+    track_scroll: bool,
     reduced_motion: bool,
 ) -> FrameSample {
     let now = motion_clock::now();
     MOTION_TRACKS.with(|tracks| {
         let mut tracks = tracks.borrow_mut();
-        let track = tracks
-            .entry(window.to_owned())
-            .or_insert_with(|| MotionTrack::start(now, target_index, reduced_motion));
+        if !tracks.contains_key(window) {
+            tracks.insert(
+                window.to_owned(),
+                MotionTrack::start(now, target_index, reduced_motion),
+            );
+        }
+        let track = tracks.get_mut(window).expect("inserted motion track");
         let animating = track.tick(
             now,
             target_index,
             target_focus,
             target_scroll,
+            track_scroll,
             reduced_motion,
         );
         FrameSample {
@@ -323,63 +335,58 @@ pub fn liquid_lens(
     let mut layer = div().absolute().inset_0().rounded(px(radius));
     if glass_enabled {
         let tint = glass::control_glass_tint(&look.theme, GlassState::Lit, look.glass_tint);
-        layer = layer.child(
-            liquid_glass()
-                .id(id_str)
+        layer = layer
+            .child(
+                liquid_glass()
+                    .id(id_str)
+                    .absolute()
+                    .inset_0()
+                    .corner_radius(px(radius))
+                    .style(LiquidGlassStyle::Clear)
+                    .alpha(0.32)
+                    .tint(Rgba {
+                        r: tint.r,
+                        g: tint.g,
+                        b: tint.b,
+                        a: tint.a.max(0.14),
+                    }),
+            )
+            .child(gradient_rim(
+                px(radius),
+                gpui::px(0.75),
+                linear_gradient(
+                    180.0,
+                    linear_color_stop(gpui::white().opacity(top_rim), 0.0),
+                    linear_color_stop(gpui::white().opacity(bottom_rim), 1.0),
+                ),
+            ));
+    } else {
+        let accent_rim = accent.opacity(if dark { 0.34 } else { 0.28 });
+        layer = layer.child(glass::surface_glass(fill, dark, radius)).child(
+            div()
                 .absolute()
                 .inset_0()
-                .corner_radius(px(radius))
-                .style(LiquidGlassStyle::Clear)
-                .alpha(0.32)
-                .tint(Rgba {
-                    r: tint.r,
-                    g: tint.g,
-                    b: tint.b,
-                    a: tint.a.max(0.14),
-                }),
+                .rounded(px(radius))
+                .border(px(1.0))
+                .border_color(accent_rim),
         );
-    } else {
-        layer = layer.child(glass::surface_glass(fill, dark, radius));
     }
-    let rim_stroke = if glass_enabled { 0.75 } else { 1.0 };
-    let accent_rim = accent.opacity(if glass_enabled {
-        if dark { 0.18 } else { 0.16 }
-    } else if dark {
-        0.34
-    } else {
-        0.28
-    });
-    layer
-        .child(
+    layer.when(glint > 0.01, |this| {
+        this.child(
             div()
                 .absolute()
                 .inset_0()
                 .rounded(px(radius))
                 .bg(linear_gradient(
                     180.0,
-                    linear_color_stop(gpui::white().opacity(if dark { 0.06 } else { 0.22 }), 0.0),
+                    linear_color_stop(
+                        gpui::white().opacity((if dark { 0.08 } else { 0.24 }) * glint),
+                        0.0,
+                    ),
                     linear_color_stop(gpui::white().opacity(0.0), 0.56),
                 )),
         )
-        .child(gradient_rim(
-            px(radius),
-            gpui::px(rim_stroke),
-            linear_gradient(
-                180.0,
-                linear_color_stop(gpui::white().opacity(top_rim), 0.0),
-                linear_color_stop(gpui::white().opacity(bottom_rim), 1.0),
-            ),
-        ))
-        .when(!glass_enabled, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(radius))
-                    .border(px(1.0))
-                    .border_color(accent_rim),
-            )
-        })
+    })
 }
 
 #[cfg(test)]
@@ -403,7 +410,7 @@ mod tests {
     fn reduced_motion_track_snaps_immediately() {
         let now = Instant::now();
         let mut track = MotionTrack::start(now, 0, true);
-        let moving = track.tick(now + Duration::from_millis(16), 3, 3.0, 240.0, true);
+        let moving = track.tick(now + Duration::from_millis(16), 3, 3.0, 240.0, true, true);
         assert!(!moving);
         assert_eq!(track.open.value, 1.0);
         assert_eq!(track.focus.value, 3.0);
@@ -414,8 +421,15 @@ mod tests {
     fn large_jumps_snap_focus_instead_of_blurring_hundreds_of_cards() {
         let now = Instant::now();
         let mut track = MotionTrack::start(now, 0, false);
-        track.tick(now, 0, 0.0, 0.0, false);
-        track.tick(now + Duration::from_millis(16), 200, 200.0, 0.0, false);
+        track.tick(now, 0, 0.0, 0.0, false, false);
+        track.tick(
+            now + Duration::from_millis(16),
+            200,
+            200.0,
+            0.0,
+            false,
+            false,
+        );
         assert!((track.focus.value - 200.0).abs() < 1e-3);
     }
 }

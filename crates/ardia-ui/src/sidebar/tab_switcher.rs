@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod deck;
@@ -13,9 +14,9 @@ use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{Action, BrowserState, Millis, TabId};
 use gpui::{
-    AnyElement, App, Bounds, Element, FontWeight, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, MouseButton, MouseMoveEvent, ParentElement, Pixels, ScrollEvent,
-    SharedString, Styled, Window, div, prelude::*, rgba,
+    AnyElement, App, Bounds, Element, ElementId, FontWeight, GlobalElementId, Hsla,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent, ParentElement, Pixels,
+    ScrollEvent, SharedString, Styled, Window, div, prelude::*, rgba,
 };
 
 use crate::msg::{Emit, Msg};
@@ -624,10 +625,14 @@ pub fn pictured_range(
     first.saturating_sub(PICTURE_LOOK_AHEAD)..(end + PICTURE_LOOK_AHEAD).min(count)
 }
 
-fn pictures_for(c: &Chrome, ids: &[TabId]) -> HashMap<TabId, std::sync::Arc<gpui::RenderImage>> {
-    ids.iter()
-        .filter_map(|id| c.host.tab_picture(id).map(|picture| (id.clone(), picture)))
-        .collect()
+fn pictures_for(c: &Chrome, ids: &[TabId]) -> Vec<(TabId, Arc<gpui::RenderImage>)> {
+    let mut pictures = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(picture) = c.host.tab_picture(id) {
+            pictures.push((id.clone(), picture));
+        }
+    }
+    pictures
 }
 
 fn retired_picture_sweep(c: &Chrome) -> Option<AnyElement> {
@@ -774,21 +779,26 @@ pub fn late_pictures(
         .collect()
 }
 
-pub fn note_late_pictures(window: &str, asked: &[TabId], pictured: impl Iterator<Item = TabId>) {
+pub fn note_late_pictures<'a>(
+    window: &str,
+    asked: &[TabId],
+    pictured: impl Iterator<Item = &'a TabId>,
+) {
     SWITCHERS.with(|s| {
         let mut s = s.borrow_mut();
         let Some(open) = s.get_mut(window) else {
             return;
         };
-        let pictured: HashSet<TabId> = pictured.collect();
         let Some(at_show) = open.pictured.as_ref() else {
-            open.pictured = Some(pictured);
+            open.pictured = Some(pictured.cloned().collect());
             open.asked_at_show = asked.iter().cloned().collect();
             return;
         };
-        for id in late_pictures(at_show, &open.asked_at_show, &open.late, &pictured) {
-            ardia_telemetry::counts::count("tab_switcher_pictures_late");
-            open.late.insert(id);
+        for id in pictured {
+            if open.asked_at_show.contains(id) && !at_show.contains(id) && !open.late.contains(id) {
+                ardia_telemetry::counts::count("tab_switcher_pictures_late");
+                open.late.insert(id.clone());
+            }
         }
     });
 }
@@ -797,15 +807,56 @@ pub const PICTURE_SETTLE: Duration = Duration::from_millis(1500);
 
 type Watched = (Option<(TabId, String, bool)>, u64);
 
+struct SyncStamp {
+    windows: Arc<ardia_state::state::WindowMap>,
+    tabs: Arc<ardia_state::state::TabMap>,
+    groups: Arc<ardia_state::groups::Groups>,
+    splits: Arc<ardia_state::state::SplitMap>,
+    settings: Arc<ardia_state::settings::Settings>,
+}
+
+impl SyncStamp {
+    fn of(state: &BrowserState) -> Self {
+        Self {
+            windows: Arc::clone(&state.windows),
+            tabs: Arc::clone(&state.tabs),
+            groups: Arc::clone(&state.groups),
+            splits: Arc::clone(&state.splits),
+            settings: Arc::clone(&state.settings),
+        }
+    }
+
+    fn matches(&self, state: &BrowserState) -> bool {
+        Arc::ptr_eq(&self.windows, &state.windows)
+            && Arc::ptr_eq(&self.tabs, &state.tabs)
+            && Arc::ptr_eq(&self.groups, &state.groups)
+            && Arc::ptr_eq(&self.splits, &state.splits)
+            && Arc::ptr_eq(&self.settings, &state.settings)
+    }
+}
+
+struct CachedThemePanel {
+    treatment: ardia_theme::WindowTreatment,
+    dark: bool,
+    width_bits: u32,
+    height_bits: u32,
+    window_active: bool,
+    include_mean_grain: bool,
+    backdrop: crate::sidebar::peek_backdrop::PeekBackdrop,
+    fill: crate::primitives::theme_bridge::ThemedFill,
+}
+
 crate::window::forget::window_state! {
     static PICTURE_WATCH: HashMap<String, Watched>;
     static CLOSE_KEY_DOWN: HashSet<String>;
     static CLOSING_ROWS: HashMap<String, HashSet<TabId>>;
     static SWITCHERS: HashMap<String, Switcher>;
+    static SYNC_STAMPS: HashMap<String, SyncStamp>;
 }
 
 thread_local! {
-    static KEY_TARGETS: RefCell<HashMap<gpui::WindowId, (String, Emit)>> = RefCell::new(HashMap::new());
+    static KEY_TARGETS: RefCell<HashMap<gpui::WindowId, (Arc<str>, Emit)>> = RefCell::new(HashMap::new());
+    static THEME_PANEL_CACHE: RefCell<Option<CachedThemePanel>> = const { RefCell::new(None) };
     static SESSION_START: Millis = ardia_state::store::now_ms();
 }
 
@@ -916,6 +967,11 @@ pub fn step(state: &BrowserState, window: &str, backward: bool, now: Instant) ->
     let index = step_from(&ids, active.as_ref(), delta);
     let split_entries = split_entries_of(state, &ids);
     motion::begin_track(window, index);
+    SYNC_STAMPS.with(|stamps| {
+        stamps
+            .borrow_mut()
+            .insert(window.to_owned(), SyncStamp::of(state))
+    });
     SWITCHERS.with(|s| {
         s.borrow_mut().insert(
             window.to_owned(),
@@ -965,6 +1021,7 @@ fn note_opened(state: &BrowserState, window: &str, ids: &[TabId]) {
 
 pub fn commit(state: &BrowserState, window: &str, index: Option<usize>) -> Option<TabId> {
     let open = SWITCHERS.with(|s| s.borrow_mut().remove(window))?;
+    SYNC_STAMPS.with(|stamps| stamps.borrow_mut().remove(window));
     motion::clear_track(window);
     close_key_up(window);
     if !open.drawn && open.view != TabSwitcherView::None {
@@ -985,12 +1042,17 @@ pub fn commit(state: &BrowserState, window: &str, index: Option<usize>) -> Optio
 
 pub fn cancel(window: &str) {
     SWITCHERS.with(|s| s.borrow_mut().remove(window));
+    SYNC_STAMPS.with(|stamps| stamps.borrow_mut().remove(window));
     motion::clear_track(window);
     close_key_up(window);
 }
 
 pub fn forget_window(window: &str) {
-    KEY_TARGETS.with(|targets| targets.borrow_mut().retain(|_, (key, _)| key != window));
+    KEY_TARGETS.with(|targets| {
+        targets
+            .borrow_mut()
+            .retain(|_, (key, _)| key.as_ref() != window)
+    });
 }
 
 pub fn settle_target(state: &BrowserState, window: &str) -> Option<(u64, TabId)> {
@@ -1017,11 +1079,26 @@ pub fn settle_current(window: &str, generation: u64) -> bool {
 pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
     vec![(
         "tab_switcher::KEY_TARGETS",
-        KEY_TARGETS.with(|m| m.borrow().values().filter(|(key, _)| key == window).count()),
+        KEY_TARGETS.with(|m| {
+            m.borrow()
+                .values()
+                .filter(|(key, _)| key.as_ref() == window)
+                .count()
+        }),
     )]
 }
 
 fn sync_tabs(state: &BrowserState, window: &str) {
+    let unchanged_state = SYNC_STAMPS.with(|stamps| {
+        stamps
+            .borrow()
+            .get(window)
+            .is_some_and(|stamp| stamp.matches(state))
+    });
+    if unchanged_state {
+        return;
+    }
+    let mut still_open = false;
     SWITCHERS.with(|s| {
         let mut s = s.borrow_mut();
         let Some(open) = s.get_mut(window) else {
@@ -1031,6 +1108,7 @@ fn sync_tabs(state: &BrowserState, window: &str) {
             s.remove(window);
             return;
         };
+        still_open = true;
         let present: HashSet<TabId> = state
             .view_tabs(window, None)
             .into_iter()
@@ -1099,16 +1177,30 @@ fn sync_tabs(state: &BrowserState, window: &str) {
         }
         if kept.is_empty() {
             s.remove(window);
+            still_open = false;
             return;
         }
         open.index = index.unwrap_or_else(|| open.index.min(kept.len() - 1));
+        open.scrub_focus = None;
         open.ids = kept;
         open.split_entries = split_entries;
+    });
+    if !still_open {
+        motion::clear_track(window);
+        close_key_up(window);
+    }
+    SYNC_STAMPS.with(|stamps| {
+        let mut stamps = stamps.borrow_mut();
+        if still_open {
+            stamps.insert(window.to_owned(), SyncStamp::of(state));
+        } else {
+            stamps.remove(window);
+        }
     });
 }
 
 struct Watcher {
-    window: String,
+    window: Arc<str>,
     emit: Emit,
     animate: bool,
 }
@@ -1201,14 +1293,14 @@ pub(crate) fn render_tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) ->
 }
 
 pub(crate) fn highlight_on_move_handler(
-    window_key: String,
+    window_key: Arc<str>,
     tab: TabId,
 ) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
     highlight_on_move(window_key, tab)
 }
 
 pub(crate) fn pick_on_click_handler(
-    window_key: String,
+    window_key: Arc<str>,
     tab: TabId,
     overflows: bool,
     emit: Emit,
@@ -1217,7 +1309,7 @@ pub(crate) fn pick_on_click_handler(
 }
 
 pub(crate) fn deck_wheel_handler(
-    key: String,
+    key: Arc<str>,
     content: f32,
     viewport: f32,
 ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
@@ -1261,7 +1353,7 @@ fn tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyElement {
 }
 
 fn highlight_on_move(
-    window_key: String,
+    window_key: Arc<str>,
     tab: TabId,
 ) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
     move |event, window, cx| {
@@ -1270,7 +1362,7 @@ fn highlight_on_move(
         }
         let changed = SWITCHERS.with(|s| {
             let mut switchers = s.borrow_mut();
-            let Some(open) = switchers.get_mut(&window_key) else {
+            let Some(open) = switchers.get_mut(window_key.as_ref()) else {
                 return false;
             };
             let Some(index) = open
@@ -1293,7 +1385,7 @@ fn highlight_on_move(
 }
 
 fn pick_on_click(
-    window_key: String,
+    window_key: Arc<str>,
     tab: TabId,
     overflows: bool,
     emit: Emit,
@@ -1302,7 +1394,7 @@ fn pick_on_click(
         cx.stop_propagation();
         let listed = SWITCHERS.with(|s| {
             let mut switchers = s.borrow_mut();
-            let Some(open) = switchers.get_mut(&window_key) else {
+            let Some(open) = switchers.get_mut(window_key.as_ref()) else {
                 return false;
             };
             let Some(index) = open.ids.iter().position(|id| *id == tab) else {
@@ -1332,7 +1424,7 @@ fn note_pick(overflows: bool) {
 }
 
 fn wheel(
-    key: String,
+    key: Arc<str>,
     list: bool,
     content: f32,
     viewport: f32,
@@ -1354,20 +1446,22 @@ fn wheel(
         let now = motion_clock::now();
         let first = SWITCHERS.with(|s| {
             let mut s = s.borrow_mut();
-            let open = s.get_mut(&key)?;
-            let start = if open.offset.is_nan() {
-                0.0
-            } else {
-                open.offset
-            };
-            open.offset = scrolled_offset(start, moved, content, viewport);
+            let open = s.get_mut(key.as_ref())?;
             if list {
+                let start = if open.offset.is_nan() {
+                    0.0
+                } else {
+                    open.offset
+                };
+                open.offset = scrolled_offset(start, moved, content, viewport);
                 motion::snap_scroll(&key, open.offset);
             } else if open.ids.len() > 1 {
                 let max_index = (open.ids.len() - 1) as f32;
-                let scrub = (open.offset / (CARD + GAP)).clamp(0.0, max_index);
+                let base = open.scrub_focus.unwrap_or(open.index as f32);
+                let scrub = (base + moved / (CARD + GAP)).clamp(0.0, max_index);
                 open.index = scrub.round() as usize;
                 open.scrub_focus = Some(scrub);
+                open.offset = (scrub * (CARD + GAP)).clamp(0.0, (content - viewport).max(0.0));
                 motion::snap_focus(&key, scrub);
             }
             open.revealed = Some((open.index, viewport));
@@ -1516,6 +1610,7 @@ fn list_pane(
 
 fn list_row(
     c: &Chrome,
+    window_key: &Arc<str>,
     panes: &[&Tab],
     entry: &TabId,
     pick: Pick,
@@ -1523,7 +1618,6 @@ fn list_row(
 ) -> AnyElement {
     let Pick { focused, overflows } = pick;
     let emit = c.emit.clone();
-    let key = c.window.id.as_str().to_owned();
     let debug_id = entry.clone();
     div()
         .id(SharedString::from(format!("switcher-row:{entry}")))
@@ -1535,10 +1629,10 @@ fn list_row(
         .items_center()
         .gap(px(LIST_GAP))
         .when(focused, |this| this.bg(rgba(colors.focus_fill)))
-        .on_mouse_move(highlight_on_move(key.clone(), entry.clone()))
+        .on_mouse_move(highlight_on_move(Arc::clone(window_key), entry.clone()))
         .on_mouse_down(
             MouseButton::Left,
-            pick_on_click(key, entry.clone(), overflows, emit),
+            pick_on_click(Arc::clone(window_key), entry.clone(), overflows, emit),
         )
         .children(
             panes
@@ -1590,10 +1684,6 @@ impl Element for SwitcherGlassLayer {
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
     }
 
     fn request_layout(
@@ -1724,10 +1814,6 @@ impl Element for SwitcherThemeBackdrop {
         Some(self.id.clone())
     }
 
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -1789,16 +1875,7 @@ impl Element for SwitcherThemeBackdrop {
                 gpui::fill(bounds, Hsla::from(self.vibrancy)).corner_radii(corner_radii),
             );
             window.paint_quad(gpui::fill(bounds, self.tint).corner_radii(corner_radii));
-            let has_grain = self.grain.is_some();
             for layer in &self.fill.layers {
-                let flat_darkening = has_grain
-                    && layer.from == layer.to
-                    && layer.from.r == 0.0
-                    && layer.from.g == 0.0
-                    && layer.from.b == 0.0;
-                if flat_darkening {
-                    continue;
-                }
                 window.paint_quad(gpui::quad(
                     bounds,
                     corner_radii,
@@ -1868,19 +1945,55 @@ fn switcher_panel(
             });
         return crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS);
     }
+    let grain = painted_backdrop.and_then(|painted| painted.grain);
+    let include_mean_grain = grain.is_none();
     let vibrancy = crate::primitives::theme_bridge::vibrancy_under(c.look.dark);
-    let fill = crate::primitives::theme_bridge::themed_fill(
-        &c.look.treatment,
-        [panel_width, panel_height],
-        vibrancy,
-    );
     let tint: Hsla = crate::primitives::theme_bridge::rgba(c.look.treatment.base_tint).into();
-    let backdrop = crate::sidebar::peek_backdrop::peek_backdrop(
-        &c.look.treatment,
-        window_active,
-        [panel_width, panel_height],
-        crate::window::layout::Rect::new(0.0, 0.0, panel_width, panel_height),
-    );
+    let width_bits = panel_width.to_bits();
+    let height_bits = panel_height.to_bits();
+    let (backdrop, fill) = THEME_PANEL_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(hit) = cache.as_ref()
+            && hit.treatment == c.look.treatment
+            && hit.dark == c.look.dark
+            && hit.width_bits == width_bits
+            && hit.height_bits == height_bits
+            && hit.window_active == window_active
+            && hit.include_mean_grain == include_mean_grain
+        {
+            return (hit.backdrop, hit.fill.clone());
+        }
+        let fill = if include_mean_grain {
+            crate::primitives::theme_bridge::themed_fill(
+                &c.look.treatment,
+                [panel_width, panel_height],
+                vibrancy,
+            )
+        } else {
+            crate::primitives::theme_bridge::themed_fill_without_grain(
+                &c.look.treatment,
+                [panel_width, panel_height],
+                vibrancy,
+            )
+        };
+        let backdrop = crate::sidebar::peek_backdrop::peek_backdrop(
+            &c.look.treatment,
+            window_active,
+            [panel_width, panel_height],
+            crate::window::layout::Rect::new(0.0, 0.0, panel_width, panel_height),
+        );
+        *cache = Some(CachedThemePanel {
+            treatment: c.look.treatment.clone(),
+            dark: c.look.dark,
+            width_bits,
+            height_bits,
+            window_active,
+            include_mean_grain,
+            backdrop,
+            fill: fill.clone(),
+        });
+        (backdrop, fill)
+    });
     let shell = div()
         .id("tab-switcher")
         .relative()
@@ -1896,10 +2009,23 @@ fn switcher_panel(
             vibrancy,
             tint,
             fill,
-            grain: painted_backdrop.and_then(|painted| painted.grain),
+            grain,
             border_color: c.p.panel_border,
         });
     crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS)
+}
+
+#[derive(Clone, Copy)]
+struct SwitcherSnapshot {
+    len: usize,
+    index: usize,
+    view: TabSwitcherView,
+    visible: bool,
+    offset: f32,
+    drawn: bool,
+    revealed: Option<(usize, f32)>,
+    scrub_focus: Option<f32>,
+    content: f32,
 }
 
 pub fn overlay(c: &Chrome) -> Option<AnyElement> {
@@ -1911,38 +2037,60 @@ pub fn overlay_with_backdrop(
     window_active: bool,
     painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
 ) -> Option<AnyElement> {
-    let key = c.window.id.as_str().to_owned();
-    sync_tabs(c.state, &key);
+    let window_id = c.window.id.as_str();
     let sweep = retired_picture_sweep(c);
+    if !is_open(window_id) {
+        return sweep;
+    }
+    sync_tabs(c.state, window_id);
     let now = motion_clock::now();
-    let Some(open) = SWITCHERS.with(|s| s.borrow().get(&key).cloned()) else {
+    let Some(open) = SWITCHERS.with(|s| {
+        s.borrow().get(window_id).map(|open| SwitcherSnapshot {
+            len: open.ids.len(),
+            index: open.index,
+            view: open.view,
+            visible: open.visible(now),
+            offset: open.offset,
+            drawn: open.drawn,
+            revealed: open.revealed,
+            scrub_focus: open.scrub_focus,
+            content: open.content(),
+        })
+    }) else {
         return sweep;
     };
-    let visible = open.visible(now);
+    let key: Arc<str> = Arc::from(window_id);
     let list = open.view == TabSwitcherView::CompactList;
     let (width, height) = (c.layout.width, c.layout.height);
-    let size = panel_size(list, open.ids.len(), width, height);
-    if !visible {
+    let size = panel_size(list, open.len, width, height);
+    if !open.visible {
         let watcher = Watcher {
-            window: key.clone(),
+            window: Arc::clone(&key),
             emit: c.emit.clone(),
             animate: open.view != TabSwitcherView::None,
         };
         if open.view == TabSwitcherView::Thumbnails {
-            let preview_layout = deck::layout_for(open.ids.len(), open.index as f32, width);
-            let early = deck_picture_range(open.ids.len(), open.index, &preview_layout);
-            let early: Vec<TabId> = open.ids[early]
-                .iter()
-                .flat_map(|id| pictured_panes(c.state, &key, id))
-                .collect();
+            let preview_layout = deck::layout_for(open.len, open.index as f32, width);
+            let early_range = deck_picture_range(open.len, open.index, &preview_layout);
+            let early: Vec<TabId> = SWITCHERS.with(|s| {
+                s.borrow()
+                    .get(window_id)
+                    .map(|open| {
+                        open.ids[early_range]
+                            .iter()
+                            .flat_map(|id| pictured_panes(c.state, window_id, id))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            });
             pictures_for(c, &early);
         }
         return Some(div().child(watcher).children(sweep).into_any_element());
     }
-    let overflows = size.count < open.ids.len();
+    let overflows = size.count < open.len;
     if !open.drawn {
         SWITCHERS.with(|s| {
-            if let Some(shown) = s.borrow_mut().get_mut(&key) {
+            if let Some(shown) = s.borrow_mut().get_mut(window_id) {
                 shown.drawn = true;
             }
         });
@@ -1965,7 +2113,7 @@ pub fn overlay_with_backdrop(
     } else {
         open.offset
     };
-    let content = open.content();
+    let content = open.content;
 
     if list {
         let shown = Some((open.index, size.viewport));
@@ -1976,36 +2124,47 @@ pub fn overlay_with_backdrop(
         };
         if (offset - start).abs() > f32::EPSILON || open.offset.is_nan() || open.revealed != shown {
             SWITCHERS.with(|s| {
-                if let Some(o) = s.borrow_mut().get_mut(&key) {
+                if let Some(o) = s.borrow_mut().get_mut(window_id) {
                     o.offset = offset;
                     o.revealed = Some((o.index, size.viewport));
                 }
             });
         }
-        let frame =
-            motion::sample_frame(&key, open.index, open.index as f32, offset, reduced_motion);
+        let frame = motion::sample_frame(
+            window_id,
+            open.index,
+            open.index as f32,
+            offset,
+            true,
+            reduced_motion,
+        );
         let watcher = Watcher {
-            window: key.clone(),
+            window: Arc::clone(&key),
             emit: c.emit.clone(),
             animate: frame.animating,
         };
-        let slice = visible_slice(
-            open.ids.len(),
-            frame.scroll_offset,
-            size.viewport,
-            LIST_ROW,
-            0.0,
-        );
-        let shown_panes: Vec<Vec<TabId>> = open.ids[slice.range.clone()]
-            .iter()
-            .map(|id| entry_panes(c.state, &key, id))
-            .collect();
-        let mut items: Vec<AnyElement> = Vec::with_capacity(slice.range.len() + 2);
+        let slice = visible_slice(open.len, frame.scroll_offset, size.viewport, LIST_ROW, 0.0);
+        let visible_rows: Vec<(usize, TabId, Vec<TabId>)> = SWITCHERS.with(|s| {
+            s.borrow()
+                .get(window_id)
+                .map(|open| {
+                    slice
+                        .range
+                        .clone()
+                        .map(|i| {
+                            let id = open.ids[i].clone();
+                            let panes = entry_panes(c.state, window_id, &id);
+                            (i, id, panes)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        });
+        let mut items: Vec<AnyElement> = Vec::with_capacity(visible_rows.len() + 2);
         if slice.leading > 0.0 {
             items.push(div().flex_none().h(px(slice.leading)).into_any_element());
         }
-        for (i, panes) in slice.range.clone().zip(&shown_panes) {
-            let id = &open.ids[i];
+        for (i, id, panes) in &visible_rows {
             let tabs: Vec<&Tab> = panes
                 .iter()
                 .filter_map(|pane| c.state.tab(pane.as_str()).map(|tab| tab.as_ref()))
@@ -2014,10 +2173,10 @@ pub fn overlay_with_backdrop(
                 continue;
             }
             let pick = Pick {
-                focused: i == open.index,
+                focused: *i == open.index,
                 overflows,
             };
-            items.push(list_row(c, &tabs, id, pick, &colors));
+            items.push(list_row(c, &key, &tabs, id, pick, &colors));
         }
         if slice.trailing > 0.0 {
             items.push(div().flex_none().h(px(slice.trailing)).into_any_element());
@@ -2040,12 +2199,13 @@ pub fn overlay_with_backdrop(
                 .top(px((height - size.height) / 2.0 + lift))
                 .w(px(size.width))
                 .h(px(size.height))
-                .opacity(frame.open_t)
-                .opacity_group()
-                .scale(scale)
+                .when(frame.open_t < 0.999, |this| {
+                    this.opacity(frame.open_t).opacity_group()
+                })
+                .when((scale - 1.0).abs() > 1e-4, |this| this.scale(scale))
                 .occlude()
                 .on_mouse_down_out({
-                    let key = key.clone();
+                    let key = Arc::clone(&key);
                     move |_, window, _| {
                         if is_open(&key) {
                             cancel(&key);
@@ -2065,7 +2225,7 @@ pub fn overlay_with_backdrop(
                         .h(px(size.viewport))
                         .overflow_hidden()
                         .when(overflows, |this| {
-                            this.on_scroll(wheel(key.clone(), true, content, size.viewport))
+                            this.on_scroll(wheel(Arc::clone(&key), true, content, size.viewport))
                         })
                         .child(strip),
                 )
@@ -2081,7 +2241,7 @@ pub fn overlay_with_backdrop(
     };
     if (offset - start).abs() > f32::EPSILON || open.offset.is_nan() || open.revealed != shown {
         SWITCHERS.with(|s| {
-            if let Some(o) = s.borrow_mut().get_mut(&key) {
+            if let Some(o) = s.borrow_mut().get_mut(window_id) {
                 o.offset = offset;
                 o.revealed = Some((o.index, size.viewport));
             }
@@ -2089,25 +2249,48 @@ pub fn overlay_with_backdrop(
     }
 
     let target_focus = open.scrub_focus.unwrap_or(open.index as f32);
-    let frame = motion::sample_frame(&key, open.index, target_focus, offset, reduced_motion);
-    let layout = deck::layout_for(open.ids.len(), frame.focus_pos, width);
-    let pic_range = deck_picture_range(open.ids.len(), open.index, &layout);
-    let asked: Vec<TabId> = open.ids[pic_range]
-        .iter()
-        .flat_map(|id| pictured_panes(c.state, &key, id))
-        .collect();
+    let frame = motion::sample_frame(
+        window_id,
+        open.index,
+        target_focus,
+        offset,
+        false,
+        reduced_motion,
+    );
+    let layout = deck::layout_for(open.len, frame.focus_pos, width);
+    let pic_range = deck_picture_range(open.len, open.index, &layout);
+    let (active_id, visible_ids, asked) = SWITCHERS.with(|s| {
+        let borrow = s.borrow();
+        let Some(open_ref) = borrow.get(window_id) else {
+            return (None, Vec::new(), Vec::new());
+        };
+        let active_id = open_ref.ids.get(open.index).cloned();
+        let mut visible_ids = Vec::with_capacity(layout.cards.len());
+        for pose in &layout.cards {
+            if let Some(id) = open_ref.ids.get(pose.index) {
+                visible_ids.push((pose.index, id.clone()));
+            }
+        }
+        let asked: Vec<TabId> = open_ref.ids[pic_range]
+            .iter()
+            .flat_map(|id| pictured_panes(c.state, window_id, id))
+            .collect();
+        (active_id, visible_ids, asked)
+    });
     let pictures = pictures_for(c, &asked);
-    note_late_pictures(&key, &asked, pictures.keys().cloned());
+    note_late_pictures(window_id, &asked, pictures.iter().map(|(id, _)| id));
 
     let watcher = Watcher {
-        window: key.clone(),
+        window: Arc::clone(&key),
         emit: c.emit.clone(),
         animate: frame.animating,
     };
     let args = deck::DeckRenderArgs {
         chrome: c,
         window_key: &key,
-        ids: &open.ids,
+        total_count: open.len,
+        active_id: active_id.as_ref(),
+        visible_ids: &visible_ids,
         index: open.index,
         frame,
         panel_dark,
@@ -2135,12 +2318,13 @@ pub fn overlay_with_backdrop(
         .top(px((height - layout.panel_height) / 2.0 + lift))
         .w(px(layout.panel_width))
         .h(px(layout.panel_height))
-        .opacity(frame.open_t)
-        .opacity_group()
-        .scale(scale)
+        .when(frame.open_t < 0.999, |this| {
+            this.opacity(frame.open_t).opacity_group()
+        })
+        .when((scale - 1.0).abs() > 1e-4, |this| this.scale(scale))
         .occlude()
         .on_mouse_down_out({
-            let key = key.clone();
+            let key = Arc::clone(&key);
             move |_, window, _| {
                 if is_open(&key) {
                     cancel(&key);
@@ -2159,7 +2343,7 @@ pub fn overlay_with_backdrop(
                 .w(px(layout.viewport_width))
                 .h(px(layout.viewport_height))
                 .when(overflows, |this| {
-                    this.on_scroll(wheel(key.clone(), false, content, size.viewport))
+                    this.on_scroll(wheel(Arc::clone(&key), false, content, size.viewport))
                 })
                 .child(body),
         )

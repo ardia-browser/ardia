@@ -221,6 +221,127 @@ fn the_active_profile_keeps_its_icon_when_the_others_fall_back_to_dots(cx: &mut 
     }
 }
 
+fn grow_to(browser: &Browser, cx: &mut TestAppContext, count: usize) {
+    while browser.state().profile_order.len() < count {
+        let n = browser.state().profile_order.len();
+        browser.act(
+            cx,
+            ardia_state::Action::CreateProfile {
+                name: format!("Profile {n}"),
+                color: None,
+                icon: Some("🏠".into()),
+            },
+        );
+    }
+}
+
+fn finish_a_download_in(browser: &Browser, cx: &mut TestAppContext, profile: &ProfileId) {
+    let engine_profile = browser.state().engine_profile(profile);
+    browser.act(
+        cx,
+        ardia_state::Action::UpsertDownload {
+            download: Box::new(ardia_state::downloads::Download {
+                id: ardia_state::DownloadId::new("d-1"),
+                url: "https://example.com/file.zip".into(),
+                filename: "file.zip".into(),
+                path: "/tmp/file.zip".into(),
+                state: ardia_state::downloads::DownloadState::Finished,
+                paused: false,
+                dangerous: None,
+                received: 10.0,
+                total: 10.0,
+                speed: 0.0,
+                mime_type: "application/zip".into(),
+                profile: Some(engine_profile),
+                off_the_record: None,
+                staging: None,
+                start_time: None,
+                file: None,
+                extra: Default::default(),
+            }),
+        },
+    );
+}
+
+#[gpui::test]
+fn the_active_profile_keeps_its_icon_beside_the_downloads_button(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let icon_cell = crate::sidebar::footer::switcher_cell(true);
+    let dot_cell = crate::sidebar::footer::switcher_cell(false);
+    let cases = [
+        ("sidebar", 8, true),
+        ("toolbar", 8, true),
+        ("sidebar", 11, true),
+        ("sidebar", 12, false),
+    ];
+    for (address_bar, count, keeps_icon) in cases {
+        let label = format!("{count} profiles, address bar in the {address_bar}");
+        grow_to(&browser, cx, count);
+        let order = browser.state().profile_order.clone();
+        let active = order[3].clone();
+        browser.act(
+            cx,
+            ardia_state::Action::SwitchProfile {
+                window: browser.window.clone(),
+                profile: active.clone(),
+            },
+        );
+        finish_a_download_in(&browser, cx, &active);
+        browser.act(
+            cx,
+            ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("sidebarWidth", 190.0)
+                    .set("addressBar", address_bar),
+                from_sync: false,
+            },
+        );
+        browser.redraw(cx);
+        let sidebar = browser
+            .bounds(cx, "sidebar")
+            .expect("the sidebar is docked");
+        let downloads = browser
+            .bounds(cx, "downloads-button")
+            .unwrap_or_else(|| panic!("{label}: the finished download shows its button"));
+        assert_eq!(
+            f32::from(sidebar.size.width),
+            190.0,
+            "{label}: the default sidebar width"
+        );
+        let wanted_active = if keeps_icon { icon_cell } else { dot_cell };
+        assert_eq!(
+            switcher_cell_width(&browser, cx, &active),
+            wanted_active,
+            "{label}: the profile you are in {}",
+            if keeps_icon {
+                "keeps its icon"
+            } else {
+                "is a dot when even one icon among the dots does not fit"
+            }
+        );
+        for id in order.iter().filter(|id| **id != active) {
+            assert_eq!(
+                switcher_cell_width(&browser, cx, id),
+                dot_cell,
+                "{label}: {id} is a dot"
+            );
+        }
+        for id in order.iter() {
+            let selector: &'static str = Box::leak(format!("profile-dot:{id}").into_boxed_str());
+            let cell = browser.bounds(cx, selector).expect("a cell per profile");
+            let shared = cell.intersect(&downloads);
+            assert!(
+                shared.size.width <= gpui::px(0.5) || shared.size.height <= gpui::px(0.5),
+                "{label}: {id} {cell:?} runs under the downloads button {downloads:?}"
+            );
+            assert!(
+                cell.right() <= sidebar.right() + gpui::px(0.5),
+                "{label}: {id} {cell:?} leaves the sidebar {sidebar:?}"
+            );
+        }
+    }
+}
+
 #[gpui::test]
 fn a_pressed_profile_dot_shrinks_on_the_press_like_the_old_switcher(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);

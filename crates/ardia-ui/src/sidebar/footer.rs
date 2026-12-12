@@ -422,8 +422,9 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
         .collect();
     let pixel = 1.0 / crate::scale::current();
     let active = ids.iter().position(|id| *id == c.window.profile_id);
-    let icons = switcher_icons(saved, active, width - 2.0 * side_room, pixel);
-    let Some(widths) = fitted_cells(&icons, dots_row_room(width, side_room), pixel) else {
+    let room = dots_row_room(width, side_room);
+    let icons = switcher_icons(saved, active, room, pixel);
+    let Some(widths) = fitted_cells(&icons, room, pixel) else {
         with_footer(&key, |s| s.reorder = None);
         crate::sidebar::drag::with_drag(&key, |s| {
             s.profiles.dot = None;
@@ -941,11 +942,22 @@ mod tests {
                 );
             }
         }
-        let beside_downloads = 104.0;
-        assert_eq!(
-            switcher_icons(emoji(5), Some(2), beside_downloads, 1.0),
-            only_icon_at(5, 2)
+        let beside_downloads = dots_row_room(
+            ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH,
+            side_room_beside_downloads(),
         );
+        assert_eq!(beside_downloads, 147.0);
+        for count in [6, 8, 11] {
+            assert!(
+                SWITCHER_ICON_CELL * count as f32 > beside_downloads,
+                "{count} icons overflow the room beside downloads"
+            );
+            assert_eq!(
+                switcher_icons(emoji(count), Some(2), beside_downloads, 1.0),
+                only_icon_at(count, 2),
+                "{count} profiles beside the downloads button"
+            );
+        }
     }
 
     #[test]

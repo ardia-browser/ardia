@@ -302,6 +302,7 @@ class SyncEngine(
         try {
             host.files.writeSealed(syncJson.encodeToString(stamped).toByteArray(), host.files.snapshotFile, host.keys, SyncFiles.SNAPSHOT_FILE)
         } catch (error: Exception) {
+            forgetView()
             throw SyncError.CouldNotSave
         }
         return stamped

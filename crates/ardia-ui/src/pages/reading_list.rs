@@ -15,6 +15,7 @@ use super::links::{OpenMode, open_mode_for, open_url};
 use super::shell::{PAGE_WIDTH, empty_state, page_frame_with, page_header};
 use crate::host::UiHost;
 use crate::look::Palette;
+use crate::primitives::a11y::{Accessible as _, Role};
 use crate::primitives::controls::{ButtonKind, IconButton, PushButton};
 use crate::primitives::favicon::{Favicon, favicon_of, render_favicon, resolve_favicon};
 use crate::primitives::icons::Icon;
@@ -532,6 +533,7 @@ fn reading_list_row(
                 .child(
                     div()
                         .id(("reading-list-link", at))
+                        .a11y(Role::Link, title.clone())
                         .debug_selector(move || format!("reading-list-link-{at}"))
                         .flex_1()
                         .min_w_0()

@@ -280,6 +280,7 @@ public actor SyncEngine {
     do {
       try host.files.writeSealed(Self.encoder.encode(view), to: host.files.snapshotURL, keys: host.keys, fileId: SyncFiles.snapshotFile)
     } catch {
+      forgetView()
       throw SyncError.couldNotSave
     }
     return view

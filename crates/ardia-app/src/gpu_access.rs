@@ -477,16 +477,30 @@ pub fn start(app: &Arc<AppCoordinator>, config: &LaunchConfig) {
     }
 }
 
+fn claim_resume(gpu: &mut GpuAccess, shutting_down: bool) -> bool {
+    if !shutting_down && gpu.enabled && !gpu.watching && !matches!(gpu.notice, Notice::Answered) {
+        gpu.watching = true;
+        true
+    } else {
+        false
+    }
+}
+
+fn finish_watch_step(gpu: &mut GpuAccess, shutting_down: bool, checked_keep: bool) -> bool {
+    if checked_keep {
+        return true;
+    }
+    if !shutting_down && gpu.enabled && !matches!(gpu.notice, Notice::Answered) {
+        return true;
+    }
+    gpu.watching = false;
+    false
+}
+
 pub(crate) fn resume(app: &AppCoordinator) {
     let should_watch = {
         let mut bridge = app.bridge.lock();
-        let gpu = &mut bridge.gpu_access;
-        if gpu.enabled && !gpu.watching && !matches!(gpu.notice, Notice::Answered) {
-            gpu.watching = true;
-            true
-        } else {
-            false
-        }
+        claim_resume(&mut bridge.gpu_access, app.is_shutting_down())
     };
     if should_watch {
         watch_later(app.weak());
@@ -498,13 +512,16 @@ fn watch_later(me: Weak<AppCoordinator>) {
         let Some(app) = me.upgrade() else {
             return;
         };
-        let keeps_watching = !app.is_shutting_down() && {
+        let checked_keep = !app.is_shutting_down() && {
             let consent = crate::counted::current_period();
             ardia_telemetry::counts::counting_under(consent, || check(&app))
         };
-        if !keeps_watching {
-            app.bridge.lock().gpu_access.watching = false;
-        }
+        let keeps_watching = if checked_keep {
+            true
+        } else {
+            let mut bridge = app.bridge.lock();
+            finish_watch_step(&mut bridge.gpu_access, app.is_shutting_down(), false)
+        };
         drop(app);
         if keeps_watching {
             watch_later(me);
@@ -1100,5 +1117,29 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn gpu_watch_survives_every_shutdown_cancellation_interleaving_without_duplicates() {
+        let mut gpu = GpuAccess {
+            notice: Notice::Unseen,
+            target: None,
+            enabled: true,
+            watching: true,
+        };
+        assert!(!claim_resume(&mut gpu, false));
+        assert!(finish_watch_step(&mut gpu, false, false));
+        assert!(gpu.watching);
+
+        assert!(!finish_watch_step(&mut gpu, true, false));
+        assert!(!gpu.watching);
+        assert!(claim_resume(&mut gpu, false));
+        assert!(gpu.watching);
+        assert!(!claim_resume(&mut gpu, false));
+
+        gpu.notice = Notice::Answered;
+        assert!(!finish_watch_step(&mut gpu, false, false));
+        assert!(!gpu.watching);
+        assert!(!claim_resume(&mut gpu, false));
     }
 }

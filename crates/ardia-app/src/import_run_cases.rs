@@ -711,6 +711,42 @@ fn first_setup_brings_the_search_engine_over_even_after_a_choice() {
 }
 
 #[test]
+fn first_setup_switches_to_an_engine_whose_shortcut_a_site_search_uses() {
+    let app = coordinator(|_| {});
+    let settings = app.store().snapshot().settings.clone();
+    let patch = ardia_ui::settings::subpages::site_search_patch_for(
+        &settings,
+        None,
+        "Foo",
+        "www.foo.example",
+        "https://www.foo.example/search?q=%s",
+        "",
+    )
+    .unwrap();
+    app.dispatch_quietly(ardia_state::Action::UpdateSettings {
+        patch,
+        from_sync: false,
+    });
+    let foo = ImportedSearchEngine {
+        name: "Foo".into(),
+        keyword: "foo.example".into(),
+        url: "https://foo.example/?q={searchTerms}".into(),
+        prepopulate_id: None,
+    };
+    let mut plan = chrome(&["extensions"]);
+    plan.first_setup = true;
+    apply(&app, plan, engine_read(foo));
+    let settings = app.store().snapshot().settings.clone();
+    let chosen = settings
+        .custom_search_engines
+        .iter()
+        .find(|e| e.id == settings.search_engine)
+        .unwrap();
+    assert_eq!(chosen.keyword, "foo.example-2");
+    assert_eq!(chosen.url, "https://foo.example/?q=%s");
+}
+
+#[test]
 fn an_offer_for_your_own_engine_keeps_its_address_in_case_it_is_deleted() {
     use ardia_ui::host_data::EngineChoice;
     let app = coordinator(|_| {});

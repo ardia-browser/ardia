@@ -5,23 +5,8 @@ use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-<<<<<<<< HEAD:crates/ardia-import-readers/src/beneath.rs
-use super::{EntryKind, EntryStamp};
-
-pub fn clear_errno() {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        *libc::__error() = 0;
-    }
-    #[cfg(not(target_os = "macos"))]
-    unsafe {
-        *libc::__errno_location() = 0;
-    }
-}
-========
 use crate::fs_modes::{EntryKind, EntryStamp};
 use crate::posix::clear_errno;
->>>>>>>> bddb0865be (Extract the desktop sync engine behind host and key store traits):crates/ardia-fs/src/beneath.rs
 
 pub struct Folder {
     fd: OwnedFd,

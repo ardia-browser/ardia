@@ -35,7 +35,7 @@ pub enum MenuTarget {
     SplitPane(TabId),
     PaneToolbar {
         tab: TabId,
-        folded: bool,
+        navigation: Option<crate::content::toolbar_menus::PaneNavigation>,
         popups: bool,
     },
     UrlBar(TabId, Option<ardia_state::omnibox::PasteAction>),

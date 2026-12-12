@@ -8,6 +8,7 @@ use super::{
     Bar, FIELD_TEXT_LEFT, FIELD_TRAILING_INSET, LOCK_GAP, LOCK_LEFT, LOCK_WIDTH, ToolbarInk,
     capture_icon, capture_tooltip, insecure, pane_owns_incognito, send_all,
 };
+use crate::content::toolbar_menus::PaneNavigation;
 use crate::host_data::MediaCapture;
 use crate::msg::{MenuTarget, Msg};
 use crate::primitives::a11y::Accessible;
@@ -228,7 +229,11 @@ pub fn pane_controls(
     let menu = if folded || look.overflow.site_controls {
         MenuTarget::PaneToolbar {
             tab: tab.id.clone(),
-            folded,
+            navigation: folded.then(|| PaneNavigation {
+                loading: tab.live.loading,
+                back_closes: crate::content::nav_buttons::history_of(c.state, tab, c.host.as_ref())
+                    .back_closes,
+            }),
             popups: look
                 .overflow
                 .popups

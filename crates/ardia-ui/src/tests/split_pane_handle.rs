@@ -227,31 +227,41 @@ fn toolbar_scene(
         },
     );
     for tab in &tabs {
-        b.act(
-            cx,
-            Action::UpdatePage {
-                tab: tab.clone(),
-                update: PageUpdate {
-                    security: Some(if *tab == tabs[0] {
-                        SecurityState::Dangerous
-                    } else {
-                        SecurityState::Secure
-                    }),
-                    can_go_back: Some(history),
-                    can_go_forward: Some(history),
-                    loading: Some(false),
-                    ..Default::default()
-                },
-            },
-        );
+        update_page(&b, cx, tab, |page| {
+            page.security = Some(if *tab == tabs[0] {
+                SecurityState::Dangerous
+            } else {
+                SecurityState::Secure
+            });
+            page.can_go_back = Some(history);
+            page.can_go_forward = Some(history);
+            page.loading = Some(false);
+        });
     }
     select_pane(&b, cx, &tabs[0]);
     with_win(&b, cx, |w, _| w.activate_a11y_for_tests());
     (scene, b, tabs)
 }
 
+fn update_page(
+    b: &Browser,
+    cx: &mut TestAppContext,
+    tab: &TabId,
+    set: impl FnOnce(&mut PageUpdate),
+) {
+    let mut update = PageUpdate::default();
+    set(&mut update);
+    let tab = tab.clone();
+    b.act(cx, Action::UpdatePage { tab, update });
+}
+
 fn select_pane(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     b.act(cx, Action::ActivateTab { tab: tab.clone() });
+}
+
+fn set_shares(b: &Browser, cx: &mut TestAppContext, tab: &TabId, sizes: Vec<f64>) {
+    let split = b.state().split_of(tab.as_str()).unwrap().id.clone();
+    b.act(cx, Action::ResizeSplit { split, sizes });
 }
 
 fn resize(b: &Browser, cx: &mut TestAppContext, width: f32, height: f32) {
@@ -461,16 +471,7 @@ fn a_click_over_disabled_forward_keeps_all_three_panes(cx: &mut TestAppContext) 
 #[gpui::test]
 fn reload_on_a_blank_pane_stays_disabled_in_the_menu(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, false);
-    b.act(
-        cx,
-        Action::UpdatePage {
-            tab: tabs[1].clone(),
-            update: PageUpdate {
-                url: Some(String::new()),
-                ..Default::default()
-            },
-        },
-    );
+    update_page(&b, cx, &tabs[1], |page| page.url = Some(String::new()));
     resize(&b, cx, 500., 400.);
     b.click(cx, selector("toolbar-pane-split", &tabs[1]));
     b.host.take_calls();
@@ -482,6 +483,61 @@ fn reload_on_a_blank_pane_stays_disabled_in_the_menu(cx: &mut TestAppContext) {
             .iter()
             .any(|call| matches!(call, HostCall::Reload { .. }))
     );
+}
+
+#[gpui::test]
+fn folded_navigation_dismisses_a_changed_command_before_return(cx: &mut TestAppContext) {
+    let (_scene, b, mut tabs) = three_panes(cx, true);
+    tabs[1] = b.new_tab(cx, "https://link.test");
+    let tab = &tabs[1];
+    b.act(
+        cx,
+        Action::SplitLinkTab {
+            tab: tab.clone(),
+            page: tabs[0].clone(),
+        },
+    );
+    select_pane(&b, cx, &tabs[0]);
+    update_page(&b, cx, tab, |page| {
+        page.can_go_back = Some(true);
+        page.can_go_forward = Some(true);
+        page.loading = Some(false);
+    });
+    resize(&b, cx, 500., 600.);
+    focus_first_page(&b, cx, &tabs);
+    let menu = selector("toolbar-pane-split", tab);
+    for (row, loading, back) in [
+        ("menu-reload", true, true),
+        ("menu-stop", false, true),
+        ("menu-back", false, false),
+    ] {
+        b.click(cx, menu);
+        b.keys(cx, if back { "down down down" } else { "down" });
+        assert!(b.bounds(cx, row).is_some());
+        b.host.take_calls();
+        update_page(&b, cx, tab, |page| {
+            page.loading = Some(loading);
+            page.can_go_back = Some(back);
+        });
+        assert!(b.bounds(cx, "context-menu").is_none());
+        b.keys(cx, "enter");
+        assert!(page_holds_focus(&b, cx, &tabs[0]));
+        assert_eq!(panes(&b, &tabs[0]), tabs);
+        assert!(!b.host.calls().iter().any(|call| matches!(
+            call,
+            HostCall::Stop(_) | HostCall::Reload { .. } | HostCall::Back(_)
+        )));
+    }
+    b.click(cx, menu);
+    b.keys(cx, "down down down");
+    update_page(&b, cx, &tabs[0], |page| page.loading = Some(true));
+    assert!(b.bounds(cx, "menu-reload").is_some());
+    b.keys(cx, "enter");
+    assert_page_input(&b, cx, tab);
+    assert!(b.host.calls().contains(&HostCall::Reload {
+        tab: tab.clone(),
+        hard: false
+    }));
 }
 
 #[gpui::test]
@@ -694,16 +750,9 @@ fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
 #[gpui::test]
 fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, true);
-    b.act(
-        cx,
-        Action::UpdatePage {
-            tab: tabs[0].clone(),
-            update: PageUpdate {
-                security: Some(SecurityState::Secure),
-                ..Default::default()
-            },
-        },
-    );
+    update_page(&b, cx, &tabs[0], |page| {
+        page.security = Some(SecurityState::Secure)
+    });
     focus_first_page(&b, cx, &tabs);
     for (compact, tab, folded, full, middle, wide) in [
         (false, &tabs[1], 943., 946., 967., 1018.),
@@ -828,14 +877,7 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
         let inline = pane_button(&b, cx, tab, "Pop-ups blocked on this page");
         assert_eq!(inline.is_some(), !access.any());
     }
-    let split = b.state().split_of(tab.as_str()).unwrap().id.clone();
-    b.act(
-        cx,
-        Action::ResizeSplit {
-            split,
-            sizes: vec![0.492, 0.016, 0.492],
-        },
-    );
+    set_shares(&b, cx, tab, vec![0.492, 0.016, 0.492]);
     resize(&b, cx, 967., 600.);
     assert_handle_hole(&b, cx, tab);
     let handle = selector("pane-handle-split", tab);
@@ -864,7 +906,6 @@ fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext
             window: b.window.clone(),
         },
     );
-    let split = b.state().split_of(tabs[0].as_str()).unwrap().id.clone();
     for (share, camera) in [
         (0.205, false),
         (0.205, true),
@@ -872,13 +913,7 @@ fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext
         (0.026, true),
         (0.205, true),
     ] {
-        b.act(
-            cx,
-            Action::ResizeSplit {
-                split: split.clone(),
-                sizes: vec![share, 0.4, 0.6 - share],
-            },
-        );
+        set_shares(&b, cx, &tabs[0], vec![share, 0.4, 0.6 - share]);
         b.host.set_media_access(
             &tabs[0],
             MediaCapture {
@@ -1000,17 +1035,10 @@ fn click_last_pane_menu(b: &Browser, cx: &mut TestAppContext, tabs: &[TabId; 3],
 fn dragging_the_first_divider_keeps_the_last_pane_and_its_controls_still(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, true);
     for (tab, name) in tabs.iter().zip(["amber", "birch", "coral"]) {
-        b.act(
-            cx,
-            Action::UpdatePage {
-                tab: tab.clone(),
-                update: PageUpdate {
-                    url: Some(format!("http://{name}.test/")),
-                    security: Some(SecurityState::Insecure),
-                    ..Default::default()
-                },
-            },
-        );
+        update_page(&b, cx, tab, |page| {
+            page.url = Some(format!("http://{name}.test/"));
+            page.security = Some(SecurityState::Insecure);
+        });
     }
     resize_across_boundary(&b, cx, &tabs, 1006., 792., true);
     let menu = selector("toolbar-pane-split", &tabs[2]);
@@ -1053,16 +1081,9 @@ fn captions_leave_the_last_panes_menu_below_the_toolbar(cx: &mut TestAppContext)
     draw_as(Some(Platform::Linux));
     lay_out_as(Some(None));
     setting(&b, cx, "windowButtons", "native");
-    b.act(
-        cx,
-        Action::UpdatePage {
-            tab: tabs[2].clone(),
-            update: PageUpdate {
-                security: Some(SecurityState::Dangerous),
-                ..Default::default()
-            },
-        },
-    );
+    update_page(&b, cx, &tabs[2], |page| {
+        page.security = Some(SecurityState::Dangerous)
+    });
     b.host.set_media_access(
         &tabs[2],
         MediaCapture {
@@ -1151,13 +1172,7 @@ fn stack(
 fn a_short_stack_keeps_each_handle_in_its_own_page(cx: &mut TestAppContext) {
     let (_scene, b, [upper, lower, _]) = three_panes(cx, true);
     let split = stack(&b, cx, &upper, &lower);
-    b.act(
-        cx,
-        Action::ResizeSplit {
-            split: split.clone(),
-            sizes: vec![0.04, 0.96],
-        },
-    );
+    set_shares(&b, cx, &upper, vec![0.04, 0.96]);
     b.act(
         cx,
         Action::RestackSplit {
@@ -1200,15 +1215,9 @@ fn a_short_stack_keeps_each_handle_in_its_own_page(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_stacked_pane_gives_the_empty_toolbar_row_back_to_the_page(cx: &mut TestAppContext) {
     let (_scene, b, [lower, upper, _]) = three_panes(cx, true);
-    let split = stack(&b, cx, &upper, &lower);
+    stack(&b, cx, &upper, &lower);
     for share in [0.12, 0.5] {
-        b.act(
-            cx,
-            Action::ResizeSplit {
-                split: split.clone(),
-                sizes: vec![share, 1.0 - share],
-            },
-        );
+        set_shares(&b, cx, &lower, vec![share, 1.0 - share]);
         resize(&b, cx, 500., 500.);
         let pane = b.bounds(cx, selector("pane", &lower)).unwrap();
         let scale = with_win(&b, cx, |w, _| w.scale_factor());

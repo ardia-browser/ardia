@@ -161,13 +161,20 @@ pub fn url_bar_menu(
     sections(vec![first, second])
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneNavigation {
+    pub loading: bool,
+    pub back_closes: bool,
+}
+
 pub fn pane_toolbar_menu(
     c: &crate::window::chrome::Chrome,
     id: &TabId,
-    folded: bool,
+    navigation: Option<PaneNavigation>,
     popups: bool,
 ) -> Vec<MenuEntry> {
-    use crate::content::nav_buttons;
+    use super::nav_buttons;
+    use super::toolbar::{BLOCKED_POPUPS, reload_enabled, tabs_toggle_icon};
     use ardia_state::windows::Popover;
     let Some(tab) = c.state.tab(id.as_str()) else {
         return Vec::new();
@@ -187,14 +194,14 @@ pub fn pane_toolbar_menu(
     };
     let page_item = |key, title, icon| item(key, title, icon).msg(Msg::FocusPanePage);
     let mut page = Vec::new();
-    if folded {
+    if navigation.is_some() {
         page.push(
             item("editAddress", "Edit Address", Icon::Pencil)
                 .msg(Msg::EditPaneAddress)
                 .entry(),
         );
     }
-    if !crate::content::toolbar::is_new_tab_page(Some(tab)) {
+    if !tab.shows_new_tab() {
         page.push(
             page_item("siteControls", "Site Controls", Icon::Sliders)
                 .msg(Msg::TogglePopover(Popover::SiteControls))
@@ -203,65 +210,50 @@ pub fn pane_toolbar_menu(
     }
     if popups {
         page.push(
-            page_item(
-                "popups",
-                crate::content::toolbar::BLOCKED_POPUPS,
-                Icon::PopupBlocked,
-            )
-            .msg(Msg::TogglePopover(Popover::BlockedPopups))
-            .entry(),
+            page_item("popups", BLOCKED_POPUPS, Icon::PopupBlocked)
+                .msg(Msg::TogglePopover(Popover::BlockedPopups))
+                .entry(),
         );
     }
-    if !folded {
+    let Some(navigation) = navigation else {
         return sections(vec![page, split]);
+    };
+    let to_new_tab = c.host.back_to_new_tab(id);
+    let history = nav_buttons::history_with(c.state, tab, to_new_tab, c.host.new_tab_shown(id));
+    let loading = tab.live.loading;
+    if navigation.loading != loading || navigation.back_closes != history.back_closes {
+        return Vec::new();
     }
-    let history = nav_buttons::history_of(c.state, tab, c.host.as_ref());
-    let mut back = page_item(
-        "back",
-        if history.back_closes {
-            "Close Tab and Go Back"
-        } else {
-            "Go Back"
-        },
-        Icon::ChevronLeft,
-    )
-    .enabled(history.back)
-    .shortcut(hint(c.state, "back"));
-    back.msgs.extend(nav_buttons::back_msgs(
-        c.state,
-        tab,
-        c.host.back_to_new_tab(id),
-    ));
+    let title = if history.back_closes {
+        "Close Tab and Go Back"
+    } else {
+        "Go Back"
+    };
+    let mut back = page_item("back", title, Icon::ChevronLeft)
+        .enabled(history.back)
+        .shortcut(hint(c.state, "back"));
+    back.msgs
+        .extend(nav_buttons::back_msgs(c.state, tab, to_new_tab));
     let forward = page_item("forward", "Go Forward", Icon::ChevronRight)
         .enabled(history.forward)
         .shortcut(hint(c.state, "forward"))
         .msg(Msg::Forward(id.clone()));
-    let reload = if tab.live.loading {
+    let reload = if loading {
         page_item("stop", "Stop", Icon::XMark)
     } else {
         page_item("reload", "Reload", Icon::Reload).shortcut(hint(c.state, "reload"))
     }
-    .enabled(crate::content::toolbar::reload_enabled(tab))
-    .msg(nav_buttons::reload_click(
-        tab,
-        tab.live.loading,
-        false,
-        false,
-    ));
+    .enabled(reload_enabled(tab))
+    .msg(nav_buttons::reload_click(tab, loading, false, false));
     if c.state.settings.show_sidebar_button {
         let shown = c.layout.sidebar.is_some() || c.layout.strip.is_some();
+        let title = if shown { "Hide Tabs" } else { "Show Tabs" };
         page.push(
-            MenuItem::new(
-                "toggleSidebar",
-                if shown { "Hide Tabs" } else { "Show Tabs" },
-            )
-            .icon(crate::content::toolbar::tabs_toggle_icon(
-                c.state,
-                c.window.id.as_str(),
-            ))
-            .shortcut(hint(c.state, "toggleSidebar"))
-            .msg(Msg::command("toggleSidebar"))
-            .entry(),
+            MenuItem::new("toggleSidebar", title)
+                .icon(tabs_toggle_icon(c.state, c.window.id.as_str()))
+                .shortcut(hint(c.state, "toggleSidebar"))
+                .msg(Msg::command("toggleSidebar"))
+                .entry(),
         );
     }
     sections(vec![

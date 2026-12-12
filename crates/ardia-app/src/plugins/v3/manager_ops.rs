@@ -541,11 +541,14 @@ impl Manager {
 
     pub(super) fn report(&self, id: &str, problem: &str) {
         log::warn!(target: "ardia_app::plugins::v3", "{id}: couldn't save access: {problem}");
-        if let Some(entry) = self.plugins.lock().get_mut(id)
+        let book = self.book.lock();
+        if book.behind()
+            && let Some(entry) = self.plugins.lock().get_mut(id)
             && !entry.unsaved.iter().any(|known| known == problem)
         {
             entry.unsaved.push(problem.to_owned());
         }
+        drop(book);
         self.env.toast("Plugin access wasn't saved", problem);
         self.env.changed();
     }

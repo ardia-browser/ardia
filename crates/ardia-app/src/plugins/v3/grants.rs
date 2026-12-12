@@ -133,6 +133,7 @@ pub struct GrantBook {
     path: Option<PathBuf>,
     plugins: BTreeMap<String, Grants>,
     landed: u64,
+    behind: bool,
 }
 
 impl GrantBook {
@@ -141,6 +142,7 @@ impl GrantBook {
             path: None,
             plugins: BTreeMap::new(),
             landed: 0,
+            behind: false,
         }
     }
 
@@ -158,11 +160,16 @@ impl GrantBook {
             path: Some(path),
             plugins,
             landed: 0,
+            behind: false,
         }
     }
 
     pub fn landed(&self) -> u64 {
         self.landed
+    }
+
+    pub fn behind(&self) -> bool {
+        self.behind
     }
 
     pub fn get(&self, id: &str) -> Option<&Grants> {
@@ -283,6 +290,7 @@ impl GrantBook {
                         std::fs::write(&staged, bytes).and_then(|()| std::fs::rename(&staged, path))
                     })
             });
+        self.behind = written.is_err();
         if written.is_ok() {
             self.landed += 1;
         }
@@ -674,6 +682,25 @@ mod tests {
             "an unsaved first approval leaves nothing behind"
         );
         assert!(fresh.forget("q").is_ok());
+    }
+
+    #[test]
+    fn the_book_is_behind_from_a_failed_save_until_one_lands() {
+        let dir = tempfile::tempdir().unwrap();
+        let declared = manifest(r#"{"tabs":true}"#);
+        let mut book = GrantBook::load(dir.path());
+        assert_eq!(book.set(&declared, AccessToggle::Enabled, true), Ok(true));
+        assert_eq!((book.landed(), book.behind()), (1, false));
+        let folder = dir.path().join(GRANTS_FOLDER);
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, b"not a folder").unwrap();
+        assert!(book.turn_off("p").is_err());
+        assert_eq!((book.landed(), book.behind()), (1, true));
+        std::fs::remove_file(&folder).unwrap();
+        let other = parse(r#"{"manifest":3,"id":"q","name":"Q","main":"m.ts"}"#).unwrap();
+        assert_eq!(book.set(&other, AccessToggle::Enabled, true), Ok(true));
+        assert_eq!((book.landed(), book.behind()), (2, false));
+        assert!(!GrantBook::load(dir.path()).get("p").unwrap().enabled);
     }
 
     #[test]

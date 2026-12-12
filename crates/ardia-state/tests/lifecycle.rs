@@ -1512,3 +1512,21 @@ fn a_batch_from_two_windows_keeps_its_order_in_each_window() {
     assert_eq!(regular_in(&e, &work)[..2], [a1, a2]);
     e.check();
 }
+
+#[test]
+fn tidy_tabs_is_refused_while_its_setting_is_off() {
+    let mut e = Env::new();
+    for i in 0..30 {
+        e.tab(&format!("site{i}.com"));
+    }
+    let before = e.s().session_json();
+    let win = e.win.clone();
+    assert!(
+        e.w.try_act(Action::TidyTabs {
+            window: win,
+            profile: None,
+        })
+        .is_err()
+    );
+    assert_eq!(e.s().session_json(), before);
+}

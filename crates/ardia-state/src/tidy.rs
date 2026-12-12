@@ -651,6 +651,12 @@ mod tests {
             "https://b.com/",
             "https://b.com/two",
         ]);
+        store
+            .dispatch(Action::UpdateSettings {
+                patch: crate::settings::SettingsPatch::new().set("tidyTabs", true),
+                from_sync: false,
+            })
+            .expect("enabled tidy tabs");
         let before = order(&store, &window);
         let state = store.snapshot();
         let plan = tidy_plan(&state, window.as_str(), None).expect("a plan");
@@ -679,6 +685,12 @@ mod tests {
     #[test]
     fn undo_is_refused_once_a_moved_tab_was_pinned() {
         let (store, window, ids) = store_with(&["https://github.com/a", "https://github.com/b"]);
+        store
+            .dispatch(Action::UpdateSettings {
+                patch: crate::settings::SettingsPatch::new().set("tidyTabs", true),
+                from_sync: false,
+            })
+            .expect("enabled tidy tabs");
         let state = store.snapshot();
         let plan = tidy_plan(&state, window.as_str(), None).expect("a plan");
         let tidied = tidied_by(&state, window.as_str(), &plan).expect("a record");

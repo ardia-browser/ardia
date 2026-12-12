@@ -129,6 +129,7 @@ mod tests {
     use super::*;
     use ardia_state::actions::NewTab;
     use ardia_state::ids::IdGen;
+    use ardia_state::settings::SettingsPatch;
     use ardia_state::store::BrowserStore;
     use ardia_state::windows::WindowKind;
 
@@ -143,6 +144,12 @@ mod tests {
     #[test]
     fn tidy_toasts_the_old_copy_and_undoes_from_its_record() {
         let store = BrowserStore::in_memory(BrowserState::default(), IdGen::with_launch("u"));
+        store
+            .dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("tidyTabs", true),
+                from_sync: false,
+            })
+            .expect("enabled tidy tabs");
         store
             .dispatch(Action::OpenWindow {
                 kind: WindowKind::Main,

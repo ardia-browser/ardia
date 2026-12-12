@@ -422,6 +422,53 @@ fn an_end_drop_on_another_profiles_group_header_joins_the_group_last() {
 }
 
 #[test]
+fn a_drop_above_a_header_nested_two_groups_deep_joins_every_ancestor() {
+    let Spaces {
+        mut w,
+        win,
+        work,
+        ids,
+    } = spaces();
+    let group_named = |w: &World, name: &str| {
+        w.state
+            .groups
+            .values()
+            .find(|g| g.name == name)
+            .map(|g| g.id.clone())
+            .expect("the group")
+    };
+    w.act(Action::GroupTabs {
+        tabs: vec![ids["x"].clone(), ids["y"].clone(), ids["z"].clone()],
+        name: "Grand".into(),
+        pinned: false,
+    });
+    w.act(Action::GroupTabs {
+        tabs: vec![ids["y"].clone(), ids["z"].clone()],
+        name: "Parent".into(),
+        pinned: false,
+    });
+    w.act(Action::GroupTabs {
+        tabs: vec![ids["y"].clone()],
+        name: "Header".into(),
+        pinned: false,
+    });
+    let grand = group_named(&w, "Grand");
+    let parent = group_named(&w, "Parent");
+    assert_eq!(w.state.groups[&parent].parent_id.as_ref(), Some(&grand));
+    w.act(Action::DropTabsInProfile {
+        tabs: vec![ids["a"].clone()],
+        profile: work.clone(),
+        before: Some(ids["y"].clone()),
+        lane: ardia_state::actions::ProfileLane::List(Some(parent.clone())),
+    });
+    assert_eq!(w.state.tabs[&ids["a"]].profile_id, work);
+    assert!(w.state.groups[&parent].tab_ids.contains(&ids["a"]));
+    assert!(w.state.groups[&grand].tab_ids.contains(&ids["a"]));
+    assert_eq!(hosts(&w, &win, &work), ["x", "a", "y", "z"]);
+    check_invariants(&w.state);
+}
+
+#[test]
 fn an_end_drop_into_another_profiles_pinned_rows_lands_after_its_rows() {
     let Spaces {
         mut w,

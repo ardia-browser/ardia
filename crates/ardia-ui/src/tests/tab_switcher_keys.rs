@@ -1118,7 +1118,7 @@ fn settled_focus(browser: &Browser, cx: &mut TestAppContext, key: &str) -> f32 {
     crate::sidebar::tab_switcher::motion::track(key)
         .expect("motion track")
         .focus
-        .value
+        .value as f32
 }
 
 #[gpui::test]
@@ -1306,7 +1306,7 @@ fn deck_entrance_starts_when_the_panel_first_shows_at_the_chosen_card(cx: &mut T
         .index;
     let track = crate::sidebar::tab_switcher::motion::track(&key).expect("motion track");
     assert_eq!(
-        track.focus.value, index as f32,
+        track.focus.value, index as f64,
         "the deck appears on the chosen card instead of sweeping from the opening one"
     );
     assert!(
@@ -1461,4 +1461,111 @@ fn classic_all_black_theme_with_grain_preserves_black_theme_layer() {
         without_mean.layers.len() + 1,
         "themed_fill_without_grain should drop only the synthetic mean-grain layer"
     );
+}
+
+#[gpui::test]
+fn two_tab_deck_pill_aligns_with_selected_card(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://pair-second.example/");
+    browser.redraw(cx);
+
+    crate::sidebar::motion_clock::step_by_hand();
+    let key = browser.window.as_str().to_owned();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
+    })
+    .expect("window open");
+    crate::sidebar::motion_clock::advance(
+        crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
+    );
+    for _ in 0..30 {
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(16));
+        browser.redraw(cx);
+    }
+
+    let chosen = crate::sidebar::tab_switcher::peek(&key)
+        .and_then(|open| open.chosen().cloned())
+        .expect("chosen tab");
+    let card_selector: &'static str = Box::leak(format!("switcher-card:{chosen}").into_boxed_str());
+    let card = browser.bounds(cx, card_selector).expect("active pair card");
+    let pill = browser.bounds(cx, "switcher-pill").expect("pair pill");
+    assert!(
+        (f32::from(pill.origin.x) - f32::from(card.origin.x)).abs() < 0.5,
+        "pair pill origin {:?} should align with selected card {:?}",
+        pill.origin.x,
+        card.origin.x
+    );
+    assert!(
+        (f32::from(pill.size.width) - f32::from(card.size.width)).abs() < 0.5,
+        "pair pill width {:?} should match selected card {:?}",
+        pill.size.width,
+        card.size.width
+    );
+
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn idle_pause_between_continuous_scrolls_discards_fractional_scrub(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px};
+
+    let browser = Browser::open(cx);
+    for idx in 0..7 {
+        browser.new_tab(cx, &format!("https://wayland-scrub-{idx}.example/"));
+    }
+    browser.redraw(cx);
+
+    crate::sidebar::motion_clock::step_by_hand();
+    let key = browser.window.as_str().to_owned();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
+    })
+    .expect("window open");
+    crate::sidebar::motion_clock::advance(
+        crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
+    );
+    browser.redraw(cx);
+
+    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let start_index = crate::sidebar::tab_switcher::peek(&key)
+        .expect("open")
+        .index;
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_event(ScrollEvent {
+        position: panel.center(),
+        delta: ScrollDelta::Pixels(point(px(-69.0), px(0.0))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        ..ScrollEvent::default()
+    });
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        crate::sidebar::tab_switcher::peek(&key)
+            .expect("open")
+            .index,
+        start_index
+    );
+
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(300));
+    visual.simulate_event(ScrollEvent {
+        position: panel.center(),
+        delta: ScrollDelta::Pixels(point(px(-35.0), px(0.0))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        ..ScrollEvent::default()
+    });
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        crate::sidebar::tab_switcher::peek(&key)
+            .expect("open")
+            .index,
+        start_index,
+        "a separate continuous gesture after idling must not carry over the old 0.4-card fractional scrub"
+    );
+
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
 }

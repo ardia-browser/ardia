@@ -62,6 +62,7 @@ pub const LIST_LINE_GAP: f32 = 1.0;
 pub const STALE_AFTER_MS: Millis = 12 * 60 * 60 * 1000;
 pub const PICTURE_LOOK_AHEAD: usize = 2;
 pub const MAX_ASKED_CARDS: usize = MAX_CARDS + 1 + 2 * PICTURE_LOOK_AHEAD;
+const SCRUB_GESTURE_IDLE: Duration = Duration::from_millis(240);
 
 pub fn keys_held(binding: Modifiers, control: bool, command: bool, option: bool) -> bool {
     (binding.control && control) || (binding.command && command) || (binding.option && option)
@@ -541,6 +542,7 @@ pub struct Switcher {
     pub revealed: Option<(usize, f32)>,
     pub wheeled: bool,
     pub scrub_focus: Option<f32>,
+    scrub_at: Option<Instant>,
     pub hover_anchor: Option<gpui::Point<Pixels>>,
     pub pictured: Option<HashSet<TabId>>,
     pub asked_at_show: HashSet<TabId>,
@@ -913,6 +915,7 @@ pub fn move_focus(window: &str, delta: i32) -> bool {
         let n = open.ids.len().max(1) as i64;
         open.index = (open.index as i64 + i64::from(delta)).rem_euclid(n) as usize;
         open.scrub_focus = None;
+        open.scrub_at = None;
         open.hover_anchor = None;
         true
     })
@@ -991,6 +994,7 @@ pub fn step(state: &BrowserState, window: &str, backward: bool, now: Instant) ->
                 revealed: None,
                 wheeled: false,
                 scrub_focus: None,
+                scrub_at: None,
                 hover_anchor: None,
                 pictured: None,
                 asked_at_show: HashSet::new(),
@@ -1189,6 +1193,7 @@ fn sync_tabs(state: &BrowserState, window: &str) {
         }
         open.index = index.unwrap_or_else(|| open.index.min(kept.len() - 1));
         open.scrub_focus = None;
+        open.scrub_at = None;
         open.ids = kept;
         open.split_entries = split_entries;
     });
@@ -1393,6 +1398,7 @@ fn highlight_on_move(
             }
             open.index = index;
             open.scrub_focus = None;
+            open.scrub_at = None;
             open.revealed = open.revealed.map(|(_, viewport)| (index, viewport));
             true
         });
@@ -1481,6 +1487,7 @@ fn wheel(
             SWITCHERS.with(|s| {
                 if let Some(open) = s.borrow_mut().get_mut(key.as_ref()) {
                     open.scrub_focus = None;
+                    open.scrub_at = None;
                 }
             });
         }
@@ -1505,11 +1512,19 @@ fn wheel(
                 let max_index = (open.ids.len() - 1) as f32;
                 let scrub = if matches!(event.delta, gpui::ScrollDelta::Lines(_)) {
                     open.scrub_focus = None;
+                    open.scrub_at = None;
                     (open.index as f32 + moved.signum()).clamp(0.0, max_index)
                 } else {
+                    let stale = open
+                        .scrub_at
+                        .is_some_and(|at| now.saturating_duration_since(at) >= SCRUB_GESTURE_IDLE);
+                    if stale {
+                        open.scrub_focus = None;
+                    }
                     let base = open.scrub_focus.unwrap_or(open.index as f32);
                     let scrub = (base + moved / (CARD + GAP)).clamp(0.0, max_index);
                     open.scrub_focus = Some(scrub);
+                    open.scrub_at = Some(now);
                     motion::snap_focus(&key, scrub);
                     scrub
                 };

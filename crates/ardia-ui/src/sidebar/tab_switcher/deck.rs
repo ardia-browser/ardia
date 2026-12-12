@@ -141,15 +141,18 @@ fn stage_width_for(count: usize, window_width: f32) -> f32 {
     ideal.min(available)
 }
 
-pub fn neighbor_offset(count: usize, window_width: f32) -> f32 {
-    let viewport = stage_width_for(count, window_width);
-    if count == 2 {
-        let compress = (viewport / STAGE_WIDTH_PAIR).clamp(0.45, 1.0);
-        PAIR_STEP * compress
-    } else {
-        let compress = (viewport / STAGE_WIDTH_FULL).clamp(0.45, 1.0);
-        X_VALUES[1] * compress
+fn pair_horizontal_bias(count: usize, safe_focus: f32, viewport_width: f32) -> f32 {
+    if count != 2 {
+        return 0.0;
     }
+    let compress = (viewport_width / STAGE_WIDTH_PAIR).clamp(0.45, 1.0);
+    let half_span = PAIR_STEP * 0.5;
+    let visual_shift = CARD_WIDTH * (1.0 - SCALE_VALUES[1]) * 0.25;
+    lerp(
+        -half_span + visual_shift,
+        half_span - visual_shift,
+        safe_focus,
+    ) * compress
 }
 
 pub fn layout_for(count: usize, focus_pos: f32, window_width: f32) -> DeckLayout {
@@ -182,17 +185,7 @@ pub fn layout_for(count: usize, focus_pos: f32, window_width: f32) -> DeckLayout
     } else {
         (viewport_width / STAGE_WIDTH_FULL).clamp(0.45, 1.0)
     };
-    let pair_bias = if count == 2 {
-        let half_span = PAIR_STEP * 0.5;
-        let visual_shift = CARD_WIDTH * (1.0 - SCALE_VALUES[1]) * 0.25;
-        lerp(
-            -half_span + visual_shift,
-            half_span - visual_shift,
-            safe_focus,
-        ) * compress
-    } else {
-        0.0
-    };
+    let pair_bias = pair_horizontal_bias(count, safe_focus, viewport_width);
 
     let mut cards = Vec::with_capacity(hi.saturating_sub(lo) + 1);
     for i in lo..=hi {
@@ -356,7 +349,12 @@ fn render_deck_card(
 
     let card_id = SharedString::from(format!("switcher-card:{entry}"));
     let debug_id = card_id.clone();
-    let card_label = SharedString::from(crate::window::chrome::display_title(panes[0]));
+    let entry_tab = panes
+        .iter()
+        .copied()
+        .find(|tab| tab.id == *entry)
+        .unwrap_or(panes[0]);
+    let card_label = SharedString::from(crate::window::chrome::display_title(entry_tab));
     let key = Arc::clone(args.window_key);
     let emit = c.emit.clone();
 
@@ -538,7 +536,14 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
     let c = args.chrome;
     let dark = args.panel_dark;
     let pill_w = pill_width(viewport_width);
-    let pill_x = (viewport_width - pill_w) * 0.5;
+    let safe_focus = if args.frame.focus_pos.is_finite() {
+        args.frame.focus_pos.clamp(0.0, (count - 1) as f32)
+    } else {
+        active_idx as f32
+    };
+    let pill_x = ((viewport_width - pill_w) * 0.5
+        + pair_horizontal_bias(count, safe_focus, viewport_width))
+    .clamp(0.0, (viewport_width - pill_w).max(0.0));
     let glint = (1.0 - args.frame.pulse_t).clamp(0.0, 1.0);
 
     let max_dots = count.min(MAX_DOTS);
@@ -697,10 +702,10 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
 
 pub fn render_body(args: &DeckRenderArgs<'_>, layout: &DeckLayout) -> AnyElement {
     let c = args.chrome;
-    let center_idx = if args.total_count == 0 {
+    let selected_idx = if args.total_count == 0 {
         0
     } else {
-        (args.frame.focus_pos.round().max(0.0) as usize).min(args.total_count - 1)
+        args.index.min(args.total_count - 1)
     };
 
     let mut card_elements = Vec::with_capacity(layout.cards.len());
@@ -716,7 +721,7 @@ pub fn render_body(args: &DeckRenderArgs<'_>, layout: &DeckLayout) -> AnyElement
         if tabs.is_empty() {
             continue;
         }
-        let is_center = pose.index == center_idx;
+        let is_center = pose.index == selected_idx;
         card_elements.push(render_deck_card(args, pose, entry, &tabs, is_center));
     }
 

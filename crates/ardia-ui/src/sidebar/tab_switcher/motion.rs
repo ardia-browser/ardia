@@ -30,13 +30,13 @@ crate::window::forget::window_state! {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
-    pub value: f32,
-    pub velocity: f32,
-    pub target: f32,
+    pub value: f64,
+    pub velocity: f64,
+    pub target: f64,
 }
 
 impl Spring {
-    pub const fn settled(value: f32) -> Self {
+    pub const fn settled(value: f64) -> Self {
         Self {
             value,
             velocity: 0.0,
@@ -44,7 +44,7 @@ impl Spring {
         }
     }
 
-    pub const fn new(value: f32, target: f32) -> Self {
+    pub const fn new(value: f64, target: f64) -> Self {
         Self {
             value,
             velocity: 0.0,
@@ -53,10 +53,11 @@ impl Spring {
     }
 
     pub fn is_settled(&self) -> bool {
-        (self.value - self.target).abs() <= SETTLE_POS_EPS && self.velocity.abs() <= SETTLE_VEL_EPS
+        (self.value - self.target).abs() <= f64::from(SETTLE_POS_EPS)
+            && self.velocity.abs() <= f64::from(SETTLE_VEL_EPS)
     }
 
-    pub fn snap(&mut self, value: f32) {
+    pub fn snap(&mut self, value: f64) {
         self.value = value;
         self.target = value;
         self.velocity = 0.0;
@@ -66,8 +67,8 @@ impl Spring {
         if !dt.is_finite() || dt <= 0.0 || response <= 0.0 {
             return !self.is_settled();
         }
-        let clamped_dt = dt.min(MAX_FRAME_DT);
-        let omega = std::f32::consts::TAU / response;
+        let clamped_dt = f64::from(dt.min(MAX_FRAME_DT));
+        let omega = std::f64::consts::TAU / f64::from(response);
         if (damping - 1.0).abs() <= 1e-4 {
             let e = (-omega * clamped_dt).exp();
             let x0 = self.value - self.target;
@@ -77,10 +78,11 @@ impl Spring {
             self.velocity = (c2 - omega * shifted) * e;
         } else {
             let stiffness = omega * omega;
-            let damper = 2.0 * damping.max(0.1) * omega;
+            let damper = 2.0 * f64::from(damping.max(0.1)) * omega;
+            let max_step = f64::from(MAX_STEP_DT);
             let mut remaining = clamped_dt;
             while remaining > 0.0 {
-                let h = remaining.min(MAX_STEP_DT);
+                let h = remaining.min(max_step);
                 let displacement = self.value - self.target;
                 let accel = -stiffness * displacement - damper * self.velocity;
                 self.velocity += accel * h;
@@ -118,7 +120,7 @@ impl MotionTrack {
         };
         Self {
             open,
-            focus: Spring::settled(initial_index as f32),
+            focus: Spring::settled(initial_index as f64),
             scroll: Spring::settled(0.0),
             last_tick: now,
             pulse_started: now,
@@ -147,6 +149,9 @@ impl MotionTrack {
             self.pulse_started = now;
         }
 
+        let target_focus = f64::from(target_focus);
+        let target_scroll = f64::from(target_scroll);
+
         if reduced_motion {
             self.pulse_started = now.checked_sub(PULSE_DURATION).unwrap_or(now);
             self.open.snap(1.0);
@@ -159,7 +164,7 @@ impl MotionTrack {
         if !self.initialized_scroll {
             self.scroll.snap(target_scroll);
             self.initialized_scroll = true;
-        } else if (target_focus - self.focus.value).abs() > FAST_JUMP_THRESHOLD {
+        } else if (target_focus - self.focus.value).abs() > f64::from(FAST_JUMP_THRESHOLD) {
             self.focus.snap(target_focus);
             self.scroll.snap(target_scroll);
         } else if track_scroll {
@@ -240,9 +245,9 @@ pub fn sample_frame(
             reduced_motion,
         );
         FrameSample {
-            open_t: track.open.value.clamp(0.0, 1.0),
-            focus_pos: track.focus.value,
-            scroll_offset: track.scroll.value,
+            open_t: (track.open.value as f32).clamp(0.0, 1.0),
+            focus_pos: track.focus.value as f32,
+            scroll_offset: track.scroll.value as f32,
             pulse_t: track.pulse_progress(now),
             animating,
         }
@@ -266,7 +271,7 @@ pub fn track(window: &str) -> Option<MotionTrack> {
 pub fn snap_scroll(window: &str, scroll: f32) {
     MOTION_TRACKS.with(|tracks| {
         if let Some(track) = tracks.borrow_mut().get_mut(window) {
-            track.scroll.snap(scroll);
+            track.scroll.snap(f64::from(scroll));
             track.initialized_scroll = true;
         }
     });
@@ -275,7 +280,7 @@ pub fn snap_scroll(window: &str, scroll: f32) {
 pub fn snap_focus(window: &str, focus: f32) {
     MOTION_TRACKS.with(|tracks| {
         if let Some(track) = tracks.borrow_mut().get_mut(window) {
-            track.focus.snap(focus);
+            track.focus.snap(f64::from(focus));
         }
     });
 }
@@ -411,7 +416,7 @@ mod tests {
     #[test]
     fn critically_damped_spring_reaches_target_without_overshoot() {
         let mut spring = Spring::new(0.0, 1.0);
-        let mut max_seen = 0.0f32;
+        let mut max_seen = 0.0f64;
         for _ in 0..120 {
             spring.step(1.0 / 60.0, FOCUS_RESPONSE, 1.0);
             max_seen = max_seen.max(spring.value);
@@ -419,6 +424,25 @@ mod tests {
         assert!(spring.is_settled());
         assert!((spring.value - 1.0).abs() < 1e-4);
         assert!(max_seen <= 1.001, "overshot to {max_seen}");
+    }
+
+    #[test]
+    fn large_list_scroll_offset_settles_without_precision_stall() {
+        let mut spring = Spring::new(15640.0, 15680.0);
+        let mut animating = true;
+        for _ in 0..120 {
+            animating = spring.step(1.0 / 60.0, SCROLL_RESPONSE, 1.0);
+            if !animating {
+                break;
+            }
+        }
+        assert!(
+            !animating && spring.is_settled(),
+            "large scroll offset must settle cleanly, got value={} vel={}",
+            spring.value,
+            spring.velocity
+        );
+        assert_eq!(spring.value, 15680.0);
     }
 
     #[test]

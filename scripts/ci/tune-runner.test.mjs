@@ -33,3 +33,9 @@ test("gpui.yml and linux.yml never enable eatmydata so durability tests keep rea
     assert.doesNotMatch(text, /eatmydata:\s*["']?true["']?/, `${name} must not preload eatmydata`);
   }
 });
+
+test("tune-runner composite action resolves the script from github.workspace so subdirectory jobs work", () => {
+  const action = readFileSync(join(REPO, ".github/actions/tune-runner/action.yml"), "utf8");
+  assert.match(action, /working-directory: \$\{\{ github\.workspace \}\}/);
+  assert.match(action, /"\$GITHUB_WORKSPACE\/scripts\/ci\/tune-runner\.sh"/);
+});

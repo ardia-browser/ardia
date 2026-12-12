@@ -10,6 +10,7 @@ runs:
   steps:
     - name: Tune runner I/O
       shell: bash
+      working-directory: ${{ github.workspace }}
       env:
         EATMYDATA: ${{ inputs.eatmydata }}
       run: |
@@ -17,4 +18,4 @@ runs:
         if [ "$EATMYDATA" = true ]; then
           args+=(--eatmydata)
         fi
-        scripts/ci/tune-runner.sh ${args[@]+"${args[@]}"}
+        "$GITHUB_WORKSPACE/scripts/ci/tune-runner.sh" ${args[@]+"${args[@]}"}

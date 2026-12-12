@@ -1,11 +1,13 @@
 package com.ardia.sync
 
+import com.ardia.sync.core.SyncKeys
 import java.math.BigInteger
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
 internal object RelayEd25519 {
+    private val TWO = BigInteger.valueOf(2)
     private val P = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19))
     private val L = BigInteger.ONE.shiftLeft(252)
         .add(BigInteger("27742317777372353535851937790883648493"))
@@ -52,6 +54,8 @@ internal object RelayEd25519 {
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
+    fun deriveRecoverySeed(entropy: ByteArray): ByteArray = SyncKeys.deriveRecoverySeed(entropy)
+
     private fun sha512(bytes: ByteArray): ByteArray =
         MessageDigest.getInstance("SHA-512").digest(bytes)
 
@@ -82,8 +86,8 @@ internal object RelayEd25519 {
     private fun add(p1: Point, p2: Point): Point {
         val a = p1.y.subtract(p1.x).multiply(p2.y.subtract(p2.x)).mod(P)
         val b = p1.y.add(p1.x).multiply(p2.y.add(p2.x)).mod(P)
-        val c = p1.t.multiply(BigInteger.TWO).multiply(D).multiply(p2.t).mod(P)
-        val d = p1.z.multiply(BigInteger.TWO).multiply(p2.z).mod(P)
+        val c = p1.t.multiply(TWO).multiply(D).multiply(p2.t).mod(P)
+        val d = p1.z.multiply(TWO).multiply(p2.z).mod(P)
         val e = b.subtract(a).mod(P)
         val f = d.subtract(c).mod(P)
         val g = d.add(c).mod(P)

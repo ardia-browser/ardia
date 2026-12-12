@@ -50,3 +50,16 @@ class FileKeyStore(val directory: File) : SyncKeyStore {
         file(account).delete()
     }
 }
+
+internal object SyncKeyRecord {
+    private val marker = "CDK1".toByteArray()
+
+    fun encodeKey(cdk: ByteArray): ByteArray = marker + cdk
+
+    fun keyMaterial(secret: ByteArray): ByteArray? = when {
+        secret.size == RecoveryPhrase.ENTROPY_BYTES -> secret
+        secret.size == marker.size + 32 && secret.copyOf(marker.size).contentEquals(marker) ->
+            secret.copyOfRange(marker.size, secret.size)
+        else -> null
+    }
+}

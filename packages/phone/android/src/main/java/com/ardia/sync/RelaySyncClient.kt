@@ -78,7 +78,19 @@ internal class RelaySyncClient(
             .toByteArray()
         val path = "/v1/chains/$chainTag/recover"
         val (status, _) = signedRequest("POST", path, "", body, signingSeed = recoverySeed)
+        if (status == 404) throw RelayChainMissing()
         if (status !in 200..299) throw SyncStorageUnavailable("Relay recovery failed ($status).")
+    }
+
+    fun ensureEnrolled(recoverySeed: ByteArray): JSONObject {
+        val path = "/v1/chains/$chainTag/hello"
+        val (status, _) = signedRequest("GET", path, "", ByteArray(0))
+        if (status == 401) {
+            recover(recoverySeed)
+        } else if (status == 404) {
+            throw RelayChainMissing()
+        }
+        return hello()
     }
 
     fun hello(): JSONObject {

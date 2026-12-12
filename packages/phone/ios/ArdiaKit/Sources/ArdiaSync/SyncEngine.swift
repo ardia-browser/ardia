@@ -56,6 +56,7 @@ public actor SyncEngine {
 
   public let deviceId: String
   public nonisolated let lease: SyncLease
+  public nonisolated let relayClient: RelaySyncClient?
   private let token: UUID
   private var loadedScript: ScriptEngine?
   private let host: SyncHost
@@ -92,6 +93,38 @@ public actor SyncEngine {
     self.coordination = coordination
     self.deviceId = deviceId
     self.lease = lease
+    self.relayClient = nil
+    self.token = token
+    self.now = now
+  }
+
+  public init(
+    directory: URL,
+    deviceId: String,
+    entropy: Data,
+    relay: RelaySyncClient,
+    chainSeen: Bool = false,
+    coordinationTimeout: TimeInterval = SyncFolderAccess.defaultTimeout,
+    coordinationSchedule: SyncCoordination.Schedule? = nil,
+    lease: SyncLease? = nil,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) throws {
+    let token = UUID()
+    let lease = lease ?? SyncLease()
+    guard Self.live.withLock({ live in
+      guard live[deviceId] == nil else { return false }
+      live[deviceId] = token
+      return true
+    }) else { throw SyncError.engineAlreadyRunning }
+    let keys = SyncKeys(entropy: entropy)
+    let coordination = SyncCoordination(timeout: coordinationTimeout, schedule: coordinationSchedule ?? SyncCoordination.afterDelay)
+    let host = SyncHost(device: deviceId, files: SyncFiles(directory: directory, lease: lease), keys: keys, relay: relay, coordination: coordination)
+    host.chainSeen = chainSeen
+    self.host = host
+    self.coordination = coordination
+    self.deviceId = deviceId
+    self.lease = lease
+    self.relayClient = relay
     self.token = token
     self.now = now
   }
@@ -120,6 +153,27 @@ public actor SyncEngine {
     guard SyncFolderAccess.isDirectory(folder), let names = SyncFolderAccess.coordinatedListing(folder) else { return .unavailable }
     if names.contains(SyncVault(folder: folder, keys: SyncKeys(entropy: entropy)).chainURL.lastPathComponent) { return .matches }
     return names.contains(where: SyncFolderAccess.isChainTag) ? .mismatch : .noSyncData
+  }
+
+  public static func checkRelay(entropy: Data, client: RelaySyncClient) async -> FolderCheck {
+    do {
+      _ = try await client.hello()
+      return .matches
+    } catch RelaySyncError.unauthorized {
+      do {
+        try await client.recover(recoverySeed: RelaySyncClient.deriveRecoverySeed(entropy: entropy))
+        _ = try await client.hello()
+        return .matches
+      } catch RelaySyncError.chainMissing {
+        return .noSyncData
+      } catch {
+        return .unavailable
+      }
+    } catch RelaySyncError.chainMissing {
+      return .noSyncData
+    } catch {
+      return .unavailable
+    }
   }
 
   public nonisolated func cancelCoordination() {
@@ -347,7 +401,8 @@ public actor SyncEngine {
     }
     let ghosts = String(decoding: try JSONEncoder().encode(fresh && state == nil ? marker?.ghosts ?? [] : []), as: UTF8.self)
     let device = String(decoding: try JSONEncoder().encode(deviceId), as: UTF8.self)
-    let folder = String(decoding: try Self.encoder.encode(Self.folderIdentity(host.grant)), as: UTF8.self)
+    let identity = host.grant.map(Self.folderIdentity) ?? host.relay.map { "relay:\($0.currentURL)" } ?? ""
+    let folder = String(decoding: try Self.encoder.encode(identity), as: UTF8.self)
     let argument = "{\"device\":\(device),\"folder\":\(folder),\"fresh\":\(state == nil),\"ghosts\":\(ghosts),\"state\":\(state ?? "null"),\"journal\":\(host.journal.scriptJSON)}"
     let json: String
     do {

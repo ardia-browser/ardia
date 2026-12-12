@@ -223,8 +223,8 @@ export function SyncPage() {
             </Group>
           ) : null}
           <DeviceName current={status.deviceName} />
-          <Group header={offersDrive ? "Sync Location" : "Sync Folder"} footer={folderError ?? (status.usesGoogleDrive && status.attention === "folder" ? "Reconnect Google Drive to keep syncing." : "Encrypted so only your devices can read it.")}>
-            <ValueRow title={offersDrive ? "Location" : "Folder"} value={status.folderName ?? "Ardia Sync"} divider />
+          <Group header="Sync Location" footer={folderError ?? (status.usesGoogleDrive && status.attention === "folder" ? "Reconnect Google Drive to keep syncing." : "Encrypted so only your devices can read it.")}>
+            <ValueRow title="Location" value={status.folderName ?? destinationWords.sync} divider />
             <ButtonRow title={offersDrive ? "Choose Folder…" : "Change Folder…"} enabled={!openingDrive} onPress={() => void chooseFolder()} />
             {offersDrive ? <ButtonRow title={status.usesGoogleDrive ? "Reconnect Google Drive…" : "Use Google Drive…"} enabled={!openingDrive} busy={openingDrive} onPress={() => void chooseDrive()} /> : null}
           </Group>

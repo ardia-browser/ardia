@@ -17,6 +17,7 @@ const NATIVE_LIBRARIES: { group: string; name: string; license: string; url: str
   { group: "androidx.", name: "Android Jetpack (AndroidX)", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },
   { group: "com.squareup.okhttp3", name: "OkHttp", license: "Apache-2.0", url: "https://github.com/square/okhttp" },
   { group: "org.jetbrains.kotlinx", name: "Kotlin coroutines and serialization", license: "Apache-2.0", url: "https://github.com/Kotlin" },
+  { group: "com.google.crypto.tink", name: "Tink", license: "Apache-2.0", url: "https://github.com/tink-crypto/tink-java" },
   { group: "com.google.re2j", name: "RE2/J", license: "BSD-3-Clause", url: "https://github.com/google/re2j" },
   { group: "com.google.zxing", name: "ZXing", license: "Apache-2.0", url: "https://github.com/zxing/zxing" },
   { group: "com.google.android.gms:play-services-auth", name: "Google Identity Services", license: "Android SDK License", url: "https://developer.android.com/studio/terms.html" },

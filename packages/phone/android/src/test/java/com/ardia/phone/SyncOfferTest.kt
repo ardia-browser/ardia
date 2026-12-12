@@ -23,8 +23,8 @@ class SyncOfferTest {
     }
 
     @Test
-    fun theBuildsSwitchIsTheLabFlagUnlessATestSaysOtherwise() {
-        assertEquals("a lab build offers sync, a release build doesn't", PhoneLab.isOn, SyncOffer.isOffered)
+    fun syncIsOfferedInEveryBuildUnlessATestSaysOtherwise() {
+        assertTrue(SyncOffer.isOffered)
         SyncOffer.forTests = false
         assertEquals(false, SyncOffer.isOffered)
     }

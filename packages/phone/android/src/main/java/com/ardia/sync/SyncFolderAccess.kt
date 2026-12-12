@@ -21,7 +21,7 @@ sealed interface SyncFolderLocation {
 
     @Serializable
     @SerialName("relay")
-    data class Relay(val url: String = RelaySyncClient.DEFAULT_URL, override val name: String = "Ardia Sync Relay") : SyncFolderLocation
+    data class Relay(val url: String = RelaySyncClient.DEFAULT_URL, override val name: String = "Ardia Sync") : SyncFolderLocation
 
     @Serializable
     @SerialName("tree")
@@ -76,9 +76,11 @@ open class LocalFolderAccess : SyncFolderAccess {
         return SyncFolderGrant(FolderStorage(File(path.path)), path)
     }
 
-    override fun hasAccess(location: SyncFolderLocation): Boolean = location is SyncFolderLocation.Path
+    override fun hasAccess(location: SyncFolderLocation): Boolean =
+        location is SyncFolderLocation.Path || location is SyncFolderLocation.Relay
 
-    override fun keep(location: SyncFolderLocation): Boolean = location is SyncFolderLocation.Path
+    override fun keep(location: SyncFolderLocation): Boolean =
+        location is SyncFolderLocation.Path || location is SyncFolderLocation.Relay
 
     override fun release(location: SyncFolderLocation, keeping: SyncFolderLocation?) {}
 }

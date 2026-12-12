@@ -7,7 +7,8 @@ import java.io.IOException
 internal class RelaySyncStorage(
     private val relay: RelaySyncClient,
 ) : SyncStorage, CoordinatedStorage {
-    override val name = "Ardia Sync Relay"
+    val client: RelaySyncClient get() = relay
+    override val name = "Ardia Sync"
     override var timedOut = false
         private set
     private val scopeCache = mutableMapOf<String, Map<String, ByteArray>>()

@@ -1,3 +1,4 @@
+import ArdiaSyncCore
 import CryptoKit
 import Foundation
 
@@ -92,6 +93,16 @@ public final class RelaySyncClient: @unchecked Sendable {
 
   public static func sha256Hex(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+
+  public static func deriveRecoverySeed(entropy: Data) -> Data {
+    let key = HKDF<SHA256>.deriveKey(
+      inputKeyMaterial: SymmetricKey(data: entropy),
+      salt: Data(LegacyName.syncSalt.utf8),
+      info: Data("relay-recovery-ed25519".utf8),
+      outputByteCount: 32
+    )
+    return key.withUnsafeBytes { Data($0) }
   }
 
   public func bootstrap(recoverySeed: Data) async throws {
@@ -267,6 +278,16 @@ public final class RelaySyncClient: @unchecked Sendable {
       throw classifyError(status: status, data: data, retryAfter: retry)
     }
     return data
+  }
+
+  public func removeFiles(scopeTag: String, fileIDs: [String]) async throws {
+    guard !fileIDs.isEmpty else { return }
+    let body = try JSONSerialization.data(withJSONObject: ["file_ids": fileIDs])
+    let path = "/v1/chains/\(chainTag)/scopes/\(scopeTag)/ops"
+    let (status, data, retry) = try await signedRequest(method: "DELETE", path: path, query: "", body: body)
+    guard (200...299).contains(status) else {
+      throw classifyError(status: status, data: data, retryAfter: retry)
+    }
   }
 
   public func startStream(onWake: @escaping @Sendable () -> Void) {

@@ -5,6 +5,7 @@ import com.ardia.sync.core.SyncVault
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -129,6 +130,66 @@ class RelaySyncStorageTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun deriveRecoverySeedIsDeterministicAndAutoRecoversOn401() {
+        val entropy = ByteArray(32) { 0x2a.toByte() }
+        val seed = RelayEd25519.deriveRecoverySeed(entropy)
+        assertEquals(32, seed.size)
+        assertArrayEquals(seed, RelayEd25519.deriveRecoverySeed(entropy))
+        assertFalse(seed.contentEquals(RelayEd25519.deriveRecoverySeed(ByteArray(32) { 0x2b.toByte() })))
+
+        val enrolled = AtomicBoolean(false)
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path ?: return MockResponse().setResponseCode(404)
+                return when {
+                    path.endsWith("/hello") && !enrolled.get() -> MockResponse().setResponseCode(401)
+                    path.endsWith("/recover") && request.method == "POST" -> {
+                        enrolled.set(true)
+                        MockResponse().setResponseCode(200).setBody("{\"ok\":true}")
+                    }
+                    path.endsWith("/hello") -> MockResponse().setBody(
+                        JSONObject()
+                            .put("relay_url", server.url("/").toString().trimEnd('/'))
+                            .put("log_epoch", 1)
+                            .put("key_epoch", 1)
+                            .put("scopes", JSONObject())
+                            .toString(),
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            val keys = SyncKeys(entropy)
+            val client = RelaySyncClient(
+                baseUrl = server.url("/").toString(),
+                chainTag = keys.chainTag,
+                deviceId = "android-phone-1",
+                deviceSeed = RelayEd25519.generateSeed(),
+            )
+            val hello = client.ensureEnrolled(seed)
+            assertTrue(enrolled.get())
+            assertEquals(1L, hello.getLong("log_epoch"))
+            val access = LocalFolderAccess()
+            val location = SyncFolderLocation.Relay(client.relayUrl)
+            assertEquals("Ardia Sync", location.name)
+            assertTrue(access.hasAccess(location))
+            assertTrue(access.keep(location))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun mobileSyncMetaDefaultsToOff() {
+        val meta = SyncMeta()
+        assertFalse(meta.enabled)
+        assertEquals(null, meta.folder)
     }
 
     private fun hex(input: String): ByteArray =

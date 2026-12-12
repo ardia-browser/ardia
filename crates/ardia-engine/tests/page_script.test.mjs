@@ -223,6 +223,9 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     get namespaceURI() {
       return this._namespaceURI;
     }
+    get shadowRoot() {
+      return this._shadowRoot ?? null;
+    }
     hasAttribute(name) {
       return this._attrs.has(name);
     }
@@ -287,6 +290,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this._paused = true;
     }
     get paused() {
+      if (!(this instanceof HTMLMediaElement)) throw new TypeError("Illegal invocation");
       return this._paused;
     }
     play() {
@@ -311,6 +315,13 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this.documentElement = new HTMLElement({ localName: "html" });
       this.body = new HTMLElement({ localName: "body" });
       this.head = new HTMLElement({ localName: "head" });
+      this._activeElement = null;
+    }
+    get activeElement() {
+      return this._activeElement;
+    }
+    set activeElement(element) {
+      this._activeElement = element;
     }
     get pointerLockElement() {
       return null;
@@ -341,6 +352,16 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     elementsFromPoint() {
       layoutReads++;
       return [];
+    }
+  }
+
+  class ShadowRoot {
+    constructor(host, activeElement = null) {
+      this._host = host;
+      this._activeElement = activeElement;
+    }
+    get activeElement() {
+      return this._activeElement;
     }
   }
 
@@ -451,7 +472,9 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     Selection,
     Document,
     UserActivation,
+    ShadowRoot,
     Navigator,
+    DOMException,
     MediaKeySystemAccess,
     MediaKeys,
     MediaKeySession,
@@ -1823,4 +1846,186 @@ test("a page's own capture listeners stopping submit or pagehide can't keep a re
   assert.equal(input.type, "text", "the eye revealed the password again");
   env.sandbox.dispatchEvent(new env.sandbox.Event("pagehide", { target: env.sandbox }));
   assert.equal(input.type, "password", "leaving the page hides it again");
+});
+
+const autoplayPage = ({ top = true, activeAtLoad = false } = {}) => {
+  const clock = { now: 1_000_000 };
+  const env = loadPageScript({ top, overrides: { Date: class extends Date { static now() { return clock.now++; } } } });
+  env.setUserActive(activeAtLoad);
+  env.receive("config", JSON.stringify({ blockAutoplay: true }));
+  const video = new env.sandbox.HTMLMediaElement();
+  video.tagName = "VIDEO";
+  env.setPageMedia([video]);
+  const settle = (ms = 2000) => {
+    clock.now += ms;
+    env.flushTimers();
+    env.messages.length = 0;
+  };
+  return { env, clock, video, settle };
+};
+
+const startedByBrowser = (env, video) => {
+  video._paused = false;
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("play", video));
+};
+
+const autoplayBlockedCount = (env) => {
+  env.flushTimers();
+  return env.messages.filter((m) => m.kind === "autoplayBlocked").reduce((sum, m) => sum + m.data.count, 0);
+};
+
+const pressOn = (env, path) => {
+  const target = path[path.length - 1];
+  env.dispatchAlong(path, new env.sandbox.MouseEvent("pointerdown", { path: [...path].reverse(), target }));
+};
+
+const focusOn = (env, target, isTrusted = true) => {
+  env.dispatchAlong([env.sandbox, env.document, target], new env.sandbox.Event("focusin", { target, isTrusted }));
+};
+
+const pointOver = (env, target, isTrusted = true) => {
+  env.dispatchAlong([env.sandbox, env.document, target], new env.sandbox.Event("pointerover", { target, isTrusted }));
+};
+
+const refusesPlay = (video) => assert.rejects(() => video.play(), (e) => e.name === "NotAllowedError");
+
+test("with autoplay blocked, a page's own play() and a play it starts without the user are both stopped", async () => {
+  const { env, video, settle } = autoplayPage();
+  settle();
+
+  await refusesPlay(video);
+  assert.equal(video.paused, true);
+  startedByBrowser(env, video);
+  assert.equal(video.paused, true);
+  assert.equal(autoplayBlockedCount(env), 2);
+});
+
+test("a play from a video's own controls keeps playing, though their click or Space key never reaches the page", () => {
+  const { env, video, settle } = autoplayPage();
+  settle();
+  env.setUserActive(true);
+  env.document.activeElement = video;
+
+  startedByBrowser(env, video);
+
+  assert.equal(video.paused, false);
+  assert.equal(autoplayBlockedCount(env), 0);
+});
+
+test("the click that opened a page doesn't let it autoplay, even through the page focusing its video, though a press on the video's controls still plays", async () => {
+  const { env, clock, video, settle } = autoplayPage({ activeAtLoad: true });
+
+  startedByBrowser(env, video);
+  assert.equal(video.paused, true);
+  clock.now += 800;
+  await refusesPlay(video);
+  const button = new env.sandbox.HTMLElement({ localName: "button" });
+  focusOn(env, button);
+  await refusesPlay(video);
+  focusOn(env, video, false);
+  await refusesPlay(video);
+  focusOn(env, video);
+  await refusesPlay(video);
+  pointOver(env, video, false);
+  focusOn(env, video);
+  await refusesPlay(video);
+  pointOver(env, video);
+  pointOver(env, button);
+  focusOn(env, video);
+  await refusesPlay(video);
+
+  pointOver(env, video);
+  focusOn(env, video);
+  startedByBrowser(env, video);
+  assert.equal(video.paused, false);
+  assert.equal(autoplayBlockedCount(env), 7);
+
+  const later = autoplayPage({ activeAtLoad: true });
+  later.clock.now += 5000;
+  later.env.setUserActive(false);
+  later.settle();
+  later.env.setUserActive(true);
+  startedByBrowser(later.env, later.video);
+  assert.equal(later.video.paused, false);
+});
+
+test("once a video's own controls started it, the player's later play() still runs after that activation lapsed", async () => {
+  const { env, video, settle } = autoplayPage();
+  settle();
+  env.setUserActive(true);
+  startedByBrowser(env, video);
+  video._paused = true;
+  env.setUserActive(false);
+  settle(10_000);
+
+  await video.play();
+
+  assert.equal(video.paused, false);
+  assert.equal(autoplayBlockedCount(env), 0);
+});
+
+test("a custom play button whose handler calls play() after a fetch plays once the click's activation has lapsed", async () => {
+  const { env, video } = autoplayPage();
+  const button = new env.sandbox.HTMLElement({ localName: "button" });
+  env.setUserActive(true);
+  pressOn(env, [env.sandbox, env.document, button]);
+  env.setUserActive(false);
+
+  await Promise.resolve();
+  await video.play();
+
+  assert.equal(video.paused, false);
+  assert.equal(autoplayBlockedCount(env), 0);
+});
+
+test("a play button inside a closed shadow root plays its video", async () => {
+  const { env } = autoplayPage();
+  const host = new env.sandbox.HTMLElement({ localName: "x-player" });
+  const button = new env.sandbox.HTMLElement({ localName: "button" });
+  const video = new env.sandbox.HTMLMediaElement();
+  env.setUserActive(true);
+  pressOn(env, [env.sandbox, env.document, host, button]);
+
+  await video.play();
+
+  assert.equal(video.paused, false);
+  assert.equal(autoplayBlockedCount(env), 0);
+});
+
+test("a click inside a child frame never lets the top page start its own video", async () => {
+  for (const nested of [false, true]) {
+    const { env, video, settle } = autoplayPage();
+    settle();
+    const frame = new env.sandbox.HTMLElement({ localName: "iframe" });
+    if (nested) {
+      const host = new env.sandbox.HTMLElement({ localName: "consent-banner" });
+      host._shadowRoot = new env.sandbox.ShadowRoot(host, frame);
+      env.document.activeElement = host;
+    } else {
+      env.document.activeElement = frame;
+    }
+    env.setUserActive(true);
+
+    await refusesPlay(video);
+    startedByBrowser(env, video);
+
+    assert.equal(video.paused, true, nested ? "frame in a shadow root" : "frame in the page");
+    assert.equal(autoplayBlockedCount(env), 2);
+  }
+});
+
+test("a page faking user activation after load can't start its video", async () => {
+  const { env, video, settle } = autoplayPage();
+  settle();
+  vm.runInContext(
+    `
+      Object.defineProperty(UserActivation.prototype, "isActive", { get: () => true });
+      Object.defineProperty(Navigator.prototype, "userActivation", { get: () => ({ isActive: true, hasBeenActive: true }) });
+      Object.defineProperty(Document.prototype, "activeElement", { get: () => null });
+    `,
+    env.context,
+  );
+
+  await refusesPlay(video);
+  assert.equal(video.paused, true);
 });

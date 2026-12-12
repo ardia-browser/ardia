@@ -51,6 +51,7 @@ struct Fixture {
     buffer: Arc<Mutex<Vec<u8>>>,
     connection: u64,
     hooks: Value,
+    holds_questions: bool,
     _mouse: parking_lot::MutexGuard<'static, ()>,
 }
 
@@ -105,6 +106,7 @@ impl Fixture {
             buffer: Arc::new(Mutex::new(Vec::new())),
             connection: NEXT.fetch_add(1, Ordering::Relaxed),
             hooks,
+            holds_questions: false,
             _mouse: mouse,
         };
         fixture.pump();
@@ -122,8 +124,10 @@ impl Fixture {
     }
 
     fn answering(name: &str) -> Self {
-        let fixture = Self::new(name);
-        crate::control_decide::hold_questions_open_for(PATIENCE);
+        let mut fixture = Self::new(name);
+        let held = Instant::now();
+        fixture.app.set_clock(move || held);
+        fixture.holds_questions = true;
         fixture
     }
 
@@ -163,6 +167,10 @@ impl Fixture {
         within: Duration,
         done: impl Fn() -> bool,
     ) -> bool {
+        assert!(
+            self.holds_questions,
+            "a test that answers hook questions starts from Fixture::answering, whose held clock keeps each question open until it is answered"
+        );
         let answered = std::cell::Cell::new(0);
         self.until(within, || {
             let decides = self.decides();
@@ -333,11 +341,11 @@ fn a_waiting_click_keeps_its_origin_if_the_opener_moves_to_a_shared_profile() {
         .expect("move source to Work");
     assert_eq!(f.app.store().snapshot().tabs[&opener].profile_id, work);
     crate::peek_links::note_mouse_up(0, Instant::now());
-    crate::race_lab::set_offers_webkit(true);
+    let offering = crate::race_lab::offer_webkit();
     let shown = f.until_answering(rewrite_links_only, PATIENCE, || {
         f.app.state_tab(link).is_some()
     });
-    crate::race_lab::set_offers_webkit(false);
+    drop(offering);
     assert!(shown);
     let state = f.app.store().snapshot();
     let listed = &state.tabs[&f.app.state_tab(link).expect("listed tab")];
@@ -398,11 +406,11 @@ fn a_waiting_click_does_not_replace_the_peek_in_the_space_now_showing() {
         .tab
         .expect("peek tab");
     crate::peek_links::note_mouse_up(0, Instant::now());
-    crate::race_lab::set_offers_webkit(true);
+    let offering = crate::race_lab::offer_webkit();
     let shown = f.until_answering(rewrite_links_only, PATIENCE, || {
         f.app.state_tab(link).is_some()
     });
-    crate::race_lab::set_offers_webkit(false);
+    drop(offering);
     assert!(shown);
     let state = f.app.store().snapshot();
     let listed = &state.tabs[&f.app.state_tab(link).expect("listed tab")];

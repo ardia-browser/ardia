@@ -516,10 +516,8 @@ jobs:
         if: needs.plan.outputs.full == 'true'
         run: scripts/gpui-checks.sh check
       - name: Clippy
-        if: needs.plan.outputs.run_linux_portable == 'true'
         run: scripts/gpui-checks.sh --crates "$GPUI_CRATES" clippy
       - uses: ./.github/actions/rust-cache-save
-        if: needs.plan.outputs.run_linux_portable == 'true'
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}

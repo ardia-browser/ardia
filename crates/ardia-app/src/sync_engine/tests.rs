@@ -1643,83 +1643,6 @@ fn an_edit_made_while_a_cycle_runs_gets_its_own_follow_up() {
 
 #[cfg(unix)]
 #[test]
-fn relay_two_devices_sync_instantly_over_live_relay() {
-    let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
-        return;
-    };
-    let loc = ardia_ui::sync_api::relay_location(&url);
-    let a = mac("MacBook Pro");
-    let b = mac("Linux Workstation");
-
-    a.engine.turn_on(&loc).expect("turn_on on live relay");
-    a.store
-        .dispatch(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("appearance", "dark"),
-            from_sync: false,
-        })
-        .unwrap();
-    let _tab = add_tab(&a, "https://ardia.dev/relay-live-e2e");
-    a.cycles(2);
-
-    b.engine
-        .enter_phrase(&loc, &a.words())
-        .expect("enter_phrase on live relay");
-    b.cycles(2);
-    a.cycles(1);
-    b.cycles(1);
-
-    assert_eq!(
-        b.store.snapshot().settings.appearance,
-        ardia_state::settings::Appearance::Dark,
-        "Device B must receive initial synced settings from Device A over live relay"
-    );
-
-    b.engine.start_loop();
-    let b_keys = b.engine.keys.keys().expect("B keys");
-    let b_id = b.dev_id();
-    let b_relay = b
-        .engine
-        .relay_for(&url, &b_keys, &b_id)
-        .expect("B relay client");
-    wait_until(
-        || b_relay.ws_connected(),
-        "Device B must establish a live WebSocket subscription before publishing",
-    );
-    thread::sleep(Duration::from_millis(150));
-
-    let started = Instant::now();
-    a.store
-        .dispatch(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("appearance", "light"),
-            from_sync: false,
-        })
-        .unwrap();
-    a.cycles(1);
-
-    wait_until(
-        || b.store.snapshot().settings.appearance == ardia_state::settings::Appearance::Light,
-        "Device B must wake from live WebSocket and apply appearance=light without manual cycle",
-    );
-    let elapsed_ms = started.elapsed().as_millis();
-    eprintln!(
-        "LIVE_RELAY_SYNC_ENGINE_E2E_OK: Device A -> Relay WS -> Device B applied in {elapsed_ms} ms"
-    );
-    assert!(
-        elapsed_ms < 5_000,
-        "live relay sync should apply in under 5s, took {elapsed_ms}ms"
-    );
-
-    assert!(a.engine.remove_device(&b_id), "revoke Device B on relay");
-    assert!(
-        matches!(b_relay.hello(), Err(super::relay::RelayError::Unauthorized)),
-        "relay must reject revoked Device B with 401 Unauthorized"
-    );
-    b.engine.stop(false);
-    a.engine.stop(false);
-}
-
-#[cfg(unix)]
-#[test]
 fn folder_chain_keeps_history_in_profile_scope() {
     let dir = TempDir::new().unwrap();
     let folder = dir.path().to_string_lossy().into_owned();
@@ -1839,6 +1762,83 @@ fn relay_chain_splits_history_into_dedicated_history_scope() {
         );
     }
 
+    b.engine.stop(false);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_two_devices_sync_instantly_over_live_relay() {
+    let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
+        return;
+    };
+    let loc = ardia_ui::sync_api::relay_location(&url);
+    let a = mac("MacBook Pro");
+    let b = mac("Linux Workstation");
+
+    a.engine.turn_on(&loc).expect("turn_on on live relay");
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "dark"),
+            from_sync: false,
+        })
+        .unwrap();
+    let _tab = add_tab(&a, "https://ardia.dev/relay-live-e2e");
+    a.cycles(2);
+
+    b.engine
+        .enter_phrase(&loc, &a.words())
+        .expect("enter_phrase on live relay");
+    b.cycles(2);
+    a.cycles(1);
+    b.cycles(1);
+
+    assert_eq!(
+        b.store.snapshot().settings.appearance,
+        ardia_state::settings::Appearance::Dark,
+        "Device B must receive initial synced settings from Device A over live relay"
+    );
+
+    b.engine.start_loop();
+    let b_keys = b.engine.keys.keys().expect("B keys");
+    let b_id = b.dev_id();
+    let b_relay = b
+        .engine
+        .relay_for(&url, &b_keys, &b_id)
+        .expect("B relay client");
+    wait_until(
+        || b_relay.ws_connected(),
+        "Device B must establish a live WebSocket subscription before publishing",
+    );
+    thread::sleep(Duration::from_millis(150));
+
+    let started = Instant::now();
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "light"),
+            from_sync: false,
+        })
+        .unwrap();
+    a.cycles(1);
+
+    wait_until(
+        || b.store.snapshot().settings.appearance == ardia_state::settings::Appearance::Light,
+        "Device B must wake from live WebSocket and apply appearance=light without manual cycle",
+    );
+    let elapsed_ms = started.elapsed().as_millis();
+    eprintln!(
+        "LIVE_RELAY_SYNC_ENGINE_E2E_OK: Device A -> Relay WS -> Device B applied in {elapsed_ms} ms"
+    );
+    assert!(
+        elapsed_ms < 5_000,
+        "live relay sync should apply in under 5s, took {elapsed_ms}ms"
+    );
+
+    assert!(a.engine.remove_device(&b_id), "revoke Device B on relay");
+    assert!(
+        matches!(b_relay.hello(), Err(super::relay::RelayError::Unauthorized)),
+        "relay must reject revoked Device B with 401 Unauthorized"
+    );
     b.engine.stop(false);
     a.engine.stop(false);
 }

@@ -191,6 +191,28 @@ test("dangerous patterns", () => {
   assert.equal(hostSpoofReason(ascii("oհ.com")), "dangerousPattern");
 });
 
+test("hosts and labels past the DNS limits are never decoded", () => {
+  const hugeLabel = `xn--${"a".repeat(100_000)}-${"b".repeat(100_000)}.com`;
+  assert.equal(displayHost(hugeLabel), hugeLabel);
+  assert.equal(hostSpoofReason(hugeLabel), "invalid");
+  const longLabel = `${ascii(`${"m".repeat(60)}ü`)}.de`;
+  assert.ok(longLabel.split(".")[0]!.length > 63);
+  assert.equal(displayHost(longLabel), longLabel);
+  const many = `${"a.".repeat(130)}xn--mnchen-3ya.de`;
+  assert.ok(many.length > 254);
+  assert.equal(displayHost(many), many);
+  assert.equal(shown("münchen.de"), "münchen.de");
+});
+
+test("a page-supplied host with a giant punycode label renders without throwing", () => {
+  const url = `https://xn--tda${"a".repeat(125_999)}.de/`;
+  const host = new URL(url).hostname;
+  assert.equal(displayHost(host), host);
+  assert.equal(hostSpoofReason(host), "invalid");
+  assert.equal(urlForDisplay(url), `${host}/`);
+  assert.equal(breadcrumb(url, "").host, host);
+});
+
 test("cleanUrl drops campaign and click-id parameters", () => {
   assert.equal(
     cleanUrl("https://example.com/post?utm_source=newsletter&utm_medium=email&utm_campaign=fall"),

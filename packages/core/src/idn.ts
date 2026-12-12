@@ -7,6 +7,8 @@ const DAMP = 700;
 const INITIAL_BIAS = 72;
 const INITIAL_N = 128;
 const MAX_CODE_POINT = 0x10ffff;
+const MAX_LABEL_LENGTH = 63;
+const MAX_HOST_LENGTH = 253;
 
 function adapt(delta: number, points: number, first: boolean): number {
   delta = first ? Math.floor(delta / DAMP) : delta >> 1;
@@ -256,7 +258,7 @@ function labelSpoofReason(label: string, tld: string): SpoofReason | null {
 }
 
 function decodeLabel(label: string): string | null {
-  if (!/^xn--/i.test(label)) return null;
+  if (label.length > MAX_LABEL_LENGTH || !/^xn--/i.test(label)) return null;
   const ascii = label.slice(4).toLowerCase();
   const unicode = punycodeDecode(ascii);
   if (!unicode || /^[\x00-\x7f]*$/.test(unicode)) return null;
@@ -323,7 +325,7 @@ const tldOf = (labels: string[]) =>
     .find((label) => !!label) ?? "";
 
 export function displayHost(host: string): string {
-  if (!/(^|\.)xn--/i.test(host)) return host;
+  if (host.length > MAX_HOST_LENGTH + 1 || !/(^|\.)xn--/i.test(host)) return host;
   const cached = cache.get(host);
   if (cached !== undefined) return cached;
   const labels = host.toLowerCase().split(".");

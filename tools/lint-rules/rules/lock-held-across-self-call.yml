@@ -153,7 +153,15 @@ utils:
       - kind: let_chain
         has:
           kind: let_condition
-          matches: rebinds-item-from-elsewhere
+          all:
+            - matches: rebinds-item-from-elsewhere
+            - not:
+                precedes:
+                  stopBy: end
+                  kind: let_condition
+                  has:
+                    field: pattern
+                    matches: binds-item
   scope-rebinds-item-elsewhere:
     any:
       - kind: block

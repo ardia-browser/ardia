@@ -27,6 +27,7 @@ valid:
   - "fn f(me: &B, external: Option<fn()>) { if let Some(hook) = me.hook.lock().as_ref() { match external { Some(hook) => hook(), None => {} } } }"
   - "fn f(me: &B, external: Vec<fn()>) { match me.hook.lock().as_ref() { Some(hook) => { for hook in external { hook(); } } None => {} } }"
   - "fn f(me: &B, mut queue: Vec<fn()>) { if let Some(hook) = me.hook.lock().as_ref() { while let Some(hook) = queue.pop() { hook(); } } }"
+  - "fn f(me: &B, external: Option<fn()>) { if let Some(hook) = me.hook.lock().as_ref() && let Some(hook) = external { hook(); } }"
 invalid:
   - "impl B { fn f(&self, k: u64) { if let Some(e) = self.bridge.lock().map.get(&k).cloned() { self.notify(e); } } }"
   - "impl B { fn f(&self) { while let Some(job) = self.queue.lock().pop_front() { self.run(job); } } }"
@@ -59,3 +60,6 @@ invalid:
   - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { if let Some(hook) = me.other.lock().as_ref() { hook(); } } }"
   - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { match hook.kind() { Some(hook) => hook(), None => {} } } }"
   - "fn f(me: &B, external: Option<fn()>) { if let Some(hook) = me.hook.lock().as_ref() { if let Some(other) = external { hook(); other(); } } }"
+  - "fn f(me: &B, external: Option<fn()>) { if let Some(hook) = external && let Some(hook) = me.hook.lock().as_ref() { hook(); } }"
+  - "fn f(me: &B, external: Option<fn()>, ready: bool) { if let Some(hook) = external && ready && let Some(hook) = me.hook.lock().as_ref() { hook(); } }"
+  - "fn f(me: &B, external: Option<fn()>) { while let Some(hook) = external && let Some(hook) = me.hook.lock().as_ref() { hook(); } }"

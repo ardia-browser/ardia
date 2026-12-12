@@ -790,7 +790,8 @@ function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: trig
     if (offMacos && !input.macos) {
       for (const read of input.reads.filter((read) => {
         const scope = byPath.get(read);
-        return !scope.run_linux_portable && !(scope.run_windows_tests && hasCrate(scope.windows_test_crates_csv));
+        return !(scope.run_linux_portable && hasCrate(scope.linux_crates_csv))
+          && !(scope.run_windows_tests && hasCrate(scope.windows_test_crates_csv));
       })) {
         misses.add(`${input.file} reads ${read} on Linux and Windows, but gpui-plan.py skips the Linux and Windows tests when only it changes`);
       }
@@ -861,6 +862,7 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
     "crates/b/src/lib.rs embeds packages/core/src/after.ts, but a change to it doesn't start linux.yml",
     "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start gpui.yml",
     "crates/b/src/lib.rs embeds scripts/probe.sh, but a change to it doesn't start gpui.yml",
+    "crates/b/src/lib.rs reads crates/a/fixture.json on Linux and Windows, but gpui-plan.py skips the Linux and Windows tests when only it changes",
   ], "a macOS-only read the workflow excludes on purpose stays excluded");
   assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**"], windows: ["crates/a/**"] }), [
     "crates/b/src/lib.rs embeds crates/a/fixture.json, but gpui-plan.py doesn't select b when it changes",
@@ -869,6 +871,7 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
     "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start gpui.yml",
     "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start linux.yml",
     "crates/b/src/lib.rs embeds scripts/probe.sh, but a change to it doesn't start gpui.yml",
+    "crates/b/src/lib.rs reads crates/a/fixture.json on Linux and Windows, but gpui-plan.py skips the Linux and Windows tests when only it changes",
   ]);
   writeFileSync(join(root, "Cargo.lock"), 'version = 4\n\n[[package]]\nname = "a"\nversion = "0.1.0"\n\n[[package]]\nname = "b"\nversion = "0.1.0"\ndependencies = [\n "a",\n]\n');
   assert.deepEqual(unwatchedEmbeds(embeddedInputs(root), { gpui: ["crates/**", "packages/**", "scripts/**"], linux: ["crates/**", "packages/**"], windows: [] }), []);

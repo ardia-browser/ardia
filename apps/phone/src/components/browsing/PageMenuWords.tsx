@@ -1,6 +1,6 @@
-import { Children, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Children, useEffect, useState, type ReactNode, type RefObject } from "react";
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance, type ScrollViewProps } from "react-native";
-import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { addressParts } from "../../lib/addressParts";
 import { copy } from "../../lib/platformCopy";
 import { actionWords, blockingWords } from "../../lib/sharedWords";
@@ -31,7 +31,7 @@ import {
 } from "../../state/page/actions";
 import { actionColumns } from "../../state/page/menuActionColumns";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
-import { useMenuMoreShown, useMenuOpening, useTitleFeedback } from "../../state/page/hooks";
+import { useMenuMoreShown, useTitleFeedback } from "../../state/page/hooks";
 import { useIsPinned, useSendTargets } from "../../state/sync/hooks";
 import { useTab } from "../../state/tabs/hooks";
 import { Host, Toggle } from "@expo/ui/swift-ui";
@@ -72,19 +72,6 @@ function MenuScroll({ scrollRef, showing, ...props }: ScrollViewProps & { scroll
 
 export type MenuEdges = { top: number; bottom: number };
 
-function useKeptMoreRows(shown: boolean, opening: number) {
-  const [kept, setKept] = useState(() => ({ opening, mounted: shown }));
-  if (shown && (!kept.mounted || kept.opening !== opening)) setKept({ opening, mounted: true });
-  else if (!shown && kept.mounted && kept.opening !== opening) setKept({ opening, mounted: false });
-  const shownNow = useRef(shown);
-  shownNow.current = shown;
-  const gone = useCallback(() => {
-    if (!shownNow.current) setKept((now) => (now.opening === opening && now.mounted ? { opening, mounted: false } : now));
-  }, [opening]);
-  const mounted = kept.mounted && (shown || kept.opening === opening);
-  return { mounted, leaving: mounted && !shown, gone };
-}
-
 type PageMenuWordsProps = { tabId: string; model: MenuModel; onTranslate: () => void; nativeControls?: boolean; scrollRef?: RefObject<ScrollViewInstance | null>; onContentHeight?: (height: number) => void; showing?: number; edges?: MenuEdges };
 
 export function PageMenuWords({ tabId, model, onTranslate, nativeControls = false, scrollRef, onContentHeight, showing, edges }: PageMenuWordsProps) {
@@ -111,27 +98,12 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
   const openInApp = model.pageRows && model.offersOpenInApp;
   const defaultBrowser = model.pageRows && model.offersDefaultBrowser;
   const moreShown = useMenuMoreShown();
-  const moreRows = useKeptMoreRows(moreShown, useMenuOpening());
-  const firstRender = useRef(true);
-  useEffect(() => {
-    firstRender.current = false;
-  }, []);
-  const contentHeight = useRef(0);
-  const moreRowsHeight = useRef(0);
-  const settledHeight = (height: number) => (moreRows.leaving ? Math.max(0, height - moreRowsHeight.current) : height);
-  useLayoutEffect(() => {
-    if (moreRows.mounted && contentHeight.current > 0) onContentHeight?.(settledHeight(contentHeight.current));
-  }, [moreRows.leaving, moreRows.mounted]);
   const more = summarizes || sends || translates || prints || addsToHomeScreen;
   const external = openInApp || defaultBrowser;
   const lastGroup = more ? "more" : external ? "external" : "page";
   const lastBottom = (group: typeof lastGroup) => (group === lastGroup ? edges?.bottom : undefined);
   return (
-    <MenuScroll scrollRef={scrollRef} showing={showing} testID="pageMenuWords" style={styles.scroll} contentContainerStyle={[styles.column, large ? styles.largeBottom : null]} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => {
-      if (width <= pageMenuCards.padding * 2 + 1) return;
-      contentHeight.current = height;
-      onContentHeight(settledHeight(height));
-    } : undefined}>
+    <MenuScroll scrollRef={scrollRef} showing={showing} testID="pageMenuWords" style={styles.scroll} contentContainerStyle={[styles.column, large ? styles.largeBottom : null]} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
       <NavigationBar tabId={tabId} model={model} large={large} topRadius={edges?.top} />
       <View testID="pageMenuActions" style={styles.actionRows} onLayout={(event) => measure(event.nativeEvent.layout.width)}>
         {inRows(actions, columns).map((row, index) => (
@@ -158,15 +130,15 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
       {more ? (
         <Group
           bottomRadius={lastBottom("more")}
-          after={moreRows.mounted ? (
-            <MoreRows leaving={moreRows.leaving} still={firstRender.current} onGone={moreRows.gone} onHeight={(height) => (moreRowsHeight.current = height)}>
+          after={
+            <MoreRows shown={moreShown}>
               {summarizes ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
               {sends ? <SendRow devices={devices} /> : null}
               {translates ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
               {prints ? <Row icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
               {addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
             </MoreRows>
-          ) : null}
+          }
         >
           <MoreRow shown={moreShown} />
         </Group>
@@ -283,29 +255,23 @@ function DividedRows({ rows, leadingDivider = false }: { rows: ReactNode[]; lead
   ));
 }
 
-type MoreRowsProps = { leaving: boolean; still: boolean; onGone: () => void; onHeight: (height: number) => void; children: ReactNode };
-
-function MoreRows({ leaving, still, onGone, onHeight, children }: MoreRowsProps) {
+function MoreRows({ shown, children }: { shown: boolean; children: ReactNode }) {
   const reduceMotion = useReduceMotion();
-  const reveal = useSharedValue(still ? 1 : 0);
+  const height = useSharedValue(0);
+  const reveal = useSharedValue(shown ? 1 : 0);
   useEffect(() => {
-    const finished = (done?: boolean) => {
-      "worklet";
-      if (done && leaving) runOnJS(onGone)();
-    };
-    reveal.value = withTiming(leaving ? 0 : 1, leaving ? pageMenuMotion.rowsOut : pageMenuMotion.rowsIn, finished);
-  }, [leaving, onGone, reveal]);
-  const shown = useAnimatedStyle(() => ({ opacity: reveal.value, transform: [{ translateY: reduceMotion ? 0 : (reveal.value - 1) * pageMenuMotion.rowsShift }] }), [reduceMotion]);
+    reveal.value = withTiming(shown ? 1 : 0, shown ? pageMenuMotion.rowsIn : pageMenuMotion.rowsOut);
+  }, [shown, reveal]);
+  const clip = useAnimatedStyle(() => ({
+    height: height.value * (reduceMotion ? Number(shown) : reveal.value),
+    opacity: reveal.value,
+    overflow: "hidden",
+  }), [shown, reduceMotion]);
   return (
-    <Animated.View
-      testID="pageMenuMoreRows"
-      pointerEvents={leaving ? "none" : "auto"}
-      accessibilityElementsHidden={leaving}
-      importantForAccessibility={leaving ? "no-hide-descendants" : "auto"}
-      onLayout={(event) => onHeight(event.nativeEvent.layout.height)}
-      style={shown}
-    >
-      <DividedRows rows={Children.toArray(children)} leadingDivider />
+    <Animated.View testID="pageMenuMoreRows" pointerEvents={shown ? "auto" : "none"} accessibilityElementsHidden={!shown} importantForAccessibility={shown ? "auto" : "no-hide-descendants"} style={clip}>
+      <View style={styles.moreContent} onLayout={(event) => { height.value = event.nativeEvent.layout.height; }}>
+        <DividedRows rows={Children.toArray(children)} leadingDivider />
+      </View>
     </Animated.View>
   );
 }
@@ -444,6 +410,7 @@ const styles = StyleSheet.create({
   tileSquare: { aspectRatio: 1 },
   tileLarge: { minHeight: pageMenuCards.largeTextTileHeight },
   medium: { fontWeight: "500" },
+  moreContent: { position: "absolute", top: 0, left: 0, right: 0 },
   group: { borderRadius: pageMenuCards.groupRadius, ...smoothCorners, overflow: "hidden" },
   divider: { height: pageMenuCards.divider, marginLeft: LABEL_START },
   row: { flexDirection: "row", alignItems: "center", minHeight: pageMenuCards.rowHeight, paddingHorizontal: pageMenuCards.rowInset, gap: pageMenuCards.iconGap },

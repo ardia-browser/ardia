@@ -146,12 +146,10 @@ export const deckChromeMotion = { pillScale: 0.9, keyboard: 300, archiveScale: 0
 
 export const pageMenuMotion = {
   titleFade: 150,
-  rowsIn: { duration: 150, easing: pressEase, reduceMotion: ReduceMotion.Never },
-  rowsOut: { duration: 100, easing: pressEase, reduceMotion: ReduceMotion.Never },
-  rowsShift: 8,
+  rowsIn: { duration: 220, easing: pressEase, reduceMotion: ReduceMotion.Never },
+  rowsOut: { duration: 180, easing: pressEase, reduceMotion: ReduceMotion.Never },
+  siteSeconds: 0.25,
   chevron: { duration: 200, easing: rise, reduceMotion: ReduceMotion.Never },
-  subpage: { duration: 280, easing: rise, reduceMotion: ReduceMotion.Never },
-  subpageShift: 0.3,
 } as const;
 
 export const scanMotion = { cameraStopMs: 120 } as const;

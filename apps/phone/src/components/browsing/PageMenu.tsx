@@ -1,9 +1,9 @@
 import { countUsage } from "../../state/telemetry/telemetry";
 import { usePageInsecure } from "../../state/browse/hooks";
-import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { I18nManager, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Activity, memo, useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming, type EntryAnimationsValues, type ExitAnimationsValues, type SharedValue } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { copy } from "../../lib/platformCopy";
 import { actionWords, blockingWords } from "../../lib/sharedWords";
 import type { MaterialScheme } from "../../lib/material/schemes";
@@ -53,7 +53,7 @@ import { useSearchFromDockedMenu, useSearchOpen, useSearchSession } from "../../
 import { cancelSearch } from "../../state/browse/store";
 import { useTab } from "../../state/tabs/hooks";
 import type { BrowserTab } from "../../state/tabs/tabModels";
-import { concentricRadius, ConfirmDialog, FloatingMenu, font, iconRoles, MaterialIconButton, menuLayout, pageMenuMotion, PressInPlace, shape, Sheet, smoothCorners, space, stroke, Symbol, tabsMotion, ToggleRow as SharedToggleRow, useDesign, usePressStyle, useReduceMotion, useTheme, type SymbolName } from "../ui";
+import { concentricRadius, ConfirmDialog, FloatingMenu, font, iconRoles, MaterialIconButton, menuLayout, PressInPlace, shape, Sheet, smoothCorners, space, stroke, Symbol, tabsMotion, ToggleRow as SharedToggleRow, useDesign, usePressStyle, useTheme, type SymbolName } from "../ui";
 import { MaterialPageMenu, MaterialPageMenuItems, MaterialSiteSettingsContent, MaterialSiteSettingsHeader } from "./MaterialPageMenu";
 import { countSearchExpansion, MaterialSearchField, MaterialSearchResults, useMaterialSheetSearch } from "../search/MaterialSearchView";
 import { barAddress } from "./FloatingBar";
@@ -117,38 +117,6 @@ function presentSystemPageMenu(event: MenuPresentation, onHidden: (showing: numb
   if (event.phase === "dismiss") onHidden(event.token);
 }
 
-const READING_SIDE = I18nManager.isRTL ? -1 : 1;
-
-function subpageEnters(fromSide: number, reduceMotion: boolean) {
-  return (values: EntryAnimationsValues) => {
-    "worklet";
-    const shift = reduceMotion ? 0 : fromSide * READING_SIDE * values.windowWidth * pageMenuMotion.subpageShift;
-    return {
-      initialValues: { opacity: 0, transform: [{ translateX: shift }] },
-      animations: { opacity: withTiming(1, pageMenuMotion.subpage), transform: [{ translateX: withTiming(0, pageMenuMotion.subpage) }] },
-    };
-  };
-}
-
-function subpageLeaves(toSide: number, reduceMotion: boolean) {
-  return (values: ExitAnimationsValues) => {
-    "worklet";
-    const shift = reduceMotion ? 0 : toSide * READING_SIDE * values.windowWidth * pageMenuMotion.subpageShift;
-    return {
-      initialValues: { opacity: 1, transform: [{ translateX: 0 }] },
-      animations: { opacity: withTiming(0, pageMenuMotion.subpage), transform: [{ translateX: withTiming(shift, pageMenuMotion.subpage) }] },
-    };
-  };
-}
-
-function useSubpageMotion(page: MenuPage) {
-  const reduceMotion = useReduceMotion();
-  return useMemo(() => {
-    const pushed = page === "siteSettings";
-    return { entering: subpageEnters(pushed ? 1 : -1, reduceMotion), exiting: subpageLeaves(pushed ? 1 : -1, reduceMotion) };
-  }, [page, reduceMotion]);
-}
-
 function DrawnPageMenu({ tabId, model, open, onHidden, onToneCoverage }: PageMenuProps & { model: MenuModel }) {
   const opening = useMenuOpening();
   useLayoutEffect(() => {
@@ -177,7 +145,6 @@ function DrawnPageMenu({ tabId, model, open, onHidden, onToneCoverage }: PageMen
     />
   ) : null;
   const tappedAway = isPrivate ? undefined : () => countUsage("page_menu_tapped_away");
-  const subpage = useSubpageMotion(page);
   const [wordsHeight, setWordsHeight] = useState<number | null>(null);
   if (design === "material" && docked) {
     return <DockedPageMenu tabId={tabId} tab={tab} model={model} page={page} open={open} onHidden={hidden} onTranslate={translate} onToneCoverage={onToneCoverage}>{confirmation}</DockedPageMenu>;
@@ -187,7 +154,7 @@ function DrawnPageMenu({ tabId, model, open, onHidden, onToneCoverage }: PageMen
       <Sheet open={open} onDismiss={closePageMenu} onHidden={hidden} onShown={menuArrived} fill={ink.solid} onTapAway={tappedAway} grabber floating={FLOATING_MENU} catchUpPingMs={MENU_CATCH_UP_PING_MS} contentHeight={page === "siteSettings" ? undefined : (wordsHeight ?? undefined)}>
         {confirmation}
         <LayoutAnimationConfig skipEntering>
-          <Animated.View key={page} entering={subpage.entering} exiting={subpage.exiting} style={styles.subpageSwap}>
+          <Animated.View key={page} entering={FadeIn.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} exiting={FadeOut.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} style={styles.subpageSwap}>
             {page === "siteSettings" ? <MenuSiteSettings /> : <PageMenuWords tabId={tabId} model={model} onTranslate={translate} showing={opening} edges={SHEET_MENU_EDGES} onContentHeight={setWordsHeight} />}
           </Animated.View>
         </LayoutAnimationConfig>
@@ -201,7 +168,7 @@ function DrawnPageMenu({ tabId, model, open, onHidden, onToneCoverage }: PageMen
         <MaterialPageMenu tabId={tabId} model={model} page={page} onTranslate={translate} />
       ) : (
         <LayoutAnimationConfig skipEntering>
-          <Animated.View key={page} entering={subpage.entering} exiting={subpage.exiting}>
+          <Animated.View key={page} entering={FadeIn.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} exiting={FadeOut.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)}>
             {page === "siteSettings" ? <MenuSiteSettings /> : <MenuMain tabId={tabId} model={model} onTranslate={translate} />}
           </Animated.View>
         </LayoutAnimationConfig>

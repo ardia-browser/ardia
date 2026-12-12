@@ -73,13 +73,7 @@ pub fn tile_letter_of(url: &str, title: &str) -> String {
 }
 
 fn site_letter_of(tab: &Tab) -> String {
-    let home = tab.pin_home();
-    let site = if ardia_state::omnibox::url::host_of(home).is_empty() {
-        &tab.url
-    } else {
-        home
-    };
-    tile_letter_of(site, tab.custom_title.as_deref().unwrap_or(&tab.title))
+    tile_letter_of(&tab.url, tab.custom_title.as_deref().unwrap_or(&tab.title))
 }
 
 pub fn tile_letters_of(tab: &Tab) -> String {

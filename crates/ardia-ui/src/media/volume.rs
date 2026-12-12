@@ -30,6 +30,7 @@ struct VolumeState {
     drag: Option<f64>,
     tab: Option<TabId>,
     restore: Option<f64>,
+    focused: bool,
 }
 
 crate::window::forget::window_state! {
@@ -48,12 +49,36 @@ pub fn volume_dragging(key: &str) -> bool {
     state_of(key).drag.is_some()
 }
 
-pub fn dragging_under(owner: &str) -> bool {
+pub fn held_under(owner: &str) -> bool {
     let prefix = format!("{owner}:");
     VOLUMES.with(|v| {
         v.borrow()
             .iter()
-            .any(|(key, state)| key.starts_with(&prefix) && state.drag.is_some())
+            .any(|(key, state)| key.starts_with(&prefix) && (state.drag.is_some() || state.focused))
+    })
+}
+
+pub fn release_under(owner: &str) {
+    let prefix = format!("{owner}:");
+    VOLUMES.with(|v| {
+        for (key, state) in v.borrow_mut().iter_mut() {
+            if key.starts_with(&prefix) {
+                state.drag = None;
+                state.tab = None;
+                state.restore = None;
+                state.focused = false;
+            }
+        }
+    });
+}
+
+pub fn note_focus(key: &str, focused: bool) -> bool {
+    VOLUMES.with(|v| {
+        let mut volumes = v.borrow_mut();
+        let state = volumes.entry(key.to_owned()).or_default();
+        let changed = state.focused != focused;
+        state.focused = focused;
+        changed
     })
 }
 
@@ -296,6 +321,9 @@ impl RenderOnce for VolumePill {
         let focused = focus.is_focused(window);
         if (self.hold)(focused) {
             window.request_animation_frame();
+            if let Some(release) = self.on_release.clone().filter(|_| !focused) {
+                window.defer(cx, move |window, cx| release(window, cx));
+            }
         }
         let state = state_of(&key);
         let dragging_here = state.drag.is_some() && state.tab.as_ref() == Some(&self.tab);

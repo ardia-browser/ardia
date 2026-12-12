@@ -237,6 +237,7 @@ pub(crate) fn refresh_after(
 }
 
 fn interrupt_state(window_key: &str) -> (bool, Option<LeaveHook>) {
+    crate::media::volume::release_under(&mini_owner(window_key));
     let had = with_state(window_key, |s| {
         let had = s.pending.is_some() || s.shown.is_some() || s.leaving.is_some();
         s.pending = None;
@@ -304,6 +305,7 @@ pub fn interrupt(window_key: &str, window: &mut Window, cx: &mut App) {
 }
 
 pub fn dismiss(window_key: &str, window: &mut Window, cx: &mut App) {
+    crate::media::volume::release_under(&mini_owner(window_key));
     let key = window_key.to_owned();
     let now = crate::sidebar::motion_clock::now_in(cx);
     let still = crate::sidebar::motion_clock::still();
@@ -420,6 +422,9 @@ fn row_hovered(
     window: &mut Window,
     cx: &mut App,
 ) {
+    if crate::media::volume::held_under(&mini_owner(window_key)) {
+        return;
+    }
     if hovered {
         if blocked(window_key) {
             return;
@@ -705,6 +710,10 @@ fn hold_for_aim(
         .detach();
 }
 
+fn mini_owner(window_key: &str) -> String {
+    format!("mini:{window_key}")
+}
+
 fn card_hover(key: String, generation: u64) -> impl Fn(&bool, &mut Window, &mut App) {
     move |hovered, window, cx| {
         let left = with_state(&key, |s| {
@@ -716,7 +725,7 @@ fn card_hover(key: String, generation: u64) -> impl Fn(&bool, &mut Window, &mut 
             }
             let was_hovered = std::mem::replace(&mut s.card_hovered, *hovered);
             was_hovered && !*hovered
-        }) && !crate::media::volume::dragging_under(&format!("mini:{key}"));
+        }) && !crate::media::volume::held_under(&mini_owner(&key));
         if left {
             dismiss(&key, window, cx);
         }
@@ -933,10 +942,13 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
         WIDTH
     };
     let (x, y) = card_origin_sized(state.anchor, frame, scale, width);
-    let own_surface = player
+    let mini = player
         .then(|| crate::media::mini_player::hover_player(&surface, tab))
-        .flatten()
-        .or_else(|| crate::live::views::calendar_card(&surface, tab));
+        .flatten();
+    if mini.is_none() {
+        crate::media::volume::release_under(&mini_owner(key));
+    }
+    let own_surface = mini.or_else(|| crate::live::views::calendar_card(&surface, tab));
     let hover_key = key.to_owned();
     let generation = state.generation;
     let panel = div()

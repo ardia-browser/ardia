@@ -156,7 +156,9 @@ impl OnboardingWindowView {
         let look = Look::new(&state, "", window.appearance());
         let store = StoreLink::new(
             host.store(),
-            Interest::Topics(Topics::SETTINGS | Topics::PROFILES | Topics::WINDOWS),
+            Interest::Topics(
+                Topics::SETTINGS | Topics::PROFILES | Topics::WINDOWS | Topics::HISTORY,
+            ),
             window,
             cx,
             Self::sync,
@@ -310,7 +312,13 @@ impl OnboardingWindowView {
             .unwrap_or_else(|| self.state.last_active_profile())
     }
 
-    fn sync(&mut self, _: Topics, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync(&mut self, topics: Topics, window: &mut Window, cx: &mut Context<Self>) {
+        if topics == Topics::HISTORY {
+            if self.flow.step == Step::Pins && self.flow.extras.pins.is_none() {
+                cx.notify();
+            }
+            return;
+        }
         self.refresh_state();
         crate::scale::sync(&self.state, cx);
         if self.look.refresh(&self.state, "", window.appearance()) {

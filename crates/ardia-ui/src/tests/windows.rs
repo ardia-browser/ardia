@@ -359,6 +359,31 @@ fn onboarding_releases_cleared_history(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn onboarding_pin_suggestions_follow_history_while_visible(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let mut win = Win::onboarding(cx, |_| {});
+    win.update(|view, window, cx| {
+        window.activate_a11y_for_tests();
+        view.flow.go_to(Step::Pins, 0);
+        cx.notify();
+    });
+    win.settle();
+    let check = |win: &mut Win<'_, OnboardingWindowView>, selected: bool| {
+        let tree = win.update(|_, window, _| window.a11y_tree_for_tests().unwrap());
+        let github = tree.nodes.iter().find(|(_, n)| n.label() == Some("GitHub"));
+        assert_eq!(github.and_then(|(_, n)| n.toggled()), Some(selected.into()));
+        let button = if selected { "Pin 1 Tab" } else { "Continue" };
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(button)));
+    };
+    check(&mut win, false);
+    visit_for_history_test(&win.host);
+    win.cx.run_until_parked();
+    check(&mut win, true);
+    clear_while_open(&mut win);
+    check(&mut win, false);
+}
+
+#[gpui::test]
 fn shortcuts_list_and_conflicts_follow_the_active_keyboard_layout(cx: &mut TestAppContext) {
     let mut s = Win::settings_on(cx, "settings-pane:Shortcuts");
     let listed = |s: &mut Win<'_, SettingsWindowView>, q: &str, id: &str| {

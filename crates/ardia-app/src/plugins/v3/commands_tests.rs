@@ -426,7 +426,7 @@ fn a_personal_manifest_3_plugin_gets_its_commands_from_the_bar_shortcuts_and_the
 }
 
 #[gpui::test]
-fn commands_from_several_plugins_stay_apart_and_need_a_receiver(cx: &mut TestAppContext) {
+fn commands_from_several_plugins_stay_apart(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let world = World::new();
     let listening = r#"
@@ -446,16 +446,6 @@ command.on((event) => set("command", event.command));
         );
         world.start(id);
     }
-    world.personal_plugin(
-        "deaf",
-        json!({
-            "manifest": 3, "id": "deaf", "name": "deaf", "main": "src/main.ts",
-            "capabilities": {},
-            "contributes": { "commands": [{ "id": "deaf.run", "title": "Never heard" }] }
-        }),
-        "export {};\n",
-    );
-    world.start("deaf");
     wire_sink(cx, &world.manager);
     let state = Rc::new(RefCell::new(UiState::new(true)));
     world.apply(cx, &state);
@@ -468,8 +458,7 @@ command.on((event) => set("command", event.command));
             vec![
                 "plugin:first/shared.run".to_owned(),
                 "plugin:second/shared.run".to_owned()
-            ],
-            "a plugin that can't hear commands lists none"
+            ]
         );
         assert!(bar::run_action("plugin:second/shared.run", false, cx));
     });
@@ -481,10 +470,6 @@ command.on((event) => set("command", event.command));
             "plugin:first/shared.run".into(),
             "plugin:second/shared.run".into()
         ])
-    );
-    assert_eq!(
-        world.manager.resolve_declared("deaf.run"),
-        Resolved::Unknown
     );
     let first = match world.manager.resolve_declared("plugin:first/shared.run") {
         Resolved::Found(found) => found,

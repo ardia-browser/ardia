@@ -512,6 +512,11 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
     if !shortcuts.is_empty() && !capabilities.shortcuts {
         problems.push("contributes.shortcuts needs capabilities.shortcuts".into());
     }
+    if !commands.is_empty() && !capabilities.chrome && !capabilities.shortcuts {
+        problems.push(
+            "contributes.commands needs capabilities.chrome or capabilities.shortcuts".into(),
+        );
+    }
     if slots.iter().any(|slot| slot.slot == SlotId::WindowRoot) && !capabilities.window_root {
         problems.push("a window.root slot needs capabilities.windowRoot".into());
     }

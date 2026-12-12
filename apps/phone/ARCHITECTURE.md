@@ -6291,8 +6291,8 @@ docked Material menu, Duo):
   `Toggle`s, and a system `Stepper` for Page Zoom (one adjustable element whose value reads the percentage; the
   percentage beside it resets to 100%). Which one shows follows `menuPage` (`openSiteSettings` opens it; Back calls
   `closeMenuSubpageFromNative`, which applies only to the presentation that sent it). A URL change in the same tab
-  returns the sheet to the menu. The sheet grows to the large detent for the site page so the whole page shows at
-  once, and going back returns to the menu's height. The Form's corners and insets are the system's own.
+  returns the sheet to the menu. The site page opens at the medium detent where available and can expand to
+  the large detent. Back restores the menu's height. The Form's corners and insets are the system's own.
   As before #7744, the page lists only this site's permissions; every site's grants stay in Settings › Site settings.
   Earlier versions were dropped: a drawn card that rose over the dimmed menu with a drawn Back (2026-11-28 to
   2026-12-07), a push inside the sheet's `NavigationStack` (2026-12-07 to 2026-12-12), swapping the menu sheet's
@@ -6686,19 +6686,12 @@ Custom theme (the Mac's custom profile theme on the phone, 2026-11-22):
   demo theme: three colours, intensity 0.8, Sand noise at 0.7, blur 0.5 and 225°. `-ArdiaSettingsPage theme` opens
   the editor.
 
-Site Settings (`SiteSettingsPage.swift`):
-- Until 2026-11-28, from the page menu's Site Settings it opened inside the page menu's own sheet, which grew to the large stop (#4529,
-  the `openSiteSettingsSheet` action): the sheet's content becomes Settings' navigation with Site Settings as its first
-  page, so it keeps Settings' inline title, Done button, 12 pt list top and grouped colours, and nothing is dismissed
-  first. It used to close the menu and then present the Settings sheet, which showed the page between the two (the
-  owner: Site Settings should come up straight from the menu). The page menu now opens its own card instead (the site first, then these same settings),
-  so this page is reached only from Settings › Site Settings, as a pushed page. `ExpoSettingsDone` is the one Done toolbar both use. Watch
-  `site_permissions_revoked`.
-- The page menu's Site Settings is not this page any more: it is the card described under "Page menu, Site Settings
-  and the deck menu", which carries the same settings below the site's own. Night Shade, Page Zoom and Desktop Site left the page menu for it (#4529). Night Shade and Page Zoom were already kept per site (the site
-  preferences' `nightShade` and `pageZoom`, over the global Night Shade default); Desktop Site still applies to the
-  tab. Page Zoom is one filled capsule of minus, percentage and plus in the label colour, as the page menu's was. Watch `page_menu_site_settings_opened` and the three `site_settings_*_changed`
-  counts.
+Site Settings:
+- Settings › Site settings and the page menu's All Site Settings row both open the browser-wide settings.
+  The page menu first shows the controls for the current site. See "Page menu, Site Settings and the deck menu".
+- Night Shade and Page Zoom are stored per site. Desktop Site applies to the tab. The browser-wide Night Shade
+  setting supplies the default. Watch `site_permissions_revoked`, `page_menu_site_settings_opened` and the three
+  `site_settings_*_changed` counts.
 - Toggles "Block Ads" ("hand.raised.fill", #FF5A5F), "Block Trackers" ("eyeglasses", #FFC829), "Block Cookie
   Banners" ("list.bullet.rectangle.portrait.fill", #FF901A); links "Filter Lists" (`LabeledContent` count,
   "line.3.horizontal.decrease", neutral) and "Trusted Sites" (count, "checkmark.shield.fill", #3EA82E).

@@ -28,6 +28,13 @@ const MARK_NS: u64 = HANG_EVENT_FLOOR_US * 1_000;
 const GAP_NS: u64 = 100_000_000;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) const LIVE_HANG_NS: u64 = 10_000_000_000;
+#[cfg(any(target_os = "macos", test))]
+const FALLBACK_REST_NS: u64 = GAP_NS;
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn fallback_rest(delay_ns: u64) -> std::time::Duration {
+    std::time::Duration::from_nanos(delay_ns.min(FALLBACK_REST_NS))
+}
 const SIGNATURE_FRAMES: usize = 3;
 const ACTIVE_UNKNOWN: u8 = 0;
 const ACTIVE_NO: u8 = 1;
@@ -1626,6 +1633,38 @@ mod tests {
             .filter(|hang| hang.ongoing)
             .count();
         assert_eq!(live, record::MAX_STILL_BUSY_EVENTS);
+    }
+
+    #[test]
+    fn a_live_report_never_takes_the_next_stretchs_input_wait_or_culprit() {
+        let _guard = setup();
+        sampling_for_tests(true);
+        let first = began();
+        let captured = Captured {
+            app_active: Some(true),
+            samples: Some(3),
+            stack: Stack::EMPTY,
+        };
+        record::main_busy_ended(first + 500 * MS);
+        record::take_queued_hangs();
+        record::main_busy_began(first + 600 * MS);
+        record::mark_main_thread();
+        record::input_waited(std::time::Duration::from_millis(250));
+        record::main_still_busy(first, first + 10_000 * MS, captured);
+        assert!(
+            record::take_queued_hangs().is_empty(),
+            "the first stretch ended, so the next one's input wait is never sent as its own"
+        );
+    }
+
+    #[test]
+    fn a_fallback_rest_never_sleeps_through_the_next_stretch() {
+        assert_eq!(
+            fallback_rest(LIVE_HANG_NS - 600 * MS),
+            std::time::Duration::from_nanos(GAP_NS),
+            "without the kqueue timer nothing cuts a ten second rest short"
+        );
+        assert_eq!(fallback_rest(30 * MS), std::time::Duration::from_millis(30));
     }
 
     #[test]

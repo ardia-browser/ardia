@@ -54,6 +54,7 @@ mod little_ardia_prompts;
 mod load_and_drag_counts;
 mod media;
 mod media_sessions;
+mod mini_player_controls;
 mod menus;
 mod minimal_new_tab;
 mod motion_check;

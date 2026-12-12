@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use ardia_state::TabId;
+use ardia_theme::motion::CubicBezier;
 use gpui::{
     App, Bounds, Hsla, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::*,
@@ -10,19 +12,17 @@ use gpui::{
 
 use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
+use crate::look::Palette;
 use crate::media::mini_player::MediaTokens;
 use crate::media::session::{
     MediaAction, VOLUME_STEP, keyed_volume, shown_volume, volume_level, volume_step,
 };
 use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::controls::{focus_ring, keyboard_focus};
+use crate::primitives::controls::{focus_ring, keyboard_focus, tooltip};
 use crate::scale::px;
 
-pub const VOLUME_ROW: f32 = 20.0;
 const BAR: f32 = 6.0;
-const GLYPH_BOX: f32 = 14.0;
-const GLYPH: f32 = 9.0;
-const GAP: f32 = 6.0;
+const PILL_TRAIL: f32 = 0.4;
 
 #[derive(Clone, Debug, Default)]
 struct VolumeState {
@@ -30,7 +30,6 @@ struct VolumeState {
     drag: Option<f64>,
     tab: Option<TabId>,
     restore: Option<f64>,
-    hovered: bool,
 }
 
 crate::window::forget::window_state! {
@@ -60,7 +59,7 @@ pub fn end_drag(key: &str) {
 }
 
 fn owned(key: &str, window: &str) -> bool {
-    crate::window::forget::owns_after(key, "sidebar-player:", window)
+    crate::media::mini_player::player_of(key, window)
 }
 
 fn level_at(bounds: Bounds<Pixels>, x: Pixels) -> f64 {
@@ -106,24 +105,171 @@ fn unsilence(host: &Arc<dyn UiHost>, tab: &TabId) {
     }
 }
 
+pub const PILL_OPEN_MS: f32 = 160.0;
+pub const PILL_CLOSE_MS: f32 = 140.0;
+const PILL_SURFACE_FADE: f32 = 0.35;
+const PILL_SLIDER_FROM: f32 = 0.25;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PillMotion {
+    tab: Option<TabId>,
+    hovered: bool,
+    from: f32,
+    to: f32,
+    started: Option<Instant>,
+    span_ms: f32,
+}
+
+fn elapsed_ms(since: Instant, now: Instant) -> f32 {
+    now.saturating_duration_since(since).as_secs_f32() * 1000.0
+}
+
+fn pill_ease(t: f32) -> f32 {
+    CubicBezier::EASE_OUT_CUBIC.ease(f64::from(t.clamp(0.0, 1.0))) as f32
+}
+
+impl PillMotion {
+    pub fn openness(&self, now: Instant) -> f32 {
+        let Some(started) = self.started else {
+            return self.to;
+        };
+        if self.span_ms <= 0.0 {
+            return self.to;
+        }
+        let t = elapsed_ms(started, now) / self.span_ms;
+        self.from + (self.to - self.from) * pill_ease(t)
+    }
+
+    pub fn moving(&self, now: Instant) -> bool {
+        self.started
+            .is_some_and(|at| self.span_ms > 0.0 && elapsed_ms(at, now) < self.span_ms)
+    }
+
+    pub fn aim(&mut self, open: bool, now: Instant) {
+        let to = if open { 1.0 } else { 0.0 };
+        if self.to == to {
+            return;
+        }
+        let current = self.openness(now).clamp(0.0, 1.0);
+        let span = if open { PILL_OPEN_MS } else { PILL_CLOSE_MS };
+        self.from = current;
+        self.to = to;
+        self.started = Some(now);
+        self.span_ms = if crate::sidebar::motion_clock::still() {
+            0.0
+        } else {
+            span * (to - current).abs()
+        };
+    }
+
+    pub fn hovered(&self) -> bool {
+        self.hovered
+    }
+}
+
+crate::window::forget::window_state! {
+    static PILLS: HashMap<String, PillMotion> where owned;
+}
+
+pub fn pill_key(key: &str, tab: &TabId) -> String {
+    format!("{key}:volume:{tab}")
+}
+
+fn with_pill<R>(key: &str, tab: &TabId, change: impl FnOnce(&mut PillMotion) -> R) -> R {
+    PILLS.with(|pills| {
+        let mut pills = pills.borrow_mut();
+        let motion = pills.entry(pill_key(key, tab)).or_default();
+        motion.tab.get_or_insert_with(|| tab.clone());
+        change(motion)
+    })
+}
+
+pub fn pill_motion(key: &str, tab: &TabId) -> PillMotion {
+    PILLS.with(|pills| {
+        pills
+            .borrow()
+            .get(&pill_key(key, tab))
+            .cloned()
+            .unwrap_or_default()
+    })
+}
+
+pub fn pill_openness(key: &str, tab: &TabId, now: Instant) -> f32 {
+    pill_motion(key, tab).openness(now).clamp(0.0, 1.0)
+}
+
+pub fn hover_pill(key: &str, tab: &TabId, hovered: bool, now: Instant) {
+    with_pill(key, tab, |motion| {
+        motion.hovered = hovered;
+        motion.aim(hovered, now);
+    });
+}
+
+fn release_other_pills(key: &str, tab: &TabId, now: Instant) {
+    let prefix = format!("{key}:volume:");
+    PILLS.with(|pills| {
+        for (at, motion) in pills.borrow_mut().iter_mut() {
+            if at.starts_with(&prefix) && motion.tab.as_ref() != Some(tab) {
+                motion.hovered = false;
+                motion.aim(false, now);
+            }
+        }
+    });
+}
+
+pub fn prune_pills(owner: &str, live: impl Fn(&TabId) -> bool) {
+    let prefix = format!("{owner}:");
+    PILLS.with(|pills| {
+        pills.borrow_mut().retain(|at, motion| {
+            !at.starts_with(&prefix) || motion.tab.as_ref().is_some_and(&live)
+        });
+    });
+}
+
+pub fn kept_pills(owner: &str) -> usize {
+    let prefix = format!("{owner}:");
+    PILLS.with(|pills| {
+        pills
+            .borrow()
+            .keys()
+            .filter(|at| at.starts_with(&prefix))
+            .count()
+    })
+}
+
+pub struct PillLook {
+    pub side: f32,
+    pub glyph: f32,
+    pub icon: Hsla,
+    pub rest_alpha: f32,
+    pub surface: Hsla,
+    pub pressed: Hsla,
+    pub ring: Hsla,
+}
+
 #[derive(IntoElement)]
-pub struct VolumeSlider {
+pub struct VolumePill {
     pub host: Arc<dyn UiHost>,
     pub key: String,
+    pub selector: &'static str,
     pub tab: TabId,
     pub page_volume: Option<f64>,
     pub silenced: bool,
     pub enabled: bool,
     pub tokens: MediaTokens,
-    pub icon: Hsla,
-    pub ring: Hsla,
+    pub look: PillLook,
+    pub palette: Palette,
+    pub mute_id: String,
+    pub mute_tip: &'static str,
+    pub on_mute: Box<dyn Fn(&mut Window, &mut App)>,
     pub hold: Box<dyn Fn(bool) -> bool>,
 }
 
-impl RenderOnce for VolumeSlider {
+impl RenderOnce for VolumePill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let host = &self.host;
         let key = self.key;
+        let look = self.look;
         let id = gpui::ElementId::from(gpui::SharedString::from(format!("{key}:volume")));
         let focus = keyboard_focus(&id, true, window, cx);
         let focused = focus.is_focused(window);
@@ -135,6 +281,20 @@ impl RenderOnce for VolumeSlider {
         if state.drag.is_some() && !dragging_here {
             end_drag(&key);
         }
+        let now = crate::sidebar::motion_clock::now();
+        release_other_pills(&key, &self.tab, now);
+        let (open, moving, hovered) = with_pill(&key, &self.tab, |motion| {
+            let want = (self.enabled && motion.hovered) || dragging_here || focused;
+            motion.aim(want, now);
+            (
+                motion.openness(now).clamp(0.0, 1.0),
+                motion.moving(now),
+                motion.hovered,
+            )
+        });
+        if moving {
+            window.request_animation_frame();
+        }
         let reported = shown_volume(self.page_volume, self.silenced);
         let shown = if dragging_here {
             state.drag.unwrap_or(reported)
@@ -142,12 +302,18 @@ impl RenderOnce for VolumeSlider {
             reported
         };
         let percent = (shown * 100.0).round();
-        let lit = dragging_here || (self.enabled && state.hovered) || focused;
+        let lit = dragging_here || (self.enabled && hovered) || focused;
         let fill = if lit {
             self.tokens.hover_fill
         } else {
             self.tokens.fill
         };
+        let surface_alpha = if lit {
+            1.0
+        } else {
+            (open / PILL_SURFACE_FADE).clamp(0.0, 1.0)
+        };
+        let slider_alpha = ((open - PILL_SLIDER_FROM) / (1.0 - PILL_SLIDER_FROM)).clamp(0.0, 1.0);
         let keys = KeyHandler {
             host: Arc::clone(host),
             tab: self.tab.clone(),
@@ -157,18 +323,22 @@ impl RenderOnce for VolumeSlider {
         let record = key.clone();
         let drag_key = key.clone();
         let hover_key = key.clone();
-        let press_key = key;
+        let hover_tab = self.tab.clone();
+        let press_key = key.clone();
         let press_host = Arc::clone(host);
         let press_tab = self.tab.clone();
         let commit_host = Arc::clone(host);
         let commit_tab = self.tab.clone();
         let page_volume = self.page_volume;
+        let side = look.side;
+        let bar = BAR.min(side / 3.0);
+        let selector = self.selector;
         let track = div()
-            .debug_selector(|| "sidebar-player-volume-track".into())
+            .debug_selector(move || format!("{selector}-volume-track"))
             .relative()
             .flex_1()
             .min_w_0()
-            .h(px(VOLUME_ROW))
+            .h(px(side))
             .child(
                 canvas(
                     move |bounds, _, _| update(&record, |s| s.bounds = bounds),
@@ -232,37 +402,26 @@ impl RenderOnce for VolumeSlider {
                     .absolute()
                     .left_0()
                     .right_0()
-                    .top(px((VOLUME_ROW - BAR) / 2.0))
-                    .h(px(BAR))
-                    .rounded(px(BAR / 2.0))
+                    .top(px((side - bar) / 2.0))
+                    .h(px(bar))
+                    .rounded(px(bar / 2.0))
                     .bg(self.tokens.track)
                     .overflow_hidden()
                     .child(
                         div()
-                            .debug_selector(|| "sidebar-player-volume-fill".into())
+                            .debug_selector(move || format!("{selector}-volume-fill"))
                             .absolute()
                             .left_0()
                             .top_0()
                             .bottom_0()
                             .w(relative(shown as f32))
-                            .rounded(px(BAR / 2.0))
+                            .rounded(px(bar / 2.0))
                             .bg(fill),
                     ),
             );
-        let glyph = |name: &'static str| {
-            symbol(
-                host.as_ref(),
-                name,
-                GLYPH,
-                GLYPH_BOX,
-                SymbolWeight::Regular,
-                self.icon,
-            )
-        };
-        let selector = "sidebar-player-volume";
-        div()
+        let slider = div()
             .id(id)
-            .debug_selector(move || selector.into())
+            .debug_selector(move || format!("{selector}-volume"))
             .a11y(Role::Slider, "Volume")
             .aria_numeric_value(percent)
             .aria_min_numeric_value(0.0)
@@ -272,11 +431,12 @@ impl RenderOnce for VolumeSlider {
             .relative()
             .flex_1()
             .min_w_0()
-            .h(px(VOLUME_ROW))
+            .h(px(side))
+            .mr(px((side * PILL_TRAIL).round()))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(GAP))
+            .opacity(slider_alpha)
             .track_focus(&focus)
             .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.modified() {
@@ -297,12 +457,9 @@ impl RenderOnce for VolumeSlider {
                     window.refresh();
                 }
             })
-            .child(glyph("speaker.fill"))
             .child(track)
-            .child(glyph("speaker.wave.3.fill"))
-            .on_hover(move |hovered, window, _| {
-                update(&hover_key, |s| s.hovered = *hovered);
-                window.refresh();
+            .when(focused, |this| {
+                this.child(focus_ring(look.ring, side / 2.0, false))
             })
             .when(!self.enabled, |this| {
                 this.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -322,10 +479,73 @@ impl RenderOnce for VolumeSlider {
                         set_volume(&press_host, &press_tab, level, false, page_volume);
                         window.refresh();
                     })
+            });
+        let on_mute = self.on_mute;
+        let mute_selector = self.mute_id.clone();
+        let glyph_alpha = if lit {
+            1.0
+        } else {
+            look.rest_alpha + (1.0 - look.rest_alpha) * open
+        };
+        let pressed = look.pressed;
+        let mute = div()
+            .id(gpui::SharedString::from(self.mute_id))
+            .a11y_button(self.mute_tip)
+            .aria_disabled(!self.enabled)
+            .debug_selector(move || mute_selector)
+            .flex_none()
+            .size(px(side))
+            .rounded(px(side / 2.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(self.enabled, |this| {
+                this.active(move |s| s.bg(pressed))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_mute(window, cx);
+                        window.refresh();
+                    })
             })
-            .when(focused, |this| {
-                this.child(focus_ring(self.ring, BAR, false))
+            .tooltip(tooltip(self.mute_tip.into(), &self.palette))
+            .child(div().opacity(glyph_alpha).child(symbol(
+                host.as_ref(),
+                if self.silenced {
+                    "speaker.slash.fill"
+                } else {
+                    "speaker.wave.2.fill"
+                },
+                look.glyph,
+                side,
+                SymbolWeight::Regular,
+                look.icon,
+            )));
+        div()
+            .id(gpui::SharedString::from(format!("{key}:volume-pill")))
+            .debug_selector(move || format!("{selector}-volume-pill"))
+            .absolute()
+            .left_0()
+            .top_0()
+            .h(px(side))
+            .w(relative(open))
+            .min_w(px(side))
+            .rounded(px(side / 2.0))
+            .bg(look.surface.opacity(surface_alpha))
+            .flex()
+            .flex_row()
+            .items_center()
+            .on_hover(move |hovered, window, _| {
+                hover_pill(
+                    &hover_key,
+                    &hover_tab,
+                    *hovered,
+                    crate::sidebar::motion_clock::now(),
+                );
+                window.refresh();
             })
+            .child(mute)
+            .child(slider)
     }
 }
 
@@ -364,6 +584,109 @@ impl KeyHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    fn at(start: Instant, ms: u64) -> Instant {
+        start + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn the_pill_opens_and_closes_with_a_monotone_ease_that_never_overshoots() {
+        let start = Instant::now();
+        let mut motion = PillMotion::default();
+        motion.aim(true, start);
+        let mut last = 0.0;
+        for ms in (0..=PILL_OPEN_MS as u64).step_by(8) {
+            let open = motion.openness(at(start, ms));
+            assert!((0.0..=1.0).contains(&open), "{open} at {ms} ms");
+            assert!(open >= last, "opening never steps back");
+            last = open;
+        }
+        assert_eq!(motion.openness(at(start, PILL_OPEN_MS as u64)), 1.0);
+        assert!(!motion.moving(at(start, PILL_OPEN_MS as u64 + 1)));
+        let closed_from = at(start, 400);
+        motion.aim(false, closed_from);
+        let mut last = 1.0;
+        for ms in (0..=PILL_CLOSE_MS as u64).step_by(8) {
+            let open = motion.openness(at(closed_from, ms));
+            assert!((0.0..=1.0).contains(&open));
+            assert!(open <= last, "closing never steps back");
+            last = open;
+        }
+        assert_eq!(motion.openness(at(closed_from, PILL_CLOSE_MS as u64)), 0.0);
+    }
+
+    #[test]
+    fn leaving_mid_open_turns_back_from_where_the_pill_is_without_a_jump() {
+        let start = Instant::now();
+        let mut motion = PillMotion::default();
+        motion.aim(true, start);
+        let turn = at(start, 60);
+        let reached = motion.openness(turn);
+        assert!(reached > 0.0 && reached < 1.0);
+        motion.aim(false, turn);
+        assert!((motion.openness(turn) - reached).abs() < 1e-4);
+        assert!(motion.moving(at(turn, 1)));
+        let span = PILL_CLOSE_MS * reached;
+        assert_eq!(motion.openness(at(turn, span.ceil() as u64)), 0.0);
+        motion.aim(true, at(turn, 20));
+        let back = motion.openness(at(turn, 20));
+        assert!(
+            back > 0.0 && back < reached,
+            "re-entering picks up mid-close"
+        );
+        motion.aim(true, at(turn, 30));
+        assert!(
+            motion.moving(at(turn, 30)),
+            "aiming the same way again keeps the run"
+        );
+    }
+
+    #[test]
+    fn reduce_motion_opens_and_closes_the_pill_in_place() {
+        let start = Instant::now();
+        crate::sidebar::motion_clock::note_still(true);
+        let mut motion = PillMotion::default();
+        motion.aim(true, start);
+        assert_eq!(motion.openness(start), 1.0);
+        assert!(!motion.moving(start));
+        motion.aim(false, start);
+        assert_eq!(motion.openness(start), 0.0);
+        crate::sidebar::motion_clock::note_still(false);
+    }
+
+    #[test]
+    fn each_tabs_pill_keeps_its_own_motion_and_closed_tabs_are_pruned() {
+        let owner = "sidebar-player:pill-test:p";
+        let (a, b) = (TabId::new("a"), TabId::new("b"));
+        let start = Instant::now();
+        hover_pill(owner, &a, true, start);
+        assert!(pill_motion(owner, &a).hovered());
+        assert_eq!(pill_openness(owner, &b, start), 0.0, "b never opens with a");
+        let moved = at(start, 80);
+        hover_pill(owner, &a, false, moved);
+        hover_pill(owner, &b, true, moved);
+        let a_left = pill_openness(owner, &a, at(moved, 40));
+        let b_open = pill_openness(owner, &b, at(moved, 40));
+        assert!(a_left > 0.0 && a_left < 1.0, "a closes from where it was");
+        assert!(b_open > 0.0 && b_open < 1.0, "b opens on its own clock");
+        assert_eq!(kept_pills(owner), 2);
+        prune_pills(owner, |tab| *tab == b);
+        assert_eq!(kept_pills(owner), 1, "a closed tab drops its pill");
+        assert_eq!(pill_motion(owner, &a), PillMotion::default());
+        assert_eq!(pill_key(owner, &b), format!("{owner}:volume:b"));
+        prune_pills(owner, |_| false);
+        assert_eq!(kept_pills(owner), 0);
+    }
+
+    #[test]
+    fn pill_state_belongs_to_its_window() {
+        let owner = "mini:pill-window:t";
+        hover_pill(owner, &TabId::new("t"), true, Instant::now());
+        assert!(owned(&pill_key(owner, &TabId::new("t")), "pill-window"));
+        assert!(!owned(&pill_key(owner, &TabId::new("t")), "pill-win"));
+        prune_pills(owner, |_| false);
+    }
 
     #[test]
     fn a_press_reads_the_level_under_the_pointer_in_whole_percents() {

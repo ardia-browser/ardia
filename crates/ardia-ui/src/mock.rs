@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -332,6 +332,7 @@ struct Recorded {
     retired_tab_pictures: Vec<Arc<gpui::RenderImage>>,
     wanted_pictures: Vec<TabId>,
     media_access: HashMap<TabId, crate::host_data::MediaCapture>,
+    media_pips: HashSet<TabId>,
     remembered_pictures: Vec<TabId>,
     finished_tab_switches: Vec<(WindowId, TabId)>,
     switcher_keys_up: bool,
@@ -751,6 +752,17 @@ impl MockUiHost {
             .lock()
             .media_access
             .insert(tab.clone(), access);
+        self.signal.emit(crate::host_data::HostTopics::PAGE);
+    }
+
+    pub fn set_media_pip_open(&self, tab: &TabId, open: bool) {
+        let mut recorded = self.recorded.lock();
+        if open {
+            recorded.media_pips.insert(tab.clone());
+        } else {
+            recorded.media_pips.remove(tab);
+        }
+        drop(recorded);
         self.signal.emit(crate::host_data::HostTopics::PAGE);
     }
 
@@ -1590,6 +1602,10 @@ impl UiHost for MockUiHost {
 
     fn store(&self) -> &Arc<BrowserStore> {
         &self.store
+    }
+
+    fn media_pip_open(&self, tab_id: &TabId) -> bool {
+        self.recorded.lock().media_pips.contains(tab_id)
     }
 
     fn media_access(&self, tab_id: &TabId) -> crate::host_data::MediaCapture {

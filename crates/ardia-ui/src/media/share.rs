@@ -21,6 +21,10 @@ use crate::primitives::favicon::render_favicon;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
+mod keys;
+
+pub use keys::picker_key;
+
 pub const WIDTH: f32 = 600.0;
 pub const THUMB_WIDTH: f64 = 320.0;
 pub const ASPECT: f32 = 10.0 / 16.0;
@@ -437,59 +441,6 @@ fn share(host: &Arc<dyn UiHost>, tab: &TabId, request: &str, picked: Option<(Str
             audio,
         }),
     }
-}
-
-pub fn picker_key(host: &Arc<dyn UiHost>, tab: &TabId, key: &str) -> bool {
-    let Some(request) = host.display_request(tab) else {
-        return false;
-    };
-    let (order, columns, selected) = with_picker(tab, &request.id, |state| {
-        (
-            state.order.clone(),
-            state.columns.max(1),
-            state.picked.get(&state.segment).cloned(),
-        )
-    });
-    let at = selected
-        .as_ref()
-        .and_then(|id| order.iter().position(|(card, _)| card == id));
-    let step = |delta: isize| -> Option<usize> {
-        if order.is_empty() {
-            return None;
-        }
-        Some(match at {
-            None => 0,
-            Some(at) => (at as isize + delta).clamp(0, order.len() as isize - 1) as usize,
-        })
-    };
-    let next = match key {
-        "escape" => {
-            host.screen_share_command(crate::host::ScreenShareCommand::AnswerRequest {
-                tab: tab.clone(),
-                request: request.id,
-                source: None,
-                audio: false,
-            });
-            return true;
-        }
-        "enter" => {
-            share(host, tab, &request.id, at.map(|i| order[i].clone()));
-            return true;
-        }
-        "left" => step(-1),
-        "right" => step(1),
-        "up" => step(-(columns as isize)),
-        "down" => step(columns as isize),
-        _ => return false,
-    };
-    if let Some(next) = next {
-        let id = order[next].0.clone();
-        with_picker(tab, &request.id, |state| {
-            let segment = state.segment;
-            state.picked.insert(segment, id);
-        });
-    }
-    true
 }
 
 thread_local! {

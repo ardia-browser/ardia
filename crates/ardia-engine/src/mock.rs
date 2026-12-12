@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
+
+mod capture_fixtures;
 
 use crate::BrowserEngine;
 use crate::commands::*;
@@ -137,7 +137,7 @@ struct MockState {
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
     refuses_popup_windows: bool,
-    refuses_desktop_capture: bool,
+    refused_captures: HashSet<EngineTabId>,
     gone_frames: HashSet<String>,
     refuses_terminate_answers: bool,
     refuses_prompt_answers: bool,
@@ -863,17 +863,8 @@ impl MockBrowserEngine {
         Ok(())
     }
 
-    pub fn set_capture_source(&self, tab: EngineTabId, source: Option<&str>) -> EngineResult<()> {
-        self.state.lock().tab(tab)?.info.media_capture_source_id = source.map(str::to_owned);
-        Ok(())
-    }
-
     pub fn remove_frame(&self, frame: &str) {
         self.state.lock().gone_frames.insert(frame.to_owned());
-    }
-
-    pub fn refuse_desktop_capture(&self, refuse: bool) {
-        self.state.lock().refuses_desktop_capture = refuse;
     }
 
     pub fn refuse_popup_windows(&self, refuse: bool) {
@@ -1302,11 +1293,8 @@ impl BrowserEngine for MockBrowserEngine {
             GlobalCommand::SetPagesPickDisplayMedia { enabled } => {
                 state.pages_pick_display_media = *enabled
             }
-            GlobalCommand::AllowDesktopCapture { .. } if state.refuses_desktop_capture => {
-                return Err(EngineError::failed("the engine refused the capture"));
-            }
             GlobalCommand::AllowDesktopCapture { tab, .. } => {
-                state.tab(*tab)?;
+                state.grant_capture(*tab)?;
             }
             GlobalCommand::AnswerTerminate { .. } if state.refuses_terminate_answers => {
                 return Err(EngineError::failed("the engine refused the answer"));

@@ -5990,45 +5990,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn screen_share_command(&self, command: ardia_ui::host::ScreenShareCommand) {
-        use ardia_ui::host::ScreenShareCommand;
-        match command {
-            ScreenShareCommand::AnswerRequest {
-                tab,
-                request,
-                source,
-                audio,
-            } => {
-                AppCoordinator::answer_display_request(self, &tab, Some(&request), source, audio);
-            }
-            ScreenShareCommand::ShareTabWith {
-                tab,
-                request,
-                shared,
-                audio,
-            } => {
-                AppCoordinator::share_tab_with(self, &tab, Some(&request), &shared, audio);
-            }
-            ScreenShareCommand::RequestRecording => {
-                crate::screen_capture::request_screen_recording();
-            }
-            ScreenShareCommand::StopSharing { capturer, share } => {
-                AppCoordinator::stop_sharing(self, &capturer, &share);
-            }
-            ScreenShareCommand::ShareInstead {
-                capturer,
-                share,
-                tab,
-            } => {
-                AppCoordinator::share_instead(self, &capturer, &share, &tab);
-            }
-            ScreenShareCommand::DismissBar {
-                capturer,
-                share,
-                tab,
-            } => {
-                AppCoordinator::dismiss_share_bar(self, &capturer, &share, &tab);
-            }
-        }
+        self.run_screen_share_command(command);
     }
 
     fn display_sources(&self) -> Vec<ardia_ui::media::share::DisplaySource> {

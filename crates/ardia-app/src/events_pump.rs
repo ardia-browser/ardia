@@ -1129,14 +1129,6 @@ impl AppCoordinator {
                 tab,
                 opener,
                 disposition,
-            } if disposition == crate::screen_share::ENGINE_OPENED_POPUP => {
-                self.note_share_popup(tab, window, opener);
-            }
-            EngineEvent::TabInserted {
-                window,
-                tab,
-                opener,
-                disposition,
             } => {
                 self.finish_adopting_offer(tab, true);
                 self.on_tab_inserted(window, tab, opener, &disposition)
@@ -2143,6 +2135,9 @@ impl AppCoordinator {
         opener: Option<EngineTabId>,
         disposition: &str,
     ) {
+        if disposition == crate::screen_share::ENGINE_OPENED_POPUP {
+            return;
+        }
         self.hidden_tab_inserted(window, tab);
         let now = self.clock_now();
         self.bridge.lock().strip_follow.inserted(tab, now);

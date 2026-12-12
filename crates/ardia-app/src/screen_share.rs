@@ -13,6 +13,10 @@ use serde_json::{Value, json};
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
 
+mod bar;
+mod native;
+mod popups;
+
 const MAX_PENDING: usize = 16;
 const MAX_POPUP_NESTING: usize = 8;
 const TAB_SOURCE: &str = "web-contents-media-stream://";
@@ -285,160 +289,15 @@ impl AppCoordinator {
                 self.refuse_requests(|_, held| held.popup == Some(*tab));
             }
             EngineEvent::TabWillClose { tab } => self.forget_share_popup(*tab),
-            _ => {}
-        }
-    }
-
-    pub(crate) fn note_share_popup(
-        &self,
-        popup: EngineTabId,
-        home: EngineWindowId,
-        opener: Option<EngineTabId>,
-    ) {
-        let profile = self
-            .engine()
-            .and_then(|engine| engine.tab_info(popup).ok())
-            .and_then(|info| info.profile);
-        self.bridge.lock().share.popups.insert(
-            popup,
-            PopupOrigin {
-                home,
+            EngineEvent::TabInserted {
+                window,
+                tab,
                 opener,
-                profile,
-            },
-        );
-    }
-
-    fn forget_share_popup(&self, popup: EngineTabId) {
-        let idle = {
-            let mut bridge = self.bridge.lock();
-            let share = &mut bridge.share;
-            if share.popups.remove(&popup).is_none() {
-                return;
+                disposition,
+            } if disposition == ENGINE_OPENED_POPUP => {
+                self.note_share_popup(*tab, *window, *opener)
             }
-            share.popup_shares.remove(&popup);
-            share.popup_capturing.remove(&popup);
-            share.native_picks.remove(&popup);
-            let before = share.requests.len();
-            share.requests.retain(|_, held| held.popup != Some(popup));
-            share.requests.len() != before && share.clear_previews_if_idle()
-        };
-        if idle {
-            crate::screen_capture::clear_thumbs();
-        }
-        self.signal.emit(HostTopics::PAGE);
-    }
-
-    pub(crate) fn settle_popup_shares_of_closed_tabs(&self, state: &ardia_state::BrowserState) {
-        self.refuse_requests(|shown, held| {
-            held.popup.is_some() && !shown_in_its_window(state, shown)
-        });
-        self.stop_unshown_popup_captures();
-    }
-
-    fn stop_unshown_popup_captures(&self) {
-        let capturing = self.bridge.lock().share.popup_capturing.clone();
-        let unshown: Vec<EngineTabId> = capturing
-            .into_iter()
-            .filter(|popup| self.popup_target(*popup).is_none())
-            .collect();
-        let Some(engine) = self.engine().filter(|_| !unshown.is_empty()) else {
-            return;
-        };
-        for popup in unshown {
-            if let Err(problem) = engine.tab_action(popup, TabAction::StopCapture) {
-                log::debug!("{popup} didn't stop capturing: {problem}");
-            }
-        }
-    }
-
-    fn take_requests(&self, owned: impl Fn(&TabId, &Pending) -> bool) -> Vec<(TabId, Pending)> {
-        let mut taken = Vec::new();
-        let idle = {
-            let mut bridge = self.bridge.lock();
-            bridge.share.requests.retain(|tab, held| {
-                let keep = !owned(tab, held);
-                if !keep {
-                    taken.push((tab.clone(), held.clone()));
-                }
-                keep
-            });
-            !taken.is_empty() && bridge.share.clear_previews_if_idle()
-        };
-        if idle {
-            crate::screen_capture::clear_thumbs();
-        }
-        taken
-    }
-
-    fn refuse_requests(&self, owned: impl Fn(&TabId, &Pending) -> bool) {
-        let refused = self.take_requests(owned);
-        if refused.is_empty() {
-            return;
-        }
-        for (tab, request) in &refused {
-            self.answer_page(tab, request, None, false);
-        }
-        self.signal.emit(HostTopics::PAGE);
-    }
-
-    fn popup_target(&self, popup: EngineTabId) -> Option<TabId> {
-        let mut origin = self.bridge.lock().share.popups.get(&popup).copied()?;
-        for _ in 0..MAX_POPUP_NESTING {
-            let Some(opener) = origin.opener else {
-                break;
-            };
-            if let Some(listed) = self.state_tab(opener) {
-                let home = self
-                    .window_of(&listed)
-                    .and_then(|window| self.engine_window(&window));
-                if home == Some(origin.home) && shown_in_its_window(&self.store.snapshot(), &listed)
-                {
-                    return Some(listed);
-                }
-                break;
-            }
-            match self.bridge.lock().share.popups.get(&opener).copied() {
-                Some(outer) => origin = outer,
-                None => break,
-            }
-        }
-        let window = self.state_window(origin.home)?;
-        let state = self.store.snapshot();
-        let active = state.active_tab(window.as_str())?;
-        let chromium = self.page_engine_of(&state, &active.id) == PageEngine::Chromium
-            && shown_in_its_window(&state, &active.id);
-        let same_profile = origin.profile.is_none_or(|profile| {
-            self.bridge.lock().profiles.engine_of(&active.profile_id) == Some(profile)
-        });
-        (chromium && same_profile).then(|| active.id.clone())
-    }
-
-    fn popup_page_message(&self, popup: EngineTabId, message: &PageMessage) {
-        match self.popup_target(popup) {
-            Some(target) => self.share_page_message(&target, Some(popup), message),
-            None if message.kind == "displayMedia" => {
-                if let Some(page_id) = message.data().as_ref().and_then(display_id) {
-                    self.answer_engine_page(popup, &message.frame_id, page_id, None, false);
-                }
-            }
-            None => {}
-        }
-    }
-
-    fn cancel_popup_request_on_navigation(&self, popup: EngineTabId, url: &str) {
-        self.refuse_requests(|_, held| {
-            held.popup == Some(popup) && without_fragment(url) != without_fragment(&held.page_url)
-        });
-    }
-
-    fn bring_forward(&self, tab: &TabId) {
-        self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
-        if let Some(window) = self.window_of(tab) {
-            self.dispatch_quietly(Action::FocusWindow {
-                window: window.clone(),
-            });
-            self.effect(ShellEffect::FocusWindow { window });
+            _ => {}
         }
     }
 
@@ -808,123 +667,6 @@ impl AppCoordinator {
         request.popup.or_else(|| self.engine_tab(tab))
     }
 
-    fn committed_documents(&self, tab: &TabId, request: &Pending) -> Option<i32> {
-        let engine_tab = self.asking_page(tab, request)?;
-        let info = self.engine()?.tab_info(engine_tab).ok()?;
-        Some(info.committed_document_count)
-    }
-
-    fn request_still_open(&self, tab: &TabId, request: &Pending, documents: Option<i32>) -> bool {
-        if self.committed_documents(tab, request) != documents {
-            return false;
-        }
-        if request.popup.is_some() && self.store.snapshot().tab(tab.as_str()).is_none() {
-            return false;
-        }
-        let shown_url = match request.popup {
-            Some(popup) => self
-                .engine()
-                .and_then(|engine| engine.tab_info(popup).ok())
-                .map(|info| info.url),
-            None => self
-                .store
-                .snapshot()
-                .tab(tab.as_str())
-                .map(|shown| shown.url.clone()),
-        };
-        let on_request_page = shown_url
-            .is_some_and(|url| without_fragment(&url) == without_fragment(&request.page_url));
-        on_request_page
-            && (request.frame.is_empty()
-                || self.frame_alive(self.asking_page(tab, request), &request.frame))
-    }
-
-    fn frame_alive(&self, engine_tab: Option<EngineTabId>, frame: &str) -> bool {
-        let (Some(engine_tab), Some(engine)) = (engine_tab, self.engine()) else {
-            return false;
-        };
-        engine
-            .tab_action(
-                engine_tab,
-                TabAction::HasLiveFrame {
-                    frame: frame.to_owned(),
-                },
-            )
-            .unwrap_or(false)
-    }
-
-    fn pick_natively(&self, tab: TabId, request: Pending, window: bool, share_audio: bool) {
-        let Some(engine) = self.engine().filter(|_| !request.webkit) else {
-            self.answer_with(&tab, request, None, false, None);
-            return;
-        };
-        let consent = crate::counted::token();
-        let documents = self.committed_documents(&tab, &request);
-        let asking = self.asking_page(&tab, &request);
-        if let Some(page) = asking {
-            self.bridge
-                .lock()
-                .share
-                .native_picks
-                .insert(page, request.view.id.clone());
-        }
-        let reply = engine.pick_native_display_source(window);
-        self.signal.emit(HostTopics::PAGE);
-        let me = self.weak();
-        self.spawn(async move {
-            let picked = reply.await.ok().flatten();
-            let Some(me) = me.upgrade() else {
-                if let Some(source_id) = picked {
-                    let _ = engine.global(GlobalCommand::CloseNativeDisplaySource { source_id });
-                }
-                return;
-            };
-            let current = asking.is_some_and(|page| me.settle_native_pick(page, &request.view.id));
-            if !current || !me.request_still_open(&tab, &request, documents) {
-                if let Some(source_id) = picked {
-                    let _ = engine.global(GlobalCommand::CloseNativeDisplaySource { source_id });
-                }
-                me.answer_with(&tab, request, None, false, None);
-                return;
-            }
-            if picked.is_some() {
-                ardia_telemetry::counts::add_for(
-                    consent.as_ref(),
-                    if window {
-                        "shares_picked_window"
-                    } else {
-                        "shares_picked_screen"
-                    },
-                    1,
-                );
-                if request.view.controller {
-                    ardia_telemetry::counts::add_for(
-                        consent.as_ref(),
-                        "shares_with_capture_controller",
-                        1,
-                    );
-                }
-            }
-            let granted = me.answer_with(&tab, request, picked.clone(), share_audio, None);
-            if let (false, Some(source_id)) = (granted, picked) {
-                let _ = engine.global(GlobalCommand::CloseNativeDisplaySource { source_id });
-            }
-        });
-    }
-
-    fn settle_native_pick(&self, page: EngineTabId, request: &str) -> bool {
-        let mut bridge = self.bridge.lock();
-        let current = bridge
-            .share
-            .native_picks
-            .get(&page)
-            .is_some_and(|held| held == request);
-        if current {
-            bridge.share.native_picks.remove(&page);
-        }
-        current
-    }
-
     fn answer_with(
         &self,
         tab: &TabId,
@@ -963,68 +705,6 @@ impl AppCoordinator {
         true
     }
 
-    pub(crate) fn share_tab_with(
-        &self,
-        tab: &TabId,
-        shown: Option<&str>,
-        shared: &TabId,
-        audio: bool,
-    ) {
-        let Some((origin, webkit)) = self
-            .bridge
-            .lock()
-            .share
-            .requests
-            .get(tab)
-            .filter(|held| shown.is_none_or(|id| held.view.id == id))
-            .map(|p| (p.view.origin.clone(), p.webkit))
-        else {
-            return;
-        };
-        if webkit {
-            ardia_telemetry::counts::count("webkit_tab_shares_refused");
-            self.answer_display_request(tab, shown, None, false);
-            return;
-        }
-        let source = self
-            .engine_tab(shared)
-            .and_then(|engine_tab| self.engine()?.tab_info(engine_tab).ok())
-            .and_then(|info| info.media_capture_source_id);
-        let share = source.is_some().then(|| TabShare {
-            id: 0,
-            captured: shared.clone(),
-            origin,
-            dismissed: HashSet::new(),
-        });
-        self.answer_request(tab, shown, source, audio, share);
-    }
-
-    fn note_grant(&self, tab: &TabId, popup: Option<EngineTabId>, share: Option<TabShare>) {
-        let mut bridge = self.bridge.lock();
-        let state = &mut bridge.share;
-        match share {
-            Some(mut share) => {
-                state.next_share_id += 1;
-                share.id = state.next_share_id;
-                let live = match popup {
-                    Some(popup) => state.popup_shares.entry(popup).or_default(),
-                    None => state.shares.entry(tab.clone()).or_default(),
-                };
-                live.retain(|held| held.captured != share.captured);
-                live.push(share);
-            }
-            None => match popup {
-                Some(popup) if !state.popup_capturing.contains(&popup) => {
-                    state.popup_shares.remove(&popup);
-                }
-                None if !state.capturing.contains(tab) => {
-                    state.shares.remove(tab);
-                }
-                _ => {}
-            },
-        }
-    }
-
     fn cancel_on_navigation(&self, tab: &TabId) {
         let url = self
             .store
@@ -1040,280 +720,6 @@ impl AppCoordinator {
         if moved {
             self.answer_display_request(tab, None, None, false);
         }
-    }
-
-    fn capture_changed(&self, tab: &TabId, screen: bool) {
-        let ended = {
-            let mut bridge = self.bridge.lock();
-            let share = &mut bridge.share;
-            if screen {
-                share.capturing.insert(tab.clone());
-                None
-            } else {
-                share
-                    .capturing
-                    .remove(tab)
-                    .then(|| share.shares.get(tab).map(|held| ids_of(held)))
-                    .flatten()
-            }
-        };
-        if let Some(ids) = ended {
-            let tab = tab.clone();
-            self.share_after(SHARE_END_GRACE, move |me| me.end_idle_share(&tab, &ids));
-        }
-        self.signal.emit(HostTopics::PAGE);
-    }
-
-    fn popup_capture_changed(&self, popup: EngineTabId, screen: bool) {
-        let ended = {
-            let mut bridge = self.bridge.lock();
-            let share = &mut bridge.share;
-            if !share.popups.contains_key(&popup) {
-                return;
-            }
-            if screen {
-                share.popup_capturing.insert(popup);
-                None
-            } else {
-                share
-                    .popup_capturing
-                    .remove(&popup)
-                    .then(|| share.popup_shares.get(&popup).map(|held| ids_of(held)))
-                    .flatten()
-            }
-        };
-        if screen {
-            self.stop_unshown_popup_captures();
-        }
-        if let Some(ids) = ended {
-            self.share_after(SHARE_END_GRACE, move |me| {
-                me.end_idle_popup_share(popup, &ids)
-            });
-        }
-        self.signal.emit(HostTopics::PAGE);
-    }
-
-    fn end_idle_share(&self, tab: &TabId, ended: &[u64]) {
-        let gone = {
-            let mut bridge = self.bridge.lock();
-            let share = &mut bridge.share;
-            !share.capturing.contains(tab)
-                && share
-                    .shares
-                    .get_mut(tab)
-                    .is_some_and(|live| drop_ended(live, ended))
-        };
-        if gone {
-            self.signal.emit(HostTopics::PAGE);
-        }
-    }
-
-    fn end_idle_popup_share(&self, popup: EngineTabId, ended: &[u64]) {
-        let gone = {
-            let mut bridge = self.bridge.lock();
-            let share = &mut bridge.share;
-            !share.popup_capturing.contains(&popup)
-                && share
-                    .popup_shares
-                    .get_mut(&popup)
-                    .is_some_and(|live| drop_ended(live, ended))
-        };
-        if gone {
-            self.signal.emit(HostTopics::PAGE);
-        }
-    }
-
-    fn capturing_popups_shown_in(&self, host: &TabId, sharing_a_tab: bool) -> Vec<EngineTabId> {
-        let capturing: Vec<EngineTabId> = {
-            let bridge = self.bridge.lock();
-            bridge
-                .share
-                .popup_capturing
-                .iter()
-                .filter(|popup| {
-                    !sharing_a_tab
-                        || bridge
-                            .share
-                            .popup_shares
-                            .get(*popup)
-                            .is_some_and(|live| !live.is_empty())
-                })
-                .copied()
-                .collect()
-        };
-        capturing
-            .into_iter()
-            .filter(|popup| self.popup_target(*popup).as_ref() == Some(host))
-            .collect()
-    }
-
-    pub(crate) fn shows_popup_screen_capture(&self, tab: &TabId) -> bool {
-        !self.capturing_popups_shown_in(tab, false).is_empty()
-    }
-
-    fn share_after(
-        &self,
-        delay: std::time::Duration,
-        job: impl FnOnce(&AppCoordinator) + Send + 'static,
-    ) {
-        self.later_under("ardia-share-timer", crate::counted::token(), delay, job);
-    }
-
-    pub(crate) fn share_bar_for(&self, tab: &TabId) -> Option<(TabId, TabShare)> {
-        self.share_bar_owner(tab)
-            .map(|(capturer, _, share)| (capturer, share))
-    }
-
-    fn share_bar_owner(&self, tab: &TabId) -> Option<(TabId, SharingPage, TabShare)> {
-        let state = self.store.snapshot();
-        let viewed = state.tab(tab.as_str())?;
-        let shareable = viewed.url.starts_with("http:")
-            || viewed.url.starts_with("https:")
-            || viewed.url.starts_with("file:");
-        if !shareable {
-            return None;
-        }
-        let same_profile = |capturer: &TabId| {
-            state.tab(capturer.as_str()).is_some_and(|owner| {
-                state.engine_profile(&owner.profile_id) == state.engine_profile(&viewed.profile_id)
-            })
-        };
-        let (own, popups) = {
-            let bridge = self.bridge.lock();
-            let share = &bridge.share;
-            let own = share
-                .shares
-                .iter()
-                .filter(|(capturer, _)| share.capturing.contains(*capturer))
-                .flat_map(|(capturer, live)| live.iter().map(move |held| (capturer, held)))
-                .filter(|(capturer, held)| !held.dismissed.contains(tab) && same_profile(capturer))
-                .map(|(capturer, held)| (capturer.clone(), SharingPage::Listed, held.clone()))
-                .collect::<Vec<_>>();
-            let popups: Vec<(EngineTabId, TabShare)> = share
-                .popup_shares
-                .iter()
-                .filter(|(popup, _)| share.popup_capturing.contains(*popup))
-                .flat_map(|(popup, live)| live.iter().map(move |held| (*popup, held)))
-                .filter(|(_, held)| !held.dismissed.contains(tab))
-                .map(|(popup, held)| (popup, held.clone()))
-                .collect();
-            (own, popups)
-        };
-        let mut shown: Vec<(TabId, SharingPage, TabShare)> = own;
-        shown.extend(popups.into_iter().filter_map(|(popup, held)| {
-            self.popup_target(popup)
-                .filter(|capturer| same_profile(capturer))
-                .map(|capturer| (capturer, SharingPage::Popup(popup), held))
-        }));
-        let viewing_it = shown.iter().position(|(_, _, held)| &held.captured == tab);
-        match viewing_it {
-            Some(at) => Some(shown.swap_remove(at)),
-            None => shown.into_iter().next(),
-        }
-    }
-
-    fn sharing_page(&self, capturer: &TabId, shown: &TabShare) -> Option<SharingPage> {
-        let same = |held: &TabShare| held.id == shown.id;
-        let popups: Vec<EngineTabId> = {
-            let bridge = self.bridge.lock();
-            let share = &bridge.share;
-            let own = share.capturing.contains(capturer)
-                && share
-                    .shares
-                    .get(capturer)
-                    .is_some_and(|live| live.iter().any(same));
-            if own {
-                return Some(SharingPage::Listed);
-            }
-            share
-                .popup_shares
-                .iter()
-                .filter(|(popup, live)| {
-                    share.popup_capturing.contains(*popup) && live.iter().any(same)
-                })
-                .map(|(popup, _)| *popup)
-                .collect()
-        };
-        popups
-            .into_iter()
-            .find(|popup| self.popup_target(*popup).as_ref() == Some(capturer))
-            .map(SharingPage::Popup)
-    }
-
-    fn edit_share(
-        &self,
-        capturer: &TabId,
-        page: SharingPage,
-        id: u64,
-        edit: impl FnOnce(&mut TabShare),
-    ) {
-        let mut bridge = self.bridge.lock();
-        let live = match page {
-            SharingPage::Listed => bridge.share.shares.get_mut(capturer),
-            SharingPage::Popup(popup) => bridge.share.popup_shares.get_mut(&popup),
-        };
-        if let Some(share) = live.and_then(|live| live.iter_mut().find(|held| held.id == id)) {
-            edit(share);
-        }
-    }
-
-    pub(crate) fn stop_sharing(&self, capturer: &TabId, shown: &TabShare) {
-        let page = match self.sharing_page(capturer, shown) {
-            Some(SharingPage::Listed) => self.engine_tab(capturer),
-            Some(SharingPage::Popup(popup)) => Some(popup),
-            None => None,
-        };
-        if let (Some(page), Some(engine)) = (page, self.engine())
-            && let Err(problem) = engine.tab_action(page, TabAction::StopCapture)
-        {
-            log::debug!("{capturer} didn't stop capturing: {problem}");
-        }
-    }
-
-    pub(crate) fn share_instead(&self, capturer: &TabId, shown: &TabShare, tab: &TabId) {
-        let Some(page) = self.sharing_page(capturer, shown) else {
-            return;
-        };
-        let capturing = match page {
-            SharingPage::Listed => self.engine_tab(capturer),
-            SharingPage::Popup(popup) => Some(popup),
-        };
-        let (Some(target), Some(capturing), Some(engine)) =
-            (self.engine_tab(tab), capturing, self.engine())
-        else {
-            return;
-        };
-        if engine.share_tab_instead(target, capturing).unwrap_or(false) {
-            self.edit_share(capturer, page, shown.id, |share| {
-                share.captured = tab.clone();
-                share.dismissed.clear();
-            });
-            self.signal.emit(HostTopics::PAGE);
-        }
-    }
-
-    pub(crate) fn dismiss_share_bar(&self, capturer: &TabId, shown: &TabShare, tab: &TabId) {
-        let Some(page) = self.sharing_page(capturer, shown) else {
-            return;
-        };
-        self.edit_share(capturer, page, shown.id, |share| {
-            share.dismissed.insert(tab.clone());
-        });
-        self.signal.emit(HostTopics::PAGE);
-    }
-
-    pub(crate) fn shared_tab(&self, tab: &TabId) -> bool {
-        let bridge = self.bridge.lock();
-        let share = &bridge.share;
-        let captures = |live: &Vec<TabShare>| live.iter().any(|held| &held.captured == tab);
-        share
-            .shares
-            .iter()
-            .any(|(capturer, live)| share.capturing.contains(capturer) && captures(live))
-            || share
-                .popup_shares
-                .iter()
-                .any(|(popup, live)| share.popup_capturing.contains(popup) && captures(live))
     }
 }
 
@@ -2436,14 +1842,14 @@ mod tests {
         engine.simulate_capture(popup, true).expect("capture");
         pump_share(&app);
 
-        engine.refuse_desktop_capture(true);
+        engine.refuse_desktop_capture(popup, true);
         popup_asks_to_share(&app, &engine, popup, 32);
         app.share_tab_with(&tab, None, &next, false);
         pump_share(&app);
         assert!(app.shared_tab(&first));
         assert!(!app.shared_tab(&next));
 
-        engine.refuse_desktop_capture(false);
+        engine.refuse_desktop_capture(popup, false);
         popup_asks_to_share(&app, &engine, popup, 33);
         app.share_tab_with(&tab, None, &next, false);
         pump_share(&app);
@@ -2848,7 +2254,7 @@ mod tests {
     fn a_failed_capture_grant_answers_with_a_refusal() {
         let (_scope, app, engine, tab) = share_test_app();
         let popup = huddle_popup(&app, &engine, &tab);
-        engine.refuse_desktop_capture(true);
+        engine.refuse_desktop_capture(popup, true);
         popup_asks_to_share(&app, &engine, popup, 46);
         app.answer_display_request(&tab, None, Some("screen:1:0".into()), false);
         pump_share(&app);

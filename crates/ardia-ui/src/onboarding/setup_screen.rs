@@ -132,7 +132,7 @@ impl OnboardingWindowView {
         if !pins.is_empty() {
             self.pin_sites(&pins);
         }
-        self.state = self.host.store().snapshot();
+        self.refresh_state();
     }
 
     fn adopt_choices(&mut self, choices: &SetupChoices, lines: Vec<String>) {

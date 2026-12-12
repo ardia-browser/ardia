@@ -279,6 +279,45 @@ fn configured_updates_write_through_the_host(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn check_now_turns_into_the_update_button_while_an_update_waits(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.set_updater(Some(updater(true)));
+    let handle = settings(cx, host.clone());
+    assert!(shown(cx, handle.into(), "updates-check-now:check"));
+    host.take_calls();
+    send(cx, handle, "settings:updates:install");
+    assert!(
+        !host
+            .calls()
+            .iter()
+            .any(|call| matches!(call, HostCall::Update(_)))
+    );
+    host.set_pending_update(Some(crate::host::PendingUpdate {
+        version: "0.3.0 Nightly 3".into(),
+        downloaded: true,
+    }));
+    assert!(shown(cx, handle.into(), "updates-check-now:install"));
+    assert!(!shown(cx, handle.into(), "updates-check-now:check"));
+    send(cx, handle, "settings:updates:check");
+    assert!(
+        !host
+            .calls()
+            .iter()
+            .any(|call| matches!(call, HostCall::Update(_)))
+    );
+    send(cx, handle, "settings:updates:install");
+    assert_eq!(
+        host.take_calls()
+            .into_iter()
+            .filter(|call| matches!(call, HostCall::Update(_)))
+            .collect::<Vec<_>>(),
+        [HostCall::Update(crate::host::UpdateCommand::Install)]
+    );
+    host.set_pending_update(None);
+    assert!(shown(cx, handle.into(), "updates-check-now:check"));
+}
+
 fn click_segment(
     cx: &mut TestAppContext,
     window: gpui::AnyWindowHandle,

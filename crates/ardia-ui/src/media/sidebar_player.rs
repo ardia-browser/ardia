@@ -15,8 +15,8 @@ use gpui::{
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::media::marquee::marquee;
 use crate::media::mini_player::{
-    TICK_MS, animating, artwork, end_seek, media_tokens, mute_title, muted, now_ms, seek_dragging,
-    tabular_label, ticker, time_bar, toggle_mute,
+    animating, artwork, end_seek, media_tokens, mute_title, muted, next_elapsed_tick_ms,
+    next_remaining_tick_ms, now_ms, seek_dragging, tabular_label, ticker, time_bar, toggle_mute,
 };
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
 use crate::media::volume::{VOLUME_ROW, VolumeSlider, volume_dragging};
@@ -1389,9 +1389,45 @@ fn row(c: &Chrome, key: &str, tab: &Tab, session: &Session, r: Reveal, want: boo
         .into_any_element()
 }
 
-fn time_left(c: &Chrome, key: &str, tab: &TabId, session: &Session, enabled: bool) -> AnyElement {
+fn sidebar_tick_ms(
+    position: f64,
+    duration: f64,
+    playback_rate: f64,
+    looping: bool,
+    show_elapsed: bool,
+) -> Option<u64> {
+    let remaining = (duration.is_finite() && duration > 0.0)
+        .then(|| next_remaining_tick_ms(duration - position, playback_rate, looping))
+        .flatten();
+    let elapsed = show_elapsed
+        .then(|| next_elapsed_tick_ms(position, Some(duration), playback_rate, looping))
+        .flatten();
+    match (elapsed, remaining) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+fn time_left(
+    c: &Chrome,
+    key: &str,
+    tab: &TabId,
+    session: &Session,
+    enabled: bool,
+    show_elapsed: bool,
+) -> AnyElement {
     let tokens = media_tokens(c);
-    let left = format_time(session.now.duration.unwrap_or(0.0) - session.now.position_at(now_ms()));
+    let duration = session.now.duration.unwrap_or(0.0);
+    let pos = session.now.position_at(now_ms());
+    let remaining = duration - pos;
+    let left = format_time(remaining);
+    let tick_ms = sidebar_tick_ms(
+        pos,
+        duration,
+        session.now.rate,
+        session.now.looping,
+        show_elapsed,
+    );
     div()
         .id(gpui::SharedString::from(format!("{key}:left")))
         .a11y_button(format!("{left} left"))
@@ -1403,7 +1439,9 @@ fn time_left(c: &Chrome, key: &str, tab: &TabId, session: &Session, enabled: boo
         .flex()
         .items_center()
         .justify_end()
-        .child(ticker(format!("{key}:left"), TICK_MS))
+        .when_some(tick_ms, |this, every| {
+            this.child(ticker(format!("{key}:left"), every))
+        })
         .child(tabular_label(
             format!("-{left}"),
             11.0,
@@ -1729,7 +1767,7 @@ fn card(
                     if call {
                         this.child(mute_button(c, key, "call-mute", &tab, true, enabled))
                     } else if playing && session.now.duration.is_some() {
-                        this.child(time_left(c, key, &tab_id, &session, enabled))
+                        this.child(time_left(c, key, &tab_id, &session, enabled, r.seek > 0.0))
                     } else {
                         this.child(play_button(c, key, &tab_id, playing, false, enabled))
                     }
@@ -2149,5 +2187,19 @@ mod tests {
         assert_eq!(open.seek, 1.0);
         assert_eq!(open.controls_lift, 0.0);
         assert!((reveal(0.85, 0.0).seek - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn expanded_sidebar_player_ticks_on_elapsed_and_remaining_boundaries() {
+        assert_eq!(sidebar_tick_ms(12.92, 60.9, 1.0, false, false), Some(995));
+        assert_eq!(sidebar_tick_ms(12.92, 60.9, 1.0, false, true), Some(100));
+        assert_eq!(sidebar_tick_ms(12.1, 60.9, 1.0, false, false), Some(815));
+        assert_eq!(sidebar_tick_ms(12.1, 60.9, 1.0, false, true), Some(815));
+        assert_eq!(
+            sidebar_tick_ms(5.5, 0.0, 1.0, false, true),
+            Some(515),
+            "position_at never clamps a zero duration, so the expanded elapsed label keeps ticking"
+        );
+        assert_eq!(sidebar_tick_ms(5.5, 0.0, 1.0, false, false), None);
     }
 }

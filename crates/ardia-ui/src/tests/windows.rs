@@ -306,6 +306,83 @@ fn official_cli(blurb: &str, version: Option<&str>) -> Vec<OfficialPlugin> {
     }]
 }
 
+fn visit_for_history_test(host: &MockUiHost) {
+    let profile = host.store().snapshot().profile_order[0].clone();
+    for _ in 0..3 {
+        host.store()
+            .dispatch(Action::RecordVisit {
+                profile: profile.clone(),
+                url: "https://github.com/".into(),
+                title: "GitHub".into(),
+                favicon: None,
+            })
+            .unwrap();
+    }
+}
+
+fn clear_while_open<V: gpui::Render + 'static>(win: &mut Win<'_, V>) {
+    let profile = win.state().profile_order[0].clone();
+    let history = Arc::downgrade(win.state().history_of(&profile).unwrap());
+    win.dispatch(Action::ClearHistory {
+        profile: profile.clone(),
+        since: None,
+        until: i64::MAX,
+    });
+    assert!(win.state().history_of(&profile).unwrap().is_empty());
+    assert_eq!(history.strong_count(), 0);
+}
+
+#[gpui::test]
+fn settings_releases_cleared_history(cx: &mut TestAppContext) {
+    let mut win =
+        Win::<SettingsWindowView>::open_with(cx, visit_for_history_test, open_settings_window);
+    let profile = win.state().profile_order[0].clone();
+    let stats = |view: &SettingsWindowView| crate::settings::panes::profile_stats(view, &profile);
+    assert!(win.read(stats).starts_with("1 page in history"));
+    clear_while_open(&mut win);
+    assert!(win.read(stats).starts_with("0 pages in history"));
+}
+
+#[gpui::test]
+fn import_releases_cleared_history(cx: &mut TestAppContext) {
+    let mut win =
+        Win::<ImportWindowView>::open_with(cx, visit_for_history_test, open_import_window);
+    clear_while_open(&mut win);
+}
+
+#[gpui::test]
+fn onboarding_releases_cleared_history(cx: &mut TestAppContext) {
+    let mut win = Win::onboarding(cx, visit_for_history_test);
+    assert_eq!(win.read(OnboardingWindowView::chosen_pins), ["github"]);
+    clear_while_open(&mut win);
+    assert!(win.read(OnboardingWindowView::chosen_pins).is_empty());
+}
+
+#[gpui::test]
+fn onboarding_pin_suggestions_follow_history_while_visible(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let mut win = Win::onboarding(cx, |_| {});
+    win.update(|view, window, cx| {
+        window.activate_a11y_for_tests();
+        view.flow.go_to(Step::Pins, 0);
+        cx.notify();
+    });
+    win.settle();
+    let check = |win: &mut Win<'_, OnboardingWindowView>, selected: bool| {
+        let tree = win.update(|_, window, _| window.a11y_tree_for_tests().unwrap());
+        let github = tree.nodes.iter().find(|(_, n)| n.label() == Some("GitHub"));
+        assert_eq!(github.and_then(|(_, n)| n.toggled()), Some(selected.into()));
+        let button = if selected { "Pin 1 Tab" } else { "Continue" };
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(button)));
+    };
+    check(&mut win, false);
+    visit_for_history_test(&win.host);
+    win.cx.run_until_parked();
+    check(&mut win, true);
+    clear_while_open(&mut win);
+    check(&mut win, false);
+}
+
 #[gpui::test]
 fn shortcuts_list_and_conflicts_follow_the_active_keyboard_layout(cx: &mut TestAppContext) {
     let mut s = Win::settings_on(cx, "settings-pane:Shortcuts");

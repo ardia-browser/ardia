@@ -2422,6 +2422,9 @@
   const BAND_MIN_DEVICE_HEIGHT = 11;
   const BAND_EDGE_SLOP = 1;
   const BAND_SAMPLE_GAP_MS = 100;
+  const BAND_TRANSITION_MISS_GAP_MS = 250;
+  const NON_BAND_SCROLLER_TTL_MS = 5000;
+  const OFF_BAND_RESAMPLE_GAP_MS = 1000;
   const PICTURE_ELEMENTS = new Set(["img", "video", "picture"]);
   const BAND_TRANSITION_PROPERTIES = new Set([
     "background-color",
@@ -2454,6 +2457,8 @@
     }
     return false;
   };
+  let nonBandScrollers = new WeakMap();
+  let bandScrollers = new WeakSet();
   let sampledBandElements = new Set();
   const bandAt = (x, width, page, pinnedOnly, sampled) => {
     const layers = [];
@@ -2504,6 +2509,11 @@
       }
     }
     sampledBandElements = sampled;
+    for (const el of sampled) {
+      for (let p = el; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        nonBandScrollers.delete(p);
+      }
+    }
     const root = hex(page);
     return { color: (votes.get(root) || 0) >= most ? root : winner, root, translucentPinned };
   };
@@ -2558,7 +2568,12 @@
     for (const ms of [300, 1000, 3000]) after(() => whenIdle(scheduleTheme), ms);
   };
   onReady(startTheme);
+  const resetScrollBandCaches = () => {
+    nonBandScrollers = new WeakMap();
+    bandScrollers = new WeakSet();
+  };
   const resendTheme = () => {
+    resetScrollBandCaches();
     lastTheme = undefined;
     reportTheme();
   };
@@ -2571,10 +2586,37 @@
   let bandSampleDelay = 0;
   let lastBandSample = -Infinity;
   let scrollSettle = 0;
+  let bandScrollPending = false;
+  let pageScrollPending = false;
+  let pendingUnclassifiedScrollers = new Map();
+  let offBandSampleDelay = 0;
+  const isPriorityTransitionTarget = (el) => {
+    if (!el || el === document.documentElement || el === document.body) return true;
+    for (const sampled of sampledBandElements) {
+      if (sampled === el || (typeof el.contains === "function" && el.contains(sampled))) return true;
+    }
+    return false;
+  };
+  const elementTouchesBand = (el, width) => {
+    const box = el.getBoundingClientRect();
+    if (box.width === 0 && box.height === 0) return null;
+    if (box.top > BAND_PROBE_Y || box.bottom < 0) return false;
+    const xs = [0, width / 4, width / 2, (3 * width) / 4];
+    for (const x of xs) {
+      if (box.left <= x + BAND_EDGE_SLOP && box.right >= x - BAND_EDGE_SLOP) return true;
+    }
+    return false;
+  };
   const sampleBand = () => {
     bandSampleQueued = false;
     bandSampleDelay = 0;
+    bandScrollPending = false;
+    pageScrollPending = false;
+    pendingUnclassifiedScrollers = new Map();
     apply(clearTimer, window, [scrollSettle]);
+    scrollSettle = 0;
+    apply(clearTimer, window, [offBandSampleDelay]);
+    offBandSampleDelay = 0;
     lastBandSample = bandNow();
     reportTheme();
   };
@@ -2594,23 +2636,106 @@
     if (wait > 0) bandSampleDelay = after(run, wait);
     else run();
   };
+  const queueOffBandSample = () => {
+    if (offBandSampleDelay || bandSampleQueued) return;
+    const wait = Math.max(150, lastBandSample + OFF_BAND_RESAMPLE_GAP_MS - bandNow());
+    offBandSampleDelay = after(() => {
+      offBandSampleDelay = 0;
+      queueBandSample(false);
+    }, wait);
+  };
+  const settleScrollBand = guard(() => {
+    scrollSettle = 0;
+    const hadPageScroll = pageScrollPending;
+    const hadKnownBandScroll = bandScrollPending;
+    let needsSample = hadKnownBandScroll || hadPageScroll;
+    bandScrollPending = false;
+    pageScrollPending = false;
+    const unclassified = pendingUnclassifiedScrollers;
+    pendingUnclassifiedScrollers = new Map();
+    let newestClassifiedBandAt = -Infinity;
+    if (unclassified.size > 0) {
+      const width = document.documentElement ? bandWidth() : 0;
+      const now = bandNow();
+      for (const [target, scrolledAt] of unclassified) {
+        if (!target || typeof target !== "object") {
+          needsSample = true;
+          continue;
+        }
+        if (target === document.body || bandScrollers.has(target) || isPriorityTransitionTarget(target)) {
+          if (scrolledAt > newestClassifiedBandAt) newestClassifiedBandAt = scrolledAt;
+          needsSample = true;
+          continue;
+        }
+        if (typeof target.getBoundingClientRect === "function" && document.documentElement) {
+          const touches = elementTouchesBand(target, width);
+          if (touches === true) {
+            bandScrollers.add(target);
+            if (scrolledAt > newestClassifiedBandAt) newestClassifiedBandAt = scrolledAt;
+            needsSample = true;
+          } else {
+            if (touches === false) nonBandScrollers.set(target, now);
+            queueOffBandSample();
+          }
+        } else {
+          bandScrollers.add(target);
+          if (scrolledAt > newestClassifiedBandAt) newestClassifiedBandAt = scrolledAt;
+          needsSample = true;
+        }
+      }
+    }
+    if (!needsSample) return;
+    if (!hadPageScroll && !hadKnownBandScroll && newestClassifiedBandAt > -Infinity) {
+      const since = bandNow() - newestClassifiedBandAt;
+      if (since >= 0 && since < 150) {
+        bandScrollPending = true;
+        scrollSettle = after(settleScrollBand, Math.max(1, 150 - since));
+        return;
+      }
+    }
+    queueBandSample(false);
+  });
   const scrollTheme = (e) => {
-    apply(clearTimer, window, [scrollSettle]);
-    scrollSettle = after(() => queueBandSample(false), 150);
     const target = e && e.target;
     const pageScrolled = target === document || target === document.documentElement || target === document.scrollingElement;
-    if (!pageScrolled) return;
+    if (!pageScrolled) {
+      const now = bandNow();
+      const isObj = typeof target === "object" && target !== null;
+      if (isObj && now - nonBandScrollers.get(target) < NON_BAND_SCROLLER_TTL_MS) {
+        queueOffBandSample();
+        return;
+      }
+      if (isObj && (target === document.body || bandScrollers.has(target))) {
+        bandScrollPending = true;
+        apply(clearTimer, window, [scrollSettle]);
+        scrollSettle = after(settleScrollBand, 150);
+        return;
+      }
+      if (isObj) {
+        pendingUnclassifiedScrollers.set(target, now);
+      } else {
+        bandScrollPending = true;
+      }
+      if (!scrollSettle) scrollSettle = after(settleScrollBand, 150);
+      return;
+    }
+    pageScrollPending = true;
+    apply(clearTimer, window, [scrollSettle]);
+    scrollSettle = after(settleScrollBand, 150);
     const past = window.scrollY > 0;
     if (past !== scrolledPastTop) queueBandSample(false);
     else if (hasTranslucentPinned) queueBandSample(true);
   };
   let transitionTargets = new Set();
   let transitionSampleQueued = false;
+  let transitionSampleDelay = 0;
+  let transitionPriority = false;
+  let lastTransitionCheck = -Infinity;
+  let lastTransitionHit = true;
   const transitionTouchesBand = (el, width) => {
-    if (!el || el === document.documentElement || el === document.body) return true;
-    for (const sampled of sampledBandElements) {
-      if (sampled === el || (typeof el.contains === "function" && el.contains(sampled))) return true;
-    }
+    if (!el) return false;
+    if (isPriorityTransitionTarget(el)) return true;
+    if (el.isConnected === false) return false;
     if (typeof el.getBoundingClientRect !== "function") return false;
     const box = el.getBoundingClientRect();
     const wideEnough = box.width >= width / 3 && (box.left <= BAND_EDGE_SLOP || box.right >= width - BAND_EDGE_SLOP);
@@ -2618,33 +2743,61 @@
   };
   const flushTransitionSample = guard(() => {
     transitionSampleQueued = false;
+    transitionSampleDelay = 0;
+    transitionPriority = false;
+    const now = bandNow();
+    lastTransitionCheck = now;
     const targets = transitionTargets;
     transitionTargets = new Set();
     if (!document.documentElement || !document.body) return;
     const width = bandWidth();
     for (const target of targets) {
       if (transitionTouchesBand(target, width)) {
-        lastBandSample = bandNow();
+        lastTransitionHit = true;
+        lastBandSample = now;
         reportTheme();
         return;
       }
     }
+    lastTransitionHit = false;
   });
+  const scheduleTransitionCheck = (priority) => {
+    const gap = priority || lastTransitionHit ? BAND_SAMPLE_GAP_MS : BAND_TRANSITION_MISS_GAP_MS;
+    const anchor = Math.max(lastBandSample, lastTransitionCheck);
+    const wait = Math.max(0, anchor + gap - bandNow());
+    const run = () => {
+      transitionSampleDelay = 0;
+      nextFrame(() => after(flushTransitionSample, 0));
+    };
+    if (wait > 0) transitionSampleDelay = after(run, wait);
+    else run();
+  };
   const transitionTheme = (e) => {
     if (!e || !BAND_TRANSITION_PROPERTIES.has(e.propertyName)) return;
     const target = e.target;
     if (!target || target === window) return;
+    const priority = isPriorityTransitionTarget(target);
+    if (!priority && target.isConnected === false) return;
     transitionTargets.add(target);
-    if (transitionSampleQueued) return;
+    if (transitionSampleQueued) {
+      if (priority && !transitionPriority && transitionSampleDelay) {
+        transitionPriority = true;
+        apply(clearTimer, window, [transitionSampleDelay]);
+        transitionSampleDelay = 0;
+        scheduleTransitionCheck(true);
+      }
+      return;
+    }
     transitionSampleQueued = true;
-    const wait = Math.max(0, lastBandSample + BAND_SAMPLE_GAP_MS - bandNow());
-    const run = () => nextFrame(() => after(flushTransitionSample, 0));
-    if (wait > 0) after(run, wait);
-    else run();
+    transitionPriority = priority;
+    scheduleTransitionCheck(priority);
   };
   addEventListener("scroll", scrollTheme, { passive: true, capture: true });
   addEventListener("transitionend", transitionTheme, { passive: true, capture: true });
-  addEventListener("resize", scheduleTheme);
+  addEventListener("resize", () => {
+    resetScrollBandCaches();
+    scheduleTheme();
+  });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", scheduleTheme);
 
   if (window.visualViewport) {
@@ -2831,11 +2984,23 @@
   let scroller = null;
   let scrollTarget = null;
   let inputAt = -1e9;
+  const SMALL_SCROLLER_TTL_MS = 5000;
+  const WHEEL_GESTURE_GAP_MS = 300;
+  let smallScrollers = new WeakMap();
+  let lastWheelAt = -1e9;
+  const noteWheel = (e) => {
+    const now = performance.now();
+    if (now - lastWheelAt > WHEEL_GESTURE_GAP_MS) smallScrollers = new WeakMap();
+    lastWheelAt = now;
+    direction.wheeled(e.deltaX, e.deltaY, e.ctrlKey);
+    noteInput();
+  };
   const noteInput = () => {
     inputAt = performance.now();
     if (!scroller && document.scrollingElement) direction.rebase((scroller = document.scrollingElement).scrollTop);
   };
   const noteUndirectedInput = () => {
+    smallScrollers = new WeakMap();
     direction.undirected();
     noteInput();
   };
@@ -2845,7 +3010,11 @@
     scrollTarget = null;
     const doc = document.scrollingElement || document.documentElement;
     const el = target === document || target === doc ? doc : target;
-    if (!el || !doc || (el !== doc && (el.clientHeight < innerHeight * 0.5 || el.clientWidth < innerWidth * 0.5))) return;
+    if (!el || !doc) return;
+    if (el !== doc && (el.clientHeight < innerHeight * 0.5 || el.clientWidth < innerWidth * 0.5)) {
+      if (el.clientHeight > 0 && el.clientWidth > 0) smallScrollers.set(el, performance.now());
+      return;
+    }
     if (el !== scroller) direction.rebase((scroller = el).scrollTop);
     const now = performance.now();
     const style = getComputedStyle(el === doc ? document.documentElement : el);
@@ -2854,7 +3023,7 @@
   });
   const quiet = { passive: true, capture: true };
   const directionListeners = [
-    ["wheel", (e) => (direction.wheeled(e.deltaX, e.deltaY, e.ctrlKey), noteInput()), quiet],
+    ["wheel", noteWheel, quiet],
     ["keydown", noteTrustedUndirectedInput, quiet],
     ["mousedown", noteTrustedUndirectedInput, quiet],
     ["touchstart", noteTrustedUndirectedInput, quiet],
@@ -2862,12 +3031,26 @@
     [
       "scroll",
       (e) => {
+        const target = e.target;
+        const isObj = typeof target === "object" && target !== null;
+        if (isObj && performance.now() - smallScrollers.get(target) < SMALL_SCROLLER_TTL_MS) return;
+        const doc = document.scrollingElement || document.documentElement;
+        if (scrollTarget === document || scrollTarget === doc) {
+          if (target !== document && target !== doc) return;
+        }
         if (!scrollTarget) requestAnimationFrame(measureScroll);
-        scrollTarget = e.target;
+        scrollTarget = target;
       },
       quiet,
     ],
-    ["resize", () => direction.resized(innerHeight, performance.now()), false],
+    [
+      "resize",
+      () => {
+        smallScrollers = new WeakMap();
+        direction.resized(innerHeight, performance.now());
+      },
+      false,
+    ],
   ];
   let directionListening = false;
   handlers.scrollDirection = (on) => {
@@ -2876,6 +3059,7 @@
     direction = scrollDirection();
     scroller = null;
     scrollTarget = null;
+    smallScrollers = new WeakMap();
     for (const [type, listener, options] of directionListeners)
       on ? addEventListener(type, listener, options) : removeEventListener(type, listener, options);
   };

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ardia_engine::{
     BrowserEngine, DownloadEvent, DownloadItem, EngineEvent, EngineProfileId, EngineTabId,
@@ -23,6 +23,7 @@ use crate::tab_offers::is_chromium_new_tab_page;
 use ardia_ui::UiHost;
 
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
+const VISIT_TITLE_COALESCE: Duration = Duration::from_secs(5);
 
 type Ready = Arc<dyn Fn() + Send + Sync>;
 
@@ -333,9 +334,41 @@ impl PageBatch {
             .filter(|(listed, _, _)| listed == tab)
             .find_map(|(_, _, update)| update.url.as_deref())
     }
+
+    fn waiting_title(&self, tab: &TabId) -> Option<&str> {
+        self.buckets
+            .iter()
+            .rev()
+            .filter(|(listed, _, _)| listed == tab)
+            .find_map(|(_, _, update)| update.title.as_deref())
+    }
+
+    fn waiting_favicon(&self, tab: &TabId) -> Option<&str> {
+        self.buckets
+            .iter()
+            .rev()
+            .filter(|(listed, _, _)| listed == tab)
+            .find_map(|(_, _, update)| update.favicon.as_ref().and_then(|icon| icon.as_deref()))
+    }
 }
 
 type MediaReportFrames = HashMap<EngineTabId, HashSet<String>>;
+
+fn release_superseded(
+    pages: &mut HashMap<TabId, crate::coordinator::RecordedVisit>,
+    gone: &crate::coordinator::RecordedVisit,
+) {
+    if gone.superseded {
+        return;
+    }
+    if let Some(newest) = pages
+        .values_mut()
+        .filter(|recorded| recorded.page == gone.page)
+        .max_by_key(|recorded| recorded.recorded_seq)
+    {
+        newest.superseded = false;
+    }
+}
 
 fn drop_retired_media_reports(events: &mut Vec<crate::counted::Counted<EngineEvent>>) {
     let mut retired = HashSet::new();
@@ -653,6 +686,8 @@ impl AppCoordinator {
                     bridge.favicon_pages.remove(tab);
                     bridge.icon_themes.remove(tab);
                     bridge.theme_stale.remove(tab);
+                    drop(bridge);
+                    self.clear_recorded_visit(tab);
                 }
             }
             self.dispatch_quietly(Action::UpdatePage {
@@ -695,6 +730,7 @@ impl AppCoordinator {
             bridge.icon_themes.remove(tab);
             bridge.theme_stale.remove(tab);
         }
+        self.clear_recorded_visit(tab);
         let page = ardia_ui::InternalPage::NewTab;
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),
@@ -815,6 +851,18 @@ impl AppCoordinator {
         }
         if let EngineEvent::UrlChanged { url, .. } = event {
             self.forget_icon_left_behind(&tab, url, &mut update);
+            let moved = self
+                .bridge
+                .lock()
+                .recorded_visit_pages
+                .get(&tab)
+                .is_some_and(|recorded| recorded.url != *url);
+            if moved {
+                self.clear_recorded_visit(&tab);
+            }
+        }
+        if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
+            self.flush_deferred_visit(&tab, None);
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
             && cfg!(target_os = "macos")
@@ -824,32 +872,232 @@ impl AppCoordinator {
         }
         if let EngineEvent::TitleChanged { title, .. } = event {
             let waiting = batch.waiting_url(&tab);
-            self.record_visit(&tab, title, waiting);
+            let waiting_icon = batch.waiting_favicon(&tab);
+            self.record_visit(&tab, title, waiting, waiting_icon);
+            let unchanged = waiting.is_none()
+                && batch.waiting_title(&tab).is_none()
+                && update.url.is_none()
+                && update.favicon.is_none()
+                && update.theme_color.is_none()
+                && self
+                    .store
+                    .snapshot()
+                    .tab(tab.as_str())
+                    .is_some_and(|listed| listed.title == *title);
+            if unchanged {
+                return None;
+            }
         }
         Some((tab, update))
     }
 
-    fn record_visit(&self, tab: &TabId, title: &str, waiting_url: Option<&str>) {
+    pub(crate) fn clear_recorded_visit(&self, tab: &TabId) {
+        let deferred = {
+            let mut bridge = self.bridge.lock();
+            let removed = bridge.recorded_visit_pages.remove(tab);
+            if let Some(gone) = &removed {
+                release_superseded(&mut bridge.recorded_visit_pages, gone);
+            }
+            removed.and_then(|recorded| recorded.deferred)
+        };
+        if let Some(update) = deferred {
+            self.dispatch_deferred_visit(update);
+        }
+    }
+
+    pub(crate) fn flush_all_deferred_visits(&self) {
+        let updates: Vec<crate::coordinator::DeferredVisitUpdate> = {
+            let mut bridge = self.bridge.lock();
+            bridge
+                .recorded_visit_pages
+                .values_mut()
+                .filter_map(|recorded| {
+                    recorded.timer_gen = None;
+                    recorded.deferred.take()
+                })
+                .collect()
+        };
+        for update in updates {
+            self.dispatch_deferred_visit(update);
+        }
+    }
+
+    pub(crate) fn flush_deferred_visit(&self, tab: &TabId, expected_gen: Option<u64>) {
+        let deferred = {
+            let mut bridge = self.bridge.lock();
+            bridge
+                .recorded_visit_pages
+                .get_mut(tab)
+                .and_then(|recorded| {
+                    if expected_gen.is_some_and(|expected| recorded.timer_gen != Some(expected)) {
+                        return None;
+                    }
+                    recorded.timer_gen = None;
+                    let pending = recorded.deferred.take();
+                    if pending.is_some() {
+                        recorded.last_meta_at = Some(Instant::now());
+                    }
+                    pending
+                })
+        };
+        if let Some(update) = deferred {
+            self.dispatch_deferred_visit(update);
+        }
+    }
+
+    fn record_visit(
+        &self,
+        tab: &TabId,
+        title: &str,
+        waiting_url: Option<&str>,
+        waiting_icon: Option<&str>,
+    ) {
         let state = self.store.snapshot();
         let Some(tab) = state.tab(tab.as_str()) else {
             return;
         };
         let url = waiting_url.unwrap_or(&tab.url);
         let web = url.starts_with("https://") || url.starts_with("http://");
-        if web && !tab.is_incognito() && !title.is_empty() {
-            let own_icon = self
-                .bridge
-                .lock()
+        if !web || tab.is_incognito() || title.is_empty() {
+            return;
+        }
+        let page = format!(
+            "{}\n{}",
+            state.engine_profile(&tab.profile_id),
+            ardia_state::omnibox::suggest::page_key(url)
+        );
+        enum VisitDecision {
+            Record {
+                favicon: Option<String>,
+                previous: Option<crate::coordinator::DeferredVisitUpdate>,
+            },
+            UpdateNow(crate::coordinator::DeferredVisitUpdate),
+            ArmTimer(u64),
+            Noop,
+        }
+        let decision = {
+            let mut bridge = self.bridge.lock();
+            let own_icon = bridge
                 .favicon_pages
                 .get(&tab.id)
-                .is_some_and(|page| page == url);
-            self.dispatch_quietly(Action::RecordVisit {
-                profile: tab.profile_id.clone(),
-                url: url.to_owned(),
-                title: title.to_owned(),
-                favicon: tab.favicon.clone().filter(|_| own_icon),
-            });
+                .is_some_and(|shown| shown == url);
+            let favicon = waiting_icon
+                .map(str::to_owned)
+                .or_else(|| tab.favicon.clone())
+                .filter(|_| own_icon);
+            let next_gen = bridge.next_visit_timer_gen.wrapping_add(1);
+            let decision = if let Some(recorded) = bridge
+                .recorded_visit_pages
+                .get_mut(&tab.id)
+                .filter(|recorded| recorded.url == url)
+            {
+                let title_changed = recorded.title != title;
+                let icon_changed = favicon.is_some() && recorded.favicon != favicon;
+                if !title_changed && !icon_changed {
+                    VisitDecision::Noop
+                } else {
+                    recorded.title = title.to_owned();
+                    if favicon.is_some() {
+                        recorded.favicon = favicon;
+                    }
+                    let update = crate::coordinator::DeferredVisitUpdate {
+                        profile: tab.profile_id.clone(),
+                        url: url.to_owned(),
+                        title: title.to_owned(),
+                        favicon: recorded.favicon.clone(),
+                    };
+                    let now = Instant::now();
+                    let ready = recorded
+                        .last_meta_at
+                        .is_none_or(|at| now.saturating_duration_since(at) >= VISIT_TITLE_COALESCE);
+                    if recorded.superseded {
+                        VisitDecision::Noop
+                    } else if ready {
+                        recorded.last_meta_at = Some(now);
+                        recorded.deferred = None;
+                        recorded.timer_gen = None;
+                        VisitDecision::UpdateNow(update)
+                    } else {
+                        recorded.deferred = Some(update);
+                        if recorded.timer_gen.is_some() {
+                            VisitDecision::Noop
+                        } else {
+                            recorded.timer_gen = Some(next_gen);
+                            VisitDecision::ArmTimer(next_gen)
+                        }
+                    }
+                }
+            } else {
+                let recorded_page = page.clone();
+                bridge.next_visit_seq = bridge.next_visit_seq.wrapping_add(1);
+                let recorded_seq = bridge.next_visit_seq;
+                for (other, recorded) in bridge.recorded_visit_pages.iter_mut() {
+                    if *other != tab.id && recorded.page == page {
+                        recorded.superseded = true;
+                        recorded.deferred = None;
+                    }
+                }
+                let replaced = bridge.recorded_visit_pages.insert(
+                    tab.id.clone(),
+                    crate::coordinator::RecordedVisit {
+                        url: url.to_owned(),
+                        page,
+                        title: title.to_owned(),
+                        favicon: favicon.clone(),
+                        superseded: false,
+                        recorded_seq,
+                        last_meta_at: None,
+                        deferred: None,
+                        timer_gen: None,
+                    },
+                );
+                if let Some(gone) = replaced.as_ref().filter(|gone| gone.page != recorded_page) {
+                    release_superseded(&mut bridge.recorded_visit_pages, gone);
+                }
+                let previous = replaced.and_then(|old| old.deferred);
+                VisitDecision::Record { favicon, previous }
+            };
+            if matches!(decision, VisitDecision::ArmTimer(_)) {
+                bridge.next_visit_timer_gen = next_gen;
+            }
+            decision
+        };
+        match decision {
+            VisitDecision::Record { favicon, previous } => {
+                if let Some(previous) = previous {
+                    self.dispatch_deferred_visit(previous);
+                }
+                self.dispatch_quietly(Action::RecordVisit {
+                    profile: tab.profile_id.clone(),
+                    url: url.to_owned(),
+                    title: title.to_owned(),
+                    favicon,
+                });
+            }
+            VisitDecision::UpdateNow(update) => self.dispatch_deferred_visit(update),
+            VisitDecision::ArmTimer(timer_gen) => {
+                let tab_id = tab.id.clone();
+                let armed = self.later_under(
+                    "ardia-visit-title",
+                    crate::counted::token(),
+                    VISIT_TITLE_COALESCE,
+                    move |me| me.flush_deferred_visit(&tab_id, Some(timer_gen)),
+                );
+                if !armed {
+                    self.flush_deferred_visit(&tab.id, Some(timer_gen));
+                }
+            }
+            VisitDecision::Noop => {}
         }
+    }
+
+    fn dispatch_deferred_visit(&self, update: crate::coordinator::DeferredVisitUpdate) {
+        self.dispatch_quietly(Action::UpdateVisit {
+            profile: update.profile,
+            url: update.url,
+            title: update.title,
+            favicon: update.favicon,
+        });
     }
 
     fn apply_event(&self, event: EngineEvent) {
@@ -1448,6 +1696,7 @@ impl AppCoordinator {
                 let tab = self.state_tab(page);
                 self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
                 if let Some(tab) = tab {
+                    self.clear_recorded_visit(&tab);
                     self.mark_page_theme_stale(&tab);
                     self.capture_document_committed(&tab);
                     self.ask_to_refocus_page(&tab);

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,9 @@ const TEXT_X: f32 = INSET + ART + 12.0;
 const CONTROLS_WIDTH: f32 = 88.0;
 const HOVER_SEGMENTS: f32 = 40.0;
 const ART_FADE_MS: f32 = 150.0;
-pub const TICK_MS: u64 = 500;
+const MIN_SECOND_TICK_MS: u64 = 100;
+const MAX_SECOND_TICK_MS: u64 = 1000;
+const SECOND_BOUNDARY_MARGIN_MS: u64 = 15;
 pub const ART_HOVER_SCRIM: u32 = 0x0000_0080;
 
 #[derive(Clone, Copy, Debug)]
@@ -70,13 +72,20 @@ pub fn now_ms() -> f64 {
     motion_clock::now_ms() as f64
 }
 
+struct PendingTick {
+    redraw: crate::window::panes::Redraw,
+    deadline: Instant,
+    generation: u64,
+}
+
 crate::window::forget::window_state! {
-    static TICKS: HashSet<String> where player_of;
+    static TICKS: HashMap<String, PendingTick> where player_of;
     static SEEKS: HashMap<String, SeekState> where player_of;
 }
 
 thread_local! {
     static ART_SEEN: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
+    static NEXT_TICK_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn player_of(key: &str, window: &str) -> bool {
@@ -84,22 +93,118 @@ pub(crate) fn player_of(key: &str, window: &str) -> bool {
         || crate::window::forget::owns_after(key, "sidebar-player:", window)
 }
 
+fn effective_rate(rate: f64) -> Option<f64> {
+    if !rate.is_finite() || rate < 0.0 {
+        return None;
+    }
+    Some(if rate == 0.0 { 1.0 } else { rate })
+}
+
+fn tick_after(media_seconds: f64, rate: f64) -> u64 {
+    let wall_ms = ((media_seconds / rate) * 1000.0)
+        .ceil()
+        .clamp(0.0, MAX_SECOND_TICK_MS as f64) as u64;
+    wall_ms
+        .saturating_add(SECOND_BOUNDARY_MARGIN_MS)
+        .max(MIN_SECOND_TICK_MS)
+}
+
+pub fn next_elapsed_tick_ms(
+    position: f64,
+    duration: Option<f64>,
+    playback_rate: f64,
+    looping: bool,
+) -> Option<u64> {
+    if !position.is_finite() {
+        return None;
+    }
+    let rate = effective_rate(playback_rate)?;
+    let pos = position.max(0.0);
+    if let Some(limit) = duration
+        && limit > 0.0
+        && !looping
+        && pos >= limit
+    {
+        return None;
+    }
+    Some(tick_after(pos.floor() + 1.0 - pos, rate))
+}
+
+pub fn next_remaining_tick_ms(remaining: f64, playback_rate: f64, looping: bool) -> Option<u64> {
+    if !remaining.is_finite() {
+        return None;
+    }
+    let rate = effective_rate(playback_rate)?;
+    if remaining <= 0.0 {
+        return looping.then_some(MIN_SECOND_TICK_MS);
+    }
+    Some(tick_after(remaining - remaining.floor(), rate))
+}
+
+fn register_tick(
+    key: &str,
+    redraw: crate::window::panes::Redraw,
+    every: u64,
+    now: Instant,
+) -> Option<u64> {
+    let deadline = now + Duration::from_millis(every);
+    TICKS.with(|t| {
+        let mut ticks = t.borrow_mut();
+        if let Some(existing) = ticks.get_mut(key) {
+            existing.redraw = redraw;
+            if existing.deadline <= deadline {
+                return None;
+            }
+        }
+        let generation = NEXT_TICK_GEN.with(|g| {
+            let next = g.get().wrapping_add(1);
+            g.set(next);
+            next
+        });
+        ticks.insert(
+            key.to_owned(),
+            PendingTick {
+                redraw,
+                deadline,
+                generation,
+            },
+        );
+        Some(generation)
+    })
+}
+
+fn finish_tick(key: &str, generation: u64) -> Option<crate::window::panes::Redraw> {
+    TICKS.with(|t| {
+        let mut ticks = t.borrow_mut();
+        if ticks
+            .get(key)
+            .is_some_and(|pending| pending.generation == generation)
+        {
+            ticks.remove(key).map(|pending| pending.redraw)
+        } else {
+            None
+        }
+    })
+}
+
 pub fn ticker(key: String, every: u64) -> AnyElement {
+    let redraw = crate::window::panes::redraw_here();
     canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
-            let fresh = TICKS.with(|t| t.borrow_mut().insert(key.clone()));
-            if !fresh {
+            let Some(generation) = register_tick(&key, redraw, every, motion_clock::now()) else {
                 return;
-            }
+            };
             let key = key.clone();
             window
                 .spawn(cx, async move |cx| {
                     cx.background_executor()
                         .timer(Duration::from_millis(every))
                         .await;
-                    TICKS.with(|t| t.borrow_mut().remove(&key));
-                    let _ = cx.update(|window, _| window.refresh());
+                    let Some(target) = finish_tick(&key, generation) else {
+                        return;
+                    };
+                    let _ = cx.update(|window, cx| target.run(window, cx));
                 })
                 .detach();
         },
@@ -498,13 +603,38 @@ pub fn mini_player(
         let id = tab.id.clone();
         move |_: &mut Window, _: &mut App| host.media_action(id.clone(), action)
     };
+    let tick_ms = playing
+        .then(|| {
+            let now = now_ms();
+            let pos = session.now.position_at(now);
+            let elapsed = next_elapsed_tick_ms(
+                pos,
+                session.now.duration,
+                session.now.rate,
+                session.now.looping,
+            );
+            let remaining = session
+                .now
+                .duration
+                .filter(|d| d.is_finite() && *d > 0.0)
+                .and_then(|d| {
+                    next_remaining_tick_ms(d - pos, session.now.rate, session.now.looping)
+                });
+            match (elapsed, remaining) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
+        })
+        .flatten();
     Some(
         div()
             .debug_selector(|| "mini-player".into())
             .relative()
             .w(px(WIDTH))
             .h(px(HEIGHT))
-            .when(playing, |this| this.child(ticker(key.clone(), TICK_MS)))
+            .when_some(tick_ms, |this, every| {
+                this.child(ticker(key.clone(), every))
+            })
             .child(album_art(c, tab, &session, tokens, on_back))
             .child(
                 div()
@@ -812,5 +942,62 @@ mod tests {
         assert_eq!(hover_segment(0.0), 0.0125);
         assert_eq!(hover_segment(1.0), 0.9875);
         assert_eq!(hover_segment(0.5), 0.5125);
+    }
+
+    #[test]
+    fn media_ticks_align_to_displayed_second_boundaries_and_stop_at_end() {
+        assert_eq!(next_elapsed_tick_ms(12.25, None, 1.0, false), Some(765));
+        assert_eq!(next_elapsed_tick_ms(12.0, None, 1.0, false), Some(1015));
+        assert_eq!(next_elapsed_tick_ms(12.25, None, 0.0, false), Some(765));
+        assert_eq!(next_elapsed_tick_ms(12.25, None, 2.0, false), Some(390));
+        assert_eq!(next_elapsed_tick_ms(60.0, Some(60.0), 1.0, false), None);
+        assert_eq!(
+            next_elapsed_tick_ms(60.0, Some(60.0), 1.0, true),
+            Some(1015)
+        );
+        assert_eq!(
+            next_elapsed_tick_ms(12.25, None, 0.001, false),
+            Some(1015),
+            "a crawling rate still wakes once a second"
+        );
+        assert_eq!(
+            next_elapsed_tick_ms(3.5, Some(0.0), 1.0, false),
+            Some(515),
+            "position_at never clamps a zero duration, so its elapsed label keeps ticking"
+        );
+        assert_eq!(next_elapsed_tick_ms(f64::NAN, None, 1.0, false), None);
+        assert_eq!(next_elapsed_tick_ms(1.0, None, -1.0, false), None);
+
+        assert_eq!(next_remaining_tick_ms(5.75, 1.0, false), Some(765));
+        assert_eq!(next_remaining_tick_ms(5.7, 1.0, false), Some(716));
+        assert_eq!(next_remaining_tick_ms(4.985, 1.0, false), Some(1001));
+        assert_eq!(next_remaining_tick_ms(4.985, 0.0, false), Some(1001));
+        assert_eq!(next_remaining_tick_ms(4.985, 2.0, false), Some(508));
+        assert_eq!(next_remaining_tick_ms(5.0, 1.0, false), Some(100));
+        assert_eq!(next_remaining_tick_ms(0.0, 1.0, false), None);
+        assert_eq!(next_remaining_tick_ms(0.0, 1.0, true), Some(100));
+        assert_eq!(next_remaining_tick_ms(-1.0, 1.0, false), None);
+    }
+
+    #[gpui::test]
+    fn pending_media_tick_updates_its_redraw_target_across_sidebar_presentation_switch(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Marker;
+        let pane_entity = cx.new(|_| Marker);
+        let key = "sidebar-player:w-test:default:left";
+        let docked = crate::window::panes::in_pane_for_test(pane_entity.entity_id(), || {
+            crate::window::panes::redraw_here()
+        });
+        let floating = crate::window::panes::redraw_here();
+        assert_ne!(docked, floating);
+        let t0 = motion_clock::now();
+        let g1 = register_tick(key, docked, 815, t0).expect("first tick arms");
+        assert_eq!(register_tick(key, floating, 900, t0), None);
+        let g2 = register_tick(key, floating, 295, t0).expect("earlier deadline replaces pending");
+        assert_ne!(g1, g2);
+        assert_eq!(finish_tick(key, g1), None);
+        assert_eq!(finish_tick(key, g2), Some(floating));
+        assert_eq!(finish_tick(key, g2), None);
     }
 }

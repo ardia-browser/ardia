@@ -2108,3 +2108,332 @@ test("a page that focused its own video still can't play it on activation the po
     assert.equal(autoplayBlockedCount(page.env), 2, name);
   }
 });
+
+test("off-band transition bursts throttle checks while a sampled header promotes at once", () => {
+  let now = 2000;
+  let nextTimer = 0;
+  const timers = new Map();
+  const frames = [];
+  const env = loadPageScript({
+    overrides: {
+      performance: { now: () => now, timeOrigin: 0 },
+      setTimeout: (fn, ms = 0) => {
+        timers.set(++nextTimer, { fn, due: now + ms });
+        return nextTimer;
+      },
+      clearTimeout: (id) => timers.delete(id),
+      requestAnimationFrame: (fn) => frames.push(fn),
+    },
+  });
+  const advance = (ms) => {
+    const end = now + ms;
+    for (;;) {
+      for (const fn of frames.splice(0)) fn(now);
+      const due = [...timers.entries()].filter(([, t]) => t.due <= now);
+      if (!due.length && !frames.length) {
+        if (now >= end) break;
+        now = Math.min(end, now + 10);
+        continue;
+      }
+      for (const [id, t] of due) {
+        timers.delete(id);
+        t.fn();
+      }
+    }
+  };
+  const header = new env.sandbox.HTMLElement({ localName: "header" });
+  header._style = { backgroundColor: "rgb(3, 4, 31)", backgroundImage: "none", position: "sticky", opacity: "1", visibility: "visible" };
+  header.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 56, width: 1280, height: 56 });
+  env.sandbox.getComputedStyle = (el) => el._style ?? { backgroundColor: "rgb(255, 255, 255)", backgroundImage: "none", position: "static", opacity: "1", visibility: "visible", colorScheme: "normal" };
+  env.document.elementsFromPoint = () => [header, env.document.body, env.document.documentElement];
+  env.sandbox.dispatchEvent(new env.sandbox.Event("resize"));
+  advance(3500);
+
+  let badgeRectReads = 0;
+  const makeBadge = (connected = true) => {
+    const el = new env.sandbox.HTMLElement({ localName: "span" });
+    el._connected = connected;
+    el.getBoundingClientRect = () => {
+      badgeRectReads++;
+      return { left: 960, right: 980, top: 400, bottom: 420, width: 20, height: 20 };
+    };
+    return el;
+  };
+  const detached = makeBadge(false);
+  env.sandbox.dispatchEvent(new env.sandbox.Event("transitionend", { target: detached, propertyName: "opacity" }));
+  advance(50);
+  assert.equal(badgeRectReads, 0, "disconnected elements never schedule transition checks");
+
+  let flushes = 0;
+  for (let i = 0; i < 20; i++) {
+    const b = makeBadge(true);
+    const before = badgeRectReads;
+    env.sandbox.dispatchEvent(new env.sandbox.Event("transitionend", { target: b, propertyName: "opacity" }));
+    advance(50);
+    if (badgeRectReads > before) flushes++;
+  }
+  assert.ok(flushes <= 6, `off-band transition burst should throttle to <=6 checks/sec, saw ${flushes}`);
+
+  header._style = { ...header._style, backgroundColor: "rgb(26, 32, 129)" };
+  env.sandbox.dispatchEvent(new env.sandbox.Event("transitionend", { target: makeBadge(true), propertyName: "opacity" }));
+  env.sandbox.dispatchEvent(new env.sandbox.Event("transitionend", { target: header, propertyName: "background-color" }));
+  advance(120);
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "theme").at(-1).data,
+    { color: "#1A2081", source: "header" },
+    "a sampled header still promotes ahead of the miss backoff",
+  );
+});
+
+test("narrow inner chat scrollers stop scheduling theme settles and scroll-direction frames", () => {
+  const page = scrollingPage();
+  page.env.receive("scrollDirection", "true");
+  const chat = new page.env.sandbox.HTMLElement({ localName: "div" });
+  chat.clientWidth = 340;
+  chat.clientHeight = 750;
+  chat.scrollHeight = 4000;
+  chat.scrollTop = 100;
+  let rectReads = 0;
+  chat.getBoundingClientRect = () => {
+    rectReads++;
+    return { left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 };
+  };
+  page.gesture(10, 20, chat);
+  page.settle(200);
+  assert.equal(rectReads, 1, "classified once after settle");
+  assert.equal(page.framesAsked, 1, "scroll-direction checks chat once and caches it as small");
+
+  page.settle(1200);
+  const framesBefore = page.framesAsked;
+  const hitsBeforeChat = page.reads.hits;
+  for (let i = 0; i < 25; i++) {
+    page.gesture(1, 20, chat);
+    page.settle(192);
+  }
+  page.settle(1200);
+  const chatSamples = (page.reads.hits - hitsBeforeChat) / 4;
+  assert.ok(chatSamples >= 1, "an off-band scroller still resamples the band, so a header the page restyles on that scroll is caught");
+  assert.ok(chatSamples <= 7, `five seconds of chat autoscroll at 5 Hz resample at most once a second, saw ${chatSamples}`);
+  assert.ok(rectReads <= 2, `cached non-band chat is reclassified at most once per 5 s cache window, saw ${rectReads} rect reads`);
+  assert.ok(page.framesAsked - framesBefore <= 1, `cached small scroller asks for at most one direction frame per 5 s cache window, saw ${page.framesAsked - framesBefore}`);
+
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("mousedown", { isTrusted: true }));
+  chat.clientWidth = 1280;
+  chat.clientHeight = 800;
+  chat.scrollTop = 200;
+  const framesBeforeExpand = page.framesAsked;
+  page.gesture(1, 20, chat);
+  chat.scrollTop = 0;
+  page.gesture(1, -20, chat);
+  assert.ok(page.framesAsked > framesBeforeExpand, "deliberate input invalidates cached small scroller after it expands");
+  assert.equal(
+    page.scrollStates().at(-1),
+    "top",
+    "expanded scroller returning to top still notifies toolbar auto-hide",
+  );
+
+  const freshChat = new page.env.sandbox.HTMLElement({ localName: "div" });
+  freshChat.getBoundingClientRect = () => ({ left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 });
+  page.gesture(10, 40, page.env.document);
+  const hitsBefore = page.reads.hits;
+  page.gesture(2, 20, freshChat);
+  page.settle(200);
+  assert.equal(page.reads.hits, hitsBefore + 4, "an unclassified inner scroll never drops a pending page scroll settle");
+
+  const centeredFeed = new page.env.sandbox.HTMLElement({ localName: "main" });
+  centeredFeed.getBoundingClientRect = () => ({ left: 100, right: 1180, top: 0, bottom: 800, width: 1080, height: 800 });
+  const chatTwo = new page.env.sandbox.HTMLElement({ localName: "div" });
+  chatTwo.getBoundingClientRect = () => ({ left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 });
+  const hitsBeforeCentered = page.reads.hits;
+  page.gesture(1, 10, centeredFeed);
+  page.gesture(1, 20, chatTwo);
+  page.settle(200);
+  assert.equal(page.reads.hits, hitsBeforeCentered + 4, "a centered scroller covering interior probes still samples even when an unclassified chat scrolls before settle");
+
+  const chatThree = new page.env.sandbox.HTMLElement({ localName: "div" });
+  chatThree.getBoundingClientRect = () => ({ left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 });
+  const hitsBeforeClassified = page.reads.hits;
+  page.gesture(1, 10, centeredFeed);
+  page.gesture(1, 20, chatThree);
+  page.settle(200);
+  assert.equal(page.reads.hits, hitsBeforeClassified + 4, "a classified inner feed still samples when an unclassified chat autoscrolls before settle");
+
+  const dismissed = bandPage({ page: "rgb(255, 255, 255)" });
+  const banner = dismissed.band({ height: 56, background: "rgb(3, 4, 31)", position: "fixed" });
+  assert.deepEqual(dismissed.resample(), { color: "#03041F", source: "header" });
+  dismissed.env.flushTimers();
+  dismissed.env.runIdle();
+  dismissed.env.runFrames();
+  banner.getBoundingClientRect = () => ({ left: 0, right: 1280, top: -100, bottom: -44, width: 1280, height: 56 });
+  Object.defineProperty(banner, "isConnected", { configurable: true, get: () => false });
+  dismissed.env.sandbox.dispatchEvent(new dismissed.env.sandbox.Event("transitionend", { propertyName: "opacity", target: banner }));
+  dismissed.env.flushTimers();
+  dismissed.env.runFrames();
+  dismissed.env.flushTimers();
+  assert.deepEqual(
+    dismissed.themes().at(-1),
+    { color: "#FFFFFF", source: "background" },
+    "dismissing a previously sampled banner that disconnects before transitionend must still resample the toolbar tint",
+  );
+
+  const hidingModalPage = bandPage({ page: "rgb(255, 255, 255)" });
+  const modal = hidingModalPage.band({ height: 300, background: "rgb(180, 20, 20)", position: "fixed" });
+  assert.deepEqual(hidingModalPage.resample(), { color: "#B41414", source: "header" });
+  hidingModalPage.env.flushTimers();
+  hidingModalPage.env.runIdle();
+  hidingModalPage.env.runFrames();
+  hidingModalPage.env.sandbox.dispatchEvent(new hidingModalPage.env.sandbox.Event("scroll", { target: modal }));
+  modal.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+  hidingModalPage.env.flushTimers();
+  hidingModalPage.env.runFrames();
+  hidingModalPage.env.flushTimers();
+  assert.deepEqual(
+    hidingModalPage.themes().at(-1),
+    { color: "#FFFFFF", source: "background" },
+    "hiding a previously sampled scrollable modal before scroll settle must still resample the toolbar tint",
+  );
+
+  const slidingPage = bandPage({ page: "rgb(255, 255, 255)" });
+  const sheet = new slidingPage.env.sandbox.HTMLElement({ localName: "div" });
+  let sheetTop = 50;
+  sheet.getBoundingClientRect = () => ({ left: 0, right: 1280, top: sheetTop, bottom: sheetTop + 400, width: 1280, height: 400 });
+  const slideContent = slidingPage.band({ height: 60, background: "rgb(190, 20, 20)", position: "fixed" });
+  let contentInBand = false;
+  slideContent._parentElement = sheet;
+  slideContent.getBoundingClientRect = () =>
+    contentInBand
+      ? { left: 0, right: 1280, top: 0, bottom: 60, width: 1280, height: 60 }
+      : { left: 0, right: 1280, top: 50, bottom: 110, width: 1280, height: 60 };
+  slidingPage.resample();
+  slidingPage.env.flushTimers();
+  slidingPage.env.runIdle();
+  slidingPage.env.runFrames();
+  slidingPage.env.sandbox.dispatchEvent(new slidingPage.env.sandbox.Event("scroll", { target: sheet }));
+  slidingPage.env.flushTimers();
+  sheetTop = 0;
+  contentInBand = true;
+  slidingPage.env.sandbox.dispatchEvent(new slidingPage.env.sandbox.Event("transitionend", { propertyName: "transform", target: sheet }));
+  slidingPage.env.flushTimers();
+  slidingPage.env.runFrames();
+  slidingPage.env.flushTimers();
+  assert.deepEqual(slidingPage.themes().at(-1), { color: "#BE1414", source: "header" });
+  slideContent._style = { ...slideContent._style, backgroundColor: "rgb(20, 60, 200)" };
+  slidingPage.env.sandbox.dispatchEvent(new slidingPage.env.sandbox.Event("scroll", { target: sheet }));
+  slidingPage.env.flushTimers();
+  slidingPage.env.runFrames();
+  slidingPage.env.flushTimers();
+  assert.deepEqual(
+    slidingPage.themes().at(-1),
+    { color: "#143CC8", source: "header" },
+    "sampling a scroller after it moves into the band invalidates its prior non-band classification",
+  );
+});
+
+test("a sampled modal that collapses on its first scroll still resamples the toolbar tint", () => {
+  const page = bandPage();
+  const modal = new page.env.sandbox.HTMLElement({ localName: "div" });
+  modal.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 800, width: 1280, height: 800 });
+  const panel = page.band({ height: 300, background: "rgb(3, 4, 31)", position: "fixed", parent: modal });
+  modal.contains = (el) => el === modal || el.parentElement === modal;
+  assert.deepEqual(page.resample(), { color: "#03041F", source: "header" });
+  page.env.flushTimers();
+  page.env.runIdle();
+  page.env.runFrames();
+
+  const collapsed = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+  modal.getBoundingClientRect = collapsed;
+  panel.getBoundingClientRect = collapsed;
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: modal }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(
+    page.themes().at(-1),
+    { color: "#FFFFFF", source: "background" },
+    "a scroller holding the sampled band resamples even when it has no box left at settle",
+  );
+});
+
+test("sampling a band inside a scroller cached as off-band lets its next scroll resample", () => {
+  const page = bandPage();
+  const feed = new page.env.sandbox.HTMLElement({ localName: "div" });
+  let feedTop = 50;
+  feed.getBoundingClientRect = () => ({ left: 0, right: 1280, top: feedTop, bottom: 800, width: 1280, height: 800 - feedTop });
+  feed.contains = (el) => el === feed || el.parentElement === feed;
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" });
+  page.env.flushTimers();
+  page.env.runIdle();
+  page.env.runFrames();
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: feed }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+
+  feedTop = 0;
+  const inner = page.band({ height: 64, background: "rgb(3, 4, 31)", parent: feed });
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { propertyName: "top", target: feed }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#03041F", source: "header" });
+
+  inner._style = { ...inner._style, backgroundColor: "rgb(26, 32, 129)" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: feed }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(
+    page.themes().at(-1),
+    { color: "#1A2081", source: "header" },
+    "the scroller's off-band verdict is dropped once a sample finds band content inside it",
+  );
+});
+
+test("a header restyled by an off-band inner scroll without a transition still retints the toolbar", () => {
+  const page = bandPage();
+  const header = page.band({ height: 56, background: "rgb(255, 255, 255)", position: "fixed" });
+  const main = new page.env.sandbox.HTMLElement({ localName: "main" });
+  main.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 56, bottom: 800, width: 1280, height: 744 });
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" });
+  page.env.flushTimers();
+  page.env.runIdle();
+  page.env.runFrames();
+
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: main }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  header._style = { ...header._style, backgroundColor: "rgb(3, 4, 31)" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("scroll", { target: main }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(
+    page.themes().at(-1),
+    { color: "#03041F", source: "header" },
+    "an app shell's header that turns solid when its main scroller scrolls retints within the off-band resample gap",
+  );
+});
+
+test("a pane cached as small is measured again on the next wheel gesture after it grows, never within one", () => {
+  const page = scrollingPage();
+  page.env.receive("scrollDirection", "true");
+  const pane = new page.env.sandbox.HTMLElement({ localName: "div" });
+  pane.clientWidth = 340;
+  pane.clientHeight = 750;
+  pane.scrollHeight = 4000;
+  pane.scrollTop = 0;
+  pane.getBoundingClientRect = () => ({ left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 });
+  page.gesture(5, 20, pane);
+  const framesFirst = page.framesAsked;
+  assert.equal(framesFirst, 1, "the narrow pane is measured once and cached as small");
+  page.gesture(20, 20, pane);
+  assert.equal(page.framesAsked, framesFirst, "wheeling on inside one gesture asks for no frames, so the narrow chat hot path stays layout-free");
+
+  page.settle(400);
+  pane.clientWidth = 1280;
+  pane.clientHeight = 800;
+  const framesBefore = page.framesAsked;
+  page.gesture(3, 20, pane);
+  assert.ok(page.framesAsked > framesBefore, "a new wheel gesture measures the grown pane again instead of dropping its scrolls for 5 s");
+});

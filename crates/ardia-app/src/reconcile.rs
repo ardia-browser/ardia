@@ -2940,6 +2940,7 @@ impl AppCoordinator {
         if share_idle {
             crate::screen_capture::clear_thumbs();
         }
+        self.clear_recorded_visit(tab);
         if engine_tab.is_some() {
             self.clear_page_media(tab);
             self.drop_page_requests(tab, false);

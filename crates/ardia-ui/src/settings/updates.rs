@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
-use crate::host::{SwitchPhase, UpdateChannel, UpdaterState};
+use crate::host::{PendingUpdate, SwitchPhase, UpdateChannel, UpdaterState};
 use crate::msg::Msg;
 use crate::primitives::controls::{PushButton, Segmented, Toggle, spinner};
 use crate::scale::px;
@@ -26,6 +26,7 @@ pub struct CheckNow {
     pub checking: bool,
     pub disabled: bool,
     pub pressable: bool,
+    pub installs: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,21 +70,30 @@ pub fn busy(state: Option<&UpdaterState>) -> bool {
         )
 }
 
-pub fn under_way(state: Option<&UpdaterState>) -> bool {
+pub fn under_way(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) -> bool {
     matches!(
         state
             .and_then(|state| state.switch_check.as_ref())
             .map(|check| check.phase),
         Some(SwitchPhase::Downloading | SwitchPhase::Installing)
-    )
+    ) || state.is_some_and(|state| installing(state, pending))
 }
 
-pub fn check_now(state: Option<&UpdaterState>) -> CheckNow {
+fn installing(state: &UpdaterState, pending: Option<&PendingUpdate>) -> bool {
+    let checking = matches!(
+        state.switch_check.as_ref().map(|check| check.phase),
+        Some(SwitchPhase::Waiting | SwitchPhase::Checking)
+    );
+    pending.is_some() && !state.can_check && state.session_in_progress && !checking
+}
+
+pub fn check_now(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) -> CheckNow {
     let idle = CheckNow {
         title: "Check Now",
         checking: false,
         disabled: false,
         pressable: true,
+        installs: false,
     };
     let Some(state) = state.filter(|state| state.configured) else {
         return match state {
@@ -105,10 +115,28 @@ pub fn check_now(state: Option<&UpdaterState>) -> CheckNow {
             checking: true,
             disabled: false,
             pressable: false,
+            installs: false,
         },
         Some(SwitchPhase::Waiting | SwitchPhase::Checking) => CheckNow {
             title: "Checking…",
             checking: true,
+            ..idle
+        },
+        _ if installing(state, pending) => CheckNow {
+            title: "Updating…",
+            checking: true,
+            disabled: false,
+            pressable: false,
+            installs: false,
+        },
+        _ if pending.is_some_and(|pending| pending.downloaded) => CheckNow {
+            title: "Restart to Update",
+            installs: true,
+            ..idle
+        },
+        _ if pending.is_some() => CheckNow {
+            title: "Update Now",
+            installs: true,
             ..idle
         },
         _ if !state.can_check && state.session_in_progress => CheckNow {
@@ -116,6 +144,7 @@ pub fn check_now(state: Option<&UpdaterState>) -> CheckNow {
             checking: true,
             disabled: false,
             pressable: false,
+            installs: false,
         },
         _ if state.can_check => idle,
         _ => CheckNow {
@@ -250,10 +279,12 @@ pub fn channel_picker(view: &SettingsWindowView) -> AnyElement {
 
 pub fn check_now_control(view: &SettingsWindowView) -> Option<AnyElement> {
     let state = view.host.updater()?;
-    let control = check_now(Some(&state));
+    let control = check_now(Some(&state), view.host.pending_update().as_ref());
+    let action = if control.installs { "install" } else { "check" };
     let p = view.look.p;
     Some(
         div()
+            .debug_selector(move || format!("updates-check-now:{action}"))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -264,7 +295,7 @@ pub fn check_now_control(view: &SettingsWindowView) -> Option<AnyElement> {
                 PushButton::new("updates-check-now", control.title, &p)
                     .disabled(control.disabled)
                     .when(control.pressable, |button| {
-                        button.on_click(view.emit.click(command("check")))
+                        button.on_click(view.emit.click(command(action)))
                     }),
             )
             .into_any_element(),
@@ -316,9 +347,16 @@ pub fn run(view: &mut SettingsWindowView, command: &str, cx: &mut Context<Settin
                 follow(cx, true);
             }
         }
-        "check" if check_now(Some(&state)).pressable => {
-            view.host.update_command(crate::host::UpdateCommand::Check);
-            follow(cx, false);
+        "check" | "install" => {
+            let control = check_now(Some(&state), view.host.pending_update().as_ref());
+            if control.pressable && control.installs == (action == "install") {
+                view.host.update_command(if control.installs {
+                    crate::host::UpdateCommand::Install
+                } else {
+                    crate::host::UpdateCommand::Check
+                });
+                follow(cx, false);
+            }
         }
         _ => {}
     }
@@ -329,13 +367,13 @@ pub fn follow(cx: &mut Context<SettingsWindowView>, switched: bool) {
     cx.spawn(async move |this, cx| {
         let started = Instant::now();
         loop {
-            let Ok(state) = this.update(cx, |view, cx| {
+            let Ok((state, pending)) = this.update(cx, |view, cx| {
                 cx.notify();
-                view.host.updater()
+                (view.host.updater(), view.host.pending_update())
             }) else {
                 return;
             };
-            let updating = under_way(state.as_ref());
+            let updating = under_way(state.as_ref(), pending.as_ref());
             let limit = if updating {
                 FOLLOW_UPDATE_FOR
             } else {
@@ -411,14 +449,14 @@ mod tests {
 
     #[test]
     fn check_now_titles_follow_the_old_update_status() {
-        assert_eq!(check_now(None).title, "Check Now");
+        assert_eq!(check_now(None, None).title, "Check Now");
         let unset = UpdaterState {
             configured: false,
             ..state()
         };
-        let unset_check = check_now(Some(&unset));
+        let unset_check = check_now(Some(&unset), None);
         if EXPLAINS_NOT_SET_UP {
-            assert_eq!(unset_check, check_now(None));
+            assert_eq!(unset_check, check_now(None, None));
         } else {
             assert_eq!(
                 (
@@ -430,28 +468,89 @@ mod tests {
             );
         }
         assert_eq!(
-            check_now(Some(&with_phase(SwitchPhase::Ready, None))).title,
+            check_now(Some(&with_phase(SwitchPhase::Ready, None)), None).title,
             "Restart to Update"
         );
-        let updating = check_now(Some(&with_phase(SwitchPhase::Downloading, None)));
+        let updating = check_now(Some(&with_phase(SwitchPhase::Downloading, None)), None);
         assert_eq!(
             (updating.title, updating.checking, updating.pressable),
             ("Updating…", true, false)
         );
-        let checking = check_now(Some(&with_phase(SwitchPhase::Checking, None)));
+        let checking = check_now(Some(&with_phase(SwitchPhase::Checking, None)), None);
         assert_eq!((checking.title, checking.pressable), ("Checking…", true));
         let session = UpdaterState {
             can_check: false,
             session_in_progress: true,
             ..state()
         };
-        assert!(!check_now(Some(&session)).pressable);
+        assert!(!check_now(Some(&session), None).pressable);
         let blocked = UpdaterState {
             can_check: false,
             ..state()
         };
-        let blocked = check_now(Some(&blocked));
+        let blocked = check_now(Some(&blocked), None);
         assert_eq!((blocked.title, blocked.disabled), ("Check Now", true));
+    }
+
+    #[test]
+    fn check_now_becomes_the_update_button_while_an_update_waits() {
+        let found = with_phase(SwitchPhase::Found, Some("0.4.0"));
+        let available = PendingUpdate {
+            version: "0.4.0".into(),
+            downloaded: false,
+        };
+        let downloaded = PendingUpdate {
+            downloaded: true,
+            ..available.clone()
+        };
+        let offer = check_now(Some(&found), Some(&available));
+        assert_eq!(
+            (offer.title, offer.pressable, offer.installs),
+            ("Update Now", true, true)
+        );
+        let ready = check_now(Some(&state()), Some(&downloaded));
+        assert_eq!(
+            (ready.title, ready.pressable, ready.installs),
+            ("Restart to Update", true, true)
+        );
+        let installing = UpdaterState {
+            can_check: false,
+            session_in_progress: true,
+            ..state()
+        };
+        let installing = check_now(Some(&installing), Some(&downloaded));
+        assert_eq!(
+            (
+                installing.title,
+                installing.checking,
+                installing.pressable,
+                installing.installs
+            ),
+            ("Updating…", true, false, false)
+        );
+        let rechecking = check_now(
+            Some(&with_phase(SwitchPhase::Checking, None)),
+            Some(&downloaded),
+        );
+        assert_eq!(
+            (rechecking.title, rechecking.installs),
+            ("Checking…", false)
+        );
+        assert!(!check_now(Some(&state()), None).installs);
+        let busy = UpdaterState {
+            can_check: false,
+            session_in_progress: true,
+            ..state()
+        };
+        assert!(under_way(Some(&busy), Some(&downloaded)));
+        assert!(!under_way(Some(&busy), None));
+        let switching = UpdaterState {
+            can_check: false,
+            session_in_progress: true,
+            ..with_phase(SwitchPhase::Checking, None)
+        };
+        assert!(!under_way(Some(&switching), Some(&available)));
+        assert!(!under_way(Some(&state()), Some(&downloaded)));
     }
 
     #[test]
@@ -528,6 +627,9 @@ mod tests {
         assert!(last_check_line(Some(1_700_000_000_000.0)).starts_with("Last checked "));
         assert!(busy(Some(&with_phase(SwitchPhase::Checking, None))));
         assert!(!busy(Some(&state())));
-        assert!(under_way(Some(&with_phase(SwitchPhase::Installing, None))));
+        assert!(under_way(
+            Some(&with_phase(SwitchPhase::Installing, None)),
+            None
+        ));
     }
 }

@@ -43,6 +43,7 @@ fn interrupted_close_keeps_the_strip_chip_in_place(cx: &mut TestAppContext) {
     };
     let center = chip(cx, &b).center();
     hover(&browser, cx, center);
+    browser.settle_strip(cx);
     browser.click(cx, selector("strip-close", &b));
     browser.redraw(cx);
     motion_clock::advance(strip_motion::SLIDE / 2);

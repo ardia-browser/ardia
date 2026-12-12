@@ -12,6 +12,9 @@ valid:
   - "impl B { fn f(&self, k: u64) { if let Some(x) = self.map.lock().get(&k).cloned() { log(Some(x)); } } }"
   - "fn f(me: &B, external: Option<fn(u64)>) { if let Some(hook) = external && let Some(x) = me.map.lock().get(&0).cloned() { hook(x); } }"
   - "fn f(me: &B, hook: fn()) { if let Some(hook) = me.hook.lock().as_ref() { let _ = hook; } else { hook(); } }"
+  - "fn f(me: &B, external: fn()) { if let Some(hook) = me.hook.lock().as_ref() { let hook = external; hook(); } }"
+  - "fn f(me: &B) { let later = if let Some(hook) = me.hook.lock().clone() { Some(move || hook()) } else { None }; if let Some(later) = later { later(); } }"
+  - "fn f(me: &B, external: Option<fn()>) { match me.hook.lock().as_ref() { Some(_) => match external { Some(hook) => hook(), None => {} }, None => {} } }"
 invalid:
   - "impl B { fn f(&self, k: u64) { if let Some(e) = self.bridge.lock().map.get(&k).cloned() { self.notify(e); } } }"
   - "impl B { fn f(&self) { while let Some(job) = self.queue.lock().pop_front() { self.run(job); } } }"
@@ -28,3 +31,4 @@ invalid:
   - "fn f(me: &B) { if let Some(x) = me.map.lock().get(&0).cloned() && let Some(hook) = me.hook.lock().as_ref() { hook(x); } }"
   - "fn f(me: &B) { if let Some((n, hook)) = me.hook.lock().as_ref() { hook(*n); } }"
   - "fn f(me: &B) { match me.hook.lock().as_ref() { Some((n, hook)) => hook(*n), None => {} } }"
+  - "fn f(me: &B) { if let Some(hook) = me.hook.lock().as_ref() { if me.ready { hook(); } } }"

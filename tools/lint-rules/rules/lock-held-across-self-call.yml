@@ -108,8 +108,19 @@ rule:
             kind: identifier
             regex: ^[a-z_][a-z0-9_]*$
             pattern: $ITEM
+        - not:
+            inside:
+              stopBy:
+                kind: block
+              follows:
+                stopBy: end
+                kind: let_declaration
+                has:
+                  field: pattern
+                  matches: binds-item
         - inside:
-            stopBy: end
+            stopBy:
+              kind: closure_expression
             any:
               - kind: block
                 inside:
@@ -131,8 +142,9 @@ rule:
                       field: pattern
                       matches: binds-item
                   - inside:
-                      stopBy: end
-                      kind: match_expression
-                      has:
-                        field: value
-                        matches: scrutinee-locks
+                      kind: match_block
+                      inside:
+                        kind: match_expression
+                        has:
+                          field: value
+                          matches: scrutinee-locks

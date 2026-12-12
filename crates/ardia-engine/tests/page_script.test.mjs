@@ -2030,8 +2030,9 @@ test("a page faking a mouse-caused focus after load can't start its video, even 
 });
 
 test("a press on the controls of a video the page already focused plays it, though no focus or press event reaches the page", () => {
-  const { env, video } = autoplayPage();
+  const { env, clock, video } = autoplayPage();
   focusedByPage(env, video);
+  clock.now += 2000;
   pointerEvent(env, "pointerover", video);
   pointerEvent(env, "pointermove", video);
 
@@ -2044,6 +2045,14 @@ test("a press on the controls of a video the page already focused plays it, thou
 
 test("a page that focused its own video still can't play it on activation the pointer over it didn't start", async () => {
   const cases = {
+    "the opening click's activation, restored just after the pointer settled at load": ({ env, clock, video }) => {
+      focusedByPage(env, video);
+      clock.now += 5;
+      pointerEvent(env, "pointerover", video);
+      pointerEvent(env, "pointermove", video);
+      clock.now += 5;
+      env.setUserActive(true);
+    },
     "the opening click's activation": ({ env, video }) => {
       env.setUserActive(true);
       focusedByPage(env, video);

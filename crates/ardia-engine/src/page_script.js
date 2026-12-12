@@ -443,7 +443,7 @@
           quietOverFocusMoves = -1;
           hoveredMedia = mediaTarget(e);
         } else if (apply(eventTargetGet, e, []) !== hoveredMedia) return;
-        if (hoveredMedia && !isActive()) quietOverFocusMoves = focusMoves;
+        if (hoveredMedia && !isActive() && now() - startedAt >= INHERITED_ACTIVATION_WINDOW_MS) quietOverFocusMoves = focusMoves;
       });
       let watchingPointer = false;
       const watchPointer = () => {

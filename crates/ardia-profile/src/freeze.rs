@@ -407,6 +407,7 @@ impl WatchCore {
     }
 
     fn busy_ended(&self, at_ns: u64, backend: Option<&dyn WatchBackend>) {
+        fence(Ordering::SeqCst);
         let prev = self.last_end_ns.swap(at_ns, Ordering::Relaxed);
         let in_burst = prev != 0 && at_ns >= prev && at_ns - prev < BURST_GAP_NS;
         if in_burst {
@@ -426,14 +427,27 @@ impl WatchCore {
     }
 
     #[cfg(any(target_os = "macos", test))]
-    fn arm_wait(&self, delay_ns: u64, stopping: &AtomicBool, backend: &dyn WatchBackend) -> bool {
+    fn arm_wait(
+        &self,
+        delay_ns: u64,
+        stretch: u64,
+        busy_since: &AtomicU64,
+        stopping: &AtomicBool,
+        backend: &dyn WatchBackend,
+    ) -> Armed {
         if stopping.load(Ordering::SeqCst) {
-            return false;
+            return Armed::Failed;
         }
         if !backend.arm_timer(delay_ns) {
-            return false;
+            return Armed::Failed;
         }
         self.state.store(STATE_ARMED, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
+        if busy_since.load(Ordering::SeqCst) != stretch {
+            backend.disarm_timer();
+            self.state.store(STATE_AWAKE, Ordering::SeqCst);
+            return Armed::Stale;
+        }
         if stopping.load(Ordering::SeqCst) && backend.disarm_timer() {
             let _ = self.state.compare_exchange(
                 STATE_ARMED,
@@ -441,9 +455,9 @@ impl WatchCore {
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             );
-            return false;
+            return Armed::Failed;
         }
-        true
+        Armed::Waiting
     }
 
     fn disarm(&self, done: u64, busy_since: &AtomicU64) -> bool {
@@ -671,9 +685,26 @@ pub(crate) fn busy_ended(at_ns: u64) {
     CORE.busy_ended(at_ns, active_backend());
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Armed {
+    Waiting,
+    Stale,
+    Failed,
+}
+
+#[cfg(any(target_os = "macos", test))]
+static TURNED_FOR_NS: AtomicU64 = AtomicU64::new(0);
+
 #[cfg(target_os = "macos")]
-pub(crate) fn arm_wait(delay_ns: u64, kq: &WatchKq) -> bool {
-    CORE.arm_wait(delay_ns, &crate::STOPPING, kq)
+pub(crate) fn arm_wait(delay_ns: u64, kq: &WatchKq) -> Armed {
+    CORE.arm_wait(
+        delay_ns,
+        TURNED_FOR_NS.load(Ordering::SeqCst),
+        &BUSY_SINCE_NS,
+        &crate::STOPPING,
+        kq,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -701,6 +732,7 @@ pub(crate) enum Wait {
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
     let since = BUSY_SINCE_NS.load(Ordering::SeqCst);
+    TURNED_FOR_NS.store(since, Ordering::SeqCst);
     if since == 0 {
         return Wait::Idle(0);
     }
@@ -1762,7 +1794,16 @@ mod tests {
         busy.store(1_000 * MS, Ordering::SeqCst);
         core.busy_began(1_000 * MS, 1_000 * MS, &stopping, Some(&backend), None);
         core.mark_awake();
-        assert!(core.arm_wait(LIVE_HANG_NS - 600 * MS, &stopping, &backend));
+        assert_eq!(
+            core.arm_wait(
+                LIVE_HANG_NS - 600 * MS,
+                1_000 * MS,
+                &busy,
+                &stopping,
+                &backend
+            ),
+            Armed::Waiting
+        );
         assert_eq!(
             backend.last_arm_ns.load(Ordering::SeqCst),
             LIVE_HANG_NS - 600 * MS
@@ -1782,6 +1823,50 @@ mod tests {
             backend.last_arm_ns.load(Ordering::SeqCst),
             MARK_NS,
             "the next stretch is sampled from its own 400 ms mark"
+        );
+    }
+
+    #[test]
+    fn a_wait_armed_after_its_stretch_changed_never_sleeps_on_the_old_deadline() {
+        let core = WatchCore::new();
+        let stopping = AtomicBool::new(false);
+        let backend = MockBackend::new();
+        let busy = AtomicU64::new(0);
+
+        busy.store(1_000 * MS, Ordering::SeqCst);
+        core.busy_began(1_000 * MS, 1_000 * MS, &stopping, Some(&backend), None);
+        core.mark_awake();
+
+        busy.store(0, Ordering::SeqCst);
+        core.busy_ended(1_800 * MS, Some(&backend));
+        busy.store(2_000 * MS, Ordering::SeqCst);
+        core.busy_began(2_000 * MS, 2_000 * MS, &stopping, Some(&backend), None);
+        assert_eq!(
+            backend.arms.load(Ordering::SeqCst),
+            1,
+            "with the watchdog awake, the next stretch arms nothing"
+        );
+
+        let disarms = backend.disarms.load(Ordering::SeqCst);
+        assert_eq!(
+            core.arm_wait(
+                LIVE_HANG_NS - 600 * MS,
+                1_000 * MS,
+                &busy,
+                &stopping,
+                &backend
+            ),
+            Armed::Stale,
+            "a ten second wait for a stretch that already ended is dropped"
+        );
+        assert_eq!(backend.disarms.load(Ordering::SeqCst), disarms + 1);
+        assert!(core.is_armed(), "the watchdog stays awake to look again");
+
+        busy.store(0, Ordering::SeqCst);
+        assert_eq!(
+            core.arm_wait(MARK_NS, 2_000 * MS, &busy, &stopping, &backend),
+            Armed::Stale,
+            "the same holds when the main thread went idle in between"
         );
     }
 
@@ -1815,7 +1900,10 @@ mod tests {
         core.busy_began(3_100 * MS, 3_100 * MS, &stopping, Some(&backend), None);
         assert_eq!(backend.arms.load(Ordering::SeqCst), arms_before);
         assert!(!core.is_armed());
-        assert!(!core.arm_wait(MARK_NS, &stopping, &backend));
+        assert_eq!(
+            core.arm_wait(MARK_NS, 0, &busy, &stopping, &backend),
+            Armed::Failed
+        );
     }
 
     #[cfg(target_os = "macos")]

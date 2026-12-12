@@ -113,24 +113,8 @@ pub fn take_freeze_raw(fields: &mut Map<String, Value>) -> Map<String, Value> {
     raw
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FreezeRoute {
-    pub locks: crate::telemetry_events::ContextLocks,
-    pub sends_now: bool,
-}
-
-impl FreezeRoute {
-    pub fn of(fields: &Map<String, Value>) -> Self {
-        let ongoing = fields.get("freeze_ongoing").and_then(Value::as_bool) == Some(true);
-        FreezeRoute {
-            locks: if ongoing {
-                crate::telemetry_events::ContextLocks::SkipHeld
-            } else {
-                crate::telemetry_events::ContextLocks::Wait
-            },
-            sends_now: ongoing,
-        }
-    }
+pub fn freeze_sends_now(fields: &Map<String, Value>) -> bool {
+    fields.get("freeze_ongoing").and_then(Value::as_bool) == Some(true)
 }
 
 fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
@@ -142,10 +126,10 @@ fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
     }
     match event {
         "app_freeze" => {
-            let route = FreezeRoute::of(&fields);
-            crate::telemetry_events::freeze_context(&mut fields, route.locks);
+            let sends_now = freeze_sends_now(&fields);
+            crate::telemetry_events::freeze_context(&mut fields);
             let raw = take_freeze_raw(&mut fields);
-            if route.sends_now {
+            if sends_now {
                 ardia_telemetry::capture_raw_now_for(event, fields, raw, Some(&gathered));
             } else {
                 ardia_telemetry::capture_raw_for(event, fields, raw, Some(&gathered));
@@ -194,39 +178,20 @@ mod tests {
     }
 
     #[test]
-    fn a_freeze_still_running_is_sent_at_once_without_waiting_on_the_main_threads_locks() {
-        use crate::telemetry_events::ContextLocks;
-        let live = ardia_profile::report::freeze_event(
-            &ardia_profile::Hang {
-                at_ns: 1,
-                us: 10_000_000,
-                ongoing: true,
-                ..ardia_profile::Hang::default()
-            },
-            Duration::from_secs(60),
-        );
-        assert_eq!(
-            FreezeRoute::of(&live),
-            FreezeRoute {
-                locks: ContextLocks::SkipHeld,
-                sends_now: true
-            }
-        );
-        let ended = ardia_profile::report::freeze_event(
-            &ardia_profile::Hang {
-                at_ns: 1,
-                us: 600_000,
-                ..ardia_profile::Hang::default()
-            },
-            Duration::from_secs(60),
-        );
-        assert_eq!(
-            FreezeRoute::of(&ended),
-            FreezeRoute {
-                locks: ContextLocks::Wait,
-                sends_now: false
-            }
-        );
+    fn only_a_freeze_still_running_is_sent_at_once() {
+        let event = |us, ongoing| {
+            ardia_profile::report::freeze_event(
+                &ardia_profile::Hang {
+                    at_ns: 1,
+                    us,
+                    ongoing,
+                    ..ardia_profile::Hang::default()
+                },
+                Duration::from_secs(60),
+            )
+        };
+        assert!(freeze_sends_now(&event(10_000_000, true)));
+        assert!(!freeze_sends_now(&event(600_000, false)));
     }
 
     #[test]

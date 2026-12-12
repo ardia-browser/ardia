@@ -1,3 +1,4 @@
+use crate::content::held_viewport::HeldPageSpans;
 use crate::window::caption_buttons::WindowFrame;
 use ardia_state::model::EffectiveLayout;
 use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
@@ -72,10 +73,7 @@ pub struct ChromeLayout {
     pub header: f32,
     pub first_row_top: f32,
     pub card: Rect,
-    pub(crate) undocked_card_width: f32,
-    pub(crate) unpaneled_card_x: f32,
-    pub(crate) unpaneled_card_width: f32,
-    pub(crate) undocked_unpaneled_card_width: f32,
+    pub(crate) held: HeldPageSpans,
     pub toolbar: f32,
     pub toolbar_row: f32,
     pub custom_bar: bool,
@@ -88,8 +86,6 @@ pub struct ChromeLayout {
     pub peek: Option<Rect>,
     pub edge_band: f32,
     pub resize: Option<Rect>,
-    pub(crate) dock_left_room: f32,
-    pub(crate) unpaneled_dock_left_room: f32,
 }
 
 pub const DOCK_ROOM_SHARE: f32 = 0.6;
@@ -115,7 +111,7 @@ impl ChromeLayout {
                 .max(crate::window::caption_buttons::corner_floor());
         }
         self.card.w = narrowed;
-        self.undocked_card_width = (self.undocked_card_width - undocked_room).max(0.0);
+        self.held.reserve_side_panel(undocked_room);
     }
 
     fn reserve_dock_room_with_side_room(
@@ -142,20 +138,12 @@ impl ChromeLayout {
             }
         };
         let drop_empty = |extent: f32| if extent > gap { extent } else { 0.0 };
-        let fit_pair = |rooms: [f32; 2], span: f32| {
-            let [first, second] = fit(rooms, span);
-            [drop_empty(first), drop_empty(second)]
-        };
         let card = self.card;
-        let horizontal = [room(sizes[0]), room(sizes[1])];
-        let side = side_room.max(0.0);
-        let [left, right] = fit_pair(horizontal, (card.w - side).max(0.0));
-        let [top, bottom] = fit_pair([room(sizes[2]), room(sizes[3])], card.h);
-        let [undocked_left, undocked_right] =
-            fit_pair(horizontal, (self.undocked_card_width - side).max(0.0));
-        let [unpaneled_left, unpaneled_right] = fit_pair(horizontal, self.unpaneled_card_width);
-        let [undocked_unpaneled_left, undocked_unpaneled_right] =
-            fit_pair(horizontal, self.undocked_unpaneled_card_width);
+        let horizontal_span = (card.w - side_room.max(0.0)).max(0.0);
+        let [left, right] = fit([room(sizes[0]), room(sizes[1])], horizontal_span);
+        let [left, right] = [drop_empty(left), drop_empty(right)];
+        let [top, bottom] = fit([room(sizes[2]), room(sizes[3])], card.h);
+        let [top, bottom] = [drop_empty(top), drop_empty(bottom)];
         let inner_x = card.x + left;
         let inner_w = (card.w - left - right).max(0.0);
         let rail = |extent: f32| (extent - gap).max(0.0);
@@ -173,17 +161,11 @@ impl ChromeLayout {
             inner_w,
             (card.h - top - bottom).max(0.0),
         );
-        self.undocked_card_width =
-            (self.undocked_card_width - undocked_left - undocked_right).max(0.0);
-        self.dock_left_room += undocked_left;
-        self.unpaneled_card_x += unpaneled_left;
-        self.unpaneled_card_width =
-            (self.unpaneled_card_width - unpaneled_left - unpaneled_right).max(0.0);
-        self.undocked_unpaneled_card_width = (self.undocked_unpaneled_card_width
-            - undocked_unpaneled_left
-            - undocked_unpaneled_right)
-            .max(0.0);
-        self.unpaneled_dock_left_room += undocked_unpaneled_left;
+        let fit_h = |span| {
+            let [l, r] = fit([room(sizes[0]), room(sizes[1])], span);
+            [drop_empty(l), drop_empty(r)]
+        };
+        self.held.reserve_docks(side_room.max(0.0), fit_h);
         rects
     }
 
@@ -199,7 +181,7 @@ impl ChromeLayout {
         };
         let rails = self.reserve_dock_room_with_side_room(dock_sizes, side_room);
         let room = side_room.clamp(0.0, self.card.w);
-        let undocked_room = side_room.clamp(0.0, self.undocked_card_width);
+        let undocked_room = side_room.clamp(0.0, self.held.undocked_width());
         self.reserve_side_panel_room_beside(room, undocked_room);
         let side =
             (room > 0.0).then(|| Rect::new(self.card.right(), self.card.y, room, self.card.h));
@@ -207,25 +189,13 @@ impl ChromeLayout {
     }
 
     pub(crate) fn native_page(&self, dock_sliding: bool, panel_sliding: bool) -> Rect {
-        let page = self.page();
-        let hold_dock = dock_sliding && self.layout != EffectiveLayout::TopStrip;
-        let (x, width) = match (hold_dock, panel_sliding) {
-            (true, true) => (
-                self.frame.inset + self.unpaneled_dock_left_room,
-                self.undocked_unpaneled_card_width,
-            ),
-            (true, false) => (
-                self.frame.inset + self.dock_left_room,
-                self.undocked_card_width,
-            ),
-            (false, true) => (self.unpaneled_card_x, self.unpaneled_card_width),
-            (false, false) => return page,
-        };
-        if width > page.w {
-            Rect::new(x, page.y, width, page.h)
-        } else {
-            page
-        }
+        self.held.native_page(
+            self.page(),
+            self.layout,
+            self.frame.inset,
+            dock_sliding,
+            panel_sliding,
+        )
     }
 
     pub fn resting_peek(&self) -> Rect {
@@ -454,10 +424,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             header,
             first_row_top,
             card,
-            undocked_card_width: card.w,
-            unpaneled_card_x: card.x,
-            unpaneled_card_width: card.w,
-            undocked_unpaneled_card_width: card.w,
+            held: HeldPageSpans::new(card, card.w),
             toolbar: row.height,
             toolbar_row: row.height,
             custom_bar: false,
@@ -486,8 +453,6 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             peek: None,
             edge_band: frame.edge_watch_band(),
             resize: None,
-            dock_left_room: 0.0,
-            unpaneled_dock_left_room: 0.0,
         };
     }
     let dock = ease(input.dock);
@@ -563,7 +528,6 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             window_frame,
         )
     });
-    let undocked_card_width = (width - 2.0 * inset).max(0.0);
     ChromeLayout {
         layout: input.layout,
         width,
@@ -578,10 +542,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         header,
         first_row_top,
         card,
-        undocked_card_width,
-        unpaneled_card_x: card.x,
-        unpaneled_card_width: card.w,
-        undocked_unpaneled_card_width: undocked_card_width,
+        held: HeldPageSpans::new(card, (width - 2.0 * inset).max(0.0)),
         toolbar: if arc { 0.0 } else { row.height },
         toolbar_row: if arc { 0.0 } else { row.height },
         custom_bar: false,
@@ -604,8 +565,6 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         peek: peek_rect,
         edge_band: frame.edge_watch_band(),
         resize,
-        dock_left_room: 0.0,
-        unpaneled_dock_left_room: 0.0,
     }
 }
 
@@ -1306,11 +1265,13 @@ mod tests {
             for trailing in [false, true] {
                 for width in [1512.0, 1240.0, 600.0] {
                     for rails in [[0.0, 0.0], [400.0, 300.0], [700.0, 0.0], [0.0, 520.0]] {
-                        let mut parameters = input(layout, 9.0);
-                        parameters.width = width;
-                        parameters.trailing = trailing;
+                        let base = LayoutInput {
+                            width,
+                            trailing,
+                            ..input(layout, 9.0)
+                        };
                         let frame = |dock, room| {
-                            let mut laid = chrome_layout(LayoutInput { dock, ..parameters });
+                            let mut laid = chrome_layout(LayoutInput { dock, ..base });
                             laid.reserve_docks_and_side_panels(
                                 [rails[0], rails[1], 0.0, 0.0],
                                 room,
@@ -1318,7 +1279,7 @@ mod tests {
                             laid
                         };
                         let unpaneled = frame(1.0, 0.0).page();
-                        let both_held = if layout == EffectiveLayout::TopStrip {
+                        let both = if layout == EffectiveLayout::TopStrip {
                             unpaneled
                         } else {
                             frame(0.0, 0.0).page()
@@ -1327,29 +1288,16 @@ mod tests {
                             let appear = step as f32 / 100.0;
                             let room = 369.0 * appear;
                             let laid = frame(1.0, room);
-                            let case = format!(
-                                "{layout:?} appear {appear}, right {trailing}, window {width}, rails {rails:?}"
-                            );
+                            let case = format!("{layout:?} {appear} {trailing} {width} {rails:?}");
+                            let check = |l: ChromeLayout, dock, exp: Rect| {
+                                let want = if l.page().w < exp.w { exp } else { l.page() };
+                                assert_eq!(l.native_page(dock, true), want, "{case}");
+                            };
                             assert_eq!(laid.native_page(false, false), laid.page(), "{case}");
-                            let held = laid.native_page(false, true);
-                            if laid.page().w < unpaneled.w {
-                                assert_eq!(held, unpaneled, "{case}");
-                            } else {
-                                assert_eq!(held, laid.page(), "{case}");
-                            }
-                            let combined = frame(1.0 - appear, room);
-                            let combined_held = combined.native_page(true, true);
-                            let expected_combined = Rect::new(
-                                both_held.x,
-                                combined.page().y,
-                                both_held.w,
-                                combined.page().h,
-                            );
-                            if combined.page().w < expected_combined.w {
-                                assert_eq!(combined_held, expected_combined, "{case}");
-                            } else {
-                                assert_eq!(combined_held, combined.page(), "{case}");
-                            }
+                            check(laid, false, unpaneled);
+                            let comb = frame(1.0 - appear, room);
+                            let p = comb.page();
+                            check(comb, true, Rect::new(both.x, p.y, both.w, p.h));
                         }
                     }
                 }

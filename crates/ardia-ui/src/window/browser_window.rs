@@ -22,13 +22,14 @@ use gpui::{
 
 use crate::chrome_slots::{Portal, SlotId};
 use crate::content::find_bar::{find_bar, fit_split_finds};
-use crate::content::peek_overlay::peek_overlay;
-use crate::content::split_view::{
-    Raster, held_split_geometry, pane_rects, place_held_pane, quantize_held_card, resized,
-    split_view,
+use crate::content::held_viewport::{
+    Raster, docked_corners_in, held_attach_pane, held_split_geometry, visible_devtools_rect,
+    wrap_clipped_slot,
 };
+use crate::content::peek_overlay::peek_overlay;
+use crate::content::split_view::{resized, split_view};
 use crate::content::toolbar::{is_new_tab_page, shows_extension_new_tab_page};
-use crate::content::web_slot::{PageSlots, SlotCorners, docked_corners_in, placeholder, web_slot};
+use crate::content::web_slot::{PageSlots, SlotCorners, placeholder, web_slot};
 use crate::host::{HostCommand, UiHost};
 use crate::host_data::{HostLink, HostTopics};
 use crate::keybindings::{self, Dismiss, RunCommand, RunReservedCommand};
@@ -4906,20 +4907,11 @@ impl BrowserWindowView {
             bottom: radius,
         }
         .native();
-        let raster = Raster {
-            interface: crate::scale::current(),
-            device: window.scale_factor(),
-        };
+        let raster = Raster::new(window.scale_factor());
         let live_page = layout.page();
         let held_origin = held_page.unwrap_or(live_page);
-        let split_held = self
-            .state
-            .active_tab(self.window_id.as_str())
-            .filter(|_| self.full_screen_page().is_none())
-            .and_then(|tab| self.state.split_of(tab.id.as_str()))
-            .map(|split| {
-                held_split_geometry(split, live_page, held_page, layout.frame.split_gap, raster)
-            });
+        let split_held =
+            self.held_split(layout, held_page, self.full_screen_page().is_some(), raster);
         let mut tabs = if stock {
             self.visible_tabs()
         } else {
@@ -4949,31 +4941,15 @@ impl BrowserWindowView {
                 self.watch_page_focus(&tab.id, view, window, cx);
             }
             let is_peek = tab.live.peek && !tab.live.fullscreen;
-            let split_pane = split_held.as_ref().and_then(|split| {
-                let vis = split
-                    .panes
-                    .iter()
-                    .find_map(|(id, rect)| (*id == tab.id).then_some(*rect))?;
-                let vp = split
-                    .viewports
-                    .iter()
-                    .find_map(|(id, rect)| (*id == tab.id).then_some(*rect))
-                    .unwrap_or(vis);
-                Some((vis, vp))
-            });
-            let is_split = split_pane.is_some();
-            let (vis_local, vp_local) = split_pane.unwrap_or_else(|| {
-                (
-                    Rect::new(0.0, 0.0, live_page.w, live_page.h),
-                    crate::content::auto_hide::held_page(
-                        Rect::new(0.0, 0.0, held_origin.w, held_origin.h),
-                        page_overhang,
-                    ),
-                )
-            });
-            let placed = place_held_pane(live_page.x, vis_local, held_origin.x, vp_local, raster);
-            let clipped_viewport =
-                !is_peek && (placed.clipped || (page_overhang > 0.0 && !is_split));
+            let pane = held_attach_pane(
+                live_page,
+                held_origin,
+                split_held.as_ref(),
+                &tab.id,
+                page_overhang,
+                raster,
+            );
+            let clipped_viewport = !is_peek && pane.clipped;
             if let Some(view) = &page {
                 view.set_round_visible_clip(clipped_viewport);
             }
@@ -5029,7 +5005,7 @@ impl BrowserWindowView {
             if let Some(view) = &devtools {
                 view.set_round_visible_clip(clipped_viewport);
             }
-            let dt_size = self.devtools_container_size(vp_local);
+            let dt_size = self.devtools_container_size(pane.vp);
             let dt_layout = devtools
                 .as_ref()
                 .filter(|_| !is_peek)
@@ -5038,23 +5014,8 @@ impl BrowserWindowView {
                 && dt_layout.devtools.width > 0.0
                 && dt_layout.devtools.height > 0.0
             {
-                let (vis_x, vis_w) = if placed.clipped {
-                    let dev = raster.device_scale();
-                    (
-                        f64::from((placed.vis_left - placed.placed_left) / dev),
-                        f64::from((placed.vis_right - placed.vis_left) / dev),
-                    )
-                } else {
-                    (0.0, f64::from(dt_size[0].max(0.0).trunc()))
-                };
-                let vis_h = if page_overhang > 0.0 && !is_split {
-                    f64::from(
-                        (vis_local.h.min(vp_local.h).max(0.0) * crate::scale::current()).trunc(),
-                    )
-                } else {
-                    f64::from(dt_size[1].max(0.0).trunc())
-                };
-                let visible_dt = ardia_engine::Rect::new(vis_x, 0.0, vis_w, vis_h);
+                let visible_dt =
+                    visible_devtools_rect(dt_size, pane.placed, pane.clipped_height, raster);
                 if page.is_some() {
                     self.natives.round(
                         &tab.id,
@@ -5263,10 +5224,7 @@ impl BrowserWindowView {
         };
         let page = chrome.layout.page();
         let held_origin = held_page.unwrap_or(page);
-        let raster = Raster {
-            interface: crate::scale::current(),
-            device: window.scale_factor(),
-        };
+        let raster = Raster::new(window.scale_factor());
         let radius = chrome.layout.frame.radius;
         let corners = SlotCorners {
             top: if chrome.layout.toolbar > 0.0 {
@@ -5287,30 +5245,13 @@ impl BrowserWindowView {
             });
             let web =
                 |page_view: Option<NativeView>, devtools: Option<NativeView>, dt_layout, slots| {
-                    let placed = place_held_pane(page.x, rect, held_origin.x, viewport, raster);
-                    let clipped = page_view.is_some() && placed.clipped;
+                    let has_page = page_view.is_some();
                     let element =
                         web_slot(chrome, tab, page_view, devtools, dt_layout, corners, slots);
-                    if !clipped {
+                    if !has_page {
                         return element;
                     }
-                    let scale = raster.device_scale();
-                    let left = gpui::px((placed.placed_left - placed.vis_left) / scale);
-                    let width = gpui::px(placed.vp_width / scale);
-                    div()
-                        .relative()
-                        .size_full()
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .h_full()
-                                .left(left)
-                                .w(width)
-                                .child(element),
-                        )
-                        .into_any_element()
+                    wrap_clipped_slot(element, page.x, rect, held_origin.x, viewport, raster)
                 };
             let live = web(page_view, devtools, dt_layout, slots);
             if let Some(old) = natives
@@ -5402,14 +5343,13 @@ impl BrowserWindowView {
                 )
                 .when(glide.overhang > 0.0, |this| this.overflow_hidden())
                 .child({
-                    let held = crate::content::auto_hide::held_page(
-                        Rect::new(0.0, 0.0, page.w, page.h),
-                        glide.overhang,
-                    );
-                    let held_native = crate::content::auto_hide::held_page(
-                        Rect::new(0.0, 0.0, held_origin.w, held_origin.h),
-                        glide.overhang,
-                    );
+                    let origin = |r: Rect| {
+                        crate::content::auto_hide::held_page(
+                            Rect::new(0.0, 0.0, r.w, r.h),
+                            glide.overhang,
+                        )
+                    };
+                    let (held, held_native) = (origin(page), origin(held_origin));
                     div()
                         .id("page-held")
                         .debug_selector(|| "page-held".into())
@@ -5467,23 +5407,6 @@ impl BrowserWindowView {
                 })
             })
             .collect()
-    }
-
-    pub(crate) fn active_pane(&self, page: Rect, tab: &TabId) -> Rect {
-        match self.state.split_of(tab.as_str()) {
-            Some(split) => pane_rects(
-                split,
-                page.w,
-                page.h,
-                self.layout.map_or(0.0, |l| l.frame.split_gap),
-            )
-            .into_iter()
-            .find(|(id, _)| id == tab)
-            .map_or(page, |(_, rect)| {
-                Rect::new(page.x + rect.x, page.y + rect.y, rect.w, rect.h)
-            }),
-            None => page,
-        }
     }
 
     fn sync_platform(
@@ -5710,16 +5633,23 @@ impl BrowserWindowView {
                 &mut layout,
                 extension_room,
             );
-            self.layout = Some(layout);
         } else {
             layout.reserve_side_panel_room(extension_room);
         }
-        self.pager_tint(window, cx, now);
-        let fading = self.sync_platform(&layout, window, cx, now);
-        let sliding = self.profile_slide(now);
         let active_id = state
             .active_tab(self.window_id.as_str())
             .map(|tab| tab.id.clone());
+        let panel_card = layout.card;
+        let held_page = self.prepare_held_page(
+            &mut layout,
+            active_id.as_ref(),
+            self.dock_holds_page(now),
+            side_panel.is_some() && panel_motion.moving,
+            window,
+        );
+        self.pager_tint(window, cx, now);
+        let fading = self.sync_platform(&layout, window, cx, now);
+        let sliding = self.profile_slide(now);
         self.overlays.close_history_of(active_id.as_ref());
         self.overlays
             .place_history(crate::window::page_overlays::HistoryPlacement::of(&layout));
@@ -5823,25 +5753,6 @@ impl BrowserWindowView {
         }
         self.drive_peek(&layout, peek_page_of(layout.page(), peek_lift), window, cx);
         let sidebar_edge = self.sync_sidebar_edge(&layout, window, cx);
-        let native_page = layout.native_page(
-            self.dock_holds_page(now),
-            side_panel.is_some() && panel_motion.moving,
-        );
-        let panel_card = layout.card;
-        let held_page = (native_page.w > layout.page().w).then_some(native_page);
-        if let Some(held) = held_page {
-            let raster = Raster {
-                interface: crate::scale::current(),
-                device: window.scale_factor(),
-            };
-            let split = active_id
-                .as_ref()
-                .and_then(|tab| state.split_of(tab.as_str()))
-                .map(Arc::as_ref);
-            layout.card =
-                quantize_held_card(layout.card, held, split, layout.frame.split_gap, raster);
-            self.layout = Some(layout);
-        }
         let natives = self.attach_natives(
             &layout,
             held_page,
@@ -5989,10 +5900,8 @@ impl BrowserWindowView {
         }
         let mut ui = self.ui.clone();
         ui.zoom_bubble = self.site.zoom_bubble;
-        ui.scale_bits = window.scale_factor().to_bits();
         ui.snapshot_epoch = window.scene_snapshot_epoch();
         ui.a11y_active = window.is_a11y_active();
-        ui.native_page = held_page;
         let kept = self.sidebar_state.clone().filter(|_| !layout.sidebar_field);
         let sections = match &kept {
             Some((_, sections)) => Rc::clone(sections),

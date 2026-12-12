@@ -876,28 +876,13 @@ pub fn docked_corners(
     rect: ardia_engine::Rect,
     container: [f32; 2],
 ) -> gpui::Corners<gpui::Pixels> {
-    docked_corners_in(
-        shape,
-        rect,
-        Rect::new(
-            0.0,
-            0.0,
-            f64::from(container[0].max(0.0).trunc()),
-            f64::from(container[1].max(0.0).trunc()),
-        ),
-    )
-}
-
-pub fn docked_corners_in(
-    shape: gpui::Corners<gpui::Pixels>,
-    rect: ardia_engine::Rect,
-    visible: Rect,
-) -> gpui::Corners<gpui::Pixels> {
     let zero = gpui::px(0.0);
-    let left = rect.x <= visible.x + 0.5;
-    let top = rect.y <= visible.y + 0.5;
-    let right = rect.x + rect.width >= visible.x + visible.width - 0.5;
-    let bottom = rect.y + rect.height >= visible.y + visible.height - 0.5;
+    let width = f64::from(container[0].max(0.0).trunc());
+    let height = f64::from(container[1].max(0.0).trunc());
+    let left = rect.x <= 0.5;
+    let top = rect.y <= 0.5;
+    let right = rect.x + rect.width >= width - 0.5;
+    let bottom = rect.y + rect.height >= height - 0.5;
     gpui::Corners {
         top_left: if left && top { shape.top_left } else { zero },
         top_right: if right && top { shape.top_right } else { zero },
@@ -1236,26 +1221,6 @@ mod tests {
         assert_eq!(scaled_bottom_devtools.top_right, z);
         assert_eq!(scaled_bottom_devtools.bottom_left, gpui::px(12.0));
         assert_eq!(scaled_bottom_devtools.bottom_right, gpui::px(12.0));
-
-        let right_page_rect = Rect::new(0.0, 0.0, 800.0, 700.0);
-        let partial_clip =
-            docked_corners_in(shape, right_page_rect, Rect::new(0.0, 0.0, 900.0, 700.0));
-        assert_eq!((partial_clip.top_right, partial_clip.bottom_right), (z, z));
-        let past_devtools =
-            docked_corners_in(shape, right_page_rect, Rect::new(0.0, 0.0, 680.0, 700.0));
-        assert_eq!(
-            (past_devtools.top_right, past_devtools.bottom_right),
-            (gpui::px(10.0), gpui::px(12.0))
-        );
-        let past_left_devtools = docked_corners_in(
-            shape,
-            Rect::new(200.0, 0.0, 800.0, 700.0),
-            Rect::new(240.0, 0.0, 760.0, 700.0),
-        );
-        assert_eq!(
-            (past_left_devtools.top_left, past_left_devtools.bottom_left),
-            (gpui::px(10.0), gpui::px(12.0))
-        );
     }
 
     #[test]

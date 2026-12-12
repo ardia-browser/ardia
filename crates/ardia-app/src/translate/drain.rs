@@ -298,9 +298,13 @@ pub async fn drain_passages<P: DrainPort + 'static>(port: Rc<P>) -> Result<bool,
             if !port.holds() {
                 return Ok(false);
             }
-            let Some(batch) = batch.filter(|batch| !batch.gone) else {
+            let Some(batch) = batch else {
+                while running.next().await.is_some() {}
                 return Ok(false);
             };
+            if batch.gone {
+                return Ok(false);
+            }
             shared.borrow_mut().total = batch.total;
             exhausted = !batch.more;
             backlog.extend(packs_of(batch.passages));
@@ -387,6 +391,7 @@ mod tests {
         applied: RefCell<Vec<Translated>>,
         fail: bool,
         holding: Cell<bool>,
+        page_fails_after_batches: bool,
     }
 
     impl DrainPort for FakePage {
@@ -395,6 +400,9 @@ mod tests {
         }
 
         fn next(&self, _max: usize) -> LocalBoxFuture<'static, Option<PageBatch>> {
+            if self.page_fails_after_batches && self.batches.borrow().is_empty() {
+                return Box::pin(async { None });
+            }
             let batch = self.batches.borrow_mut().pop_front().unwrap_or(PageBatch {
                 more: false,
                 ..PageBatch::default()
@@ -443,6 +451,7 @@ mod tests {
             applied: RefCell::new(Vec::new()),
             fail,
             holding: Cell::new(true),
+            page_fails_after_batches: false,
         })
     }
 
@@ -477,6 +486,7 @@ mod tests {
             applied: RefCell::new(Vec::new()),
             fail: true,
             holding: Cell::new(true),
+            page_fails_after_batches: false,
         });
         let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
         assert_eq!(done, Err("model down".to_owned()));
@@ -484,6 +494,34 @@ mod tests {
         handed_back.sort_unstable();
         assert_eq!(handed_back, (1..=8).map(|id| id * 10).collect::<Vec<_>>());
         assert!(page.applied.borrow().iter().all(|(_, text)| text.is_none()));
+    }
+
+    #[test]
+    fn a_failed_page_call_still_applies_the_packs_already_sent() {
+        let long = "x".repeat(LONG_PASSAGE);
+        let page = Rc::new(FakePage {
+            batches: RefCell::new(VecDeque::from(vec![PageBatch {
+                passages: (1..=3).map(|id| passage(id, &long)).collect(),
+                more: true,
+                total: 6,
+                ..PageBatch::default()
+            }])),
+            applied: RefCell::new(Vec::new()),
+            fail: false,
+            holding: Cell::new(true),
+            page_fails_after_batches: true,
+        });
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Ok(false));
+        let mut applied: Vec<i64> = page
+            .applied
+            .borrow()
+            .iter()
+            .filter(|(_, text)| text.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        applied.sort_unstable();
+        assert_eq!(applied, vec![10, 20, 30]);
     }
 
     #[test]

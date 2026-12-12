@@ -121,7 +121,7 @@ pub fn viewport_prompt_layer(
     Some(
         div()
             .absolute()
-            .size_full()
+            .inset_0()
             .debug_selector(|| "viewport-site-prompts".to_owned())
             .child(prompts)
             .into_any_element(),

@@ -1114,7 +1114,7 @@ pub fn page_prompts(
             .id("site-prompts")
             .debug_selector(|| "site-prompts".into())
             .absolute()
-            .size_full()
+            .inset_0()
             .children(layers)
             .into_any_element(),
     )

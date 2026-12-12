@@ -6489,14 +6489,21 @@ impl BrowserWindowView {
                     )
                 });
                 let stage_page = shown.geometry.page;
+                let peek_rect = Rect::new(0.0, 0.0, stage_page.w, stage_page.h);
                 let body = div()
                     .size_full()
                     .child(body)
                     .when(tab.live.find.open, |this| {
                         let live = find_target.as_ref() == Some(&tab.id);
-                        let rect = Rect::new(0.0, 0.0, stage_page.w, stage_page.h);
-                        this.child(self.find_bar_on(&chrome, tab, rect, None, live))
-                    });
+                        this.child(self.find_bar_on(&chrome, tab, peek_rect, None, live))
+                    })
+                    .children(crate::site::render::viewport_prompt_layer(
+                        &chrome,
+                        &self.site,
+                        peek_rect,
+                        tab,
+                        is_new_tab_page(Some(tab)),
+                    ));
                 this.child(peek_overlay(
                     &chrome,
                     tab,

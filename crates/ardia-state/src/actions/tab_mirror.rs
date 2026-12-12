@@ -679,13 +679,19 @@ impl Tx<'_> {
             groups.insert(id, Arc::new(g));
         }
         let was = groups::group_index_arc(&self.s.groups);
+        let rebuilt_owner = |owner: &GroupId| -> Option<GroupId> {
+            std::iter::once(owner.clone())
+                .chain(groups::ancestors(&self.s.groups, owner.as_str()))
+                .find(|g| used_groups.contains(g))
+        };
         for id in group_of.values() {
             let held_for_another = |t: &TabId| {
                 !section.contains(t)
                     && was
                         .innermost
                         .get(t)
-                        .is_some_and(|owner| owner != id && used_groups.contains(owner))
+                        .and_then(rebuilt_owner)
+                        .is_some_and(|owner| owner != *id)
             };
             if let Some(g) = groups.get_mut(id)
                 && g.tab_ids.iter().any(held_for_another)

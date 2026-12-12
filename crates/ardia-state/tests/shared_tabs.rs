@@ -338,3 +338,38 @@ fn a_folder_moved_back_out_in_another_window_takes_its_new_tab_out_of_the_outer_
     assert!(w.state.groups.contains_key(&f.inner));
     check_invariants(&w.state);
 }
+
+#[test]
+fn a_folder_moved_back_out_in_another_window_takes_out_a_new_tab_held_by_its_blank_only_child() {
+    let mut w = World::new();
+    let f = folders_in_two_windows(&mut w);
+    w.act(Action::GroupTabs {
+        tabs: vec![f.blank.clone()],
+        name: "Blank only".into(),
+        pinned: false,
+    });
+    let child = w
+        .state
+        .groups
+        .values()
+        .find(|g| g.name == "Blank only")
+        .map(|g| g.id.clone())
+        .expect("the blank-only folder");
+    assert_eq!(w.state.groups[&child].parent_id.as_ref(), Some(&f.inner));
+    move_folder(&mut w, &f.inner_copy, Some(&f.outer_copy));
+    check_invariants(&w.state);
+    assert!(w.state.groups[&f.outer].tab_ids.contains(&f.blank));
+    move_folder(&mut w, &f.inner_copy, None);
+    check_invariants(&w.state);
+    assert_eq!(w.state.groups[&f.inner].parent_id, None);
+    assert!(!w.state.groups[&f.outer].tab_ids.contains(&f.blank));
+    assert!(w.state.groups[&f.inner].tab_ids.contains(&f.blank));
+    assert!(w.state.groups[&child].tab_ids.contains(&f.blank));
+    w.act(Action::CloseGroup { group: f.outer });
+    assert!(
+        w.state.tab(f.blank.as_str()).is_some(),
+        "the New Tab stays with its own folder"
+    );
+    assert!(w.state.groups.contains_key(&child));
+    check_invariants(&w.state);
+}

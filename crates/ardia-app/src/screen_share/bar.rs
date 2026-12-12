@@ -65,6 +65,7 @@ impl AppCoordinator {
             .and_then(|info| info.media_capture_source_id);
         let share = source.is_some().then(|| TabShare {
             id: 0,
+            switchable: true,
             captured: shared.clone(),
             origin,
             dismissed: HashSet::new(),
@@ -174,17 +175,25 @@ impl AppCoordinator {
                 .shares
                 .iter()
                 .filter(|(capturer, _)| share.capturing.contains(*capturer))
-                .flat_map(|(capturer, live)| live.iter().map(move |held| (capturer, held)))
-                .filter(|(capturer, held)| !held.dismissed.contains(tab) && same_profile(capturer))
-                .map(|(capturer, held)| (capturer.clone(), SharingPage::Listed, held.clone()))
+                .flat_map(|(capturer, live)| live.iter().map(move |held| (capturer, held, live)))
+                .filter(|(capturer, held, _)| {
+                    !held.dismissed.contains(tab) && same_profile(capturer)
+                })
+                .map(|(capturer, held, live)| {
+                    (
+                        capturer.clone(),
+                        SharingPage::Listed,
+                        switchable(held, live),
+                    )
+                })
                 .collect::<Vec<_>>();
             let popups: Vec<(EngineTabId, TabShare)> = share
                 .popup_shares
                 .iter()
                 .filter(|(popup, _)| share.popup_capturing.contains(*popup))
-                .flat_map(|(popup, live)| live.iter().map(move |held| (*popup, held)))
-                .filter(|(_, held)| !held.dismissed.contains(tab))
-                .map(|(popup, held)| (popup, held.clone()))
+                .flat_map(|(popup, live)| live.iter().map(move |held| (*popup, held, live)))
+                .filter(|(_, held, _)| !held.dismissed.contains(tab))
+                .map(|(popup, held, live)| (popup, switchable(held, live)))
                 .collect();
             (own, popups)
         };
@@ -263,6 +272,9 @@ impl AppCoordinator {
         let Some(page) = self.sharing_page(capturer, shown) else {
             return;
         };
+        if self.live_shares(capturer, page) > 1 {
+            return;
+        }
         let capturing = match page {
             SharingPage::Listed => self.engine_tab(capturer),
             SharingPage::Popup(popup) => Some(popup),
@@ -279,6 +291,15 @@ impl AppCoordinator {
             });
             self.signal.emit(HostTopics::PAGE);
         }
+    }
+
+    fn live_shares(&self, capturer: &TabId, page: SharingPage) -> usize {
+        let bridge = self.bridge.lock();
+        let live = match page {
+            SharingPage::Listed => bridge.share.shares.get(capturer),
+            SharingPage::Popup(popup) => bridge.share.popup_shares.get(&popup),
+        };
+        live.map_or(0, Vec::len)
     }
 
     pub(crate) fn dismiss_share_bar(&self, capturer: &TabId, shown: &TabShare, tab: &TabId) {
@@ -303,5 +324,12 @@ impl AppCoordinator {
                 .popup_shares
                 .iter()
                 .any(|(popup, live)| share.popup_capturing.contains(popup) && captures(live))
+    }
+}
+
+fn switchable(held: &TabShare, live: &[TabShare]) -> TabShare {
+    TabShare {
+        switchable: live.len() == 1,
+        ..held.clone()
     }
 }

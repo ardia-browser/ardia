@@ -2285,6 +2285,72 @@ mod tests {
         })));
     }
 
+    fn popup_sharing(
+        app: &AppCoordinator,
+        engine: &ardia_engine::MockBrowserEngine,
+        tab: &TabId,
+        shared: &[&TabId],
+    ) -> ardia_engine::EngineTabId {
+        let popup = huddle_popup(app, engine, tab);
+        for (at, page) in shared.iter().enumerate() {
+            let engine_tab = app.engine_tab(page).expect("the shared tab's page");
+            engine
+                .set_capture_source(
+                    engine_tab,
+                    Some(&format!("web-contents-media-stream://9:{at}")),
+                )
+                .expect("capture source");
+            popup_asks_to_share(app, engine, popup, 50 + at as u32);
+            app.share_tab_with(tab, None, page, false);
+        }
+        engine.simulate_capture(popup, true).expect("capture");
+        pump_share(app);
+        popup
+    }
+
+    fn switched(engine: &ardia_engine::MockBrowserEngine) -> bool {
+        engine.calls().into_iter().any(|call| {
+            matches!(
+                call,
+                ardia_engine::mock::MockCall::TabAction(
+                    _,
+                    TabAction::ShareThisTabInsteadFor { .. }
+                )
+            )
+        })
+    }
+
+    #[test]
+    fn a_page_sharing_two_tabs_offers_no_switch_and_ignores_one() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let first = second_tab(&app, "https://docs.example/");
+        let next = second_tab(&app, "https://notes.example/");
+        let third = second_tab(&app, "https://other.example/");
+        popup_sharing(&app, &engine, &tab, &[&first, &next]);
+
+        let (capturer, shown) = app.share_bar_for(&third).expect("the share bar");
+        assert!(!shown.switchable);
+        app.share_instead(&capturer, &shown, &third);
+        assert!(!switched(&engine));
+        assert!(app.shared_tab(&first) && app.shared_tab(&next));
+        assert!(!app.shared_tab(&third));
+    }
+
+    #[test]
+    fn a_page_sharing_one_tab_offers_the_switch_and_makes_it() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let first = second_tab(&app, "https://docs.example/");
+        let third = second_tab(&app, "https://other.example/");
+        popup_sharing(&app, &engine, &tab, &[&first]);
+
+        let (capturer, shown) = app.share_bar_for(&third).expect("the share bar");
+        assert!(shown.switchable);
+        app.share_instead(&capturer, &shown, &third);
+        assert!(switched(&engine));
+        assert!(app.shared_tab(&third));
+        assert!(!app.shared_tab(&first));
+    }
+
     #[test]
     fn a_popup_windows_hello_gets_the_picker_config_in_the_popup() {
         let (_scope, app, engine, tab) = share_test_app();

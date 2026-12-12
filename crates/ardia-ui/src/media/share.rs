@@ -73,6 +73,7 @@ pub struct DisplayRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabShare {
     pub id: u64,
+    pub switchable: bool,
     pub captured: TabId,
     pub origin: String,
     pub dismissed: HashSet<TabId>,
@@ -859,20 +860,27 @@ pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                     share: shown.clone(),
                 })
             })
+        } else if share.switchable {
+            div()
+                .debug_selector(|| "share-instead".into())
+                .child(pill_with(
+                    true,
+                    "share-instead",
+                    "Share This Tab Instead",
+                    p,
+                    move |_, _, _| {
+                        host_ref.screen_share_command(
+                            crate::host::ScreenShareCommand::ShareInstead {
+                                capturer: capturer.clone(),
+                                share: shown.clone(),
+                                tab: tab.clone(),
+                            },
+                        )
+                    },
+                ))
+                .into_any_element()
         } else {
-            pill_with(
-                true,
-                "share-instead",
-                "Share This Tab Instead",
-                p,
-                move |_, _, _| {
-                    host_ref.screen_share_command(crate::host::ScreenShareCommand::ShareInstead {
-                        capturer: capturer.clone(),
-                        share: shown.clone(),
-                        tab: tab.clone(),
-                    })
-                },
-            )
+            div().into_any_element()
         }
     };
     let dismiss_host = Arc::clone(c.host);

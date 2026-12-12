@@ -723,7 +723,7 @@ struct Segment<'c> {
     top_s: f64,
     pick: Option<Ranked<'c>>,
     pick_cut: bool,
-    folder: Option<(f64, &'c Candidate)>,
+    folder: Option<Ranked<'c>>,
 }
 
 fn segment_of<'c>(q: &str, c: &'c Candidate) -> Option<(&'c str, Option<usize>, bool)> {
@@ -1046,8 +1046,11 @@ pub fn build_suggestions(
                         pick_cut: false,
                         folder: None,
                     });
-                    if completable && cut.is_none() && segment.folder.is_none_or(|(at, _)| s > at) {
-                        segment.folder = Some((s, c));
+                    if completable
+                        && cut.is_none()
+                        && segment.folder.as_ref().is_none_or(|f| s > f.s)
+                    {
+                        segment.folder = Some(ranked());
                     }
                     if c.visits > 0 {
                         if !current && segment_counted_pages.insert(c.key.as_str()) {
@@ -1123,7 +1126,9 @@ pub fn build_suggestions(
     let mut segment_folder: Option<&Candidate> = None;
     if let Some((_, picked)) = segments
         .into_iter()
-        .filter(|(_, segment)| segment.pick.is_some())
+        .filter(|(_, segment)| {
+            segment.pick.is_some() || (segment.visits > 0 && segment.folder.is_some())
+        })
         .max_by(|(a, sa), (b, sb)| {
             sa.visits
                 .cmp(&sb.visits)
@@ -1132,8 +1137,8 @@ pub fn build_suggestions(
         })
     {
         segment_cut = picked.pick_cut;
-        segment_folder = picked.folder.map(|(_, c)| c);
-        inline = picked.pick;
+        segment_folder = picked.folder.as_ref().map(|f| f.c);
+        inline = picked.pick.or(picked.folder);
     }
     let ranked: Vec<Ranked<'_>> = if use_heap {
         ranked_heap
@@ -2071,6 +2076,29 @@ mod tests {
             ("https://example.com/docs", "Docs", None, true, false)
         );
         assert_eq!(via_of(&result), Some(SuggestionVia::PathSegment));
+    }
+
+    #[test]
+    fn a_bookmarked_leaf_visited_only_with_a_query_wins_its_segment() {
+        let mut busy = saved("https://example.com/alpha?view=1", "Alpha view", None);
+        busy.visits = 100;
+        let result = suggest_from(
+            "example.com/al",
+            vec![busy, saved("https://example.com/alpine/team", "Team", None)],
+            vec![saved("https://example.com/alpha", "Alpha", None)],
+        );
+        assert_eq!(result.completion, "pha");
+        assert_eq!(
+            page(&result.items[0]),
+            ("https://example.com/alpha", "Alpha", None, true, false)
+        );
+
+        let unvisited = suggest_from(
+            "example.com/al",
+            vec![saved("https://example.com/alpine/team", "Team", None)],
+            vec![saved("https://example.com/alpha", "Alpha", None)],
+        );
+        assert_eq!(unvisited.completion, "pine/");
     }
 
     #[test]

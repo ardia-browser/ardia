@@ -889,6 +889,40 @@ fn a_landed_save_clears_every_plugins_unsaved_access_problem() {
 }
 
 #[test]
+fn uninstalling_another_plugin_saves_the_book_and_clears_unsaved_access() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    let other = bench.manager.roots()[0].0.join("alpha");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join("plugin.json"),
+        r#"{"manifest":3,"id":"alpha","name":"Alpha","main":"main.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(other.join("main.ts"), "").unwrap();
+    bench.manager.discover();
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
+    let blocked = block_grants(&bench);
+    let reviewed = bench.manager.official_detail("cli").unwrap().access_hash;
+    bench.manager.set_toggle("cli", enabled, false, &reviewed);
+    settle(&bench.manager);
+    assert!(listed(&bench.manager, UNSAVED));
+    unblock_grants(blocked);
+    bench.manager.uninstall("alpha").unwrap();
+    let on_disk = super::super::grants::GrantBook::load(&bench.data);
+    assert!(on_disk.get("alpha").is_none());
+    assert!(!on_disk.get("cli").unwrap().enabled);
+    assert!(
+        !listed(&bench.manager, UNSAVED),
+        "forgetting alpha wrote the whole book, so cli's change reached disk too: {:?}",
+        shown(&bench.manager)
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
 fn safe_mode_takes_precedence_over_a_start_failure_from_before_it() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let (bench, app) = migration_bench(true);

@@ -401,6 +401,7 @@ mod tests {
         translated: Cell<usize>,
         release_after: Option<usize>,
         failing_applies: Cell<usize>,
+        landing_timeouts: Cell<usize>,
     }
 
     impl DrainPort for FakePage {
@@ -447,6 +448,11 @@ mod tests {
                 return Box::pin(async { Err("page call timed out".to_owned()) });
             }
             self.applied.borrow_mut().extend(results);
+            let landing = self.landing_timeouts.get();
+            if landing > 0 {
+                self.landing_timeouts.set(landing - 1);
+                return Box::pin(async { Err("page call timed out".to_owned()) });
+            }
             Box::pin(async { Ok(()) })
         }
     }
@@ -629,5 +635,18 @@ mod tests {
         let mut every: Vec<i64> = translated.into_iter().chain(handed_back).collect();
         every.sort_unstable();
         assert_eq!(every, vec![10, 20, 30]);
+    }
+
+    #[test]
+    fn an_apply_that_lands_but_times_out_sends_the_fallback_after_the_text() {
+        let page = page_then(vec![Some(long_batch(1..=1, false))], false);
+        page.landing_timeouts.set(1);
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Err("page call timed out".to_owned()));
+        let translated = "X".repeat(LONG_PASSAGE);
+        assert_eq!(
+            *page.applied.borrow(),
+            vec![(10, Some(translated)), (10, None)]
+        );
     }
 }

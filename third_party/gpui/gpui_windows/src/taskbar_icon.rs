@@ -21,6 +21,7 @@ use windows::Win32::{
 };
 
 static ICON_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+static APP_ID: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn use_taskbar_icon_file(file: Option<PathBuf>) {
     *ICON_FILE
@@ -57,13 +58,13 @@ impl Relaunch {
 
     fn values(&self) -> [(&'static PROPERTYKEY, &str); 4] {
         [
-            (&PKEY_AppUserModel_ID, self.app_id.as_str()),
-            (&PKEY_AppUserModel_RelaunchCommand, self.command.as_str()),
+            (&PKEY_AppUserModel_RelaunchIconResource, self.icon.as_str()),
             (
                 &PKEY_AppUserModel_RelaunchDisplayNameResource,
                 self.name.as_str(),
             ),
-            (&PKEY_AppUserModel_RelaunchIconResource, self.icon.as_str()),
+            (&PKEY_AppUserModel_RelaunchCommand, self.command.as_str()),
+            (&PKEY_AppUserModel_ID, self.app_id.as_str()),
         ]
     }
 }
@@ -82,20 +83,50 @@ pub(crate) fn process_app_id() -> Option<String> {
     text.filter(|text| !text.is_empty())
 }
 
-pub(crate) fn relaunch_for_current_process(icon_file: &Path) -> Option<Relaunch> {
-    let app_id = process_app_id()?;
+pub(crate) fn use_app_id(app_id: &str) {
+    *APP_ID
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(app_id.to_owned());
+}
+
+pub(crate) fn app_id() -> Option<String> {
+    APP_ID
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .filter(|app_id| !app_id.is_empty())
+        .or_else(process_app_id)
+}
+
+pub(crate) fn relaunch_for(app_id: Option<String>, icon_file: &Path) -> Option<Relaunch> {
+    let app_id = app_id?;
     let executable = std::env::current_exe().ok()?;
     Some(Relaunch::new(app_id, &executable, icon_file))
 }
 
 pub(crate) fn show(hwnd: HWND, shown: bool) {
-    show_file(hwnd, shown.then(icon_file).flatten().as_deref());
+    show_file(hwnd, shown.then(icon_file).flatten().as_deref(), app_id());
 }
 
-pub(crate) fn show_file(hwnd: HWND, file: Option<&Path>) {
-    let relaunch = file.and_then(relaunch_for_current_process);
-    if let Err(error) = apply(hwnd, relaunch.as_ref()) {
+pub(crate) fn show_file(hwnd: HWND, file: Option<&Path>, app_id: Option<String>) {
+    let applied = match file {
+        None => apply(hwnd, None),
+        Some(file) => match relaunch_for(app_id, file) {
+            Some(relaunch) => apply(hwnd, Some(&relaunch)),
+            None => {
+                log::warn!("The taskbar icon needs an AppUserModelID, so the window keeps its own");
+                return;
+            }
+        },
+    };
+    if let Err(error) = applied {
         log::warn!("Setting the taskbar icon failed: {error}");
+    }
+}
+
+pub(crate) fn forget(hwnd: HWND) {
+    if let Err(error) = apply(hwnd, None) {
+        log::warn!("Clearing the taskbar icon failed: {error}");
     }
 }
 
@@ -235,7 +266,7 @@ mod tests {
         with_process_app_id();
         let window = AppWindow::new();
         let file = std::env::temp_dir().join("gpui-taskbar-icon-test.ico");
-        show_file(window.0, Some(&file));
+        show_file(window.0, Some(&file), Some(APP_ID.to_owned()));
         assert_eq!(window.property(&PKEY_AppUserModel_ID), APP_ID);
         assert_eq!(
             window.property(&PKEY_AppUserModel_RelaunchIconResource),
@@ -252,10 +283,85 @@ mod tests {
                 .is_empty()
         );
 
-        show_file(window.0, None);
+        show_file(window.0, None, Some(APP_ID.to_owned()));
         for key in KEYS {
             assert_eq!(window.property(key), "");
         }
+    }
+
+    #[test]
+    fn without_an_app_id_a_picked_icon_leaves_the_windows_taskbar_details_alone() {
+        let window = AppWindow::new();
+        let first = std::env::temp_dir().join("gpui-taskbar-icon-first.ico");
+        show_file(window.0, Some(&first), Some(APP_ID.to_owned()));
+        let second = std::env::temp_dir().join("gpui-taskbar-icon-second.ico");
+        show_file(window.0, Some(&second), None);
+        assert_eq!(window.property(&PKEY_AppUserModel_ID), APP_ID);
+        assert_eq!(
+            window.property(&PKEY_AppUserModel_RelaunchIconResource),
+            format!("{},0", first.display())
+        );
+    }
+
+    #[test]
+    fn the_app_id_is_written_after_the_relaunch_details_and_cleared_last() {
+        let relaunch = Relaunch::new(
+            APP_ID.to_owned(),
+            Path::new(r"C:\Ardia\Ardia.exe"),
+            Path::new(r"C:\Ardia\app-icon-plum.ico"),
+        );
+        let written: Vec<PROPERTYKEY> = relaunch.values().iter().map(|(key, _)| **key).collect();
+        assert_eq!(written.last(), Some(&PKEY_AppUserModel_ID));
+        assert_eq!(
+            written
+                .iter()
+                .filter(|key| **key == PKEY_AppUserModel_ID)
+                .count(),
+            1
+        );
+        assert_eq!(KEYS.last().copied(), Some(&PKEY_AppUserModel_ID));
+        let cleared: Vec<PROPERTYKEY> = KEYS.iter().map(|key| **key).collect();
+        for key in &written {
+            assert!(cleared.contains(key));
+        }
+    }
+
+    #[test]
+    fn the_identity_the_app_claims_names_the_taskbar_icon() {
+        use_app_id("Ardia.Claimed");
+        assert_eq!(app_id().as_deref(), Some("Ardia.Claimed"));
+        let window = AppWindow::new();
+        let file = std::env::temp_dir().join("gpui-taskbar-icon-claimed.ico");
+        show_file(window.0, Some(&file), app_id());
+        assert_eq!(window.property(&PKEY_AppUserModel_ID), "Ardia.Claimed");
+        use_app_id(APP_ID);
+    }
+
+    #[test]
+    fn closing_a_window_with_a_picked_icon_clears_its_taskbar_details() {
+        with_process_app_id();
+        let window = AppWindow::new();
+        let file = std::env::temp_dir().join("gpui-taskbar-icon-closing.ico");
+        use_taskbar_icon_file(Some(file));
+        let icon = crate::window_icon::WindowIcon::default();
+        assert!(icon.show(
+            window.0,
+            Some(std::sync::Arc::new(image::RgbaImage::from_pixel(
+                16,
+                16,
+                image::Rgba([4, 5, 6, 255])
+            )))
+        ));
+        assert!(
+            !window
+                .property(&PKEY_AppUserModel_RelaunchIconResource)
+                .is_empty()
+        );
+        icon.forget_taskbar(window.0);
+        for key in KEYS {
+            assert_eq!(window.property(key), "");
+        }
+        use_taskbar_icon_file(None);
     }
 
     #[test]

@@ -43,6 +43,12 @@ impl WindowIcon {
         true
     }
 
+    pub(crate) fn forget_taskbar(&self, hwnd: HWND) {
+        if self.source.borrow().is_some() {
+            crate::taskbar_icon::forget(hwnd);
+        }
+    }
+
     pub(crate) fn rescale(&self, hwnd: HWND, dpi: u32) -> bool {
         let Some(source) = self.source.borrow().clone() else {
             return false;

@@ -395,6 +395,17 @@ mod tests {
         }
         let icon = include_str!("window_icon.rs");
         assert!(icon.contains(concat!("taskbar_icon::show(", "hwnd, image.is_some())")));
+        let events = include_str!("events.rs");
+        let destroyed = &events[events
+            .find(concat!("fn handle_destroy", "_msg("))
+            .expect("the destroy handler")..];
+        let destroyed = &destroyed[..destroyed.find("\n    }\n").expect("its end")];
+        assert!(
+            destroyed.contains(concat!("window_icon.forget", "_taskbar(handle)")),
+            "a closed window keeps its taskbar details"
+        );
+        let platform = include_str!("platform.rs");
+        assert!(platform.contains(concat!("taskbar_icon::use", "_app_id(identifier)")));
     }
 
     #[test]

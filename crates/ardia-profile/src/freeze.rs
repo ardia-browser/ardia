@@ -380,10 +380,11 @@ impl WatchCore {
             if !backend.arm_timer(remaining_ns) {
                 let _ = self.state.compare_exchange(
                     STATE_ARMED,
-                    STATE_IDLE,
+                    STATE_AWAKE,
                     Ordering::SeqCst,
                     Ordering::SeqCst,
                 );
+                backend.wake();
                 return;
             }
             if stopping.load(Ordering::SeqCst) && backend.disarm_timer() {
@@ -1451,6 +1452,7 @@ mod tests {
         last_arm_ns: AtomicU64,
         disarms: std::sync::atomic::AtomicUsize,
         wakes: std::sync::atomic::AtomicUsize,
+        arm_hits: AtomicBool,
         disarm_hits: AtomicBool,
     }
 
@@ -1461,6 +1463,7 @@ mod tests {
                 last_arm_ns: AtomicU64::new(0),
                 disarms: std::sync::atomic::AtomicUsize::new(0),
                 wakes: std::sync::atomic::AtomicUsize::new(0),
+                arm_hits: AtomicBool::new(true),
                 disarm_hits: AtomicBool::new(true),
             }
         }
@@ -1470,7 +1473,7 @@ mod tests {
         fn arm_timer(&self, delay_ns: u64) -> bool {
             self.arms.fetch_add(1, Ordering::SeqCst);
             self.last_arm_ns.store(delay_ns, Ordering::SeqCst);
-            true
+            self.arm_hits.load(Ordering::SeqCst)
         }
 
         fn disarm_timer(&self) -> bool {
@@ -1554,7 +1557,11 @@ mod tests {
             None,
         );
         assert_eq!(backend.arms.load(Ordering::SeqCst), 1);
-        assert_eq!(backend.wakes.load(Ordering::SeqCst), 1);
+        core.reset();
+        backend.arm_hits.store(false, Ordering::SeqCst);
+        core.busy_began(3_000 * MS, 3_000 * MS, &stopping, Some(&backend), None);
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 2);
+        assert_eq!(backend.wakes.load(Ordering::SeqCst), 2);
         assert!(core.is_armed());
     }
 

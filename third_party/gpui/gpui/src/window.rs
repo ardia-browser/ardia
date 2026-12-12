@@ -8001,8 +8001,6 @@ impl Window {
             .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
         self.fast_layers
             .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
-        self.fast_popups
-            .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
         let mut deferred = false;
         self.uploaded_images.retain(|_, entry| {
             if entry.image.strong_count() > 0 {

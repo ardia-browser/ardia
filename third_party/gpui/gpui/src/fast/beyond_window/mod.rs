@@ -435,22 +435,12 @@ pub(crate) struct WindowPopups {
     pub(crate) shown: present::Shown,
     /// The scene a popup is handed to the platform in, kept from one present
     /// to the next so that presenting allocates nothing.
-    scene: Scene,
+    pub(crate) scene: Scene,
     /// How many frames were drawn, this one included.
     pub(crate) frames: u64,
 }
 
 impl WindowPopups {
-    pub(crate) fn collect_live_atlas_tiles(
-        &self,
-        live: &mut collections::FxHashSet<(crate::AtlasTextureId, u32)>,
-        visited: &mut collections::FxHashSet<*const crate::Scene>,
-    ) {
-        if !self.shown.is_empty() {
-            self.scene.collect_live_atlas_tiles(live, visited);
-        }
-    }
-
     fn popup(&self, band: u32) -> Option<&Popup> {
         self.popups.get((band as usize).checked_sub(1)?)?.as_ref()
     }

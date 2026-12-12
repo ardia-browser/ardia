@@ -359,14 +359,26 @@ fn little_ardia_keeps_the_copy_toast_visible_with_replace_at_minimum_size(cx: &m
     let bar = visual.debug_bounds("find-bar").expect("find and replace");
     let copy = visual.debug_bounds("toast-slot:0").expect("copy");
     let hint = visual.debug_bounds("toast-slot:1").expect("shortcut hint");
-    assert!(visual.debug_bounds("toast-keys").is_some());
-    assert!(bar.size.height > gpui::px(0.) && copy.top() >= bar.bottom());
-    assert!(hint.size.height > toast.size.height);
+    let keys = visual.debug_bounds("toast-keys").expect("shortcut");
+    let layout = format!("bar={bar:?} copy={copy:?} hint={hint:?} card={card:?}");
+    assert!(bar.size.height > gpui::px(0.), "Find collapsed: {layout}");
+    let query = visual.debug_bounds("find-input").expect("query");
+    assert!(bar.contains(&query.center()), "{query:?} outside {layout}");
+    assert!(copy.top() >= bar.bottom(), "Copy overlaps Find: {layout}");
+    assert_eq!(hint.intersect(&keys), keys, "{keys:?} outside {layout}");
+    assert!(
+        hint.size.height > toast.size.height,
+        "{hint:?} vs {toast:?}"
+    );
     assert!(
         hint.top()
-            >= copy.bottom() + crate::scale::px(ardia_theme::tokens::toast_layout::STACK_GAP)
+            >= copy.bottom() + crate::scale::px(ardia_theme::tokens::toast_layout::STACK_GAP),
+        "Missing gap between notices: {layout}"
     );
-    assert!(hint.bottom() <= card.bottom(), "{hint:?} in {card:?}");
+    assert!(
+        hint.bottom() <= card.bottom(),
+        "Hint outside page: {layout}"
+    );
     cx.simulate_keystrokes(handle.into(), "escape");
     cx.run_until_parked();
     assert!(visual.debug_bounds("find-bar").is_none());

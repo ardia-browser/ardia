@@ -9,7 +9,7 @@ use gpui::{
 use super::LittleArdiaWindowView;
 use crate::HostCommand;
 use crate::content::find_bar::{
-    FIND_TOP, FindPane, ReplaceDrafts, ReplaceRow, find_bar, find_font,
+    FindPane, ReplaceDrafts, ReplaceRow, find_bar, find_bar_rect, find_font,
 };
 use crate::msg::FindMsg;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
@@ -42,12 +42,13 @@ pub fn little_find_bar(
     page: Rect,
     toasts: Option<gpui::Stateful<gpui::Div>>,
 ) -> AnyElement {
+    let corner_plate = crate::window::caption_buttons::page_corner_plate(c.layout);
     let bar = find_bar(
         c,
         FindPane {
             tab: &tab.id,
             rect: page,
-            corner_plate: None,
+            corner_plate,
             input: Some(&find.input),
             scroll: Some(&find.scroll),
             in_flow: toasts.is_some(),
@@ -62,12 +63,13 @@ pub fn little_find_bar(
     let Some(toasts) = toasts else {
         return bar;
     };
+    let top = find_bar_rect(page, corner_plate).y;
     div()
         .absolute()
         .left(px(page.x))
-        .top(px(page.y + FIND_TOP))
+        .top(px(top))
         .w(px(page.w))
-        .max_h(px((page.h - FIND_TOP).max(0.)))
+        .max_h(px((page.bottom() - top).max(0.)))
         .flex()
         .flex_col()
         .gap(px(ardia_theme::layout::panel::POPOVER_MARGIN))

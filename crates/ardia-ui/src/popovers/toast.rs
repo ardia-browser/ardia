@@ -21,7 +21,7 @@ use crate::primitives::sheets::{
     TOAST_ICON, TOAST_ICON_BOX, chip_button, chip_button_focusable, toast_capsule,
     toast_card_lines as sheet_toast, toast_glyph,
 };
-use crate::primitives::tokens::{Curve, duration, toast_layout};
+use crate::primitives::tokens::{Curve, duration, space, toast_layout};
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
@@ -968,7 +968,8 @@ fn toast_card(
     let glyph = toast_glyph_of(c, toast, late, still, now);
     let opened = opened_tab(toast).map(str::to_owned);
     let pressed_hover = window_colors(c.look.dark).notice_hover;
-    let keycap = hinted_keys(toast).map(|keys| {
+    let keys = hinted_keys(toast);
+    let mut keycap = keys.map(|keys| {
         div()
             .flex_none()
             .debug_selector(|| "toast-keys".into())
@@ -988,15 +989,31 @@ fn toast_card(
         )
         .children(keycap)
     } else {
+        let stack_keys = keys.is_some_and(|keys| {
+            title.chars().count().div_ceil(2) + keycap_chars(keys) > capsule_chars(Some(room))
+        });
+        let title = if stack_keys {
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(space::XXS))
+                .child(title)
+                .children(keycap.take())
+                .into_any_element()
+        } else {
+            title.into_any_element()
+        };
         sheet_toast(
             &p,
-            SharedString::from(title),
+            title,
             detail,
             glyph,
             Some(room),
             actions.into_iter().chain(keycap).collect(),
             lines,
         )
+        .when(stack_keys, |card| card.py(px(space::XXS)))
     };
     let emit = c.emit.clone();
     card.id(SharedString::from(format!("toast:{id}")))
@@ -1016,7 +1033,7 @@ fn toast_card(
             })
         })
         .when_some(
-            hinted_keys(toast).map(|keys| format!("{} {keys}", toast.message)),
+            keys.map(|keys| format!("{} {keys}", toast.message)),
             |card, label| card.a11y_raw(Role::Status, label),
         )
         .when_some(opened, |card, tab| {

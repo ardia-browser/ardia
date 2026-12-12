@@ -70,13 +70,17 @@ pub fn busy(state: Option<&UpdaterState>) -> bool {
         )
 }
 
-pub fn under_way(state: Option<&UpdaterState>) -> bool {
+pub fn under_way(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) -> bool {
     matches!(
         state
             .and_then(|state| state.switch_check.as_ref())
             .map(|check| check.phase),
         Some(SwitchPhase::Downloading | SwitchPhase::Installing)
-    )
+    ) || state.is_some_and(|state| installing(state, pending))
+}
+
+fn installing(state: &UpdaterState, pending: Option<&PendingUpdate>) -> bool {
+    pending.is_some() && !state.can_check && state.session_in_progress
 }
 
 pub fn check_now(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) -> CheckNow {
@@ -114,7 +118,7 @@ pub fn check_now(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) 
             checking: true,
             ..idle
         },
-        _ if pending.is_some() && !state.can_check && state.session_in_progress => CheckNow {
+        _ if installing(state, pending) => CheckNow {
             title: "Updating…",
             checking: true,
             disabled: false,
@@ -359,13 +363,13 @@ pub fn follow(cx: &mut Context<SettingsWindowView>, switched: bool) {
     cx.spawn(async move |this, cx| {
         let started = Instant::now();
         loop {
-            let Ok(state) = this.update(cx, |view, cx| {
+            let Ok((state, pending)) = this.update(cx, |view, cx| {
                 cx.notify();
-                view.host.updater()
+                (view.host.updater(), view.host.pending_update())
             }) else {
                 return;
             };
-            let updating = under_way(state.as_ref());
+            let updating = under_way(state.as_ref(), pending.as_ref());
             let limit = if updating {
                 FOLLOW_UPDATE_FOR
             } else {
@@ -529,6 +533,14 @@ mod tests {
             ("Checking…", false)
         );
         assert!(!check_now(Some(&state()), None).installs);
+        let busy = UpdaterState {
+            can_check: false,
+            session_in_progress: true,
+            ..state()
+        };
+        assert!(under_way(Some(&busy), Some(&downloaded)));
+        assert!(!under_way(Some(&busy), None));
+        assert!(!under_way(Some(&state()), Some(&downloaded)));
     }
 
     #[test]
@@ -605,6 +617,9 @@ mod tests {
         assert!(last_check_line(Some(1_700_000_000_000.0)).starts_with("Last checked "));
         assert!(busy(Some(&with_phase(SwitchPhase::Checking, None))));
         assert!(!busy(Some(&state())));
-        assert!(under_way(Some(&with_phase(SwitchPhase::Installing, None))));
+        assert!(under_way(
+            Some(&with_phase(SwitchPhase::Installing, None)),
+            None
+        ));
     }
 }

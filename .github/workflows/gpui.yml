@@ -500,36 +500,61 @@ jobs:
     name: GPUI lint (Windows)
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_lint == 'true' }}
-    runs-on: windows-latest
-    timeout-minutes: 45
+    runs-on: blacksmith-16vcpu-ubuntu-2404
+    timeout-minutes: 25
     env:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       GPUI_CRATES: ${{ needs.plan.outputs.windows_lint_crates_csv }}
-    defaults:
-      run:
-        shell: bash
+      XWIN_CACHE_DIR: ${{ runner.temp }}/cargo-xwin
     steps:
-      - name: Line endings as committed
-        run: |
-          git config --global core.autocrlf false
-          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/tune-runner
+      - name: Cross-compile tools for cargo-xwin
+        run: |
+          if ! command -v clang-cl >/dev/null 2>&1 || ! command -v lld-link >/dev/null 2>&1 || ! command -v llvm-lib >/dev/null 2>&1 || ! command -v llvm-rc >/dev/null 2>&1; then
+            scripts/linux/apt-install.sh clang lld llvm
+          fi
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-xwin@0.23.1
+      - id: xwin-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/cargo-xwin
+          key: cargo-xwin-v1-x86_64-pc-windows-msvc
       - id: env
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: gpui-lint-windows-v1
+          cache_prefix: gpui-lint-windows-xwin-v1
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           components: clippy
-          use_lld: "true"
+          target: x86_64-pc-windows-msvc
       - name: Check workspace
         if: needs.plan.outputs.full == 'true'
-        run: scripts/gpui-checks.sh check
+        run: cargo xwin check --locked --workspace --all-targets --target x86_64-pc-windows-msvc
       - name: Clippy
-        run: scripts/gpui-checks.sh --crates "$GPUI_CRATES" clippy
+        run: |
+          if [ "$GPUI_CRATES" = none ] || [ -z "$GPUI_CRATES" ]; then
+            echo "no touched crates to lint"
+            exit 0
+          fi
+          IFS=, read -r -a crates <<<"$GPUI_CRATES"
+          pkgs=()
+          for crate in "${crates[@]}"; do
+            pkgs+=(-p "$crate")
+          done
+          cargo xwin clippy --locked --no-deps --target x86_64-pc-windows-msvc "${pkgs[@]}" --all-targets -- -D warnings
+      - if: ${{ !cancelled() && steps.xwin-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/cargo-xwin
+          key: cargo-xwin-v1-x86_64-pc-windows-msvc
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
@@ -541,7 +566,7 @@ jobs:
     name: GPUI Windows (x64) build
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_tests == 'true' }}
-    runs-on: windows-latest
+    runs-on: blacksmith-16vcpu-windows-2025
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: never
@@ -589,7 +614,7 @@ jobs:
     name: GPUI Windows (x64) shard ${{ matrix.shard }}
     needs: [plan, windows-build]
     if: ${{ !cancelled() && needs.windows-build.result == 'success' }}
-    runs-on: windows-latest
+    runs-on: blacksmith-8vcpu-windows-2025
     timeout-minutes: 30
     strategy:
       fail-fast: false

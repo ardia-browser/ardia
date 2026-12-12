@@ -241,7 +241,7 @@ thread_local! {
 }
 
 pub fn favicon_lift(look: &Look, favicon: &Favicon) -> FaviconLift {
-    favicon_lift_on(look, favicon, look.theme.window_tint)
+    favicon_lift_on(&look.p, favicon, look.theme.window_tint)
 }
 
 pub fn surfaces_under(look: &Look, fills: &[Hsla]) -> [ardia_theme::RgbaColor; 2] {
@@ -254,11 +254,11 @@ pub fn surfaces_under(look: &Look, fills: &[Hsla]) -> [ardia_theme::RgbaColor; 2
 }
 
 pub fn favicon_lift_on(
-    look: &Look,
+    p: &crate::look::Palette,
     favicon: &Favicon,
     surfaces: [ardia_theme::RgbaColor; 2],
 ) -> FaviconLift {
-    let Some(image) = crate::primitives::favicon::drawn_image(favicon, &look.p) else {
+    let Some(image) = crate::primitives::favicon::drawn_image(favicon, p) else {
         return FaviconLift::faded(SLEEPING_ICON_OPACITY);
     };
     let key = (image.id, surfaces.map(|surface| surface.to_u8()));
@@ -291,6 +291,21 @@ pub fn favicon_chip(lift: &FaviconLift, side: f32) -> Option<AnyElement> {
             .bg(hsla(chip))
             .into_any_element(),
     )
+}
+
+pub fn lifted_favicon(
+    p: &crate::look::Palette,
+    favicon: &Favicon,
+    side: f32,
+    surfaces: [ardia_theme::RgbaColor; 2],
+) -> AnyElement {
+    let lift = favicon_lift_on(p, favicon, surfaces);
+    div()
+        .flex_none()
+        .relative()
+        .children(favicon_chip(&lift, side))
+        .child(crate::primitives::favicon::render_favicon(favicon, side, p))
+        .into_any_element()
 }
 
 pub fn closed_top_app(state: &BrowserState, tab: &Tab) -> bool {
@@ -756,13 +771,13 @@ mod tests {
             png.into_inner(),
         )));
         let grey_sidebar = [ardia_theme::RgbaColor::hex(0x606060); 2];
-        assert_eq!(favicon_lift_on(&look, &favicon, grey_sidebar).chip, None);
+        assert_eq!(favicon_lift_on(&look.p, &favicon, grey_sidebar).chip, None);
         let pill = surfaces_under(&look, &[gpui::rgb(0x141617).into()]);
         assert_eq!(
             pill.map(|surface| surface.to_u8()),
             [[0x14, 0x16, 0x17, 255]; 2]
         );
-        assert!(favicon_lift_on(&look, &favicon, pill).chip.is_some());
+        assert!(favicon_lift_on(&look.p, &favicon, pill).chip.is_some());
     }
 
     #[test]

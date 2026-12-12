@@ -354,7 +354,7 @@ pub(crate) fn selected_chip_lift(
     floating: bool,
 ) -> ardia_theme::FaviconLift {
     let fills = selected_fills(&look.p, band, container, floating);
-    row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &fills))
+    row_look::favicon_lift_on(&look.p, favicon, row_look::surfaces_under(look, &fills))
 }
 
 fn selected_shape_on(
@@ -1069,7 +1069,12 @@ fn strip_split_preview(
         .items_center()
         .when(compact, |d| d.justify_center())
         .gap(px(4.))
-        .child(render_favicon(&c.favicon(tab), 14.0, c.p))
+        .child(row_look::lifted_favicon(
+            c.p,
+            &c.favicon(tab),
+            14.0,
+            row_look::surfaces_under(c.look, &[rest]),
+        ))
         .when(!compact, |d| {
             d.child(
                 div()
@@ -1090,14 +1095,19 @@ fn strip_split_preview(
         .when(compact, |d| d.justify_center())
         .gap(px(4.))
         .when_some(dragged, |d, moving| {
-            d.child(render_favicon(&c.favicon(&moving), 14.0, c.p))
-                .when(!compact, |d| {
-                    d.child(div().flex_1().min_w_0().child(fade_label(
-                        tab_title(&moving),
-                        c.p.text_selected,
-                        11.0,
-                    )))
-                })
+            d.child(row_look::lifted_favicon(
+                c.p,
+                &c.favicon(&moving),
+                14.0,
+                row_look::surfaces_under(c.look, &[empty]),
+            ))
+            .when(!compact, |d| {
+                d.child(div().flex_1().min_w_0().child(fade_label(
+                    tab_title(&moving),
+                    c.p.text_selected,
+                    11.0,
+                )))
+            })
         });
     let place = |x: f32, d: gpui::Div| {
         d.absolute()
@@ -2801,7 +2811,12 @@ fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
             div()
                 .flex_none()
                 .size(px(STRIP_MOSAIC_CELL))
-                .child(render_favicon(&c.tile_favicon(tab), STRIP_MOSAIC_CELL, c.p))
+                .child(row_look::lifted_favicon(
+                    c.p,
+                    &c.tile_favicon(tab),
+                    STRIP_MOSAIC_CELL,
+                    c.look.theme.window_tint,
+                ))
         }))
         .into_any_element()
 }
@@ -3178,7 +3193,12 @@ fn ghost_chip(
         .items_center()
         .pl(px(CHIP_PAD_LEFT))
         .pr(px(CHIP_PAD_RIGHT))
-        .child(render_favicon(&ghost.favicon, FAVICON, c.p))
+        .child(row_look::lifted_favicon(
+            c.p,
+            &ghost.favicon,
+            FAVICON,
+            c.look.theme.window_tint,
+        ))
         .child(
             div()
                 .flex_1()

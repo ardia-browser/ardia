@@ -8,7 +8,7 @@ use gpui::{
 use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::{Favicon, render_favicon};
+use crate::primitives::favicon::Favicon;
 use crate::scale::px;
 use crate::sidebar::drag;
 use crate::sidebar::tab_row::{
@@ -33,6 +33,7 @@ pub struct GhostPane {
     pub title: SharedString,
     pub favicon: Favicon,
     pub fill: Hsla,
+    pub surfaces: [ardia_theme::RgbaColor; 2],
 }
 
 #[derive(Clone)]
@@ -47,14 +48,18 @@ pub fn ghost_panes(c: &Chrome, ids: &[TabId]) -> drag::GhostArt {
     let panes = ids
         .iter()
         .filter_map(|id| c.state.tab(id.as_str()))
-        .map(|tab| GhostPane {
-            title: tab_title(tab),
-            favicon: c.favicon(tab),
-            fill: if c.is_active(&tab.id) {
+        .map(|tab| {
+            let fill = if c.is_active(&tab.id) {
                 tones.selected
             } else {
                 tones.rest
-            },
+            };
+            GhostPane {
+                title: tab_title(tab),
+                favicon: c.favicon(tab),
+                fill,
+                surfaces: crate::sidebar::row_look::surfaces_under(c.look, &[fill]),
+            }
         })
         .collect();
     drag::GhostArt::Panes(GhostPanes {
@@ -84,12 +89,14 @@ pub fn ghost_pane_chips(panes: &GhostPanes, ink: Hsla, p: &Palette) -> AnyElemen
                 .pr(px(PANE_CLOSE_INSET))
                 .flex()
                 .items_center()
-                .child(
-                    div()
-                        .flex_none()
-                        .mr(px(PANE_LABEL_GAP))
-                        .child(render_favicon(&pane.favicon, panes.icon, p)),
-                )
+                .child(div().flex_none().mr(px(PANE_LABEL_GAP)).child(
+                    crate::sidebar::row_look::lifted_favicon(
+                        p,
+                        &pane.favicon,
+                        panes.icon,
+                        pane.surfaces,
+                    ),
+                ))
                 .child(
                     div().flex_1().min_w_0().flex().items_center().child(
                         fade_label(pane.title.clone(), ink, panes.title_size)

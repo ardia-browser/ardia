@@ -21,7 +21,7 @@ use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::primitives::controls::shadow;
 use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::{Favicon, render_favicon};
+use crate::primitives::favicon::Favicon;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::sidebar::drag_motion::{
@@ -4099,12 +4099,17 @@ fn ghost_icon(ghost: &Ghost, tile: bool) -> AnyElement {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(render_favicon(favicon, cell, &ghost.p))
+                                .child(row_look::lifted_favicon(
+                                    &ghost.p,
+                                    favicon,
+                                    cell,
+                                    ghost.surfaces,
+                                ))
                         }))
                 }))
                 .into_any_element()
         }
-        _ => render_favicon(&ghost.favicon, 16., &ghost.p),
+        _ => row_look::lifted_favicon(&ghost.p, &ghost.favicon, 16., ghost.surfaces),
     }
 }
 
@@ -4116,6 +4121,7 @@ pub struct Ghost {
     pub p: Palette,
     pub tokens: SidebarTokens,
     pub fill: Hsla,
+    pub surfaces: [RgbaColor; 2],
     pub ink: Hsla,
     pub row_width: f32,
     pub tile_width: f32,
@@ -4248,13 +4254,15 @@ impl Ghost {
 
 impl Ghost {
     pub fn new(c: &Chrome, tab: &Tab, kind: DragKind, row_width: f32, tile_width: f32) -> Self {
+        let fill = ghost_fill(c);
         Ghost {
             window: c.window.id.as_str().to_owned(),
             title: crate::window::chrome::tab_title(tab),
             favicon: c.tile_favicon(tab),
             p: *c.p,
             tokens: row_look::tokens_of(c),
-            fill: ghost_fill(c),
+            fill,
+            surfaces: row_look::surfaces_under(c.look, &[fill]),
             ink: c.p.text_selected,
             row_width,
             tile_width,

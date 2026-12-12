@@ -1313,10 +1313,11 @@ pub fn split_preview(c: &Chrome, tab: &Tab, look: drag::PreviewLook, active: boo
         .flex()
         .items_center()
         .gap(px(4.))
-        .child(render_favicon(
+        .child(row_look::lifted_favicon(
+            c.p,
             &c.favicon(tab),
             c.look.icon_points(14.),
-            c.p,
+            row_look::surfaces_under(c.look, &[rest]),
         ))
         .child(fade_label(tab_title(tab), c.p.text_tab, c.points(12.)));
     let dragged = drag::snapshot(c)
@@ -1334,10 +1335,11 @@ pub fn split_preview(c: &Chrome, tab: &Tab, look: drag::PreviewLook, active: boo
         .items_center()
         .gap(px(4.))
         .when_some(dragged, |d, moving| {
-            d.child(render_favicon(
+            d.child(row_look::lifted_favicon(
+                c.p,
                 &c.favicon(&moving),
                 c.look.icon_points(14.),
-                c.p,
+                row_look::surfaces_under(c.look, &[empty]),
             ))
             .child(fade_label(
                 tab_title(&moving),
@@ -2023,10 +2025,11 @@ fn split_row_preview(
                 .items_center()
                 .gap(px(4.))
                 .when_some(dragged, |d, moving| {
-                    d.child(render_favicon(
+                    d.child(row_look::lifted_favicon(
+                        c.p,
                         &c.favicon(&moving),
                         c.look.icon_points(14.),
-                        c.p,
+                        row_look::surfaces_under(c.look, &[empty]),
                     ))
                     .child(fade_label(
                         tab_title(&moving),
@@ -2043,10 +2046,11 @@ fn split_row_preview(
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(render_favicon(
+                .child(row_look::lifted_favicon(
+                    c.p,
                     &c.favicon(tab),
                     c.look.icon_points(14.),
-                    c.p,
+                    row_look::surfaces_under(c.look, &[rest]),
                 ))
                 .child(fade_label(tab_title(tab), c.p.text_tab, c.points(12.)))
         }))

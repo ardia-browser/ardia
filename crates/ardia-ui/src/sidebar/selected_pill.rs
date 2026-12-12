@@ -425,8 +425,7 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
     } + travel * scale;
     let marks = row_look::row_marks(c.state, &tab);
     let favicon = c.favicon(&tab);
-    let lift =
-        row_look::favicon_lift_on(c.look, &favicon, row_look::surfaces_under(c.look, &[fill]));
+    let lift = row_look::favicon_lift_on(c.p, &favicon, row_look::surfaces_under(c.look, &[fill]));
     let reveal_handle = handle;
     let reveal_key = window_key;
     let reveal_tab = listed.unwrap_or_else(|| tab.id.clone());

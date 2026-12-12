@@ -15,11 +15,11 @@ use gpui::{
 use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::render_favicon;
 use crate::primitives::icons::{Icon, icon};
 use crate::scale::{points, px};
 use crate::sidebar::drag_motion::{ROOM_OMEGA, Slide};
 use crate::sidebar::motion_clock;
+use crate::sidebar::row_look;
 use crate::sidebar::tab_row::row_id;
 use crate::window::chrome::Chrome;
 
@@ -137,8 +137,9 @@ pub fn shown_folder_tab(c: &Chrome, members: &[Arc<Tab>]) -> Option<Arc<Tab>> {
 }
 
 pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement {
+    let tile = row_look::surfaces_under(c.look, &[crate::sidebar::pinned_grid::tile_ink(c).rest]);
     mosaic(members, width, |tab| {
-        render_favicon(&c.tile_favicon(tab), MOSAIC_CELL, c.p)
+        row_look::lifted_favicon(c.p, &c.tile_favicon(tab), MOSAIC_CELL, tile)
     })
 }
 
@@ -392,10 +393,11 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
                 cx,
             );
         })
-        .child(render_favicon(
+        .child(row_look::lifted_favicon(
+            c.p,
             &c.tile_favicon(tab),
             c.look.icon_points(sidebar::ROW_FAVICON),
-            c.p,
+            row_look::surfaces_under(c.look, &member_fills(&p, active)),
         ))
         .child(fade_label(
             crate::window::chrome::tab_title(tab),
@@ -403,6 +405,20 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
             c.points(13.),
         ))
         .into_any_element()
+}
+
+fn member_fills(p: &crate::look::Palette, active: bool) -> [gpui::Hsla; 2] {
+    let panel = if p.glass {
+        p.glass_panel_tint
+    } else {
+        p.popover_fill
+    };
+    let selected = if active {
+        p.pinned_selected_fill
+    } else {
+        gpui::Hsla::transparent_black()
+    };
+    [panel, selected]
 }
 
 fn panel_body(

@@ -127,7 +127,7 @@ def capture(command, show=False):
 def package_flags(packages, harnesses=()):
     build_packages = sorted(set(packages) | {pkg for pkg, _ in harnesses})
     flags = [arg for package in build_packages for arg in ("-p", package)]
-    for package in ("ardia-state", "ardia-theme"):
+    for package in ("ardia-import-readers", "ardia-state", "ardia-theme"):
         if package in build_packages:
             flags += ["--features", f"{package}/test-hooks"]
     harness_set = set(harnesses)

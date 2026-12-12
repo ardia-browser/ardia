@@ -5,7 +5,8 @@ use ardia_state::extension_rules::ExtensionInstallSource;
 use serde_json::{Value, json};
 
 use super::kit::{EngineTarget, bad, didnt, engine_target, failed, later, now, refused, shown};
-use super::table::{Done, Run, SocketMethod, old_method};
+use super::schema;
+use super::table::{Done, Run, SocketMethod};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -473,16 +474,131 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
         }))
     });
 }
+
+fn configure_params() -> Value {
+    let mut params = schema::obj(
+        json!({
+            "profile": schema::profile(),
+            "id": schema::id("An extension id from extensions.list"),
+            "siteAccess": schema::one_of(&["allSites", "specificSites", "onClick"], "Which sites it can read and change: allSites or onClick; specificSites is refused until the engine can grant sites"),
+            "incognito": schema::bool("Allow in Incognito"),
+            "userScripts": schema::bool("Allow User Scripts")
+        }),
+        &["id"],
+    );
+    params["anyOf"] = Value::Array(
+        ["siteAccess", "incognito", "userScripts"]
+            .into_iter()
+            .map(|key| {
+                let mut variant = extension_params();
+                variant["properties"][key] = params["properties"][key].clone();
+                variant["required"] = json!(["id", key]);
+                variant
+            })
+            .collect(),
+    );
+    params
+}
+
+fn extension_params() -> Value {
+    schema::obj(
+        json!({
+            "profile": schema::profile(),
+            "id": schema::id("An extension id from extensions.list")
+        }),
+        &["id"],
+    )
+}
+
 pub const METHODS: &[SocketMethod] = &[
-    old_method!("extensions.list", Run::Later(list)),
-    old_method!("extensions.setEnabled", Run::Later(set_enabled)),
-    old_method!("extensions.setPinned", Run::Later(set_pinned)),
-    old_method!("extensions.reload", Run::Later(reload)),
-    old_method!(
-        "extensions.uninstall",
-        Run::Later(uninstall),
-        super::table::A_PERSON_ANSWERS
-    ),
-    old_method!("extensions.install", Run::Later(install)),
-    old_method!("extensions.configure", Run::Later(configure)),
+    SocketMethod {
+        name: "extensions.list",
+        mutates: false,
+        description: "A profile's extensions",
+        params: schema::optional_profile,
+        result: "[extension]",
+        run: Run::Later(list),
+        wait: None,
+    },
+    SocketMethod {
+        name: "extensions.setEnabled",
+        mutates: true,
+        description: "Turn an extension on or off",
+        params: || {
+            schema::obj(
+                json!({
+                    "profile": schema::profile(),
+                    "id": schema::id("An extension id from extensions.list"),
+                    "enabled": schema::bool("On or off")
+                }),
+                &["id", "enabled"],
+            )
+        },
+        result: "extension",
+        run: Run::Later(set_enabled),
+        wait: None,
+    },
+    SocketMethod {
+        name: "extensions.setPinned",
+        mutates: true,
+        description: "Show or hide an extension in the toolbar",
+        params: || {
+            schema::obj(
+                json!({
+                    "profile": schema::profile(),
+                    "id": schema::id("An extension id from extensions.list"),
+                    "pinned": schema::bool("In the toolbar")
+                }),
+                &["id", "pinned"],
+            )
+        },
+        result: "extension",
+        run: Run::Later(set_pinned),
+        wait: None,
+    },
+    SocketMethod {
+        name: "extensions.reload",
+        mutates: true,
+        description: "Reload an extension",
+        params: extension_params,
+        result: "{ok}",
+        run: Run::Later(reload),
+        wait: None,
+    },
+    SocketMethod {
+        name: "extensions.uninstall",
+        mutates: true,
+        description: "Remove an extension; Ardia asks the user to confirm first",
+        params: extension_params,
+        result: "{removed}",
+        run: Run::Later(uninstall),
+        wait: Some(super::table::A_PERSON_ANSWERS),
+    },
+    SocketMethod {
+        name: "extensions.install",
+        mutates: true,
+        description: "Add an extension from the Chrome Web Store, as Settings › Profiles › Extensions does: opens its store page, where the user adds it ({waiting}), or answers {installed} when it's already there. An unpacked folder is refused; Settings › Extensions › Load Unpacked adds one",
+        params: || {
+            schema::obj(
+                json!({
+                    "profile": schema::profile(),
+                    "webStore": schema::text("A Chrome Web Store link or extension id"),
+                    "folder": schema::text("Refused: unpacked folders install from Settings only")
+                }),
+                &[],
+            )
+        },
+        result: "{waiting, id} | {installed, extensions}",
+        run: Run::Later(install),
+        wait: None,
+    },
+    SocketMethod {
+        name: "extensions.configure",
+        mutates: true,
+        description: "Change exactly one of an extension's settings per call, as its page in Settings does: site access (allSites or onClick; specificSites is refused), Allow in Incognito or Allow User Scripts; a request with none or more than one fails validation",
+        params: configure_params,
+        result: "{id, name, incognito, userScripts, siteAccess, sites}",
+        run: Run::Later(configure),
+        wait: None,
+    },
 ];

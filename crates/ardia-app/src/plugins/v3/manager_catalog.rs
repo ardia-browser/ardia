@@ -417,6 +417,12 @@ impl Manager {
         if !self.intact_cached(name, &receipt) && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
             problems.push(TAMPERED_OFFICIAL.to_owned());
         }
+        if !running
+            && problems.is_empty()
+            && let Some(reason) = self.start_problem(name)
+        {
+            problems.push(reason.to_owned());
+        }
         Some(PluginDetail {
             name: name.to_owned(),
             title: manifest
@@ -598,10 +604,14 @@ impl Manager {
         name: &str,
         reviewed: Option<&str>,
     ) -> bool {
-        let Some(receipt) = self.official_receipt(name) else {
-            return false;
+        let reason = match self.official_receipt(name) {
+            None => Some(official::NOT_OURS),
+            Some(receipt) if !self.intact_cached(name, &receipt) => Some(TAMPERED_OFFICIAL),
+            Some(_) if self.refuses_in_safe_mode() => Some(super::super::safe_mode::SAFE_MODE_ON),
+            Some(_) => None,
         };
-        if !self.intact_cached(name, &receipt) || self.refuses_in_safe_mode() {
+        if let Some(reason) = reason {
+            log::warn!(target: "ardia_app::plugins::v3", "{name} didn't turn on: {reason}");
             return false;
         }
         self.turn_on_with_access(name, reviewed)

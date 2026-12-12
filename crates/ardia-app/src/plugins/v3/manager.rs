@@ -275,12 +275,14 @@ impl Manager {
         self.reconcile_programs_at_start();
         self.migrate_at_start();
         for id in self.ids() {
-            if !self.refuses_in_safe_mode()
-                && self
-                    .effective(&id)
-                    .is_some_and(|effective| effective.enabled)
-                && let Err(problem) = self.enable(&id)
+            if self.refuses_in_safe_mode()
+                || !self.effective(&id).is_some_and(|grant| grant.enabled)
             {
+                let reason = self
+                    .start_problem(&id)
+                    .unwrap_or("Turned off in Settings › Plugins.");
+                log::info!(target: "ardia_app::plugins::v3", "{id} skipped: {reason}");
+            } else if let Err(problem) = self.enable(&id) {
                 log::warn!(target: "ardia_app::plugins::v3", "{id} didn't start: {problem}");
             }
         }
@@ -448,6 +450,22 @@ impl Manager {
         Some(grants::effective(&manifest, book.get(id)?))
     }
 
+    fn start_problem(&self, id: &str) -> Option<&'static str> {
+        if self.refuses_in_safe_mode() {
+            return Some(super::safe_mode::SAFE_MODE_ON);
+        }
+        let Some(manifest) = self.manifest(id) else {
+            return Some("Couldn't load plugin.json. Check Settings › Plugins for details.");
+        };
+        let book = self.book.lock();
+        let Some(grants) = book.get(id).filter(|grants| !grants.approved.is_empty()) else {
+            return Some(
+                "Not approved. In Settings › Plugins, review What it gets and turn the plugin on.",
+            );
+        };
+        grants::needs_review(&manifest, Some(grants)).then_some(super::migrate::CHANGED_SINCE)
+    }
+
     pub fn running(&self, id: &str) -> Option<Arc<PluginCtx>> {
         self.plugins.lock().get(id).and_then(|entry| {
             entry
@@ -472,7 +490,14 @@ impl Manager {
 
     fn enable_locked(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let started = self.start_locked(id);
-        if started.is_err() && !self.closing() {
+        if let Err(problem) = &started
+            && !self.closing()
+        {
+            if let Some(entry) = self.plugins.lock().get_mut(id)
+                && entry.found.manifest.is_ok()
+            {
+                entry.problems = vec![problem.clone()];
+            }
             self.refresh_hot();
         }
         started
@@ -513,7 +538,9 @@ impl Manager {
             return Err("it's turned off or asks for new access".into());
         }
         let storage_dir = host::storage::storage_dir(&self.config.data_dir, id);
-        std::fs::create_dir_all(&storage_dir).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(&storage_dir).map_err(|error| {
+            format!("Couldn't create the plugin's storage folder. Check its permissions. {error}")
+        })?;
         let ctx = PluginCtx::new(CtxParts {
             id: id.to_owned(),
             dir: dir.clone(),
@@ -539,9 +566,6 @@ impl Manager {
                 }
                 Err(problem) => {
                     ctx.teardown.close();
-                    if let Some(entry) = self.plugins.lock().get_mut(id) {
-                        entry.problems = vec![problem.clone()];
-                    }
                     return Err(problem);
                 }
             }
@@ -605,11 +629,7 @@ impl Manager {
             }
             runtime.shutdown(STOP_TIMEOUT);
             telemetry::failed(Failure::Entrypoint);
-            let problem = format!("{main}: {}", error.message);
-            if let Some(entry) = self.plugins.lock().get_mut(id) {
-                entry.problems = vec![problem.clone()];
-            }
-            return Err(problem);
+            return Err(format!("{main}: {}", error.message));
         }
         self.mount_contributions(&ctx, &runtime);
         let current_palette = self.palette.read();
@@ -660,7 +680,11 @@ impl Manager {
             pillars.start();
         }
         self.refresh_hot();
+        let verified_cli = id == super::CONTROL_PLUGIN && launch_pin.is_some();
         self.link_programs(id, launch_pin);
+        if verified_cli {
+            self.restore_control_after_start(&manifest);
+        }
         telemetry::note(Event::Enabled);
         telemetry::took(Timing::Enable, started.elapsed());
         Ok(())

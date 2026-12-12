@@ -27,10 +27,11 @@ import {
   shareOffersPrint,
   showFind,
   showReader,
+  toggleMenuMore,
 } from "../../state/page/actions";
 import { actionColumns } from "../../state/page/menuActionColumns";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
-import { useTitleFeedback } from "../../state/page/hooks";
+import { useMenuMoreShown, useTitleFeedback } from "../../state/page/hooks";
 import { useIsPinned, useSendTargets } from "../../state/sync/hooks";
 import { useTab } from "../../state/tabs/hooks";
 import { Host, Toggle } from "@expo/ui/swift-ui";
@@ -96,7 +97,10 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
   const siteSettings = model.isWebPage;
   const openInApp = model.pageRows && model.offersOpenInApp;
   const defaultBrowser = model.pageRows && model.offersDefaultBrowser;
-  const lastGroup = openInApp || defaultBrowser ? "external" : translates || prints || addsToHomeScreen || siteSettings ? "page" : "actions";
+  const moreShown = useMenuMoreShown();
+  const more = summarizes || sends || translates || prints || addsToHomeScreen;
+  const external = openInApp || defaultBrowser;
+  const lastGroup = more ? "more" : external ? "external" : "page";
   const lastBottom = (group: typeof lastGroup) => (group === lastGroup ? edges?.bottom : undefined);
   return (
     <MenuScroll scrollRef={scrollRef} showing={showing} testID="pageMenuWords" style={styles.scroll} contentContainerStyle={[styles.column, large ? styles.largeBottom : null]} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
@@ -110,24 +114,27 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
           </View>
         ))}
       </View>
-      <Group bottomRadius={lastBottom("actions")}>
-        {summarizes ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
-        {sends ? <SendRow devices={devices} /> : null}
+      <Group bottomRadius={lastBottom("page")}>
+        {offersPasswords ? <Row icon="lockFill" title="Fill Password" enabled onPress={fillCurrentPassword} /> : null}
         {blocks ? (
           <ToggleRow which="blockers" icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} title={blockingWords.contentBlockers} value={model.blockersEnabled} enabled={model.siteSwitches} detail={model.blockedCount} systemSwitch={nativeControls} onChange={setBlockersOn} />
         ) : null}
-      </Group>
-      <Group bottomRadius={lastBottom("page")}>
-        {offersPasswords ? <Row icon="lockFill" title="Fill Password" enabled onPress={fillCurrentPassword} /> : null}
-        {translates ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
-        {prints ? <Row icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
-        {addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
         {siteSettings ? <Row icon="gearshape" title="Site Settings" enabled pushes={nativeControls} onPress={openSiteSettings} /> : null}
       </Group>
-      {openInApp || defaultBrowser ? (
+      {external ? (
         <Group bottomRadius={lastBottom("external")}>
           {openInApp ? <Row icon="arrowUpForwardAppFill" title="Open in App" enabled onPress={openCurrentInApp} /> : null}
           {defaultBrowser ? <Row icon="arrowUpForwardAppFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} /> : null}
+        </Group>
+      ) : null}
+      {more ? (
+        <Group bottomRadius={lastBottom("more")}>
+          <MoreRow shown={moreShown} />
+          {moreShown && summarizes ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
+          {moreShown && sends ? <SendRow devices={devices} /> : null}
+          {moreShown && translates ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
+          {moreShown && prints ? <Row icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
+          {moreShown && addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
         </Group>
       ) : null}
     </MenuScroll>
@@ -252,6 +259,17 @@ function Row({ icon, title, enabled, pushes = false, onPress }: { icon: SymbolNa
       <RowIcon name={icon} enabled={enabled} />
       <Text style={[font.body, styles.rowTitle, { color: enabled ? theme.label : theme.tertiaryLabel }]}>{title}</Text>
       {pushes ? <Symbol name="chevronRight" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} /> : null}
+    </Press>
+  );
+}
+
+function MoreRow({ shown }: { shown: boolean }) {
+  const theme = useTheme();
+  return (
+    <Press kind="row" testID={`pageMenuRow:${actionWords.moreActions}`} accessibilityRole="button" accessibilityState={{ expanded: shown }} onPress={toggleMenuMore} style={styles.row}>
+      <RowIcon name="ellipsis" enabled />
+      <Text style={[font.body, styles.rowTitle, { color: theme.label }]}>{actionWords.moreActions}</Text>
+      <Symbol name={shown ? "chevronUp" : "chevronDown"} size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} />
     </Press>
   );
 }

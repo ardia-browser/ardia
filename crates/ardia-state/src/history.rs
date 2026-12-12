@@ -243,6 +243,24 @@ impl History {
         }
     }
 
+    pub fn update_visit_metadata(&mut self, url: &str, title: &str, favicon: Option<&str>) -> bool {
+        let Some(entry) = self.entries.get_mut(&page_key(url)) else {
+            return false;
+        };
+        let title_differs = !title.is_empty() && entry.title != title;
+        let icon_differs = favicon.is_some() && entry.favicon.as_deref() != favicon;
+        if !title_differs && !icon_differs {
+            return false;
+        }
+        if title_differs {
+            entry.title = title.to_owned();
+        }
+        if icon_differs {
+            entry.favicon = favicon.map(str::to_owned);
+        }
+        true
+    }
+
     pub fn remove(&mut self, url: &str) -> bool {
         self.entries.shift_remove(&page_key(url)).is_some()
     }

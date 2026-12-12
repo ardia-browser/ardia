@@ -113,6 +113,10 @@ pub fn take_freeze_raw(fields: &mut Map<String, Value>) -> Map<String, Value> {
     raw
 }
 
+pub fn freeze_sends_now(fields: &Map<String, Value>) -> bool {
+    fields.get("freeze_ongoing").and_then(Value::as_bool) == Some(true)
+}
+
 fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
     let Some(gathered) = ardia_telemetry::Consent::from_epoch(epoch) else {
         return;
@@ -122,9 +126,14 @@ fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
     }
     match event {
         "app_freeze" => {
+            let sends_now = freeze_sends_now(&fields);
             crate::telemetry_events::freeze_context(&mut fields);
             let raw = take_freeze_raw(&mut fields);
-            ardia_telemetry::capture_raw_for(event, fields, raw, Some(&gathered));
+            if sends_now {
+                ardia_telemetry::capture_raw_now_for(event, fields, raw, Some(&gathered));
+            } else {
+                ardia_telemetry::capture_raw_for(event, fields, raw, Some(&gathered));
+            }
             return;
         }
         "perf_omnibox" => fields.extend(crate::telemetry_events::take_search_suggests(Some(
@@ -166,6 +175,23 @@ mod tests {
         assert_eq!(input_wait(100.0, 100.0), Some(Duration::ZERO));
         assert_eq!(input_wait(100.5, 100.0), None);
         assert_eq!(input_wait(0.0, 100.0), None);
+    }
+
+    #[test]
+    fn only_a_freeze_still_running_is_sent_at_once() {
+        let event = |us, ongoing| {
+            ardia_profile::report::freeze_event(
+                &ardia_profile::Hang {
+                    at_ns: 1,
+                    us,
+                    ongoing,
+                    ..ardia_profile::Hang::default()
+                },
+                Duration::from_secs(60),
+            )
+        };
+        assert!(freeze_sends_now(&event(10_000_000, true)));
+        assert!(!freeze_sends_now(&event(600_000, false)));
     }
 
     #[test]

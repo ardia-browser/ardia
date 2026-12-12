@@ -6,7 +6,7 @@ use gpui::{App, Bounds, Pixels, Point, Window};
 
 use crate::host::UiHost;
 use crate::msg::{Emit, Msg};
-use crate::sidebar::drag::{self, DragKind, DragState, with_drag};
+use crate::sidebar::drag::{self, ActiveDrag, DragKind, with_drag};
 use crate::sidebar::motion_clock;
 use crate::window::chrome::TabDrag;
 
@@ -24,85 +24,77 @@ pub struct DotTarget {
     pub host: Arc<dyn UiHost>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DotAim {
     pub changed: bool,
     pub hold_started: bool,
 }
 
-pub fn carries_profile(s: &DragState) -> bool {
-    s.dragging.is_some()
-        && s.lift.is_lifted()
-        && s.home.is_some()
-        && s.kind != Some(DragKind::Group)
-        && !drag::drags_split(s)
+pub fn carries_profile(s: &ActiveDrag) -> bool {
+    s.grip.lift.is_lifted() && s.kind != DragKind::Group && !drag::drags_split(s)
 }
 
-pub fn aim_dot(s: &mut DragState, profile: &ProfileId, shown: &ProfileId, inside: bool) -> DotAim {
+pub fn aim_dot(s: &mut ActiveDrag, profile: &ProfileId, shown: &ProfileId, inside: bool) -> DotAim {
     if !carries_profile(s) {
+        return DotAim::default();
+    }
+    let mine = s.profiles.dot_at(profile);
+    if !inside {
+        let changed = mine.is_some();
+        if changed {
+            s.profiles.dot = None;
+        }
         return DotAim {
-            changed: false,
+            changed,
             hold_started: false,
         };
     }
-    let over_before = s.over_profile.clone();
-    let hold_before = s.profile_hold.as_ref().map(|(id, _)| id.clone());
-    let mine = |id: Option<&ProfileId>| id == Some(profile);
-    let mut hold_started = false;
-    if inside {
-        s.over_profile = Some(profile.clone());
-        if profile != shown && !mine(hold_before.as_ref()) {
-            s.profile_hold = Some((profile.clone(), motion_clock::now()));
-            hold_started = true;
-        }
-    } else {
-        if mine(s.over_profile.as_ref()) {
-            s.over_profile = None;
-        }
-        if mine(hold_before.as_ref()) {
-            s.profile_hold = None;
-        }
+    let hold_started = profile != shown && mine.is_none_or(|dot| dot.hold_since.is_none());
+    if mine.is_some() && !hold_started {
+        return DotAim::default();
     }
-    let hold_after = s.profile_hold.as_ref().map(|(id, _)| id.clone());
+    s.profiles.dot = Some(drag::ProfileDot {
+        profile: profile.clone(),
+        hold_since: hold_started.then(motion_clock::now),
+    });
     DotAim {
-        changed: over_before != s.over_profile || hold_before != hold_after,
+        changed: true,
         hold_started,
     }
 }
 
-pub fn hold_ripe(s: &mut DragState, profile: &ProfileId, now: Instant) -> bool {
-    let ripe = s.profile_hold.as_ref().is_some_and(|(id, since)| {
-        id == profile
-            && now.saturating_duration_since(*since) >= Duration::from_millis(PROFILE_HOLD_MS)
-    });
-    if ripe {
-        s.profile_hold = None;
-        s.profile_hop = Some(drag::ProfileHop::Icon(profile.clone()));
+pub fn hold_ripe(s: &mut ActiveDrag, profile: &ProfileId, now: Instant) -> bool {
+    let Some(dot) = s
+        .profiles
+        .dot
+        .as_mut()
+        .filter(|dot| &dot.profile == profile)
+    else {
+        return false;
+    };
+    if !dot.hold_since.is_some_and(|since| {
+        now.saturating_duration_since(since) >= Duration::from_millis(PROFILE_HOLD_MS)
+    }) {
+        return false;
     }
-    ripe
+    dot.hold_since = None;
+    s.profiles.hop = Some(drag::ProfileHop::Icon(profile.clone()));
+    true
 }
 
-pub fn hold_left(s: &DragState, profile: &ProfileId, now: Instant) -> Option<Duration> {
-    s.profile_hold
-        .as_ref()
-        .filter(|(id, _)| id == profile)
-        .map(|(_, since)| {
-            Duration::from_millis(PROFILE_HOLD_MS)
-                .saturating_sub(now.saturating_duration_since(*since))
-        })
+pub fn hold_left(s: &ActiveDrag, profile: &ProfileId, now: Instant) -> Option<Duration> {
+    let since = s.profiles.held_since(profile)?;
+    Some(
+        Duration::from_millis(PROFILE_HOLD_MS).saturating_sub(now.saturating_duration_since(since)),
+    )
 }
 
 pub fn holding(window: &str, profile: &ProfileId) -> bool {
-    with_drag(window, |s| {
-        s.profile_hold.as_ref().is_some_and(|(id, _)| id == profile)
-    })
+    with_drag(window, |s| s.profiles.held_since(profile).is_some())
 }
 
-pub fn drop_messages(s: &DragState, tab: &TabId, profile: &ProfileId) -> Vec<Msg> {
-    if !carries_profile(s)
-        || s.over_profile.as_ref() != Some(profile)
-        || s.home.as_ref() == Some(profile)
-    {
+pub fn drop_messages(s: &ActiveDrag, tab: &TabId, profile: &ProfileId) -> Vec<Msg> {
+    if !carries_profile(s) || s.profiles.dot_at(profile).is_none() || &s.profiles.home == profile {
         return Vec::new();
     }
     let tabs = match s.subject.folder() {
@@ -173,16 +165,14 @@ impl DotTarget {
 
     pub fn dropped(&self, drag: &TabDrag, win: &mut Window, cx: &mut App) {
         let key = self.window.as_str().to_owned();
-        let state = with_drag(&key, |s| s.clone());
-        if state.dragging.is_none() {
+        let Some(state) = drag::take_drag(&key) else {
             return;
-        }
+        };
         let messages = drop_messages(&state, drag.dragged(), &self.profile);
-        drag::end(&key);
         crate::press_telemetry::note_drag_ended(
             (!messages.is_empty()).then_some(crate::press_telemetry::SidebarDrop::ProfileIcon),
             !messages.is_empty(),
-            state.lift.is_lifted(),
+            state.grip.lift.is_lifted(),
         );
         for msg in messages {
             self.emit.send(msg, win, cx);
@@ -196,12 +186,10 @@ mod tests {
     use super::*;
     use crate::sidebar::drag::{DragSubject, LiftPhase};
 
-    fn dragging(home: &str) -> DragState {
-        let mut s = DragState::default();
-        s.dragging = Some(TabId::new("t"));
-        s.kind = Some(DragKind::Row);
-        s.lift = LiftPhase::Lifted;
-        s.home = Some(ProfileId::new(home));
+    fn dragging(home: &str) -> ActiveDrag {
+        let mut s = drag::tests::test_row("t");
+        s.profiles = drag::DragProfiles::new(ProfileId::new(home));
+        s.grip.lift = LiftPhase::Lifted;
         s
     }
 
@@ -212,12 +200,12 @@ mod tests {
         let a = ProfileId::new("a");
         let aim = aim_dot(&mut s, &b, &a, true);
         assert!(aim.changed && aim.hold_started);
-        assert_eq!(s.over_profile.as_ref(), Some(&b));
+        assert!(s.profiles.dot_at(&b).is_some());
         let again = aim_dot(&mut s, &b, &a, true);
         assert!(!again.changed && !again.hold_started);
         let left = aim_dot(&mut s, &b, &a, false);
         assert!(left.changed);
-        assert!(s.over_profile.is_none() && s.profile_hold.is_none());
+        assert!(s.profiles.dot.is_none());
     }
 
     #[test]
@@ -226,7 +214,7 @@ mod tests {
         let a = ProfileId::new("a");
         let aim = aim_dot(&mut s, &a, &a, true);
         assert!(aim.changed && !aim.hold_started);
-        assert!(s.profile_hold.is_none());
+        assert!(s.profiles.held_since(&a).is_none());
         assert!(drop_messages(&s, &TabId::new("t"), &a).is_empty());
     }
 
@@ -235,10 +223,10 @@ mod tests {
         let b = ProfileId::new("b");
         let a = ProfileId::new("a");
         let mut group = dragging("a");
-        group.kind = Some(DragKind::Group);
+        group.kind = DragKind::Group;
         assert!(!aim_dot(&mut group, &b, &a, true).changed);
         let mut pressed = dragging("a");
-        pressed.lift = LiftPhase::Pressed;
+        pressed.grip.lift = LiftPhase::Pressed(None);
         assert!(!aim_dot(&mut pressed, &b, &a, true).changed);
     }
 
@@ -249,30 +237,30 @@ mod tests {
         let b = ProfileId::new("b");
         let c = ProfileId::new("c");
         aim_dot(&mut s, &b, &ProfileId::new("a"), true);
-        let since = s.profile_hold.as_ref().map(|(_, at)| *at).expect("held");
+        let since = s.profiles.held_since(&b).expect("held");
         assert!(hold_ripe(&mut s, &b, since + Duration::from_millis(500)));
         assert_eq!(
             drag::profile_shown(&mut s, &b),
-            Some(drag::ProfileSwitchOrigin::Hold(DragProfileHold::Icon))
+            drag::ProfileSwitchOrigin::Hold(DragProfileHold::Icon)
         );
         assert_eq!(
             drag::profile_shown(&mut s, &c),
-            Some(drag::ProfileSwitchOrigin::Direct)
+            drag::ProfileSwitchOrigin::Direct
         );
-        s.profile_hop = Some(drag::ProfileHop::Icon(b.clone()));
+        s.profiles.hop = Some(drag::ProfileHop::Icon(b.clone()));
         assert_eq!(
             drag::profile_shown(&mut s, &c),
-            Some(drag::ProfileSwitchOrigin::Direct)
+            drag::ProfileSwitchOrigin::Direct
         );
-        s.profile_hop = Some(drag::ProfileHop::Edge);
+        s.profiles.hop = Some(drag::ProfileHop::Edge);
         assert_eq!(
             drag::profile_shown(&mut s, &c),
-            Some(drag::ProfileSwitchOrigin::Hold(DragProfileHold::Edge))
+            drag::ProfileSwitchOrigin::Hold(DragProfileHold::Edge)
         );
-        let mut idle = DragState::default();
-        idle.profile_hop = Some(drag::ProfileHop::Edge);
-        assert_eq!(drag::profile_shown(&mut idle, &c), None);
-        assert!(idle.profile_hop.is_none());
+        assert_eq!(
+            with_drag("idle-profile", |s| Some(drag::profile_shown(s, &c))),
+            None
+        );
     }
 
     #[test]
@@ -280,7 +268,7 @@ mod tests {
         let mut s = dragging("a");
         let b = ProfileId::new("b");
         aim_dot(&mut s, &b, &ProfileId::new("a"), true);
-        let since = s.profile_hold.as_ref().map(|(_, at)| *at).expect("held");
+        let since = s.profiles.held_since(&b).expect("held");
         assert!(!hold_ripe(&mut s, &b, since + Duration::from_millis(499)));
         assert!(hold_ripe(&mut s, &b, since + Duration::from_millis(500)));
         assert!(!hold_ripe(&mut s, &b, since + Duration::from_millis(900)));

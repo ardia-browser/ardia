@@ -6,6 +6,15 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{Context, Task, Window};
 
+pub(crate) fn utility_snapshot(store: &BrowserStore) -> Arc<BrowserState> {
+    let mut snapshot = store.snapshot();
+    let state = Arc::make_mut(&mut snapshot);
+    state.history = Arc::default();
+    state.typed_redirects = Arc::default();
+    state.downloads = Arc::default();
+    snapshot
+}
+
 pub struct StoreLink {
     _subscription: Subscription,
     _task: Task<()>,

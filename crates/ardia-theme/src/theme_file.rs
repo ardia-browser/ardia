@@ -286,7 +286,17 @@ pub fn themed_roles(dark: bool, theme: &ThemeRoles) -> ColorRoles {
     layered(*tokens::roles(dark), dark, theme)
 }
 
-pub fn layered(mut roles: ColorRoles, dark: bool, theme: &ThemeRoles) -> ColorRoles {
+pub fn layered(roles: ColorRoles, dark: bool, theme: &ThemeRoles) -> ColorRoles {
+    layered_over(roles, dark, theme, false)
+}
+
+pub fn layered_over(
+    mut roles: ColorRoles,
+    dark: bool,
+    theme: &ThemeRoles,
+    bar_chosen_below: bool,
+) -> ColorRoles {
+    let below = roles;
     let given = if dark { &theme.dark } else { &theme.light };
     for (name, value) in given {
         match (slot(&mut roles, name), value) {
@@ -296,7 +306,20 @@ pub fn layered(mut roles: ColorRoles, dark: bool, theme: &ThemeRoles) -> ColorRo
             _ => {}
         }
     }
+    if !bar_chosen_below && !theme.chooses_bar(dark) && roles.panel != below.panel {
+        roles.ntp_bar_solid = roles.panel.over(tokens::roles(dark).ntp_bar_solid);
+    }
     roles
+}
+
+impl ThemeRoles {
+    pub fn chooses_bar(&self, dark: bool) -> bool {
+        let given = if dark { &self.dark } else { &self.light };
+        let stock = RoleValue::Color(tokens::roles(dark).ntp_bar_solid);
+        given
+            .iter()
+            .any(|(name, value)| name == "ntpBarSolid" && *value != stock)
+    }
 }
 
 struct Base {
@@ -377,19 +400,25 @@ pub fn base_roles(dark: bool) -> ColorRoles {
     crate::plugin_overlay::over(dark, unlayered_roles(dark))
 }
 
-fn unlayered_roles(dark: bool) -> ColorRoles {
+fn current_base() -> Option<Arc<Base>> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(here) = BASE_HERE.with(|here| here.borrow().last().cloned()) {
-        return match here {
-            Some(base) => base.palettes[usize::from(dark)],
-            None => *tokens::roles(dark),
-        };
+        return here;
     }
-    let base = BASE.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    match base.as_ref() {
+    BASE.read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+fn unlayered_roles(dark: bool) -> ColorRoles {
+    match current_base() {
         Some(base) => base.palettes[usize::from(dark)],
         None => *tokens::roles(dark),
     }
+}
+
+pub fn base_chooses_bar(dark: bool) -> bool {
+    current_base().is_some_and(|base| base.theme.chooses_bar(dark))
 }
 
 pub const ROLE_NAMES: &[&str] = &[

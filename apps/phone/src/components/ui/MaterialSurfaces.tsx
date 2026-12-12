@@ -139,7 +139,7 @@ export function MaterialSwitchTrack({ value, disabled }: { value: boolean; disab
 export const materialSheetMs = (reduceMotion: boolean, entering: boolean) =>
   reduceMotion ? reducedMotionMs(materialDuration.short3) : entering ? materialMotion.sheetEnter.durationMs : materialMotion.sheetExit.durationMs;
 
-type ExpandableList = { scrollY: SharedValue<number>; compactMaxHeight: number; onExpand?: () => void };
+type ExpandableList = { scrollY: SharedValue<number>; compactMaxHeight: number; fitHeight?: number; onExpand?: () => void };
 export type MaterialSheetSearch = {
   height: SharedValue<number>;
   keyboard: SharedValue<number>;
@@ -160,8 +160,12 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   const layout = androidSheetLayout(width, inHost ? 0 : insets.left, inHost ? 0 : insets.right, adaptOnWideWindows ? undefined : 0);
   const { compactFrame } = layout;
   const docked = adaptOnWideWindows && layout.docked;
-  const maxHeight = Math.max(0, Math.min(height - insets.top - SHEET_TOP_GAP, expandableList?.compactMaxHeight ?? height));
+  const sheetCap = Math.max(0, height - insets.top - SHEET_TOP_GAP);
+  const maxHeight = Math.min(sheetCap, expandableList?.compactMaxHeight ?? height);
   const expandable = expandableList !== undefined;
+  const fitHeight = expandableList?.fitHeight;
+  const fills = !docked && (fitHeight === undefined || fitHeight > sheetCap);
+  const expandedCap = fills ? height : Math.min(fitHeight ?? sheetCap, sheetCap);
   const listScrollY = expandableList?.scrollY;
   const onExpand = expandableList?.onExpand;
   const docksBar = dockedBar !== undefined;
@@ -190,9 +194,14 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
     if (searchHeight) return searchStartHeight.value + (searchHeight.value - searchStartHeight.value) * searchProgress.value;
     return Math.min(expansion.value > 0 ? compactHeight.value : sheetHeight.value, maxHeight);
   });
-  const expandedHeight = useDerivedValue(() => docked ? Math.max(compact.value, height - insets.top - SHEET_TOP_GAP) : height);
+  const expandedHeight = useDerivedValue(() => Math.max(compact.value, expandedCap));
   const liveSheetHeight = useDerivedValue(() => compact.value + (expandedHeight.value - compact.value) * expansion.value);
   const resizeStart = useSharedValue(0);
+  useEffect(() => {
+    if (fitHeight === undefined || fitHeight > maxHeight + 1 || expansion.value === 0) return;
+    cancelAnimation(expansion);
+    expansion.value = 0;
+  }, [fitHeight, maxHeight]);
   const resizing = useSharedValue(false);
   const touchStart = useSharedValue({ x: 0, y: 0, inHeader: false });
   const headerHeight = materialSize.touchTarget + (docksBar ? materialBottomBar.field + materialBottomBar.inset : 0);
@@ -250,7 +259,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
     .onTouchesDown((event) => {
       if (!expandable) return;
       const first = event.allTouches[0];
-      if (first) touchStart.value = { x: first.absoluteX, y: first.absoluteY, inHeader: first.y < headerHeight + (docked ? 0 : insets.top * expansion.value) };
+      if (first) touchStart.value = { x: first.absoluteX, y: first.absoluteY, inHeader: first.y < headerHeight + (fills ? insets.top * expansion.value : 0) };
     })
     .onTouchesMove((event, manager) => {
       if (!expandable || resizing.value) return;
@@ -260,7 +269,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
       const dy = first.absoluteY - touchStart.value.y;
       if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) manager.fail();
       else if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
-        if (docked && dy < 0 && expandedHeight.value - compact.value <= 1) {
+        if (dy < 0 && expandedHeight.value - compact.value <= 1) {
           manager.fail();
           return;
         }
@@ -318,7 +327,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   const resize = useAnimatedStyle(() => {
     if (!expandable) return {};
     const progress = expansion.value;
-    const fullscreen = docked ? 0 : progress;
+    const fullscreen = fills ? progress : 0;
     const radius = materialShape.extraLarge * (1 - fullscreen);
     return {
       height: searching || progress > 0 ? liveSheetHeight.value : undefined,
@@ -335,7 +344,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   const dockedBarBottom = insets.bottom + materialBottomBar.inset + (materialBottomBar.height - materialBottomBar.field) / 2;
   const dockedBarSide = search?.barSide ?? boundedBottomBarSide(width, insets, materialBottomBar.edge) + materialBottomBar.pad + materialSize.touchTarget + materialBottomBar.gap;
   const dockedBarStyle = useAnimatedStyle(() => {
-    const expanded = docked ? 0 : expansion.value;
+    const expanded = fills ? expansion.value : 0;
     const { left: panelLeft, width: panelWidth } = expandingSheetFrame(compactFrame, width, expanded);
     return {
       bottom: dockedBarBottom,
@@ -344,7 +353,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
     };
   });
   const dockedBarLift = useAnimatedStyle(() => {
-    const dockInset = materialSize.touchTarget + (docked ? 0 : insets.top * expansion.value);
+    const dockInset = materialSize.touchTarget + (fills ? insets.top * expansion.value : 0);
     const lift = liveSheetHeight.value - dockedBarBottom - materialBottomBar.field - dockInset;
     return {
       transform: [{ translateY: drag.value - lift * (reduceMotion ? 1 : shown.value) }],

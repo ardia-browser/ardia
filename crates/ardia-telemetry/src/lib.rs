@@ -166,6 +166,27 @@ pub fn capture_raw_for(
     })
 }
 
+pub fn capture_raw_now_for(
+    event: &'static str,
+    props: Map<String, Value>,
+    raw: Map<String, Value>,
+    consent: Option<&Consent>,
+) -> bool {
+    client().is_some_and(|client| {
+        client.capture(
+            event,
+            &props,
+            consent,
+            CaptureOptions {
+                urgent: true,
+                persist: true,
+                raw: Some(raw),
+                ..CaptureOptions::default()
+            },
+        )
+    })
+}
+
 pub fn is_sharing() -> bool {
     client().is_some_and(|client| client.is_sharing())
 }

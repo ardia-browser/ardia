@@ -152,6 +152,7 @@
 #include "ui/aura/window.h"
 #include "ui/base/base_window.h"
 #include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
@@ -3280,6 +3281,31 @@ class LinuxAppHost : public BrowserCollectionObserver,
             std::move(reply)));
   }
 
+  static void WriteClipboardText(const base::DictValue& args, AppReply reply) {
+    const std::string* text = args.FindString("text");
+    if (!text) {
+      reply.SendError("no text");
+      return;
+    }
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&LinuxAppHost::WriteClipboardTextOutsideTheCaller,
+                       base::UTF8ToUTF16(*text), std::move(reply)));
+  }
+
+  static void WriteClipboardTextOutsideTheCaller(std::u16string text,
+                                                 AppReply reply) {
+    if (!ui::Clipboard::GetForCurrentThread()) {
+      reply.SendError("no clipboard");
+      return;
+    }
+    {
+      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+      writer.WriteText(std::move(text));
+    }
+    reply.SendDict(OkDict());
+  }
+
   void DispatchEngineOp(const base::DictValue& args, AppReply reply) {
     const std::string op = StringArg(args, "op");
     if (op == "chromiumVersion") {
@@ -3294,6 +3320,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     if (op == "readClipboardText") {
       ReadClipboardText(std::move(reply));
+      return;
+    }
+    if (op == "writeClipboardText") {
+      WriteClipboardText(args, std::move(reply));
       return;
     }
     if (op == "askBeforeTerminating") {

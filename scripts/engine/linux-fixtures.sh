@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -uo pipefail
-usage='usage: scripts/engine/linux-fixtures.sh [--shard I/N] [--jobs N] [--logs DIR]'
+usage='usage: scripts/engine/linux-fixtures.sh [--shard I/N | --only FILE,FILE...] [--jobs N] [--logs DIR]'
 jobs=$(nproc)
 logs=""
+only=""
 shard=1
 shards=1
 while [ $# -gt 0 ]; do
@@ -10,6 +11,7 @@ while [ $# -gt 0 ]; do
     -h|--help) echo "$usage"; exit 0 ;;
     --jobs) jobs=$2; shift 2 ;;
     --logs) logs=$2; shift 2 ;;
+    --only) only=$2; shift 2 ;;
     --shard) case "$2" in */*) shard=${2%/*}; shards=${2#*/} ;; *) echo "$usage" >&2; exit 64 ;; esac; shift 2 ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
@@ -56,6 +58,29 @@ report() {
 mine() {
   awk -v shard="$shard" -v shards="$shards" '(NR - 1) % shards == shard - 1'
 }
+
+if [ -n "$only" ]; then
+  IFS=, read -ra picked <<<"$only"
+  for file in "${picked[@]}"; do
+    [ "${#names[@]}" -lt "$jobs" ] || report
+    [ -f "$file" ] || { echo "no fixture module $file" >&2; exit 64; }
+    name=${file//\//-}
+    # shellcheck disable=SC2016
+    case "$file" in
+      engine/ardiacore-linux/tests/*.py) start "$name" bash -c 'cd "$1" && exec python3 -m unittest "$2"' bash "$(dirname "$file")" "$(basename "$file" .py)" ;;
+      *.py) start "$name" python3 -m unittest discover -s "$(dirname "$file")" -p "$(basename "$file")" ;;
+      *.mjs) start "$name" node --test "$file" ;;
+      *) echo "$usage" >&2; exit 64 ;;
+    esac
+  done
+  report
+  if [ "${#failed[@]}" -gt 0 ]; then
+    echo "failed: ${failed[*]}"
+    exit 1
+  fi
+  echo "the ${#picked[@]} Linux engine fixture modules this change reaches passed"
+  exit 0
+fi
 
 start ardiacore-linux-bootstrap node --test engine/ardiacore-linux/tests/bootstrap.test.mjs
 suites=$(printf '%s\n' patches-build-tests:engine/patches/build/tests chromium-ardia-tests:engine/chromium/src/chrome/browser/ardia/tests ardiacore-desktop-tests:engine/ardiacore-desktop/tests | mine)

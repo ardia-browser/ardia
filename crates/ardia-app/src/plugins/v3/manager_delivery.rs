@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ardia_ui::plugins::model::{PluginRemoval, RemovalIdentity};
 
+use super::super::manifest::ManifestV3;
 use super::super::migrate::{self, Migration};
 use super::super::official::{self, Installed, NOT_IN_CATALOG, NOT_OURS, Package};
 use super::Manager;
@@ -197,7 +198,15 @@ impl Manager {
             ardia_telemetry::counts::count("plugin_v3_official_cancelled");
             return Err(CANCELLED.to_owned());
         }
-        self.migrate_official_v2(name)?;
+        match self.migrate_official_v2(name)? {
+            Migration::NeedsReview(reason) => {
+                log::warn!(target: "ardia_app::plugins::v3", "{name} didn't migrate: {reason}");
+            }
+            Migration::NotApproved if migrate::legacy_enabled(&self.config.data_dir, name) => {
+                log::warn!(target: "ardia_app::plugins::v3", "{name} needs approval again. Review it in Settings › Plugins.");
+            }
+            _ => {}
+        }
         Ok(delivered)
     }
 
@@ -237,6 +246,28 @@ impl Manager {
             self.env.changed();
         }
         Ok(outcome)
+    }
+
+    pub(super) fn restore_control_after_start(&self, manifest: &ManifestV3) {
+        if self.book.lock().pending_control_grant(manifest).is_none() {
+            return;
+        }
+        if migrate::legacy_approval(
+            &self.config.data_dir,
+            &self.official_catalog(),
+            &manifest.id,
+            manifest,
+        ) != migrate::LegacyApproval::ApprovedWithControl
+        {
+            log::warn!(target: "ardia_app::plugins::v3", "Command Line's earlier approval changed. Review it in Settings › Plugins.");
+        } else if let Err(problem) = self.env.restore_migrated_control() {
+            log::warn!("Command Line: couldn't restore control: {problem}");
+            return;
+        }
+        let cleared = self.book.lock().clear_pending_control(manifest);
+        if let Err(problem) = cleared {
+            self.report(&manifest.id, &problem);
+        }
     }
 
     pub fn remove_confirmed_official(

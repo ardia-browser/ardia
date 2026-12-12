@@ -754,6 +754,51 @@ test("hard-coded white surfaces are caught however they reach the paint call", (
   assert.deepEqual(unthemedSurfaces("mod settings {\n    fn sheet() -> Div { div().bg(gpui::white()) }\n}\nmod ntp {\n    fn card() -> Div { div().rounded(px(6.)).bg(gpui::white()) }\n}"), [2, 5]);
 });
 
+function divChains(code) {
+  return [...code.matchAll(/\bdiv\(\)/g)].map((match) => {
+    const calls = [];
+    for (let at = match.index + match[0].length; ;) {
+      const call = /^\s*\.\s*([A-Za-z_]\w*)\s*\(/.exec(code.slice(at));
+      if (!call) break;
+      let end = at + call[0].length;
+      for (let depth = 1; end < code.length && depth; end++) {
+        if (code[end] === "(") depth++;
+        else if (code[end] === ")") depth--;
+      }
+      calls.push({ name: call[1], args: code.slice(at + call[0].length, end - 1) });
+      at = end;
+    }
+    return { at: match.index, calls };
+  });
+}
+
+function squareHoverOverlays(source) {
+  const code = blankLiterals(production(source));
+  return divChains(code).filter(({ calls }) => {
+    const names = new Set(calls.map(({ name }) => name));
+    const covers = names.has("absolute") && ["inset_0", "size", "size_full"].some((name) => names.has(name));
+    const lit = calls.some(({ name, args }) => ["hover", "group_hover"].includes(name) && /\bbg\s*\(/.test(args))
+      || (names.has("group_hover") && names.has("bg"));
+    return covers && lit && ![...names].some((name) => name.startsWith("rounded"));
+  }).map(({ at }) => code.slice(0, at).split("\n").length);
+}
+
+test("hover overlays that cover a tile round their corners with it", () => {
+  const found = rust(ui).flatMap((path) => squareHoverOverlays(read(path)).map((line) => `${path}:${line}`));
+  assert.deepEqual(found, [], "GPUI's overflow_hidden clips to a rectangle, so a hover scrim or fill over a rounded tile needs its own .rounded(...) to keep the tile's corners");
+});
+
+test("the hover overlay corner rule rejects the square scrim it targets", () => {
+  const scrim = "div()\n    .absolute()\n    .left_0()\n    .top_0()\n    .size(px(ART))\n    .bg(rgba(ART_HOVER_SCRIM))\n    .opacity(0.0)\n    .group_hover(group, |s| s.opacity(1.0))";
+  assert.deepEqual(squareHoverOverlays(scrim), [1]);
+  assert.deepEqual(squareHoverOverlays(scrim.replace(".bg(", ".rounded(px(radius::tile()))\n    .bg(")), []);
+  assert.deepEqual(squareHoverOverlays("let x = 1;\ndiv().absolute().inset_0().hover(|s| s.bg(p.toolbar_hover))"), [2]);
+  assert.deepEqual(squareHoverOverlays("div().absolute().inset_0().rounded_full().hover(|s| s.bg(p.toolbar_hover))"), []);
+  assert.deepEqual(squareHoverOverlays("div().absolute().top_0().bottom_0().w(px(2.0)).hover(|s| s.bg(p.divider))"), []);
+  assert.deepEqual(squareHoverOverlays("div().absolute().inset_0().bg(p.panel)"), []);
+  assert.deepEqual(squareHoverOverlays("#[cfg(test)]\nmod tests {\n    fn t() { div().absolute().inset_0().hover(|s| s.bg(p.row)); }\n}"), []);
+});
+
 function functionBody(code, name) {
   const start = new RegExp(`\\bfn ${name}\\b`).exec(code);
   if (!start) return null;
@@ -1007,6 +1052,156 @@ test("background mode belongs to the shell open command", () => {
   assert.deepEqual(unsafeLaunches('open -g "$bundle"; ARDIA_BACKGROUND=1'), [1]);
   assert.deepEqual(unsafeLaunches('open -g "$bundle" --args --env ARDIA_BACKGROUND=1'), [1]);
   assert.deepEqual(unsafeLaunches('open -g -n \\\n  --env "ARDIA_BACKGROUND=1" "$bundle"'), []);
+});
+
+function requiresTest(predicate, negated = false) {
+  if (predicate === "test") return !negated;
+  const call = /^(all|any|not)\s*(\(.*\))$/.exec(predicate);
+  if (!call) return false;
+  const args = topLevelArgs(call[2]).filter(Boolean);
+  if (call[1] === "not") return requiresTest(args[0], !negated);
+  const required = (arg) => requiresTest(arg, negated);
+  return (call[1] === "all") !== negated ? args.some(required) : args.length > 0 && args.every(required);
+}
+
+function outOfLineTestRoots(path, text, code) {
+  const dir = /\/(?:lib|main|mod)\.rs$/.test(path) ? posix.dirname(path) : path.slice(0, -3);
+  const roots = [];
+  const parents = [];
+  for (const match of code.matchAll(/\b(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?(\w+)\s*([;{])/g)) {
+    while (parents.at(-1)?.end < match.index) parents.pop();
+    const parent = parents.at(-1);
+    const attributes = attributesBefore(text.slice(0, match.index));
+    const gated = parent?.gated || attributes.some((attribute) => {
+      const cfg = /^#\[\s*cfg\s*\((.*)\)\s*\]$/.exec(attribute);
+      return cfg && requiresTest(maskLiterals(cfg[1]).replace(/,\s*$/, "").trim());
+    });
+    const file = attributes.join(" ").match(/#\[\s*path\s*=\s*"([^"]+)"\s*\]/)?.[1];
+    const base = parent?.dir ?? (file ? posix.dirname(path) : dir);
+    const target = posix.join(base, file ?? match[1]);
+    if (match[2] === "{") {
+      parents.push({ dir: target, gated, end: closingBrace(code, match.index + match[0].length - 1) });
+    } else if (gated) {
+      roots.push(target.replace(/(?:\/mod)?\.rs$/, ""));
+    }
+  }
+  return roots;
+}
+
+function structBodyStart(code, from) {
+  let angle = 0;
+  for (let at = from; at < code.length; at++) {
+    const ch = code[at];
+    if (ch === "<") angle++;
+    else if (ch === ">") angle = Math.max(0, angle - 1);
+    else if (angle === 0 && ch === "{") return at;
+    else if (angle === 0 && ch === ";") return -1;
+  }
+  return -1;
+}
+
+function checkRustStructure(paths, ceilings, source = read) {
+  const changes = [];
+  const testRoots = [];
+  const lineLimit = 600;
+  const oversized = new Map();
+  const productionLines = { ...ceilings.productionLines };
+  const structBools = { ...ceilings.structBools };
+  function check(remaining, key, count, limit) {
+    if (count <= limit) return;
+    const allowed = remaining[key] ?? limit;
+    if (count > allowed) changes.push(`${key} ${count} exceeds ${allowed}`);
+  }
+  for (const path of paths) {
+    const text = source(path);
+    const uncommented = withoutComments(text);
+    const code = maskLiterals(uncommented);
+    if (!/\/(?:tests|race_lab|fixtures)\/|[/_]tests?\.rs$/.test(path) && !/^\s*#!\[cfg\(test\)\]/.test(text)) {
+      const lines = production(text).split("\n").filter((line) => line.trim()).length;
+      if (lines > lineLimit) oversized.set(path, lines);
+      testRoots.push(...outOfLineTestRoots(path, uncommented, code));
+    }
+    for (const match of code.matchAll(/\bstruct\s+((?:r#)?\w+)/g)) {
+      const open = structBodyStart(code, match.index + match[0].length);
+      if (open < 0) continue;
+      const fields = topLevelArgs(code.slice(open, closingBrace(code, open) + 1));
+      const bools = fields.filter((field) => /\b\w+\s*:\s*bool$/.test(field)).length;
+      check(structBools, `${path}::${match[1]}`, bools, 3);
+    }
+  }
+  for (const [path, lines] of oversized) {
+    if (!testRoots.some((root) => path === `${root}.rs` || path.startsWith(`${root}/`))) {
+      check(productionLines, path, lines, lineLimit);
+    }
+  }
+  assert.deepEqual(changes, [], "split growing files or structs so they stay within scripts/gpui-structure-baseline.json");
+}
+
+test("Rust files stay within 600 production lines and structs within three bool fields", () => {
+  const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter(Boolean).sort();
+  checkRustStructure(paths, JSON.parse(read("scripts/gpui-structure-baseline.json")));
+});
+
+test("the Rust ratchet catches new and growing files and structs at their exact boundaries", () => {
+  const path = "crates/demo/src/lib.rs";
+  const clean = { productionLines: {}, structBools: {} };
+  const check = (text, ceilings = clean) => checkRustStructure([path], ceilings, () => text);
+  const lines = "const _: () = ();\n".repeat(600);
+  const flags = "struct Flags<'a> { label: &'a str, pub a: bool, pub(crate) b: bool, c: bool,";
+  const large = lines + flags + " d: bool }\n";
+  const ceilings = { productionLines: { [path]: 601 }, structBools: { [`${path}::Flags`]: 4 } };
+  check(lines + "\n#[cfg(test)]\nmod tests { fn test() {} }");
+  check(flags + " nested: Option<bool>, callback: fn(arg: bool) }");
+  check(`const S: &str = r#"${flags} d: bool }"#;`);
+  assert.throws(() => check(lines + "fn one_more() {}"), /601 exceeds 600/);
+  assert.throws(() => check(flags + " d: bool }"), /4 exceeds 3/);
+  assert.throws(() => check("struct Flags<const N: usize = { 1 }> { a: bool, b: bool, c: bool, d: bool }"), /4 exceeds 3/);
+  check(large, ceilings);
+  assert.throws(() => check(large + "fn one_more() {}", ceilings), /602 exceeds 601/);
+  assert.throws(() => check(large.replace("d: bool", "d: bool, e: bool"), ceilings), /5 exceeds 4/);
+  check(large, { ...ceilings, productionLines: { [path]: 602 } });
+  check(lines, ceilings);
+});
+
+test("the Rust ratchet only exempts out-of-line modules that require test", () => {
+  const path = "crates/demo/src/lib.rs";
+  const large = "const _: () = ();\n".repeat(601);
+  const check = (text, suite) => checkRustStructure([suite, path], {}, (file) => file === path ? text : large);
+  const suite = "crates/demo/src/suite.rs";
+  check("#[cfg(test)]\nmod suite;", "crates/demo/src/suite/case.rs");
+  check("#[path = \"custom.rs\"]\n#[cfg(test)]\nmod suite;", "crates/demo/src/custom.rs");
+  check("#[cfg(all(unix, test))] mod suite;", suite);
+  check("#[cfg(all(any(unix, windows), test, debug_assertions))]\npub(crate) mod suite;", suite);
+  const nested = "mod outer {\n    mod inner {\n        #[cfg(test)]\n        mod suite;\n    }\n}";
+  check(nested, "crates/demo/src/outer/inner/suite/mod.rs");
+  check(nested.replace("mod suite;", '#[path = "cases.rs"] mod suite;'), "crates/demo/src/outer/inner/cases.rs");
+  check('#[path = "cases.rs"]\n#[cfg(test)] mod suite;', "crates/demo/src/cases.rs");
+  check("#[cfg(test)] mod outer { mod suite; }", "crates/demo/src/outer/suite.rs");
+  check("mod outer {}\n#[cfg(test)] mod suite;", suite);
+  assert.throws(() => check(nested, suite), /601 exceeds 600/);
+  assert.throws(() => check("#[cfg(any(unix, test))] mod suite;", suite), /601 exceeds 600/);
+  assert.throws(() => check("#[cfg(not(test))] mod suite;", suite), /601 exceeds 600/);
+});
+
+function unwiredClippyKeys(config, manifest) {
+  const lints = block(manifest, /^\[workspace\.lints\.clippy\]\s*\n([^[]+)/m, "workspace Clippy lints");
+  const enabled = new Set(matches(lints, /^\s*(\w+)\s*=\s*(?:\{\s*level\s*=\s*)?"(?:warn|deny|forbid)"/gm));
+  const lintFor = new Map([
+    ["too-many-arguments-threshold", "too_many_arguments"],
+    ["type-complexity-threshold", "type_complexity"],
+  ]);
+  return config.split("\n").map((line) => line.trim().split("=")[0].trim()).filter((key) => key && !enabled.has(lintFor.get(key)));
+}
+
+test("every clippy.toml key configures an enabled workspace lint", () => {
+  assert.deepEqual(unwiredClippyKeys(read("clippy.toml"), read("Cargo.toml")), []);
+});
+
+test("unknown thresholds and disabled or missing Clippy lints fail the wiring check", () => {
+  const manifest = '[workspace.lints.clippy]\ntype_complexity = "allow"\n[other]\ntoo_many_arguments = "warn"';
+  const keys = ["type-complexity-threshold", "too-many-arguments-threshold", "max-struct-bools"];
+  assert.deepEqual(unwiredClippyKeys(keys.map((key) => `${key} = 1`).join("\n"), manifest), keys);
 });
 
 const tracked = (...paths) => execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
@@ -1367,4 +1562,47 @@ test("the extension tab home rule rejects every guard it targets when that guard
   assert.deepEqual(extensionTabHomeBreaks({ ...sources, linux: anyMismatch }), ["linux: StaysWhereOpened keeps a tab only in a hosted Browser of its window and profile"]);
   const commented = sources.windows.replace(/(if \(from == target\) \{\s*return true;\s*\})/, "/* $1 */");
   assert.deepEqual(extensionTabHomeBreaks({ ...sources, windows: commented }), ["windows: PlaceTab never moves a tab into the Browser it lives in"]);
+});
+
+const waylandClient = "third_party/gpui/gpui_linux/src/linux/wayland/client.rs";
+
+function sharedSeatDeviceBreaks(source) {
+  const code = withoutComments(source.split(/#\[cfg\(test\)\]\s*mod tests \{/)[0]).replace(/\s+/g, " ");
+  const helper = code.match(/\bfn seat_selection_devices\([^)]*\) -> SeatSelectionDevices \{(.*?)\n?\} (?:fn|pub|impl|struct|enum|type|const|static)\b/)?.[1] ?? "";
+  const rest = code.replace(helper, "");
+  const write = code.match(/\bpub\(crate\) fn write_to_clipboard\(&self, item: gpui::ClipboardItem\) \{(.*?)pub\(crate\) fn read_from_primary/)?.[1] ?? "";
+  const rules = {
+    "GPUI asks for a seat's data or primary selection device only in seat_selection_devices":
+      !/\.get_data_device\(|primary_selection_manager[^;]*\.get_device\(|manager\.get_device\(/.test(rest) && /\.get_data_device\(/.test(helper),
+    "seat_selection_devices makes no device on a display GPUI shares with Chromium":
+      /^ ?if shares_host_display \{ return \(None, None\); \}/.test(helper),
+    "GPUI says it shares the display when it attaches to Chromium's":
+      /\bseat_selection_devices\( ?host\.is_some\(\),/.test(code),
+    "GPUI offers a drag to the platform only while it has a data device to start it on":
+      /\bpub fn can_start_external_drag\(&self\) -> bool \{ self\.0\.upgrade\(\)\.is_some_and\(\|client\| \{ let state = client\.borrow\(\); state\.globals\.data_device_manager\.is_some\(\) && state\.data_device\.is_some\(\) \}\) \}/.test(code),
+    "a copy on a shared display goes to the host that owns the data device":
+      write.indexOf("if write_clipboard_through_host(host, &item) { return; }") >= 0 &&
+      write.indexOf("if write_clipboard_through_host(host, &item) { return; }") < write.indexOf(".set_selection("),
+  };
+  return Object.entries(rules).filter(([, kept]) => !kept).map(([rule]) => rule);
+}
+
+const sharedSeatReverts = [
+  ["GPUI asks for a seat's data or primary selection device only in seat_selection_devices", /let \(data_device, primary_selection\) = seat_selection_devices\(/, "let stray = globals.data_device_manager.as_ref().map(|m| m.get_data_device(&seat, &qh, ()));\n        let (data_device, primary_selection) = seat_selection_devices("],
+  ["seat_selection_devices makes no device on a display GPUI shares with Chromium", /if shares_host_display \{\s*return \(None, None\);\s*\}\s*/],
+  ["GPUI says it shares the display when it attaches to Chromium's", /seat_selection_devices\(\s*host\.is_some\(\),/, "seat_selection_devices(\n            false,"],
+  ["GPUI offers a drag to the platform only while it has a data device to start it on", /&& state\.data_device\.is_some\(\)/, ""],
+  ["a copy on a shared display goes to the host that owns the data device", /if write_clipboard_through_host\(host, &item\) \{\s*return;\s*\}\s*/],
+];
+
+test("GPUI on Chromium's shared Wayland display leaves the seat one data device, Chromium's, and copies through it", () => {
+  assert.deepEqual(sharedSeatDeviceBreaks(read(waylandClient)), [], "mutter keeps only a client's last wl_data_device and Hyprland only its first, so a second device in the shared connection starves one side of every selection (#8794, #7658)");
+});
+
+test("the shared seat device rule rejects every guard it targets when that guard is reverted", () => {
+  const source = read(waylandClient);
+  for (const [rule, guard, replacement = ""] of sharedSeatReverts) {
+    assert.match(source, guard, `the ${rule} guard moved; update its revert`);
+    assert.deepEqual(sharedSeatDeviceBreaks(source.replace(guard, replacement)), [rule]);
+  }
 });

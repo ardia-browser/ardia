@@ -1670,7 +1670,8 @@ fn plural(count: usize, word: &str) -> String {
     }
 }
 
-pub fn profile_stats(state: &ardia_state::BrowserState, profile: &ProfileId) -> String {
+pub fn profile_stats(view: &SettingsWindowView, profile: &ProfileId) -> String {
+    let state = view.host.store().snapshot();
     let history = match state.history_of(profile) {
         Some(history) => format!("{} in history", plural(history.len(), "page")),
         None => "History not loaded yet".to_owned(),

@@ -5,10 +5,10 @@ use gpui::TestAppContext;
 
 use super::support::MacGlass;
 use super::support::leaked;
-use crate::UiHost;
 use crate::media::session::{MediaAction, NowPlaying};
 use crate::mock::HostCall;
 use crate::tests::support::Browser;
+use crate::{HostCommand, UiHost};
 
 fn playing() -> NowPlaying {
     NowPlaying::sanitized(&serde_json::json!({
@@ -105,7 +105,7 @@ fn dismissing_the_player_hides_it_without_pausing(cx: &mut TestAppContext) {
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player").is_some());
 
-    browser.host.dismiss_player(music.clone());
+    browser.host.send(HostCommand::DismissPlayer(music.clone()));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player").is_none());
     assert!(
@@ -227,7 +227,7 @@ fn only_pinned_tabs_with_media_controls_get_the_mini_player(cx: &mut TestAppCont
     assert!(browser.host.shows_mini_player(&music));
     browser
         .host
-        .media_action(music.clone(), MediaAction::Toggle);
+        .send(HostCommand::Media(music.clone(), MediaAction::Toggle));
     assert!(browser.host.calls().contains(&HostCall::MediaAction {
         tab: music,
         action: MediaAction::Toggle,

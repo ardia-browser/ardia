@@ -17,6 +17,8 @@ pub const MAX_GRANTS_BYTES: u64 = 512 * 1024;
 pub struct Grants {
     pub approved: String,
     pub enabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pending_control: bool,
     pub private_windows: bool,
     pub subprocesses: bool,
     pub ardia_data: bool,
@@ -214,15 +216,36 @@ impl GrantBook {
         self.commit(&manifest.id, grants, true)
     }
 
-    pub fn migrate_official_grant(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
+    pub fn migrate_official_grant(
+        &mut self,
+        manifest: &ManifestV3,
+        pending_control: bool,
+    ) -> Result<bool, String> {
         let grants = Grants {
             approved: manifest.capability_hash(),
             enabled: true,
+            pending_control,
             ..Grants::default()
         };
         if self.plugins.get(&manifest.id) == Some(&grants) {
             return Ok(false);
         }
+        self.commit(&manifest.id, grants, true)
+    }
+
+    pub fn pending_control_grant(&self, manifest: &ManifestV3) -> Option<&Grants> {
+        self.get(&manifest.id).filter(|grants| {
+            grants.pending_control
+                && grants.enabled
+                && grants.approved == manifest.capability_hash()
+        })
+    }
+
+    pub fn clear_pending_control(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
+        let Some(mut grants) = self.pending_control_grant(manifest).cloned() else {
+            return Ok(false);
+        };
+        grants.pending_control = false;
         self.commit(&manifest.id, grants, true)
     }
 
@@ -234,6 +257,7 @@ impl GrantBook {
             return Ok(false);
         }
         grants.enabled = false;
+        grants.pending_control = false;
         self.commit(id, grants, false)
     }
 

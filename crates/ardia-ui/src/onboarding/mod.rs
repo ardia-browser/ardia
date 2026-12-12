@@ -150,13 +150,15 @@ impl Focusable for OnboardingWindowView {
 
 impl OnboardingWindowView {
     pub fn new(host: Arc<dyn UiHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let state = host.store().snapshot();
+        let state = crate::store_link::utility_snapshot(host.store());
         crate::scale::sync(&state, cx);
         crate::look::note_window_glass(window);
         let look = Look::new(&state, "", window.appearance());
         let store = StoreLink::new(
             host.store(),
-            Interest::Topics(Topics::SETTINGS | Topics::PROFILES | Topics::WINDOWS),
+            Interest::Topics(
+                Topics::SETTINGS | Topics::PROFILES | Topics::WINDOWS | Topics::HISTORY,
+            ),
             window,
             cx,
             Self::sync,
@@ -310,8 +312,14 @@ impl OnboardingWindowView {
             .unwrap_or_else(|| self.state.last_active_profile())
     }
 
-    fn sync(&mut self, _: Topics, window: &mut Window, cx: &mut Context<Self>) {
-        self.state = self.host.store().snapshot();
+    fn sync(&mut self, topics: Topics, window: &mut Window, cx: &mut Context<Self>) {
+        if topics == Topics::HISTORY {
+            if self.flow.step == Step::Pins && self.flow.extras.pins.is_none() {
+                cx.notify();
+            }
+            return;
+        }
+        self.refresh_state();
         crate::scale::sync(&self.state, cx);
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.backdrop.aim(
@@ -324,7 +332,7 @@ impl OnboardingWindowView {
     }
 
     fn refresh_state(&mut self) {
-        self.state = self.host.store().snapshot();
+        self.state = crate::store_link::utility_snapshot(self.host.store());
     }
 
     pub(crate) fn apply(&mut self, effects: Vec<Effect>) {

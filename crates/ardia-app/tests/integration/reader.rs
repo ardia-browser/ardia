@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_engine::mock::MockCall;
 use ardia_state::actions::Action;
-use ardia_ui::UiHost;
+use ardia_ui::{HostCommand, UiHost};
 use parking_lot::Mutex;
 
 use crate::common::Harness;
@@ -138,7 +138,7 @@ fn a_page_without_an_article_says_so() {
     reader_page(&h, false);
     let window = h.window();
     let tab = h.open(&window, "https://short.example/");
-    h.app.toggle_reader(tab.clone());
+    h.app.send(HostCommand::ToggleReader(tab.clone()));
     h.pump();
     let status = h.app.reader_status(&tab);
     assert!(!status.active && !status.available);
@@ -166,7 +166,7 @@ fn leaving_the_page_hides_the_reader() {
     let page = reader_page(&h, true);
     let window = h.window();
     let tab = h.open(&window, "https://reads.example/a");
-    h.app.toggle_reader(tab.clone());
+    h.app.send(HostCommand::ToggleReader(tab.clone()));
     h.pump();
     assert!(h.app.reader_status(&tab).active);
     h.app
@@ -202,7 +202,7 @@ fn an_oversized_reply_is_ignored() {
         .set_evaluator(move |_, _| Ok(Some(serde_json::Value::String(huge.clone()))));
     let window = h.window();
     let tab = h.open(&window, "https://big.example/");
-    h.app.toggle_reader(tab.clone());
+    h.app.send(HostCommand::ToggleReader(tab.clone()));
     h.pump();
     assert!(!h.app.reader_status(&tab).active);
 }
@@ -213,7 +213,7 @@ fn reader_only_answers_for_web_pages() {
     reader_page(&h, true);
     let window = h.window();
     let tab = h.open(&window, "ardia://history");
-    h.app.toggle_reader(tab);
+    h.app.send(HostCommand::ToggleReader(tab));
     h.pump();
     assert!(devtools(&h, "Runtime.evaluate").is_empty());
 }

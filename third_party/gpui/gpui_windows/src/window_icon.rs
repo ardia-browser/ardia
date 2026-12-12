@@ -36,6 +36,7 @@ impl WindowIcon {
         };
         send(hwnd, ICON_BIG, big);
         send(hwnd, ICON_SMALL, small);
+        crate::taskbar_icon::show(hwnd, image.is_some());
         destroy(self.big.replace(big));
         destroy(self.small.replace(small));
         self.source.replace(image);

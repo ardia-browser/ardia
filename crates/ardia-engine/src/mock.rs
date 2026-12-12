@@ -137,6 +137,7 @@ struct MockState {
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
     refuses_popup_windows: bool,
+    refuses_desktop_capture: bool,
     gone_frames: HashSet<String>,
     refuses_terminate_answers: bool,
     refuses_prompt_answers: bool,
@@ -871,6 +872,10 @@ impl MockBrowserEngine {
         self.state.lock().gone_frames.insert(frame.to_owned());
     }
 
+    pub fn refuse_desktop_capture(&self, refuse: bool) {
+        self.state.lock().refuses_desktop_capture = refuse;
+    }
+
     pub fn refuse_popup_windows(&self, refuse: bool) {
         self.state.lock().refuses_popup_windows = refuse;
     }
@@ -1296,6 +1301,9 @@ impl BrowserEngine for MockBrowserEngine {
             GlobalCommand::SetVideoUpscaling { enabled } => state.video_upscaling = *enabled,
             GlobalCommand::SetPagesPickDisplayMedia { enabled } => {
                 state.pages_pick_display_media = *enabled
+            }
+            GlobalCommand::AllowDesktopCapture { .. } if state.refuses_desktop_capture => {
+                return Err(EngineError::failed("the engine refused the capture"));
             }
             GlobalCommand::AllowDesktopCapture { tab, .. } => {
                 state.tab(*tab)?;

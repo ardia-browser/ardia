@@ -272,6 +272,7 @@ fn a_shared_tab_shows_the_share_bar_until_dismissed(cx: &mut TestAppContext) {
     let capturer = browser.new_tab(cx, "https://meet.example/room");
     browser.act(cx, Action::ActivateTab { tab: tab.clone() });
     let share = crate::media::share::TabShare {
+        id: 1,
         captured: tab.clone(),
         origin: "https://meet.example".into(),
         dismissed: Default::default(),
@@ -351,6 +352,7 @@ fn share_into(
         shared,
         capturer,
         crate::media::share::TabShare {
+            id: 1,
             captured: shared.clone(),
             origin: "https://meet.example".into(),
             dismissed: Default::default(),
@@ -1199,4 +1201,14 @@ fn moving_new_tab_to_the_top_moves_the_docked_shared_card_on_that_same_frame(
         room,
         "the first frame after New Tab moves to the top",
     );
+}
+
+#[test]
+fn a_share_cards_double_click_never_spans_two_pickers() {
+    let mut chain = crate::click_chain::Chain::default();
+    let window = gpui::WindowId::from(1);
+    let first = crate::media::share::share_card_chain("request-1", "tab:shared");
+    let second = crate::media::share::share_card_chain("request-2", "tab:shared");
+    assert_eq!(chain.count(1, window, &first, 1), 1);
+    assert_eq!(chain.count(2, window, &second, 2), 1);
 }

@@ -68,6 +68,7 @@ pub struct DisplayRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabShare {
+    pub id: u64,
     pub captured: TabId,
     pub origin: String,
     pub dismissed: HashSet<TabId>,
@@ -334,7 +335,7 @@ fn source_card(
         .when(!selected, |this| this.hover(move |s| s.bg(hover)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |event, window, _| {
-            let target = format!("share-card:{share_id}");
+            let target = share_card_chain(&request_select, &share_id);
             if crate::click_chain::click(&target, event, window) >= 2 {
                 share(
                     &share_host,
@@ -395,6 +396,10 @@ fn source_card(
                 })),
         )
         .into_any_element()
+}
+
+pub(crate) fn share_card_chain(request: &str, card: &str) -> String {
+    format!("share-card:{request}:{card}")
 }
 
 fn share(host: &Arc<dyn UiHost>, tab: &TabId, request: &str, picked: Option<(String, SourceKind)>) {

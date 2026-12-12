@@ -354,6 +354,20 @@ impl PageBatch {
 
 type MediaReportFrames = HashMap<EngineTabId, HashSet<String>>;
 
+fn release_superseded(
+    pages: &mut HashMap<TabId, crate::coordinator::RecordedVisit>,
+    gone: &crate::coordinator::RecordedVisit,
+) {
+    if gone.superseded {
+        return;
+    }
+    for recorded in pages.values_mut() {
+        if recorded.page == gone.page {
+            recorded.superseded = false;
+        }
+    }
+}
+
 fn drop_retired_media_reports(events: &mut Vec<crate::counted::Counted<EngineEvent>>) {
     let mut retired = HashSet::new();
     events.reverse();
@@ -876,12 +890,14 @@ impl AppCoordinator {
     }
 
     pub(crate) fn clear_recorded_visit(&self, tab: &TabId) {
-        let deferred = self
-            .bridge
-            .lock()
-            .recorded_visit_pages
-            .remove(tab)
-            .and_then(|recorded| recorded.deferred);
+        let deferred = {
+            let mut bridge = self.bridge.lock();
+            let removed = bridge.recorded_visit_pages.remove(tab);
+            if let Some(gone) = &removed {
+                release_superseded(&mut bridge.recorded_visit_pages, gone);
+            }
+            removed.and_then(|recorded| recorded.deferred)
+        };
         if let Some(update) = deferred {
             self.dispatch_deferred_visit(update);
         }
@@ -1010,28 +1026,30 @@ impl AppCoordinator {
                     }
                 }
             } else {
+                let recorded_page = page.clone();
                 for (other, recorded) in bridge.recorded_visit_pages.iter_mut() {
                     if *other != tab.id && recorded.page == page {
                         recorded.superseded = true;
                         recorded.deferred = None;
                     }
                 }
-                let previous = bridge
-                    .recorded_visit_pages
-                    .insert(
-                        tab.id.clone(),
-                        crate::coordinator::RecordedVisit {
-                            url: url.to_owned(),
-                            page,
-                            title: title.to_owned(),
-                            favicon: favicon.clone(),
-                            superseded: false,
-                            last_meta_at: None,
-                            deferred: None,
-                            timer_gen: None,
-                        },
-                    )
-                    .and_then(|old| old.deferred);
+                let replaced = bridge.recorded_visit_pages.insert(
+                    tab.id.clone(),
+                    crate::coordinator::RecordedVisit {
+                        url: url.to_owned(),
+                        page,
+                        title: title.to_owned(),
+                        favicon: favicon.clone(),
+                        superseded: false,
+                        last_meta_at: None,
+                        deferred: None,
+                        timer_gen: None,
+                    },
+                );
+                if let Some(gone) = replaced.as_ref().filter(|gone| gone.page != recorded_page) {
+                    release_superseded(&mut bridge.recorded_visit_pages, gone);
+                }
+                let previous = replaced.and_then(|old| old.deferred);
                 VisitDecision::Record { favicon, previous }
             };
             if matches!(decision, VisitDecision::ArmTimer(_)) {

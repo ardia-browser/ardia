@@ -8538,4 +8538,66 @@ mod tests {
         );
         assert_eq!(entry(&app).visits, 2);
     }
+
+    #[test]
+    fn an_older_tab_writes_titles_again_once_the_newer_tab_on_its_page_closes() {
+        use ardia_engine::EngineEvent;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = plain_app();
+        let tab_a = app.active_tab().expect("active tab");
+        let engine_a = app.engine_tab(&tab_a).expect("bound tab a");
+        let state = app.store().snapshot();
+        let window = state.tab(tab_a.as_str()).expect("tab a").window_id.clone();
+        let profile = state.tab(tab_a.as_str()).expect("tab a").profile_id.clone();
+        let engine_profile = state.engine_profile(&profile);
+        let tab_b = app
+            .store()
+            .dispatch(Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab::default(),
+            })
+            .expect("new tab b")
+            .tab
+            .expect("tab b id");
+        app.reconcile();
+        let engine_b = app.engine_tab(&tab_b).expect("bound tab b");
+        let url = "https://mail.example/inbox";
+        let title_of = |app: &AppCoordinator| {
+            app.store()
+                .snapshot()
+                .history
+                .get(&engine_profile)
+                .and_then(|history| history.get(url).map(|entry| entry.title.clone()))
+                .expect("visit")
+        };
+        let title = |engine_tab, text: &str| {
+            mock.emit(EngineEvent::TitleChanged {
+                tab: engine_tab,
+                title: text.into(),
+            });
+            app.pump();
+        };
+
+        mock.emit(EngineEvent::UrlChanged {
+            tab: engine_a,
+            url: url.into(),
+        });
+        title(engine_a, "Inbox");
+        mock.emit(EngineEvent::UrlChanged {
+            tab: engine_b,
+            url: url.into(),
+        });
+        title(engine_b, "Inbox (B)");
+        title(engine_a, "(1) Inbox");
+        assert_eq!(title_of(&app), "Inbox (B)");
+
+        app.clear_recorded_visit(&tab_b);
+        title(engine_a, "(2) Inbox");
+        assert_eq!(
+            title_of(&app),
+            "(2) Inbox",
+            "with the newer tab gone the older tab's titles reach History again"
+        );
+    }
 }

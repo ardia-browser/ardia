@@ -233,17 +233,18 @@ impl GrantBook {
         self.commit(&manifest.id, grants, true)
     }
 
-    pub fn take_pending_control(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
-        let Some(grants) = self.plugins.get(&manifest.id) else {
+    pub fn pending_control_grant(&self, manifest: &ManifestV3) -> Option<&Grants> {
+        self.get(&manifest.id).filter(|grants| {
+            grants.pending_control
+                && grants.enabled
+                && grants.approved == manifest.capability_hash()
+        })
+    }
+
+    pub fn clear_pending_control(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
+        let Some(mut grants) = self.pending_control_grant(manifest).cloned() else {
             return Ok(false);
         };
-        if !grants.pending_control
-            || !grants.enabled
-            || grants.approved != manifest.capability_hash()
-        {
-            return Ok(false);
-        }
-        let mut grants = grants.clone();
         grants.pending_control = false;
         self.commit(&manifest.id, grants, true)
     }

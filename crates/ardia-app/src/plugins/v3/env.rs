@@ -72,7 +72,9 @@ pub trait V3Env: Send + Sync {
 
     fn changed(&self);
 
-    fn command_line_migrated(&self) {}
+    fn restore_migrated_control(&self) -> Result<(), String> {
+        Err("Command Line control is unavailable".into())
+    }
 
     fn theme_stale(&self) {}
 
@@ -387,8 +389,9 @@ impl V3Env for CoordinatorV3Env {
         });
     }
 
-    fn command_line_migrated(&self) {
-        self.with(|c| c.restore_migrated_control());
+    fn restore_migrated_control(&self) -> Result<(), String> {
+        self.with(|c| c.restore_migrated_control())
+            .unwrap_or_else(|| Err("Ardia is closing".into()))
     }
 
     fn changed(&self) {

@@ -602,26 +602,26 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn restore_migrated_control(&self) {
+    pub(crate) fn restore_migrated_control(&self) -> Result<(), String> {
         let changed = self.store().dispatch_if(
             ardia_state::Action::InferSettings {
                 patch: ardia_state::settings::SettingsPatch::new().set(CONTROL_KEY, true),
             },
             |state| !state.settings.cli_control && !state.settings_meta.chosen_here(CONTROL_KEY),
         );
-        match changed {
-            Ok(Some(_)) => {
+        match changed.map_err(|problem| problem.to_string())? {
+            Some(_) => {
                 log::info!("Command Line: restored control after upgrading the approved plugin");
                 self.sync_control_server();
             }
-            Ok(None) if self.program_control_on() => self.sync_control_server(),
-            Ok(None) => {
+            None if self.program_control_on() => self.sync_control_server(),
+            None => {
                 log::info!(
                     "Command Line: control was turned off. Turn it on in Settings › Plugins."
                 );
             }
-            Err(problem) => log::warn!("Command Line: couldn't restore control: {problem}"),
         }
+        Ok(())
     }
 
     pub(crate) fn watch_control_writes(&self) {

@@ -249,22 +249,24 @@ impl Manager {
     }
 
     pub(super) fn restore_control_after_start(&self, manifest: &ManifestV3) {
-        let pending = self.book.lock().take_pending_control(manifest);
-        match pending {
-            Ok(false) => return,
-            Err(problem) => return self.report(&manifest.id, &problem),
-            Ok(true) => {}
+        if self.book.lock().pending_control_grant(manifest).is_none() {
+            return;
         }
         if migrate::legacy_approval(
             &self.config.data_dir,
             &self.official_catalog(),
             &manifest.id,
             manifest,
-        ) == migrate::LegacyApproval::ApprovedWithControl
+        ) != migrate::LegacyApproval::ApprovedWithControl
         {
-            self.env.command_line_migrated();
-        } else {
             log::warn!(target: "ardia_app::plugins::v3", "Command Line's earlier approval changed. Review it in Settings › Plugins.");
+        } else if let Err(problem) = self.env.restore_migrated_control() {
+            log::warn!("Command Line: couldn't restore control: {problem}");
+            return;
+        }
+        let cleared = self.book.lock().clear_pending_control(manifest);
+        if let Err(problem) = cleared {
+            self.report(&manifest.id, &problem);
         }
     }
 

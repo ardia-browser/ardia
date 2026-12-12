@@ -321,11 +321,19 @@ fn fit_row_of_bars(page: Rect, bars: &mut [&mut Rect]) {
     bars.sort_by(|a, b| a.x.total_cmp(&b.x));
     let same_column = |a: &&mut Rect, b: &&mut Rect| a.x == b.x;
     let columns = bars.chunk_by(same_column).count();
-    let center = |r: &Rect| r.x + r.w / 2.;
-    let minimum = bars
-        .windows(2)
-        .filter(|pair| pair[0].x != pair[1].x)
-        .map(|pair| center(pair[1]) - center(pair[0]))
+    let spans: Vec<(f32, f32)> = bars
+        .chunk_by(same_column)
+        .map(|column| (column[0].x, column[0].x + column[0].w / 2.))
+        .collect();
+    let minimum = spans
+        .iter()
+        .enumerate()
+        .flat_map(|(k, &(_, center))| {
+            spans[..k]
+                .iter()
+                .enumerate()
+                .map(move |(j, &(left, _))| (center - left) / (k - j) as f32)
+        })
         .fold(MIN_FIND_PANE, f32::min)
         .max(BUTTON_BOX + PANE_INSETS)
         .min(page.w / columns as f32);
@@ -596,6 +604,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn two_narrow_neighbours_both_get_room_for_a_whole_query_field() {
+        let page = Rect::new(0., 0., 300., 400.);
+        let gap = 4.;
+        let narrow = (page.w - 2. * gap) * 0.12;
+        let panes = [
+            Rect::new(0., 0., narrow, page.h),
+            Rect::new(narrow + gap, 0., narrow, page.h),
+            Rect::new(
+                2. * (narrow + gap),
+                0.,
+                page.w - 2. * (narrow + gap),
+                page.h,
+            ),
+        ];
+        let centers: Vec<f32> = panes.iter().map(|pane| pane.x + pane.w / 2.).collect();
+        let mut bars = panes;
+        fit_split_bars(page, bars.iter_mut());
+        for (index, (bar, center)) in bars.iter().zip(&centers).enumerate() {
+            let field = find_bar_rect(*bar, None).w - ROW_INSETS;
+            assert!(field >= MIN_FIELD, "bar {index}: {bar:?} leaves {field}");
+            assert!(
+                bar.x <= *center && *center <= bar.right(),
+                "bar {index} still covers its own pane: {bar:?} vs {center}"
+            );
+        }
+        for pair in bars.windows(2) {
+            assert!(pair[0].right() <= pair[1].x, "{pair:?}");
+        }
+        assert!(bars[2].right() <= page.right());
+    }
 
     #[test]
     fn narrow_bars_widen_only_against_the_bars_in_their_own_row() {

@@ -15,14 +15,7 @@ pub enum Resolved {
     Ambiguous(Vec<String>),
 }
 
-pub fn deliverable(manifest: &ManifestV3) -> bool {
-    manifest.capabilities.chrome || manifest.capabilities.shortcuts
-}
-
 pub fn listed(manifest: &ManifestV3) -> Vec<Declared> {
-    if !deliverable(manifest) {
-        return Vec::new();
-    }
     let mut seen = std::collections::BTreeSet::new();
     manifest
         .commands

@@ -29,7 +29,8 @@ fn bad_fields_are_each_reported() {
             "capabilities":{"warp":true,"process":3,"webview":["javascript:alert(1)"]},
             "contributes":{"docks":[{"id":"has space","title":"T","edge":"middle","view":"a.txt"}],
                            "slots":[{"slot":"window.root","mode":"replace","view":"root.tsx"}],
-                           "shortcuts":[{"command":"go","keys":"j"}]}}"#,
+                           "shortcuts":[{"command":"go","keys":"j"}],
+                           "commands":[{"id":"go","title":"Go"}]}}"#,
     )
     .unwrap_err()
     .join("\n");
@@ -47,6 +48,7 @@ fn bad_fields_are_each_reported() {
         "window.root slot needs capabilities.windowRoot",
         "wrap and replace slots need capabilities.uiOverrides",
         "need capabilities.chrome",
+        "contributes.commands needs capabilities.chrome or capabilities.shortcuts",
     ] {
         assert!(problems.contains(expected), "{expected} in {problems}");
     }

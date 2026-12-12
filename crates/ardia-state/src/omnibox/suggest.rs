@@ -941,8 +941,10 @@ pub fn build_suggestions(
             continue;
         }
         tab_of.insert(key.clone(), tab.id.clone());
+        let listed = index.by_key.get(&key).map(|&at| &index.pages[at]);
         if let Some(&at) = index.by_key.get(&key)
             && renamed.is_none()
+            && plain_fragment(&index.pages[at].url) == plain_fragment(tab.url)
         {
             page_tabs.push((at, tab.id.clone()));
             continue;
@@ -952,22 +954,21 @@ pub fn build_suggestions(
             c.title_lower = format!("{}\n{}", name.to_lowercase(), tab.title.to_lowercase());
             c.title_words = words_of(&c.title_lower);
             c.renamed = true;
-            if let Some(&at) = index.by_key.get(&key) {
-                let listed = &index.pages[at];
-                c.visits = listed.visits;
-                c.visit_score = listed.visit_score;
-                c.last_visit = listed.last_visit;
-                c.bookmarked = listed.bookmarked;
-            }
+        }
+        if let Some(listed) = listed {
+            c.visits = listed.visits;
+            c.visit_score = listed.visit_score;
+            c.last_visit = listed.last_visit;
+            c.bookmarked = listed.bookmarked;
         }
         c.tab_id = Some(tab.id.clone());
         c.fresh = true;
         extra.push(c);
     }
     page_tabs.sort_unstable_by_key(|(at, _)| *at);
-    let renamed_keys: HashSet<&str> = extra
+    let tab_keys: HashSet<&str> = extra
         .iter()
-        .filter(|c| c.renamed)
+        .filter(|c| index.by_key.contains_key(&c.key))
         .map(|c| c.key.as_str())
         .collect();
 
@@ -985,7 +986,7 @@ pub fn build_suggestions(
     let mut segments: HashMap<&str, Segment<'_>> = HashMap::new();
     let mut segment_counted_pages: HashSet<&str> = HashSet::new();
     let mut order = 0usize;
-    let has_renamed = !renamed_keys.is_empty();
+    let has_tab_keys = !tab_keys.is_empty();
     let mut page_tab_cursor = 0usize;
     let page_tabs_len = page_tabs.len();
     for (page_idx, listed, c) in index
@@ -995,7 +996,7 @@ pub fn build_suggestions(
         .map(|(i, c)| (i, true, c))
         .chain(extra.iter().map(|c| (usize::MAX, false, c)))
     {
-        if listed && has_renamed && renamed_keys.contains(c.key.as_str()) {
+        if listed && has_tab_keys && tab_keys.contains(c.key.as_str()) {
             continue;
         }
         let m = parsed.score(c);
@@ -2822,6 +2823,55 @@ mod tests {
             switches_to(&whole_page.items, &front),
             "an address typed without a fragment still offers the tab: {:?}",
             whole_page.items
+        );
+    }
+
+    #[test]
+    fn a_switch_row_never_shows_a_saved_fragment_its_tab_is_not_at() {
+        let share = "https://excalidraw.com/#json=id,key";
+        let old = "https://excalidraw.com/#json=old,key";
+        let old_board = TabId::new("old-board");
+        let tabs = [OpenTabRow {
+            id: &old_board,
+            url: old,
+            title: "Excalidraw",
+            custom_title: None,
+            favicon: None,
+        }];
+        let engines = built_in_engines();
+        let options = SuggestOptions::new(&engines[0], NOW);
+        let index = SuggestionIndex::build(vec![saved(share, "Shared board", None)], vec![]);
+        for typed in [share, "excalidraw"] {
+            let result = build_suggestions(typed, &index, &tabs, &options);
+            for row in &result.items {
+                if let Suggestion::Page {
+                    url,
+                    tab_id: Some(tab),
+                    ..
+                } = row
+                {
+                    assert!(
+                        tab != &old_board || url == old || !url.contains('#'),
+                        "typed {typed}: a row shows {url} but switches to the tab at {old}: {:?}",
+                        result.items
+                    );
+                }
+            }
+        }
+        let by_name = build_suggestions("excalidraw", &index, &tabs, &options);
+        let switches = by_name
+            .items
+            .iter()
+            .filter_map(|row| match row {
+                Suggestion::Page { tab_id, .. } => tab_id.as_ref(),
+                _ => None,
+            })
+            .filter(|tab| *tab == &old_board)
+            .count();
+        assert_eq!(
+            switches, 1,
+            "one switch row for the tab: {:?}",
+            by_name.items
         );
     }
 

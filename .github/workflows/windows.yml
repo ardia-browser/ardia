@@ -103,6 +103,7 @@ jobs:
       version: ${{ steps.identity.outputs.version }}
       build: ${{ steps.identity.outputs.build }}
       full: ${{ steps.depth.outputs.full }}
+      package_build: ${{ steps.depth.outputs.package_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -130,25 +131,55 @@ jobs:
           retries: 3
           script: |
             const { execFileSync } = require("child_process");
+            const FULL = ["scripts/windows", "scripts/verify-packaged-features.mjs", ".github/workflows/windows.yml", "engine"];
+            const BUILD = [
+              ...FULL,
+              ".github/actions/ubo",
+              ".github/actions/rust-env",
+              ".github/actions/rust-cache-save",
+              "crates/ardia-engine",
+              "crates/ardia-app-host",
+              "third_party/gpui/gpui_windows",
+              ":(glob)crates/**/*windows*",
+              ":(glob)crates/**/*windows*/**",
+              "packages/core-rs/Cargo.toml",
+              "packages/core-rs/Cargo.lock",
+              "packages/core-rs/rust-toolchain.toml",
+              "packages/core-rs/crates/ardia-update-verify",
+              "packages/core-rs/crates/ardia-update-core",
+              "packages/core-rs/crates/ardia-crypto",
+              "Cargo.toml",
+              "Cargo.lock",
+              "rust-toolchain.toml",
+              "version.env",
+              "apps/browser/official-plugins.json",
+              "scripts/lib/instance.mjs",
+              "scripts/ci/rustup.sh",
+            ];
             let full = context.eventName !== "pull_request";
+            let build = full;
             if (!full) {
               const firstAttempt = Number(process.env.GITHUB_RUN_ATTEMPT || 1) === 1;
               const pr = firstAttempt
                 ? context.payload.pull_request
                 : (await github.rest.pulls.get({ ...context.repo, pull_number: context.payload.pull_request.number })).data;
-              full = (pr.labels || []).some((label) => label.name === "full-ci");
+              full = build = (pr.labels || []).some((label) => label.name === "full-ci");
               if (!full && process.env.BASE) {
+                const touches = (paths) => execFileSync("git", ["diff", "--name-only", process.env.BASE, "HEAD", "--", ...paths], { encoding: "utf8" }).trim().length > 0;
                 try {
-                  const changed = execFileSync("git", ["diff", "--name-only", process.env.BASE, "HEAD", "--", "scripts/windows", "scripts/verify-packaged-features.mjs", ".github/workflows/windows.yml"], { encoding: "utf8" }).trim();
-                  full = changed.length > 0;
+                  full = touches(FULL);
+                  build = full || touches(BUILD);
                 } catch (error) {
                   core.warning(`the packaging diff failed, so this runs the full checks: ${error.message}`);
-                  full = true;
+                  full = build = true;
                 }
               }
             }
             core.setOutput("full", full ? "true" : "false");
-            core.info(full ? "Full run: build ArdiaApp.dll, package, smoke test and build installers." : "Fast run: build ArdiaApp.dll, assemble and smoke test.");
+            core.setOutput("package_build", build ? "true" : "false");
+            core.info(full ? "Full run: build ArdiaApp.dll, package, smoke test and build installers."
+              : build ? "Fast run: build ArdiaApp.dll, assemble and smoke test."
+              : "Regular pull request: it changes no Windows packaging, platform, engine or dependency file, so Windows GPUI skips the release build, smoke test and installer. GPUI lint (Windows) still runs Clippy on Windows; main and the full-ci label run them.");
 
   source:
     needs: identity
@@ -183,7 +214,7 @@ jobs:
     name: Windows GPUI (x64)
     needs: [gate, identity]
     if: ${{ !cancelled() && needs.identity.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: windows-latest
+    runs-on: ${{ needs.identity.outputs.package_build == 'true' && 'windows-latest' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -192,41 +223,52 @@ jobs:
       TARGET: x86_64-pc-windows-msvc
       SMOKE: "true"
       FULL: ${{ needs.identity.outputs.full }}
+      PACKAGE_BUILD: ${{ needs.identity.outputs.package_build }}
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
     steps: &gpui_steps
+      - name: Skip the package build on a regular pull request
+        if: env.PACKAGE_BUILD != 'true'
+        shell: bash
+        run: |
+          echo "::notice::Windows GPUI skips the release build, smoke test and installer: this pull request changes no Windows packaging, platform, engine or dependency file. GPUI lint (Windows) still runs Clippy on Windows; main and the full-ci label run the full Windows build."
       - name: Line endings as committed
+        if: env.PACKAGE_BUILD == 'true'
         shell: bash
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: env.PACKAGE_BUILD == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: env.PACKAGE_BUILD == 'true'
         with:
           node-version: 24
       - name: Check GPUI layout and installer refusals
-        if: env.SLUG == 'x64'
+        if: env.PACKAGE_BUILD == 'true' && env.SLUG == 'x64'
         shell: pwsh
         run: scripts/windows/gpui-layout.test.ps1
       - name: Check the PE import reader
-        if: env.SLUG == 'x64'
+        if: env.PACKAGE_BUILD == 'true' && env.SLUG == 'x64'
         shell: pwsh
         run: scripts/windows/pe-imports.test.ps1
       - name: Check how the installer picks its Inno Setup compiler
-        if: env.SLUG == 'x64'
+        if: env.PACKAGE_BUILD == 'true' && env.SLUG == 'x64'
         shell: pwsh
         run: scripts/windows/inno-compiler.test.ps1
       - name: Check the Windows update verifier script
-        if: env.SLUG == 'x64'
+        if: env.PACKAGE_BUILD == 'true' && env.SLUG == 'x64'
         shell: pwsh
         run: scripts/windows/update-verify.test.ps1
       - id: ubo
+        if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/ubo
         with:
           out_dir: ${{ runner.temp }}/gpui-ubo
       - id: env
+        if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-win-app-v3-${{ env.SLUG }}
@@ -239,6 +281,7 @@ jobs:
           target: ${{ env.TARGET }}
           use_lld: "true"
       - id: verify-cache
+        if: env.PACKAGE_BUILD == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: packages/core-rs/target
@@ -246,6 +289,7 @@ jobs:
           restore-keys: gpui-win-verify-v1-${{ env.SLUG }}-
       - name: Build ArdiaApp.dll, update verifier and fetch engine
         id: build
+        if: env.PACKAGE_BUILD == 'true'
         shell: bash
         env:
           ARDIA_RELEASE_VERSION: ${{ env.VERSION }}
@@ -351,6 +395,7 @@ jobs:
         shell: pwsh
         run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu $env:SLUG -Out "${{ runner.temp }}/release"
       - uses: ./.github/actions/rust-cache-save
+        if: env.PACKAGE_BUILD == 'true'
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
@@ -382,7 +427,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-      - if: ${{ always() && env.SMOKE == 'true' }}
+      - if: ${{ always() && env.PACKAGE_BUILD == 'true' && env.SMOKE == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: smoke-gpui-windows-${{ env.SLUG }}
@@ -395,7 +440,7 @@ jobs:
             ${{ runner.temp }}/smoke-gpui/scratch-data/session.json
           if-no-files-found: ignore
           retention-days: 14
-      - if: ${{ always() && env.SMOKE == 'true' }}
+      - if: ${{ always() && env.PACKAGE_BUILD == 'true' && env.SMOKE == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: peek-clicks-windows-${{ env.SLUG }}
@@ -411,7 +456,7 @@ jobs:
     name: Windows GPUI (arm64)
     needs: [gate, identity]
     if: ${{ !cancelled() && needs.identity.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: windows-11-arm
+    runs-on: ${{ needs.identity.outputs.package_build == 'true' && 'windows-11-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -420,6 +465,7 @@ jobs:
       TARGET: aarch64-pc-windows-msvc
       SMOKE: "false"
       FULL: ${{ needs.identity.outputs.full }}
+      PACKAGE_BUILD: ${{ needs.identity.outputs.package_build }}
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
       CARGO_TERM_COLOR: never

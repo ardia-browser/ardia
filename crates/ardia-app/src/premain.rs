@@ -82,7 +82,7 @@ pub fn sample(cpu_ms: Option<i64>) -> Option<Premain> {
 
 #[cfg(target_os = "linux")]
 pub fn sample(cpu_ms: Option<i64>) -> Option<Premain> {
-    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let stat = crate::posix::read_lossy("/proc/self/stat")?;
     let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
     let started_us = ticks_to_us(stat_start_ticks(&stat)?, per_second)?;
     let mut now = libc::timespec {

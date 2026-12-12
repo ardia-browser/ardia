@@ -562,6 +562,44 @@ fn sidebar_text_size_slider_keys_and_menu_resize_the_sidebar_live(cx: &mut TestA
     assert!(!s.has("sidebar-text-size-reset"));
 }
 
+#[gpui::test]
+fn dragging_the_sidebar_text_size_slider_keeps_it_under_the_pointer(cx: &mut TestAppContext) {
+    let mut s = Win::settings_on(cx, "settings-pane:Appearance");
+    s.reveal("appearance.sidebarTextSize");
+    let resting = s.bounds("slider:sidebarTextSize").expect("slider");
+    let track_left = resting.left() + px(7.);
+    let track_width = resting.size.width - px(14.);
+    let at = |points: u8| {
+        let fraction = f32::from(points - 11) / 9.0;
+        point(track_left + track_width * fraction, resting.center().y)
+    };
+    let mut v = VisualTestContext::from_window(s.handle.into(), s.cx);
+    v.simulate_mouse_down(at(13), MouseButton::Left, Modifiers::none());
+    v.simulate_mouse_move(
+        at(13) + point(px(3.), px(0.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    v.run_until_parked();
+    let mut seen = Vec::new();
+    for points in (13..=20).chain((11..=19).rev()) {
+        for _ in 0..3 {
+            v.simulate_mouse_move(at(points), Some(MouseButton::Left), Modifiers::none());
+            v.run_until_parked();
+            let shown = s.host.store().snapshot().settings.sidebar_text_size.pt();
+            let slider = v.debug_bounds("slider:sidebarTextSize").expect("slider");
+            seen.push((points, shown, slider == resting));
+        }
+    }
+    v.simulate_mouse_up(at(11), MouseButton::Left, Modifiers::none());
+    v.run_until_parked();
+    let wanted: Vec<_> = seen
+        .iter()
+        .map(|&(points, _, _)| (points, points, true))
+        .collect();
+    assert_eq!(seen, wanted);
+}
+
 struct DrawnAs;
 
 impl DrawnAs {
@@ -605,7 +643,7 @@ fn linux_settings_choose_native_buttons_traffic_lights_or_none(cx: &mut TestAppC
             [
                 ("native", "Native"),
                 ("trafficLights", "Traffic lights"),
-                ("hidden", "Hidden"),
+                ("hidden", "From the desktop"),
             ]
         );
         assert_eq!(s.cfg().window_buttons, expected, "{pick}");

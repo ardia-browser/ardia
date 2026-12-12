@@ -85,11 +85,23 @@ pub fn building_in<R>(
     f: impl FnOnce() -> R,
 ) -> R {
     if stamp.is_multiple_of(KEEP_RENDERS) {
+        let mut removed_parts = Vec::new();
         SLOTS.with(|slots| {
-            slots
-                .borrow_mut()
-                .retain(|(owner, _), slot| *owner != pane || slot.used + KEEP_RENDERS >= stamp)
+            slots.borrow_mut().retain(|(owner, _), slot| {
+                let keep = *owner != pane || slot.used + KEEP_RENDERS >= stamp;
+                if !keep {
+                    removed_parts.push(slot.entity.entity_id());
+                }
+                keep
+            });
         });
+        if !removed_parts.is_empty() {
+            HOLED_PARTS.with_borrow_mut(|holed| {
+                for part in removed_parts {
+                    holed.remove(&part);
+                }
+            });
+        }
     }
     let previous = BUILDING.with(|cell| {
         cell.replace(Some(Building {
@@ -127,7 +139,24 @@ pub fn invalidate(pane: EntityId, cx: &mut App) {
 pub fn forget(pane: EntityId) {
     ACTIVE.with(|active| active.borrow_mut().remove(&pane));
     LIVE_PANES.with(|panes| panes.borrow_mut().remove(&pane));
-    SLOTS.with(|slots| slots.borrow_mut().retain(|(owner, _), _| *owner != pane));
+    let mut removed_parts = Vec::new();
+    SLOTS.with(|slots| {
+        slots.borrow_mut().retain(|(owner, _), slot| {
+            if *owner == pane {
+                removed_parts.push(slot.entity.entity_id());
+                false
+            } else {
+                true
+            }
+        });
+    });
+    if !removed_parts.is_empty() {
+        HOLED_PARTS.with_borrow_mut(|holed| {
+            for part in removed_parts {
+                holed.remove(&part);
+            }
+        });
+    }
 }
 
 fn in_inline_part<R>(f: impl FnOnce() -> R) -> R {
@@ -553,5 +582,23 @@ mod hole_tests {
             !take_holed_part(inner),
             "until a later frame draws the hole again"
         );
+        let pane = cx.new(|_| ()).entity_id();
+        let entity = cx.new(Part::new);
+        let part_id = entity.entity_id();
+        let sub = cx.update(|cx| cx.observe(&entity, |_, _| {}));
+        SLOTS.with(|slots| {
+            slots.borrow_mut().insert(
+                (pane, "row".into()),
+                Slot {
+                    entity,
+                    used: 1,
+                    _stir_watch: sub,
+                },
+            );
+        });
+        note_hole_in(&[part_id, inner]);
+        forget(pane);
+        assert!(!take_holed_part(part_id));
+        assert!(take_holed_part(inner));
     }
 }

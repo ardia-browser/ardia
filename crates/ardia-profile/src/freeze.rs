@@ -1,6 +1,10 @@
 use std::fmt::Write as _;
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
 #[cfg(any(target_os = "macos", test))]
 use std::sync::OnceLock;
+#[cfg(any(target_os = "macos", test))]
+use std::sync::atomic::AtomicU64;
 #[cfg(any(target_os = "macos", test))]
 use std::sync::atomic::fence;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -294,9 +298,307 @@ static PENDING: Mutex<Pending> = Mutex::new(Pending::EMPTY);
 static APP_ACTIVE: AtomicU8 = AtomicU8::new(ACTIVE_UNKNOWN);
 static SAMPLING: AtomicBool = AtomicBool::new(false);
 #[cfg(any(target_os = "macos", test))]
-static ARMED: AtomicBool = AtomicBool::new(false);
+const BURST_GAP_NS: u64 = 100_000_000;
+#[cfg(any(target_os = "macos", test))]
+const STATE_IDLE: u8 = 0;
+#[cfg(any(target_os = "macos", test))]
+const STATE_ARMED: u8 = 1;
+#[cfg(any(target_os = "macos", test))]
+const STATE_AWAKE: u8 = 2;
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) trait WatchBackend: Sync {
+    fn arm_timer(&self, delay_ns: u64) -> bool;
+    fn disarm_timer(&self) -> bool;
+    fn wake(&self);
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) struct WatchCore {
+    state: AtomicU8,
+    last_end_ns: AtomicU64,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl WatchCore {
+    pub(crate) const fn new() -> Self {
+        Self {
+            state: AtomicU8::new(STATE_IDLE),
+            last_end_ns: AtomicU64::new(0),
+        }
+    }
+
+    #[cfg(test)]
+    fn reset(&self) {
+        self.state.store(STATE_IDLE, Ordering::SeqCst);
+        self.last_end_ns.store(0, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    fn is_armed(&self) -> bool {
+        self.state.load(Ordering::SeqCst) != STATE_IDLE
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn mark_awake(&self) {
+        self.state.store(STATE_AWAKE, Ordering::SeqCst);
+    }
+
+    fn busy_began(
+        &self,
+        start_ns: u64,
+        now_ns: u64,
+        stopping: &AtomicBool,
+        backend: Option<&dyn WatchBackend>,
+        fallback: Option<&Thread>,
+    ) {
+        if stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        fence(Ordering::SeqCst);
+        if self.state.load(Ordering::SeqCst) != STATE_IDLE {
+            return;
+        }
+        let remaining_ns = MARK_NS.saturating_sub(now_ns.saturating_sub(start_ns));
+        let next_state = if remaining_ns == 0 {
+            STATE_AWAKE
+        } else {
+            STATE_ARMED
+        };
+        if self
+            .state
+            .compare_exchange(STATE_IDLE, next_state, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        if let Some(backend) = backend {
+            if remaining_ns == 0 {
+                backend.wake();
+                return;
+            }
+            if !backend.arm_timer(remaining_ns) {
+                let _ = self.state.compare_exchange(
+                    STATE_ARMED,
+                    STATE_AWAKE,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
+                backend.wake();
+                return;
+            }
+            if stopping.load(Ordering::SeqCst) && backend.disarm_timer() {
+                let _ = self.state.compare_exchange(
+                    STATE_ARMED,
+                    STATE_IDLE,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
+            }
+        } else if let Some(watchdog) = fallback {
+            watchdog.unpark();
+        }
+    }
+
+    fn busy_ended(&self, at_ns: u64, backend: Option<&dyn WatchBackend>) {
+        let prev = self.last_end_ns.swap(at_ns, Ordering::Relaxed);
+        let in_burst = prev != 0 && at_ns >= prev && at_ns - prev < BURST_GAP_NS;
+        if in_burst {
+            return;
+        }
+        let Some(backend) = backend else {
+            return;
+        };
+        if self.state.load(Ordering::SeqCst) == STATE_ARMED && backend.disarm_timer() {
+            let _ = self.state.compare_exchange(
+                STATE_ARMED,
+                STATE_IDLE,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+        }
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn arm_wait(&self, delay_ns: u64, stopping: &AtomicBool, backend: &dyn WatchBackend) -> bool {
+        if stopping.load(Ordering::SeqCst) {
+            return false;
+        }
+        if !backend.arm_timer(delay_ns) {
+            return false;
+        }
+        self.state.store(STATE_ARMED, Ordering::SeqCst);
+        if stopping.load(Ordering::SeqCst) && backend.disarm_timer() {
+            let _ = self.state.compare_exchange(
+                STATE_ARMED,
+                STATE_IDLE,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+            return false;
+        }
+        true
+    }
+
+    fn disarm(&self, done: u64, busy_since: &AtomicU64) -> bool {
+        self.state.store(STATE_IDLE, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
+        let since = busy_since.load(Ordering::SeqCst);
+        if since != 0 && since != done {
+            self.state
+                .compare_exchange(STATE_IDLE, STATE_AWAKE, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        } else {
+            false
+        }
+    }
+
+    fn stop_watching(&self, backend: Option<&dyn WatchBackend>, fallback: Option<&Thread>) {
+        if let Some(backend) = backend {
+            if backend.disarm_timer() {
+                let _ = self.state.compare_exchange(
+                    STATE_ARMED,
+                    STATE_IDLE,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
+            }
+            backend.wake();
+        }
+        if let Some(watchdog) = fallback {
+            watchdog.unpark();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+const TIMER_IDENT: libc::uintptr_t = 1;
+#[cfg(target_os = "macos")]
+const WAKE_IDENT: libc::uintptr_t = 2;
+
+#[cfg(target_os = "macos")]
+pub(crate) struct WatchKq {
+    fd: libc::c_int,
+}
+
+#[cfg(target_os = "macos")]
+impl WatchKq {
+    pub(crate) fn new() -> Option<Self> {
+        let fd = unsafe { libc::kqueue() };
+        if fd < 0 {
+            return None;
+        }
+        unsafe {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        let user_event = libc::kevent {
+            ident: WAKE_IDENT,
+            filter: libc::EVFILT_USER,
+            flags: libc::EV_ADD | libc::EV_CLEAR,
+            fflags: 0,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        if !Self::apply(fd, &user_event) {
+            unsafe {
+                libc::close(fd);
+            }
+            return None;
+        }
+        Some(Self { fd })
+    }
+
+    fn apply(fd: libc::c_int, change: &libc::kevent) -> bool {
+        loop {
+            let rc =
+                unsafe { libc::kevent(fd, change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+            if rc == 0 {
+                return true;
+            }
+            if std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                return false;
+            }
+        }
+    }
+
+    pub(crate) fn wait(&self) -> Option<bool> {
+        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+        loop {
+            let rc = unsafe {
+                libc::kevent(
+                    self.fd,
+                    std::ptr::null(),
+                    0,
+                    &mut event,
+                    1,
+                    std::ptr::null(),
+                )
+            };
+            if rc > 0 {
+                return Some(event.filter == libc::EVFILT_TIMER);
+            }
+            if rc < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return None;
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl WatchBackend for WatchKq {
+    fn arm_timer(&self, delay_ns: u64) -> bool {
+        let change = libc::kevent {
+            ident: TIMER_IDENT,
+            filter: libc::EVFILT_TIMER,
+            flags: libc::EV_ADD | libc::EV_ONESHOT,
+            fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+            data: delay_ns.max(1).min(libc::intptr_t::MAX as u64) as libc::intptr_t,
+            udata: std::ptr::null_mut(),
+        };
+        Self::apply(self.fd, &change)
+    }
+
+    fn disarm_timer(&self) -> bool {
+        let change = libc::kevent {
+            ident: TIMER_IDENT,
+            filter: libc::EVFILT_TIMER,
+            flags: libc::EV_DELETE,
+            fflags: 0,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        Self::apply(self.fd, &change)
+    }
+
+    fn wake(&self) {
+        let change = libc::kevent {
+            ident: WAKE_IDENT,
+            filter: libc::EVFILT_USER,
+            flags: 0,
+            fflags: libc::NOTE_TRIGGER,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        let _ = Self::apply(self.fd, &change);
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for WatchKq {
+    fn drop(&mut self) {
+        unsafe {
+            libc::close(self.fd);
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+static CORE: WatchCore = WatchCore::new();
 #[cfg(any(target_os = "macos", test))]
 static WATCHDOG: OnceLock<Thread> = OnceLock::new();
+#[cfg(target_os = "macos")]
+static KQ: OnceLock<Arc<WatchKq>> = OnceLock::new();
 
 fn pending() -> MutexGuard<'static, Pending> {
     PENDING.lock().unwrap_or_else(PoisonError::into_inner)
@@ -318,33 +620,69 @@ fn app_active() -> Option<bool> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn begin_watching(watchdog: Thread) {
+pub(crate) fn attach_watchdog(watchdog: Thread, kq: Option<Arc<WatchKq>>) {
     let _ = WATCHDOG.set(watchdog);
+    if let Some(kq) = kq {
+        let _ = KQ.set(kq);
+    }
+    CORE.mark_awake();
     SAMPLING.store(true, Ordering::Release);
+    if let Some(backend) = active_backend() {
+        backend.wake();
+    } else if let Some(thread) = WATCHDOG.get() {
+        thread.unpark();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn active_backend() -> Option<&'static dyn WatchBackend> {
+    SAMPLING
+        .load(Ordering::Acquire)
+        .then(|| KQ.get().map(|kq| kq.as_ref() as &dyn WatchBackend))
+        .flatten()
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+fn active_backend() -> Option<&'static dyn WatchBackend> {
+    None
 }
 
 #[cfg(any(target_os = "macos", test))]
 #[inline]
-pub(crate) fn busy_began() {
-    fence(Ordering::SeqCst);
-    if !ARMED.load(Ordering::SeqCst)
-        && !ARMED.swap(true, Ordering::SeqCst)
-        && let Some(watchdog) = WATCHDOG.get()
-    {
-        watchdog.unpark();
-    }
+pub(crate) fn busy_began(start_ns: u64, now_ns: u64) {
+    CORE.busy_began(
+        start_ns,
+        now_ns,
+        &crate::STOPPING,
+        active_backend(),
+        WATCHDOG.get(),
+    );
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[inline]
+pub(crate) fn busy_ended(at_ns: u64) {
+    CORE.busy_ended(at_ns, active_backend());
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn arm_wait(delay_ns: u64, kq: &WatchKq) -> bool {
+    CORE.arm_wait(delay_ns, &crate::STOPPING, kq)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn on_woken() {
+    CORE.mark_awake();
+}
+
+pub(crate) fn stop_watching() {
+    #[cfg(any(target_os = "macos", test))]
+    CORE.stop_watching(active_backend(), WATCHDOG.get());
 }
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn disarm(done: u64) -> bool {
-    ARMED.store(false, Ordering::SeqCst);
-    fence(Ordering::SeqCst);
-    let since = BUSY_SINCE_NS.load(Ordering::SeqCst);
-    let begun = since != 0 && since != done;
-    if begun {
-        ARMED.store(true, Ordering::SeqCst);
-    }
-    begun
+    CORE.disarm(done, &BUSY_SINCE_NS)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -561,7 +899,7 @@ pub(crate) fn reset_for_tests() {
     *pending() = Pending::EMPTY;
     APP_ACTIVE.store(ACTIVE_UNKNOWN, Ordering::Relaxed);
     SAMPLING.store(false, Ordering::Release);
-    ARMED.store(false, Ordering::SeqCst);
+    CORE.reset();
     set_images(Images::NONE);
 }
 
@@ -572,7 +910,7 @@ pub(crate) fn sampling_for_tests(on: bool) {
 
 #[cfg(test)]
 pub(crate) fn armed_for_tests() -> bool {
-    ARMED.load(Ordering::SeqCst)
+    CORE.is_armed()
 }
 
 #[cfg(test)]
@@ -1088,16 +1426,16 @@ mod tests {
     fn the_watchdog_is_woken_only_when_it_is_asleep() {
         let _guard = setup();
         assert!(!armed_for_tests());
-        busy_began();
+        busy_began(1_000 * MS, 1_000 * MS);
         assert!(armed_for_tests());
-        busy_began();
+        busy_began(1_000 * MS, 1_000 * MS);
         assert!(armed_for_tests());
     }
 
     #[test]
     fn going_idle_rechecks_for_a_stretch_that_began_meanwhile() {
         let _guard = setup();
-        busy_began();
+        busy_began(1_000 * MS, 1_000 * MS);
         assert!(!disarm(0));
         assert!(!armed_for_tests());
         let since = began();
@@ -1107,5 +1445,168 @@ mod tests {
         assert!(!armed_for_tests());
         record::main_busy_ended(since + 1);
         assert!(!disarm(since));
+    }
+
+    struct MockBackend {
+        arms: std::sync::atomic::AtomicUsize,
+        last_arm_ns: AtomicU64,
+        disarms: std::sync::atomic::AtomicUsize,
+        wakes: std::sync::atomic::AtomicUsize,
+        arm_hits: AtomicBool,
+        disarm_hits: AtomicBool,
+    }
+
+    impl MockBackend {
+        fn new() -> Self {
+            Self {
+                arms: std::sync::atomic::AtomicUsize::new(0),
+                last_arm_ns: AtomicU64::new(0),
+                disarms: std::sync::atomic::AtomicUsize::new(0),
+                wakes: std::sync::atomic::AtomicUsize::new(0),
+                arm_hits: AtomicBool::new(true),
+                disarm_hits: AtomicBool::new(true),
+            }
+        }
+    }
+
+    impl WatchBackend for MockBackend {
+        fn arm_timer(&self, delay_ns: u64) -> bool {
+            self.arms.fetch_add(1, Ordering::SeqCst);
+            self.last_arm_ns.store(delay_ns, Ordering::SeqCst);
+            self.arm_hits.load(Ordering::SeqCst)
+        }
+
+        fn disarm_timer(&self) -> bool {
+            self.disarms.fetch_add(1, Ordering::SeqCst);
+            self.disarm_hits.load(Ordering::SeqCst)
+        }
+
+        fn wake(&self) {
+            self.wakes.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn isolated_short_turns_cancel_timer_and_bursts_coalesce_without_rearming() {
+        let core = WatchCore::new();
+        let stopping = AtomicBool::new(false);
+        let backend = MockBackend::new();
+        let busy = AtomicU64::new(0);
+
+        busy.store(1_000 * MS, Ordering::SeqCst);
+        core.busy_began(1_000 * MS, 1_000 * MS, &stopping, Some(&backend), None);
+        assert!(core.is_armed());
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 1);
+
+        busy.store(0, Ordering::SeqCst);
+        core.busy_ended(1_001 * MS, Some(&backend));
+        assert!(!core.is_armed());
+        assert_eq!(backend.disarms.load(Ordering::SeqCst), 1);
+
+        busy.store(1_016 * MS, Ordering::SeqCst);
+        core.busy_began(1_016 * MS, 1_016 * MS, &stopping, Some(&backend), None);
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 2);
+        busy.store(0, Ordering::SeqCst);
+        core.busy_ended(1_017 * MS, Some(&backend));
+        assert!(core.is_armed());
+        assert_eq!(backend.disarms.load(Ordering::SeqCst), 1);
+
+        for step in 2..20 {
+            let t = 1_000 * MS + step * 16 * MS;
+            busy.store(t, Ordering::SeqCst);
+            core.busy_began(t, t, &stopping, Some(&backend), None);
+            busy.store(0, Ordering::SeqCst);
+            core.busy_ended(t + MS, Some(&backend));
+        }
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 2);
+        assert_eq!(backend.disarms.load(Ordering::SeqCst), 1);
+
+        core.mark_awake();
+        assert!(!core.disarm(0, &busy));
+        assert!(!core.is_armed());
+
+        busy.store(5_000 * MS, Ordering::SeqCst);
+        core.busy_began(5_000 * MS, 5_000 * MS, &stopping, Some(&backend), None);
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 3);
+        busy.store(0, Ordering::SeqCst);
+        core.busy_ended(5_001 * MS, Some(&backend));
+        assert!(!core.is_armed());
+        assert_eq!(backend.disarms.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn delayed_busy_start_arms_remaining_deadline_or_wakes_immediately() {
+        let core = WatchCore::new();
+        let stopping = AtomicBool::new(false);
+        let backend = MockBackend::new();
+
+        core.busy_began(1_000 * MS, 1_100 * MS, &stopping, Some(&backend), None);
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            backend.last_arm_ns.load(Ordering::SeqCst),
+            MARK_NS - 100 * MS
+        );
+        assert_eq!(backend.wakes.load(Ordering::SeqCst), 0);
+
+        core.reset();
+        core.busy_began(
+            2_000 * MS,
+            2_000 * MS + MARK_NS + 25 * MS,
+            &stopping,
+            Some(&backend),
+            None,
+        );
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 1);
+        core.reset();
+        backend.arm_hits.store(false, Ordering::SeqCst);
+        core.busy_began(3_000 * MS, 3_000 * MS, &stopping, Some(&backend), None);
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 2);
+        assert_eq!(backend.wakes.load(Ordering::SeqCst), 2);
+        assert!(core.is_armed());
+    }
+
+    #[test]
+    fn already_fired_timer_and_shutdown_keep_watch_core_consistent() {
+        let core = WatchCore::new();
+        let stopping = AtomicBool::new(false);
+        let backend = MockBackend::new();
+        let busy = AtomicU64::new(0);
+
+        busy.store(2_000 * MS, Ordering::SeqCst);
+        core.busy_began(2_000 * MS, 2_000 * MS, &stopping, Some(&backend), None);
+        backend.disarm_hits.store(false, Ordering::SeqCst);
+        busy.store(0, Ordering::SeqCst);
+        core.busy_ended(2_401 * MS, Some(&backend));
+        assert!(core.is_armed());
+        core.mark_awake();
+        assert!(!core.disarm(0, &busy));
+        assert!(!core.is_armed());
+
+        backend.disarm_hits.store(true, Ordering::SeqCst);
+        busy.store(3_000 * MS, Ordering::SeqCst);
+        core.busy_began(3_000 * MS, 3_000 * MS, &stopping, Some(&backend), None);
+        assert!(core.is_armed());
+        stopping.store(true, Ordering::SeqCst);
+        core.stop_watching(Some(&backend), None);
+        assert!(!core.is_armed());
+        assert_eq!(backend.wakes.load(Ordering::SeqCst), 1);
+
+        let arms_before = backend.arms.load(Ordering::SeqCst);
+        core.busy_began(3_100 * MS, 3_100 * MS, &stopping, Some(&backend), None);
+        assert_eq!(backend.arms.load(Ordering::SeqCst), arms_before);
+        assert!(!core.is_armed());
+        assert!(!core.arm_wait(MARK_NS, &stopping, &backend));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn kqueue_timer_cancels_before_expiry_and_fires_when_left_armed() {
+        let kq = WatchKq::new().expect("kqueue");
+        assert!(kq.arm_timer(200 * MS));
+        assert!(kq.disarm_timer());
+        assert!(!kq.disarm_timer());
+        assert!(kq.arm_timer(20 * MS));
+        assert_eq!(kq.wait(), Some(true));
+        assert!(!kq.disarm_timer());
     }
 }

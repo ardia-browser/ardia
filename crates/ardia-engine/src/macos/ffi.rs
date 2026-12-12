@@ -202,6 +202,7 @@ unsafe extern "C" {
         height: f64,
     ) -> Status;
     pub fn ardia_bridge_workspace(json: *const c_char, out_json: *mut *mut c_char) -> Status;
+    pub fn ardia_bridge_workspace_open(json: *const c_char, request: u64) -> Status;
     pub fn ardia_bridge_install_app_events(urls: bool, reopen: bool) -> Status;
     pub fn ardia_bridge_ask_before_terminating() -> Status;
     pub fn ardia_bridge_set_terminate_check_seconds(seconds: f64) -> Status;

@@ -26,7 +26,7 @@ pub struct IconPixels<'a> {
 }
 
 impl IconPixels<'_> {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.width > 0
             && self.height > 0
             && self
@@ -48,7 +48,7 @@ impl IconPixels<'_> {
     }
 }
 
-fn downscaled(icon: &IconPixels<'_>) -> Vec<[f32; 4]> {
+pub(crate) fn downscaled(icon: &IconPixels<'_>) -> Vec<[f32; 4]> {
     let long = icon.width.max(icon.height);
     if long <= MAX_THEME_SIDE {
         return (0..icon.height)

@@ -201,11 +201,15 @@ mod mac {
             eprintln!("wrote {}", path.display());
         }
 
-        fn film_frame(&mut self, name: &str, n: usize, width: u32, height: u32) {
+        fn redraw(&mut self) {
             self.cx
                 .update_window(self.handle, |_, window, _| window.refresh())
                 .expect("the window is open");
             self.cx.run_until_parked();
+        }
+
+        fn film_frame(&mut self, name: &str, n: usize, width: u32, height: u32) {
+            self.redraw();
             let (image, scale) = self.capture();
             let w = ((width as f32 * scale) as u32).min(image.width());
             let h = ((height as f32 * scale) as u32).min(image.height());
@@ -1435,6 +1439,160 @@ mod mac {
             Step::Wait(14),
         ];
         drive(&mut shot, "pinned-folder-open", steps, 260, 420);
+    }
+
+    fn stacked_pr(
+        number: u64,
+        title: &str,
+        section: ardia_state::live::PullRequestSection,
+        branches: (&str, &str),
+    ) -> ardia_state::live::LiveItem {
+        use ardia_state::live::{LiveItem, LiveSourceId, Mergeable, PullRequestInfo};
+        LiveItem {
+            id: format!("acme/app#{number}"),
+            source: LiveSourceId::Github,
+            url: format!("https://github.com/acme/app/pull/{number}"),
+            title: title.into(),
+            subtitle: String::new(),
+            icon: None,
+            updated_at: 0,
+            section: Some(section),
+            pr: Some(PullRequestInfo {
+                number,
+                repo: "acme/app".into(),
+                author: "sam".into(),
+                author_avatar: None,
+                draft: false,
+                head_ref: branches.0.into(),
+                base_ref: branches.1.into(),
+                review: None,
+                mergeable: Mergeable::Unknown,
+                checks: Vec::new(),
+                comments: 0,
+                comments_unknown: false,
+                unresolved_threads: 0,
+                additions: 0,
+                deletions: 0,
+                changed_files: 0,
+                labels: Vec::new(),
+                stack: None,
+            }),
+            doc: None,
+        }
+    }
+
+    fn film_a_cross_section_stack_in_a_live_folder() {
+        use ardia_state::live::github::with_stacks;
+        use ardia_state::live::{LiveFolderKind, LiveState, PullRequestSection};
+        use std::collections::{HashMap, HashSet};
+        const NAME: &str = "live-folder-cross-section-stack";
+        const SIZE: (u32, u32) = (300, 560);
+        let mut live = LiveState::default();
+        let mut shot = Shot::open(|host, window| {
+            let profile = host
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .expect("the window")
+                .profile_id
+                .clone();
+            let folder = live.create_folder(
+                "lf".into(),
+                profile.as_str(),
+                LiveFolderKind::PullRequests,
+                None,
+                0,
+            );
+            live.update_folder(&folder, |f| f.collapsed = true);
+            let fetched = with_stacks(vec![
+                stacked_pr(
+                    812,
+                    "Docs: refresh the setup guide",
+                    PullRequestSection::Authored,
+                    ("docs", "main"),
+                ),
+                stacked_pr(
+                    901,
+                    "Sessions: extract the store",
+                    PullRequestSection::Review,
+                    ("store", "main"),
+                ),
+                stacked_pr(
+                    902,
+                    "Sessions: move the API onto the store",
+                    PullRequestSection::Team,
+                    ("store-api", "store"),
+                ),
+                stacked_pr(
+                    903,
+                    "Sessions: rebuild the panel on the API",
+                    PullRequestSection::Team,
+                    ("store-ui", "store-api"),
+                ),
+                stacked_pr(
+                    870,
+                    "Uploads: deflake the resume test",
+                    PullRequestSection::Team,
+                    ("uploads", "main"),
+                ),
+            ]);
+            live.apply_fetch(
+                &folder,
+                fetched,
+                &HashMap::new(),
+                1,
+                &HashSet::new(),
+                &HashSet::new(),
+            );
+            host.set_live(live.clone());
+        });
+        let header = shot
+            .cx
+            .update_window(shot.handle, |_, window, _| {
+                window.debug_bounds("live-folder-header")
+            })
+            .expect("the window is open")
+            .expect("the live folder header is drawn");
+        let at = header.center();
+        let mut n = 0;
+        let mut roll_frames = |shot: &mut Shot, count: usize| {
+            for _ in 0..count {
+                shot.film_frame(NAME, n, SIZE.0, SIZE.1);
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
+                n += 1;
+            }
+        };
+        roll_frames(&mut shot, 20);
+        mouse(
+            &mut shot,
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+        );
+        mouse(
+            &mut shot,
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }),
+        );
+        for call in shot.host.take_calls() {
+            if let ardia_ui::mock::HostCall::Live(command) = call {
+                live.apply_local(&command, 2);
+            }
+        }
+        assert!(
+            !live.folders["lf"].collapsed,
+            "the click on the header opens the folder"
+        );
+        shot.host.set_live(live);
+        roll_frames(&mut shot, 60);
     }
 
     fn shoot_split_top_apps() {
@@ -3071,6 +3229,97 @@ export default function Faces(_props: any, _cx: any) {
         film(&mut shot, 60);
     }
 
+    fn film_a_late_engine_reply_under_a_title_match() {
+        use ardia_state::omnibox::suggest::Suggestion;
+        use ardia_ui::window::browser_window::BrowserWindowView;
+        const ATLAS: &str = "https://docs.example/reference";
+        let mut shot = Shot::open(|host, window| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("addressBar", "toolbar"),
+                from_sync: false,
+            });
+            let profile = host
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .map(|w| w.profile_id.clone())
+                .expect("a profile");
+            host.dispatch(Action::RecordVisit {
+                profile,
+                url: ATLAS.into(),
+                title: "Atlas reference".into(),
+                favicon: None,
+            });
+        });
+        let view = shot
+            .handle
+            .downcast::<BrowserWindowView>()
+            .expect("a browser window");
+        let name = "late-engine-reply";
+        let mut n = 0;
+        let mut film = |shot: &mut Shot, frames: usize| {
+            for _ in 0..frames {
+                shot.film_frame(name, n, 1400, 900);
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
+                n += 1;
+            }
+        };
+        let top_row = |shot: &mut Shot| {
+            shot.cx.update(|cx| {
+                view.read(cx).ok().and_then(|view| {
+                    let panel = view.panel();
+                    panel
+                        .result
+                        .items
+                        .get(panel.selected_index())
+                        .and_then(Suggestion::url)
+                        .map(str::to_owned)
+                })
+            })
+        };
+        film(&mut shot, 15);
+        key(&mut shot, "cmd-l");
+        film(&mut shot, 10);
+        for letter in ["a", "t", "l", "a", "s"] {
+            shot.cx
+                .update_window(shot.handle, |_, window, cx| {
+                    window
+                        .dispatch_keystroke(gpui::Keystroke::parse(letter).expect("a letter"), cx);
+                })
+                .expect("the window is open");
+            shot.settle();
+            film(&mut shot, 4);
+        }
+        film(&mut shot, 45);
+        eprintln!(
+            "late-engine-reply: before the reply Enter opens {:?}",
+            top_row(&mut shot)
+        );
+        let ask = shot
+            .host
+            .take_suggestion_asks()
+            .pop()
+            .expect("a search suggestion request");
+        let _ = ask.answer.send(Some(
+            r#"["atlas",["atlas obscura","atlas mountains","atlas shrugged"]]"#.to_owned(),
+        ));
+        shot.settle();
+        film(&mut shot, 60);
+        eprintln!(
+            "late-engine-reply: after the reply Enter opens {:?}",
+            top_row(&mut shot)
+        );
+        key(&mut shot, "enter");
+        film(&mut shot, 60);
+        let opened = shot
+            .host
+            .store()
+            .snapshot()
+            .active_tab(shot.window.as_str())
+            .map(|tab| tab.url.clone());
+        eprintln!("late-engine-reply: Enter opened {opened:?}");
+    }
+
     fn shoot_plugin_tab_faces() {
         use ardia_shell::{MemorySource, MountSpec, RuntimeConfig, ShellRuntime, ShellView};
         use ardia_ui::chrome_slots::{self, Composition, SlotId, view_contribution};
@@ -3279,26 +3528,27 @@ export default function Faces(_props: any, _cx: any) {
 
     fn shoot_an_extension_popup_before_its_page_paints() {
         for look in ["light", "dark"] {
-            let mut shot = Shot::open(|host, window| {
+            let mut shot = Shot::open(|host, _| {
                 host.dispatch(Action::UpdateSettings {
                     patch: SettingsPatch::new().set("appearance", look),
                     from_sync: false,
                 });
-                host.set_extension_popup(
-                    window.clone(),
-                    Some(ardia_ui::host_data::ExtensionPopupView {
-                        extension_id: "popup".into(),
-                        name: "Popup".into(),
-                        view: None,
-                        size: (320.0, 400.0),
-                        sized: true,
-                    }),
-                );
             });
+            shot.host.set_extension_popup(
+                shot.window.clone(),
+                Some(ardia_ui::host_data::ExtensionPopupView {
+                    extension_id: "popup".into(),
+                    name: "Popup".into(),
+                    view: None,
+                    size: (320.0, 400.0),
+                    sized: true,
+                }),
+            );
+            shot.redraw();
             for (moment, step) in [("rising", 60), ("shown", 600)] {
-                shot.cx
-                    .advance_clock(std::time::Duration::from_millis(step));
-                shot.settle();
+                ardia_ui::sidebar::motion_clock::advance(std::time::Duration::from_millis(step));
+                shot.redraw();
+                drawn_now(&mut shot, "extension-popup").expect("the popup is drawn");
                 shot.save(&format!("extension-popup-{look}-{moment}"), 0, 480);
             }
         }
@@ -4450,14 +4700,530 @@ export default function Faces(_props: any, _cx: any) {
         hold(&mut shot, 45);
     }
 
+    fn little_shot(url: &str) -> Shot {
+        let mut cx = headless();
+        let host = MockUiHost::fresh();
+        let window = host
+            .open_window(WindowKind::LittleArdia, Some(url))
+            .expect("a Little Ardia window");
+        let shared: Arc<dyn UiHost> = host.clone();
+        let handle = cx
+            .update(|cx| {
+                ardia_ui::open_little_ardia_window(
+                    shared,
+                    OpenWindowTarget {
+                        window_id: window.clone(),
+                        ..OpenWindowTarget::default()
+                    },
+                    cx,
+                )
+            })
+            .expect("Little Ardia opens");
+        let mut shot = Shot {
+            cx,
+            host,
+            window,
+            handle,
+        };
+        shot.settle();
+        shot
+    }
+
+    struct Reel {
+        name: &'static str,
+        n: usize,
+        width: u32,
+        height: u32,
+        pointer: Point<Pixels>,
+        cursor: Vec<String>,
+    }
+
+    impl Reel {
+        fn frames(&mut self, shot: &mut Shot, count: usize) {
+            for _ in 0..count {
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
+                shot.cx.advance_clock(FRAME);
+                shot.film_frame(self.name, self.n, self.width, self.height);
+                self.cursor.push(format!(
+                    "{} {} {}",
+                    self.n,
+                    f32::from(self.pointer.x),
+                    f32::from(self.pointer.y)
+                ));
+                self.n += 1;
+            }
+        }
+
+        fn glide(&mut self, shot: &mut Shot, to: Point<Pixels>, count: usize) {
+            let from = self.pointer;
+            for step in 1..=count {
+                let t = step as f32 / count as f32;
+                let eased = 1.0 - (1.0 - t) * (1.0 - t);
+                self.pointer = gpui::point(
+                    from.x + (to.x - from.x) * eased,
+                    from.y + (to.y - from.y) * eased,
+                );
+                mouse(
+                    shot,
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: self.pointer,
+                        pressed_button: None,
+                        modifiers: Modifiers::none(),
+                    }),
+                );
+                self.frames(shot, 1);
+            }
+        }
+
+        fn click(&mut self, shot: &mut Shot) {
+            let at = self.pointer;
+            mouse(
+                shot,
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+            );
+            self.frames(shot, 3);
+            mouse(
+                shot,
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                }),
+            );
+            self.frames(shot, 1);
+        }
+    }
+
+    fn drawn_now(shot: &mut Shot, selector: &str) -> Option<gpui::Bounds<Pixels>> {
+        shot.cx
+            .update_window(shot.handle, |_, window, _| window.debug_bounds(selector))
+            .expect("the window is open")
+    }
+
+    fn film_an_app_link_prompt_in_little_ardia() {
+        use ardia_ui::site::SitePage;
+        use ardia_ui::site::model::ExternalAppAsk;
+        let mut shot = little_shot("https://music.example/album/42");
+        let tab = shot
+            .host
+            .store()
+            .snapshot()
+            .active_tab(shot.window.as_str())
+            .map(|tab| tab.id.clone())
+            .expect("Little Ardia's tab");
+        let (width, height) = shot
+            .cx
+            .update_window(shot.handle, |_, window, _| {
+                let size = window.viewport_size();
+                (f32::from(size.width) as u32, f32::from(size.height) as u32)
+            })
+            .expect("the window is open");
+        let card = drawn_now(&mut shot, "little-ardia-card").expect("the page card");
+        let link = gpui::point(
+            card.left() + card.size.width * 0.5,
+            card.top() + card.size.height * 0.55,
+        );
+        let mut reel = Reel {
+            name: "little-ardia-app-link",
+            n: 0,
+            width,
+            height,
+            pointer: gpui::point(
+                card.left() + card.size.width * 0.7,
+                card.top() + card.size.height * 0.8,
+            ),
+            cursor: Vec::new(),
+        };
+        let ask = |shot: &mut Shot, id: &str| {
+            shot.host.set_site_page(
+                tab.clone(),
+                Some(SitePage {
+                    external_app: Some(ExternalAppAsk {
+                        id: id.into(),
+                        title: "Open \u{201c}Music\u{201d}?".into(),
+                        message: Some("music.example wants to open this application.".into()),
+                        remember: Some(
+                            "Always allow music.example to open links of this type".into(),
+                        ),
+                        ..ExternalAppAsk::default()
+                    }),
+                    ..SitePage::default()
+                }),
+            );
+            shot.host
+                .signal()
+                .emit(ardia_ui::host_data::HostTopics::SITE);
+        };
+        let answer = |shot: &mut Shot, reel: &mut Reel, button: &str| {
+            let Some(bounds) = drawn_now(shot, button) else {
+                eprintln!("{button} is not drawn in Little Ardia");
+                reel.frames(shot, 40);
+                return;
+            };
+            reel.glide(shot, bounds.center(), 24);
+            reel.frames(shot, 10);
+            reel.click(shot);
+            shot.host.set_site_page(tab.clone(), None);
+            shot.host
+                .signal()
+                .emit(ardia_ui::host_data::HostTopics::SITE);
+        };
+        reel.frames(&mut shot, 20);
+        reel.glide(&mut shot, link, 20);
+        reel.frames(&mut shot, 6);
+        reel.click(&mut shot);
+        ask(&mut shot, "x-cancel");
+        reel.frames(&mut shot, 75);
+        answer(&mut shot, &mut reel, "external-app-cancel");
+        reel.frames(&mut shot, 40);
+        reel.glide(&mut shot, link, 24);
+        reel.frames(&mut shot, 6);
+        reel.click(&mut shot);
+        ask(&mut shot, "x-open");
+        reel.frames(&mut shot, 75);
+        answer(&mut shot, &mut reel, "external-app-open");
+        reel.frames(&mut shot, 45);
+        let path = shots_dir().join(format!("{}-{}-cursor.txt", reel.name, shot_label()));
+        std::fs::write(&path, reel.cursor.join("\n")).expect("the cursor track is written");
+        eprintln!("wrote {} frames and {}", reel.n, path.display());
+    }
+
+    fn favicon_png(paint: impl Fn(f32, f32) -> [u8; 4]) -> Arc<gpui::Image> {
+        let side = 32;
+        let pixels = image::RgbaImage::from_fn(side, side, |x, y| {
+            image::Rgba(paint(x as f32 - 15.5, y as f32 - 15.5))
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        pixels
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("a png");
+        Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            png.into_inner(),
+        ))
+    }
+
+    fn glyph_favicon([r, g, b]: [u8; 3]) -> Arc<gpui::Image> {
+        favicon_png(move |dx, dy| {
+            let radius = (dx * dx + dy * dy).sqrt();
+            if radius < 14.0 && (radius > 9.0 || dx.abs() < 3.0) {
+                [r, g, b, 255]
+            } else {
+                [0, 0, 0, 0]
+            }
+        })
+    }
+
+    fn colourful_favicon() -> Arc<gpui::Image> {
+        favicon_png(|dx, dy| {
+            if dx.abs() > 14.0 || dy.abs() > 11.0 {
+                [0, 0, 0, 0]
+            } else if dx > -5.0 && dx < 7.0 && dy.abs() < (7.0 - dx) * 0.6 {
+                [255, 255, 255, 255]
+            } else {
+                [255, 0, 0, 255]
+            }
+        })
+    }
+
+    fn icon_pixels(image: &image::RgbaImage, scale: f32, at: gpui::Bounds<Pixels>) -> Vec<[u8; 4]> {
+        let x0 = (f32::from(at.origin.x) * scale).round().max(0.0) as u32;
+        let y0 = (f32::from(at.origin.y) * scale).round().max(0.0) as u32;
+        let x1 =
+            ((f32::from(at.origin.x + at.size.width) * scale).round() as u32).min(image.width());
+        let y1 =
+            ((f32::from(at.origin.y + at.size.height) * scale).round() as u32).min(image.height());
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| image.get_pixel(x, y).0))
+            .collect()
+    }
+
+    fn icon_legibility(pixels: &[[u8; 4]]) -> f32 {
+        let mut shown: Vec<f32> = pixels
+            .iter()
+            .map(|pixel| ardia_theme::RgbaColor::from(*pixel).luminance())
+            .collect();
+        if shown.is_empty() {
+            return 0.0;
+        }
+        shown.sort_by(f32::total_cmp);
+        let dim = shown[shown.len() / 10];
+        let bright = shown[shown.len() * 9 / 10];
+        (bright + 0.05) / (dim + 0.05)
+    }
+
+    fn icon_mean(pixels: &[[u8; 4]]) -> [f32; 3] {
+        let n = pixels.len().max(1) as f32;
+        let mut mean = [0.0; 3];
+        for pixel in pixels {
+            for (channel, value) in mean.iter_mut().zip(pixel) {
+                *channel += f32::from(*value) / 255.0 / n;
+            }
+        }
+        mean
+    }
+
+    #[derive(Debug)]
+    struct Measured {
+        name: String,
+        low_contrast: bool,
+        loaded: bool,
+        legibility: f32,
+        mean: [f32; 3],
+        samples: usize,
+    }
+
+    struct FaviconCase {
+        title: &'static str,
+        image: Arc<gpui::Image>,
+        loaded: bool,
+        tile: bool,
+        low_contrast: bool,
+    }
+
+    fn favicon_cases(selected_row: bool) -> Vec<FaviconCase> {
+        let dark = || glyph_favicon([12, 12, 14]);
+        let whatsapp = || glyph_favicon([7, 94, 84]);
+        let case = |title, image, loaded, tile, low_contrast| FaviconCase {
+            title,
+            image,
+            loaded,
+            tile,
+            low_contrast,
+        };
+        let mut cases = vec![
+            case("Dark glyph", dark(), true, true, true),
+            case("Dark glyph closed", dark(), false, true, true),
+            case("Colourful app", colourful_favicon(), true, true, false),
+            case("Dark glyph", dark(), true, false, true),
+            case("Dark glyph unloaded", dark(), false, false, true),
+            case("WhatsApp-like", whatsapp(), true, false, true),
+            case("WhatsApp-like unloaded", whatsapp(), false, false, true),
+            case("Colourful", colourful_favicon(), true, false, false),
+            case(
+                "Colourful unloaded",
+                colourful_favicon(),
+                false,
+                false,
+                false,
+            ),
+        ];
+        if selected_row {
+            cases.push(case("Selected dark glyph", dark(), true, false, true));
+        }
+        cases
+    }
+
+    fn favicon_contrast_window(
+        look: &str,
+        (width, height): (u32, u32),
+        dress: impl Fn(&MockUiHost, &WindowId),
+    ) -> Vec<Measured> {
+        let strip = look.starts_with("strip");
+        let cases = favicon_cases(!strip);
+        let mut tabs: Vec<TabId> = Vec::new();
+        let mut shot = Shot::open(|host, window| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("appearance", "dark")
+                    .set("fadeUnloadedTabs", true)
+                    .set("closedTopAppTiles", false),
+                from_sync: false,
+            });
+            dress(host, window);
+            for (n, case) in cases.iter().enumerate() {
+                let icon = format!("https://icons.example/{look}-{n}.png");
+                host.set_favicon_image(&icon, Arc::clone(&case.image));
+                let Some(tab) = host
+                    .store()
+                    .dispatch(Action::NewTab {
+                        window: window.clone(),
+                        tab: NewTab {
+                            url: Some(format!("https://contrast{n}.example/")),
+                            ..NewTab::default()
+                        },
+                    })
+                    .expect("a new tab")
+                    .tab
+                else {
+                    continue;
+                };
+                host.dispatch(Action::UpdatePage {
+                    tab: tab.clone(),
+                    update: ardia_state::actions::PageUpdate {
+                        title: Some(case.title.into()),
+                        favicon: Some(Some(icon)),
+                        engine_tab_id: case.loaded.then(|| Some(format!("engine-{n}"))),
+                        ..Default::default()
+                    },
+                });
+                if case.tile {
+                    host.dispatch(Action::SetPin {
+                        tab: tab.clone(),
+                        pin: Some(ardia_state::model::TabPin::TILE),
+                    });
+                }
+                tabs.push(tab);
+            }
+            let shown = if strip { tabs.first() } else { tabs.last() };
+            if let Some(shown) = shown {
+                host.dispatch(Action::ActivateTab { tab: shown.clone() });
+            }
+            host.dispatch(Action::SleepTabs {
+                tabs: cases
+                    .iter()
+                    .zip(&tabs)
+                    .filter(|(case, _)| !case.loaded)
+                    .map(|(_, tab)| tab.clone())
+                    .collect(),
+            });
+        });
+        shot.settle();
+        shot.film_frame(&format!("favicon-contrast-{look}"), 0, width, height);
+        let (image, scale) = shot.capture();
+        cases
+            .iter()
+            .zip(&tabs)
+            .map(|(case, tab)| {
+                let selector = match (strip, case.tile) {
+                    (false, true) => format!("tile-icon:{}", tab.as_str()),
+                    (false, false) => format!("tab-icon:{}", tab.as_str()),
+                    (true, true) => format!("strip-pin-icon:{}", tab.as_str()),
+                    (true, false) => format!("strip-icon:{}", tab.as_str()),
+                };
+                let pixels = drawn(&mut shot, &selector)
+                    .map(|at| icon_pixels(&image, scale, at))
+                    .unwrap_or_default();
+                let name = format!("{look}/{}", case.title);
+                let legibility = icon_legibility(&pixels);
+                eprintln!("favicon-contrast: {name} legibility {legibility:.2}");
+                Measured {
+                    name,
+                    low_contrast: case.low_contrast,
+                    loaded: case.loaded,
+                    legibility,
+                    mean: icon_mean(&pixels),
+                    samples: pixels.len(),
+                }
+            })
+            .collect()
+    }
+
+    fn shoot_favicon_contrast_on_dark_and_tinted_sidebars() {
+        let mut measured = Vec::new();
+        measured.extend(favicon_contrast_window("dark", SIDEBAR_FRAME, |_, _| {}));
+        measured.extend(favicon_contrast_window(
+            "green",
+            SIDEBAR_FRAME,
+            |host, window| {
+                let profile = host
+                    .store()
+                    .snapshot()
+                    .window(window.as_str())
+                    .map(|w| w.profile_id.clone())
+                    .expect("the window's profile");
+                host.dispatch(Action::UpdateProfile {
+                    profile,
+                    patch: ardia_state::ProfilePatch {
+                        color: Some(ardia_theme::ProfileColor::Green),
+                        ..Default::default()
+                    },
+                });
+            },
+        ));
+        measured.extend(favicon_contrast_window(
+            "gradient",
+            SIDEBAR_FRAME,
+            |host, _| {
+                gradient_theme(host, "dark");
+            },
+        ));
+        measured.extend(favicon_contrast_window(
+            "light",
+            SIDEBAR_FRAME,
+            |host, _| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", "light"),
+                    from_sync: false,
+                });
+            },
+        ));
+        measured.extend(favicon_contrast_window(
+            "strip-dark",
+            STRIP_FRAME,
+            |host, window| {
+                host.dispatch(Action::SetTabLayout {
+                    window: Some(window.clone()),
+                    layout: TabLayout::Top,
+                });
+            },
+        ));
+        let unsampled: Vec<&str> = measured
+            .iter()
+            .filter(|shown| shown.samples == 0)
+            .map(|shown| shown.name.as_str())
+            .collect();
+        assert!(
+            unsampled.is_empty(),
+            "favicons with no drawn icon to measure: {unsampled:?}"
+        );
+        let faint: Vec<&Measured> = measured
+            .iter()
+            .filter(|shown| shown.low_contrast && shown.legibility < LEGIBLE_FAVICON)
+            .collect();
+        assert!(
+            faint.is_empty(),
+            "favicons below {LEGIBLE_FAVICON}:1 on their sidebar: {faint:?}"
+        );
+        for pair in measured.windows(2) {
+            let [loaded, unloaded] = pair else {
+                continue;
+            };
+            if loaded.low_contrast || unloaded.low_contrast || !loaded.loaded || unloaded.loaded {
+                continue;
+            }
+            let faded = loaded
+                .mean
+                .iter()
+                .zip(unloaded.mean)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max);
+            assert!(
+                faded > COLOURFUL_FADE,
+                "{}: a colourful unloaded favicon still fades (moved {faded:.3})",
+                unloaded.name
+            );
+        }
+    }
+
+    const COLOURFUL_FADE: f32 = 0.08;
+    const SIDEBAR_FRAME: (u32, u32) = (300, 560);
+    const STRIP_FRAME: (u32, u32) = (1280, 120);
+    const LEGIBLE_FAVICON: f32 = 2.0;
+
     pub fn main() {
         if std::env::var_os("ARDIA_SHOTS").is_none() {
             eprintln!("shots: set ARDIA_SHOTS=<dir> and ARDIA_SHOT_LABEL=<label> to render them");
             return;
         }
         let films: &[(&str, fn())] = &[
+            (
+                "favicon-contrast",
+                shoot_favicon_contrast_on_dark_and_tinted_sidebars,
+            ),
             ("sidebar-link-drop", shoot_a_link_dropped_on_the_sidebar),
             ("sidebar-text-size", film_sidebar_text_sizes),
+            (
+                "little-ardia-app-link",
+                film_an_app_link_prompt_in_little_ardia,
+            ),
             ("settings-languages", shoot_settings_in_each_language),
             (
                 "browser-languages",
@@ -4471,6 +5237,10 @@ export default function Faces(_props: any, _cx: any) {
             (
                 "plugin-command-bar",
                 film_a_plugin_command_from_the_command_bar,
+            ),
+            (
+                "late-engine-reply",
+                film_a_late_engine_reply_under_a_title_match,
             ),
             ("plugin-tab-faces", shoot_plugin_tab_faces),
             (
@@ -4547,6 +5317,10 @@ export default function Faces(_props: any, _cx: any) {
             ("tab-switcher-split", shoot_the_tab_switcher_over_a_split),
             ("split-top-apps", shoot_split_top_apps),
             ("pinned-folder-open", film_a_pinned_folder_opening),
+            (
+                "live-folder-cross-section-stack",
+                film_a_cross_section_stack_in_a_live_folder,
+            ),
             ("top-app-sign-in", film_a_top_app_sent_to_sign_in),
             ("top-app-split", film_a_top_app_dragged_into_split_view),
             (

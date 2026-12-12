@@ -1329,6 +1329,7 @@ pub struct PopUp {
     disabled: bool,
     native: bool,
     label: Option<SharedString>,
+    widest_of: Vec<SharedString>,
     p: Palette,
     on_click: Option<ClickHandler>,
 }
@@ -1346,9 +1347,15 @@ impl PopUp {
             disabled: false,
             native: false,
             label: None,
+            widest_of: Vec::new(),
             p: *p,
             on_click: None,
         }
+    }
+
+    pub fn widest_of(mut self, choices: Vec<SharedString>) -> Self {
+        self.widest_of = choices;
+        self
     }
 
     pub fn min_width(mut self, min_width: f32) -> Self {
@@ -1415,7 +1422,9 @@ impl RenderOnce for PopUp {
             .when_some(self.on_click.filter(|_| enabled), |this, handler| {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             });
+        let fitted = plain_width_of_widest(&self.widest_of, window);
         base.max_w(px(m::PLAIN_MAX_WIDTH))
+            .when_some(fitted, |this, width| this.min_w(px(width)))
             .pl(px(space::S))
             .pr(px(space::XXS))
             .justify_end()
@@ -1436,6 +1445,37 @@ impl RenderOnce for PopUp {
             })
             .into_any_element()
     }
+}
+
+fn plain_width_of_widest(choices: &[SharedString], window: &mut Window) -> Option<f32> {
+    use pop_up_metrics as m;
+    if choices.is_empty() {
+        return None;
+    }
+    let font = window.text_style().font();
+    let widest = choices
+        .iter()
+        .map(|choice| {
+            let run = gpui::TextRun {
+                len: choice.len(),
+                font: font.clone(),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window.text_system().shape_line(
+                choice.clone(),
+                px(type_size::body()),
+                std::slice::from_ref(&run),
+                None,
+            );
+            crate::scale::points(shaped.width).ceil()
+        })
+        .reduce(f32::max)?;
+    Some(
+        (widest + space::S + space::XS + m::PLAIN_GLYPH_BOX.0 + space::XXS).min(m::PLAIN_MAX_WIDTH),
+    )
 }
 
 impl PopUp {

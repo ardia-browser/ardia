@@ -1150,6 +1150,10 @@ pub struct App {
 
     // assets
     pub(crate) loading_assets: FxHashMap<(TypeId, u64), Box<dyn Any>>,
+    pub(crate) tracked_images: FxHashMap<u64, TrackedImage>,
+    pub(crate) orphaned_images: FxHashMap<u64, SmallVec<[WindowId; 2]>>,
+    pub(crate) last_image_drops: u64,
+    pub(crate) last_render_image_drops: u64,
     asset_source: Arc<dyn AssetSource>,
     pub(crate) svg_renderer: SvgRenderer,
     http_client: Arc<dyn HttpClient>,
@@ -1241,6 +1245,12 @@ impl Drop for ReturningLease<'_> {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct TrackedImage {
+    owners: SmallVec<[std::sync::Weak<crate::Image>; 1]>,
+    windows: SmallVec<[WindowId; 2]>,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct WindowUpdateEntry {
     window_id: WindowId,
@@ -1295,6 +1305,10 @@ impl App {
                 hang_monitor: None,
                 svg_renderer: SvgRenderer::new(asset_source.clone()),
                 loading_assets: Default::default(),
+                tracked_images: Default::default(),
+                orphaned_images: Default::default(),
+                last_image_drops: crate::platform::image_drop_count(),
+                last_render_image_drops: crate::assets::render_image_drop_count(),
                 asset_source,
                 http_client,
                 globals_by_type: Default::default(),
@@ -3590,8 +3604,102 @@ impl App {
 
     /// Remove an asset from GPUI's cache
     pub fn remove_asset<A: Asset>(&mut self, source: &A::Source) {
-        let asset_id = (TypeId::of::<A>(), hash(source));
+        let asset_hash = hash(source);
+        let asset_id = (TypeId::of::<A>(), asset_hash);
         self.loading_assets.remove(&asset_id);
+        if TypeId::of::<A>() == TypeId::of::<crate::AssetLogger<crate::elements::ImageDecoder>>() {
+            self.tracked_images.remove(&asset_hash);
+            self.orphaned_images.remove(&asset_hash);
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn take_asset<A: Asset>(&mut self, source: &A::Source) -> Option<A::Output> {
+        let asset_hash = hash(source);
+        let asset_id = (TypeId::of::<A>(), asset_hash);
+        if TypeId::of::<A>() == TypeId::of::<crate::AssetLogger<crate::elements::ImageDecoder>>() {
+            self.tracked_images.remove(&asset_hash);
+            self.orphaned_images.remove(&asset_hash);
+        }
+        self.loading_assets
+            .remove(&asset_id)
+            .and_then(|entry| entry.downcast::<CachedLoad<A::Output>>().ok())
+            .and_then(|entry| entry.get())
+    }
+
+    pub(crate) fn track_image(&mut self, data: &Arc<crate::Image>, window: WindowId) {
+        let asset_hash = hash(data);
+        if !self.orphaned_images.is_empty() {
+            self.orphaned_images.remove(&asset_hash);
+        }
+        let entry = self.tracked_images.entry(asset_hash).or_default();
+        if entry.owners.len() > 1 {
+            entry.owners.retain(|weak| weak.strong_count() > 0);
+        }
+        let ptr = Arc::as_ptr(data);
+        if !entry
+            .owners
+            .iter()
+            .any(|weak| std::ptr::eq(weak.as_ptr(), ptr))
+        {
+            entry.owners.push(Arc::downgrade(data));
+        }
+        if !entry.windows.contains(&window) {
+            entry.windows.push(window);
+        }
+    }
+
+    pub(crate) fn note_dropped_images(&mut self) {
+        let image_drops = crate::platform::image_drop_count();
+        if image_drops == self.last_image_drops {
+            return;
+        }
+        self.last_image_drops = image_drops;
+        for (&asset_hash, entry) in &mut self.tracked_images {
+            entry.owners.retain(|weak| weak.strong_count() > 0);
+            if entry.owners.is_empty() && !self.orphaned_images.contains_key(&asset_hash) {
+                entry
+                    .windows
+                    .retain(|window| self.windows.contains_key(*window));
+                self.orphaned_images
+                    .insert(asset_hash, entry.windows.clone());
+            }
+        }
+    }
+
+    pub(crate) fn sweep_unused_images(&mut self, current_window: Option<&mut Window>) {
+        if !self.orphaned_images.is_empty() {
+            let drawn = current_window
+                .as_ref()
+                .map(|window| window.handle.window_id());
+            let decoder_type = TypeId::of::<crate::AssetLogger<crate::elements::ImageDecoder>>();
+            self.orphaned_images.retain(|asset_hash, awaiting| {
+                awaiting
+                    .retain(|window| Some(*window) != drawn && self.windows.contains_key(*window));
+                if awaiting.is_empty() {
+                    self.tracked_images.remove(asset_hash);
+                    self.loading_assets.remove(&(decoder_type, *asset_hash));
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        let render_drops = crate::assets::render_image_drop_count();
+        let sweep_all = render_drops != self.last_render_image_drops;
+        if sweep_all {
+            self.last_render_image_drops = render_drops;
+        }
+        for window in self.windows.values_mut().flatten() {
+            if sweep_all {
+                window.sweep_unused_atlas_images();
+            }
+        }
+        if let Some(window) = current_window
+            && (sweep_all || window.has_deferred_atlas_drops)
+        {
+            window.sweep_unused_atlas_images();
+        }
     }
 
     /// Check whether an asset is present in GPUI's cache (loading or loaded),

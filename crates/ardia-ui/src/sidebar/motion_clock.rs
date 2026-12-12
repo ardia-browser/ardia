@@ -1,8 +1,9 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
+use gpui::STEPPED_ANIMATION_CLOCK as STEPPED;
+
 thread_local! {
-    static STEPPED: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };
     static STEPPED_FROM_MS: Cell<i64> = const { Cell::new(0) };
     static STILL: Cell<bool> = const { Cell::new(false) };
 }
@@ -253,6 +254,75 @@ pub(crate) fn production_code(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn element_animations_follow_the_stepped_clock(cx: &mut gpui::TestAppContext) {
+        use gpui::{
+            Animation, AnimationExt, Context, IntoElement, ParentElement, Render, Styled,
+            VisualTestContext, Window, div, px,
+        };
+
+        struct Bars;
+
+        impl Render for Bars {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let second = Animation::new(Duration::from_secs(1));
+                let bars = [
+                    ("once", second.clone().with_max_fps(4.0)),
+                    ("loop", second.clone().repeat()),
+                    ("synced", second.repeat_synced().with_steps(4)),
+                ];
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .children(bars.map(|(id, animation)| {
+                        div()
+                            .h(px(8.))
+                            .bg(gpui::black())
+                            .with_animation(id, animation, |bar, t| bar.w(px(8. + 80. * t)))
+                    }))
+            }
+        }
+
+        let (_, visual) = cx.add_window_view(|_, _| Bars);
+        let widths = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let scale = window.scale_factor();
+                let quads = &window.rendered_scene().quads;
+                [0., 8., 16.].map(|y| {
+                    let bar = quads
+                        .iter()
+                        .find(|q| {
+                            q.bounds.top().0 == y * scale && q.bounds.size.height.0 == 8. * scale
+                        })
+                        .expect("painted bar");
+                    bar.bounds.size.width.0 / scale
+                })
+            })
+        };
+        let quarter = Duration::from_millis(250);
+        for _ in 0..2 {
+            let _clock = crate::tests::support::SteppedClock::start();
+            advance(quarter);
+            assert_eq!(widths(visual), [8., 8., 28.]);
+            advance(quarter);
+            assert_eq!(widths(visual), [28., 28., 48.]);
+            visual.executor().advance_clock(quarter);
+            assert_eq!(widths(visual), [28., 28., 48.]);
+            advance(Duration::from_secs(1));
+            assert_eq!(widths(visual), [88., 28., 48.]);
+        }
+        assert_eq!(widths(visual), [8., 8., 48.]);
+        visual.executor().advance_clock(quarter);
+        assert_eq!(widths(visual), [28., 28., 68.]);
+
+        let _clock = crate::tests::support::SteppedClock::start();
+        visual.update(|_, cx| cx.set_reduce_motion(true));
+        assert_eq!(widths(visual), [88., 8., 8.]);
+    }
 
     #[test]
     fn a_stepped_clock_moves_only_when_advanced() {

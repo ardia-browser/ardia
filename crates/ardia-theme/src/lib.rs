@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod color;
+pub mod favicon_lift;
 pub mod grain;
 pub mod icon_theme;
 pub mod json;
@@ -13,6 +14,7 @@ pub mod theme_look;
 pub mod tokens;
 
 pub use color::{ColorSpace, Hsl, Oklab, RgbaColor};
+pub use favicon_lift::{FaviconLift, FaviconTone, favicon_lift, favicon_tone};
 pub use grain::{GrainTexture, GrainTile};
 pub use icon_theme::{
     DockFill, DockGlyph, DockRing, DockSelection, IconPixels, IconTheme, SelectionStyle,

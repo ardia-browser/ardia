@@ -28,10 +28,129 @@ pub struct ShareState {
     capturing: HashSet<TabId>,
     previews: HashMap<TabId, (std::sync::Arc<gpui::Image>, std::time::Instant)>,
     previewing: HashSet<TabId>,
+    preview_gen: u64,
 }
 
 pub const TAB_PREVIEW_REFRESH: std::time::Duration = std::time::Duration::from_millis(5000);
 pub const TAB_PREVIEW_DEADLINE: std::time::Duration = std::time::Duration::from_millis(4000);
+pub const TAB_PREVIEW_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+pub const MAX_TAB_PREVIEWS: usize = 64;
+pub const MAX_TAB_PREVIEW_CEILING: usize = 256;
+
+impl ShareState {
+    pub(crate) fn preview_limit(open: Option<&ardia_state::BrowserState>) -> usize {
+        open.map_or(MAX_TAB_PREVIEWS, |state| {
+            MAX_TAB_PREVIEWS.max(state.tabs.len().min(MAX_TAB_PREVIEW_CEILING))
+        })
+    }
+
+    pub(crate) fn forget_tab(&mut self, tab: &TabId) -> bool {
+        self.previews.remove(tab);
+        self.previewing.remove(tab);
+        let had_request = self.requests.remove(tab).is_some();
+        self.shares.remove(tab);
+        self.capturing.remove(tab);
+        had_request && self.clear_previews_if_idle()
+    }
+
+    pub(crate) fn prune_previews(
+        &mut self,
+        open: Option<&ardia_state::BrowserState>,
+        now: std::time::Instant,
+    ) {
+        self.previews.retain(|tab, (_, at)| {
+            now.saturating_duration_since(*at) < TAB_PREVIEW_TTL
+                && open.is_none_or(|state| state.tab(tab.as_str()).is_some())
+        });
+    }
+
+    pub(crate) fn store_preview(
+        &mut self,
+        tab: TabId,
+        image: std::sync::Arc<gpui::Image>,
+        open: Option<&ardia_state::BrowserState>,
+        now: std::time::Instant,
+    ) {
+        self.prune_previews(open, now);
+        if open.is_some_and(|state| state.tab(tab.as_str()).is_none()) {
+            return;
+        }
+        if let Some((existing, at)) = self.previews.get_mut(&tab)
+            && existing.id() == image.id()
+            && existing.bytes == image.bytes
+        {
+            *at = now;
+            return;
+        }
+        self.previews.insert(tab, (image, now));
+        let limit = Self::preview_limit(open);
+        while self.previews.len() > limit {
+            let Some(oldest) = self
+                .previews
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            self.previews.remove(&oldest);
+        }
+    }
+
+    pub(crate) fn admit_preview(
+        &mut self,
+        tab: &TabId,
+        state: &ardia_state::BrowserState,
+        now: std::time::Instant,
+        priority: bool,
+    ) -> (Option<std::sync::Arc<gpui::Image>>, Option<u64>) {
+        self.prune_previews(Some(state), now);
+        let known = self.previews.get(tab).cloned();
+        let limit = Self::preview_limit(Some(state));
+        let within_cap =
+            priority || known.is_some() || self.previews.len() + self.previewing.len() < limit;
+        let stale = within_cap
+            && !self.previewing.contains(tab)
+            && state.tab(tab.as_str()).is_some()
+            && known
+                .as_ref()
+                .is_none_or(|(_, at)| now.saturating_duration_since(*at) >= TAB_PREVIEW_REFRESH);
+        let capture_gen = stale.then(|| {
+            self.previewing.insert(tab.clone());
+            self.preview_gen
+        });
+        (known.map(|(image, _)| image), capture_gen)
+    }
+
+    pub(crate) fn complete_preview(
+        &mut self,
+        tab: TabId,
+        generation: u64,
+        image: Option<std::sync::Arc<gpui::Image>>,
+        open: Option<&ardia_state::BrowserState>,
+        now: std::time::Instant,
+    ) -> bool {
+        if self.preview_gen != generation {
+            return false;
+        }
+        self.previewing.remove(&tab);
+        if let Some(image) = image {
+            self.store_preview(tab, image, open, now);
+        }
+        true
+    }
+
+    pub(crate) fn clear_previews_if_idle(&mut self) -> bool {
+        if self.requests.is_empty() {
+            self.previews.clear();
+            self.previewing.clear();
+            self.preview_gen = self.preview_gen.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+}
 
 pub fn audio_offer(message: &Value, support: &Value) -> Option<AudioOffer> {
     if message.get("audio").and_then(Value::as_bool) != Some(true) {
@@ -244,7 +363,11 @@ impl AppCoordinator {
         let mut bridge = self.bridge.lock();
         if bridge.share.requests.get(tab).is_some_and(|r| r.webkit) {
             bridge.share.requests.remove(tab);
+            let idle = bridge.share.clear_previews_if_idle();
             drop(bridge);
+            if idle {
+                crate::screen_capture::clear_thumbs();
+            }
             self.signal.emit(HostTopics::PAGE);
         }
     }
@@ -262,29 +385,30 @@ impl AppCoordinator {
         );
     }
 
-    pub(crate) fn tab_preview_for(&self, tab: &TabId) -> Option<std::sync::Arc<gpui::Image>> {
-        let (known, stale) = {
-            let mut bridge = self.bridge.lock();
-            let share = &mut bridge.share;
-            let known = share.previews.get(tab).cloned();
-            let stale = !share.previewing.contains(tab)
-                && known
-                    .as_ref()
-                    .is_none_or(|(_, at)| at.elapsed() >= TAB_PREVIEW_REFRESH);
-            if stale {
-                share.previewing.insert(tab.clone());
-            }
-            (known.map(|(image, _)| image), stale)
-        };
-        if stale {
-            self.capture_tab_preview(tab.clone());
+    pub(crate) fn tab_preview_for(
+        &self,
+        tab: &TabId,
+        priority: bool,
+    ) -> Option<std::sync::Arc<gpui::Image>> {
+        let state = self.store.snapshot();
+        let now = std::time::Instant::now();
+        let (known, capture_gen) = self
+            .bridge
+            .lock()
+            .share
+            .admit_preview(tab, &state, now, priority);
+        if let Some(generation) = capture_gen {
+            self.capture_tab_preview(tab.clone(), generation);
         }
         known
     }
 
-    fn capture_tab_preview(&self, tab: TabId) {
+    fn capture_tab_preview(&self, tab: TabId, generation: u64) {
         let (Some(engine_tab), Some(engine)) = (self.engine_tab(&tab), self.engine()) else {
-            self.bridge.lock().share.previewing.remove(&tab);
+            let mut bridge = self.bridge.lock();
+            if bridge.share.preview_gen == generation {
+                bridge.share.previewing.remove(&tab);
+            }
             return;
         };
         let reply = engine.devtools_call(
@@ -309,17 +433,20 @@ impl AppCoordinator {
                 .map(|bytes| {
                     std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes))
                 });
-            {
+            let updated = {
+                let state = me.store.snapshot();
                 let mut bridge = me.bridge.lock();
-                bridge.share.previewing.remove(&tab);
-                if let Some(image) = image {
-                    bridge
-                        .share
-                        .previews
-                        .insert(tab, (image, std::time::Instant::now()));
-                }
+                bridge.share.complete_preview(
+                    tab,
+                    generation,
+                    image,
+                    Some(&state),
+                    std::time::Instant::now(),
+                )
+            };
+            if updated {
+                me.signal.emit(HostTopics::PAGE);
             }
-            me.signal.emit(HostTopics::PAGE);
         });
     }
 
@@ -338,9 +465,17 @@ impl AppCoordinator {
         source: Option<String>,
         share_audio: bool,
     ) {
-        let Some(request) = self.bridge.lock().share.requests.remove(tab) else {
-            return;
+        let (request, idle) = {
+            let mut bridge = self.bridge.lock();
+            let Some(request) = bridge.share.requests.remove(tab) else {
+                return;
+            };
+            let idle = bridge.share.clear_previews_if_idle();
+            (request, idle)
         };
+        if idle {
+            crate::screen_capture::clear_thumbs();
+        }
         let source = source
             .filter(|s| !s.is_empty())
             .filter(|s| crate::screen_capture::may_capture(s));
@@ -902,5 +1037,184 @@ mod tests {
             call,
             ardia_engine::mock::MockCall::Global(GlobalCommand::AllowDesktopCapture { .. })
         )));
+    }
+
+    #[test]
+    fn a_prioritized_tab_gets_a_preview_when_the_picker_is_past_its_cap() {
+        let (app, _engine, _tab) = share_test_app();
+        let window = app
+            .store()
+            .snapshot()
+            .windows
+            .keys()
+            .next()
+            .cloned()
+            .expect("win");
+        while app.store().snapshot().tabs.len() <= MAX_TAB_PREVIEW_CEILING + 4 {
+            let _ = app.store().dispatch(ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab::default(),
+            });
+        }
+        let state = app.store().snapshot();
+        let mut tabs: Vec<TabId> = state.tabs.keys().cloned().collect();
+        tabs.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        let mut share = ShareState::default();
+        let start = std::time::Instant::now();
+        let image = |b: u8| {
+            std::sync::Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Jpeg,
+                vec![b, 7, 7],
+            ))
+        };
+        for (i, tab) in tabs.iter().take(MAX_TAB_PREVIEW_CEILING).enumerate() {
+            let (_, generation) = share.admit_preview(tab, &state, start, false);
+            let generation = generation.expect("room below the cap");
+            assert!(share.complete_preview(
+                tab.clone(),
+                generation,
+                Some(image((i % 250) as u8)),
+                Some(&state),
+                start + std::time::Duration::from_millis(i as u64),
+            ));
+        }
+        assert_eq!(share.previews.len(), MAX_TAB_PREVIEW_CEILING);
+
+        let later = tabs[MAX_TAB_PREVIEW_CEILING + 2].clone();
+        let now = start + std::time::Duration::from_secs(1);
+        assert_eq!(
+            share.admit_preview(&later, &state, now, false),
+            (None, None)
+        );
+        let (known, generation) = share.admit_preview(&later, &state, now, true);
+        assert!(known.is_none());
+        let generation = generation.expect("a selected tab past the cap still asks for a preview");
+        assert!(share.complete_preview(
+            later.clone(),
+            generation,
+            Some(image(251)),
+            Some(&state),
+            now,
+        ));
+        assert_eq!(share.previews.len(), MAX_TAB_PREVIEW_CEILING);
+        assert!(share.previews.contains_key(&later));
+        assert!(!share.previews.contains_key(&tabs[0]));
+        let (known, generation) = share.admit_preview(&later, &state, now, true);
+        assert!(known.is_some());
+        assert_eq!(generation, None);
+    }
+
+    #[test]
+    fn tab_previews_prune_closed_expired_and_excess_entries_and_reuse_identical_bytes() {
+        let mut share = ShareState::default();
+        let start = std::time::Instant::now();
+        let make = |b: u8| {
+            std::sync::Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Jpeg,
+                vec![b, 2, 3],
+            ))
+        };
+        for i in 0..(MAX_TAB_PREVIEWS + 8) {
+            share.store_preview(
+                TabId::from(format!("tab-{i}")),
+                make((i % 250) as u8),
+                None,
+                start + std::time::Duration::from_millis(i as u64),
+            );
+        }
+        assert_eq!(share.previews.len(), MAX_TAB_PREVIEWS);
+        assert!(!share.previews.contains_key(&TabId::from("tab-0")));
+
+        let kept = TabId::from(format!("tab-{}", MAX_TAB_PREVIEWS + 4));
+        let before = std::sync::Arc::clone(&share.previews.get(&kept).expect("kept").0);
+        share.store_preview(
+            kept.clone(),
+            make(((MAX_TAB_PREVIEWS + 4) % 250) as u8),
+            None,
+            start + std::time::Duration::from_secs(6),
+        );
+        let after = std::sync::Arc::clone(&share.previews.get(&kept).expect("still kept").0);
+        assert!(std::sync::Arc::ptr_eq(&before, &after));
+
+        let requester = TabId::from("tab-req");
+        share.requests.insert(
+            requester.clone(),
+            Pending {
+                view: DisplayRequest {
+                    id: "req-1".into(),
+                    origin: "https://meet.example".into(),
+                    frame_origin: "https://meet.example".into(),
+                    audio: None,
+                    controller: false,
+                },
+                frame: String::new(),
+                page_id: 1,
+                page_url: "https://meet.example".into(),
+                webkit: false,
+            },
+        );
+        assert!(!share.forget_tab(&kept));
+        assert!(!share.previews.contains_key(&kept));
+        assert!(!share.previews.is_empty());
+
+        assert!(share.forget_tab(&requester));
+        assert!(!share.requests.contains_key(&requester));
+        assert!(share.previews.is_empty());
+
+        share.store_preview(TabId::from("tab-ttl"), make(99), None, start);
+        share.prune_previews(
+            None,
+            start + TAB_PREVIEW_TTL + std::time::Duration::from_secs(10),
+        );
+        assert!(share.previews.is_empty());
+
+        let (app, _engine, _tab) = share_test_app();
+        let window = app
+            .store()
+            .snapshot()
+            .windows
+            .keys()
+            .next()
+            .cloned()
+            .expect("win");
+        for _ in 0..70 {
+            let _ = app.store().dispatch(ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab::default(),
+            });
+        }
+        let open_state = app.store().snapshot();
+        assert!(open_state.tabs.len() >= 70);
+        let tabs: Vec<TabId> = open_state.tabs.keys().cloned().collect();
+        for (i, tab) in tabs.iter().enumerate() {
+            share.store_preview(
+                tab.clone(),
+                make((i % 250) as u8),
+                Some(&open_state),
+                start + std::time::Duration::from_millis(i as u64),
+            );
+        }
+        assert_eq!(
+            share.previews.len(),
+            open_state.tabs.len(),
+            "a 70-tab picker must retain all active tab previews without thrashing"
+        );
+
+        let stale_gen = share.preview_gen;
+        let first_tab = tabs[0].clone();
+        share.previewing.insert(first_tab.clone());
+        assert!(share.clear_previews_if_idle());
+        assert!(share.previews.is_empty());
+        assert!(!share.complete_preview(
+            first_tab,
+            stale_gen,
+            Some(make(9)),
+            Some(&open_state),
+            start + std::time::Duration::from_secs(1),
+        ));
+        assert!(
+            share.previews.is_empty(),
+            "late capture from before dismissal must not refill the cleared cache"
+        );
     }
 }

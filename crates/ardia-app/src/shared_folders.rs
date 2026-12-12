@@ -223,7 +223,7 @@ impl Dir {
     }
 
     fn names(&self, budget: Option<&mut Budget>, stop_after: usize) -> Option<Vec<String>> {
-        let copy = unsafe { libc::dup(self.fd) };
+        let copy = crate::posix::listing_copy(self.fd);
         if copy < 0 {
             return None;
         }
@@ -773,7 +773,7 @@ fn parts(path: &str) -> Option<Vec<String>> {
 #[cfg(unix)]
 fn parent_of(parts: &[String], root: &Dir) -> Result<Option<Dir>, String> {
     let mut current = Dir {
-        fd: unsafe { libc::dup(root.fd) },
+        fd: crate::posix::close_on_exec_copy(root.fd),
         path: root.path.clone(),
     };
     if current.fd < 0 {

@@ -424,12 +424,14 @@ fn icon_face(c: &Chrome, tab: &Tab, active: bool, favicon: &Favicon) -> AnyEleme
         row_look::is_hovered(c.window.id.as_str(), tab.id.as_str()),
     );
     let size = row_look::icon_size(c);
+    let lift = row_look::favicon_lift(c.look, favicon);
     let favicon = div()
         .flex_none()
         .relative()
         .when(marks.icon_dimmed(), |this| {
-            this.opacity(marks.icon_opacity())
+            this.opacity(marks.icon_opacity(&lift))
         })
+        .children(row_look::favicon_chip(&lift, size))
         .child(render_favicon(favicon, size, c.p))
         .children(row_look::engine_mark(c, tab, size));
     let resettable =
@@ -1122,6 +1124,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
             ink: row_look::title_color(c, false),
             hover: c.p.tab_hover,
             icon_size: row_look::icon_size(c),
+            lift: row_look::favicon_lift(c.look, &favicon),
             title_size: row_look::title_size(c),
             icon_ink: c.p.icon,
             palette: *c.p,
@@ -1817,14 +1820,18 @@ fn split_pane(
         .on_mouse_up(MouseButton::Middle, middle_release(c, tab))
         .on_mouse_up_out(MouseButton::Middle, middle_cancel(c, tab))
         .when(leads.favicon, |this| {
+            let favicon = c.favicon(tab);
+            let lift = row_look::favicon_lift(c.look, &favicon);
             this.child(
                 div()
                     .flex_none()
+                    .relative()
                     .mr(px(PANE_LABEL_GAP))
                     .when(marks.icon_dimmed(), |this| {
-                        this.opacity(marks.icon_opacity())
+                        this.opacity(marks.icon_opacity(&lift))
                     })
-                    .child(render_favicon(&c.favicon(tab), icon_size, c.p)),
+                    .children(row_look::favicon_chip(&lift, icon_size))
+                    .child(render_favicon(&favicon, icon_size, c.p)),
             )
         })
         .when(leads.speaker, |this| {

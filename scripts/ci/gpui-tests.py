@@ -70,6 +70,7 @@ WINDOWS_HARNESSES = (
     ("ardia-app", "refusal_dialog_attached"),
     ("ardia-app-host", "fake_engine"),
 )
+WINDOWS_PLATFORM_HARNESSES = (("gpui_platform", "attached_windows"),)
 MACOS_HEADLESS_HARNESSES = frozenset({("ardia-ui", "scale"), ("ardia-ui", "shots")})
 MACOS_OWN_LANE_HARNESSES = frozenset({("ardia-app", "webkit_native"), ("ardia-app", "webkit_tab_stores")})
 MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
@@ -859,7 +860,7 @@ def parse_shard(text):
 def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1)):
     index, count = shard
     first, last = index == 1, index == count
-    harnesses = list(WINDOWS_HARNESSES) if run_harnesses else []
+    harnesses = list(WINDOWS_PLATFORM_HARNESSES if run_harnesses == "platform" else WINDOWS_HARNESSES) if run_harnesses else []
     pkg_flags = package_flags(packages, harnesses)
     executables, standard = build_all_tests(pkg_flags, harnesses)
     every_job, every_test, ignored = windows_libtest_jobs(standard, packages)
@@ -1104,7 +1105,7 @@ def main():
     windows_cmd = subparsers.add_parser("windows")
     windows_cmd.add_argument("report", type=Path)
     windows_cmd.add_argument("--crates", required=True)
-    windows_cmd.add_argument("--harnesses", action="store_true")
+    windows_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "platform"))
     windows_cmd.add_argument("--shard", type=parse_shard, default=(1, 1))
 
     macos_cmd = subparsers.add_parser("macos")

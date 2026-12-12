@@ -2,7 +2,8 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, tab_selector as selector, top_strip};
+use super::support::{Browser, SteppedClock, tab_selector as selector, top_strip};
+use crate::sidebar::{motion_clock, strip_motion};
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<Pixels>) {
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -20,6 +21,48 @@ fn title_and_close(
         .bounds(cx, selector("strip-title", tab))
         .expect("the chip's title");
     (title, browser.bounds(cx, selector("strip-close", tab)))
+}
+
+#[gpui::test]
+fn interrupted_close_keeps_the_strip_chip_in_place(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = top_strip(cx);
+    let a = browser.active();
+    let b = browser.new_tab(cx, "https://b.test/");
+    let c = browser.new_tab(cx, "https://c.test/");
+    let d = browser.new_tab(cx, "https://d.test/");
+    browser.act(cx, Action::ActivateTab { tab: c.clone() });
+    browser.redraw(cx);
+    motion_clock::advance(strip_motion::SLIDE);
+    browser.redraw(cx);
+
+    let chip = |cx: &mut TestAppContext, tab: &TabId| {
+        browser
+            .bounds(cx, selector("strip-tab", tab))
+            .expect("chip")
+    };
+    let center = chip(cx, &b).center();
+    hover(&browser, cx, center);
+    browser.settle_strip(cx);
+    browser.click(cx, selector("strip-close", &b));
+    browser.redraw(cx);
+    motion_clock::advance(strip_motion::SLIDE / 2);
+    browser.redraw(cx);
+    let origin = chip(cx, &a).left();
+    let moving = chip(cx, &c);
+    let neighbor = chip(cx, &d);
+    assert_eq!(browser.active(), c);
+    strip_motion::with(&browser.window, |m| {
+        assert!(m.offset(c.as_str(), motion_clock::now()) > 1.0);
+    });
+    browser.keys(cx, "cmd-w");
+    browser.redraw(cx);
+    assert_eq!(chip(cx, &d).left(), neighbor.left());
+    strip_motion::with(&browser.window, |m| {
+        let ghost = m.ghosts.iter().find(|g| g.key == c.as_str()).expect("fade");
+        assert!((ghost.x - crate::scale::points(moving.left() - origin)).abs() <= 0.5);
+        assert!((ghost.width - crate::scale::points(moving.size.width)).abs() <= 0.5);
+    });
 }
 
 #[gpui::test]

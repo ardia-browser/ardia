@@ -198,9 +198,12 @@ pub fn intro_offsets(layer: MarkLayer, seconds: f64) -> (f32, f32) {
     (drift, hidden * rise)
 }
 
+const MAX_INTRO_STARTS: usize = 256;
+
 thread_local! {
-    static INTRO_STARTS: std::cell::RefCell<std::collections::HashMap<TabId, Option<std::time::Instant>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static INTRO_STARTS: std::cell::RefCell<
+        crate::primitives::favicon::BoundedLru<TabId, Option<std::time::Instant>>,
+    > = std::cell::RefCell::new(crate::primitives::favicon::BoundedLru::new(MAX_INTRO_STARTS));
 }
 
 pub const FRESH_TAB_MS: i64 = 2_000;
@@ -211,13 +214,17 @@ pub fn opened_just_now(created_at: i64, now: i64) -> bool {
 
 fn intro_seconds(tab: &TabId, fresh: bool) -> f64 {
     INTRO_STARTS.with(|starts| {
-        starts
-            .borrow_mut()
-            .entry(tab.clone())
-            .or_insert_with(|| fresh.then(motion_clock::now))
-            .map_or(f64::INFINITY, |start| {
+        let mut starts = starts.borrow_mut();
+        if let Some(found) = starts.get(tab).copied() {
+            return found.map_or(f64::INFINITY, |start| {
                 motion_clock::since(start).as_secs_f64()
-            })
+            });
+        }
+        let start = fresh.then(motion_clock::now);
+        starts.insert(tab.clone(), start);
+        start.map_or(f64::INFINITY, |start| {
+            motion_clock::since(start).as_secs_f64()
+        })
     })
 }
 
@@ -512,5 +519,17 @@ mod tests {
             mark_color(ThemeFamily::Incognito, false),
             ProfileColor::Neutral
         );
+    }
+
+    #[test]
+    fn intro_starts_cache_is_bounded() {
+        INTRO_STARTS.with(|starts| starts.borrow_mut().clear());
+        for i in 0..(MAX_INTRO_STARTS + 64) {
+            let id = TabId::from(format!("ntp-tab-{i}"));
+            let _ = intro_seconds(&id, i % 2 == 0);
+        }
+        INTRO_STARTS.with(|starts| {
+            assert!(starts.borrow().len() <= MAX_INTRO_STARTS);
+        });
     }
 }

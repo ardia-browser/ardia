@@ -2155,7 +2155,7 @@ export async function runSmoke(options) {
         cdpPort,
         platform: "linux",
         out: join(outRoot, "features"),
-        app: layout.root,
+        app: layout.runtime,
         expectedVersion: options.expectedVersion,
         known: options.featuresKnown,
       });

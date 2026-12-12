@@ -60,6 +60,7 @@ pub const NATIVE_TOOLTIP_TEXT_LIGHT: u32 = 0x464645;
 
 thread_local! {
     static LAST_TOOLTIP_SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static ACTIVE_TOOLTIPS: Cell<usize> = const { Cell::new(0) };
 }
 
 pub fn tooltip_reveal_after(last_shown: Option<Instant>, now: Instant) -> Duration {
@@ -95,11 +96,8 @@ pub struct TooltipView {
     glass_tint: Hsla,
     reveal_at: Instant,
     waiting: bool,
-    beating: bool,
     was_shown: bool,
 }
-
-pub const TOOLTIP_HEARTBEAT: Duration = Duration::from_millis(200);
 
 impl TooltipView {
     pub fn new(text: SharedString, dark: bool) -> Self {
@@ -113,7 +111,12 @@ impl TooltipView {
     pub fn with_glass_raw(text: SharedString, dark: bool, glass: bool, glass_tint: Hsla) -> Self {
         let now = motion_clock::now();
         let (fill, color) = native_tooltip_colors(dark);
-        let wait = tooltip_reveal_after(LAST_TOOLTIP_SHOWN.with(Cell::get), now);
+        let warm_stamp = if ACTIVE_TOOLTIPS.with(Cell::get) > 0 {
+            Some(now)
+        } else {
+            LAST_TOOLTIP_SHOWN.with(Cell::get)
+        };
+        let wait = tooltip_reveal_after(warm_stamp, now);
         TooltipView {
             text,
             fill,
@@ -122,7 +125,6 @@ impl TooltipView {
             glass_tint,
             reveal_at: now + wait,
             waiting: false,
-            beating: false,
             was_shown: false,
         }
     }
@@ -131,6 +133,7 @@ impl TooltipView {
 impl Drop for TooltipView {
     fn drop(&mut self) {
         if self.was_shown {
+            let _ = ACTIVE_TOOLTIPS.try_with(|active| active.set(active.get().saturating_sub(1)));
             let _ = LAST_TOOLTIP_SHOWN.try_with(|last| last.set(Some(motion_clock::now())));
         }
     }
@@ -141,21 +144,11 @@ impl Render for TooltipView {
         let now = motion_clock::now();
         let shown = now >= self.reveal_at;
         if shown {
-            self.was_shown = true;
-            LAST_TOOLTIP_SHOWN.with(|last| last.set(Some(now)));
-            if !self.beating {
-                self.beating = true;
-                cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor().timer(TOOLTIP_HEARTBEAT).await;
-                        if this.update(cx, |_, _| ()).is_err() {
-                            break;
-                        }
-                        LAST_TOOLTIP_SHOWN.with(|last| last.set(Some(motion_clock::now())));
-                    }
-                })
-                .detach();
+            if !self.was_shown {
+                self.was_shown = true;
+                ACTIVE_TOOLTIPS.with(|active| active.set(active.get().saturating_add(1)));
             }
+            LAST_TOOLTIP_SHOWN.with(|last| last.set(Some(now)));
         } else if !self.waiting {
             self.waiting = true;
             let reveal_at = self.reveal_at;
@@ -435,6 +428,7 @@ mod tests {
 
     #[test]
     fn tooltip_drop_stamps_warm_window_only_when_previously_shown() {
+        ACTIVE_TOOLTIPS.with(|active| active.set(0));
         LAST_TOOLTIP_SHOWN.with(|last| last.set(None));
         {
             let _unshown = TooltipView {
@@ -445,7 +439,6 @@ mod tests {
                 glass_tint: gpui::transparent_black(),
                 reveal_at: Instant::now() + Duration::from_secs(1),
                 waiting: false,
-                beating: false,
                 was_shown: false,
             };
         }
@@ -459,11 +452,28 @@ mod tests {
                 glass_tint: gpui::transparent_black(),
                 reveal_at: Instant::now(),
                 waiting: false,
-                beating: false,
                 was_shown: true,
             };
         }
         assert!(LAST_TOOLTIP_SHOWN.with(Cell::get).is_some());
+        LAST_TOOLTIP_SHOWN.with(|last| last.set(None));
+        ACTIVE_TOOLTIPS.with(|active| active.set(0));
+    }
+
+    #[test]
+    fn active_tooltip_keeps_next_tooltip_warm_without_a_heartbeat_timer() {
+        ACTIVE_TOOLTIPS.with(|active| active.set(1));
+        LAST_TOOLTIP_SHOWN
+            .with(|last| last.set(Some(motion_clock::now() - Duration::from_secs(10))));
+        let next = TooltipView::new("Next".into(), true);
+        let cold_wait = tooltip_reveal_after(None, motion_clock::now());
+        assert!(
+            next.reveal_at
+                .saturating_duration_since(motion_clock::now())
+                < cold_wait
+        );
+        drop(next);
+        ACTIVE_TOOLTIPS.with(|active| active.set(0));
         LAST_TOOLTIP_SHOWN.with(|last| last.set(None));
     }
 

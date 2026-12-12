@@ -245,6 +245,14 @@ struct Card {
     pid: Option<i32>,
 }
 
+fn selected_first(ids: impl Iterator<Item = String>, selected: Option<&str>) -> Vec<String> {
+    let mut ids: Vec<String> = ids.collect();
+    if let Some(at) = selected.and_then(|selected| ids.iter().position(|id| id == selected)) {
+        ids[..=at].rotate_right(1);
+    }
+    ids
+}
+
 fn card_glyph(c: &Chrome, card: &Card, size: f32, frame: f32) -> AnyElement {
     let app_icon = card.pid.and_then(|pid| c.host.app_icon_for_pid(pid, size));
     match (&card.tab, card.kind, app_icon) {
@@ -594,7 +602,10 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
             && audio_state.get(&k).copied().unwrap_or(false)
     });
     let thumbs = if segment != Segment::Tabs && allowed && !native {
-        let ids: Vec<String> = cards.iter().map(|card| card.id.clone()).collect();
+        let ids = selected_first(
+            cards.iter().map(|card| card.id.clone()),
+            selected.as_deref(),
+        );
         c.host.display_thumbnails(&ids, THUMB_WIDTH, &request.id)
     } else {
         HashMap::new()
@@ -664,11 +675,11 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
             .flex_wrap()
             .gap(px(space::M))
             .children(cards.into_iter().map(|card| {
+                let is = Some(&card.id) == selected.as_ref();
                 let thumb = match &card.tab {
-                    Some(shown) => c.host.tab_preview(&shown.id),
+                    Some(shown) => c.host.tab_preview(&shown.id, is),
                     None => thumbs.get(&card.id).cloned(),
                 };
-                let is = Some(&card.id) == selected.as_ref();
                 source_card(c, tab, &request.id, card, card_w, thumb, is)
             }))
             .into_any_element()
@@ -963,6 +974,22 @@ mod tests {
             audio,
             controller: false,
         }
+    }
+
+    #[test]
+    fn the_selected_source_asks_for_its_thumbnail_first() {
+        let ids = || (0..300).map(|i| format!("window:{i}:0"));
+        let ordered = selected_first(ids(), Some("window:280:0"));
+        assert_eq!(ordered.len(), 300);
+        assert_eq!(ordered[0], "window:280:0");
+        assert_eq!(ordered[1], "window:0:0");
+        assert_eq!(ordered[280], "window:279:0");
+        assert_eq!(ordered[281], "window:281:0");
+        assert_eq!(selected_first(ids(), None), ids().collect::<Vec<_>>());
+        assert_eq!(
+            selected_first(ids(), Some("window:gone:0")),
+            ids().collect::<Vec<_>>()
+        );
     }
 
     #[test]

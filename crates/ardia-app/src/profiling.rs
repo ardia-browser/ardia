@@ -113,6 +113,26 @@ pub fn take_freeze_raw(fields: &mut Map<String, Value>) -> Map<String, Value> {
     raw
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FreezeRoute {
+    pub locks: crate::telemetry_events::ContextLocks,
+    pub sends_now: bool,
+}
+
+impl FreezeRoute {
+    pub fn of(fields: &Map<String, Value>) -> Self {
+        let ongoing = fields.get("freeze_ongoing").and_then(Value::as_bool) == Some(true);
+        FreezeRoute {
+            locks: if ongoing {
+                crate::telemetry_events::ContextLocks::SkipHeld
+            } else {
+                crate::telemetry_events::ContextLocks::Wait
+            },
+            sends_now: ongoing,
+        }
+    }
+}
+
 fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
     let Some(gathered) = ardia_telemetry::Consent::from_epoch(epoch) else {
         return;
@@ -122,9 +142,14 @@ fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
     }
     match event {
         "app_freeze" => {
-            crate::telemetry_events::freeze_context(&mut fields);
+            let route = FreezeRoute::of(&fields);
+            crate::telemetry_events::freeze_context(&mut fields, route.locks);
             let raw = take_freeze_raw(&mut fields);
-            ardia_telemetry::capture_raw_for(event, fields, raw, Some(&gathered));
+            if route.sends_now {
+                ardia_telemetry::capture_raw_now_for(event, fields, raw, Some(&gathered));
+            } else {
+                ardia_telemetry::capture_raw_for(event, fields, raw, Some(&gathered));
+            }
             return;
         }
         "perf_omnibox" => fields.extend(crate::telemetry_events::take_search_suggests(Some(
@@ -166,6 +191,42 @@ mod tests {
         assert_eq!(input_wait(100.0, 100.0), Some(Duration::ZERO));
         assert_eq!(input_wait(100.5, 100.0), None);
         assert_eq!(input_wait(0.0, 100.0), None);
+    }
+
+    #[test]
+    fn a_freeze_still_running_is_sent_at_once_without_waiting_on_the_main_threads_locks() {
+        use crate::telemetry_events::ContextLocks;
+        let live = ardia_profile::report::freeze_event(
+            &ardia_profile::Hang {
+                at_ns: 1,
+                us: 10_000_000,
+                ongoing: true,
+                ..ardia_profile::Hang::default()
+            },
+            Duration::from_secs(60),
+        );
+        assert_eq!(
+            FreezeRoute::of(&live),
+            FreezeRoute {
+                locks: ContextLocks::SkipHeld,
+                sends_now: true
+            }
+        );
+        let ended = ardia_profile::report::freeze_event(
+            &ardia_profile::Hang {
+                at_ns: 1,
+                us: 600_000,
+                ..ardia_profile::Hang::default()
+            },
+            Duration::from_secs(60),
+        );
+        assert_eq!(
+            FreezeRoute::of(&ended),
+            FreezeRoute {
+                locks: ContextLocks::Wait,
+                sends_now: false
+            }
+        );
     }
 
     #[test]

@@ -320,6 +320,10 @@ impl BrowserStore {
         Arc::clone(&self.shared.state.read())
     }
 
+    pub fn try_snapshot(&self) -> Option<Arc<BrowserState>> {
+        self.shared.state.try_read().map(|state| Arc::clone(&state))
+    }
+
     pub fn current(&self) -> (u64, Arc<BrowserState>) {
         let state = self.shared.state.read();
         (
@@ -1519,5 +1523,24 @@ mod fence_tests {
         assert!(message.contains("session:"), "{message}");
         assert!(message.contains("downloads:"), "{message}");
         assert!(message.contains("; "), "{message}");
+    }
+}
+
+#[cfg(test)]
+mod try_snapshot_tests {
+    use super::*;
+    use crate::persistence::session::{LoadOptions, SessionData};
+
+    #[test]
+    fn a_held_writer_makes_try_snapshot_give_up_instead_of_waiting() {
+        let store = BrowserStore::in_memory(
+            BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1),
+            IdGen::with_launch("try-snapshot"),
+        );
+        assert!(store.try_snapshot().is_some());
+        let writing = store.shared.state.write();
+        assert!(store.try_snapshot().is_none());
+        drop(writing);
+        assert!(store.try_snapshot().is_some());
     }
 }

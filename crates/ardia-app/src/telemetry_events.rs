@@ -367,9 +367,22 @@ fn thermal_state() -> Option<&'static str> {
     None
 }
 
-pub fn freeze_context(fields: &mut Map<String, Value>) {
-    if let Some(coordinator) = coordinator() {
-        let state = coordinator.store().snapshot();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextLocks {
+    Wait,
+    SkipHeld,
+}
+
+fn coordinator_context(
+    coordinator: &AppCoordinator,
+    locks: ContextLocks,
+    fields: &mut Map<String, Value>,
+) {
+    let state = match locks {
+        ContextLocks::Wait => Some(coordinator.store().snapshot()),
+        ContextLocks::SkipHeld => coordinator.store().try_snapshot(),
+    };
+    if let Some(state) = state {
         fields.insert("tabs_floor".into(), json!(tabs_floor(state.tabs.len())));
         fields.insert("windows".into(), json!(state.windows.len()));
         fields.insert(
@@ -382,10 +395,22 @@ pub fn freeze_context(fields: &mut Map<String, Value>) {
                 }
             ),
         );
-        fields.insert(
-            "sync_on".into(),
-            json!(coordinator.bridge.lock().sync_status.enabled),
-        );
+    }
+    let sync_on = match locks {
+        ContextLocks::Wait => Some(coordinator.bridge.lock().sync_status.enabled),
+        ContextLocks::SkipHeld => coordinator
+            .bridge
+            .try_lock()
+            .map(|bridge| bridge.sync_status.enabled),
+    };
+    if let Some(sync_on) = sync_on {
+        fields.insert("sync_on".into(), json!(sync_on));
+    }
+}
+
+pub fn freeze_context(fields: &mut Map<String, Value>, locks: ContextLocks) {
+    if let Some(coordinator) = coordinator() {
+        coordinator_context(&coordinator, locks, fields);
     }
     fields.insert("memory_pressure".into(), json!(memory_pressure()));
     fields.insert("thermal".into(), json!(thermal_state()));
@@ -1845,11 +1870,44 @@ mod tests {
             ("freeze_thread".to_owned(), json!("main")),
             ("signature".to_owned(), json!("sig_0123abcd")),
         ]);
-        freeze_context(&mut sampled);
+        freeze_context(&mut sampled, ContextLocks::Wait);
         assert_eq!(sampled["signature"], "sig_0123abcd");
         let mut unsampled = Map::from_iter([("freeze_thread".to_owned(), json!("main"))]);
-        freeze_context(&mut unsampled);
+        freeze_context(&mut unsampled, ContextLocks::Wait);
         assert_eq!(unsampled["signature"], "none_main");
+    }
+
+    #[test]
+    fn a_freeze_still_holding_the_bridge_reports_without_waiting_for_it() {
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("live-freeze-context"),
+        ));
+        let engine: Arc<dyn ardia_engine::BrowserEngine> =
+            Arc::new(ardia_engine::MockBrowserEngine::started());
+        let coordinator = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        let held = coordinator.bridge.lock();
+        let (done, gathered) = std::sync::mpsc::channel();
+        let reporter = Arc::clone(&coordinator);
+        std::thread::spawn(move || {
+            let mut fields = Map::new();
+            coordinator_context(&reporter, ContextLocks::SkipHeld, &mut fields);
+            let _ = done.send(fields);
+        });
+        let fields = gathered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the live report doesn't wait on the main thread's bridge lock");
+        drop(held);
+        assert!(fields.contains_key("tabs_floor"));
+        assert!(!fields.contains_key("sync_on"));
+        let mut waited = Map::new();
+        coordinator_context(&coordinator, ContextLocks::Wait, &mut waited);
+        assert_eq!(waited["sync_on"], json!(false));
     }
 
     #[test]

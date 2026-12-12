@@ -26,6 +26,8 @@ pub const RAW_FIELDS: [&str; 3] = ["freeze_frames", "freeze_images", "freeze_sys
 const MARK_NS: u64 = HANG_EVENT_FLOOR_US * 1_000;
 #[cfg(any(target_os = "macos", test))]
 const GAP_NS: u64 = 100_000_000;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const LIVE_HANG_NS: u64 = 10_000_000_000;
 const SIGNATURE_FRAMES: usize = 3;
 const ACTIVE_UNKNOWN: u8 = 0;
 const ACTIVE_NO: u8 = 1;
@@ -269,6 +271,8 @@ struct Pending {
     taken: u8,
     #[cfg(any(target_os = "macos", test))]
     last_ns: u64,
+    #[cfg(any(target_os = "macos", test))]
+    live_settled: bool,
     stacks: [RawStack; MAX_SAMPLES],
 }
 
@@ -281,6 +285,8 @@ impl Pending {
         taken: 0,
         #[cfg(any(target_os = "macos", test))]
         last_ns: 0,
+        #[cfg(any(target_os = "macos", test))]
+        live_settled: false,
         stacks: [RawStack::EMPTY; MAX_SAMPLES],
     };
 
@@ -708,6 +714,16 @@ pub(crate) fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
             *pending = Pending::at_mark(since);
         }
         if usize::from(pending.attempts) >= MAX_SAMPLES {
+            if pending.live_settled {
+                return Wait::Idle(since);
+            }
+            let live_at = since.saturating_add(LIVE_HANG_NS);
+            if now_ns < live_at {
+                return Wait::Until(live_at);
+            }
+            pending.live_settled = true;
+            drop(pending);
+            report_still_busy(since, now_ns, sampler);
             return Wait::Idle(since);
         }
         if pending.attempts == 0 {
@@ -726,7 +742,10 @@ pub(crate) fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
         return Wait::Until(now_ns);
     }
     match taken {
-        Taken::Declined => pending.attempts = MAX_SAMPLES as u8,
+        Taken::Declined => {
+            pending.attempts = MAX_SAMPLES as u8;
+            pending.live_settled = true;
+        }
         Taken::Missed => pending.attempts += 1,
         Taken::Stack => {
             pending.attempts += 1;
@@ -739,11 +758,43 @@ pub(crate) fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
         }
     }
     pending.last_ns = now_ns;
-    if usize::from(pending.attempts) >= MAX_SAMPLES {
+    if pending.live_settled {
         Wait::Idle(since)
+    } else if usize::from(pending.attempts) >= MAX_SAMPLES {
+        Wait::Until(since.saturating_add(LIVE_HANG_NS))
     } else {
         Wait::Until(now_ns.saturating_add(GAP_NS))
     }
+}
+#[cfg(any(target_os = "macos", test))]
+fn report_still_busy(since: u64, now_ns: u64, sampler: &mut impl Sampler) {
+    let mut fresh = RawStack::EMPTY;
+    let taken = sampler.take(&mut fresh);
+    if taken == Taken::Declined || BUSY_SINCE_NS.load(Ordering::SeqCst) != since {
+        return;
+    }
+    let images = images();
+    let captured = {
+        let pending = pending();
+        if pending.since_ns != since {
+            return;
+        }
+        let kept = &pending.stacks[..usize::from(pending.taken)];
+        let latest = if taken == Taken::Stack {
+            Some(fresh)
+        } else {
+            kept.last().copied()
+        };
+        let samples = pending
+            .taken
+            .saturating_add(u8::from(taken == Taken::Stack));
+        Captured {
+            app_active: pending.active.or_else(app_active),
+            samples: SAMPLING.load(Ordering::Acquire).then_some(samples),
+            stack: latest.map_or(Stack::EMPTY, |raw| raw.resolved(&images)),
+        }
+    };
+    crate::record::main_still_busy(since, now_ns, captured);
 }
 
 pub(crate) struct Captured {
@@ -1133,8 +1184,14 @@ mod tests {
             turn(mark + 100 * MS, &mut fake),
             Wait::Until(mark + 200 * MS)
         );
-        assert_eq!(turn(mark + 200 * MS, &mut fake), Wait::Idle(since));
-        assert_eq!(turn(mark + 300 * MS, &mut fake), Wait::Idle(since));
+        assert_eq!(
+            turn(mark + 200 * MS, &mut fake),
+            Wait::Until(since + LIVE_HANG_NS)
+        );
+        assert_eq!(
+            turn(mark + 300 * MS, &mut fake),
+            Wait::Until(since + LIVE_HANG_NS)
+        );
         assert_eq!(fake.calls, MAX_SAMPLES);
         record::main_busy_ended(since + 700 * MS);
         let hang = only_hang();
@@ -1422,6 +1479,136 @@ mod tests {
         assert_eq!(captured.app_active, Some(true));
     }
 
+    fn sampled_three_times(since: u64, fake: &mut Fake) {
+        for at in [400, 500, 600] {
+            turn(since + at * MS, fake);
+        }
+    }
+
+    #[test]
+    fn a_stretch_still_running_after_ten_seconds_is_reported_before_it_ends() {
+        let _guard = setup();
+        sampling_for_tests(true);
+        set_app_active(true);
+        let since = began();
+        let mut fake = Fake::with(&[0x1100, 0x1200]);
+        sampled_three_times(since, &mut fake);
+        turn(since + 9_999 * MS, &mut fake);
+        assert!(record::take_queued_hangs().is_empty());
+        fake.addresses = vec![0x1300, 0x1400];
+        turn(since + 10_000 * MS, &mut fake);
+        let queued = record::take_queued_hangs();
+        assert_eq!(
+            queued.len(),
+            1,
+            "one report while the main thread is still stuck"
+        );
+        let hang = queued[0];
+        assert!(hang.ongoing);
+        assert_eq!(hang.at_ns, since);
+        assert_eq!(hang.us, 10_000_000);
+        assert_eq!(hang.app_active, Some(true));
+        assert_eq!(hang.samples, Some(4));
+        assert_eq!(
+            hang.stack.frames()[0],
+            Frame {
+                image: Image::Ardia,
+                offset: 0x300
+            },
+            "the stack is the one sampled at ten seconds"
+        );
+        let event = crate::report::freeze_event(&hang, std::time::Duration::from_secs(60));
+        assert_eq!(event["freeze_ongoing"], Value::Bool(true));
+        assert_eq!(event["freeze_ms"], json!(10_000));
+        assert!(
+            event["signature"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("sig_"))
+        );
+        turn(since + 20_000 * MS, &mut fake);
+        assert!(
+            record::take_queued_hangs().is_empty(),
+            "a stretch is reported live once"
+        );
+    }
+
+    #[test]
+    fn a_live_report_is_not_held_back_by_the_sessions_earlier_freezes() {
+        let _guard = setup();
+        sampling_for_tests(true);
+        for n in 0..record::MAX_HANG_EVENTS as u64 {
+            record::note_stall(now_ns() + n, 500_000, "unattributed");
+        }
+        assert_eq!(record::take_queued_hangs().len(), record::MAX_HANG_EVENTS);
+        let since = began();
+        let mut fake = Fake::with(&[0x1100]);
+        sampled_three_times(since, &mut fake);
+        turn(since + 10_000 * MS, &mut fake);
+        assert_eq!(record::take_queued_hangs().len(), 1);
+    }
+
+    #[test]
+    fn a_debugger_pause_is_never_reported_as_a_live_freeze() {
+        let _guard = setup();
+        sampling_for_tests(true);
+        let since = began();
+        let mut fake = Fake::with(&[0x1100]);
+        fake.replies = vec![Taken::Declined];
+        turn(since + 400 * MS, &mut fake);
+        turn(since + 30_000 * MS, &mut fake);
+        assert!(record::take_queued_hangs().is_empty());
+    }
+
+    #[test]
+    fn a_stretch_that_ends_before_ten_seconds_is_never_reported_live() {
+        let _guard = setup();
+        sampling_for_tests(true);
+        let since = began();
+        let mut fake = Fake::with(&[0x1100]);
+        sampled_three_times(since, &mut fake);
+        record::main_busy_ended(since + 9_000 * MS);
+        let ended = record::take_queued_hangs();
+        assert_eq!(ended.len(), 1);
+        assert!(!ended[0].ongoing);
+        let event = crate::report::freeze_event(&ended[0], std::time::Duration::from_secs(60));
+        assert_eq!(event["freeze_ongoing"], Value::Bool(false));
+        turn(since + 10_000 * MS, &mut fake);
+        assert!(record::take_queued_hangs().is_empty());
+    }
+
+    #[test]
+    fn live_reports_have_their_own_small_cap_a_session() {
+        let _guard = setup();
+        sampling_for_tests(true);
+        let mut fake = Fake::with(&[0x1100]);
+        let mut since = now_ns();
+        for _ in 0..record::MAX_STILL_BUSY_EVENTS + 2 {
+            record::main_busy_began(since);
+            sampled_three_times(since, &mut fake);
+            turn(since + 10_000 * MS, &mut fake);
+            record::main_busy_ended(since + 11_000 * MS);
+            since += 20_000 * MS;
+        }
+        let live = record::take_queued_hangs()
+            .into_iter()
+            .filter(|hang| hang.ongoing)
+            .count();
+        assert_eq!(live, record::MAX_STILL_BUSY_EVENTS);
+    }
+
+    #[test]
+    fn the_watchdog_waits_for_ten_seconds_after_its_samples() {
+        let _guard = setup();
+        sampling_for_tests(true);
+        let since = began();
+        let mut fake = Fake::with(&[0x1100]);
+        sampled_three_times(since, &mut fake);
+        assert_eq!(
+            turn(since + 700 * MS, &mut fake),
+            Wait::Until(since + LIVE_HANG_NS)
+        );
+    }
+
     #[test]
     fn the_watchdog_is_woken_only_when_it_is_asleep() {
         let _guard = setup();
@@ -1563,6 +1750,39 @@ mod tests {
         assert_eq!(backend.arms.load(Ordering::SeqCst), 2);
         assert_eq!(backend.wakes.load(Ordering::SeqCst), 2);
         assert!(core.is_armed());
+    }
+
+    #[test]
+    fn a_stretch_ending_before_ten_seconds_cancels_that_wait_and_the_next_stretch_arms_its_own() {
+        let core = WatchCore::new();
+        let stopping = AtomicBool::new(false);
+        let backend = MockBackend::new();
+        let busy = AtomicU64::new(0);
+
+        busy.store(1_000 * MS, Ordering::SeqCst);
+        core.busy_began(1_000 * MS, 1_000 * MS, &stopping, Some(&backend), None);
+        core.mark_awake();
+        assert!(core.arm_wait(LIVE_HANG_NS - 600 * MS, &stopping, &backend));
+        assert_eq!(
+            backend.last_arm_ns.load(Ordering::SeqCst),
+            LIVE_HANG_NS - 600 * MS
+        );
+
+        busy.store(0, Ordering::SeqCst);
+        core.busy_ended(1_800 * MS, Some(&backend));
+        assert!(
+            !core.is_armed(),
+            "the ten second wait goes with its stretch"
+        );
+
+        busy.store(2_000 * MS, Ordering::SeqCst);
+        core.busy_began(2_000 * MS, 2_000 * MS, &stopping, Some(&backend), None);
+        assert!(core.is_armed());
+        assert_eq!(
+            backend.last_arm_ns.load(Ordering::SeqCst),
+            MARK_NS,
+            "the next stretch is sampled from its own 400 ms mark"
+        );
     }
 
     #[test]

@@ -168,6 +168,7 @@ pub struct SyncEngineView {
     pub data_missing: bool,
     pub reseeding: bool,
     pub first_sync: bool,
+    pub paired_without_phrase: bool,
     pub skipped_oversized: BTreeMap<&'static str, u64>,
     pub folder_info: Option<FolderInfo>,
     pub devices: Vec<SyncedDevice>,
@@ -259,14 +260,18 @@ pub enum SyncAction {
         group: ardia_state::GroupId,
     },
     RecreateFolder,
-    OpenPairing,
+    OpenPairing(std::sync::Weak<()>),
     PollPairing(String),
     ConfirmPairing(String),
     JoinWithPairingCode {
         relay_url: String,
-        code: String,
+        code: PhraseText,
+        session: std::sync::Weak<()>,
     },
-    CompletePairingJoin(String),
+    CompletePairingJoin {
+        slot_id: String,
+        session: std::sync::Weak<()>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

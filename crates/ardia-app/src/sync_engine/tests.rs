@@ -1737,12 +1737,14 @@ fn relay_six_char_pairing_enrolls_cdk_only_device_without_phrase() {
         .unwrap();
     a.cycles(2);
 
-    let slot = a.engine.open_pairing().expect("open 6-char pairing");
+    let session = Arc::new(());
+    let live = Arc::downgrade(&session);
+    let slot = a.engine.open_pairing(&live).expect("open 6-char pairing");
     assert_eq!(slot.code.len(), 6);
 
     let joined = b
         .engine
-        .join_with_pairing_code(&url, &slot.code)
+        .join_with_pairing_code(&url, &slot.code, &live)
         .expect("join with 6-char code");
     assert_eq!(joined.slot_id, slot.slot_id);
 
@@ -1755,7 +1757,7 @@ fn relay_six_char_pairing_enrolls_cdk_only_device_without_phrase() {
         .expect("confirm pairing");
     let finished = b
         .engine
-        .complete_pairing_join(&slot.slot_id)
+        .complete_pairing_join(&slot.slot_id, &live)
         .expect("complete pairing join");
     assert_eq!(finished.status, "confirmed");
     assert!(

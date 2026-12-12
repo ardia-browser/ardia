@@ -725,7 +725,7 @@ impl SyncEngine {
         Ok(location)
     }
 
-    pub fn open_pairing(&self) -> Result<PairingSlotView, String> {
+    pub fn open_pairing(&self, session: &std::sync::Weak<()>) -> Result<PairingSlotView, String> {
         let (folder, device) = {
             let doc = self.doc.lock();
             if !doc.enabled {
@@ -752,7 +752,11 @@ impl SyncEngine {
         let opened = client
             .open_pairing(&opener_payload)
             .map_err(|e| e.to_string())?;
-        *self.active_pairing.lock() = Some(ActivePairing {
+        let mut active = self.active_pairing.lock();
+        if session.upgrade().is_none() {
+            return Err("Pairing was cancelled.".to_owned());
+        }
+        *active = Some(ActivePairing {
             slot_id: opened.slot_id.clone(),
             code: opened.code.clone(),
             relay_url: url,
@@ -834,7 +838,9 @@ impl SyncEngine {
         client
             .confirm_pairing(slot_id, &new_device_id, &confirm_bundle, None)
             .map_err(|e| e.to_string())?;
-        *self.active_pairing.lock() = None;
+        self.active_pairing
+            .lock()
+            .take_if(|slot| slot.slot_id == slot_id);
         Ok(())
     }
 
@@ -842,7 +848,11 @@ impl SyncEngine {
         &self,
         relay_url_str: &str,
         code: &str,
+        session: &std::sync::Weak<()>,
     ) -> Result<PairingSlotView, String> {
+        if self.enabled() {
+            return Err("This device is already syncing.".to_owned());
+        }
         let base_url = relay_url_str.trim().trim_end_matches('/');
         let location = relay_location(base_url);
         let validated = relay_url(&location)
@@ -864,7 +874,11 @@ impl SyncEngine {
         .map_err(|e| e.to_string())?;
         let opener_pub = pairing::decode_pub(&joined.opener_payload)
             .ok_or_else(|| "Invalid pairing response from existing device.".to_owned())?;
-        *self.pending_join.lock() = Some(PendingPairingJoin {
+        let mut pending = self.pending_join.lock();
+        if session.upgrade().is_none() {
+            return Err("Pairing was cancelled.".to_owned());
+        }
+        *pending = Some(PendingPairingJoin {
             slot_id: joined.slot_id.clone(),
             code: code.to_owned(),
             relay_url: validated,
@@ -879,7 +893,11 @@ impl SyncEngine {
         })
     }
 
-    pub fn complete_pairing_join(&self, slot_id: &str) -> Result<PairingPollView, String> {
+    pub fn complete_pairing_join(
+        &self,
+        slot_id: &str,
+        session: &std::sync::Weak<()>,
+    ) -> Result<PairingPollView, String> {
         let (url, code, opener_pub) = {
             let pending = self.pending_join.lock();
             let slot = pending
@@ -906,9 +924,11 @@ impl SyncEngine {
             .ok_or_else(|| "Missing key bundle from pairing confirmation.".to_owned())?;
         let (cdk, new_device_id, device_key_seed) = {
             let mut pending = self.pending_join.lock();
+            if session.upgrade().is_none() || self.enabled() {
+                return Err("Pairing was cancelled.".to_owned());
+            }
             let slot = pending
-                .take()
-                .filter(|p| p.slot_id == slot_id)
+                .take_if(|p| p.slot_id == slot_id)
                 .ok_or_else(|| "No active pairing request.".to_owned())?;
             let (cdk, new_device_id) = pairing::open_cdk_from_opener(
                 bundle,
@@ -921,6 +941,9 @@ impl SyncEngine {
             .ok_or_else(|| "Could not verify the pairing key bundle.".to_owned())?;
             (cdk, new_device_id, slot.device_key_seed)
         };
+        if session.upgrade().is_none() {
+            return Err("Pairing was cancelled.".to_owned());
+        }
         let encoded_cdk = keys::encode_cdk_secret(&cdk);
         if !self.key_store.save(&encoded_cdk, &new_device_id)
             || !relay::Relay::save_device_key_seed(
@@ -938,6 +961,7 @@ impl SyncEngine {
             self.forget(&new_device_id);
             return Err(problem);
         }
+        ardia_telemetry::counts::count("sync_pairing_code_joins");
         Ok(PairingPollView {
             status: "confirmed".to_owned(),
             joiner_device_name: None,
@@ -1476,6 +1500,7 @@ impl SyncEngine {
                 now_ms(),
             )
         };
+        snapshot.view.paired_without_phrase = self.keys.paired_without_phrase();
         #[cfg(test)]
         if let Some(built) = built {
             built();

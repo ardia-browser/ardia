@@ -77,6 +77,8 @@ pub enum RelayError {
     Conflict(String),
     #[error("This device’s sync relay key couldn’t be read. Sync resumes once it can be.")]
     Credentials,
+    #[error("This pairing code is invalid or has expired. Get a new code on your other device.")]
+    PairingExpired,
     #[error("The sync relay no longer has that item.")]
     NotFound,
 }
@@ -671,6 +673,8 @@ impl Relay {
         })?;
         if resp.status.is_success() {
             serde_json::from_slice(&resp.body).map_err(|_| RelayError::Invalid)
+        } else if matches!(resp.status, StatusCode::NOT_FOUND | StatusCode::GONE) {
+            Err(RelayError::PairingExpired)
         } else {
             Err(classify_error(resp.status, &resp.body, &resp.retry_after))
         }
@@ -713,6 +717,8 @@ impl Relay {
         })?;
         if resp.status.is_success() {
             serde_json::from_slice(&resp.body).map_err(|_| RelayError::Invalid)
+        } else if matches!(resp.status, StatusCode::NOT_FOUND | StatusCode::GONE) {
+            Err(RelayError::PairingExpired)
         } else {
             Err(classify_error(resp.status, &resp.body, &resp.retry_after))
         }

@@ -514,6 +514,11 @@ impl KeyState {
         self.held.lock().keys.clone()
     }
 
+    pub fn paired_without_phrase(&self) -> bool {
+        let held = self.held.lock();
+        held.cdk.is_some() && held.entropy.is_none()
+    }
+
     pub fn words(&self) -> Option<Vec<String>> {
         let held = self.held.lock();
         let entropy = held.entropy.as_ref()?;

@@ -12,10 +12,6 @@ pub(super) struct Entry {
 
 impl Entry {
     pub(super) fn problems(&self) -> Vec<String> {
-        self.problems_while(false)
-    }
-
-    pub(super) fn problems_while(&self, safe_mode: bool) -> Vec<String> {
         let mut problems = self
             .found
             .manifest
@@ -23,7 +19,7 @@ impl Entry {
             .err()
             .cloned()
             .unwrap_or_default();
-        problems.extend(self.failure.iter().filter(|_| !safe_mode).cloned());
+        problems.extend(self.failure.iter().cloned());
         problems.extend(self.unsaved.iter().cloned());
         problems
     }

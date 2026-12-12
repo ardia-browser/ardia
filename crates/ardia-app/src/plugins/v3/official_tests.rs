@@ -906,6 +906,11 @@ fn safe_mode_takes_precedence_over_a_start_failure_from_before_it() {
         vec![super::super::safe_mode::SAFE_MODE_ON.to_owned()],
         "Safe Mode's notice wins over a start failure from before it"
     );
+    let inspected = bench.manager.inspected();
+    assert!(
+        inspected.iter().all(|plugin| plugin.problems.is_empty()),
+        "no view keeps a start failure from before Safe Mode"
+    );
     let resumed = bench.manager.exit_safe_mode().unwrap_err();
     assert!(resumed.contains("storage"), "{resumed}");
     assert!(listed(&bench.manager, "storage"));

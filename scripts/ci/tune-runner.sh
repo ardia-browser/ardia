@@ -78,7 +78,7 @@ if ! command -v eatmydata >/dev/null 2>&1; then
   fi
 fi
 
-library=$(dpkg -L libeatmydata1 2>/dev/null | grep -m1 -E '/libeatmydata\.so(\.1)?$' || true)
+library=$(dpkg -L libeatmydata1 2>/dev/null | awk '/\/libeatmydata\.so(\.1)?$/ && !found { print; found = 1 }' || true)
 if [ -n "$library" ] && [ -r "$library" ] && LD_PRELOAD="$library" grep -q libeatmydata /proc/self/maps 2>/dev/null; then
   if [ -n "${GITHUB_ENV:-}" ] && [[ ":${LD_PRELOAD:-}:" != *":$library:"* ]]; then
     echo "LD_PRELOAD=${library}${LD_PRELOAD:+:$LD_PRELOAD}" >> "$GITHUB_ENV"

@@ -107,6 +107,12 @@ test("a new load during the finish fades out fast under the old fill and starts 
   let state = run(IDLE_WASH, loading(0.5), 800);
   state = run(state, done(), LOAD_WASH.finishMs + 3 * FRAME);
   assert.equal(state.phase, "fading");
+  let interrupted = run(state, loading(0), 3 * FRAME);
+  interrupted = stepWash(interrupted, done(), FRAME);
+  interrupted = run(interrupted, loading(0), LOAD_WASH.revealDelayMs);
+  assert.equal(interrupted.phase, "waiting");
+  assert.equal(interrupted.alpha, 0);
+  assert.equal(stepWash(interrupted, loading(0), FRAME).phase, "showing");
   const seen: WashState[] = [];
   state = run(state, loading(0), LOAD_WASH.clearMs + 2 * FRAME, seen);
   for (const frame of seen) if (frame.phase === "clearing") assert.equal(frame.fill, 1);

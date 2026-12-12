@@ -1772,7 +1772,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_shown_tab_closing(&self, tab: EngineTabId) {
-        let now = std::time::Instant::now();
+        let now = self.clock_now();
         let mut bridge = self.bridge.lock();
         let windows: Vec<WindowId> = bridge
             .engine_active
@@ -1789,7 +1789,7 @@ impl AppCoordinator {
         let Some(window) = self.state_window(engine_window) else {
             return;
         };
-        let now = std::time::Instant::now();
+        let now = self.clock_now();
         let state = self.store.snapshot();
         let chosen = self.state_tab(tab);
         let in_hidden_profile_strip = chosen.as_ref().is_some_and(|chosen| {
@@ -1846,13 +1846,18 @@ impl AppCoordinator {
             return;
         };
         if let Some(from) = shown {
-            let judged = {
+            let (judged, keep_click) = {
                 let mut bridge = self.bridge.lock();
-                let media = &bridge.media.pip_kinds;
-                let open = media.contains_key(&chosen);
-                bridge
-                    .strip_follow
-                    .judge(&window, &from, &chosen, now, trigger, |_| open)
+                let open = bridge.media.pip_kinds.contains_key(&chosen);
+                let judged =
+                    bridge
+                        .strip_follow
+                        .judge(&window, &from, &chosen, now, trigger, |_| open);
+                let keep_click = !open
+                    && bridge
+                        .strip_follow
+                        .undoes_click(&window, &from, &chosen, now);
+                (judged, keep_click)
             };
             if let Some(bounce) = judged {
                 bounce.count();
@@ -1865,6 +1870,15 @@ impl AppCoordinator {
                         "the tab the user had just left"
                     }
                 );
+            }
+            if keep_click
+                && !state
+                    .split_of(from.as_str())
+                    .is_some_and(|split| split.contains(chosen.as_str()))
+            {
+                self.touch(window);
+                self.mark_dirty();
+                return;
             }
         }
         self.dispatch_quietly(Action::ActivateTab { tab: chosen });
@@ -1879,10 +1893,8 @@ impl AppCoordinator {
         disposition: &str,
     ) {
         self.hidden_tab_inserted(window, tab);
-        self.bridge
-            .lock()
-            .strip_follow
-            .inserted(tab, std::time::Instant::now());
+        let now = self.clock_now();
+        self.bridge.lock().strip_follow.inserted(tab, now);
         if self.is_popup_tab(tab) {
             return;
         }

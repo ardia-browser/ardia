@@ -1,0 +1,79 @@
+id: lock-held-across-self-call
+language: rust
+severity: error
+message: "a lock taken in an if let, while let, match or for scrutinee stays held through the whole body, so taking it again, calling back into its owner or running a callback taken from it there can deadlock"
+note: "Take what you need into a local first (let found = $R.$L.lock().get(k).cloned(); if let Some(x) = found { ... }, or let listeners = self.notify.lock().clone(); for listener in listeners { listener(); }), so the guard drops before the body runs."
+files:
+  - crates/**/*.rs
+ignores:
+  - third_party/**
+utils:
+  scrutinee-locks:
+    any:
+      - pattern: $R.$F.$L.lock()
+      - pattern: $R.$L.lock()
+      - has:
+          stopBy: end
+          any:
+            - pattern: $R.$F.$L.lock()
+            - pattern: $R.$L.lock()
+  body-calls-owner:
+    has:
+      stopBy: end
+      any:
+        - pattern: $R.$M($$$)
+        - pattern: $R.$L.lock()
+        - pattern: $R.$F.$L.lock()
+rule:
+  any:
+    - all:
+        - any:
+            - kind: if_expression
+            - kind: while_expression
+        - has:
+            field: condition
+            any:
+              - kind: let_condition
+                has:
+                  field: value
+                  matches: scrutinee-locks
+              - kind: let_chain
+                has:
+                  kind: let_condition
+                  has:
+                    field: value
+                    matches: scrutinee-locks
+        - any:
+            - has:
+                field: consequence
+                matches: body-calls-owner
+            - has:
+                field: body
+                matches: body-calls-owner
+    - all:
+        - kind: for_expression
+        - has:
+            field: value
+            matches: scrutinee-locks
+        - any:
+            - has:
+                field: body
+                matches: body-calls-owner
+            - all:
+                - has:
+                    field: pattern
+                    kind: identifier
+                    pattern: $ITEM
+                - has:
+                    field: body
+                    has:
+                      stopBy: end
+                      pattern: $ITEM($$$)
+    - all:
+        - kind: match_expression
+        - has:
+            field: value
+            matches: scrutinee-locks
+        - has:
+            field: body
+            matches: body-calls-owner

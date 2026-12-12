@@ -1,5 +1,5 @@
 name: Rust build environment
-description: Restores the pinned Rust toolchain main cached and the Cargo cache while rustup installs anything missing with retries, decides whether the run saves it, optional Linux dev packages with lld, macOS Metal toolchain, cargo-nextest, and cached source timestamps.
+description: Restores the pinned Rust toolchain main cached and the Cargo cache while rustup installs anything missing with retries, decides whether the run saves it, optional Linux dev packages with the mold or lld linker, macOS Metal toolchain, cargo-nextest, and cached source timestamps.
 inputs:
   cache_prefix:
     required: true
@@ -22,6 +22,8 @@ inputs:
   linux_packages:
     default: "false"
   use_lld:
+    default: "false"
+  use_mold:
     default: "false"
   metal:
     default: "false"
@@ -187,6 +189,9 @@ runs:
                 why="forks cannot save"
               elif [[ "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
                 why="main already has a cache of this lockfile"
+              elif [ -z "$MATCHED" ]; then
+                save=true
+                why="main has no cache of this toolchain in this runner's cache yet"
               else
                 save=true
                 why="this pull request changes the lockfile or toolchain"
@@ -219,6 +224,7 @@ runs:
       shell: bash
       env:
         USE_LLD: ${{ inputs.use_lld }}
+        USE_MOLD: ${{ inputs.use_mold }}
       run: |
         set -euo pipefail
         log="$RUNNER_TEMP/rust-toolchain.log"
@@ -237,9 +243,17 @@ runs:
         fi
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         export PATH="$HOME/.cargo/bin:$PATH"
-        if [ "$RUNNER_OS" = Linux ] && [ "$USE_LLD" = true ] && command -v ld.lld >/dev/null; then
-          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+        linker=""
+        if [ "$RUNNER_OS" = Linux ] && [ "$USE_MOLD" = true ]; then
+          command -v mold >/dev/null || { echo "::error::use_mold is set but mold isn't installed; pass linux_packages: \"true\""; exit 1; }
+          linker=mold
+        elif [ "$RUNNER_OS" = Linux ] && [ "$USE_LLD" = true ] && command -v ld.lld >/dev/null; then
+          linker=lld
+        fi
+        if [ -n "$linker" ]; then
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=$linker" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=$linker" >> "$GITHUB_ENV"
+          echo "Linking with $linker"
         fi
         if [ "$RUNNER_OS" = Windows ] && [ "$USE_LLD" = true ]; then
           if ! command -v lld-link >/dev/null && [ -x "/c/Program Files/LLVM/bin/lld-link.exe" ]; then

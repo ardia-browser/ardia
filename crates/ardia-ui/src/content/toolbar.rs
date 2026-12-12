@@ -267,7 +267,7 @@ pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
             if c.host.reader_status(&tab.id).active {
                 Some(crate::pages::reader::reader_ground(c.look.dark))
             } else {
-                tab.live.theme_color
+                ardia_state::adaptive_dark::page_tint(c.state, tab, c.look.app_dark(c.state))
             }
         })
         .filter(|color| color.a > 0.5);

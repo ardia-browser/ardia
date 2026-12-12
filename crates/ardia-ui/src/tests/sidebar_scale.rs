@@ -446,10 +446,15 @@ fn tab_switcher_400_tabs_virtualizes_cards_and_rows_and_commits_scrolled_pick(
     let prev_bounds = browser
         .bounds(cx, selector("switcher-card", moved.ids[199].as_str()))
         .expect("previous card is mounted");
-    let stride = f32::from(target_bounds.origin.x) - f32::from(prev_bounds.origin.x);
+    let target_center = f32::from(target_bounds.center().x);
+    let prev_center = f32::from(prev_bounds.center().x);
     assert!(
-        (stride - (tab_switcher::CARD + tab_switcher::GAP)).abs() < 0.5,
-        "card stride preserved with leading spacer: {stride}"
+        target_center > prev_center,
+        "focused deck card sits to the right of its predecessor: {prev_center} -> {target_center}"
+    );
+    assert!(
+        f32::from(target_bounds.origin.y) < f32::from(prev_bounds.origin.y),
+        "focused deck card sits elevated above its receded neighbor"
     );
     assert!(
         browser

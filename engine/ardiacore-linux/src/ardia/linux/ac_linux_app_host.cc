@@ -2108,6 +2108,20 @@ class LinuxAppHost : public BrowserCollectionObserver,
     return true;
   }
 
+  bool StaysWhereOpened(content::WebContents* contents, uint64_t parent) {
+    Browser* browser = BrowserOf(contents);
+    auto found = browser ? hosted_.find(browser) : hosted_.end();
+    if (found == hosted_.end() || found->second.parent != parent ||
+        found->second.profile !=
+            Profile::FromBrowserContext(contents->GetBrowserContext())) {
+      return false;
+    }
+    TabStripModel* model = browser->GetTabStripModel();
+    const int index = model->GetIndexOfWebContents(contents);
+    return index != TabStripModel::kNoTab && !model->GetOpenerOfTabAt(index) &&
+           !contents->GetFirstWebContentsInLiveOriginalOpenerChain();
+  }
+
   bool PlaceTabInParent(content::WebContents* contents,
                         uint64_t parent,
                         const std::string& key) {
@@ -2117,20 +2131,26 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return false;
     }
     auto current = hosted_.find(from);
+    const AppTabObserver* bound = AppTabObserver::FromWebContents(contents);
     if (current != hosted_.end() && current->second.profile == profile &&
-        current->second.owner_key == key) {
-      if (current->second.parent != parent) {
-        if (!current->second.shown.empty() &&
-            !current->second.app_owned_placement) {
-          HidePage(from, current->second, true);
-        } else if (current->second.parent != 0) {
-          auto wanted = keyboard_wanted_.find(current->second.parent);
-          if (wanted != keyboard_wanted_.end() && wanted->second == key) {
-            keyboard_wanted_.erase(wanted);
-          }
+        current->second.parent == parent &&
+        (current->second.owner_key == key || (bound && bound->key() == key))) {
+      return true;
+    }
+    const bool owns_browser = current != hosted_.end() &&
+                              current->second.profile == profile &&
+                              current->second.owner_key == key;
+    if (owns_browser && from->GetTabStripModel()->count() == 1) {
+      if (!current->second.shown.empty() &&
+          !current->second.app_owned_placement) {
+        HidePage(from, current->second, true);
+      } else if (current->second.parent != 0) {
+        auto wanted = keyboard_wanted_.find(current->second.parent);
+        if (wanted != keyboard_wanted_.end() && wanted->second == key) {
+          keyboard_wanted_.erase(wanted);
         }
-        current->second.parent = parent;
       }
+      current->second.parent = parent;
       return true;
     }
     Browser* target = NewPage(parent, profile);
@@ -2141,6 +2161,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
       hosted_.erase(target);
       target->GetWindow()->Close();
       return false;
+    }
+    if (owns_browser) {
+      auto left = hosted_.find(from);
+      if (left != hosted_.end() && left->second.owner_key == key) {
+        left->second.owner_key.clear();
+      }
     }
     hosted_[target].owner_key = key;
     return true;
@@ -2184,6 +2210,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted.shaped = true;
   }
 
+  void NoteShownTabLeft(Browser* browser, content::WebContents* shown) {
+    NoteTabShownByHost(shown, false);
+    shown->UpdateWebContentsVisibility(content::Visibility::HIDDEN);
+    performance_manager::PageLiveStateDecorator::SetIsActiveTab(shown, false);
+    if (ExclusiveAccessManager* manager = ExclusiveAccessManager::From(browser)) {
+      manager->OnTabDeactivated(shown);
+    }
+  }
+
   void HidePage(Browser* browser, HostedBrowser& hosted, bool reparent_to_root) {
     if (hosted.parent != 0) {
       auto wanted = keyboard_wanted_.find(hosted.parent);
@@ -2192,12 +2227,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
     }
     if (content::WebContents* shown = FindTab(hosted.shown)) {
-      NoteTabShownByHost(shown, false);
-      shown->UpdateWebContentsVisibility(content::Visibility::HIDDEN);
-      performance_manager::PageLiveStateDecorator::SetIsActiveTab(shown, false);
-      if (ExclusiveAccessManager* manager = ExclusiveAccessManager::From(browser)) {
-        manager->OnTabDeactivated(shown);
-      }
+      NoteShownTabLeft(browser, shown);
     }
     hosted.shown.clear();
     ++hosted.focus_generation;
@@ -2281,7 +2311,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
         reply.SendError("the offered tab belongs to another container");
         return;
       }
-      if (!PlaceTabInParent(offered, parent, key)) {
+      if (!StaysWhereOpened(offered, parent) &&
+          !PlaceTabInParent(offered, parent, key)) {
         reply.SendError("the offered tab could not move");
         return;
       }
@@ -2496,6 +2527,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
               parent, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(
                           WaylandPageSurfaceOf(browser))))) {
         SetWaylandPageKeyboard(browser, true);
+      }
+    }
+    if (!hosted.shown.empty() && hosted.shown != key) {
+      content::WebContents* previous = FindTab(hosted.shown);
+      if (previous && previous != contents && BrowserOf(previous) == browser) {
+        NoteShownTabLeft(browser, previous);
       }
     }
     hosted.shown = key;

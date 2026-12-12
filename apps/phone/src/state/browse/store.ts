@@ -1188,11 +1188,6 @@ export function reopenLastClosed() {
   if (tab) openTab(tab.id);
 }
 
-export function pinchedToDeck(id: string) {
-  if (useBrowse.getState().surface !== "browsing" || currentTabs().selectedId !== id) return;
-  void showDeck();
-}
-
 export function swipedPastHistory(id: string, direction: "back" | "forward") {
   if (useBrowse.getState().surface !== "browsing" || currentTabs().selectedId !== id) return;
   if (direction === "forward") {

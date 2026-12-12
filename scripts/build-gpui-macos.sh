@@ -33,6 +33,11 @@ Options:
                        bundles the Intel engine from packages/ardiacore/prebuilt-engines-mac-x64.tsv
                        (ArdiaCore-<key:12>-mac-x64.tar.xz; with --local-engine out/Release_GN_x64) and checks
                        that every binary it bundles has an x86_64 slice
+  --runtime-shaders    Build GPUI's Metal shaders at run time (--features <dep>/runtime_shaders), for a Mac
+                       without the Metal compiler; on by itself outside CI when `xcrun -sdk macosx metal`
+                       fails, unless the build is strict (see --strict-engine), so a shipped build never
+                       compiles its shaders at launch (GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it, as in
+                       scripts/gpui-checks.sh)
   --test-build         Build with the test-build feature, so a scratch copy honours test answers
                        such as ARDIA_TEST_REFUSAL_ANSWER; never for a copy anyone installs
   --out <dir>          Put Ardia.app in <dir> (default: target/gpui-app)
@@ -43,7 +48,10 @@ Options:
                        CI, ARDIA_RELEASE, ARDIA_RELEASE_VERSION or ARDIA_STRICT_ENGINE=1)
   --engine-commit <rev>
                        Match the prebuilt engine to <rev>'s engine key instead of HEAD's
-                       (default: $ARDIACORE_ENGINE_COMMIT, then HEAD)
+                       (default: $ARDIACORE_ENGINE_COMMIT, then HEAD). In a tree without .git (an rsync
+                       copy) the engine key can't be computed, so a dev build takes the newest row of the
+                       working tree's prebuilt-engines table, then the newest cached engine, as a nearest
+                       match, and a strict build fails unless --framework is given
   --local-engine       Bundle the framework built in
                        ~/chromium-build/chromium_git/chromium/src/out/Release_GN_arm64 (Release_GN_x64 for x86_64)
   --print-framework    Resolve the framework (downloading the prebuilt once), print its path, and stop
@@ -103,6 +111,7 @@ release=0
 arch="${ARDIA_ARCH:-}"
 brand=dev
 test_build=0
+runtime_shaders=""
 out=""
 framework="${ARDIACORE_FRAMEWORK:-}"
 engine_commit="${ARDIACORE_ENGINE_COMMIT:-HEAD}"
@@ -130,6 +139,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --arch=*) arch="${1#--arch=}" ;;
     --test-build) test_build=1 ;;
+    --runtime-shaders) runtime_shaders=1 ;;
     --out)
       [[ $# -ge 2 && -n "$2" ]] || fail "--out needs a folder"
       out="$2"
@@ -171,6 +181,7 @@ done
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$repo/scripts/lib/releases.sh"
+. "$repo/scripts/lib/runtime-shaders.sh"
 if [[ -n "$arch" ]]; then
   mac_arch "$arch" >/dev/null 2>&1 || fail "--arch (or ARDIA_ARCH) is arm64 or x86_64, got '$arch'"
 fi
@@ -331,6 +342,10 @@ prebuilt_match() {
   fi
 }
 
+newest_published_key() {
+  awk '!/^#/ && $1 ~ /^[0-9a-f]{40}$/ { key = $1 } END { if (key == "") exit 1; print key }' "$repo/$prebuilt_table" 2>/dev/null
+}
+
 engine_match=""
 if [[ $bundle_framework -eq 1 || $print_framework -eq 1 ]]; then
   engine_match="local"
@@ -338,11 +353,24 @@ if [[ $bundle_framework -eq 1 || $print_framework -eq 1 ]]; then
     if [[ $local_engine -eq 1 ]]; then
       framework="$default_framework"
     else
-      [[ -x "$repo/engine/engine-key.sh" ]] || fail "engine/engine-key.sh is missing; pass --framework or --local-engine"
-      engine_key="$("$repo/engine/engine-key.sh" --platform macos "$engine_commit" 2>/dev/null)" \
-        || fail "couldn't compute the engine key of $engine_commit; pass --engine-commit, --framework or --local-engine"
-      if framework="$(resolve_prebuilt "$engine_key")"; then
-        engine_match="$(prebuilt_match)"
+      keyed_by_table=0
+      if [[ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" -ef "$repo" ]]; then
+        [[ -x "$repo/engine/engine-key.sh" ]] || fail "engine/engine-key.sh is missing; pass --framework or --local-engine"
+        engine_key="$("$repo/engine/engine-key.sh" --platform macos "$engine_commit" 2>/dev/null)" \
+          || fail "couldn't compute the engine key of $engine_commit; pass --engine-commit, --framework or --local-engine"
+      else
+        engine_strict && fail "$repo has no .git, so its engine key can't be computed and a release, CI or --strict-engine build can't pick its engine; pass --framework <path>"
+        engine_key="$(newest_published_key)" || engine_key=""
+        keyed_by_table=1
+        printf 'build-gpui-macos: WARNING: %s has no .git, so its engine key is unknown; bundling the newest engine in %s%s (a dev build only, never ship it)\n' \
+          "$repo" "$prebuilt_table" "${engine_key:+ (${engine_key:0:12})} or the newest cached one" >&2
+      fi
+      if [[ -n "$engine_key" ]] && framework="$(resolve_prebuilt "$engine_key")"; then
+        if [[ $keyed_by_table -eq 1 ]]; then
+          engine_match="nearest"
+        else
+          engine_match="$(prebuilt_match)"
+        fi
       elif engine_strict; then
         fail "a release, CI or --strict-engine build bundles only the engine for its own key ${engine_key:0:12}, never a cached one"
       else
@@ -350,8 +378,12 @@ if [[ $bundle_framework -eq 1 || $print_framework -eq 1 ]]; then
           || fail "no engine is cached in $engine_cache to fall back to; pass --framework <path> or --local-engine"
         framework="$cached/$framework_name"
         engine_match="nearest"
-        printf 'build-gpui-macos: WARNING: bundling the cached engine %s instead of %s, the engine key of %s\n' \
-          "$(awk '{ print substr($1, 1, 12) " (" $2 ")"; exit }' "$cached/.complete")" "${engine_key:0:12}" "$engine_commit" >&2
+        if [[ $keyed_by_table -eq 1 ]]; then
+          printf 'build-gpui-macos: WARNING: bundling the cached engine %s\n' "$(awk '{ print substr($1, 1, 12) " (" $2 ")"; exit }' "$cached/.complete")" >&2
+        else
+          printf 'build-gpui-macos: WARNING: bundling the cached engine %s instead of %s, the engine key of %s\n' \
+            "$(awk '{ print substr($1, 1, 12) " (" $2 ")"; exit }' "$cached/.complete")" "${engine_key:0:12}" "$engine_commit" >&2
+        fi
         printf 'build-gpui-macos: WARNING: its engine may not match this tree; a dev build only, never ship it (--strict-engine refuses this)\n' >&2
       fi
     fi
@@ -430,6 +462,16 @@ if [[ $skip_build -eq 0 ]]; then
   link_fw=""
   if [[ $bundle_framework -eq 1 && -n "$framework" && -x "$framework/Chromium Framework" ]]; then
     link_fw="$framework/Chromium Framework"
+  fi
+  shader_choice="${GPUI_CHECKS_RUNTIME_SHADERS:-}"
+  [[ "$runtime_shaders" != 1 ]] || shader_choice=1
+  [[ -n "$shader_choice" ]] || ! engine_strict || shader_choice=0
+  if GPUI_CHECKS_RUNTIME_SHADERS="$shader_choice" runtime_shaders_needed; then
+    shader_features="$(cd "$repo" && runtime_shader_features ardia-app)" \
+      || fail "cargo metadata failed, so the runtime_shaders features of ardia-app are unknown"
+    [[ -z "$shader_features" ]] || read -r -a shader_flags <<<"$shader_features"
+    cargo_flags+=(${shader_flags[@]+"${shader_flags[@]}"})
+    printf 'build-gpui-macos: building with %s, so GPUI compiles its Metal shaders at launch\n' "${shader_flags[*]:-no runtime_shaders feature}" >&2
   fi
   deployment_target="${MACOSX_DEPLOYMENT_TARGET:-$(app_version_setting ARDIA_MIN_MACOS)}"
   [[ -n "$deployment_target" ]] || fail "version.env has no ARDIA_MIN_MACOS for the binaries to link for"

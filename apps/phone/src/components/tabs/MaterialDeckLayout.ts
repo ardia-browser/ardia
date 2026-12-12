@@ -54,7 +54,7 @@ export function materialCloseCenter(g: DeckGeometry, relative: number, isLast: b
 
 export function materialCloseHit(g: DeckGeometry, relative: number, isLast: boolean, x: number, y: number, lift = 0): boolean {
   "worklet";
-  if (1 - Math.abs(lift) / DECK_LIFT_FADE <= 0) return false;
+  if (1 + lift / DECK_LIFT_FADE <= 0) return false;
   const close = materialCloseCenter(g, relative, isLast, lift);
   const half = materialSize.touchTarget / 2;
   return close.visible >= MATERIAL_DECK.closeShownFrom && Math.abs(x - close.x) <= half && Math.abs(y - close.y) <= half;

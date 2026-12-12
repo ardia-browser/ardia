@@ -549,6 +549,13 @@ impl AppCoordinator {
             return true;
         }
         if browser.kind == WindowKind::LittleArdia
+            && state
+                .active_tab(state_window.as_str())
+                .is_some_and(|tab| ardia_ui::site::prompts::prompt_waits_on_screen(self, tab))
+        {
+            return false;
+        }
+        if browser.kind == WindowKind::LittleArdia
             && state.fullscreen_tab(state_window.as_str()).is_none()
             && !browser.is_full_screen()
         {

@@ -230,12 +230,9 @@ export function deckSettleTarget(g: DeckGeometry, scroll: number, velocity: numb
 
 export function deckShouldClose(translation: number, velocity: number, cardHeight: number): boolean {
   "worklet";
-  if (translation === 0) return false;
-  const direction = translation < 0 ? -1 : 1;
-  const signedDistance = translation * direction;
-  const signedVelocity = velocity * direction;
-  if (signedVelocity > 500) return true;
-  return signedDistance > cardHeight / 3 && signedVelocity > -250;
+  if (translation >= 0) return false;
+  if (velocity < -500) return true;
+  return -translation > cardHeight / 3 && velocity < 250;
 }
 
 export type DeckSlots = Readonly<Record<string, number>>;
@@ -331,20 +328,18 @@ export type DeckLeaving = Readonly<Record<string, DeckLeave>>;
 
 export const DECK_FLY = { maxPush: 30, clearance: 40 } as const;
 
-export const deckFlyAway = (g: DeckGeometry, shift: number, direction: -1 | 1 = -1) => {
+export const deckFlyAway = (g: DeckGeometry, shift: number) => {
   "worklet";
-  return direction > 0 ? g.height - (g.cardCenterY + shift) + g.cardHeight : -(g.cardCenterY + shift + g.cardHeight);
+  return -(g.cardCenterY + shift + g.cardHeight);
 };
 
-export const deckFlyGoneLift = (leave: DeckLeave, cardHeight: number) =>
-  leave.away > 0 ? leave.away - cardHeight / 2 + DECK_FLY.clearance : leave.away + cardHeight / 2 - DECK_FLY.clearance;
+export const deckFlyGoneLift = (leave: DeckLeave, cardHeight: number) => leave.away + cardHeight / 2 - DECK_FLY.clearance;
 
 export function deckFlyPush(velocity: number, from: number, away: number): number {
   "worklet";
   const distance = away - from;
-  if (distance === 0 || (away < 0 ? distance > 0 : distance < 0)) return 0;
-  const push = Math.min(Math.max(velocity / distance, 0), DECK_FLY.maxPush) * distance;
-  return push === 0 ? 0 : push;
+  if (distance >= 0) return 0;
+  return Math.min(Math.max(velocity / distance, 0), DECK_FLY.maxPush) * distance;
 }
 
 export function deckFlyLift(leave: DeckLeave, ms: number): number {
@@ -362,10 +357,6 @@ export function deckLeaveFade(leave: DeckLeave, ms: number): number {
 
 export function deckLeaveGoneMs(leave: DeckLeave, goneLift: number): number {
   if (leave.fadeMs > 0) return leave.fadeMs;
-  if (leave.away > 0) {
-    for (let ms = 0; ms < DECK_FLY_LIMIT_MS; ms += 4) if (deckFlyLift(leave, ms) >= goneLift) return ms;
-    return DECK_FLY_LIMIT_MS;
-  }
   for (let ms = 0; ms < DECK_FLY_LIMIT_MS; ms += 4) if (deckFlyLift(leave, ms) <= goneLift) return ms;
   return DECK_FLY_LIMIT_MS;
 }
@@ -448,7 +439,7 @@ export function deckCloseCenter(g: DeckGeometry, relative: number, isLast: boole
 
 export function deckCloseHit(g: DeckGeometry, relative: number, isLast: boolean, headerGap: number, headerHeight: number, x: number, y: number, lift = 0): boolean {
   "worklet";
-  if (1 - Math.abs(lift) / DECK_LIFT_FADE <= 0) return false;
+  if (1 + lift / DECK_LIFT_FADE <= 0) return false;
   const close = deckCloseCenter(g, relative, isLast, headerGap, headerHeight, lift);
   const half = DECK_HEADER.closeHit / 2;
   return deckCloseReveal(close.available) > 0 && Math.abs(x - close.x) <= half && Math.abs(y - close.y) <= half;
@@ -510,17 +501,19 @@ export function deckIsTap(dx: number, dy: number): boolean {
 
 export function deckDragKind(card: number, dx: number, dy: number): DeckDrag {
   "worklet";
-  return card >= 0 && Math.abs(dy) > Math.abs(dx) ? "lift" : "scroll";
+  return card >= 0 && Math.abs(dy) > Math.abs(dx) && dy < 0 ? "lift" : "scroll";
 }
+
+export const DECK_LIFT_RESISTANCE = 0.12;
 
 export function deckLift(dy: number): number {
   "worklet";
-  return dy;
+  return dy < 0 ? dy : dy * DECK_LIFT_RESISTANCE;
 }
 
 export function deckUnlift(lift: number): number {
   "worklet";
-  return lift;
+  return lift < 0 ? lift : lift / DECK_LIFT_RESISTANCE;
 }
 
 export function deckScrollDuringDrag(g: DeckGeometry, start: number, dx: number, count: number): number {

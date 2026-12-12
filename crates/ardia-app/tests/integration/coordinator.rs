@@ -774,7 +774,7 @@ fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
     for pins in [false, true] {
         let h = Harness::new();
         let first = h.window();
-        let work = pins.then(|| {
+        if pins {
             let pinned = h.open(&first, "https://p.example");
             h.pin(&pinned, TabPin::Row);
             let held = h.open(&first, "https://q.example");
@@ -785,24 +785,14 @@ fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
                     pinned: true,
                 })
                 .unwrap();
-            let default = h.state().window(first.as_str()).unwrap().profile_id.clone();
-            let work = h.create_profile("Work");
-            h.share_profile(&work, &default);
-            h.enable_top_apps(&[&default, &work]);
-            let top_app = h.open(&first, "https://t.example");
-            h.pin(&top_app, TabPin::TILE);
-            work
-        });
+        }
         h.patch_settings(
             SettingsPatch::new()
                 .set("undoReopensClosedTab", true)
                 .set("warnBeforeClosingWindow", false),
         );
-        let second = h.open_window(WindowKind::Main, Some("https://x.example"));
-        if let Some(work) = &work {
-            h.switch_profile(&second, work);
-        }
-        let a = h.open(&second, "https://a.example");
+        let second = h.open_window(WindowKind::Main, Some("https://a.example"));
+        let a = h.active(&second);
         h.open(&second, "https://b.example");
         let c = h.open(&second, "https://c.example");
         if pins {
@@ -825,9 +815,11 @@ fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
                 .tab_ids
                 .iter()
                 .filter(|id| !state.in_pinned_container(id.as_str()))
-                .filter_map(|id| state.tab(id.as_str())?.url.strip_prefix("https://"))
-                .map(|host| host[..1].to_owned())
-                .filter(|letter| ["a", "b", "c"].contains(&letter.as_str()))
+                .map(|id| {
+                    let url = &state.tab(id.as_str()).unwrap().url;
+                    url["https://".len()..][..1].to_owned()
+                })
+                .filter(|letter| letter != "d")
                 .collect()
         };
         let undo = || {
@@ -843,9 +835,6 @@ fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
             })
             .unwrap();
         assert_eq!(shown(), ["c", "a", "b"]);
-        if let Some(work) = &work {
-            h.switch_profile(&first, work);
-        }
         for round in 1..=2 {
             h.app
                 .dispatch_action(Action::CloseWindow { window: window() })

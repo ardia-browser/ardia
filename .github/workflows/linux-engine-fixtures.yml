@@ -39,6 +39,7 @@ on:
       - "crates/ardia-ui/src/sidebar/tab_switcher.rs"
       - "crates/ardia-ui/src/window/browser_window.rs"
       - "crates/ardia-ui/src/window/commands.rs"
+      - "crates/ardia-webkit/src/notification.rs"
       - "packages/ardiacore/ios/page_script.js"
       - "packages/sync/ios/Core/Wordlist.swift"
       - "packages/sync/tests/fixtures/**"

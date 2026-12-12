@@ -438,6 +438,11 @@ impl ToastTimers {
         self.timers.remove(&id);
     }
 
+    #[cfg(test)]
+    pub fn pending(&self) -> usize {
+        self.timers.len()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn schedule<V: 'static>(
         &mut self,

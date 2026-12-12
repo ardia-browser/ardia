@@ -6432,11 +6432,11 @@ impl UiHost for AppCoordinator {
             if let Err(problem) = &outcome {
                 log::warn!("Couldn't install {name}: {problem}");
             }
-            if outcome == Ok(true)
+            if let Ok(activated) = &outcome
                 && name == crate::plugins::v3::CONTROL_PLUGIN
                 && let Some(coordinator) = weak.upgrade()
             {
-                if let Some(request) = control_request {
+                if *activated && let Some(request) = control_request {
                     coordinator.enable_control_after_install(request);
                 } else if coordinator.program_control_on() {
                     coordinator.sync_control_server();

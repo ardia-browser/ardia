@@ -680,7 +680,11 @@ impl Manager {
             pillars.start();
         }
         self.refresh_hot();
+        let verified_cli = id == super::CONTROL_PLUGIN && launch_pin.is_some();
         self.link_programs(id, launch_pin);
+        if verified_cli {
+            self.restore_control_after_start(&manifest);
+        }
         telemetry::note(Event::Enabled);
         telemetry::took(Timing::Enable, started.elapsed());
         Ok(())

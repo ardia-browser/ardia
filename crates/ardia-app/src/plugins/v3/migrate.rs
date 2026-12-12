@@ -205,7 +205,7 @@ pub fn carry_over(
         }
         LegacyApproval::Approved | LegacyApproval::ApprovedWithControl => {}
     }
-    book.migrate_official_grant(manifest)?;
+    book.migrate_official_grant(manifest, legacy == LegacyApproval::ApprovedWithControl)?;
     ardia_telemetry::counts::count("plugin_v3_migrated");
     Ok(Migration::Migrated)
 }

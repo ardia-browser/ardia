@@ -310,40 +310,106 @@ fn updates_download_only_when_the_catalog_moves_and_verify_every_time() {
     assert!(bench.manager.is_verified_official("cli"));
 }
 
+fn migration_bench(control: bool) -> (Bench, Arc<crate::coordinator::AppCoordinator>) {
+    let mut bench = bench();
+    let store = Arc::new(ardia_state::BrowserStore::in_memory(
+        ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(Default::default()),
+            1_795_000_000_000,
+        ),
+        ardia_state::ids::IdGen::with_launch("cli-migration"),
+    ));
+    let app = crate::coordinator::AppCoordinator::new(
+        store,
+        Arc::new(ardia_engine::MockBrowserEngine::started()),
+        crate::CoordinatorConfig::default(),
+    );
+    bench.manager = super::super::create(&app, &bench.data, true);
+    bench
+        .manager
+        .set_program_places(Ok(super::super::programs::v3_places(
+            bench.scratch.places.clone(),
+        )));
+    *app.plugins_v3.lock() = Some(Arc::clone(&bench.manager));
+    let good = archive("1.0.0", "");
+    bench.manager.set_official_catalog(vec![entry(&good, None)]);
+    let approval = install_v2_with_control(&bench, control);
+    record_v2(&bench.data, &approval);
+    bench
+        .manager
+        .set_official_transport(Some(Arc::new(Served(good))));
+    (bench, app)
+}
+
+#[test]
+fn command_line_migration_waits_for_safe_mode_and_respects_stop_while_paused() {
+    for stopped in [true, false] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (bench, app) = migration_bench(true);
+        bench
+            .manager
+            .enter_safe_mode(super::super::safe_mode::SafeModeReason::Inspector);
+        bench.manager.start();
+        assert!(!bench.manager.is_running("cli"));
+        assert!(!app.program_control_on());
+        if stopped {
+            app.stop_program_control_now();
+        }
+        bench.manager.exit_safe_mode().unwrap();
+        assert!(bench.manager.is_running("cli"));
+        assert_eq!(app.program_control_on(), !stopped);
+        app.retire_plugins_v3();
+    }
+}
+
+#[test]
+fn command_line_migration_survives_a_failed_start_and_restores_only_once() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (mut bench, app) = migration_bench(true);
+    let storage = super::super::host::storage::storage_dir(&bench.data, "cli");
+    std::fs::create_dir_all(storage.parent().unwrap()).unwrap();
+    std::fs::write(&storage, b"blocked").unwrap();
+    bench.manager.start();
+    assert!(!bench.manager.is_running("cli"));
+    assert!(!app.program_control_on());
+    assert!(
+        bench
+            .manager
+            .official_detail("cli")
+            .unwrap()
+            .problems
+            .iter()
+            .any(|p| p.contains("storage"))
+    );
+    std::fs::remove_file(storage).unwrap();
+    app.retire_plugins_v3();
+    let catalog = bench.manager.official_catalog();
+    bench.manager = super::super::create(&app, &bench.data, true);
+    bench
+        .manager
+        .set_program_places(Ok(super::super::programs::v3_places(
+            bench.scratch.places.clone(),
+        )));
+    bench.manager.set_official_catalog(catalog);
+    *app.plugins_v3.lock() = Some(Arc::clone(&bench.manager));
+    bench.manager.start();
+    assert!(bench.manager.is_running("cli"));
+    assert!(app.program_control_on());
+    app.set_control_by_app(false);
+    bench.manager.disable("cli");
+    bench.manager.enable("cli").unwrap();
+    assert!(!app.program_control_on());
+    app.retire_plugins_v3();
+}
+
 #[test]
 fn command_line_migration_restores_control_unless_the_person_stopped_it() {
     for (control, stopped) in [(true, true), (false, false), (true, false)] {
         let _scope = crate::control_scope::ControlScope::isolated();
-        let mut bench = bench();
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
-            ardia_state::ids::IdGen::with_launch("cli-migration"),
-        ));
-        let app = crate::coordinator::AppCoordinator::new(
-            store,
-            Arc::new(ardia_engine::MockBrowserEngine::started()),
-            crate::CoordinatorConfig::default(),
-        );
+        let (bench, app) = migration_bench(control);
         if stopped {
             app.stop_program_control_now();
         }
-        bench.manager = super::super::create(&app, &bench.data, true);
-        bench
-            .manager
-            .set_program_places(Ok(super::super::programs::v3_places(
-                bench.scratch.places.clone(),
-            )));
-        *app.plugins_v3.lock() = Some(Arc::clone(&bench.manager));
-        let good = archive("1.0.0", "");
-        bench.manager.set_official_catalog(vec![entry(&good, None)]);
-        let approval = install_v2_with_control(&bench, control);
-        record_v2(&bench.data, &approval);
-        bench
-            .manager
-            .set_official_transport(Some(Arc::new(Served(good))));
         bench.manager.start();
         assert!(bench.manager.is_running("cli"));
         assert_eq!(app.program_control_on(), control && !stopped);

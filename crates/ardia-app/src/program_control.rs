@@ -1083,6 +1083,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::os::unix::net::UnixStream;
 
+        use futures::task::LocalSpawnExt;
+
         use crate::plugins::v3::{
             CONTROL_PLUGIN, command_line_archive, command_line_entry, create,
             safe_mode::SafeModeReason,
@@ -1220,6 +1222,23 @@ mod tests {
         std::fs::remove_file(&socket).unwrap();
         host.turn_plugin_on(CONTROL_PLUGIN.into(), detail.access_hash);
         assert!(UnixStream::connect(&socket).is_ok());
+
+        manager.reconcile(CONTROL_PLUGIN).unwrap();
+        assert!(manager.is_running(CONTROL_PLUGIN));
+        let mut pool = futures::executor::LocalPool::new();
+        let spawner = pool.spawner();
+        app.attach_spawner(move |task| spawner.spawn_local(task).unwrap());
+        std::fs::remove_file(&socket).unwrap();
+        let redelivered = host.install_official_plugin(CONTROL_PLUGIN.into()).unwrap();
+        pool.run_until(redelivered).unwrap().unwrap();
+        assert!(
+            UnixStream::connect(&socket).is_ok(),
+            "repair retries the listener"
+        );
+        app.stop_program_control_now();
+        let redelivered = host.install_official_plugin(CONTROL_PLUGIN.into()).unwrap();
+        pool.run_until(redelivered).unwrap().unwrap();
+        assert!(!app.program_control_on(), "repair respects Stop");
         app.stop_control_socket();
         app.retire_plugins_v3();
         let _ = std::fs::remove_dir_all(&data);

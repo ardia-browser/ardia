@@ -2982,6 +2982,36 @@ fn control_api_privacy_windows_targets_holds_splits_and_downloads() {
 }
 
 #[test]
+fn a_popup_moved_to_its_home_window_is_listed_in_front_of_the_opener() {
+    let h = Harness::new();
+    h.engine.refuse_popup_windows(false);
+    let main = h.window();
+    let opener = h.open(&main, "https://opener.example/");
+    let ew = h.app.engine_window(&main).unwrap();
+    let eo = h.live(&opener);
+    let popup = h.engine.simulate_link_tab(ew, eo, "popup").unwrap();
+    h.pump();
+    let listed = |h: &Harness| {
+        h.state()
+            .tabs
+            .keys()
+            .any(|t| h.app.engine_tab(t) == Some(popup))
+    };
+    assert!(!listed(&h), "the popup's page starts outside the tab list");
+    h.engine.emit(EngineEvent::TabInserted {
+        window: ew,
+        tab: popup,
+        opener: Some(eo),
+        disposition: "popup_as_tab".into(),
+    });
+    h.pump();
+    assert!(listed(&h), "the moved page is listed as a tab");
+    let active = h.active(&main);
+    assert_ne!(active, opener, "the moved tab is shown, not the opener");
+    assert_eq!(h.app.engine_tab(&active), Some(popup));
+}
+
+#[test]
 fn popups_window_focus_and_extension_install_prompts() {
     let popup_from = |h: &Harness, refuse: bool| {
         h.engine.refuse_popup_windows(refuse);

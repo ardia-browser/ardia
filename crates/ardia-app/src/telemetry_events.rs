@@ -1020,7 +1020,7 @@ pub fn tasks_of(reply: &Value) -> Vec<Task> {
     let list = reply
         .as_array()
         .or_else(|| reply["tasks"].as_array())
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
     list.iter()
         .map(|task| Task {
@@ -1042,43 +1042,38 @@ fn percent_of_core(percent: f64) -> f64 {
 }
 
 pub fn process_cpu_fields(tasks: &[Task]) -> Map<String, Value> {
-    let mut processes: Vec<(String, &'static str, f64)> = Vec::new();
+    let mut slots = HashMap::with_capacity(tasks.len());
+    let mut processes: Vec<(&str, f64)> = Vec::with_capacity(tasks.len());
     for task in tasks {
         let used = if task.cpu.is_finite() {
             task.cpu.max(0.0)
         } else {
             0.0
         };
-        let key = match task.pid.filter(|p| *p > 0) {
-            Some(pid) => format!("pid:{pid}"),
-            None => format!("task:{}", task.id),
-        };
+        let key = task.pid.filter(|p| *p > 0).ok_or(task.id);
         let kind = match task.kind.as_str() {
             "browser" => "browser",
             "gpu" => "gpu",
             "renderer" => "renderer",
             _ => "helper",
         };
-        match processes.iter_mut().find(|(k, _, _)| *k == key) {
-            Some(seen) => seen.2 = seen.2.max(used),
-            None => processes.push((key, kind, used)),
-        }
+        let slot = *slots.entry(key).or_insert_with(|| {
+            processes.push((kind, 0.0));
+            processes.len() - 1
+        });
+        processes[slot].1 = processes[slot].1.max(used);
     }
-    if !processes.iter().any(|(_, _, cpu)| *cpu > 0.0) {
+    if !processes.iter().any(|(_, cpu)| *cpu > 0.0) {
         return Map::new();
     }
-    let sum = |kind: &str| {
+    let values = |kind: &'static str| {
         processes
             .iter()
-            .filter(|(_, k, _)| *k == kind)
-            .map(|(_, _, c)| c)
-            .sum::<f64>()
+            .filter(move |(k, _)| *k == kind)
+            .map(|(_, c)| *c)
     };
-    let renderer_max = processes
-        .iter()
-        .filter(|(_, k, _)| *k == "renderer")
-        .map(|(_, _, c)| *c)
-        .fold(0.0, f64::max);
+    let sum = |kind| values(kind).sum::<f64>();
+    let renderer_max = values("renderer").fold(0.0, f64::max);
     Map::from_iter([
         (
             "browser_cpu_now_pct".to_owned(),
@@ -1761,6 +1756,20 @@ mod tests {
         assert!(missing.is_empty(), "perf_launch lacks {missing:?}");
         assert_eq!(launch_mark_ms(t0, Some(t0 - 5)), None);
         assert_eq!(launch_mark_ms(t0, Some(t0 + 11 * MINUTE_MS)), None);
+    }
+
+    #[test]
+    fn cpu_sampling_distinguishes_task_ids_from_pids_and_keeps_the_first_kind() {
+        let tasks = tasks_of(&json!({"tasks": [
+            {"id": 1, "pid": 7, "cpu": 2, "type": "renderer"},
+            {"id": 2, "pid": 7, "cpu": 5, "type": "utility"},
+            {"id": 7, "pid": 0, "cpu": 8, "type": "utility"},
+            {"id": 7, "cpu": 12, "type": "utility"}
+        ]}));
+        let fields = process_cpu_fields(&tasks);
+        assert_eq!(fields["renderer_cpu_now_pct"], 5.0);
+        assert_eq!(fields["helper_cpu_now_pct"], 12.0);
+        assert!(tasks_of(&Value::Null).is_empty());
     }
 
     #[test]

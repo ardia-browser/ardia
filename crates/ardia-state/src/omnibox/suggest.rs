@@ -282,6 +282,7 @@ struct Candidate {
     shown_lower: String,
     shown_words: String,
     shown_clipped: bool,
+    shown_has_space: bool,
     title_lower: String,
     title_words: String,
     host_lower: String,
@@ -321,6 +322,7 @@ impl Candidate {
             last_visit: 0,
             bookmarked: false,
             key: page_key(url),
+            shown_has_space: shown_lower.contains(char::is_whitespace),
             shown_words: words_of(&shown_lower),
             title_words: words_of(&title_lower),
             shown,
@@ -542,7 +544,7 @@ impl Query {
             return 0.0;
         }
         let mut s = 0.0;
-        if shown.contains(char::is_whitespace) {
+        if c.shown_has_space {
             if shown.starts_with(&self.q) {
                 s = 100.0;
             } else if self
@@ -928,8 +930,8 @@ pub fn build_suggestions(
     let completes = one_word && !no_inline;
     let current_key = options.current_url.map(page_key);
 
-    let mut tab_of: HashMap<String, TabId> = HashMap::new();
-    let mut page_tabs: Vec<(usize, TabId)> = Vec::new();
+    let mut tab_of: HashMap<String, &TabId> = HashMap::with_capacity(tabs.len());
+    let mut page_tabs: Vec<(usize, &TabId)> = Vec::new();
     let mut extra: Vec<Candidate> = Vec::new();
     for tab in tabs
         .iter()
@@ -940,11 +942,12 @@ pub fn build_suggestions(
         if tab_of.contains_key(&key) && renamed.is_none() {
             continue;
         }
-        tab_of.insert(key.clone(), tab.id.clone());
-        if let Some(&at) = index.by_key.get(&key)
+        let listed_at = index.by_key.get(&key).copied();
+        tab_of.insert(key, tab.id);
+        if let Some(at) = listed_at
             && renamed.is_none()
         {
-            page_tabs.push((at, tab.id.clone()));
+            page_tabs.push((at, tab.id));
             continue;
         }
         let mut c = Candidate::new(tab.url, renamed.unwrap_or(tab.title), tab.favicon);
@@ -952,7 +955,7 @@ pub fn build_suggestions(
             c.title_lower = format!("{}\n{}", name.to_lowercase(), tab.title.to_lowercase());
             c.title_words = words_of(&c.title_lower);
             c.renamed = true;
-            if let Some(&at) = index.by_key.get(&key) {
+            if let Some(at) = listed_at {
                 let listed = &index.pages[at];
                 c.visits = listed.visits;
                 c.visit_score = listed.visit_score;
@@ -1015,7 +1018,7 @@ pub fn build_suggestions(
                 page_tab_cursor += 1;
             }
             if page_tab_cursor < page_tabs_len && page_tabs[page_tab_cursor].0 == page_idx {
-                Some(&page_tabs[page_tab_cursor].1)
+                Some(page_tabs[page_tab_cursor].1)
             } else {
                 None
             }
@@ -1050,7 +1053,8 @@ pub fn build_suggestions(
                         segment.folder = Some((s, c));
                     }
                     if c.visits > 0 {
-                        if !current && segment_counted_pages.insert(c.key.as_str()) {
+                        if !current && (!c.renamed || segment_counted_pages.insert(c.key.as_str()))
+                        {
                             segment.visits += u64::from(c.visits);
                         }
                         segment.top_s = segment.top_s.max(s);
@@ -1203,7 +1207,7 @@ pub fn build_suggestions(
         let key = page_key(&opened);
         let fragment = plain_fragment(&opened);
         let shown = if fragment.is_empty() {
-            let tab = tab_of.get(&key)?;
+            let &tab = tab_of.get(&key)?;
             tabs.iter().find(|t| *t.id == *tab)?
         } else {
             tabs.iter().find(|t| {

@@ -1067,6 +1067,16 @@ pub fn forget_window(window: &str) {
 }
 
 pub fn settle_target(state: &BrowserState, window: &str) -> Option<(u64, TabId)> {
+    if state.settings.tab_switcher_view != TabSwitcherView::Thumbnails {
+        PICTURE_WATCH.with(|watch| {
+            if let Some((seen, generation)) = watch.borrow_mut().get_mut(window)
+                && seen.take().is_some()
+            {
+                *generation += 1;
+            }
+        });
+        return None;
+    }
     let tab = state.active_tab(window)?;
     let loading = tab.live.loading;
     let seen = (tab.id.clone(), tab.url.clone(), loading);

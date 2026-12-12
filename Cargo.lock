@@ -498,6 +498,7 @@ dependencies = [
  "ardia-sync-core",
  "ardia-theme",
  "ardia-update-core",
+ "hashbrown 0.17.2",
  "icu_normalizer",
  "icu_properties",
  "idna",

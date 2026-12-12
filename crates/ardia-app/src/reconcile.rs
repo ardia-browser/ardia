@@ -1843,7 +1843,18 @@ impl AppCoordinator {
             .window(listed.window_id.as_str())
             .is_some_and(|window| shown_tabs(&state, window).contains(tab));
         let keeps_hidden = crate::tab_lifecycle::keeps_hidden_page(listed);
-        if !shown && !keeps_hidden {
+        let reloading_restore = listed.page.kind == PageKind::Idle
+            && listed.live.navigation.is_none()
+            && !url.is_empty()
+            && !listed.live.peek
+            && self
+                .bridge
+                .lock()
+                .runtime(tab)
+                .engine
+                .pending_restore
+                .is_some();
+        if (!shown || reloading_restore) && !keeps_hidden {
             if url.is_empty() || listed.live.peek {
                 return;
             }
@@ -2501,6 +2512,19 @@ impl AppCoordinator {
         {
             return false;
         }
+        let hidden = state
+            .window(listed.window_id.as_str())
+            .is_none_or(|window| !shown_tabs(&state, window).contains(tab));
+        if hidden && listed.page.kind == PageKind::Idle && listed.live.navigation.is_none() {
+            let bridge = self.bridge.lock();
+            let mounted = bridge
+                .mounted_viewports
+                .get(&listed.window_id)
+                .is_some_and(|tabs| tabs.contains(tab));
+            if !mounted && !bridge.hard_reload_on_bind(tab) {
+                return false;
+            }
+        }
         let (Some(engine_window), Some(profile)) = (
             self.engine_window(&listed.window_id),
             self.engine_profile(&listed.profile_id),
@@ -2593,9 +2617,6 @@ impl AppCoordinator {
         };
         if let Some(engine_tab) = engine_tab {
             self.bind_tab(tab, engine_tab, &listed.window_id);
-            let hidden = state
-                .window(listed.window_id.as_str())
-                .is_none_or(|window| !shown_tabs(&state, window).contains(tab));
             if hidden {
                 let _ = engine.note_shown(engine_tab, false);
                 self.park_hidden_page(

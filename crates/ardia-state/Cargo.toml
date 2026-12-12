@@ -21,6 +21,7 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 unicode-script = "0.5.9"
 parking_lot.workspace = true
+hashbrown = { version = "0.17", default-features = false }
 indexmap = { version = "2", features = ["serde"] }
 sha2.workspace = true
 

@@ -134,6 +134,40 @@ and mode (`scripts/agent/config-matrix`), and a hidden instance is driven throug
 harnesses (`apps/browser/scripts/*-test.mjs`, the ArdiaCore acceptance run) were deleted with it; git history keeps
 them.
 
+### Desktop state benchmarks and models
+
+Measure history writes through `BrowserStore::dispatch_at` with earlier snapshots alive. Timing only
+`History::record_visit` on an unshared value hides the copy cost of a real title update. Alternate the
+same test binary source on the base and candidate builds, with one timing run at a time.
+
+```sh
+ARDIA_RUNTIME_BENCH=1 scripts/agent/run --local -- cargo test --release -p ardia-state --test hot_path_scale bench_history_store_snapshots -- --nocapture
+ARDIA_RUNTIME_BENCH=1 scripts/agent/run --local -- cargo test --release -p ardia-state --test tab_membership tab_membership_scale -- --nocapture
+z3 crates/ardia-state/tests/previously_active.smt2
+z3 crates/ardia-ui/tests/store_link.smt2
+z3 crates/ardia-app/tests/renderer_sleep.smt2
+```
+
+The Rust suite checks five-step history traces against an ordered map and bounded tab-close sequences
+against the list-based selection rule. Z3 should return `unsat` for the separate model of candidate ranking.
+It checks pairwise equivalence and associativity for arbitrary timestamps. Candidate filtering, window order
+and special cases such as splits stay covered by the Rust tests.
+
+The store link model should return `unsat` twice. While the receiver is live, each pending batch has
+exactly one wake being sent, queued or received. Merging preserves the latest snapshot by revision,
+including ties, and combines topics and progress flags independently of grouping. The Rust tests
+exercise ID ordering, snapshot release, reentrant delivery and receiver shutdown.
+
+The renderer sleep model should return `unsat` twice. It checks the four-request budget, that
+fast follow-ups require progress and a backlog, and that a retry keeps its place between tabs
+already waiting and later arrivals. The Rust lifecycle tests exercise real planning with a
+mock engine. Measure group duplication with both idle and loaded sources. Count actual Chromium
+processes, confirm only the selected copy opens, and measure its first paint separately.
+
+Chromium reports each task group's process footprint on every task in that group. The legacy
+`perf_memory.total_mb` adds task rows, so shared renderers can inflate the total. Use the native
+benchmark's process tree footprint for before-and-after memory measurements.
+
 ## Test instances
 
 Launch the Mac app hidden with `open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=<dir> <app>`, or a script

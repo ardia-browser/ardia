@@ -188,3 +188,40 @@ fn tab_above_at_bottom_of_collapsed_group_skips_hidden_siblings() {
     );
     let _ = (a, b);
 }
+
+#[test]
+fn tab_below_several_closed_tabs_picks_from_below_the_bottommost() {
+    let (mut w, win, blank) = world(AfterClosingTab::TabBelow);
+    let a = w.open_tab(&win, "https://a.example/");
+    let between = w.open_tab(&win, "https://between.example/");
+    let b = w.open_tab(&win, "https://b.example/");
+    let below = w.open_tab(&win, "https://below.example/");
+    assert_eq!(
+        w.order(&win),
+        vec![blank, a.clone(), between, b.clone(), below.clone()]
+    );
+
+    w.act(Action::ActivateTab { tab: a.clone() });
+    w.close(&[&a, &b]);
+
+    assert_eq!(w.active(&win), below);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn tab_above_several_closed_tabs_picks_from_above_the_topmost() {
+    let (mut w, win, blank) = world(AfterClosingTab::TabAbove);
+    let a = w.open_tab(&win, "https://a.example/");
+    let between = w.open_tab(&win, "https://between.example/");
+    let b = w.open_tab(&win, "https://b.example/");
+    assert_eq!(
+        w.order(&win),
+        vec![blank.clone(), a.clone(), between, b.clone()]
+    );
+
+    w.act(Action::ActivateTab { tab: b.clone() });
+    w.close(&[&a, &b]);
+
+    assert_eq!(w.active(&win), blank);
+    check_invariants(&w.state);
+}

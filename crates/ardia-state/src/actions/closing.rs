@@ -173,7 +173,17 @@ impl Tx<'_> {
                     .collect();
                 if open.is_empty() { left.clone() } else { open }
             };
-        let at = order.iter().position(|t| *t == closed).unwrap_or(0);
+        let closed_at = order.iter().position(|t| *t == closed).unwrap_or(0);
+        let closing = order
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| gone.contains(**t))
+            .map(|(place, _)| place);
+        let at = match self.s.settings.after_closing_tab {
+            AfterClosingTab::TabAbove => closing.fold(closed_at, usize::min),
+            AfterClosingTab::TabBelow => closing.fold(closed_at, usize::max),
+            AfterClosingTab::PreviouslyActive => closed_at,
+        };
         let first_at: Option<HashMap<&TabId, usize>> = (pool.len() > FEW_CANDIDATES).then(|| {
             let mut first_at = HashMap::with_capacity(order.len());
             for (place, t) in order.iter().enumerate() {

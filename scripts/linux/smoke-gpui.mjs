@@ -67,7 +67,8 @@ Options:
   --record               film the run to an MP4 beside smoke-gpui.md, 30 fps 4:2:0 H.264: wayland-smoke.mp4 from
                          wf-recorder on sway's output with --wayland (-D, since a damage-driven wf-recorder hangs on
                          SIGINT while the screen is still), x11-smoke.mp4 from ffmpeg x11grab on the X display
-                         otherwise; it stops the recorder with SIGINT before quit so the MP4 is finalized, and fails
+                         otherwise; it drives Ardia only once the recorder has opened the MP4 (failing if it hasn't
+                         within 10 s), stops the recorder with SIGINT before quit so the MP4 is finalized, and fails
                          unless the file holds its ftyp, mdat and moov atoms; recorder.log keeps what it printed
   --compositor           run on a compositing display (composited-start): reuse the compositing manager that owns
                          _NET_WM_CM_S<default screen> or start xcompmgr and wait for it, so Chromium sees a

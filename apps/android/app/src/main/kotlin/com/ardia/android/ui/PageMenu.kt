@@ -330,12 +330,7 @@ fun PageRequestDialog(request: PageRequest, onChooseFiles: (PageRequest) -> Unit
                 dismissButton = { TextButton(onClick = request::dismiss) { Text("Cancel") } },
             )
         }
-        is PageRequest.Kind.Permission -> AlertDialog(
-            onDismissRequest = request::dismiss,
-            title = { Text(title) },
-            confirmButton = { TextButton(onClick = { request.answer(PageRequest.Answer.Accepted) }) { Text("Allow") } },
-            dismissButton = { TextButton(onClick = request::dismiss) { Text("Don’t Allow") } },
-        )
+        is PageRequest.Kind.Permission -> SitePermissionPrompt(request, kind.permission, title)
         is PageRequest.Kind.OpenExternal -> AlertDialog(
             onDismissRequest = request::dismiss,
             title = { Text(title) },

@@ -310,6 +310,7 @@ internal fun SiteSettingsPane(browser: Browser) {
             leading = { SymbolTile(ArdiaSymbols.platterFilledBottomAndArrowDownIphone, SettingsTint.bottomBar) },
         ) { browser.store.setFlag(SettingKey.COLLAPSE_BOTTOM_BAR, it) }
     }
+    SitePermissionsGroup(browser.sitePermissions)
 }
 
 @Composable

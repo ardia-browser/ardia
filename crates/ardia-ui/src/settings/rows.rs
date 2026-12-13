@@ -655,6 +655,12 @@ pub const COMMAND_BAR_PLACES: Cards = &[
     ),
 ];
 const ADDRESS_BAR_BUTTONS: Options = &[("hover", "Show on hover"), ("always", "Always show")];
+const ADDRESS_BAR_ACTION: Options = &[
+    ("copyLink", "Copy Link"),
+    ("bookmark", "Bookmark"),
+    ("share", "Share"),
+    ("findOnPage", "Find on Page"),
+];
 const MINIMALISM_PINNED_ICONS: Options = &[("letters", "Letters"), ("logos", "Site Logos")];
 pub const BOOKMARKS_BAR: Options = &[
     ("always", "Always"),
@@ -1080,6 +1086,9 @@ pub const ROWS: &[Row] = &[
     row("appearance.addressBarButtons", Appearance, "Toolbar", "Address bar buttons", Popup("addressBarButtons", ADDRESS_BAR_BUTTONS))
         .explains("Show on hover hides them until you point at the address bar.")
         .keys("hover always show always visible site controls split view bookmark copy url buttons icons extensions pinned extensions clean arc url bar location bar"),
+    row("appearance.addressBarAction", Appearance, "Toolbar", "Address bar button", Popup("addressBarAction", ADDRESS_BAR_ACTION))
+        .explains("What the trailing page action in the address bar does.")
+        .keys("address bar button page action bookmark copy url share find on page find in page star copy link pick choose picker arc url bar location bar"),
     row("appearance.minimalismMode", Appearance, "Toolbar", "Minimalism mode", Toggle("minimalismMode"))
         .explains("Just tabs and the page, no toolbar. ⌃⌘M toggles it.")
         .keys("minimal minimalism minimalist clean compact zen simple distraction free no toolbar hide toolbar search browser quiet focus"),

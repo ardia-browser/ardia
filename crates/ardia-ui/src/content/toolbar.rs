@@ -614,28 +614,63 @@ fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
             .chain([Msg::command(command)])
             .collect::<Vec<_>>()
     };
-    if c.state.settings.show_bookmarks {
-        let bookmarked = crate::bookmarks_bar::tab_is_bookmarked(c.state, tab);
-        bar.field(
-            "url-bookmark",
-            if bookmarked {
-                Icon::BookmarkFill
-            } else {
-                Icon::Bookmark
-            },
-            crate::content::find_bar::with_shortcut(
+    let settings = &c.state.settings;
+    let action = match (
+        settings.address_bar_action,
+        settings.show_bookmarks,
+        crate::site::model::site_origin(&tab.url).is_some(),
+    ) {
+        (ardia_state::settings::AddressBarAction::Bookmark, true, _) => {
+            ardia_state::settings::AddressBarAction::Bookmark
+        }
+        (ardia_state::settings::AddressBarAction::Share, _, true) => {
+            ardia_state::settings::AddressBarAction::Share
+        }
+        (ardia_state::settings::AddressBarAction::FindOnPage, _, true) => {
+            ardia_state::settings::AddressBarAction::FindOnPage
+        }
+        _ => ardia_state::settings::AddressBarAction::CopyLink,
+    };
+    match action {
+        ardia_state::settings::AddressBarAction::Bookmark => {
+            let bookmarked = crate::bookmarks_bar::tab_is_bookmarked(c.state, tab);
+            bar.field(
+                "url-bookmark",
                 if bookmarked {
-                    "Edit Bookmark"
+                    Icon::BookmarkFill
                 } else {
-                    "Bookmark This Page"
+                    Icon::Bookmark
                 },
-                crate::keybindings::hint(c.state, "bookmarkPage"),
+                crate::content::find_bar::with_shortcut(
+                    if bookmarked {
+                        "Edit Bookmark"
+                    } else {
+                        "Bookmark This Page"
+                    },
+                    crate::keybindings::hint(c.state, "bookmarkPage"),
+                ),
+                false,
+                on_this_tab("bookmarkPage"),
+            )
+        }
+        ardia_state::settings::AddressBarAction::Share => bar.field(
+            "url-share",
+            Icon::Share,
+            SharedString::new_static("Share…"),
+            false,
+            vec![Msg::Share(tab.id.clone())],
+        ),
+        ardia_state::settings::AddressBarAction::FindOnPage => bar.field(
+            "url-find",
+            Icon::Search,
+            crate::content::find_bar::with_shortcut(
+                "Find on Page",
+                crate::keybindings::hint(c.state, "findInPage"),
             ),
             false,
-            on_this_tab("bookmarkPage"),
-        )
-    } else {
-        bar.field(
+            vec![Msg::Find(crate::msg::FindMsg::Open)],
+        ),
+        ardia_state::settings::AddressBarAction::CopyLink => bar.field(
             "url-copy",
             Icon::Link,
             crate::content::find_bar::with_shortcut(
@@ -644,7 +679,7 @@ fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
             ),
             false,
             on_this_tab("copyUrl"),
-        )
+        ),
     }
 }
 

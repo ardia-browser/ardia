@@ -299,7 +299,11 @@ fn bookmark_page_shows_the_added_dialog(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_toolbar_star_opens_the_bookmark_dialog_to_add_and_to_edit(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    for (key, value) in [("addressBar", "toolbar"), ("addressBarButtons", "always")] {
+    for (key, value) in [
+        ("addressBar", "toolbar"),
+        ("addressBarButtons", "always"),
+        ("addressBarAction", "bookmark"),
+    ] {
         browser.act(
             cx,
             Action::UpdateSettings {
@@ -370,7 +374,9 @@ fn the_star_on_an_inactive_split_pane_bookmarks_that_pane(cx: &mut TestAppContex
     browser.act(
         cx,
         Action::UpdateSettings {
-            patch: SettingsPatch::new().set("addressBarButtons", "always"),
+            patch: SettingsPatch::new()
+                .set("addressBarButtons", "always")
+                .set("addressBarAction", "bookmark"),
             from_sync: false,
         },
     );
@@ -454,6 +460,7 @@ fn toolbar_star() -> SettingsPatch {
     SettingsPatch::new()
         .set("addressBar", "toolbar")
         .set("addressBarButtons", "always")
+        .set("addressBarAction", "bookmark")
 }
 
 fn run_layer_command(
@@ -704,7 +711,9 @@ fn minimalism_split_panes_hang_the_dialog_from_their_own_top_with_no_toolbar(
 fn a_sidebar_field_split_hangs_the_dialog_under_the_field_for_every_pane(cx: &mut TestAppContext) {
     let (browser, placed) = bookmark_each_stacked_pane(
         cx,
-        SettingsPatch::new().set("addressBar", "sidebar"),
+        SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("addressBarAction", "bookmark"),
         "address field in the sidebar",
     );
     let field = browser
@@ -762,13 +771,46 @@ fn star_opens_the_dialog_under_the_field(
 }
 
 #[gpui::test]
+fn the_address_bar_action_picks_the_sidebar_fields_page_button(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("addressBar", "sidebar")
+                .set("addressBarButtons", "always"),
+            from_sync: false,
+        },
+    );
+    let _tab = browser.new_tab(cx, "https://example.com");
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "field-copy").is_some(),
+        "the default action is Copy Link"
+    );
+    assert!(browser.bounds(cx, "field-bookmark").is_none());
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("addressBarAction", "bookmark"),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "field-bookmark").is_some());
+    assert!(browser.bounds(cx, "field-copy").is_none());
+}
+
+#[gpui::test]
 fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestAppContext) {
     use crate::sidebar::motion_clock;
     let browser = Browser::open(cx);
     browser.act(
         cx,
         Action::UpdateSettings {
-            patch: SettingsPatch::new().set("addressBar", "sidebar"),
+            patch: SettingsPatch::new()
+                .set("addressBar", "sidebar")
+                .set("addressBarAction", "bookmark"),
             from_sync: false,
         },
     );

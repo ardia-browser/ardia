@@ -96,6 +96,10 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   when macOS is set to show scroll bars Always)
   and `bookmarksImportDismissed` have no row in Settings. They keep a choice made in 0.2.46, whose Settings had
   them (the last as `hideBookmarksBarImport`); this file is the way to change them now.
+- `addressBarAction` (`"copyLink"` by default, or `"bookmark"`, `"share"`, `"findOnPage"`) is Settings ›
+  Appearance › Toolbar › Address bar button: what the trailing page action in the address bar does.
+  `bookmark` falls back to Copy Link when `showBookmarks` is false; `share` and `findOnPage` fall back
+  to Copy Link on pages with no site origin. Both layouts (toolbar and sidebar address bar) follow it.
 - Unknown keys inside `settings` are reported and ignored. Other top-level keys are ignored.
 
 ### Address bar providers

@@ -16,10 +16,13 @@ function demoWasmProxy() {
   const attach = (middlewares) => {
     if (!wasmName || !expectedIntegrity) return;
     middlewares.use(async (req, res, next) => {
-      const [path, query = ""] = (req.url ?? "").split("?");
+      const rawUrl = req.url ?? "";
+      const qAt = rawUrl.indexOf("?");
+      const path = qAt >= 0 ? rawUrl.slice(0, qAt) : rawUrl;
+      const query = qAt >= 0 ? rawUrl.slice(qAt) : "";
       if (path === "/demo") {
         res.statusCode = 302;
-        res.setHeader("Location", query ? `/demo/?${query}` : "/demo/");
+        res.setHeader("Location", `/demo/${query}`);
         res.end();
         return;
       }
@@ -68,7 +71,6 @@ function demoWasmProxy() {
   return {
     name: "ardia:demo-wasm-proxy",
     configureServer: (server) => attach(server.middlewares),
-    configurePreviewServer: (server) => attach(server.middlewares),
   };
 }
 

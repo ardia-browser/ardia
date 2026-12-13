@@ -1241,3 +1241,17 @@ Designed, not built in this round, each in its own file under `state/automation/
   menu's checked state in `DescribeMenu` (`ac_context_menu.mm` reports enabled and visible only); the tab and window that
   showed a live context menu or a `<select>` popup, passed with it, so those can become socket-visible; the color popup
   hook above.
+
+## Optional group activity
+
+An external program can create a group with `ardia groups create --unpinned --name NAME --url URL --json` and read `results[0].group` and `results[0].tabs`. On a normal window's group, call `groups.activity` with the group ID in `group`, a fresh `session` matching `[A-Za-z0-9._-]{1,64}`, and an `op`.
+
+| Operation | Additional fields | Effect |
+| --- | --- | --- |
+| start | plan (1–2048 characters) | Attach an in-memory activity and highlight the group until work ends. |
+| step | tab (current member ID), action (1–240 characters) | Append a plain text action. The most recent 64 are retained. |
+| status | | Read the current state. |
+| finish | | Mark working activity complete. |
+| stop | | Mark working activity stopped. |
+
+The reply contains `status` with one of `working`, `complete`, `stopped` or `dismissed`. Only continue work while the reply says `working`. Check before each action and while waiting. Stop on errors, including removal of the group. Cancellation is cooperative. The browser cannot terminate an arbitrary external program. An existing activity must be dismissed before starting another in the same group. The browser holds up to 32 group activities.

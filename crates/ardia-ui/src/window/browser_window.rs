@@ -487,6 +487,7 @@ impl BrowserWindowView {
                 | HostTopics::PLUGINS
                 | HostTopics::SITE
                 | HostTopics::UPDATES
+                | HostTopics::GROUP_ACTIVITY
                 | HostTopics::PICTURES
                 | HostTopics::MENU_CLOSED
                 | HostTopics::MENU_BAR
@@ -844,6 +845,7 @@ impl BrowserWindowView {
         let retired_pictures =
             topics.contains(HostTopics::PICTURES) && self.host.has_retired_tab_pictures();
         if !switcher_open
+            && self.ui.activity_page.is_none()
             && !retired_pictures
             && !topics.intersects(HostTopics::ALL.without(switcher_only))
         {
@@ -996,6 +998,16 @@ impl BrowserWindowView {
             .state
             .active_tab(self.window_id.as_str())
             .map(|tab| (tab.id.clone(), tab.url.clone()));
+        if let Some(id) = &self.ui.activity_page
+            && (next.group(id.as_str()).is_none()
+                || self
+                    .state
+                    .active_tab(self.window_id.as_str())
+                    .map(|t| &t.id)
+                    != next.active_tab(self.window_id.as_str()).map(|t| &t.id))
+        {
+            self.ui.activity_page = None;
+        }
         let changed = !Arc::ptr_eq(&next, &self.state);
         let library_only = changed && self.state.same_apart_from_library(&next);
         let tab_details_only =
@@ -1539,6 +1551,45 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match &msg {
+            Msg::ActivityPage(id) => {
+                self.ui.activity_page = id.clone();
+                if let Some(group) = id.as_ref().and_then(|id| self.state.group(id.as_str())) {
+                    window.focus(&self.focus, cx);
+                    for tab in group.tab_ids.iter().take(32) {
+                        self.host.remember_tab_picture(tab);
+                    }
+                } else {
+                    self.refocus_page(window, cx);
+                }
+                cx.notify();
+                return;
+            }
+            Msg::EndActivity(id, session, command) => {
+                use crate::group_activity::ActivityControl;
+                self.host
+                    .end_activity(id, session, *command == ActivityControl::Dismiss);
+                if *command != ActivityControl::Stop {
+                    self.ui.activity_page = None;
+                }
+                if *command == ActivityControl::TakeOver
+                    && let Some(tab) = self
+                        .state
+                        .group(id.as_str())
+                        .and_then(|g| g.tab_ids.first())
+                        .cloned()
+                {
+                    self.handle(Msg::SwitchToTab(tab), window, cx);
+                }
+                if *command == ActivityControl::Dismiss {
+                    self.refocus_page(window, cx);
+                }
+                cx.notify();
+                return;
+            }
+            Msg::SwitchToTab(_) | Msg::PickTab { .. } => self.ui.activity_page = None,
+            _ => {}
+        }
         let msg = match msg {
             Msg::PeekChrome(pressed) => {
                 if self.peek_motion.motion().mid_gesture() {
@@ -3029,6 +3080,11 @@ impl BrowserWindowView {
             return;
         }
         if self.ui.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.ui.activity_page.take().is_some() {
+            self.refocus_page(window, cx);
             cx.notify();
             return;
         }
@@ -5875,6 +5931,9 @@ impl BrowserWindowView {
                 crate::primitives::hover_fill::note_overlay_closed(self.gpui_window);
         }
         let mut ui = self.ui.clone().with_scale(window);
+        if self.state.settings.cli_control {
+            ui.activities = self.host.group_activities();
+        }
         ui.zoom_bubble = self.site.zoom_bubble;
         ui.snapshot_epoch = window.scene_snapshot_epoch();
         ui.a11y_active = window.is_a11y_active();
@@ -6175,23 +6234,28 @@ impl BrowserWindowView {
                 this.children(docked_resize.map(&resize_handle))
                     .child(card_view)
                     .children(dock_elements)
-                    .child(crate::window::swipe_tracker::swipe_area(
-                        Arc::clone(&self.host),
-                        self.window_id.clone(),
-                        self.swipe_panes(page),
-                        self.page_content(
-                            &chrome,
-                            native_page,
-                            page_glide,
-                            &natives,
-                            page_slots.as_ref(),
-                            window,
-                        ),
-                    ))
-                    .children(frozen_bridge.map(|picture| {
-                        crate::window::frozen_page::bridge_layer(&chrome, page, picture)
-                    }))
-                    .children(capture_scene.map(|scene| self.capture_layer(&chrome, scene, cx)))
+                    .map(|this| {
+                        if let Some(activity) = crate::group_activity::page(&chrome) {
+                            return this.child(activity);
+                        }
+                        this.child(crate::window::swipe_tracker::swipe_area(
+                            Arc::clone(&self.host),
+                            self.window_id.clone(),
+                            self.swipe_panes(page),
+                            self.page_content(
+                                &chrome,
+                                native_page,
+                                page_glide,
+                                &natives,
+                                page_slots.as_ref(),
+                                window,
+                            ),
+                        ))
+                        .children(frozen_bridge.map(|picture| {
+                            crate::window::frozen_page::bridge_layer(&chrome, page, picture)
+                        }))
+                        .children(capture_scene.map(|scene| self.capture_layer(&chrome, scene, cx)))
+                    })
                     .children(crate::content::toolbar::floating_incognito_overlay(
                         &chrome, card,
                     ))

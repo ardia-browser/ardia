@@ -251,14 +251,8 @@ pub const CATALOG: &[MethodSpec] = &[
         },
         result: "{ ok }",
     },
-    MethodSpec {
-        name: "tabs.list",
-        area: "tabs",
-        mutates: false,
-        description: "Every tab the command may use, with its pin, group, split, page state and times.",
-        params: || json!({ "type": "object", "properties": { "window": { "type": "string" }, "profile": { "type": "string" } }, "additionalProperties": false }),
-        result: "[tab]",
-    },
+    crate::control_tabs::LIST,
+    crate::control_activity::METHOD,
     MethodSpec {
         name: "tabs.hold",
         area: "tabs",

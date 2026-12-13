@@ -932,6 +932,12 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn group_activities(&self) -> Option<Arc<crate::group_activity::Activities>> {
+        None
+    }
+
+    fn end_activity(&self, _group: &ardia_state::GroupId, _session: &str, _dismiss: bool) {}
+
     fn tab_picture(&self, _tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
         None
     }

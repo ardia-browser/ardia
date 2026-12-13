@@ -419,6 +419,7 @@ impl Bridge {
 
 #[derive(Default)]
 pub struct Bridge {
+    pub activities: Arc<ardia_ui::group_activity::Activities>,
     pub linux_page_holds: crate::linux_page_keys::PageHolds,
     pub path_pickers: crate::path_picker::PathPickers,
     pub windows: BiMap<WindowId, EngineWindowId>,
@@ -6269,6 +6270,15 @@ impl UiHost for AppCoordinator {
         tab_id: &TabId,
     ) -> Option<Arc<gpui::Image>> {
         self.frozen_picture_of_tab(tab_id)
+    }
+
+    fn group_activities(&self) -> Option<Arc<ardia_ui::group_activity::Activities>> {
+        let bridge = self.bridge.lock();
+        (!bridge.activities.is_empty()).then(|| bridge.activities.clone())
+    }
+
+    fn end_activity(&self, group: &ardia_state::GroupId, session: &str, dismiss: bool) {
+        self.end_group_activity(group, session, dismiss);
     }
 
     fn tab_picture(&self, tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {

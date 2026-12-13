@@ -250,7 +250,7 @@ pub(crate) fn group_title(label: SharedString, color: Hsla, size: f32, height: f
         )
 }
 
-fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
+fn title(c: &Chrome, group: &TabGroup, label: SharedString, disclosure: Option<Msg>) -> AnyElement {
     let color = group_title_color(c.look.dark, c.look.high_contrast);
     let mark = shared_mark(c, group);
     group_title(label, color, c.points(13.), c.points(18.))
@@ -283,10 +283,27 @@ fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
                     ),
             )
         })
-        .child(Chevron {
-            group: group.id.clone(),
-            open: !group.collapsed,
-            color: color.alpha(0.5),
+        .child({
+            let chevron = Chevron {
+                group: group.id.clone(),
+                open: !group.collapsed,
+                color: color.alpha(0.5),
+            };
+            if let Some(toggle) = disclosure {
+                let emit = c.emit.clone();
+                div()
+                    .id(row_id("activity-disclosure", group.id.as_str()))
+                    .a11y_button("Toggle group")
+                    .p(px(3.))
+                    .child(chevron)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        emit.send(toggle.clone(), window, cx);
+                    })
+                    .into_any_element()
+            } else {
+                chevron.into_any_element()
+            }
         })
         .into_any_element()
 }
@@ -543,11 +560,29 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
             crate::sidebar::drag::DropContext::new(c),
         )
     });
+    let activity = c.ui.activities.as_ref().and_then(|a| a.get(&group.id));
+    let disclosure = activity.map(|_| toggle.clone());
+    let click = if activity.is_some() {
+        Msg::ActivityPage(Some(group.id.clone()))
+    } else {
+        toggle
+    };
     group_header(row_id("group", group.id.as_str()))
+        .when(
+            activity.is_some_and(|a| a.phase == crate::group_activity::Phase::Working),
+            |row| {
+                row.bg(p.accent.alpha(0.09))
+                    .shadow(vec![crate::primitives::controls::shadow(
+                        p.accent.alpha(0.18),
+                        0.,
+                        10.,
+                    )])
+            },
+        )
         .a11y_button(label.clone())
         .aria_expanded(!collapsed)
         .debug_selector(|| "group-header".into())
-        .when(!renaming, |this| this.on_click(c.emit.click(toggle)))
+        .when(!renaming, |this| this.on_click(c.emit.click(click)))
         .when_some(
             drag_source,
             |this, (payload, ghost, members, height, drops)| {
@@ -689,7 +724,7 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
             WiggleTitle {
                 host: Arc::clone(c.host),
                 group: group.id.to_string(),
-                child: title(c, group, label),
+                child: title(c, group, label, disclosure),
             }
             .into_any_element()
         })

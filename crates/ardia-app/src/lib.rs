@@ -30,6 +30,7 @@ pub mod config_settings;
 pub mod config_theme;
 pub mod content_blocker;
 pub mod context_menu_share;
+mod control_activity;
 pub mod control_apply;
 pub mod control_apply_closes;
 pub mod control_approvals;

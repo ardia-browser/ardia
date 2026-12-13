@@ -49,6 +49,8 @@ pub enum RenameTarget {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
+    ActivityPage(Option<GroupId>),
+    EndActivity(GroupId, String, crate::group_activity::ActivityControl),
     Count(&'static str),
     CountBy(&'static str, u64),
     PeekChrome(Box<Msg>),

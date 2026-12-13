@@ -456,73 +456,25 @@ fn listed_closed(state: &BrowserState, window: &WindowId) -> Vec<Value> {
     rows.into_iter().map(|(_, row)| row).collect()
 }
 
-const UNTITLED_IN_OLD_CATALOG: [&str; 5] = [
-    "setAppearance",
-    "setTabLayout",
-    "selectTab",
-    "setBookmarksBar",
-    "sortTabs",
-];
+mod commands;
+#[cfg(test)]
+use commands::commands_listing;
+pub use commands::commands_listing_with;
 
-pub fn commands_listing() -> Value {
-    use ardia_state::commands::{COMMANDS, Scope};
-    Value::Array(
-        COMMANDS
-            .iter()
-            .filter(|spec| {
-                crate::control_methods::catalog_command(spec.command.id()).is_some()
-                    && crate::control_methods::decision(spec.command)
-                        == crate::control_methods::Decision::Run
-            })
-            .map(|spec| {
-                let variants: Option<Vec<&str>> = (!spec.variants.is_empty())
-                    .then(|| spec.variants.iter().map(|v| v.arg).collect());
-                json!({
-                    "id": spec.command.id(),
-                    "title": if UNTITLED_IN_OLD_CATALOG.contains(&spec.command.id()) { spec.command.id() } else { spec.title },
-                    "scope": match spec.scope {
-                        Scope::App => Value::Null,
-                        Scope::Window => json!("window"),
-                        Scope::Page => json!("page"),
-                    },
-                    "variants": variants,
-                })
-            })
-            .collect(),
-    )
-}
-
-pub fn commands_listing_with(plugins: &[crate::plugins::v3::commands::Declared]) -> Value {
-    let mut listed = commands_listing();
-    if let Value::Array(rows) = &mut listed {
-        rows.extend(plugins.iter().map(|declared| {
-            let shared = plugins
-                .iter()
-                .filter(|other| other.command == declared.command)
-                .count()
-                > 1
-                || crate::control_methods::catalog_command(&declared.command).is_some();
-            let id = if shared {
-                crate::plugins::v3::commands::qualified(&declared.plugin, &declared.command)
-            } else {
-                declared.command.clone()
-            };
-            json!({
-                "id": id,
-                "title": declared.title,
-                "scope": Value::Null,
-                "variants": Value::Null,
-                "plugin": declared.plugin,
-            })
-        }));
-    }
-    listed
-}
+pub const LIST: crate::control_protocol::MethodSpec = crate::control_protocol::MethodSpec {
+    name: "tabs.list",
+    area: "tabs",
+    mutates: false,
+    description: "Every tab the command may use, with its pin, group, split, page state and times.",
+    params: || json!({ "type": "object", "properties": { "window": { "type": "string" }, "profile": { "type": "string" } }, "additionalProperties": false }),
+    result: "[tab]",
+};
 
 const TAB_ONLY: &[Param] = &[param("tab", Ty::Text)];
 const WINDOW_ONLY: &[Param] = &[param("window", Ty::Text)];
 
 pub const TAB_METHOD_NAMES: &[&str] = &[
+    "groups.activity",
     "tabs.list",
     "tabs.hold",
     "tabs.consoleDelta",
@@ -641,6 +593,17 @@ impl AppCoordinator {
         params: &Value,
     ) -> Result<Value, ControlError> {
         let (takes, required): (&[Param], &[&str]) = match method {
+            "groups.activity" => (
+                &[
+                    param("group", Ty::Text),
+                    param("session", Ty::Session),
+                    param("op", Ty::Text),
+                    param("plan", Ty::Text),
+                    param("tab", Ty::Text),
+                    param("action", Ty::Text),
+                ],
+                &["group", "session", "op"],
+            ),
             "tabs.list" => (
                 &[param("window", Ty::Text), param("profile", Ty::Text)],
                 &[],
@@ -679,6 +642,9 @@ impl AppCoordinator {
         };
         if let Some(problem) = schema_problem(method, params, takes, required) {
             return Err(problem);
+        }
+        if method == "groups.activity" {
+            return self.control_activity(params);
         }
         let state = self.store().snapshot();
         let text = |key: &str| params.get(key).and_then(Value::as_str);

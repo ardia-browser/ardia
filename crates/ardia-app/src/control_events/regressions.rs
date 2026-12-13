@@ -821,3 +821,48 @@ fn top_app_popout_asks_once_even_when_the_hook_matches_both_urls() {
     assert_eq!(state.tabs[&tile].page.navigation(), Some(home));
     assert_eq!(f.decides().len(), 2, "one decision per pop-out attempt");
 }
+
+#[test]
+fn group_activity_requires_membership_and_cannot_resume_after_takeover() {
+    let _scope = ControlScope::isolated();
+    let f = Fixture::new("group-activity");
+    let tab = f.active_tab();
+    f.app
+        .dispatch_action(Action::CreateGroup {
+            tabs: vec![tab.clone()],
+            name: "Reading".into(),
+        })
+        .unwrap();
+    let group = f
+        .app
+        .store()
+        .snapshot()
+        .group_of(tab.as_str())
+        .unwrap()
+        .id
+        .clone();
+    let call = |op: &str, session: &str, member: &str| {
+        let params = json!({
+            "op": op, "session": session, "group": group.as_str(), "tab": member,
+            "plan": "Read the title", "action": "Reading"
+        });
+        f.app
+            .control_tabs_method(f.connection, "groups.activity", &params)
+    };
+    assert_eq!(call("start", "one", "").unwrap()["status"], "working");
+    assert!(call("start", "two", "").is_err());
+    assert!(call("step", "one", "missing").is_err());
+    assert_eq!(
+        call("step", "two", tab.as_str()).unwrap()["status"],
+        "dismissed"
+    );
+    assert_eq!(
+        call("step", "one", tab.as_str()).unwrap()["status"],
+        "working"
+    );
+    f.app.end_group_activity(&group, "one", false);
+    assert_eq!(call("finish", "one", "").unwrap()["status"], "stopped");
+    f.app.end_group_activity(&group, "one", true);
+    assert_eq!(call("status", "one", "").unwrap()["status"], "dismissed");
+    assert!(f.app.store().snapshot().group(group.as_str()).is_some());
+}

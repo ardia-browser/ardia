@@ -29,6 +29,7 @@ impl HostTopics {
     pub const PICTURES: HostTopics = HostTopics(1 << 10);
     pub const MENU_CLOSED: HostTopics = HostTopics(1 << 11);
     pub const MENU_BAR: HostTopics = HostTopics(1 << 12);
+    pub const GROUP_ACTIVITY: HostTopics = HostTopics(1 << 14);
     pub const PAGE_PRESSED: HostTopics = HostTopics(1 << 13);
     pub const ALL: HostTopics = HostTopics(u16::MAX);
 
@@ -971,11 +972,8 @@ impl SyncStatus {
 }
 
 fn units(count: Millis, unit: &str) -> String {
-    if count == 1 {
-        format!("1 {unit} ago")
-    } else {
-        format!("{count} {unit}s ago")
-    }
+    let suffix = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{suffix} ago")
 }
 
 pub fn ago(now: Millis, then: Millis) -> String {

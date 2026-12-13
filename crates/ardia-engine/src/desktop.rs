@@ -3983,7 +3983,7 @@ mod tests {
             .lock()
             .insert("host.info:".into(), json!({ "tabContainers": true }));
         container_tab(&engine, window, profile).unwrap();
-        futures::executor::block_on(engine.delete_container(profile, "ctr-test")).unwrap();
+        container_tab(&engine, window, profile).unwrap();
         assert_eq!(
             host.calls
                 .lock()
@@ -3998,6 +3998,14 @@ mod tests {
             engine.require_tab_containers(Some("ctr-test")),
             Err(EngineError::Unsupported(_))
         ));
+        assert_eq!(
+            host.calls
+                .lock()
+                .iter()
+                .filter(|(verb, _, _)| verb == "host.info")
+                .count(),
+            3
+        );
     }
 
     #[test]

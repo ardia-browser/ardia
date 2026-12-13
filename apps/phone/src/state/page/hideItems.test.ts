@@ -3,6 +3,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import {
   addHiddenFilters,
+  countHiddenItems,
   hiddenSelectorsForHost,
   hideItemsBarStacked,
   hidingFilter,
@@ -305,4 +306,10 @@ test("narrower skips detached selection history and falls back to a live child",
   const narrowed = run<{ selected: boolean; tag: string | null }>(pickerNarrowerScript());
   assert.equal(narrowed.selected, true);
   assert.equal(narrowed.tag, "span.second");
+});
+
+test("countHiddenItems deduplicates overlapping persisted and session selectors", () => {
+  assert.equal(countHiddenItems(["#banner", ".promo"], ["#banner", ".popup"]), 3);
+  assert.equal(countHiddenItems(["#banner"], ["#banner"]), 1);
+  assert.equal(countHiddenItems([], [".popup"]), 1);
 });

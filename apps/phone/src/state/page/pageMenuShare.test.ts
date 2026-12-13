@@ -806,3 +806,112 @@ test("session-only restore on a regular host retains selectors if DOM unhide fai
     dismissToast();
   }
 });
+
+test("hiding a selector matching an authored rule records session restore without modifying the authored rule", async () => {
+  const unhidCalls: string[] = [];
+  const ctx = loadActions({
+    os: "android",
+    sharesWithPrint: false,
+    myFilters: "example.com###banner",
+    blockersEnabled: false,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: ["#banner"] });
+      if (script.includes(".unhide(")) unhidCalls.push(script);
+      return "true";
+    },
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(ctx.savedFilters, []);
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: ctx.tab.url, selectors: ["#banner"] });
+
+    ctx.actions.showHiddenItems();
+    await flush();
+    assert.equal(unhidCalls.length, 1);
+    assert.equal(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], undefined);
+    assert.deepEqual(ctx.savedFilters, []);
+  } finally {
+    dismissToast();
+  }
+});
+
+test("delayed hide failure or restore from a previous page never overwrites or clears the current page session record", async () => {
+  let releaseOldSave!: () => void;
+  let saveCalls = 0;
+  const ctx = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [saveCalls === 0 ? ".old" : ".local"] });
+      return "true";
+    },
+    onSaveFilters: async () => {
+      saveCalls++;
+      if (saveCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseOldSave = resolve;
+        });
+        return null;
+      }
+      return { ruleCount: 0, skippedCount: 0 };
+    },
+  });
+  try {
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+
+    ctx.navigate("http://localhost:3000/next");
+    ctx.actions.startHidingItems();
+    await flush();
+    ctx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: "http://localhost:3000/next", selectors: [".local"] });
+
+    releaseOldSave();
+    await flush();
+    await flush();
+    assert.deepEqual(ctx.pageUiStore.getState().sessionHidden[ctx.tab.id], { url: "http://localhost:3000/next", selectors: [".local"] });
+  } finally {
+    dismissToast();
+  }
+
+  let releaseOldRestore!: () => void;
+  const restoreCtx = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    myFilters: hideItems.addHiddenFilters("", "example.com", [".old"]).text,
+    evaluate: async (_id, script) => {
+      if (script.endsWith(".done()")) return JSON.stringify({ hidden: [".local"] });
+      return "true";
+    },
+    onSaveFilters: async () => {
+      await new Promise<void>((resolve) => {
+        releaseOldRestore = resolve;
+      });
+      return { ruleCount: 0, skippedCount: 0 };
+    },
+  });
+  try {
+    restoreCtx.actions.showHiddenItems();
+    await flush();
+
+    restoreCtx.navigate("http://localhost:3000/next");
+    restoreCtx.actions.startHidingItems();
+    await flush();
+    restoreCtx.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(restoreCtx.pageUiStore.getState().sessionHidden[restoreCtx.tab.id], { url: "http://localhost:3000/next", selectors: [".local"] });
+
+    releaseOldRestore();
+    await flush();
+    await flush();
+    assert.deepEqual(restoreCtx.pageUiStore.getState().sessionHidden[restoreCtx.tab.id], { url: "http://localhost:3000/next", selectors: [".local"] });
+  } finally {
+    dismissToast();
+  }
+});

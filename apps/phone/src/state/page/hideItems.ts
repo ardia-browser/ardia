@@ -139,6 +139,10 @@ export function hiddenSelectorsForHost(myFilters: string, host: string | null | 
   return found;
 }
 
+export function countHiddenItems(persisted: readonly string[], session: readonly string[]): number {
+  return new Set([...persisted, ...session]).size;
+}
+
 export type AddHiddenFiltersResult = {
   text: string;
   added: number;

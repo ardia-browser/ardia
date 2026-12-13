@@ -20,6 +20,7 @@ import { isSyncableUrl, type BrowserTab } from "../tabs/tabModels";
 import { findTab } from "../tabs/tabsState";
 import {
   addHiddenFilters,
+  hiddenSelectorsForHost,
   maxSelectorLengthForHost,
   pickerCancelScript,
   pickerDoneScript,
@@ -765,10 +766,15 @@ function serializeMyFilters<T>(run: () => Promise<T>): Promise<T> {
   return next;
 }
 
+function isCurrentDocument(tabId: string, baseUrl: string): boolean {
+  const live = findTab(currentTabs(), tabId);
+  return Boolean(live && stripFragment(tabUrl(live)) === baseUrl);
+}
+
 function recordSessionHidden(tabId: string, url: string, selectors: readonly string[]) {
   if (!selectors.length) return;
   const baseUrl = stripFragment(url);
-  if (!baseUrl) return;
+  if (!baseUrl || !isCurrentDocument(tabId, baseUrl)) return;
   const current = pageUi().sessionHidden ?? {};
   const existing = current[tabId];
   const base = existing && existing.url === baseUrl ? existing.selectors : [];
@@ -776,9 +782,10 @@ function recordSessionHidden(tabId: string, url: string, selectors: readonly str
   usePageUi.setState({ sessionHidden: { ...current, [tabId]: { url: baseUrl, selectors: merged } } });
 }
 
-function clearSessionHidden(tabId: string) {
+function clearSessionHidden(tabId: string, expectedUrl?: string) {
   const current = pageUi().sessionHidden;
   if (!current || !(tabId in current)) return;
+  if (expectedUrl !== undefined && current[tabId]?.url !== expectedUrl) return;
   const next = { ...current };
   delete next[tabId];
   usePageUi.setState({ sessionHidden: next });
@@ -933,6 +940,9 @@ export function finishHidingItems() {
           }
           countUsage("hide_items_saved");
         }
+        const owned = new Set(hiddenSelectorsForHost(text, host));
+        const unowned = hidden.filter((selector) => !owned.has(selector));
+        if (unowned.length > 0 && url) recordSessionHidden(id, url, unowned);
         const count = added + existing;
         const blockersEnabled = url ? await settled(() => blocking.isEnabledForSite(url, false), true) : true;
         haptic("success");
@@ -1004,7 +1014,7 @@ export function showHiddenItems() {
         showToast({ title: "Couldn’t Show Hidden Items", icon: "warning", outcome: "error" });
         return;
       }
-      clearSessionHidden(tab.id);
+      clearSessionHidden(tab.id, baseUrl);
       if (!tab.isPrivate) countUsage("hide_items_restored");
       haptic("success");
       showToast({ title: sessionSelectors.length === 1 ? "Showed 1 Hidden Item" : `Showed ${sessionSelectors.length} Hidden Items`, icon: "checkmark" });
@@ -1019,7 +1029,7 @@ export function showHiddenItems() {
         if (latestSession.length > 0) {
           const unhid = await evaluatePicker<boolean>(tab.id, pickerUnhideScript(latestSession));
           if (unhid === true) {
-            clearSessionHidden(tab.id);
+            clearSessionHidden(tab.id, baseUrl);
             countUsage("hide_items_restored");
             haptic("success");
             showToast({ title: latestSession.length === 1 ? "Showed 1 Hidden Item" : `Showed ${latestSession.length} Hidden Items`, icon: "checkmark" });
@@ -1044,7 +1054,7 @@ export function showHiddenItems() {
       const now = findTab(currentTabs(), tab.id);
       if (removedSelectors.length === 0) {
         if (!now || stripFragment(tabUrl(now)) !== baseUrl) {
-          clearSessionHidden(tab.id);
+          clearSessionHidden(tab.id, baseUrl);
           return;
         }
         const unhid = await evaluatePicker<boolean>(tab.id, pickerUnhideScript(restored));
@@ -1053,9 +1063,9 @@ export function showHiddenItems() {
           showToast({ title: "Couldn’t Show Hidden Items", icon: "warning", outcome: "error" });
           return;
         }
-        clearSessionHidden(tab.id);
+        clearSessionHidden(tab.id, baseUrl);
       } else {
-        clearSessionHidden(tab.id);
+        clearSessionHidden(tab.id, baseUrl);
         if (now && stripFragment(tabUrl(now)) === baseUrl) {
           await evaluatePicker(tab.id, pickerUnhideScript(restored));
           const after = findTab(currentTabs(), tab.id);

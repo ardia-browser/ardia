@@ -1156,15 +1156,6 @@ jobs:
           path: dist/${{ inputs.version }}/linux-arm64
       - if: inputs.linux && needs.linux-arm64-sign.result != 'success'
         run: echo "::warning::Linux arm64 build or signing failed. This release has no Linux arm64 packages."
-      - name: Generate one Arch source package for both CPUs
-        if: needs.linux.result == 'success' && needs.linux-arm64-sign.result == 'success'
-        run: |
-          set -euo pipefail
-          dir="dist/$VERSION/linux"
-          scripts/linux/arch/update-pkgbuild.sh "$VERSION" --package "$dir/Ardia-$VERSION-linux-x64.tar.xz" --arm64-package "dist/$VERSION/linux-arm64/Ardia-$VERSION-linux-arm64.tar.xz" --out "$RUNNER_TEMP/ardia-bin"
-          cd "$dir"
-          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -C "$RUNNER_TEMP" -cf - ardia-bin | gzip -n -9 > "ardia-bin-$VERSION.src.tar.gz"
-          sha256sum "ardia-bin-$VERSION.src.tar.gz" > "ardia-bin-$VERSION.src.tar.gz.sha256"
       - name: Linux assets
         if: needs.linux.result != 'success'
         env:
@@ -1215,6 +1206,17 @@ jobs:
             echo "::warning::$reason, so v$VERSION ships without the .rpm rather than unsigned: sign it with scripts/linux/rpm/sign-release.sh and upload it, its .sha256 and, for a stable, its ardia-rpm-repodata-* files by hand"
             echo "- Linux: the .rpm is left out ($reason)" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Generate one Arch source package for both CPUs
+        if: needs.linux.result == 'success' && needs.linux-arm64-sign.result == 'success'
+        run: |
+          set -euo pipefail
+          dir="dist/$VERSION/linux"
+          scripts/linux/arch/update-pkgbuild.sh "$VERSION" --package "$dir/Ardia-$VERSION-linux-x64.tar.xz" --arm64-package "dist/$VERSION/linux-arm64/Ardia-$VERSION-linux-arm64.tar.xz" --out "$RUNNER_TEMP/ardia-bin"
+          cd "$dir"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -C "$RUNNER_TEMP" -cf - ardia-bin | gzip -n -9 > "ardia-bin-$VERSION.src.tar.gz"
+          sha256sum "ardia-bin-$VERSION.src.tar.gz" > "ardia-bin-$VERSION.src.tar.gz.sha256"
+          sed -i '/^arch /d' provenance.txt
+          sed 's/^/arch /' "ardia-bin-$VERSION.src.tar.gz.sha256" >> provenance.txt
       - name: gpg, to check a carried rpm repository's signature
         continue-on-error: true
         run: command -v gpg >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg; }

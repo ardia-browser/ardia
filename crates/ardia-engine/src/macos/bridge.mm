@@ -1752,6 +1752,10 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
   return ardia_answers::MenuItems(Answer(@{@"question" : @"contextMenuItems", @"tab" : @(TabIdent(tab)), @"on" : @"page", @"value" : url ?: @""}));
 }
 
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)tab:(ArdiaCoreTab *)tab contextMenuItemsForImage:(NSString *)url {
+  return ardia_answers::MenuItems(Answer(@{@"question" : @"contextMenuItems", @"tab" : @(TabIdent(tab)), @"on" : @"image", @"value" : url ?: @""}));
+}
+
 - (void)tab:(ArdiaCoreTab *)tab
     contextMenuCommand:(NSString *)itemId
                   text:(NSString *)selection

@@ -262,6 +262,32 @@ class ACContextMenu : public RenderViewContextMenuMacCocoa {
     }
   }
 
+  void AddImageItems() {
+    const content::ContextMenuParams& page = params();
+    ArdiaCoreTab* tab = TabOf(source_web_contents_);
+    id<ArdiaCoreTabDelegate> delegate = tab.delegate;
+    if (page.media_type != blink::mojom::ContextMenuDataMediaType::kImage ||
+        !page.src_url.SchemeIsHTTPOrHTTPS() ||
+        ![delegate respondsToSelector:@selector(tab:contextMenuItemsForImage:)]) {
+      return;
+    }
+    NSArray<NSDictionary*>* items =
+        [delegate tab:tab contextMenuItemsForImage:base::SysUTF8ToNSString(page.src_url.spec())];
+    const std::optional<size_t> address =
+        menu_model_.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_COPYIMAGELOCATION);
+    size_t at = address ? *address + 1 : menu_model_.GetItemCount();
+    for (NSDictionary* item in items) {
+      NSString* item_id = [item[@"id"] isKindOfClass:NSString.class] ? item[@"id"] : nil;
+      NSString* title = [item[@"title"] isKindOfClass:NSString.class] ? item[@"title"] : nil;
+      const int command = kHostFirst + static_cast<int>(host_items_.size());
+      if (!item_id.length || !title.length || command > kHostLast) {
+        continue;
+      }
+      host_items_.push_back(base::SysNSStringToUTF8(item_id));
+      menu_model_.InsertItemAt(at++, command, base::SysNSStringToUTF16(title));
+    }
+  }
+
   void AddInstallItem() {
     const std::optional<size_t> save = menu_model_.GetIndexOfCommandId(IDC_SAVE_PAGE);
     if (!save || !params().page_url.SchemeIsHTTPOrHTTPS() ||
@@ -340,7 +366,7 @@ class ACContextMenu : public RenderViewContextMenuMacCocoa {
     if ([delegate respondsToSelector:@selector(tab:contextMenuCommand:text:modifiers:)]) {
       [delegate tab:tab
           contextMenuCommand:base::SysUTF8ToNSString(host_items_[index])
-                        text:base::SysUTF16ToNSString(params().selection_text)
+                        text:base::SysUTF16ToNSString(HostItemText())
                    modifiers:@{
                      @"metaKey" : @((event_flags & ui::EF_COMMAND_DOWN) != 0),
                      @"shiftKey" : @((event_flags & ui::EF_SHIFT_DOWN) != 0),
@@ -350,6 +376,14 @@ class ACContextMenu : public RenderViewContextMenuMacCocoa {
   }
 
  private:
+  std::u16string HostItemText() const {
+    if (params().selection_text.empty() &&
+        params().media_type == blink::mojom::ContextMenuDataMediaType::kImage) {
+      return base::UTF8ToUTF16(params().src_url.spec());
+    }
+    return params().selection_text;
+  }
+
   void UseHostLinkToCopy() {
     ArdiaCoreTab* tab = TabOf(source_web_contents_);
     id<ArdiaCoreTabDelegate> delegate = tab.delegate;
@@ -458,6 +492,7 @@ class ACViewDelegate : public ChromeWebContentsViewDelegateViewsMac {
     menu->AddInstallItem();
     menu->AddHostItems();
     menu->AddPageItems();
+    menu->AddImageItems();
     menu->AddShareItems();
     return menu;
   }

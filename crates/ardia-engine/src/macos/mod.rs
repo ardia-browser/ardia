@@ -2381,7 +2381,7 @@ mod tests {
                         title: format!("Copy {text}"),
                         replaces: None,
                     }],
-                    ContextMenuTarget::Page(_) => Vec::new(),
+                    ContextMenuTarget::Page(_) | ContextMenuTarget::Image(_) => Vec::new(),
                 }
             }
         }

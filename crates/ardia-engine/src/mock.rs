@@ -3213,7 +3213,7 @@ mod tests {
                         title: format!("Ask about “{text}”"),
                         replaces: None,
                     }],
-                    ContextMenuTarget::Page(_) => Vec::new(),
+                    ContextMenuTarget::Page(_) | ContextMenuTarget::Image(_) => Vec::new(),
                 }
             }
         }

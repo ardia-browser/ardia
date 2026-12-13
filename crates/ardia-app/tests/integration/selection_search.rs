@@ -92,3 +92,51 @@ fn the_page_menu_names_and_searches_with_the_default_engine() {
         h.urls()
     );
 }
+
+#[test]
+fn an_image_menu_searches_the_default_engine_for_the_image_when_it_can() {
+    let h = Harness::new();
+    let page = h.open("https://page.example/");
+    let engine_tab = h.app.engine_tab(&page).expect("the page is in the engine");
+    let image = "https://page.example/cat.jpg";
+
+    h.engine_choice("google");
+    let items = h
+        .engine
+        .simulate_context_menu(engine_tab, ContextMenuTarget::Image(image.into()));
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, "searchImage");
+    assert_eq!(items[0].title, "Search Google for Image");
+    assert_eq!(items[0].replaces, None);
+
+    h.engine_choice("duckduckgo");
+    assert!(
+        h.engine
+            .simulate_context_menu(engine_tab, ContextMenuTarget::Image(image.into()))
+            .is_empty(),
+        "an engine without search by image offers nothing"
+    );
+
+    h.engine_choice("bing");
+    assert_eq!(
+        h.engine
+            .simulate_context_menu(engine_tab, ContextMenuTarget::Image(image.into()))[0]
+            .title,
+        "Search Bing for Image"
+    );
+    let before = h.state().tabs.len();
+    h.engine.emit(EngineEvent::ContextMenuCommand {
+        tab: engine_tab,
+        item: "searchImage".into(),
+        text: image.into(),
+        modifiers: json!({}),
+    });
+    h.pump();
+    assert_eq!(h.state().tabs.len(), before + 1, "the search opens a tab");
+    assert!(
+        h.urls().iter().any(|url| url
+            == "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:https%3A%2F%2Fpage.example%2Fcat.jpg"),
+        "the search sends the image's address to the default engine: {:?}",
+        h.urls()
+    );
+}

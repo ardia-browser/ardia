@@ -287,6 +287,7 @@ pub fn answer_json(policy: &dyn HostPolicy, question: &Value) -> Option<Value> {
             let target = match question.get("on").and_then(Value::as_str)? {
                 "selection" => ContextMenuTarget::Selection(value),
                 "page" => ContextMenuTarget::Page(value),
+                "image" => ContextMenuTarget::Image(value),
                 _ => return None,
             };
             serde_json::to_value(policy.context_menu_items(tab, &target)).ok()

@@ -22,6 +22,9 @@ pub const INPUT_ACTIONS: [&str; 8] = [
 const INPUT_BUTTONS: [&str; 2] = ["left", "middle"];
 const INPUT_MODIFIERS: [&str; 4] = ["shift", "control", "alt", "meta"];
 const MAX_COORDINATE: f64 = 100_000.0;
+const MAX_ACT_BATCH_POINTS: usize = 256;
+const MAX_ACT_BATCH_DELAY_MS: i64 = 1000;
+const MAX_ACT_BATCH_TOTAL_DELAY_MS: i64 = 30_000;
 const MAX_WHEEL_DELTA: f64 = 10_000.0;
 const MAX_TEXT_LENGTH: usize = 4096;
 const MAX_KEY_LENGTH: usize = 32;
@@ -286,6 +289,9 @@ const ACT: Forward = Forward {
         "ref",
         "x",
         "y",
+        "points",
+        "mode",
+        "delayMs",
         "force",
         "button",
         "clickCount",
@@ -574,6 +580,22 @@ fn screenshot(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     );
 }
 
+fn valid_act_coord(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_f64)
+        .is_some_and(|v| v.is_finite() && v.abs() <= MAX_COORDINATE)
+}
+
+fn valid_act_batch_point(entry: &Value) -> bool {
+    if let Some(pair) = entry.as_array() {
+        return pair.len() == 2 && valid_act_coord(pair.first()) && valid_act_coord(pair.get(1));
+    }
+    if let Some(obj) = entry.as_object() {
+        return obj.len() == 2 && valid_act_coord(obj.get("x")) && valid_act_coord(obj.get("y"));
+    }
+    false
+}
+
 pub fn checked_act_params(params: &Value) -> Result<(), ControlError> {
     let action = params
         .get("action")
@@ -589,6 +611,64 @@ pub fn checked_act_params(params: &Value) -> Result<(), ControlError> {
     }
     match action {
         "click" if !has_ref && !has_x => Err(bad("click needs a ref or a point as x and y.")),
+        "clickBatch" => {
+            if has_ref || has_x || has_y {
+                return Err(bad("clickBatch uses points, not ref or x/y."));
+            }
+            let Some(points) = params.get("points").and_then(Value::as_array) else {
+                return Err(bad("clickBatch needs a non-empty points array."));
+            };
+            if points.is_empty() || points.len() > MAX_ACT_BATCH_POINTS {
+                return Err(bad("points must have between 1 and 256 entries."));
+            }
+            if !points.iter().all(valid_act_batch_point) {
+                return Err(bad(
+                    "each point must be [x, y] or {x, y} with finite coordinates.",
+                ));
+            }
+            let mode = match params.get("mode") {
+                None => "click",
+                Some(Value::String(m)) if m == "click" || m == "stroke" => m.as_str(),
+                Some(_) => return Err(bad("mode must be click or stroke.")),
+            };
+            if mode == "stroke" && points.len() < 2 {
+                return Err(bad("stroke mode needs at least 2 points."));
+            }
+            if params.get("button").is_some_and(|b| {
+                !b.as_str()
+                    .is_some_and(|s| s == "left" || s == "right" || s == "middle")
+            }) {
+                return Err(bad("button must be left, right or middle."));
+            }
+            if let Some(count) = params.get("clickCount") {
+                let parsed = safe_whole(Some(count));
+                if !parsed.is_some_and(|n| (1..=3).contains(&n)) {
+                    return Err(bad("clickCount must be 1, 2 or 3."));
+                }
+                if mode == "stroke" && parsed != Some(1) {
+                    return Err(bad("clickCount must be 1 in stroke mode."));
+                }
+            }
+            if params
+                .get("modifiers")
+                .is_some_and(|m| !safe_whole(Some(m)).is_some_and(|n| (0..=15).contains(&n)))
+            {
+                return Err(bad("modifiers must be an integer between 0 and 15."));
+            }
+            let delay_ms = match params.get("delayMs") {
+                None => 0,
+                Some(d) => match safe_whole(Some(d)) {
+                    Some(n) if (0..=MAX_ACT_BATCH_DELAY_MS).contains(&n) => n,
+                    _ => return Err(bad("delayMs must be an integer between 0 and 1000.")),
+                },
+            };
+            if delay_ms.saturating_mul(points.len().saturating_sub(1) as i64)
+                > MAX_ACT_BATCH_TOTAL_DELAY_MS
+            {
+                return Err(bad("total batch delay must be at most 30000 ms."));
+            }
+            Ok(())
+        }
         "type" if params.get("text").and_then(Value::as_str).is_none() => {
             Err(bad("type needs text."))
         }
@@ -609,7 +689,9 @@ pub fn checked_act_params(params: &Value) -> Result<(), ControlError> {
             Err(bad("navigate needs url."))
         }
         "click" | "type" | "press" | "navigate" => Ok(()),
-        _ => Err(bad("action must be click, type, press or navigate.")),
+        _ => Err(bad(
+            "action must be click, clickBatch, type, press or navigate.",
+        )),
     }
 }
 
@@ -633,6 +715,7 @@ fn act_as(c: &AppCoordinator, connection: u64, mut params: Value, done: Done, re
     for key in [
         "clickCount",
         "modifiers",
+        "delayMs",
         "timeoutMs",
         "quietMs",
         "longRequestMs",
@@ -1442,7 +1525,7 @@ fn act_params() -> Value {
     p.insert("tab".into(), tab_param());
     p.insert(
         "action".into(),
-        json!({ "type": "string", "enum": ["click", "type", "press", "navigate"], "description": "Action to perform atomically before settling and observing" }),
+        json!({ "type": "string", "enum": ["click", "clickBatch", "type", "press", "navigate"], "description": "Action to perform atomically before settling and observing" }),
     );
     p.insert(
         "ref".into(),
@@ -1451,14 +1534,54 @@ fn act_params() -> Value {
     p.insert("x".into(), coord());
     p.insert("y".into(), coord());
     p.insert(
+        "points".into(),
+        json!({
+            "type": "array",
+            "minItems": 1,
+            "maxItems": MAX_ACT_BATCH_POINTS,
+            "items": {
+                "anyOf": [
+                    {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "items": coord()
+                    },
+                    {
+                        "type": "object",
+                        "properties": { "x": coord(), "y": coord() },
+                        "required": ["x", "y"],
+                        "additionalProperties": false
+                    }
+                ]
+            },
+            "description": "List of 1 to 256 viewport points ([x, y] or {x, y}) for clickBatch"
+        }),
+    );
+    p.insert(
+        "mode".into(),
+        json!({ "type": "string", "enum": ["click", "stroke"], "description": "click (default) clicks each point; stroke drags across points (needs >= 2 points) (clickBatch only)" }),
+    );
+    p.insert(
+        "delayMs".into(),
+        int(
+            "Delay in ms between consecutive points for clickBatch (default 0)",
+            0,
+            MAX_ACT_BATCH_DELAY_MS,
+        ),
+    );
+    p.insert(
         "force".into(),
         flag("Click even when something covers the element"),
     );
     p.insert(
         "button".into(),
-        json!({ "type": "string", "enum": ["left", "right", "middle"], "description": "Which button for click (default left)" }),
+        json!({ "type": "string", "enum": ["left", "right", "middle"], "description": "Which button for click or clickBatch (default left)" }),
     );
-    p.insert("clickCount".into(), int("1, 2 or 3 for click", 1, 3));
+    p.insert(
+        "clickCount".into(),
+        int("1, 2 or 3 for click or clickBatch click mode", 1, 3),
+    );
     p.insert(
         "modifiers".into(),
         int(
@@ -1845,7 +1968,7 @@ pub const METHODS: &[SocketMethod] = &[
     SocketMethod {
         name: "tabs.act",
         mutates: true,
-        description: "Atomically run one action (click, type, press or navigate), wait for settle quiescence and presentation, and return consoleDelta, networkDelta, jsDialog and pageDelta captured from before-action watermarks in one round trip",
+        description: "Atomically run one action (click, clickBatch, type, press or navigate), wait for settle quiescence and presentation, and return consoleDelta, networkDelta, jsDialog and pageDelta captured from before-action watermarks in one round trip",
         params: act_params,
         result: "{tab, ok, action, inputDelivered, presented, url, title, navigated, navigatedUrl, jsDialog, details?, settle?, consoleDelta, networkDelta, pageDelta}",
         run: Run::Later(act),
@@ -2022,10 +2145,48 @@ mod tests {
             checked_act_params(&json!({ "action": "navigate", "url": "https://example.com/" }))
                 .is_ok()
         );
+        assert!(
+            checked_act_params(&json!({
+                "action": "clickBatch",
+                "points": [[10, 20], { "x": 30.5, "y": 40.5 }],
+                "mode": "click",
+                "clickCount": 2,
+                "delayMs": 25
+            }))
+            .is_ok()
+        );
+        assert!(
+            checked_act_params(&json!({
+                "action": "clickBatch",
+                "points": [[0, 0], [10, 10], [20, 20]],
+                "mode": "stroke",
+                "button": "left",
+                "delayMs": 0
+            }))
+            .is_ok()
+        );
+        let too_many_points: Vec<Value> = (0..257).map(|i| json!([i, i])).collect();
+        let over_delay_points: Vec<Value> = (0..32).map(|i| json!([i, i])).collect();
         for bad_req in [
             json!({ "action": "click" }),
             json!({ "action": "click", "ref": "e1", "x": 1, "y": 2 }),
             json!({ "action": "click", "x": 1 }),
+            json!({ "action": "clickBatch" }),
+            json!({ "action": "clickBatch", "points": [] }),
+            json!({ "action": "clickBatch", "points": too_many_points }),
+            json!({ "action": "clickBatch", "points": [[10]] }),
+            json!({ "action": "clickBatch", "points": [{ "x": 10 }] }),
+            json!({ "action": "clickBatch", "points": [{ "x": 10, "y": 20, "z": 30 }] }),
+            json!({ "action": "clickBatch", "points": [[100_001, 10]] }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "mode": "stroke" }),
+            json!({ "action": "clickBatch", "points": [[10, 20], [30, 40]], "mode": "drag" }),
+            json!({ "action": "clickBatch", "points": [[10, 20], [30, 40]], "mode": "stroke", "clickCount": 2 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "modifiers": 16 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "modifiers": -1 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "delayMs": 1001 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "delayMs": -1 }),
+            json!({ "action": "clickBatch", "points": over_delay_points, "delayMs": 1000 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "ref": "e1" }),
             json!({ "action": "type" }),
             json!({ "action": "press", "key": "" }),
             json!({ "action": "navigate", "url": "" }),

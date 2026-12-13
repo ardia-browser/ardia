@@ -1053,11 +1053,15 @@
     {
       "id": "socket-family:engine-act",
       "source": "socket",
-      "guard": "tabs.act (ac_cli_act) validates action, target ref/point, key/code, text (<= 4096 bytes, no NUL) and navigate URL (http/https without userinfo, about:blank, or file only when allowFilePages) in both checked_act_params and ActArgsFromDict, enforces CliReadRefusal, CliPolicyWatch, FocusedFrameRefusal before keyboard/text input, plugin file isolation (plugin_reads_page), and single-act-per-tab serialization, captures before-action console/network/page cursors before dispatching trusted input, handles Page.javascriptDialogOpening across all phases with DialogFrameRefused withholding, redacts secrets in consoleDelta and networkDelta (redact_act_reply), and enforces the serialized kMaxActReplyBytes (900 KiB) budget with cursor-preserving trimming",
+      "guard": "tabs.act (ac_cli_act) validates action (click, clickBatch, type, press, navigate), target ref/point, clickBatch points (1..256 finite coordinates within +-100000 with no extra object keys, mode click/stroke with >=2 points for stroke, modifiers 0..15, delayMs 0..1000 capped at 30000 ms total), key/code, text (<= 4096 bytes, no NUL) and navigate URL (http/https without userinfo, about:blank, or file only when allowFilePages) in both checked_act_params and ActArgsFromDict, enforces CliReadRefusal and CliAnyFrameRefused before every batch step, CliPolicyWatch, FocusedFrameRefusal before keyboard/text input, plugin file isolation (plugin_reads_page), and single-act-per-tab serialization, captures before-action console/network/page cursors before dispatching trusted input, handles Page.javascriptDialogOpening across all phases with DialogFrameRefused withholding, redacts secrets in consoleDelta and networkDelta (redact_act_reply), and enforces the serialized kMaxActReplyBytes (900 KiB) budget with cursor-preserving trimming",
       "checks": [
         "crates/ardia-app/src/control_ops/tab_engine.rs#pub fn checked_act_params",
         "crates/ardia-app/src/control_ops/tab_engine.rs#pub fn redact_act_reply",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActTextBytes",
+        "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActBatchPoints",
+        "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActBatchDelayMs",
+        "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActBatchTotalDelayMs",
+        "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActBatchCoordinate",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActReplyBytes",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act_args.cc#ValidActNavigateUrl",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act_args.cc#ActArgsFromDict",

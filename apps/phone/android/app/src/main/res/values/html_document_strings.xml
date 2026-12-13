@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="html_document_title">HTML Document</string>
+    <string name="html_document_close">Close</string>
+    <string name="html_document_unavailable">Ardia couldn’t open this HTML document.</string>
+    <string name="html_document_too_large">This document is too large to preview (4 MB limit).</string>
+</resources>

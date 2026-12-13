@@ -668,7 +668,7 @@ fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
                 crate::keybindings::hint(c.state, "findInPage"),
             ),
             false,
-            vec![Msg::Find(crate::msg::FindMsg::Open)],
+            on_this_tab("findInPage"),
         ),
         ardia_state::settings::AddressBarAction::CopyLink => bar.field(
             "url-copy",

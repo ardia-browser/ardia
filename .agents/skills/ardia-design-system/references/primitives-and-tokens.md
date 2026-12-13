@@ -131,7 +131,7 @@ Automated checks run via `scripts/lint-patterns.sh --test` (`tools/lint-rules/ru
 
 - **Accessibility (`tools/lint-rules/rules/`)**: `aria-label-needs-role`, `icon-button-label`, `reveal-on-focus`, `descriptive-link-text`.
 - **Layout & Typography**: `flex-text-without-min-width`, `complete-truncation`, `no-squashed-icons`, `smart-punctuation`.
-- **Tokens & Motion**: `no-raw-text-size`, `no-raw-rounded-literal` (warn), `no-raw-box-shadow`, `no-raw-color-literal` (warn), `spring-tokens`, `squared-alpha`.
+- **Tokens & Motion**: `no-raw-text-size`, `no-raw-rounded-literal`, `no-raw-box-shadow`, `no-raw-color-literal` (warn), `spring-tokens`, `squared-alpha`.
 - **Liquid Glass & Primitives**: `no-glass-on-glass`, `no-hardcoded-glass`, `no-raw-glass-outside-primitives`, `one-way-primitive-imports`.
 - **Runtime & Visual Suites (`crates/ardia-ui/src/tests/`)**:
   - `ui_consistency.rs`: forbids literal `.rounded(px(>=4))` and UK `'colour'` spelling in production `crates/ardia-ui/src/`.

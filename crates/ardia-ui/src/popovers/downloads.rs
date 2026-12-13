@@ -191,7 +191,7 @@ fn text_button(
         .a11y_button(title)
         .h(px(22.))
         .px(px(TEXT_BUTTON_PAD))
-        .rounded(px(6.))
+        .rounded(px(ardia_theme::tokens::radius::control()))
         .flex()
         .items_center()
         .text_size(px(crate::primitives::tokens::type_size::small()))

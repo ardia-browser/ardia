@@ -1804,9 +1804,9 @@ fn tab_strip_mode(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
 }
 
 pub const CONTAINER_INDICATORS: [(&str, &str, &str); 3] = [
-    ("tint", "Tint", "The tab takes on the container colour."),
-    ("lines", "Lines", "A coloured line marks the tab."),
-    ("glossy", "Glossy", "A colour sheen fades down the tab."),
+    ("tint", "Tint", "The tab takes on the container color."),
+    ("lines", "Lines", "A colored line marks the tab."),
+    ("glossy", "Glossy", "A color sheen fades down the tab."),
 ];
 
 fn tab_indicator(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
@@ -2975,7 +2975,7 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                 .child(
                     div()
                         .size(px(APP_ICON_CARD))
-                        .rounded(px(16.))
+                        .rounded(px(ardia_theme::tokens::radius::sheet()))
                         .flex()
                         .items_center()
                         .justify_center()

@@ -360,7 +360,7 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
         .h(px(sidebar::row_height()))
         .pl(px(sidebar::ROW_CONTENT_LEFT))
         .pr(px(sidebar::ROW_CONTENT_LEFT))
-        .rounded(px(8.))
+        .rounded(px(ardia_theme::tokens::radius::tile()))
         .flex()
         .items_center()
         .gap(px(sidebar::DIA_ROW_TITLE_GAP))

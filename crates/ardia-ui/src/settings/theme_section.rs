@@ -205,7 +205,7 @@ fn preview(shown: &ShownLook) -> AnyElement {
         .debug_selector(|| "theme-preview".into())
         .relative()
         .h(px(PREVIEW_HEIGHT))
-        .rounded(px(8.))
+        .rounded(px(ardia_theme::tokens::radius::tile()))
         .overflow_hidden()
         .child(
             gpui::img(backdrop)
@@ -236,7 +236,7 @@ fn preview(shown: &ShownLook) -> AnyElement {
                         .debug_selector(|| "theme-preview-page".into())
                         .flex_1()
                         .min_w_0()
-                        .rounded(px(4.))
+                        .rounded(px(ardia_theme::tokens::radius::control()))
                         .bg(page),
                 ),
         )

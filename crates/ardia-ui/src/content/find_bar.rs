@@ -255,7 +255,7 @@ fn replace_button(c: &Chrome, width: f32, live: bool, has_query: bool, all: bool
         } else {
             8.
         }))
-        .rounded(px(4.))
+        .rounded(px(ardia_theme::tokens::radius::control()))
         .flex()
         .items_center()
         .text_size(px(crate::primitives::tokens::type_size::body()))

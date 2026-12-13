@@ -205,7 +205,7 @@ pub fn tag(title: impl Into<SharedString>, ink: &Ink) -> AnyElement {
             div()
                 .h(px(20.))
                 .px(px(space::M))
-                .rounded(px(10.))
+                .rounded_full()
                 .bg(ink.button)
                 .flex()
                 .items_center()

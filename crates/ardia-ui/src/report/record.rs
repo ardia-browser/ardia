@@ -95,7 +95,7 @@ pub fn record_section(
     };
     div()
         .mt(px(12.))
-        .rounded(px(12.))
+        .rounded(px(ardia_theme::tokens::radius::panel()))
         .bg(p.group_box)
         .border(px(1.))
         .border_color(p.group_stroke)
@@ -198,7 +198,7 @@ fn recorded_row(
                 .top(px(4.))
                 .right(px(4.))
                 .px(px(4.))
-                .rounded(px(4.))
+                .rounded(px(ardia_theme::tokens::radius::control()))
                 .bg(p.scrim)
                 .text_size(px(crate::primitives::tokens::type_size::tiny()))
                 .line_height(px(crate::primitives::tokens::line_height::tiny()))

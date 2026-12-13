@@ -198,7 +198,7 @@ fn header(plan: &RailPlan, host: &Arc<dyn UiHost>, window: &WindowId, p: &Palett
                 .debug_selector(move || selector)
                 .px(px(8.0))
                 .py(px(3.0))
-                .rounded(px(6.0))
+                .rounded(px(ardia_theme::tokens::radius::control()))
                 .text_size(px(crate::primitives::tokens::type_size::small()))
                 .font_weight(if selected {
                     FontWeight::SEMIBOLD

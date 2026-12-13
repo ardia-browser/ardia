@@ -1795,7 +1795,7 @@ fn folder_member(c: &Chrome, id: &GroupId, tabs: &[TabId], tab_width: f32) -> An
         .pr(px(FOLDER_PAD_RIGHT))
         .flex()
         .items_center()
-        .rounded(px(8.))
+        .rounded(px(ardia_theme::tokens::radius::tile()))
         .border(px(CHIP_HAIRLINE))
         .border_color(if bare {
             gpui::transparent_black()
@@ -2230,7 +2230,7 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                                 .id(SharedString::from(format!("strip-group-close:{id}")))
                                 .debug_selector(|| "strip-group-close".into())
                                 .size(px(24.))
-                                .rounded(px(6.))
+                                .rounded(px(ardia_theme::tokens::radius::control()))
                                 .flex()
                                 .items_center()
                                 .justify_center()

@@ -302,7 +302,7 @@ fn render_deck_card(
             .when(d < 0.0, |this| this.left(px(SHOULDER_BADGE_INSET)))
             .when(d >= 0.0, |this| this.right(px(SHOULDER_BADGE_INSET)))
             .size(px(SHOULDER_BADGE_SIDE))
-            .rounded(px(6.0))
+            .rounded(px(ardia_theme::tokens::radius::control()))
             .bg(rgba(badge_bg))
             .border(px(1.0))
             .border_color(rgba(badge_border))

@@ -231,7 +231,7 @@ fn mini_window(kind: TabLayout, side: SidebarSide, ink: OnboardingInk) -> AnyEle
     };
     div()
         .h(px(LAYOUT_PREVIEW))
-        .rounded(px(8.))
+        .rounded(px(ardia_theme::tokens::radius::tile()))
         .overflow_hidden()
         .border(px(1.))
         .border_color(ink.preview_border)
@@ -279,7 +279,7 @@ fn layout_card(
         .gap(px(10.))
         .flex()
         .flex_col()
-        .rounded(px(12.))
+        .rounded(px(ardia_theme::tokens::radius::panel()))
         .border(px(1.))
         .border_color(if selected {
             ink.tile_border_selected

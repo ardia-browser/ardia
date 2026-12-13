@@ -176,6 +176,7 @@ mod top_app_unload_menu;
 mod top_apps_boundary;
 mod top_apps_scale;
 mod typed_redirects;
+mod ui_consistency;
 mod ui_interruptibility;
 mod ui_invariants;
 mod under_pinned_group;

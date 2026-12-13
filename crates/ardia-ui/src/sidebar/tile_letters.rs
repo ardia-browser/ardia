@@ -255,7 +255,7 @@ impl Render for LettersView {
                 .debug_selector(move || format!("tile-letters-{id}"))
                 .h(px(24.))
                 .px(px(12.))
-                .rounded(px(12.))
+                .rounded_full()
                 .bg(fill)
                 .text_color(ink)
                 .text_size(px(crate::primitives::tokens::type_size::small()))

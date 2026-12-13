@@ -396,7 +396,7 @@ fn body(view: &SettingsWindowView, sheet: &ConnectSheet, cx: &gpui::App) -> Vec<
                         .mt(px(16.))
                         .text_center()
                         .font_family(crate::look::mono_font())
-                        .text_size(px(22.))
+                        .text_size(px(crate::primitives::tokens::type_size::display()))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(SharedString::from(device.user_code.clone()))
                         .into_any_element(),

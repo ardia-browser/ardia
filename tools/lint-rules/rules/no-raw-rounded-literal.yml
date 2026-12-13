@@ -1,6 +1,6 @@
 id: no-raw-rounded-literal
 language: rust
-severity: warning
+severity: error
 message: "raw numeric rounded(px(>=4)) bypasses Ardia's role-named radius tokens"
 note: "Use ardia_theme::tokens::radius::{control,toolbar,tile,chrome,pinned,panel,sheet}(), capsule(h), or concentric(outer, inset)."
 files:

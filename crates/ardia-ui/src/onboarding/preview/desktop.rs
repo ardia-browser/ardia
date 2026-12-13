@@ -515,7 +515,7 @@ impl OnboardingWindowView {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(20.))
+                    .rounded(px(ardia_theme::tokens::radius::HERO))
                     .bg(gpui::rgba(0xeeeeee47))
                     .border(px(1.))
                     .border_color(gpui::rgba(0xffffff60))

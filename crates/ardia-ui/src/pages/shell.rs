@@ -104,7 +104,7 @@ pub fn page_header(
                         .max_w(px(SEARCH_MAX_WIDTH))
                         .h(px(28.))
                         .px(px(8.))
-                        .rounded(px(7.))
+                        .rounded(px(ardia_theme::tokens::radius::toolbar()))
                         .bg(p.field)
                         .border(px(0.5))
                         .border_color(p.field_border)

@@ -39,6 +39,8 @@ pub mod press_motion {
 
     use ardia_theme::motion::Spring;
 
+    pub const STILL_PRESS: Spring = Spring::new(0.08, 1.0);
+    pub const STILL_RELEASE: Spring = Spring::new(0.14, 1.0);
     pub const PRESS: Spring = Spring::new(0.12, 1.0);
     pub const RELEASE: Spring = Spring::new(0.28, 0.55);
     pub const BOUNCE_ICON_SCALE: f32 = 0.9;
@@ -243,7 +245,15 @@ impl PressState {
             return;
         };
         match self.motion {
-            PressMotion::Still => self.scale.jump(if pressed { pressed_scale } else { 1.0 }),
+            PressMotion::Still => {
+                let (to, spring) = if pressed {
+                    (pressed_scale, press_motion::STILL_PRESS)
+                } else {
+                    (1.0, press_motion::STILL_RELEASE)
+                };
+                self.scale
+                    .start(to, spring, press_motion::STILL_REST, true, now);
+            }
             PressMotion::Bounce if pressed => {
                 self.pressed_at = Some(now);
                 self.settle(true, now);
@@ -454,25 +464,31 @@ mod tests {
     }
 
     #[test]
-    fn still_press_snaps_to_the_pressed_scale_and_back_like_the_measured_old_app() {
+    fn still_press_springs_smoothly_to_pressed_scale_and_back_without_overshoot() {
         let start = Instant::now();
         let mut state = PressState::default();
         state.set_press_scale(Some(press_scale::CONTROL));
         state.set_hovered(true, start);
         state.set_pressed(true, start);
         assert!(state.pressed());
-        let pressed = state.resolve(true, false, start);
-        assert_eq!(pressed.scale, press_scale::CONTROL);
-        assert!(
-            !state
-                .resolve(true, false, start + Duration::from_millis(60))
-                .moving
-        );
+        let mid = state.resolve(true, false, start + Duration::from_millis(20));
+        assert!(mid.scale < 1.0 && mid.scale >= press_scale::CONTROL);
+        let mut settled = mid;
+        for step in 2..=20 {
+            settled = state.resolve(true, false, start + Duration::from_millis(step * 16));
+        }
+        assert!((settled.scale - press_scale::CONTROL).abs() < 0.001);
+        assert!(!settled.moving);
         let leave = start + Duration::from_millis(600);
         state.set_hovered(false, leave);
         assert!(!state.pressed());
-        let released = state.resolve(false, false, leave);
-        assert_eq!(released.scale, 1.0);
+        let mut released = state.resolve(false, false, leave);
+        for step in 1..=30 {
+            released = state.resolve(false, false, leave + Duration::from_millis(step * 16));
+            assert!(released.scale <= 1.0 + 0.001);
+        }
+        assert!((released.scale - 1.0).abs() < 0.001);
+        assert!(!released.moving);
     }
 
     #[test]

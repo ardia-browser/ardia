@@ -66,9 +66,10 @@ pub const CURRENT: Spec = Spec {
 };
 
 pub const MORPH: Spec = Spec {
-    open: Drive::timed(140),
+    open: Drive::spring(0.13),
     close: Drive::timed(100),
     from_field: true,
+    rows_in_ms: 80,
     ..CURRENT
 };
 
@@ -448,7 +449,7 @@ pub fn panel_layer(
                     Duration::from_millis(spec.resize.ms),
                     now,
                 );
-                if n > m.rows && spec.rows_in_ms > 0 && !spec.resize.instant() {
+                if n > m.rows && spec.rows_in_ms > 0 {
                     m.rows_in = Some((m.rows, now));
                 }
                 if n < m.rows && !spec.resize.instant() {

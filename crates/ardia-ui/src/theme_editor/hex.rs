@@ -13,7 +13,7 @@ use crate::scale::px;
 pub type ApplyHex = Rc<dyn Fn(RgbaColor, bool, &mut Window, &mut App)>;
 
 pub const HEX_PLACEHOLDER: &str = "#RRGGBB";
-pub const HEX_LABEL: &str = "Hex colour";
+pub const HEX_LABEL: &str = "Hex color";
 
 pub fn typed_colour(text: &str) -> Option<RgbaColor> {
     RgbaColor::parse_hex_rgb(text)
@@ -212,7 +212,7 @@ impl RenderOnce for HexEntry {
                     .flex_1()
                     .min_w_0()
                     .h(px(24.))
-                    .rounded(px(6.))
+                    .rounded(px(ardia_theme::tokens::radius::control()))
                     .font_family(crate::look::mono_font())
                     .text_size(px(crate::primitives::tokens::type_size::small()))
                     .text_color(p.text)

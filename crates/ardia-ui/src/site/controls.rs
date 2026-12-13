@@ -259,7 +259,7 @@ pub fn zoom_stepper(c: &Chrome, tab: &Tab, percent: bool) -> AnyElement {
                     .debug_selector(|| "site-zoom-reset".into())
                     .w(px(44.))
                     .h(px(20.))
-                    .rounded(px(5.))
+                    .rounded(px(ardia_theme::tokens::radius::control()))
                     .flex()
                     .items_center()
                     .justify_center()

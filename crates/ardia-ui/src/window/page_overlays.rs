@@ -1685,7 +1685,7 @@ fn control_pill_badge(c: &Chrome, control: &ProgramControl, line: &str) -> AnyEl
         div()
             .debug_selector(|| "control-pill-app-icon".into())
             .size(px(CONTROL_DOT))
-            .rounded(px(4.0))
+            .rounded(px(ardia_theme::tokens::radius::control()))
             .overflow_hidden()
             .child(
                 gpui::img(image)

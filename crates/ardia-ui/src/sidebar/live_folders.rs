@@ -769,7 +769,7 @@ fn list_row(c: &Chrome, id: String, height: f32, clickable: bool) -> gpui::State
         .flex_none()
         .h(px(height))
         .pl(px(sidebar::ROW_CONTENT_LEFT))
-        .rounded(px(8.))
+        .rounded(px(ardia_theme::tokens::radius::tile()))
         .flex()
         .items_center()
         .when(clickable, |this| this.hover(move |s| s.bg(p.row_hover)))

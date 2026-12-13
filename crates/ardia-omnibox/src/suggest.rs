@@ -911,10 +911,10 @@ pub fn build_suggestions(
     let hits = index
         .ranges()
         .into_iter()
-        .flat_map(|range| index.filters.matches(&filter, range));
+        .flat_map(|range| index.filters.scores(&filter, &parsed, &index.pages, range));
     for (page_idx, listed, c, m) in index
         .ordered(hits)
-        .map(|i| (i, true, &index.pages[i], parsed.score(&index.pages[i])))
+        .map(|(i, score)| (i, true, &index.pages[i], score))
         .chain(
             extra
                 .iter()

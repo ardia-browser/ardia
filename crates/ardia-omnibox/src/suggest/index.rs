@@ -113,22 +113,22 @@ impl SuggestionIndex {
         ]
     }
 
-    pub(super) fn ordered<'a>(
+    pub(super) fn ordered<'a, T: 'a>(
         &'a self,
-        indices: impl Iterator<Item = usize> + 'a,
-    ) -> impl Iterator<Item = usize> + 'a {
+        indices: impl Iterator<Item = (usize, T)> + 'a,
+    ) -> impl Iterator<Item = (usize, T)> + 'a {
         let mut sorted = Vec::new();
         let mut direct = Some(indices);
         if let Some(order) = &self.order {
             sorted.extend(direct.take().into_iter().flatten());
-            sorted.sort_unstable_by(|&a, &b| order[a].cmp(&order[b]));
+            sorted.sort_unstable_by(|a, b| order[a.0].cmp(&order[b.0]));
         }
         direct.into_iter().flatten().chain(sorted)
     }
 
     pub(super) fn ordered_pages(&self) -> impl Iterator<Item = &Candidate> {
-        self.ordered(self.ranges().into_iter().flatten())
-            .map(|i| &self.pages[i])
+        self.ordered(self.ranges().into_iter().flatten().map(|i| (i, ())))
+            .map(|(i, ())| &self.pages[i])
     }
 
     pub fn hosts(&self) -> impl Iterator<Item = &str> {

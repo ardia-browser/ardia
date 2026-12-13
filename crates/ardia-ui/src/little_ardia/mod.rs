@@ -1371,6 +1371,7 @@ impl LittleArdiaWindowView {
             field_hidden: false,
             window_radius,
             window_edge_radius: window_corner.current,
+            page_clears_peek: false,
         });
         let layout = ChromeLayout {
             card,

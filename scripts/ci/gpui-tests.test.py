@@ -2027,10 +2027,10 @@ class WindowsArchiveTest(unittest.TestCase):
             gpui.load_windows_tests(packed, ["ardia-app", "gpui_windows"], list(gpui.WINDOWS_PLATFORM_HARNESSES), root=self.root)
         with self.assertRaisesRegex(ValueError, "compiled-in paths are wrong here"):
             gpui.load_windows_tests(packed, ["ardia-app", "gpui_windows"], harnesses, root=self.root / "elsewhere")
-        alias = self.root.parent / "mapped-root"
-        alias.symlink_to(self.root, target_is_directory=True)
-        self.addCleanup(alias.unlink)
-        gpui.load_windows_tests(packed, ["gpui_windows", "ardia-app"], harnesses, root=alias)
+        with tempfile.TemporaryDirectory(prefix="gpui-windows-alias-") as alias_dir:
+            alias = Path(alias_dir) / "mapped-root"
+            alias.symlink_to(self.root, target_is_directory=True)
+            gpui.load_windows_tests(packed, ["gpui_windows", "ardia-app"], harnesses, root=alias)
         focused_dir = self.root / "focused-artifact"
         focused_harnesses = list(gpui.WINDOWS_PLATFORM_HARNESSES)
         focused_build, _ = self.built(focused_harnesses)

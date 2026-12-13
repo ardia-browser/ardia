@@ -390,7 +390,7 @@
       observe();
       if (!cleared) {
         const age = now() - embedStartedAt;
-        schedule(poll, Math.max(INHERITED_ACTIVATION_POLL_MS, INHERITED_ACTIVATION_WINDOW_MS - age));
+        schedule(poll, Math.max(INHERITED_ACTIVATION_POLL_MS, Math.min(INHERITED_ACTIVATION_WINDOW_MS, INHERITED_ACTIVATION_WINDOW_MS - age)));
       }
     };
     poll();

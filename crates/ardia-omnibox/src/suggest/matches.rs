@@ -230,6 +230,7 @@ impl Planes {
                 };
                 Some((at, score))
             })
+            .filter(|(_, score)| *score > 0.0)
         })
     }
 }
@@ -299,6 +300,7 @@ mod tests {
                 let filter = QueryFilter::new(&query);
                 let mut scores = [0.0; 3];
                 for (at, score) in planes.scores(&filter, &query, &pages, 62..65) {
+                    assert!(score > 0.0, "nonmatch reached ranking for {url} {q}");
                     scores[at - 62] = score;
                 }
                 let expected: [f64; 3] = std::array::from_fn(|i| query.score(&pages[62 + i]));

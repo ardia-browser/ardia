@@ -134,6 +134,19 @@ void PrepareProfilePrefs(Profile* profile) {
   ApplyAutoPictureInPicture(profile);
 }
 
+void RestoreAppWindows(Profile* profile) {
+  if (!profile || profile->IsOffTheRecord() ||
+      ardiacore::BackgroundInstance() || ardiacore::TestInstance()) {
+    return;
+  }
+  static std::set<Profile*> restored;
+  if (!restored.insert(profile).second) {
+    return;
+  }
+  SessionRestore::RestoreSession(profile, nullptr,
+                                  SessionRestore::RESTORE_APPS, {});
+}
+
 class ProfilePrefsApplier : public ProfileManagerObserver {
  public:
   explicit ProfilePrefsApplier(ProfileManager* manager) {
@@ -155,19 +168,6 @@ void StartApplyingProfilePrefs() {
     PrepareProfilePrefs(profile);
   }
   static base::NoDestructor<ProfilePrefsApplier> applier(manager);
-}
-
-void RestoreAppWindows(Profile* profile) {
-  if (!profile || profile->IsOffTheRecord() ||
-      BackgroundInstance() || TestInstance()) {
-    return;
-  }
-  static std::set<Profile*> restored;
-  if (!restored.insert(profile).second) {
-    return;
-  }
-  SessionRestore::RestoreSession(profile, nullptr,
-                                  SessionRestore::RESTORE_APPS, {});
 }
 
 void NotifyShutdownWillBegin(BOOL session_ending) {

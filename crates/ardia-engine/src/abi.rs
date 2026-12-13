@@ -116,6 +116,7 @@ pub(crate) fn call_with_callback(
     call_owned(0, label, done, None, invoke)
 }
 
+#[track_caller]
 pub(crate) fn call_owned(
     owner: u64,
     label: &str,
@@ -196,6 +197,7 @@ pub(crate) fn call_service_secret_for(
     invoke_service(owner, route, name, profile_dir, args, SecretValue::new)
 }
 
+#[track_caller]
 fn invoke_service<T: Send + 'static>(
     owner: u64,
     route: ServiceRoute,

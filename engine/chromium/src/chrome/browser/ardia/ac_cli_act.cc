@@ -224,6 +224,9 @@ class ActOp : public content::WebContentsObserver {
             BuildActReasonDetails(args_, batch_completed_, "interrupted by dialog");
         break;
       case ActInputTracker::DialogEffect::kNotDelivered:
+        if (args_.action == ActAction::kClickBatch) {
+          action_details_ = BuildActBatchDetails(args_, 0);
+        }
         ++CliCounts().acts_not_delivered;
         break;
     }
@@ -263,17 +266,19 @@ class ActOp : public content::WebContentsObserver {
     batch_steps_.pop_front();
     batch_last_point_ = step.point;
     if (step.presses_button) batch_button_down_ = true;
-    if (step.releases_button) batch_button_down_ = false;
     input_.MarkDispatched(batch_steps_.empty());
     cdp_->Send("Input.dispatchMouseEvent", std::move(step.params),
                base::BindOnce(&ActOp::OnBatchStepDone,
                               weak_factory_.GetWeakPtr(),
-                              step.completes_point));
+                              step.completes_point, step.releases_button));
   }
 
-  void OnBatchStepDone(bool completes_point, CdpResult result) {
+  void OnBatchStepDone(bool completes_point,
+                       bool releases_button,
+                       CdpResult result) {
     if (phase_ != Phase::kActing) return;
     if (!result.has_value()) return ActionFailed(result.error());
+    if (releases_button) batch_button_down_ = false;
     if (completes_point) ++batch_completed_;
     input_.MarkDelivered();
     PumpClickBatch();

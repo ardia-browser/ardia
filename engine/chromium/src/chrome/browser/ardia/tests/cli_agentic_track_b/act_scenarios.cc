@@ -1064,6 +1064,69 @@ void TestClickBatchPolicyAndCleanup() {
         "interrupted by dialog");
   CHECK(env.cdp.sent.empty());
   c_dlg.Release();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs pre_dlg_args;
+  pre_dlg_args.action = ardia::ActAction::kClickBatch;
+  pre_dlg_args.batch_mode = ardia::ActBatchMode::kClick;
+  pre_dlg_args.points = {{12.0f, 14.0f}, {22.0f, 24.0f}};
+  pre_dlg_args.settle = true;
+  pre_dlg_args.observe_page = false;
+  std::optional<base::DictValue> pre_dlg_out;
+  auto c_pre_dlg = ardia::StartActOpCallback(
+      &wc, std::move(pre_dlg_args),
+      base::BindOnce([](std::optional<base::DictValue>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(res.has_value());
+        *out = std::move(*res);
+      }, &pre_dlg_out));
+  CHECK(env.cdp.sent.size() == 1 && env.cdp.sent[0].method == "Page.enable");
+  env.cdp.sent.clear();
+  env.cdp.event_sink.Run(
+      "Page.javascriptDialogOpening",
+      base::DictValue().Set("type", "alert").Set("message", "Early alert"),
+      "", 0, false);
+  CHECK(pre_dlg_out.has_value());
+  CHECK(!pre_dlg_out->FindBool("ok").value_or(true));
+  CHECK(!pre_dlg_out->FindBool("inputDelivered").value_or(true));
+  CHECK(*pre_dlg_out->FindDict("details")->FindString("mode") == "click");
+  CHECK(pre_dlg_out->FindDict("details")->FindInt("count") == 2);
+  CHECK(pre_dlg_out->FindDict("details")->FindInt("completed") == 0);
+  c_pre_dlg.Release();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs rel_err_args;
+  rel_err_args.action = ardia::ActAction::kClickBatch;
+  rel_err_args.batch_mode = ardia::ActBatchMode::kStroke;
+  rel_err_args.points = {{10.0f, 10.0f}, {50.0f, 25.0f}};
+  rel_err_args.button = "left";
+  rel_err_args.settle = false;
+  rel_err_args.observe_page = false;
+  std::optional<base::DictValue> rel_err_out;
+  auto c_rel_err = ardia::StartActOpCallback(
+      &wc, std::move(rel_err_args),
+      base::BindOnce([](std::optional<base::DictValue>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(res.has_value());
+        *out = std::move(*res);
+      }, &rel_err_out));
+  step_once();
+  step_once();
+  step_once();
+  step_once();
+  CHECK(env.cdp.sent.size() == 1 &&
+        *env.cdp.sent[0].params.FindString("type") == "mouseReleased");
+  auto fail_release = std::move(env.cdp.sent.front());
+  env.cdp.sent.clear();
+  std::move(fail_release.done).Run(base::unexpected("transient release error"));
+  CHECK(rel_err_out.has_value());
+  CHECK(!rel_err_out->FindBool("ok").value_or(true));
+  CHECK(env.cdp.sent.size() == 1);
+  CHECK(*env.cdp.sent[0].params.FindString("type") == "mouseReleased");
+  CHECK(env.cdp.sent[0].params.FindDouble("x") == 50.0);
+  CHECK(env.cdp.sent[0].params.FindDouble("y") == 25.0);
+  env.cdp.sent.clear();
+  c_rel_err.Release();
 
   base::SequencedTaskRunner::GetCurrentDefault()->Drain();
   base::OneShotTimer::ClearAll();

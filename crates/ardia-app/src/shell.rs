@@ -2854,10 +2854,18 @@ mod tests {
         cx.update(|cx| shell.run_pump(cx));
         assert_eq!(shell.menu_rebuilds(), before + 1);
         assert_ne!(shell.menu_signature, signature);
-        assert!(
-            !app.menu_marks(&app.store().snapshot())
-                .is_disabled("stop", None)
-        );
+        let menus = cx.update(|cx| cx.get_menus().expect("installed menu bar"));
+        let stop_disabled = menus.iter().flat_map(|menu| &menu.items).find_map(|item| {
+            let gpui::OwnedMenuItem::Action {
+                action, disabled, ..
+            } = item
+            else {
+                return None;
+            };
+            let command = action.as_any().downcast_ref::<super::MenuCommand>()?;
+            (command.command == "stop").then_some(*disabled)
+        });
+        assert_eq!(stop_disabled, Some(false));
         cx.update(|cx| shell.run_pump(cx));
         assert_eq!(shell.menu_rebuilds(), before + 1);
     }

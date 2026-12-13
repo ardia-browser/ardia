@@ -878,15 +878,15 @@ fn attach_row_drag_with(
         drag::note_press(&press_key, event.position)
     })
     .on_drag(payload, move |_, grab, window, cx| {
-        let c = source.chrome().ink();
+        let props = source.snapshot();
+        let c = props.chrome().ink();
         let mut ghost = Ghost::new(&c, &tab, DragKind::Row, drag::row_ghost_width(&c), tile);
         drag::begin(&key, &id, DragKind::Row, &begin_drops, grab, &ghost);
         hover_card::dismiss(&key, window, cx);
         window.refresh();
         ghost.count = begin_drops.moving_with(&id).len().max(1);
         ghost.card = ghost.card.snapped(window);
-        let ghost = ghost.view();
-        cx.new(|_| ghost)
+        cx.new(|_| ghost.view())
     })
     .on_drop({
         let drops = drops.clone();
@@ -1376,7 +1376,8 @@ fn attach_split_drag(
         drag::note_press(&press_key, event.position)
     })
     .on_drag(payload, move |_, grab, window_ref, cx| {
-        let c = source.chrome().ink();
+        let props = source.snapshot();
+        let c = props.chrome().ink();
         let mut ghost = Ghost::new(&c, &lead, DragKind::Row, row_width, 0.0);
         ghost.count = ids.len();
         ghost.art = Some(crate::sidebar::split_rules::ghost_panes(&c, &ids));
@@ -1384,8 +1385,7 @@ fn attach_split_drag(
         hover_card::dismiss(&window, window_ref, cx);
         window_ref.refresh();
         ghost.card = ghost.card.snapped(window_ref);
-        let ghost = ghost.view();
-        cx.new(|_| ghost)
+        cx.new(|_| ghost.view())
     })
     .on_drop({
         let drops = drops.clone();
@@ -1560,7 +1560,8 @@ fn attach_pane_drag(
         held.set(event.modifiers.alt);
     })
     .on_drag(payload, move |drag, grab, window_ref, cx| {
-        let c = source.chrome().ink();
+        let props = source.snapshot();
+        let c = props.chrome().ink();
         let mut picked = if drag.dragged() == &grip.key {
             let mut whole = Ghost::new(&c, &grip.first, DragKind::Row, grip.row_width, 0.0);
             whole.count = grip.panes.len();
@@ -1587,8 +1588,7 @@ fn attach_pane_drag(
         hover_card::dismiss(&window, window_ref, cx);
         window_ref.refresh();
         picked.card = picked.card.snapped(window_ref);
-        let picked = picked.view();
-        cx.new(|_| picked)
+        cx.new(|_| picked.view())
     })
 }
 

@@ -49,7 +49,7 @@ impl ChromeUi {
 }
 
 pub struct Chrome<'a> {
-    pub(crate) drag_source: std::cell::OnceCell<std::rc::Rc<crate::window::panes::ChromeProps>>,
+    pub(crate) drag_source: std::cell::OnceCell<std::rc::Rc<crate::window::panes::DragSource>>,
     pub state: &'a Arc<BrowserState>,
     pub window: &'a Arc<BrowserWindow>,
     pub look: &'a Look,

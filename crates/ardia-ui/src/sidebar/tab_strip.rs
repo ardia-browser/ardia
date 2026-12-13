@@ -339,18 +339,6 @@ fn selected_fills(
     fills
 }
 
-fn selected_fill(fills: &[Hsla]) -> Hsla {
-    if let [card] = fills {
-        return *card;
-    }
-    fills
-        .iter()
-        .fold(gpui::transparent_black().into(), |under, fill| {
-            crate::primitives::theme_bridge::over((*fill).into(), under)
-        })
-        .into()
-}
-
 fn chip_favicon_lift(
     c: &Chrome,
     favicon: &Favicon,
@@ -401,7 +389,7 @@ fn selected_shape_on(
             .bg(p.card)
             .into_any_element();
     }
-    let fill = selected_fill(&selected_fills(p, band, container, false));
+    let fills = selected_fills(p, band, container, false);
     let grid = selected_grid(width, device);
     let container_wash = container.and_then(|mark| selected_container_wash(mark, &grid));
     let rim = if p.dark {
@@ -457,19 +445,24 @@ fn selected_shape_on(
         .top_0()
         .w(px(width))
         .h(px(STRIP_HEIGHT))
-        .child(
+        .children(fills.into_iter().map(move |fill| {
             div()
-                .debug_selector(|| "strip-selected-body".into())
                 .absolute()
-                .left(px(grid.inset))
-                .top(px(grid.top))
-                .w(px(grid.body))
-                .h(px(grid.bottom - grid.top))
-                .rounded_t(px(tab_radius()))
-                .bg(fill),
-        )
-        .child(flare(grid.inset - grid.flare, false, fill))
-        .child(flare(grid.inset + grid.body, true, fill))
+                .inset_0()
+                .child(
+                    div()
+                        .debug_selector(|| "strip-selected-body".into())
+                        .absolute()
+                        .left(px(grid.inset))
+                        .top(px(grid.top))
+                        .w(px(grid.body))
+                        .h(px(grid.bottom - grid.top))
+                        .rounded_t(px(tab_radius()))
+                        .bg(fill),
+                )
+                .child(flare(grid.inset - grid.flare, false, fill))
+                .child(flare(grid.inset + grid.body, true, fill))
+        }))
         .children(container_wash)
         .child(
             div()
@@ -3735,7 +3728,9 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     });
     let dragging_in =
         crate::sidebar::strip_drag::external(&c.window.id).map(|(x, y)| (x - frame.origin, y));
-    let incoming = crate::sidebar::strip_drag::incoming(&c.window.id, &c.state.focus_order)
+    let incoming = crate::sidebar::strip_drag::with(|drag| drag.tab.is_some())
+        .then(|| c.host.store().snapshot())
+        .and_then(|state| crate::sidebar::strip_drag::incoming(&c.window.id, &state.focus_order))
         .map(|(x, y)| (x - frame.origin, y))
         .or(dragging_in);
     let insert = incoming.and_then(|(x, y)| {
@@ -4696,29 +4691,6 @@ pub fn strip_peek(c: &Chrome, controls: Vec<AnyElement>, surface: StripPeekSurfa
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn selected_fill_matches_sequential_source_over_on_translucent_surfaces() {
-        let fills = [
-            gpui::hsla(0.2, 0.5, 0.4, 0.7),
-            gpui::hsla(0.7, 0.6, 0.5, 0.4),
-            gpui::hsla(0.1, 0.8, 0.6, 0.2),
-        ];
-        let base = ardia_theme::RgbaColor::new(0.2, 0.4, 0.8, 0.6);
-        for count in 1..=fills.len() {
-            let layers = &fills[..count];
-            let composite = |layers: &[Hsla]| {
-                layers.iter().fold(base, |under, layer| {
-                    let top = gpui::Rgba::from(*layer);
-                    ardia_theme::RgbaColor::new(top.r, top.g, top.b, top.a).over(under)
-                })
-            };
-            assert_eq!(
-                composite(&[selected_fill(layers)]).to_u8(),
-                composite(layers).to_u8()
-            );
-        }
-    }
 
     #[test]
     fn a_floating_active_split_lifts_its_favicon_against_the_card_it_draws() {

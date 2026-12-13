@@ -555,7 +555,8 @@ fn header(
                     crate::sidebar::drag::note_press(&press_key, event.position)
                 })
                 .on_drag(payload, move |_, grab, window, cx| {
-                    let c = source.chrome().ink();
+                    let props = source.snapshot();
+                    let c = props.chrome().ink();
                     let mut ghost = crate::sidebar::drag::Ghost::new(
                         &c,
                         &tab,
@@ -587,8 +588,7 @@ fn header(
                     );
                     window.refresh();
                     ghost.card = ghost.card.snapped(window);
-                    let ghost = ghost.view();
-                    cx.new(|_| ghost)
+                    cx.new(|_| ghost.view())
                 })
             },
         )

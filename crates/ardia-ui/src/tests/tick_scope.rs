@@ -390,6 +390,49 @@ fn library_run(
 }
 
 #[gpui::test]
+fn cached_tab_rows_release_cleared_history(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| {
+        host.store()
+            .dispatch(Action::RecordVisit {
+                profile: super::support::default_profile(host),
+                url: "https://visited.test/".into(),
+                title: "Visited".into(),
+                favicon: None,
+            })
+            .unwrap();
+    });
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(point(px(900.), px(420.)), None, Modifiers::none());
+    visual.run_until_parked();
+    browser.settle_rows(cx);
+    let tab = browser.active();
+    let row = super::support::tab_row(&browser, cx, &tab);
+    let profile = super::support::active_profile(&browser);
+    let history = std::sync::Arc::downgrade(browser.state().history_of(&profile).unwrap());
+    assert!(!history.upgrade().unwrap().is_empty());
+    let before = crate::sidebar::tab_row::rows_built();
+    browser.act(
+        cx,
+        Action::ClearHistory {
+            profile: profile.clone(),
+            since: None,
+            until: i64::MAX,
+        },
+    );
+    assert_eq!(super::support::tab_row(&browser, cx, &tab), row);
+    assert_eq!(crate::sidebar::tab_row::rows_built(), before);
+    assert!(browser.view(cx, |view| {
+        view.sidebar_drawn()
+            .unwrap()
+            .history_of(&profile)
+            .unwrap()
+            .is_empty()
+    }));
+    assert!(history.upgrade().is_none());
+}
+
+#[gpui::test]
 fn download_progress_and_history_visits_rebuild_no_sidebar_rows(cx: &mut TestAppContext) {
     let two = two_windows(cx);
     let profile = two

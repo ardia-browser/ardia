@@ -23,6 +23,10 @@ use crate::window::parts::PaneParts;
 
 pub struct ChromeProps {
     state: Arc<BrowserState>,
+    source: Rc<DragSource>,
+}
+
+pub(crate) struct DragSource {
     window: Arc<BrowserWindow>,
     look: Look,
     layout: ChromeLayout,
@@ -63,18 +67,24 @@ pub(crate) fn page_details_only(before: &Arc<BrowserState>, after: &Arc<BrowserS
 }
 
 impl Chrome<'_> {
-    pub(crate) fn drag_source(&self) -> Rc<ChromeProps> {
+    pub(crate) fn drag_source(&self) -> Rc<DragSource> {
         Rc::clone(
             self.drag_source
-                .get_or_init(|| Rc::new(ChromeProps::of(self))),
+                .get_or_init(|| Rc::new(DragSource::of(self))),
         )
     }
 }
 
-impl ChromeProps {
-    fn of(c: &Chrome) -> Self {
+impl DragSource {
+    pub(crate) fn snapshot(self: &Rc<Self>) -> ChromeProps {
         ChromeProps {
-            state: Arc::clone(c.state),
+            state: self.host.store().snapshot(),
+            source: Rc::clone(self),
+        }
+    }
+
+    fn of(c: &Chrome) -> Self {
+        Self {
             window: Arc::clone(c.window),
             look: c.look.clone(),
             layout: *c.layout,
@@ -89,8 +99,7 @@ impl ChromeProps {
     }
 
     fn matches(&self, c: &Chrome) -> bool {
-        Arc::ptr_eq(&self.state, c.state)
-            && Arc::ptr_eq(&self.window, c.window)
+        Arc::ptr_eq(&self.window, c.window)
             && Rc::ptr_eq(&self.sections, c.sections)
             && self.layout == *c.layout
             && self.ui == *c.ui
@@ -102,16 +111,15 @@ impl ChromeProps {
             && self.look.same(c.look)
     }
 
-    pub(crate) fn same_for_tab_keyed_parts(&self, other: &ChromeProps) -> bool {
+    fn same_for_tab_keyed_parts(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.window, &other.window)
             && self.layout == other.layout
             && self.ui == other.ui
             && self.active.as_ref().map(|tab| &tab.id) == other.active.as_ref().map(|tab| &tab.id)
             && self.look.same(&other.look)
-            && page_details_only(&self.state, &other.state)
     }
 
-    pub(crate) fn same_for_parts(&self, other: &ChromeProps) -> bool {
+    fn same_for_parts(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.window, &other.window)
             && Rc::ptr_eq(&self.sections, &other.sections)
             && self.layout == other.layout
@@ -122,13 +130,12 @@ impl ChromeProps {
                 _ => false,
             }
             && self.look.same(&other.look)
-            && self.state.same_apart_from_library(&other.state)
     }
 
-    pub fn chrome(&self) -> Chrome<'_> {
+    fn chrome<'a>(&'a self, state: &'a Arc<BrowserState>) -> Chrome<'a> {
         Chrome {
             drag_source: Default::default(),
-            state: &self.state,
+            state,
             window: &self.window,
             look: &self.look,
             p: &self.look.p,
@@ -142,18 +149,45 @@ impl ChromeProps {
             toast_focus: self.toast_focus.as_ref(),
         }
     }
+}
+
+impl ChromeProps {
+    fn of(c: &Chrome) -> Self {
+        Self {
+            state: Arc::clone(c.state),
+            source: Rc::new(DragSource::of(c)),
+        }
+    }
+
+    fn matches(&self, c: &Chrome) -> bool {
+        Arc::ptr_eq(&self.state, c.state) && self.source.matches(c)
+    }
+
+    pub(crate) fn same_for_tab_keyed_parts(&self, other: &Self) -> bool {
+        self.source.same_for_tab_keyed_parts(&other.source)
+            && page_details_only(&self.state, &other.state)
+    }
+
+    pub(crate) fn same_for_parts(&self, other: &Self) -> bool {
+        self.source.same_for_parts(&other.source)
+            && self.state.same_apart_from_library(&other.state)
+    }
+
+    pub fn chrome(&self) -> Chrome<'_> {
+        self.source.chrome(&self.state)
+    }
 
     pub fn with_window<R>(
-        self: &Rc<Self>,
+        &self,
         window: &mut Window,
         f: impl FnOnce(&Chrome<'_>, &mut Window) -> R,
     ) -> R {
-        let mut ui = self.ui.clone();
+        let mut ui = self.source.ui.clone();
         ui.scale_bits = window.scale_factor().to_bits();
         ui.snapshot_epoch = window.scene_snapshot_epoch();
         ui.a11y_active = window.is_a11y_active();
         let chrome = Chrome {
-            drag_source: std::cell::OnceCell::from(Rc::clone(self)),
+            drag_source: std::cell::OnceCell::from(Rc::clone(&self.source)),
             ui: &ui,
             ..self.chrome()
         };

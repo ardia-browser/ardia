@@ -956,7 +956,8 @@ fn tile(
             row_look::container_mark(c.state, tab),
         ),
         move |_, grab, window, cx| {
-            let c = source.chrome().ink();
+            let props = source.snapshot();
+            let c = props.chrome().ink();
             let mut ghost = Ghost::new(
                 &c,
                 &dragged,
@@ -977,8 +978,7 @@ fn tile(
             hover_card::dismiss(&key, window, cx);
             window.refresh();
             ghost.card = ghost.card.snapped(window);
-            let ghost = ghost.view();
-            cx.new(|_| ghost)
+            cx.new(|_| ghost.view())
         },
     )
     .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx));
@@ -1269,7 +1269,8 @@ fn folder_tile(
                 drag::note_press(&press_key, event.position)
             })
             .on_drag(payload, move |_, grab, window, cx| {
-                let c = source.chrome().ink();
+                let props = source.snapshot();
+                let c = props.chrome().ink();
                 let mut ghost =
                     Ghost::new(&c, &tab, DragKind::Tile, drag::row_ghost_width(&c), width);
                 ghost.favicon = Favicon::Glyph(Icon::Folder);
@@ -1279,8 +1280,7 @@ fn folder_tile(
                 hover_card::dismiss(&key, window, cx);
                 window.refresh();
                 ghost.card = ghost.card.snapped(window);
-                let ghost = ghost.view();
-                cx.new(|_| ghost)
+                cx.new(|_| ghost.view())
             })
         },
     )

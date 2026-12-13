@@ -121,41 +121,43 @@ trap cleanup EXIT
 
 pidless_lock_grace=10
 
-seconds_since_modified() {
-  local modified
-  modified="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)" || return 1
-  [[ "$modified" =~ ^[0-9]+$ ]] || return 1
-  echo $(($(date +%s) - modified))
-}
-
-lock_is_stale() {
-  local holder age
-  holder="$(cat "$lock/pid" 2>/dev/null || true)"
-  if [[ -n "$holder" ]]; then
-    ! kill -0 "$holder" 2>/dev/null
-    return
+try_acquire_lock() {
+  local script
+  script='
+    lock="$1"; pid="$2"; grace="$3"
+    if mkdir "$lock" 2>/dev/null; then
+      printf "%s\n" "$pid" > "$lock/pid" && exit 0
+      rm -rf "$lock" 2>/dev/null || true
+      exit 1
+    fi
+    holder="$(cat "$lock/pid" 2>/dev/null || true)"
+    stale=1
+    if [[ -n "$holder" ]]; then
+      ! kill -0 "$holder" 2>/dev/null && stale=0
+    else
+      modified="$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || true)"
+      if [[ "$modified" =~ ^[0-9]+$ ]] && (( $(date +%s) - modified >= grace )); then
+        stale=0
+      fi
+    fi
+    if [[ $stale -eq 0 ]] && rm -rf "$lock" 2>/dev/null && mkdir "$lock" 2>/dev/null; then
+      printf "%s\n" "$pid" > "$lock/pid" && exit 0
+      rm -rf "$lock" 2>/dev/null || true
+    fi
+    exit 1
+  '
+  if command -v flock >/dev/null 2>&1; then
+    flock -w 10 "$lock.break" bash -c "$script" _ "$lock" "$$" "$pidless_lock_grace"
+  elif command -v lockf >/dev/null 2>&1; then
+    lockf -s -t 10 "$lock.break" bash -c "$script" _ "$lock" "$$" "$pidless_lock_grace"
+  else
+    mkdir "$lock" 2>/dev/null && printf "%s\n" "$$" > "$lock/pid"
   fi
-  age="$(seconds_since_modified "$lock")" && ((age >= pidless_lock_grace))
-}
-
-clear_stale_lock() {
-  local breaker="$lock.break" cleared=1 age
-  if ! mkdir "$breaker" 2>/dev/null; then
-    if age="$(seconds_since_modified "$breaker")" && ((age >= pidless_lock_grace)); then rmdir "$breaker" 2>/dev/null || true; fi
-    return 1
-  fi
-  if lock_is_stale; then
-    rm -rf "$lock"
-    cleared=0
-  fi
-  rmdir "$breaker" 2>/dev/null || true
-  return $cleared
 }
 
 acquire_lock() {
   local waited=0 holder
-  until mkdir "$lock" 2>/dev/null; do
-    if clear_stale_lock; then continue; fi
+  until try_acquire_lock; do
     holder="$(cat "$lock/pid" 2>/dev/null || true)"
     if ((waited % 30 == 0)); then echo "waiting for another Android core build (pid ${holder:-?})" >&2; fi
     if ((waited >= 1800)); then echo "error: gave up after 30 minutes waiting for $lock" >&2; exit 1; fi
@@ -163,7 +165,6 @@ acquire_lock() {
     sleep 1
   done
   locked=1
-  echo $$ > "$lock/pid"
 }
 
 source_hash() {

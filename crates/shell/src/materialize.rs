@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Element, ElementId, Image, ImageFormat, InteractiveElement,
-    IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Refineable, ScrollDelta, ScrollEvent, SharedString, SharedUri,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Point, Refineable, ScrollDelta, ScrollEvent, SharedString,
+    SharedUri, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
 use serde_json::{Value as JsonValue, json};
 use theme::tokens::{TypeSize, radius, space};
@@ -81,7 +81,7 @@ impl Materializer<'_> {
                 if let Some(color) = self.palette.get("foreground") {
                     element = element.text_color(color);
                 }
-                self.finish(element, index, node, style)
+                self.finish(element, index, node, style, walk)
             }
             NodeKind::Image(source) => {
                 let resolved = match (source.resolved(), self.image_loader) {
@@ -91,8 +91,10 @@ impl Materializer<'_> {
                     _ => None,
                 };
                 match resolved {
-                    Some(image_source) => self.finish(gpui::img(image_source), index, node, style),
-                    None => self.finish(div(), index, node, style),
+                    Some(image_source) => {
+                        self.finish(gpui::img(image_source), index, node, style, walk)
+                    }
+                    None => self.finish(div(), index, node, style, walk),
                 }
             }
             NodeKind::Widget(widget) => {
@@ -225,7 +227,7 @@ impl Materializer<'_> {
             element = element.child(self.node(*child, depth + 1, walk));
             walk.path.truncate(parent);
         }
-        self.finish(element, index, node, style)
+        self.finish(element, index, node, style, walk)
     }
 
     fn finish<E>(
@@ -234,6 +236,7 @@ impl Materializer<'_> {
         index: u32,
         node: &Node,
         style: Option<&CompiledStyle>,
+        walk: &mut Walk<'_>,
     ) -> AnyElement
     where
         E: Element + InteractiveElement + Styled + 'static,
@@ -297,12 +300,30 @@ impl Materializer<'_> {
             });
         }
         let needs_id = handlers.any_stateful()
+            || handlers.key_down.is_some()
             || style.is_some_and(|style| style.needs_id)
             || node.key.is_some();
         if !needs_id {
             return element.into_any_element();
         }
         let mut element = element.id(self.element_id(index, node));
+        if let Some(handler) = handlers.key_down {
+            let focus = walk
+                .window
+                .use_keyed_state(focus_path_id(walk.path), walk.cx, |_, cx| cx.focus_handle());
+            let focus_handle = focus.read(walk.cx).clone();
+            let sink = self.sink.clone();
+            element = element
+                .track_focus(&focus_handle)
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    if !focus_handle.contains_focused(window, cx) {
+                        window.focus(&focus_handle, cx);
+                    }
+                })
+                .on_key_down(move |event: &KeyDownEvent, _, _| {
+                    sink.send(generation, handler, &key_payload(event));
+                });
+        }
         if let Some(active) = style.and_then(|style| style.active.clone()) {
             element = element.active(move |base| refined(base, &active));
         }
@@ -345,6 +366,10 @@ fn push_segment(path: &mut String, key: Option<&str>, position: usize) {
 
 fn path_id(path: &str) -> ElementId {
     ElementId::Name(SharedString::from(format!("shell-node{path}")))
+}
+
+fn focus_path_id(path: &str) -> ElementId {
+    ElementId::Name(SharedString::from(format!("shell-focus{path}")))
 }
 
 pub const MAX_ASSET_PATH_BYTES: usize = 1024;
@@ -562,6 +587,15 @@ pub fn modifiers_payload(modifiers: Modifiers) -> JsonValue {
         "control": modifiers.control,
         "alt": modifiers.alt,
         "platform": modifiers.platform,
+    })
+}
+
+fn key_payload(event: &KeyDownEvent) -> JsonValue {
+    json!({
+        "key": event.keystroke.key,
+        "keyChar": event.keystroke.key_char,
+        "held": event.is_held,
+        "modifiers": modifiers_payload(event.keystroke.modifiers),
     })
 }
 

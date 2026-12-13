@@ -308,6 +308,20 @@ class HiddenWindowNavigateTests(unittest.TestCase):
             )
             subprocess.run([str(binary)], check=True, timeout=5)
 
+    def test_navigate_guard_precedes_source_contents_fallback(self):
+        patch_text = PATCH.read_text()
+        patched = patched_lines(patch_text)
+        init_idx = patched.index("  DCHECK(params->initiating_profile);")
+        guard_idx = patched.index(
+            "  if (params->browser && g_ardia_hidden_from_extensions &&"
+        )
+        chromeos_idx = patched.index("#if BUILDFLAG(IS_CHROMEOS)", init_idx)
+        self.assertLess(init_idx, guard_idx)
+        self.assertLess(guard_idx, chromeos_idx)
+        between = patched[init_idx:guard_idx]
+        self.assertNotIn("params->source_contents =", between)
+        self.assertNotIn("GetActiveWebContents()", between)
+
     def test_ardiacore_wires_hidden_navigate_opt_in_and_skips_internal_quit_host(self):
         seams = SEAMS.read_text()
         self.assertIn("g_ardia_allows_hidden_navigate = &AllowsHiddenNavigate;", seams)

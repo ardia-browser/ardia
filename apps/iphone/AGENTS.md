@@ -19,17 +19,20 @@ errors, iOS 26 minimum, iPhone only.
 - `Ardia.xcodeproj` is generated. Run `node apps/iphone/scripts/generate-project.mjs` and never edit
   `project.pbxproj` by hand. Targets: `Ardia`, `ArdiaShare`, `ArdiaOpen` (the Action extension) and `ArdiaWidgets`. They use
   file-system synchronized groups, so adding a source file needs no regeneration. Ids are content hashes, so the
-  output is stable.
+  output is stable. `generate-project.mjs --check` writes nothing and fails when the checked-in project, schemes or
+  test plan differ from the generator, or when its `IDENTITIES` table differs from `AppIdentity.swift`.
 - `App/`: the app target. `ArdiaApp.swift` reads launch options and builds the model. `CoreBootstrap.swift` opens the
   core. `BuildFlags.swift` reads `ArdiaTestBuild` and `ArdiaDefaultBrowser` from Info.plist. App Intents and
   Shortcuts are here too.
 - `Config/`: Info.plists and entitlements per target. `Ardia-DefaultBrowser.entitlements` adds
-  `com.apple.developer.web-browser` when `ARDIA_DEFAULT_BROWSER=YES`.
+  `com.apple.developer.web-browser` when `ARDIA_DEFAULT_BROWSER=YES`. Bundle ids, the app group, the URL scheme,
+  display names, background task ids and quick action types all come from `ARDIA_IDENTITY` (see App identity).
 - `Extensions/Share`, `Extensions/Action`, `Extensions/Widgets`: each extension writes to the App Group outbox
   (`CoreOutboxWriter.swift`) and checks links with `CoreLinkGate.swift`. None of them opens the database.
 - `ArdiaUI/`: a local Swift package with one module per feature. It builds for iOS and macOS, so most tests run with
   `swift test`.
-  - `ArdiaDesign`: tokens, glass, motion, haptics, components and the cross-module contracts in `Contracts/`.
+  - `ArdiaDesign`: tokens, glass, motion, haptics, components, the cross-module contracts in `Contracts/` and
+    `Identity/AppIdentity.swift`.
   - `ArdiaShell`: `AppModel`, routes, the root view, toasts, link intake and the `CoreServices` protocol.
   - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
   - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.
@@ -39,7 +42,8 @@ errors, iOS 26 minimum, iPhone only.
   - `ArdiaSearch`: the search stage, field, rows and voice.
   - `ArdiaStart`, `ArdiaDeck`, `ArdiaLibrary`, `ArdiaPageMenu`, `ArdiaSettings`, `ArdiaOnboarding`: one screen each.
   - Feature modules depend only on `ArdiaDesign` and `ArdiaShell`. Only two more edges exist: `ArdiaBrowsing` to
-    `ArdiaWeb`, and `ArdiaWeb` to `ArdiaSystem`. Anything else goes through a contract.
+    `ArdiaWeb`, and `ArdiaWeb` to `ArdiaSystem`. `ArdiaSystem` depends on `ArdiaDesign` for `AppIdentity`. Anything
+    else goes through a contract.
 - `ArdiaRuntime/`: an iOS-only package that implements the `ArdiaUI` protocols on top of the Rust core
   (`Live*Source`, `LiveServices`, `CoreRuntime`, `SyncCoordinator`, `KeychainItem`, `CorePaths`, the legacy import
   and pairing migration). It is the only Swift package that imports `ArdiaCoreKit`.
@@ -101,11 +105,38 @@ Storage
 - A locked store waits for protected data. A damaged store is set aside once (`CoreClient.setAsideAndReopen`) and
   reopened; a second failure shows a message. A store written by a newer Ardia fails with its own message.
 
-Isolated development build
-- Ardia Rust uses `com.shivamhwp.ardiarust`, its own extensions and app group, and `ardiarust://` links.
-  A normal install has no access to the Expo container. Test upgrades only with a separate simulator fixture.
+App identity
+- `ARDIA_IDENTITY` picks one of three identities. Every target's bundle id, the app group in all five entitlements,
+  the URL scheme, display names, `BGTaskSchedulerPermittedIdentifiers` and the static quick actions derive from it.
+  Info.plists carry `ArdiaIdentity`, and `AppIdentity.current` maps that name to the same values at run time
+  (app group, scheme, keychain services, background task ids, control kinds, quick action types, Darwin
+  notifications, log subsystems). A missing or unknown name means `isolated`.
+
+  | `ARDIA_IDENTITY` | Bundle root | App group | Scheme | Name |
+  | --- | --- | --- | --- | --- |
+  | `isolated` (default) | `com.shivamhwp.ardiarust` | `group.com.shivamhwp.ardiarust` | `ardiarust` | Ardia Rust |
+  | `replacement` | `com.ardia.browser.ios` | `group.com.ardia.browser.ios` | `ardia` | Ardia |
+  | `fixture` | `com.shivamhwp.ardiaupgrade` | `group.com.shivamhwp.ardiaupgrade` | `ardiaupgrade` | Ardia Upgrade |
+
+- Isolated is the default for Xcode, CI and every command in this file. It installs beside Expo and cannot see the
+  Expo container.
+- Replacement is opt-in only: pass `ARDIA_IDENTITY=replacement` to `xcodebuild`. It matches the shipping Expo app
+  (`apps/phone/ios`): bundle ids `com.ardia.browser.ios` plus `.share`, `.open` and `.widgets`, products `Ardia.app`,
+  `ArdiaShare.appex`, `ArdiaOpen.appex` and `ArdiaWidgets.appex`, team `U5L5T3NGVV`, app group
+  `group.com.ardia.browser.ios`, `ardia://` links, the `com.ardia.browser.ios.sync` task and the
+  `com.ardia.browser.ios.{in-app-logins,chatgpt,control.*}` names. Installing it over Expo keeps Expo's data
+  container, app group and keychain, so the legacy import and pairing migration run for real. Never install it
+  on a phone that holds someone's real Expo data until rollback is proven.
+- Fixture uses its own ids and Expo's file layout. `scripts/seed-upgrade-fixture.sh seed` installs a fixture build on
+  a booted simulator without launching it and copies an Expo-shaped tree into its data and app group containers.
+  Launching it exercises the import in a fresh app container. `verify` then proves the Expo files kept their bytes, inode and mtime.
+  Keychain items cannot be seeded, so the fixture covers the missing-key paths only.
+- The app target's first build phase, "Check App Identity", fails unless the bundle id, app group and scheme match
+  the chosen identity, and warns on every replacement build.
 - The Expo database is never written. The import copies `Application Support/SQLite/browser.db` and its `-wal` and
-  `-journal` into staging, reads the copy in bounded batches that resume after a kill, and runs once. Proof:
+  `-journal` into staging, reads the copy in bounded batches that resume after a kill, and records a baseline. If Expo runs
+  again, the importer looks for new tabs and visits and carries changed settings over only when the native
+  value still matches the original. It does not mirror Expo deletions or send native changes back. Proof:
   `crates/ardia-mobile-store/src/legacy.rs` tests and `ArdiaRuntimeTests/LegacyImportTests.swift` hold a live WAL
   connection open, import twice, reset a damaged native store, and compare bytes, inode, mtime and the folder listing.
 - The Expo pairing in `Sync/sync.json` is only read (`LegacySyncPairing.swift`). The device id, folder bookmark,
@@ -133,7 +164,10 @@ UI
   snapshot.
 - The search morph is the system Liquid Glass morph (`glassEffectID` in a `GlassEffectContainer`). The UIKit
   SearchStage animation was not ported.
-- Glass Clarity is Frosted or Clear (`Glass.regular`, `Glass.clear`). There is no slider.
+- Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.
+  Standard (0.5) is the system's `Glass.regular` with nothing over it. Below it `Glass.regular` gets a frost veil, and
+  above it `Glass.clear` gets a veil that thins to nothing at Clear (`GlassClarity` in `ArdiaDesign`). Reduce
+  Transparency disables the slider and drops the veil.
 - The paste row detects clipboard patterns without reading them and reads only on tap, so no paste banner appears.
 - Archive Inactive Tabs defaults to Never.
 
@@ -150,6 +184,33 @@ Security (every external input is untrusted)
 - Ids come from the system random source. Secrets are zeroized in Rust and never logged. The log bridge passes only
   static codes.
 - Copy Link from a private tab writes a local-only pasteboard item that expires after two minutes.
+
+## Release
+
+The native app ships to the shipping Expo app's App Store record and replaces it in place, so a release build is
+always the replacement identity.
+
+- `Config/release-contract.json` is what existing users depend on: team, bundle ids, products, app group, URL
+  scheme, display names, extension points, background task ids and modes, alternate icon names, widget and control
+  kinds, purpose strings and the keys Apple refuses in a default browser. `retiredFromExpo` lists what the native app
+  drops on purpose.
+- `scripts/release-parity.test.mjs` (Conventions CI, Linux, no Xcode) resolves the generated project's Release
+  settings and plists under `ARDIA_IDENTITY=replacement` and holds them to the contract. While `apps/phone/ios`
+  exists it holds the Expo project to the same contract, and checks that purpose strings, extension `NSExtension`
+  dictionaries, export options and `release-ios` arguments match Expo's. Change the contract only with the owner's
+  agreement: a changed bundle id, app group, scheme, icon name or widget kind strands existing users' data, links,
+  icons or placed widgets.
+- `scripts/release-ios <build> [--version] [--unsigned | --no-upload | --development [--lab]] [--no-default-browser]`
+  takes the Expo script's arguments and runs its checks, plus the identity in every bundle, extension points,
+  background tasks, alternate icons, privacy manifests, per-extension dSYMs and the app group in every signature. It
+  rebuilds the Rust core, requires a clean tree and the generator's project, and stamps `ArdiaBuildCommit`,
+  `ArdiaBuildDirty` and `ArdiaBuildSource`. `--unsigned` needs no Apple account and sends nothing.
+- `ios-release.yml` takes `app: expo | native` (default `expo`) for `dry-run`, `upload` and `device`. `release.yml`
+  passes nothing, so the nightly and stable pipeline keeps archiving Expo until the default changes.
+- Still in `apps/phone` and still read from `apps/phone/ios`: `scripts/asc.mjs` (version pin, first build, next build,
+  preflight, listing, App Review), `scripts/check-privacy-keys`, `Config/release-version`,
+  `Config/first-iphone-only-build`, `Config/TestFlight-WhatToTest.txt` and `store/`. `asc.mjs preflight` checks
+  Expo's Info.plist and privacy manifest. They move here when Expo is deleted.
 
 ## Contracts between modules
 
@@ -191,8 +252,20 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   have not been tested on hardware. Only the simulator and unit tests cover them.
 - Whether a reinstalled Expo build reads sync state that the native app has advanced (`chainSeen`, applied ranges) is
   not tested.
-- The development app has its own Keychain access group. In a future in-place upgrade, a successful Stop Sync
-  would delete the migrated key. Check rollback with a test pairing before changing the app identity.
+- The simulator build checks the replacement identity. A signed upgrade over Expo remains unverified. In it, a successful
+  Stop Sync deletes the shared `Ardia Sync Key` item while Expo's `sync.json` still says enabled, so going back to
+  Expo after that leaves Expo paired without its key. Check rollback with a test pairing first.
+- An initial import that fails twice, or a new installation with an unsupported Expo schema, stops the core from opening on
+  every launch. With the replacement identity, that blocks the whole app until a fixed build ships.
+- Expo's `com.ardia.browser.ios.share-outbox` processing task and `processing` background mode are not carried
+  over. What iOS does with a request Expo had already scheduled is untested.
 - `mobile-core.yml` builds the app and runs `ArdiaUI` on macOS and `ArdiaRuntime` on an iOS simulator.
 - Intel and `x86_64` simulators are unsupported (arm64 slices only).
+- `release-ios` has not archived a signed build. No native build has gone to App Store Connect, TestFlight or a
+  device. Signing uses the same App IDs and entitlements as Expo, but the provisioning profiles have not been tried
+  with the native binaries.
+- Settings shows `CFBundleShortVersionString (CFBundleVersion)`, not Expo's release label from `ArdiaReleaseVersion`
+  ("Ardia 0.2.47 Nightly 2 (10)").
+- The Search widget's `SearchWidgetConfiguration` moved from the widget extension's module into `ArdiaSystem`.
+  Whether iOS keeps a placed Search widget's settings across the upgrade is untested.
 - Swift releases the recovery phrase and pending sync entropy without wiping the underlying storage.

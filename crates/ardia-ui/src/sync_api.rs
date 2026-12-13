@@ -29,9 +29,6 @@ pub enum SyncAction {
     ChooseGoogleDrive {
         cleanup: bool,
     },
-    ChooseRelay {
-        url: Option<String>,
-    },
     SetFolder(String),
     FolderInfo(Option<String>),
     AddRemoteProfile(String),

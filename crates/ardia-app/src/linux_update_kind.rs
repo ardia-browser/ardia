@@ -9,6 +9,10 @@ pub const MAX_MARKER_BYTES: usize = 64;
 pub const MAX_KIND_LINE: usize = 64;
 pub const RELEASES_PAGE: &str = "https://github.com/ardia-browser/ardia/releases";
 pub const OPEN_RELEASE_PAGE: &str = "Open Release Page";
+pub(crate) const ARCH_INSTRUCTIONS: &str = match CPU {
+    UpdateCpu::X64 => "https://ardia.dev/docs/linux#arch-linux",
+    UpdateCpu::Arm64 => "https://ardia.dev/docs/linux#manual-arch-installs",
+};
 pub const LATER: &str = "Later";
 
 pub(crate) const CPU: UpdateCpu = if cfg!(target_arch = "aarch64") {
@@ -61,8 +65,11 @@ impl PackageManager {
 
     fn steps(self, nightly: bool, repositories: RpmRepositories) -> &'static str {
         match self {
+            PackageManager::Pacman if CPU == UpdateCpu::Arm64 => {
+                "On Arch Linux ARM, update ardia-bin manually with makepkg. Ardia's pacman repository is for x86-64."
+            }
             PackageManager::Pacman => {
-                "This Arch package was built from its source package, and ardia-bin isn't on the AUR yet: download the new ardia-bin source package from its release page and build it with makepkg -si."
+                "Update Ardia through pacman. If you haven't added Ardia's repository, see how to set it up or update manually."
             }
             PackageManager::Rpm if nightly => {
                 "Ardia's rpm repository carries stable releases only: install this nightly's .rpm from its release page."
@@ -177,7 +184,29 @@ pub struct UpdateNotice {
     pub manager: Option<PackageManager>,
 }
 
+pub(crate) struct NoticeAction<'a> {
+    label: &'static str,
+    pub url: &'a str,
+    pub count: &'static str,
+}
+
 impl UpdateNotice {
+    pub(crate) fn action(&self) -> NoticeAction<'_> {
+        if self.manager == Some(PackageManager::Pacman) {
+            NoticeAction {
+                label: "View Update Instructions",
+                url: ARCH_INSTRUCTIONS,
+                count: "linux_update_arch_instructions_opens",
+            }
+        } else {
+            NoticeAction {
+                label: OPEN_RELEASE_PAGE,
+                url: &self.release_page,
+                count: "linux_update_release_page_opens",
+            }
+        }
+    }
+
     pub fn alert(&self) -> ardia_ui::alert::AlertSpec {
         use ardia_ui::primitives::controls::ButtonKind;
         let button = |label: &str, kind| ardia_ui::alert::AlertButton {
@@ -188,7 +217,7 @@ impl UpdateNotice {
             title: self.title.clone().into(),
             detail: self.message.clone().into(),
             buttons: vec![
-                button(OPEN_RELEASE_PAGE, ButtonKind::Primary),
+                button(self.action().label, ButtonKind::Primary),
                 button(LATER, ButtonKind::Plain),
             ],
             default: 0,
@@ -514,15 +543,17 @@ pub(crate) fn present_with(
     if NOTICE_OPEN.with(std::cell::Cell::get) {
         return true;
     }
-    let release_page = notice.release_page.clone();
+    let action = notice.action();
+    let url = action.url.to_owned();
+    let count = action.count;
     let answering = carried.clone();
     let answer = Box::new(move |choice: usize| {
         let _counting = answering.enter();
         NOTICE_OPEN.with(|open| open.set(false));
         match choice {
-            0 => match open_page(&release_page) {
-                Ok(()) => ardia_telemetry::counts::count("linux_update_release_page_opens"),
-                Err(problem) => log::warn!("[updater] the release page didn't open: {problem}"),
+            0 => match open_page(&url) {
+                Ok(()) => ardia_telemetry::counts::count(count),
+                Err(problem) => log::warn!("[updater] the update link didn't open: {problem}"),
             },
             _ => ardia_telemetry::counts::count("linux_update_notices_dismissed"),
         }
@@ -620,9 +651,43 @@ mod tests {
     }
 
     #[test]
-    fn each_manager_gets_its_own_steps_and_release_page() {
-        let pacman = managed(PackageManager::Pacman, RpmRepositories::BOTH, "0.2.99");
-        assert!(pacman.message.contains("makepkg -si"));
+    fn only_managed_pacman_offers_open_the_arch_guide() {
+        for version in ["0.2.99", "0.2.99-nightly.1"] {
+            let notice = managed(PackageManager::Pacman, RpmRepositories::NONE, version);
+            assert!(notice.message.contains("pacman"));
+            assert!(!notice.message.contains("AUR"));
+            if cfg!(target_arch = "aarch64") {
+                assert!(notice.message.contains("makepkg"));
+                assert_eq!(
+                    notice.action().url,
+                    "https://ardia.dev/docs/linux#manual-arch-installs"
+                );
+            } else {
+                assert_eq!(
+                    notice.action().url,
+                    "https://ardia.dev/docs/linux#arch-linux"
+                );
+            }
+            let alert = notice.alert();
+            assert_eq!(alert.buttons[0].label.as_ref(), "View Update Instructions");
+            assert_eq!(alert.buttons[1].label.as_ref(), LATER);
+            assert_eq!((alert.default, alert.cancel), (0, 1));
+
+            let unknown = offer(
+                &InstallKind::HelperFailed,
+                PackageManager::Pacman,
+                RpmRepositories::NONE,
+                "0.2.51",
+                version,
+                version,
+            );
+            assert_eq!(unknown.action().url, release_page(version));
+            assert_eq!(unknown.alert().buttons[0].label.as_ref(), OPEN_RELEASE_PAGE);
+        }
+    }
+
+    #[test]
+    fn each_manager_gets_its_own_steps() {
         let rpm = managed(PackageManager::Rpm, RpmRepositories::BOTH, "0.2.99");
         assert!(rpm.message.contains("sudo dnf upgrade ardia"));
         assert!(rpm.message.contains("sudo zypper update ardia"));
@@ -664,7 +729,10 @@ mod tests {
             let notice = managed(manager, RpmRepositories::BOTH, "0.2.99");
             assert_eq!(notice.title, "Ardia 0.2.99 is available");
             assert!(notice.message.starts_with("You have Ardia 0.2.51. "));
-            assert_eq!(notice.release_page, format!("{RELEASES_PAGE}/tag/v0.2.99"));
+            if manager != PackageManager::Pacman {
+                assert_eq!(notice.action().url, format!("{RELEASES_PAGE}/tag/v0.2.99"));
+                assert_eq!(notice.alert().buttons[0].label.as_ref(), OPEN_RELEASE_PAGE);
+            }
             assert_eq!(notice.manager, Some(manager));
         }
         let unsupported = offer(
@@ -751,7 +819,7 @@ mod tests {
         let polkit = install_failed("0.2.99", "0.2.99", "polkit");
         assert_eq!(polkit.title, "Ardia 0.2.99 didn't install");
         assert!(polkit.message.contains("administrator permission"));
-        assert_eq!(polkit.release_page, format!("{RELEASES_PAGE}/tag/v0.2.99"));
+        assert_eq!(polkit.action().url, format!("{RELEASES_PAGE}/tag/v0.2.99"));
         assert!(
             install_failed("0.2.99", "0.2.99", "checksum")
                 .message

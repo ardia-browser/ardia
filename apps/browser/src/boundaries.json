@@ -3319,6 +3319,18 @@
       "detected": false
     },
     {
+      "id": "programmable-plugin:chrome-hooks",
+      "source": "plugin",
+      "guard": "Action bindings require chrome, a declared command and an eligible event. Replacements require UI Overrides. Dispatch uses the live command registry, respects private windows and Safe Mode and leaves recovery commands native. Page registrations require an exact owner and page name in replace mode.",
+      "checks": [
+        "crates/ardia-app/src/plugins/v3/host/chrome.rs#action_ctx.manifest.capabilities.chrome",
+        "crates/ardia-app/src/plugins/v3/manifest.rs#fn check_page(",
+        "crates/ardia-ui/src/plugins/hooks.rs#pub fn supported(",
+        "crates/ardia-ui/src/plugins/hooks.rs#pub fn dispatch("
+      ],
+      "detected": false
+    },
+    {
       "id": "programmable-plugin:chrome",
       "source": "plugin",
       "guard": "Plugin chrome registrations go through register_checked and register_dock_panel_checked: owners are 1 to 128 bytes with no control characters, dock panel ids pass valid_panel_id and titles are at most 256 bytes with no control characters, any window.root contribution needs the user's Window Root grant and wrap/replace need the UI Overrides grant, and contributions only reach private windows for owners the user allowed (never window.root). The main-thread applier keeps every handle, keymap and view per owner and release() disposes them all when the plugin stops",
@@ -3351,6 +3363,18 @@
         "crates/ardia-ui/src/window/viewports.rs#pub fn on_screen(",
         "crates/ardia-ui/src/shell_widgets.rs#pub fn plugin_widgets(",
         "crates/ardia-app/src/tab_lifecycle.rs#MAX_VIEWPORTS_PER_WINDOW"
+      ],
+      "detected": false
+    },
+    {
+      "id": "programmable-plugin:tab-thumbnail",
+      "source": "plugin",
+      "guard": "<TabThumbnail> requires Show Tabs in Its Panels. Only a tab in the current non-private window and profile can display its cached preview. The native renderer never returns pixels to the plugin, requests a fresh capture or mounts a live viewport.",
+      "checks": [
+        "crates/ardia-ui/src/shell_widgets/thumbnail.rs#fn cached_picture(",
+        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_reads_only_local_cached_pictures_without_mounting_a_viewport",
+        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_requires_viewport_access",
+        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_never_reads_private_pictures_even_with_private_chrome_access"
       ],
       "detected": false
     },
@@ -3856,23 +3880,6 @@
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#configuration.preferences.isElementFullscreenEnabled = true",
         "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
-      ],
-      "detected": false
-    },
-    {
-      "id": "sync-relay:client-and-server",
-      "source": "sync",
-      "guard": "The desktop, Android and iOS sync relay clients parse a relay URL, whether typed or advertised by the relay, and accept it only when it has a host, no userinfo, no query and no fragment, and uses https, or http to a parsed loopback host (Android also accepts 10.0.2.2, the emulator's alias for the host loopback). They sign every authenticated HTTP and WebSocket request with a per-device Ed25519 key over method, path, timestamp and body SHA-256, and open every returned blob with AES-256-GCM bound to chain, scope and file id so tampered or swapped payloads fail authentication and are marked damaged. Only the desktop client caps a streamed response body as it arrives; the Android and iOS clients read the whole body. The Hexclave sync relay validates all chain, scope and file tags, checks Ed25519 signatures within a 5-minute clock window, keys rate limiters from the configured proxy header (fly-client-ip on Hexclave) or peer IP, enforces per-chain byte and device quotas (413) and token buckets (429), caps the inline bytes in one pull page, rejects reused sequences with mismatched hashes (409 SeqReused), stale cursors (409 CatchUpRequired) and live device clones (409 DeviceCloned), burns pairing slots after 3 failures or expiry, and immediately disconnects WebSockets on device revocation",
-      "checks": [
-        "crates/ardia-state/src/sync_api.rs#pub fn relay_url(",
-        "packages/phone/android/src/main/java/com/ardia/sync/RelaySyncClient.kt#fun isAllowedRelayUrl(",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/RelaySyncClient.swift#public static func isAllowedURL(",
-        "crates/ardia-sync/src/relay.rs#fn signed_request(",
-        "crates/ardia-sync/src/relay.rs#fn classify_error(",
-        "apps/sync-relay/src/auth.rs#pub fn verify_request_signature(",
-        "apps/sync-relay/src/http.rs#async fn authenticate_device(",
-        "apps/sync-relay/src/http.rs#fn client_ip(",
-        "apps/sync-relay/src/store.rs#fn within_page_budget("
       ],
       "detected": false
     }

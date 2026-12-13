@@ -231,6 +231,9 @@ impl AppCoordinator {
                         bridge.media.book.set_pip(&tab, state.active)
                     };
                     if changed {
+                        if state.active {
+                            self.refocus_after_hidden_pip_entry(&tab);
+                        }
                         self.signal.emit(HostTopics::PAGE);
                         self.wake_lifecycle();
                     }
@@ -242,6 +245,25 @@ impl AppCoordinator {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn refocus_after_hidden_pip_entry(&self, source: &TabId) {
+        let snapshot = self.store.snapshot();
+        let Some(window) = snapshot
+            .tab(source.as_str())
+            .and_then(|tab| snapshot.window(tab.window_id.as_str()))
+        else {
+            return;
+        };
+        let hidden = self
+            .bridge
+            .lock()
+            .shown
+            .get(&window.id)
+            .is_some_and(|shown| !shown.contains(source));
+        if hidden && let Some(selected) = window.active_tab() {
+            self.ask_to_refocus_page(selected);
         }
     }
 

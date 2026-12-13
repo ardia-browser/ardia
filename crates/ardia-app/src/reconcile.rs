@@ -3594,6 +3594,41 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn auto_pip_refocuses_only_the_selected_page_once_when_the_player_opens() {
+        for kind in [
+            ardia_engine::PipKind::Video,
+            ardia_engine::PipKind::Document,
+        ] {
+            let world = SwitchWorld::new();
+            let take =
+                || ardia_ui::UiHost::take_pages_to_refocus(world.app.as_ref(), &world.window);
+            let pip = |source: usize, active| {
+                world.engine.emit(EngineEvent::PipChanged {
+                    tab: world.tabs[source].1,
+                    state: ardia_engine::PipState {
+                        active,
+                        kind,
+                        ..Default::default()
+                    },
+                });
+                world.app.pump();
+            };
+            world.select(1);
+            world.app.pump();
+            take();
+            pip(2, true);
+            assert_eq!(take(), vec![world.tabs[1].0.clone()], "{kind:?}");
+            pip(2, true);
+            pip(2, false);
+            pip(1, true);
+            assert!(
+                take().is_empty(),
+                "updates, close and foreground entry leave focus alone"
+            );
+        }
+    }
+
+    #[test]
     fn tab_activated_in_another_profile_leaves_engine_active_on_the_shown_tab() {
         let world = SwitchWorld::new();
         let shown = world.tabs[2].clone();
@@ -5041,6 +5076,48 @@ mod tests {
 
         fn fail_next_show(&self, msg: &str) {
             self.transport.fail_shows.lock().push_back(msg.into());
+        }
+    }
+
+    #[test]
+    fn auto_pip_refocuses_the_selected_desktop_slot() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let h = SlotApp::build(backend, false);
+            h.slots(Vec::new());
+            let key = h.show_calls()[0]["key"].clone();
+            let selected = h
+                .app
+                .dispatch_action(Action::NewTab {
+                    window: h.window.clone(),
+                    tab: ardia_state::actions::NewTab {
+                        url: Some("https://slot-reconcile.test/next".into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            h.app.page_slots(
+                h.window.clone(),
+                vec![(selected.clone(), h.frame)],
+                Vec::new(),
+            );
+            h.pump_all();
+            let take = || h.app.take_pages_to_refocus(&h.window);
+            take();
+            for kind in ["document", "video"] {
+                let pip = |active: bool| {
+                    let state = json!({"active": active, "kind": kind});
+                    h.engine_sends(
+                        "bridge",
+                        json!({"event": "pip", "key": key, "state": state}),
+                    );
+                };
+                pip(true);
+                assert_eq!(take(), vec![selected.clone()], "{backend:?} {kind}");
+                pip(false);
+                assert!(take().is_empty());
+            }
         }
     }
 

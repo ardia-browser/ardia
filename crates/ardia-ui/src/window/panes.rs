@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
-use ardia_state::{BrowserState, TabId};
+use ardia_state::{BrowserState, ProfileId, TabId};
 use gpui::{
     AnyElement, App, Bounds, Context, Element, Entity, EntityId, FocusHandle, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Render, StyleRefinement,
@@ -16,13 +16,16 @@ use crate::look::Look;
 use crate::msg::Emit;
 use crate::primitives::text_input::TextInput;
 use crate::scale::px;
-use crate::sidebar::model::Sections;
+use crate::sidebar::model::{Sections, shared_sections_for};
 use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::parts::PaneParts;
 
 pub struct ChromeProps {
     state: Arc<BrowserState>,
+    window: Arc<BrowserWindow>,
+    sections: Rc<Sections>,
+    active: Option<Arc<Tab>>,
     source: Rc<DragSource>,
 }
 
@@ -33,9 +36,8 @@ pub(crate) struct DragSource {
     emit: Emit,
     host: Arc<dyn UiHost>,
     ui: ChromeUi,
-    active: Option<Arc<Tab>>,
+    profile: Option<ProfileId>,
     rename_input: Entity<TextInput>,
-    sections: Rc<Sections>,
     toast_focus: Option<[FocusHandle; 2]>,
 }
 
@@ -77,8 +79,18 @@ impl Chrome<'_> {
 
 impl DragSource {
     pub(crate) fn snapshot(self: &Rc<Self>) -> ChromeProps {
+        let state = self.host.store().snapshot();
+        let key = self.window.id.as_str();
+        let sections = shared_sections_for(&state, key, self.profile.as_ref());
+        let window = Arc::clone(state.window(key).unwrap_or(&self.window));
+        let active =
+            ardia_state::auto_clean_up::active_tab_in(&state, &window.id, self.profile.as_ref())
+                .and_then(|id| state.tab(id.as_str()).cloned());
         ChromeProps {
-            state: self.host.store().snapshot(),
+            state,
+            window,
+            sections,
+            active,
             source: Rc::clone(self),
         }
     }
@@ -91,63 +103,17 @@ impl DragSource {
             emit: c.emit.clone(),
             host: Arc::clone(c.host),
             ui: c.ui.clone(),
-            active: c.active.cloned(),
+            profile: c.sections.profile.clone(),
             rename_input: c.rename_input.clone(),
-            sections: Rc::clone(c.sections),
             toast_focus: c.toast_focus.cloned(),
         }
     }
 
     fn matches(&self, c: &Chrome) -> bool {
         Arc::ptr_eq(&self.window, c.window)
-            && Rc::ptr_eq(&self.sections, c.sections)
             && self.layout == *c.layout
             && self.ui == *c.ui
-            && match (&self.active, c.active) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
             && self.look.same(c.look)
-    }
-
-    fn same_for_tab_keyed_parts(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.window, &other.window)
-            && self.layout == other.layout
-            && self.ui == other.ui
-            && self.active.as_ref().map(|tab| &tab.id) == other.active.as_ref().map(|tab| &tab.id)
-            && self.look.same(&other.look)
-    }
-
-    fn same_for_parts(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.window, &other.window)
-            && Rc::ptr_eq(&self.sections, &other.sections)
-            && self.layout == other.layout
-            && self.ui == other.ui
-            && match (&self.active, &other.active) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-            && self.look.same(&other.look)
-    }
-
-    fn chrome<'a>(&'a self, state: &'a Arc<BrowserState>) -> Chrome<'a> {
-        Chrome {
-            drag_source: Default::default(),
-            state,
-            window: &self.window,
-            look: &self.look,
-            p: &self.look.p,
-            layout: &self.layout,
-            emit: &self.emit,
-            host: &self.host,
-            ui: &self.ui,
-            active: self.active.as_ref(),
-            rename_input: &self.rename_input,
-            sections: &self.sections,
-            toast_focus: self.toast_focus.as_ref(),
-        }
     }
 }
 
@@ -155,26 +121,54 @@ impl ChromeProps {
     fn of(c: &Chrome) -> Self {
         Self {
             state: Arc::clone(c.state),
+            window: Arc::clone(c.window),
+            sections: Rc::clone(c.sections),
+            active: c.active.cloned(),
             source: Rc::new(DragSource::of(c)),
         }
     }
 
+    fn same_chrome(&self, c: &Chrome) -> bool {
+        Rc::ptr_eq(&self.sections, c.sections)
+            && match (&self.active, c.active) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            && self.source.matches(c)
+    }
+
     fn matches(&self, c: &Chrome) -> bool {
-        Arc::ptr_eq(&self.state, c.state) && self.source.matches(c)
+        Arc::ptr_eq(&self.state, c.state) && self.same_chrome(c)
     }
 
     pub(crate) fn same_for_tab_keyed_parts(&self, other: &Self) -> bool {
-        self.source.same_for_tab_keyed_parts(&other.source)
+        self.source.matches(&other.chrome())
+            && self.active.as_ref().map(|tab| &tab.id) == other.active.as_ref().map(|tab| &tab.id)
             && page_details_only(&self.state, &other.state)
     }
 
     pub(crate) fn same_for_parts(&self, other: &Self) -> bool {
-        self.source.same_for_parts(&other.source)
-            && self.state.same_apart_from_library(&other.state)
+        self.same_chrome(&other.chrome()) && self.state.same_apart_from_library(&other.state)
     }
 
     pub fn chrome(&self) -> Chrome<'_> {
-        self.source.chrome(&self.state)
+        let source = &self.source;
+        Chrome {
+            drag_source: Default::default(),
+            state: &self.state,
+            window: &self.window,
+            look: &source.look,
+            p: &source.look.p,
+            layout: &source.layout,
+            emit: &source.emit,
+            host: &source.host,
+            ui: &source.ui,
+            active: self.active.as_ref(),
+            rename_input: &source.rename_input,
+            sections: &self.sections,
+            toast_focus: source.toast_focus.as_ref(),
+        }
     }
 
     pub fn with_window<R>(

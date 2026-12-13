@@ -390,6 +390,41 @@ fn library_run(
 }
 
 #[gpui::test]
+fn cached_tab_rows_release_old_sections_after_page_updates(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://second.test/");
+    browser.new_tab(cx, "https://third.test/");
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(point(px(900.), px(420.)), None, Modifiers::none());
+    visual.run_until_parked();
+    browser.settle_rows(cx);
+    title(&browser, &first, "Changed first");
+    cx.run_until_parked();
+    let old = std::rc::Rc::downgrade(&crate::sidebar::model::shared_sections(
+        &browser.state(),
+        browser.window.as_str(),
+    ));
+    assert!(
+        old.strong_count() > 1,
+        "the sidebar uses the memoized sections"
+    );
+    let before = crate::sidebar::tab_row::rows_built();
+    title(&browser, &second, "Changed second");
+    cx.run_until_parked();
+    assert_eq!(crate::sidebar::tab_row::rows_built() - before, 1);
+    assert_eq!(
+        drawn_title(cx, &browser, &second).as_deref(),
+        Some("Changed second")
+    );
+    assert!(
+        old.upgrade().is_none(),
+        "the first row kept the previous tab list alive"
+    );
+}
+
+#[gpui::test]
 fn cached_tab_rows_release_cleared_history(cx: &mut TestAppContext) {
     let _clock = super::support::SteppedClock::start();
     let browser = Browser::open_with(cx, |host| {

@@ -146,6 +146,7 @@ internal object FilterListWords {
 
 internal object FilterListsNav {
     var shownId by mutableStateOf<String?>(null)
+    var applying by mutableStateOf(false)
     var myFiltersDraft by mutableStateOf<String?>(null)
 }
 
@@ -350,8 +351,7 @@ private fun AddFilterListDialog(blocking: AndroidBlocking, close: () -> Unit) {
 internal fun MyFiltersPane(browser: Browser) {
     val blocking = browser.blocking
     val state by blocking.lists.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    var applying by remember { mutableStateOf(false) }
+    val applying = FilterListsNav.applying
     val saved = state.myFilters
     val text = FilterListsNav.myFiltersDraft ?: saved
     val changed = FilterListsNav.myFiltersDraft != null && FilterListsNav.myFiltersDraft != saved
@@ -376,14 +376,10 @@ internal fun MyFiltersPane(browser: Browser) {
     }
     SettingsGroup {
         SettingsButtonRow(FilterListWords.apply, enabled = changed, busy = applying, divider = true) {
-            applying = true
-            scope.launch {
-                try {
-                    blocking.lists.applyMyFilters(text)
-                    FilterListsNav.myFiltersDraft = null
-                } finally {
-                    applying = false
-                }
+            FilterListsNav.applying = true
+            blocking.applyMyFilters(text) { applied ->
+                if (applied && FilterListsNav.myFiltersDraft == text) FilterListsNav.myFiltersDraft = null
+                FilterListsNav.applying = false
             }
         }
         SettingsButtonRow(FilterListWords.revert, enabled = changed && !applying) { FilterListsNav.myFiltersDraft = null }

@@ -8,6 +8,7 @@ import { ActionButton, capsule, font, radius, settingsLayout, space, spacesLayou
 import { BarButton, CrossfadeText, Group, SettingsPage } from "../settings/SettingsKit";
 import Animated, { FadeIn, FadeOut, ReduceMotion, SlideInRight, SlideOutRight } from "react-native-reanimated";
 import { PasteAction, SyncHero } from "./SyncPage";
+import { PairingCode, pairingHint, pairingTitle } from "./PairingCode";
 import { SyncScan } from "./SyncScan";
 import { copy } from "../../lib/platformCopy";
 import type { ConnectResult } from "../../platform/sync";
@@ -20,6 +21,7 @@ export function SyncConnect({ onClose, onConnected, closes }: FlowProps) {
   const material = useDesign() === "material";
   const [phrase, setPhrase] = useState("");
   const [entering, setEntering] = useState(false);
+  const [pairing, setPairing] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scans] = useState(canScanCodes);
   const [offersDrive] = useState(offersGoogleDrive);
@@ -117,9 +119,14 @@ export function SyncConnect({ onClose, onConnected, closes }: FlowProps) {
     <View style={StyleSheet.absoluteFill}>
       <View style={StyleSheet.absoluteFill} importantForAccessibility={entering ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={entering}>
         <SettingsPage title={syncWords.connect} onBack={closes || busy ? undefined : onClose} onClose={material && closes && !busy ? onClose : undefined} leading={closes && !material ? <BarButton title={dismissWords.cancel} onPress={onClose} enabled={!busy} /> : undefined}>
-          <SyncHero title={syncWords.connect} subtitle="Two steps, and your Mac’s tabs are here." />
-          <Group header="Two Steps" footer={copy().phraseStays}>
-            <Step number={1} title="Show the code on your Mac" detail={MAC_HINT} done={hasPhrase} current>
+          <SyncHero title={syncWords.connect} subtitle="Connect with a code from your computer." />
+          <Group footer={pairingHint}>
+            <View style={styles.stepBody}>
+              <ActionButton title={pairingTitle} variant="filled" tone="accent" stretch disabled={busy} onPress={() => setPairing(true)} />
+            </View>
+          </Group>
+          <Group header="Other Ways to Connect" footer={copy().phraseStays}>
+            <Step number={1} title="Scan your Recovery Kit or enter your phrase" detail={MAC_HINT} done={hasPhrase} current>
               {hasPhrase ? (
                 <Animated.View key="added" entering={STEP_IN} exiting={STEP_OUT}>
                   <PhraseAdded locked={busy} onChange={() => setEntering(true)} />
@@ -131,7 +138,8 @@ export function SyncConnect({ onClose, onConnected, closes }: FlowProps) {
                 </Animated.View>
               )}
             </Step>
-            <Step number={2} title={offersDrive ? "Choose where your Mac syncs" : "Choose the Ardia Sync folder"} detail={offersDrive ? "Use the same Google account or folder as your Mac." : copy().chooseFolderDetail} done={false} current={hasPhrase}>
+            <Step number={2} title="Choose where to sync" detail="Use the same service or folder as your computer." done={false} current={hasPhrase}>
+              {session && !picked.folder ? <ActionButton title="Use Ardia Sync" variant="filled" tone="accent" size="compact" stretch disabled={!hasPhrase || busy} onPress={() => void connect()} /> : null}
               {session ? (
                 <>
                   {picked.folder && !picked.connecting ? (
@@ -165,6 +173,7 @@ export function SyncConnect({ onClose, onConnected, closes }: FlowProps) {
           </Group>
         </SettingsPage>
       </View>
+      {pairing ? <PairingCode onClose={() => setPairing(false)} onConnected={() => finished({ result: "connected" })} /> : null}
       {words}
     </View>
   );

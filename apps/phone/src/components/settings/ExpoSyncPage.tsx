@@ -128,9 +128,9 @@ export function ExpoSyncPage() {
             </Section>
           ) : null}
           <DeviceName current={status.deviceName} />
-          <Section title="Sync Folder" footer={folderError ? <Text modifiers={[foregroundStyle(theme.destructive)]}>{folderError}</Text> : <Text>Encrypted so only your devices can read it.</Text>}>
-            <LabeledContent label="Folder">
-              <Text>{status.folderName ?? "Ardia Sync"}</Text>
+          <Section title="Sync Location" footer={folderError ? <Text modifiers={[foregroundStyle(theme.destructive)]}>{folderError}</Text> : <Text>Encrypted so only your devices can read it.</Text>}>
+            <LabeledContent label="Location">
+              <Text>{status.folderName ?? destinationWords.sync}</Text>
             </LabeledContent>
             <Button label="Change Folder…" onPress={() => void chooseFolder()} />
           </Section>

@@ -24,11 +24,16 @@ data class SyncMeta(
     val visitsSyncedThrough: Long? = null,
     val chainSeen: Boolean = false,
     val skippedOversized: Map<String, Int> = emptyMap(),
+    val pendingRelay: PendingRelayEnrollment? = null,
+    val relayNeedsRecovery: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_DEVICE_NAME = "Android"
     }
 }
+
+@Serializable
+data class PendingRelayEnrollment(val deviceId: String, val chainTag: String)
 
 @Serializable
 data class SyncJournal(val entries: List<Entry> = emptyList()) {

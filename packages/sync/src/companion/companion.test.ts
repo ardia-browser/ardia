@@ -160,6 +160,7 @@ class Phone {
   stateJSON: string | null = null;
   journal: Record<string, LogFile[]> = {};
   failWrite: "before" | "after" | null = null;
+  failOnly: string | null = null;
   removed: string[] = [];
   tabs: LocalTab[] = [];
   visits: LocalVisit[] = [];
@@ -176,9 +177,10 @@ class Phone {
       chainStatus: () => (this.folder.chain ? "ok" : "missing"),
       read: (scope, known) => JSON.stringify(this.folder.listing(scope, JSON.parse(known) as string[])),
       write: (scope, payload) => {
-        if (this.failWrite === "before") throw new Error("disk full");
+        const failing = this.failOnly === null || this.failOnly === scope ? this.failWrite : null;
+        if (failing === "before") throw new Error("disk full");
         const id = this.folder.add(scope, payload);
-        if (this.failWrite === "after") throw new Error("crashed after the move");
+        if (failing === "after") throw new Error("crashed after the move");
         return id;
       },
       remove: (_scope, ids) => {
@@ -546,6 +548,120 @@ test("visits in a profile that shares data go to the owner's history", async () 
   const school = out.view!.profiles.find((p) => p.syncId === P3)!;
   assert.ok(school.history.some((h) => h.url === "https://school.example/"));
   assert.ok(school.history.some((h) => h.url === "https://read.example/"));
+});
+
+const h1 = `${s1}:h`;
+const h3 = `${s3}:h`;
+
+const historyKeysOnCarrier = (folder: Folder, scope: string) =>
+  [...folder.scope(scope).values()].flatMap((e) => {
+    const file = JSON.parse(e.payload) as LogFile | { kind: "snapshot"; records: Record<string, unknown> };
+    return (file.kind === "log" ? file.ops.map((op) => op.k) : Object.keys(file.records)).filter((k) => k.startsWith("h:"));
+  });
+
+async function joinedRelay() {
+  const folder = new Folder();
+  const mac = new Mac(folder);
+  seedMac(mac);
+  mac.history[h1] = mac.history[s1]!;
+  delete mac.history[s1];
+  await mac.sync();
+  folder.now += 1000;
+  const phone = new Phone(folder).launch();
+  return { folder, mac, phone };
+}
+
+test("on a relay chain history lives only in the owner's p:<id>:h, both ways, with deletions and shared-data profiles", async () => {
+  const { folder, mac, phone } = await joinedRelay();
+  const relay = { splitHistory: true };
+  const fresh = "https://fresh.example/";
+  phone.visits = [
+    { u: "https://read.example/", t: "Reading on phone", vt: [START - DAY] },
+    { u: fresh, t: "Fresh", vt: [START - 3 * DAY] },
+    { u: "https://school.example/", t: "School", vt: [START], p: P3 },
+  ];
+  const first = await phone.cycle(relay);
+  folder.now += 15_000;
+  await phone.cycle(relay);
+  await mac.sync();
+  assert.deepEqual(mac.history[h1]!.get("https://read.example/")!.vt, [START - 2 * DAY, START - DAY]);
+  assert.deepEqual(mac.history[h1]!.get(fresh)!.vt, [START - 3 * DAY]);
+  assert.ok(mac.history[h1]!.has("https://school.example/"));
+  assert.deepEqual(historyKeysOnCarrier(folder, s1), []);
+  assert.deepEqual(historyKeysOnCarrier(folder, s3), []);
+  assert.deepEqual(historyKeysOnCarrier(folder, h3), []);
+  assert.equal(phone.state().scopes[h3], undefined);
+  assert.equal(Object.keys(phone.state().scopes[s1]!.records).some((k) => k.startsWith("h:")), false);
+  const school = first.view!.profiles.find((p) => p.syncId === P3)!;
+  assert.ok(school.history.some((h) => h.url === "https://read.example/"));
+
+  folder.now += 60_000;
+  mac.history[h1]!.delete(fresh);
+  await mac.sync();
+  folder.now += 15_000;
+  const removed = await phone.cycle(relay);
+  assert.deepEqual(removed.historyRemoved, [
+    { profile: P1, urls: [fresh], unassigned: true },
+    { profile: P3, urls: [fresh], unassigned: false },
+  ]);
+  const view = (await phone.cycle(relay)).view ?? removed.view!;
+  assert.equal(view.profiles.find((p) => p.syncId === P1)!.history.some((h) => h.url === fresh), false);
+});
+
+test("retiring on a relay sends history queued before it in 4 MiB chunks and extracts no new visits", async () => {
+  const { folder, phone } = await joinedRelay();
+  const budget = 4 * 1024 * 1024;
+  const relay = { splitHistory: true, drivePayloadBytes: budget };
+  await phone.cycle(relay);
+  folder.now += 15_000;
+  const queued = ["https://one.example/", "https://two.example/", "https://three.example/"];
+  phone.visits = queued.map((u, i) => ({ u, t: String(i).repeat(1_500_000), vt: [START - DAY] }));
+  phone.failWrite = "before";
+  phone.failOnly = h1;
+  await assert.rejects(phone.cycle(relay), /disk full/);
+  assert.ok((phone.journal[h1]?.length ?? 0) >= 2);
+
+  phone.failWrite = null;
+  phone.failOnly = null;
+  phone.launch();
+  phone.visits = [...phone.visits, { u: "https://after.example/", t: "After", vt: [folder.now] }];
+  folder.now += 15_000;
+  const sent = folder.scope(h1).size;
+  assert.equal((await phone.cycle({ ...relay, retiring: true })).status, "ok");
+  const payloads = [...folder.scope(h1).values()].slice(sent).map((e) => e.payload);
+  assert.ok(payloads.length >= 2);
+  assert.ok(payloads.every((payload) => Buffer.byteLength(payload) <= budget));
+  const onCarrier = historyKeysOnCarrier(folder, h1);
+  for (const url of queued) assert.ok(onCarrier.includes(`h:${url}`));
+  assert.equal(onCarrier.includes("h:https://after.example/"), false);
+  assert.equal(phone.journal[h1], undefined);
+  assert.equal(phone.state().scopes[h1]!.journal, undefined);
+});
+
+test("retiring on a relay refuses to finish while queued history cannot be sent", async () => {
+  const { folder, phone } = await joinedRelay();
+  const relay = { splitHistory: true, drivePayloadBytes: 4 * 1024 * 1024 };
+  await phone.cycle(relay);
+  folder.now += 15_000;
+  phone.visits = [{ u: "https://stuck.example/", t: "Stuck", vt: [START - DAY] }];
+  phone.failWrite = "before";
+  phone.failOnly = h1;
+  await assert.rejects(phone.cycle(relay), /disk full/);
+  phone.launch();
+  folder.now += 15_000;
+  await assert.rejects(phone.cycle({ ...relay, retiring: true }), /disk full/);
+  assert.ok(phone.journal[h1]?.some((file) => file.ops.some((op) => op.k === "h:https://stuck.example/")));
+});
+
+test("a folder chain keeps the phone's history in p:<id> and never makes p:<id>:h", async () => {
+  const { folder, phone } = await joined();
+  phone.visits = [{ u: "https://fresh.example/", t: "Fresh", vt: [START - DAY] }];
+  await phone.cycle();
+  folder.now += 15_000;
+  await phone.cycle();
+  assert.ok(historyKeysOnCarrier(folder, s1).includes("h:https://fresh.example/"));
+  assert.equal(folder.scopes.has(h1), false);
+  assert.equal(Object.keys(phone.state().scopes).some((scope) => scope.endsWith(":h")), false);
 });
 
 test("a send goes round trip both ways and is applied once", async () => {

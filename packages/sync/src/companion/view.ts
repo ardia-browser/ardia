@@ -356,7 +356,8 @@ export function buildView(scopes: Record<string, ScopeState>, me: string): View 
   const defaultId = defaultProfileId(profiles);
   const profileList: ViewProfile[] = [...profiles].map(([syncId, p]) => {
     const own = scopes[`p:${syncId}`];
-    const data = scopes[`p:${dataOwner(app, syncId)}`];
+    const owner = dataOwner(app, syncId);
+    const data = scopes[`p:${owner}`];
     return {
       syncId,
       name: str(p.n) || "Profile",
@@ -368,8 +369,8 @@ export function buildView(scopes: Record<string, ScopeState>, me: string): View 
       deviceTabs: deviceTabs(own, me, devices),
       pinned: pinnedArea(own),
       bookmarks: bookmarkTree(data),
-      history: historyList(data),
-      loginsOwner: dataOwner(app, syncId),
+      history: historyList(scopes[`p:${owner}:h`] ?? data),
+      loginsOwner: owner,
     };
   });
   const rank = new Map(spaceOrder(app, me).map((id, i) => [id, i]));

@@ -25,7 +25,7 @@ internal fun SyncDevice.toSyncState(
     selectionSequence: Int,
 ): SyncState = SyncState(
     phase = phase,
-    statusText = SyncStatusText.of(phase, lastSynced, pendingDownloads, timers.now(), skippedOversized, usesGoogleDrive),
+    statusText = SyncStatusText.of(phase, lastSynced, pendingDownloads, timers.now(), skippedOversized, usesGoogleDrive, usesRelay),
     skippedOversized = skippedOversized,
     isEnabled = isEnabled,
     isDemo = isDemo,

@@ -2,8 +2,9 @@ package com.ardia.sync
 
 object SyncStatusText {
     const val RESET_MESSAGE = "This device is out of sync. Sync may have been reset from another device."
+    const val RELAY_RESET_MESSAGE = "Set up Ardia Sync on your computer with a new Recovery Kit, then pair this phone again."
 
-    fun of(phase: SyncPhase, lastSynced: Long?, pendingDownloads: Int, now: Long, skippedOversized: Map<String, Int> = emptyMap(), googleDrive: Boolean = false): String {
+    fun of(phase: SyncPhase, lastSynced: Long?, pendingDownloads: Int, now: Long, skippedOversized: Map<String, Int> = emptyMap(), googleDrive: Boolean = false, relay: Boolean = false): String {
         val warning = oversized(skippedOversized)
         val status = when (phase) {
             SyncPhase.Off -> "Off"
@@ -14,7 +15,7 @@ object SyncStatusText {
             SyncPhase.Offline -> "Offline"
             SyncPhase.NeedsFolderAccess -> if (googleDrive) "Reconnect Google Drive to keep syncing." else "Choose your sync folder again to keep syncing."
             SyncPhase.Locked -> "Enter your recovery phrase to keep syncing on this phone."
-            SyncPhase.Reset -> RESET_MESSAGE
+            SyncPhase.Reset -> if (relay) RELAY_RESET_MESSAGE else RESET_MESSAGE
         }
         return when {
             warning == null -> status

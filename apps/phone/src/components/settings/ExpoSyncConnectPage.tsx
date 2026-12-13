@@ -14,6 +14,7 @@ import { IDLE_CONNECT, type ConnectState } from "../../state/sync/connectSession
 import { canScanCodes } from "../../state/sync/scan";
 import { chooseFolderTitle, connectMessage, MAC_HINT } from "../../state/sync/syncRules";
 import { legibleInk, modifierList, navigationBarBackButtonHidden, neverBounces, settingsChrome, settingsPage, useReduceMotion, useTheme } from "../ui";
+import { PairingCode, pairingHint, pairingTitle } from "../sync/PairingCode";
 import { SyncScan } from "../sync/SyncScan";
 import { ExpoHero, ExpoSettingsAction, ExpoStep } from "./ExpoSettingsParts";
 
@@ -59,6 +60,8 @@ export function ExpoSyncConnectPage() {
   const buttonsFit = window.width - STEP_CHROME >= PHRASE_BUTTONS_WIDTH * window.fontScale;
   const phrase = useConnectDraft((s) => s.phrase);
   const [scans] = useState(canScanCodes);
+  const [pairing, setPairing] = useState<"open" | "connected" | null>(null);
+  const pairedAway = useRef(false);
   const [scanning, setScanning] = useState(false);
   const [coverShown, setCoverShown] = useState(false);
   const scannerExit = useRef<ScannerExit | null>(null);
@@ -70,7 +73,7 @@ export function ExpoSyncConnectPage() {
   const picked = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.state ?? idleConnect);
   const hasPhrase = phrase.length > 0 && checkPhrase(phrase).isValid;
   const busy = connecting || picked.connecting;
-  const problem = session ? (picked.failure ? connectMessage(picked.failure) : null) : failure;
+  const problem = picked.failure ? connectMessage(picked.failure) : failure;
 
   const finished = (result: ConnectResult | null) => {
     if (!result) return;
@@ -107,6 +110,18 @@ export function ExpoSyncConnectPage() {
     if (next.pushWords) pushSettings({ page: "syncWords" });
   };
 
+  const paired = () => {
+    pairedAway.current = true;
+    setPairing("connected");
+  };
+
+  const pairingGone = () => {
+    if (!pairedAway.current) return;
+    pairedAway.current = false;
+    setPairing(null);
+    finished({ result: "connected" });
+  };
+
   const connect = async () => {
     if (!hasPhrase || connecting) return;
     setConnecting(true);
@@ -123,9 +138,12 @@ export function ExpoSyncConnectPage() {
 
   const page = (
     <Form modifiers={modifierList(settingsPage(syncWords.connect), tint(PlatformColor("systemBlue")), settingsChrome(), neverBounces(), interactiveDismissDisabled(busy), isRoot ? null : navigationBarBackButtonHidden(busy))}>
-      <ExpoHero title={syncWords.connect} subtitle="Two steps, and your Mac’s tabs are here." systemImage="macbook.and.iphone" tint="sync" />
-      <Section title="Two Steps" footer={<Text>{copy().phraseStays}</Text>}>
-        <ExpoStep number={1} title="Show the code on your Mac" detail={MAC_HINT} progress={hasPhrase ? "done" : "current"}>
+      <ExpoHero title={syncWords.connect} subtitle="Connect with a code from your computer." systemImage="macbook.and.iphone" tint="sync" />
+      <Section footer={<Text>{pairingHint}</Text>}>
+        <ExpoSettingsAction title={pairingTitle} size="full" isDisabled={busy} onPress={() => setPairing("open")} />
+      </Section>
+      <Section title="Other Ways to Connect" footer={<Text>{copy().phraseStays}</Text>}>
+        <ExpoStep number={1} title="Scan your Recovery Kit or enter your phrase" detail={MAC_HINT} progress={hasPhrase ? "done" : "current"}>
           {hasPhrase ? (
             <HStack spacing={8}>
               <Label title="Recovery phrase added" systemImage="checkmark.circle.fill" modifiers={modifierList(font({ textStyle: "subheadline", weight: "medium" }), legibleInk("green"), settingsUI.accessibilityFocusRequest(scannerFocus.phraseAdded))} />
@@ -139,8 +157,9 @@ export function ExpoSyncConnectPage() {
             </PhraseButtons>
           )}
         </ExpoStep>
-        <ExpoStep number={2} title="Choose the Ardia Sync folder" detail={copy().chooseFolderDetail} progress={hasPhrase ? "current" : "upcoming"}>
+        <ExpoStep number={2} title="Choose where to sync" detail="Use the same service or folder as your computer." progress={hasPhrase ? "current" : "upcoming"}>
           <VStack alignment="leading" spacing={8}>
+            {session && !picked.folder ? <ExpoSettingsAction title="Use Ardia Sync" size="compact" isDisabled={!hasPhrase} busy={connecting} onPress={() => void connect()} /> : null}
             {session && picked.folder && !picked.connecting ? <Label title={picked.folder.name} systemImage="folder.fill" modifiers={[font({ textStyle: "subheadline", weight: "medium" }), foregroundStyle(SECONDARY)]} /> : null}
             {session ? (
               <ExpoSettingsAction title={picked.folder ? "Choose Another Folder…" : "Choose Folder…"} size="compact" emphasis="secondary" busy={busy} busyValue={connectionWords.connecting} onPress={() => void session.pickFolder(phrase).then(finished)} />
@@ -168,19 +187,21 @@ export function ExpoSyncConnectPage() {
         page
       )}
       <RNHostView matchContents>
-        <Modal visible={scanning} presentationStyle="fullScreen" animationType={scannerPresentation(reduceMotion)} onRequestClose={() => closeScanner("cancel")} onDismiss={scannerGone}>
-          <View style={styles.cover}>
-            <SyncScan
-              inline
-              onScan={(text) => {
-                setConnectPhrase(text);
-                closeScanner("scanned");
-              }}
-              onEnterWords={() => closeScanner("enterWords")}
-              onCancel={() => closeScanner("cancel")}
-            />
-          </View>
-        </Modal>
+        {pairing ? <PairingCode visible={pairing === "open"} onClose={() => setPairing(null)} onConnected={paired} onDismiss={pairingGone} /> : (
+          <Modal visible={scanning} presentationStyle="fullScreen" animationType={scannerPresentation(reduceMotion)} onRequestClose={() => closeScanner("cancel")} onDismiss={scannerGone}>
+            <View style={styles.cover}>
+              <SyncScan
+                inline
+                onScan={(text) => {
+                  setConnectPhrase(text);
+                  closeScanner("scanned");
+                }}
+                onEnterWords={() => closeScanner("enterWords")}
+                onCancel={() => closeScanner("cancel")}
+              />
+            </View>
+          </Modal>
+        )}
       </RNHostView>
     </ZStack>
   );

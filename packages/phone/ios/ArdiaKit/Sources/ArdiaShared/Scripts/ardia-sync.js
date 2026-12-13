@@ -1992,6 +1992,7 @@ const { recoverRemovedOutgoing } = __require("packages/sync/src/outgoing.ts");
 const { syncScope, visible } = __require("packages/sync/src/scope.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
 const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, sendDeadline } = __require("packages/sync/src/companion/adapters.ts");
+const { oversizedByKind } = __require("packages/sync/src/companion/oversized.ts");
 const { fromLegacyUrl } = __require("packages/sync/src/companion/legacy.ts");
 const { pruneQueuedLogins, queuedLogins } = __require("packages/sync/src/companion/saves.ts");
 const { buildView, dataOwner, defaultProfileId, liveProfiles } = __require("packages/sync/src/companion/view.ts");
@@ -2004,6 +2005,7 @@ const { forgetOldSends, noteRecoveredSends } = __require("packages/sync/src/comp
                
                
                      
+                         
                              
                            
                                
@@ -2030,27 +2032,6 @@ const { forgetOldSends, noteRecoveredSends } = __require("packages/sync/src/comp
 const APP = "app";
 const GHOST_MS = 30 * 86_400_000;
 
-const oversizedKinds = new Map([
-  ["tabs", "tab list"],
-  ["h", "history item"],
-  ["bm", "bookmark"],
-  ["send", "sent tab"],
-  ["dev", "device"],
-]);
-
-function oversizedByKind(scopes                            )                         {
-  const counts                         = {};
-  for (const scope of scopes) {
-    if (!scope) continue;
-    for (const [key, stamp] of Object.entries(scope.skippedOversized ?? {})) {
-      if (scope.records[key]?.h !== stamp) continue;
-      const kind = oversizedKinds.get(key.slice(0, key.indexOf(":"))) ?? "item";
-      counts[kind] = (counts[kind] ?? 0) + 1;
-    }
-  }
-  return counts;
-}
-
 function removalsOf(c                )            {
   const fallback = defaultProfileId(liveProfiles(c.scopes[APP]));
   return Object.entries(c.removals ?? {})
@@ -2061,6 +2042,9 @@ function removalsOf(c                )            {
 
 const dueOf = (c                ) => [...new Set(Object.values(c.due ?? {}).flatMap((urls) => Object.keys(urls)))].sort();
 const profileScope = (syncId        ) => `p:${syncId}`;
+const historyScope = (syncId        ) => `p:${syncId}:h`;
+const isHistoryScope = (scope        ) => scope.endsWith(":h");
+const owesOutgoing = (state            ) => state.outbox.length > 0 || !!state.journal?.length;
 
 const transport            = {
   read: readCarrier,
@@ -2106,6 +2090,7 @@ async function runCompanionCycle(input            )                       {
   let pending = 0;
   let oversized = 0;
   let recovered = false;
+  let drained = false;
   const checkpointOutgoing = input.drivePayloadBytes === undefined ? undefined : () => {
     c.clock = clock.last;
     if (!save(true)) throw new Error("couldn't checkpoint the Google Drive sync journal");
@@ -2139,7 +2124,16 @@ async function runCompanionCycle(input            )                       {
   const app = await run(APP, [deviceAdapter(device, input.name, retiring, ghosts)], false);
   pruneQueuedLogins(c, app, now());
   if (retiring) {
-    for (const scope of Object.keys(c.scopes).filter((s) => s.startsWith("p:"))) await run(scope, [deviceTabsAdapter(device, input.name, [], true, ghosts), queuedLogins(c, scope)], true);
+    for (const scope of Object.keys(c.scopes).filter((s) => s.startsWith("p:") && !isHistoryScope(s))) await run(scope, [deviceTabsAdapter(device, input.name, [], true, ghosts), queuedLogins(c, scope)], true);
+    for (const scope of Object.keys(c.scopes).filter(isHistoryScope)) {
+      const state = c.scopes[scope] ;
+      if (!owesOutgoing(state)) continue;
+      const result = await syncScope({ scope, state, transport, adapters: [], clock, device, now, options: scopeOptions(scope, true, driveOptions) });
+      changed += result.changed;
+      pending += result.pending;
+      drained = true;
+      if (owesOutgoing(state)) throw new Error("[sync] history is still waiting to send");
+    }
   } else {
     const profiles = liveProfiles(app);
     const ids = new Set(profiles.keys());
@@ -2175,7 +2169,29 @@ async function runCompanionCycle(input            )                       {
       const mine = (visited[scope] ??= {});
       for (const [url, at] of Object.entries(mine)) if (at < now() - HISTORY_WINDOW_MS) delete mine[url];
       let extracts = 0;
+      const historyIn = input.splitHistory ? historyScope(id) : scope;
       const state = (c.scopes[scope] ??= emptyScope());
+      const history = ownsData
+        ? historyAdapter({
+            visits: visitsOf.get(id) ?? [],
+            profiles: [...ids].filter((p) => owner.get(p) === id).sort(),
+            state: (c.scopes[historyIn] ??= emptyScope()),
+            floors,
+            visited: mine,
+            due: (url) => {
+              (c.due [scope] ??= {})[url] = true;
+            },
+            removed: (p, url) => {
+              const list = (c.removals [p] ??= []);
+              let listed = removing.get(list);
+              if (!listed) removing.set(list, (listed = new Set(list)));
+              if (listed.has(url)) return;
+              listed.add(url);
+              list.push(url);
+            },
+            ready: () => !!input.visits && (!!c.pulled[historyIn] || ++extracts > 1),
+          })
+        : null;
       const adapters            = [
         deviceTabsAdapter(device, input.name, input.tabs ? (tabsOf.get(id) ?? []) : null, false, ghosts),
         sendsAdapter({
@@ -2187,27 +2203,9 @@ async function runCompanionCycle(input            )                       {
             c.acks = dropFrom(c.acks, s, keys);
           },
         }),
+        ...(history && historyIn === scope ? [history] : []),
         ...(ownsData
           ? [
-              historyAdapter({
-                visits: visitsOf.get(id) ?? [],
-                profiles: [...ids].filter((p) => owner.get(p) === id).sort(),
-                state,
-                floors,
-                visited: mine,
-                due: (url) => {
-                  (c.due [scope] ??= {})[url] = true;
-                },
-                removed: (p, url) => {
-                  const list = (c.removals [p] ??= []);
-                  let listed = removing.get(list);
-                  if (!listed) removing.set(list, (listed = new Set(list)));
-                  if (listed.has(url)) return;
-                  listed.add(url);
-                  list.push(url);
-                },
-                ready: () => !!input.visits && (!!c.pulled[scope] || ++extracts > 1),
-              }),
               bookmarksAdapter({
                 scope,
                 state,
@@ -2221,13 +2219,14 @@ async function runCompanionCycle(input            )                       {
           : []),
       ];
       await run(scope, adapters, true);
+      if (history && historyIn !== scope) await run(historyIn, [history], true);
       if (!Object.keys(floors).length) delete c.floors[scope];
       if (!Object.keys(mine).length) delete visited[scope];
     }
     if (app.joined) {
       const discardAbsent = pullSettled(app);
       for (const [scope, state] of Object.entries(c.scopes)) {
-        if (!state.journal?.length || !scope.startsWith("p:") || ids.has(scope.slice(2))) continue;
+        if (!state.journal?.length || !scope.startsWith("p:") || isHistoryScope(scope) || ids.has(scope.slice(2))) continue;
         const settled = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"), discardAbsent, onOutgoingRecovery);
         recovered ||= settled;
       }
@@ -2263,7 +2262,7 @@ async function runCompanionCycle(input            )                       {
   }
 
   const skippedOversized = input.drivePayloadBytes !== undefined && !retiring
-    ? oversizedByKind([app, ...[...liveProfiles(app).keys()].map((id) => c.scopes[profileScope(id)])])
+    ? oversizedByKind([app, ...[...liveProfiles(app).keys()].flatMap((id) => [c.scopes[profileScope(id)], c.scopes[historyScope(id)]])])
     : undefined;
   const out              = {
     status,
@@ -2275,7 +2274,7 @@ async function runCompanionCycle(input            )                       {
     pending,
     ...(oversized ? { oversized } : {}),
     ...(skippedOversized && Object.keys(skippedOversized).length ? { skippedOversized } : {}),
-    saved: save(recovered || published > 0 || changed > 0),
+    saved: save(recovered || drained || published > 0 || changed > 0),
   };
   if (!retiring) {
     const view = buildView(c.scopes, device);
@@ -2692,6 +2691,32 @@ function bookmarksAdapter(ctx                 )          {
     },
     apply: () => true,
   };
+}
+
+});
+__define("packages/sync/src/companion/oversized.ts", function (exports, __require) {
+  __export(exports, "oversizedByKind", () => oversizedByKind);
+                                                   
+
+const oversizedKinds = new Map([
+  ["tabs", "tab list"],
+  ["h", "history item"],
+  ["bm", "bookmark"],
+  ["send", "sent tab"],
+  ["dev", "device"],
+]);
+
+function oversizedByKind(scopes                            )                         {
+  const counts                         = {};
+  for (const scope of scopes) {
+    if (!scope) continue;
+    for (const [key, stamp] of Object.entries(scope.skippedOversized ?? {})) {
+      if (scope.records[key]?.h !== stamp) continue;
+      const kind = oversizedKinds.get(key.slice(0, key.indexOf(":"))) ?? "item";
+      counts[kind] = (counts[kind] ?? 0) + 1;
+    }
+  }
+  return counts;
 }
 
 });
@@ -3259,7 +3284,8 @@ function buildView(scopes                            , me        )       {
   const defaultId = defaultProfileId(profiles);
   const profileList                = [...profiles].map(([syncId, p]) => {
     const own = scopes[`p:${syncId}`];
-    const data = scopes[`p:${dataOwner(app, syncId)}`];
+    const owner = dataOwner(app, syncId);
+    const data = scopes[`p:${owner}`];
     return {
       syncId,
       name: str(p.n) || "Profile",
@@ -3271,8 +3297,8 @@ function buildView(scopes                            , me        )       {
       deviceTabs: deviceTabs(own, me, devices),
       pinned: pinnedArea(own),
       bookmarks: bookmarkTree(data),
-      history: historyList(data),
-      loginsOwner: dataOwner(app, syncId),
+      history: historyList(scopes[`p:${owner}:h`] ?? data),
+      loginsOwner: owner,
     };
   });
   const rank = new Map(spaceOrder(app, me).map((id, i) => [id, i]));

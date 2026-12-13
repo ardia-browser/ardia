@@ -26,6 +26,7 @@ pub mod retired_images;
 pub mod shapes;
 pub mod sheets;
 pub mod site_icons;
+mod svg_variables;
 pub mod symbol_glyphs;
 pub mod text_editing;
 pub mod text_input;

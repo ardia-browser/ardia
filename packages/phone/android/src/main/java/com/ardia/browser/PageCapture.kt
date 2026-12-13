@@ -176,6 +176,27 @@ internal object ExternalLauncher {
         return intent
     }
 
+    fun promptAppName(context: Context, intent: Intent): String? {
+        val target = intent.`package`?.takeIf { it.isNotBlank() && it != context.packageName } ?: return null
+        val pm = context.packageManager
+        return try {
+            val activity = intent.resolveActivityInfo(pm, 0) ?: return null
+            if (activity.packageName != target || !activity.exported || !activity.enabled) return null
+            if (activity.permission?.let { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED } == true) return null
+            val application = activity.applicationInfo?.takeIf { it.enabled } ?: return null
+            pm.getApplicationLabel(application).toString().trim().takeIf { label ->
+                label.length in 1..80 && label != target && label.none {
+                    it.isISOControl() || when (Character.getType(it)) {
+                        Character.FORMAT.toInt(), Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt() -> true
+                        else -> false
+                    }
+                }
+            }
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
     fun appLinkIntent(url: String): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         .addCategory(Intent.CATEGORY_BROWSABLE)
         .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)

@@ -8,6 +8,7 @@ use base64::Engine as _;
 use parking_lot::Mutex;
 use serde_json::Value;
 
+use super::session::set_installing;
 use super::{
     PendingUpdate, SwitchEvent, current_channel, display_version, note_later, set_pending,
     settle_now,
@@ -297,8 +298,10 @@ fn deliver(
             super::channel_name(current)
         );
         note_later(SwitchEvent::Finished { failed: false });
+        set_installing(false);
         return settle_now();
     }
+    let installs = install_after && matches!(session, Session::Ready(_));
     match session {
         Session::UpToDate { newer_than_latest } => {
             drop_offer();
@@ -341,6 +344,9 @@ fn deliver(
             note_later(SwitchEvent::Finished { failed: true });
         }
     }
+    if !installs {
+        set_installing(false);
+    }
     settle_now();
 }
 
@@ -348,7 +354,7 @@ fn install_ready(backend: &Backend, ready: Ready, channel: UpdateChannel) {
     let coordinator = attached_coordinator();
     let after = backend.clone();
     let shown = ready.clone();
-    backend.install_ready(ready, move |installed| {
+    let started = backend.install_ready(ready, move |installed| {
         let released = after.clone();
         let posted = later_on(&coordinator, Duration::ZERO, move || {
             finish_install(&after, shown, channel, installed)
@@ -357,6 +363,7 @@ fn install_ready(backend: &Backend, ready: Ready, channel: UpdateChannel) {
             released.install_handled();
         }
     });
+    set_installing(started);
 }
 
 fn relaunch_for(backend: &Backend, kind: ardia_update_core::PackageKind) -> Option<Relaunch> {
@@ -383,6 +390,7 @@ fn quit_to_relaunch() {
 
 fn finish_install(backend: &Backend, ready: Ready, channel: UpdateChannel, installed: Installed) {
     backend.install_handled();
+    set_installing(false);
     let version = ready.offer.version.clone();
     match installed {
         Installed::Done | Installed::Failed("notNewer") => {
@@ -626,6 +634,9 @@ impl Sparkle {
         );
         if started {
             ardia_telemetry::counts::count("linux_update_checks");
+            if install_after {
+                set_installing(true);
+            }
         } else if self.backend.busy() {
             log::info!("[updater] a Linux update check is already running");
         } else {
@@ -951,6 +962,54 @@ mod tests {
         );
         *RELAUNCH.lock() = None;
         ATTACHED.with(|attached| *attached.borrow_mut() = None);
+        set_pending(None);
+    }
+
+    #[test]
+    fn settings_is_told_when_an_install_starts_and_when_its_password_prompt_is_dismissed() {
+        use std::os::unix::fs::PermissionsExt;
+        let _serial = RELAUNCH_TESTS.lock();
+        let lib = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let helper = lib.path().join(kind::HELPER_NAME);
+        std::fs::write(&helper, "#!/bin/sh\necho 'failed busy'\n").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let backend = backend_in(lib.path(), downloads.path());
+        let mut ready = ready_in(downloads.path());
+        ready.kind = ardia_update_core::PackageKind::AppImage;
+        set_pending(Some(PendingUpdate {
+            version: "0.2.99".to_owned(),
+            downloaded: true,
+        }));
+        let told = Rc::new(Cell::new(0));
+        let counter = told.clone();
+        super::super::on_pending_change(move || counter.set(counter.get() + 1));
+
+        install_ready(&backend, ready.clone(), current_channel());
+        assert_eq!(
+            told.get(),
+            1,
+            "Settings redraws when an install starts, though the waiting update is the same"
+        );
+        assert_eq!(
+            super::super::session::session(backend.busy()),
+            ardia_ui::host::UpdaterSession::Installing
+        );
+        finish_install(
+            &backend,
+            ready,
+            current_channel(),
+            Installed::Failed("cancelled"),
+        );
+        assert_eq!(
+            told.get(),
+            2,
+            "Settings redraws when the password prompt is dismissed"
+        );
+        assert_eq!(
+            super::super::session::session(backend.busy()),
+            ardia_ui::host::UpdaterSession::Idle
+        );
         set_pending(None);
     }
 }

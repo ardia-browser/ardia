@@ -784,6 +784,7 @@ impl MockUiHost {
 
     pub fn set_updater(&self, updater: Option<crate::host::UpdaterState>) {
         self.recorded.lock().updater = updater;
+        self.signal.emit(crate::host_data::HostTopics::UPDATES);
     }
 
     pub fn set_pending_update(&self, pending: Option<crate::host::PendingUpdate>) {

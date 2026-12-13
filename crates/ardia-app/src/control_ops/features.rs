@@ -168,7 +168,7 @@ mod tests {
             automatic_checks: false,
             automatic_downloads: false,
             can_check: true,
-            session_in_progress: false,
+            session: ardia_ui::host::UpdaterSession::Idle,
             last_check_ms: None,
             version: "1.2.3".into(),
             display_version: "1.2.3".into(),

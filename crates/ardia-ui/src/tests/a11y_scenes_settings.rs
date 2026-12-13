@@ -10,7 +10,7 @@ use super::a11y_scenes::{Node, pane, settings_command, settings_window, tree};
 use crate::UiHost;
 use crate::host::{
     AppIconChoice, LoginItemState, OfficialPlugin, OfficialPluginState, PluginDetail,
-    UpdateChannel, UpdaterState,
+    UpdateChannel, UpdaterSession, UpdaterState,
 };
 use crate::host_data::{SyncStatus, SyncedProfile};
 use crate::live::{CalendarAccess, CalendarView, SystemCalendar};
@@ -28,7 +28,7 @@ fn configured_updater() -> UpdaterState {
         automatic_checks: true,
         automatic_downloads: true,
         can_check: true,
-        session_in_progress: false,
+        session: UpdaterSession::Idle,
         last_check_ms: None,
         version: "1.0.0".into(),
         display_version: "1.0.0".into(),

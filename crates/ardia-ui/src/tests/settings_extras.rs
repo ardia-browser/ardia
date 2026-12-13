@@ -7,7 +7,7 @@ use gpui::{Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHan
 use super::support::{click_selector as click, send_settings_command as send, shown};
 use crate::host::{
     OfficialPlugin, OfficialPluginState, PendingUpdate, PluginCommand, PluginDetail, SwitchPhase,
-    UpdateChannel, UpdaterReport, UpdaterState,
+    UpdateChannel, UpdaterReport, UpdaterSession, UpdaterState,
 };
 use crate::mock::{HostCall, MockUiHost};
 use crate::msg::Msg;
@@ -36,7 +36,7 @@ fn updater(configured: bool) -> UpdaterState {
         automatic_checks: true,
         automatic_downloads: true,
         can_check: true,
-        session_in_progress: false,
+        session: UpdaterSession::Idle,
         last_check_ms: None,
         version: "0.3.0-nightly.2".into(),
         display_version: "0.3.0 Nightly 2".into(),
@@ -317,6 +317,52 @@ fn check_now_turns_into_the_update_button_while_an_update_waits(cx: &mut TestApp
     );
     host.set_pending_update(None);
     assert!(shown(cx, handle.into(), "updates-check-now:check"));
+}
+
+#[gpui::test]
+fn a_scheduled_check_beside_a_waiting_update_is_not_drawn_as_an_install(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.set_pending_update(Some(PendingUpdate {
+        version: "0.3.0 Nightly 3".into(),
+        downloaded: true,
+    }));
+    let busy = |session| UpdaterState {
+        can_check: false,
+        session,
+        ..updater(true)
+    };
+    host.set_updater(Some(busy(UpdaterSession::Checking)));
+    let handle = settings(cx, host.clone());
+    let window = handle.into();
+    assert!(shown(cx, window, "updates-check-now:check"));
+    assert!(!shown(cx, window, "updates-check-now:install"));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Ardia 0.3.0 Nightly 3 is ready. Restart to finish updating."
+    ));
+    host.take_calls();
+    send(cx, handle, "settings:updates:install");
+    assert!(
+        !host
+            .calls()
+            .iter()
+            .any(|call| matches!(call, HostCall::Update(_))),
+        "a check running beside the waiting update takes no second request"
+    );
+    host.set_updater(Some(busy(UpdaterSession::Installing)));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Installing Ardia 0.3.0 Nightly 3…"
+    ));
+    host.set_updater(Some(updater(true)));
+    assert!(shown(cx, window, "updates-check-now:install"));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Ardia 0.3.0 Nightly 3 is ready. Restart to finish updating."
+    ));
 }
 
 #[gpui::test]

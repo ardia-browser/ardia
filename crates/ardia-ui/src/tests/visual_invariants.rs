@@ -17,7 +17,7 @@ use gpui::{
 
 use super::a11y_scenes_onboarding as onboarding_scenes;
 use super::support::{Browser, FRAME, tab_row_selector};
-use crate::host::{AppIconChoice, LoginItemState, UpdateChannel, UpdaterState};
+use crate::host::{AppIconChoice, LoginItemState, UpdateChannel, UpdaterSession, UpdaterState};
 use crate::host_data::{SyncStatus, SyncedProfile};
 use crate::look::Look;
 use crate::mock::MockUiHost;
@@ -289,7 +289,7 @@ fn stage_rich_settings_host(host: &MockUiHost, appearance: &str, theme: Option<A
         automatic_checks: true,
         automatic_downloads: true,
         can_check: true,
-        session_in_progress: false,
+        session: UpdaterSession::Idle,
         last_check_ms: None,
         version: "1.0.0".into(),
         display_version: "1.0.0".into(),

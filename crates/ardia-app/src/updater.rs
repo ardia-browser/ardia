@@ -7,6 +7,8 @@ use crate::update_cadence::{
     self, Cadence, InstallStamp, LaunchCheck, Plan, Schedule, StagedVerdict,
 };
 
+mod session;
+
 pub const CHANNEL_DEFAULTS_KEY: &str = "ACUpdateChannel";
 pub const INSTALLED_DEFAULTS_KEY: &str = "ACUpdateInstalledAt";
 pub const LAST_ATTEMPT_DEFAULTS_KEY: &str = "ACUpdateLastScheduledCheck";
@@ -345,14 +347,11 @@ pub fn staged_answer(
     }
 }
 
-type PendingListener = Box<dyn Fn()>;
-
 thread_local! {
     static UPDATER: RefCell<Option<Updater>> = const { RefCell::new(None) };
     static NOTED: RefCell<Vec<SwitchEvent>> = const { RefCell::new(Vec::new()) };
     static CHANNEL: std::cell::Cell<UpdateChannel> = const { std::cell::Cell::new(UpdateChannel::Stable) };
     static PENDING: RefCell<Option<PendingUpdate>> = const { RefCell::new(None) };
-    static ON_PENDING: RefCell<Option<PendingListener>> = const { RefCell::new(None) };
     static TICK_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static START_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static STAGED: RefCell<Option<Staged>> = const { RefCell::new(None) };
@@ -1112,7 +1111,7 @@ pub fn pending_update() -> Option<PendingUpdate> {
 }
 
 pub fn on_pending_change(listener: impl Fn() + 'static) {
-    ON_PENDING.with(|slot| *slot.borrow_mut() = Some(Box::new(listener)));
+    session::listen(listener);
 }
 
 pub fn newly_shown(last_counted: Option<&str>, after: Option<&PendingUpdate>) -> bool {
@@ -1149,11 +1148,7 @@ pub fn set_pending(next: Option<PendingUpdate>) {
         ),
         None => log::info!("[updater] no update is waiting"),
     }
-    ON_PENDING.with(|slot| {
-        if let Some(listener) = slot.borrow().as_ref() {
-            listener();
-        }
-    });
+    session::notify();
 }
 
 fn arm_tick(after: Duration) {
@@ -1473,7 +1468,9 @@ impl Updater {
                 arm_tick(Duration::from_secs(1));
             }
         }
-        if let Some(build) = INSTALLING.with(|installing| installing.borrow_mut().take())
+        if let Some(build) = INSTALLING
+            .with(|installing| installing.borrow_mut().take())
+            .inspect(|_| session::notify())
             && failed
         {
             log::warn!("[updater] installing build {build} failed");
@@ -1522,6 +1519,7 @@ impl Updater {
                 STAGED_ACTION.with(|action| {
                     *action.borrow_mut() = Some((staged.build, StagedAction::Install))
                 });
+                session::notify();
                 if !self.answer_now() {
                     arm_tick(Duration::from_secs(1));
                 }
@@ -1582,7 +1580,7 @@ impl Updater {
                 platform::Sparkle::automatic_downloads,
             ),
             can_check: sparkle.is_none_or(platform::Sparkle::can_check),
-            session_in_progress: sparkle.is_some_and(platform::Sparkle::session_in_progress),
+            session: session::session(sparkle.is_some_and(platform::Sparkle::session_in_progress)),
             last_check_ms: sparkle.and_then(platform::Sparkle::last_check_ms),
             display_version: display_version(&version),
             version,
@@ -2438,6 +2436,7 @@ mod platform {
     use base64::Engine as _;
     use serde_json::Value;
 
+    use super::session::set_installing;
     use super::{
         PendingUpdate, SwitchEvent, current_channel, display_version, note_later, set_pending,
         settle_now,
@@ -2461,7 +2460,6 @@ mod platform {
         static PREFS: RefCell<Option<Prefs>> = const { RefCell::new(None) };
         static INSTALL: RefCell<Option<Option<Install>>> = const { RefCell::new(None) };
         static OFFERED: Cell<Option<(super::UpdateChannel, u64)>> = const { Cell::new(None) };
-        static INSTALLING: Cell<bool> = const { Cell::new(false) };
     }
 
     pub fn attach(coordinator: &Arc<AppCoordinator>) {
@@ -2648,7 +2646,7 @@ mod platform {
     }
 
     pub fn held_update_dropped() {
-        INSTALLING.with(|installing| installing.set(false));
+        set_installing(false);
     }
 
     pub fn remember_install_failure(build: u64) {
@@ -2757,7 +2755,7 @@ mod platform {
     }
 
     fn install_ready(backend: &Backend, ready: Ready, channel: super::UpdateChannel) {
-        if INSTALLING.with(|installing| installing.replace(true)) {
+        if set_installing(true) {
             return;
         }
         let backend = backend.clone();
@@ -2774,7 +2772,7 @@ mod platform {
             },
         );
         if let Err(problem) = started {
-            INSTALLING.with(|installing| installing.set(false));
+            set_installing(false);
             log::warn!("[updater] couldn't check the Windows update before installing: {problem}");
         }
     }
@@ -2787,7 +2785,7 @@ mod platform {
     ) {
         match held {
             Err(failure) if channel != current_channel() => {
-                INSTALLING.with(|installing| installing.set(false));
+                set_installing(false);
                 backend.forget_ready_of(channel, build);
                 log::info!(
                     "[updater] a {} update that no longer applies failed its check: {}",
@@ -2805,14 +2803,14 @@ mod platform {
                 });
                 if kept {
                     later(INSTALL_RETRY_AFTER, || {
-                        INSTALLING.with(|installing| installing.set(false))
+                        set_installing(false);
                     });
                 } else {
-                    INSTALLING.with(|installing| installing.set(false));
+                    set_installing(false);
                 }
             }
             Err(failure) => {
-                INSTALLING.with(|installing| installing.set(false));
+                set_installing(false);
                 ardia_telemetry::counts::count("windows_update_install_failures");
                 log::warn!(
                     "[updater] the Windows update didn't install: {}",

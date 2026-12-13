@@ -1818,13 +1818,20 @@ pub struct PendingUpdate {
     pub downloaded: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdaterSession {
+    Idle,
+    Checking,
+    Installing,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdaterState {
     pub configured: bool,
     pub automatic_checks: bool,
     pub automatic_downloads: bool,
     pub can_check: bool,
-    pub session_in_progress: bool,
+    pub session: UpdaterSession,
     pub last_check_ms: Option<f64>,
     pub version: String,
     pub display_version: String,

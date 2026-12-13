@@ -3191,6 +3191,7 @@ pub fn chromium_profile_folder(engine_profile: &str) -> String {
 #[cfg(test)]
 mod little_frame_tests {
     use super::*;
+    use crate::control_scope::ControlScope;
     use ardia_engine::mock::MockCall;
     use ardia_state::settings::SettingsPatch;
 
@@ -3595,6 +3596,7 @@ mod little_frame_tests {
 
     #[test]
     fn auto_pip_refocuses_only_the_selected_page_once_when_the_player_opens() {
+        let _scope = ControlScope::isolated();
         for kind in [
             ardia_engine::PipKind::Video,
             ardia_engine::PipKind::Document,
@@ -4700,6 +4702,7 @@ mod little_frame_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control_scope::ControlScope;
     use crate::tab_lifecycle::tests::World;
     use ardia_engine::desktop::{DesktopEngine, DesktopTransport, Done, Sink};
     use ardia_engine::mock::MockCall;
@@ -5096,6 +5099,7 @@ mod tests {
 
     #[test]
     fn auto_pip_refocuses_the_selected_desktop_slot() {
+        let _scope = ControlScope::isolated();
         for backend in [EngineBackend::Linux, EngineBackend::Windows] {
             let h = SlotApp::build(backend, false);
             h.slots(Vec::new());

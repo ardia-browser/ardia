@@ -1802,6 +1802,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                     Some((other, look)) => {
                         let look = look.ink();
                         let chrome = Chrome {
+                            drag_source: Default::default(),
                             sections: &other,
                             active: page_active(c, &profile),
                             look,
@@ -1846,6 +1847,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
             let look = c.look.of_profile(c.state, &profile);
             let look = look.ink();
             let chrome = Chrome {
+                drag_source: Default::default(),
                 sections: &other,
                 active: page_active(c, &profile),
                 look,
@@ -1893,6 +1895,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                 let look = c.look.of_profile(c.state, &profile);
                 let ink = look.ink();
                 let chrome = Chrome {
+                    drag_source: Default::default(),
                     sections: &sections,
                     active: page_active(c, &profile),
                     look: ink,

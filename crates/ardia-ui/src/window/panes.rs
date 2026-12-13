@@ -62,19 +62,20 @@ pub(crate) fn page_details_only(before: &Arc<BrowserState>, after: &Arc<BrowserS
     same
 }
 
-pub struct ChromeSource<'a> {
-    pub state: &'a Arc<BrowserState>,
-    pub window: &'a Arc<BrowserWindow>,
-    pub sections: &'a Rc<Sections>,
-    pub chrome: &'a Chrome<'a>,
+impl Chrome<'_> {
+    pub(crate) fn drag_source(&self) -> Rc<ChromeProps> {
+        Rc::clone(
+            self.drag_source
+                .get_or_init(|| Rc::new(ChromeProps::of(self))),
+        )
+    }
 }
 
 impl ChromeProps {
-    fn of(source: &ChromeSource) -> Self {
-        let c = source.chrome;
+    fn of(c: &Chrome) -> Self {
         ChromeProps {
-            state: Arc::clone(source.state),
-            window: Arc::clone(source.window),
+            state: Arc::clone(c.state),
+            window: Arc::clone(c.window),
             look: c.look.clone(),
             layout: *c.layout,
             emit: c.emit.clone(),
@@ -82,16 +83,15 @@ impl ChromeProps {
             ui: c.ui.clone(),
             active: c.active.cloned(),
             rename_input: c.rename_input.clone(),
-            sections: Rc::clone(source.sections),
+            sections: Rc::clone(c.sections),
             toast_focus: c.toast_focus.cloned(),
         }
     }
 
-    fn matches(&self, source: &ChromeSource) -> bool {
-        let c = source.chrome;
-        Arc::ptr_eq(&self.state, source.state)
-            && Arc::ptr_eq(&self.window, source.window)
-            && Rc::ptr_eq(&self.sections, source.sections)
+    fn matches(&self, c: &Chrome) -> bool {
+        Arc::ptr_eq(&self.state, c.state)
+            && Arc::ptr_eq(&self.window, c.window)
+            && Rc::ptr_eq(&self.sections, c.sections)
             && self.layout == *c.layout
             && self.ui == *c.ui
             && match (&self.active, c.active) {
@@ -127,6 +127,7 @@ impl ChromeProps {
 
     pub fn chrome(&self) -> Chrome<'_> {
         Chrome {
+            drag_source: Default::default(),
             state: &self.state,
             window: &self.window,
             look: &self.look,
@@ -143,7 +144,7 @@ impl ChromeProps {
     }
 
     pub fn with_window<R>(
-        &self,
+        self: &Rc<Self>,
         window: &mut Window,
         f: impl FnOnce(&Chrome<'_>, &mut Window) -> R,
     ) -> R {
@@ -152,6 +153,7 @@ impl ChromeProps {
         ui.snapshot_epoch = window.scene_snapshot_epoch();
         ui.a11y_active = window.is_a11y_active();
         let chrome = Chrome {
+            drag_source: std::cell::OnceCell::from(Rc::clone(self)),
             ui: &ui,
             ..self.chrome()
         };
@@ -200,7 +202,7 @@ impl<S: PaneSpec> Pane<S> {
         }
     }
 
-    fn accept(&mut self, source: &ChromeSource, spec: &S) -> bool {
+    fn accept(&mut self, source: &Chrome, spec: &S) -> bool {
         let same = self
             .props
             .as_ref()
@@ -336,7 +338,7 @@ impl<S: PaneSpec> PaneSlot<S> {
         cx.notify(self.entity.entity_id());
     }
 
-    pub fn place(&mut self, source: &ChromeSource, spec: &S, cx: &mut App) -> AnyElement {
+    pub fn place(&mut self, source: &Chrome, spec: &S, cx: &mut App) -> AnyElement {
         let changed = self.entity.update(cx, |pane, _| pane.accept(source, spec));
         let notified = std::mem::take(&mut self.notified);
         let live = self.parts.set_live(self.live);

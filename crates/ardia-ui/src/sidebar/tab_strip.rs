@@ -339,6 +339,18 @@ fn selected_fills(
     fills
 }
 
+fn selected_fill(fills: &[Hsla]) -> Hsla {
+    if let [card] = fills {
+        return *card;
+    }
+    fills
+        .iter()
+        .fold(gpui::transparent_black().into(), |under, fill| {
+            crate::primitives::theme_bridge::over((*fill).into(), under)
+        })
+        .into()
+}
+
 fn chip_favicon_lift(
     c: &Chrome,
     favicon: &Favicon,
@@ -389,7 +401,7 @@ fn selected_shape_on(
             .bg(p.card)
             .into_any_element();
     }
-    let fills = selected_fills(p, band, container, false);
+    let fill = selected_fill(&selected_fills(p, band, container, false));
     let grid = selected_grid(width, device);
     let container_wash = container.and_then(|mark| selected_container_wash(mark, &grid));
     let rim = if p.dark {
@@ -445,24 +457,19 @@ fn selected_shape_on(
         .top_0()
         .w(px(width))
         .h(px(STRIP_HEIGHT))
-        .children(fills.into_iter().map(move |fill| {
+        .child(
             div()
+                .debug_selector(|| "strip-selected-body".into())
                 .absolute()
-                .inset_0()
-                .child(
-                    div()
-                        .debug_selector(|| "strip-selected-body".into())
-                        .absolute()
-                        .left(px(grid.inset))
-                        .top(px(grid.top))
-                        .w(px(grid.body))
-                        .h(px(grid.bottom - grid.top))
-                        .rounded_t(px(tab_radius()))
-                        .bg(fill),
-                )
-                .child(flare(grid.inset - grid.flare, false, fill))
-                .child(flare(grid.inset + grid.body, true, fill))
-        }))
+                .left(px(grid.inset))
+                .top(px(grid.top))
+                .w(px(grid.body))
+                .h(px(grid.bottom - grid.top))
+                .rounded_t(px(tab_radius()))
+                .bg(fill),
+        )
+        .child(flare(grid.inset - grid.flare, false, fill))
+        .child(flare(grid.inset + grid.body, true, fill))
         .children(container_wash)
         .child(
             div()
@@ -523,14 +530,6 @@ pub(crate) fn chip_row(
         })
 }
 
-fn press_handlers(
-    c: &Chrome,
-    tab: &Tab,
-    this: gpui::Stateful<gpui::Div>,
-) -> gpui::Stateful<gpui::Div> {
-    press_handlers_in(c, tab, this, None)
-}
-
 pub const CLOSE_AFTER_SELECT: std::time::Duration = std::time::Duration::from_millis(500);
 pub const TAB_CLICK_SLOP: f32 = 10.0;
 
@@ -582,6 +581,7 @@ fn press_handlers_in(
     tab: &Tab,
     this: gpui::Stateful<gpui::Div>,
     dock: Option<(usize, Vec<Vec<TabId>>)>,
+    payload: TabDrag,
 ) -> gpui::Stateful<gpui::Div> {
     let pick = c.emit.clone();
     let close = c.emit.clone();
@@ -617,7 +617,6 @@ fn press_handlers_in(
     let drag_window = c.window.id.clone();
     let drag_split_members = split_members.clone();
     let ghost_window_id = c.window.id.clone();
-    let payload = drag_payload(c, tab);
     let defer_pick = crate::sidebar::tab_row::shows_another_split(c, &tab.id);
     let deferred_pick = {
         let emit = c.emit.clone();
@@ -1408,11 +1407,8 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     );
     let renaming = c.renaming_tab(&tab.id);
     let container = row_look::container_mark(c.state, tab);
-    let surface_wash = if active {
-        active_container_wash(c)
-    } else {
-        None
-    };
+    let surface_wash =
+        container.filter(|_| active && !floating() && c.state.split_of(tab.id.as_str()).is_none());
     let lift = chip_favicon_lift(c, &favicon, active, band, surface_wash);
     let row = item_row(
         c,
@@ -1599,9 +1595,20 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let now = crate::sidebar::motion_clock::now();
     let split_look = crate::sidebar::strip_drag::split_preview(&c.window.id, &tab.id, width, now);
     let group_hold = crate::sidebar::strip_drag::group_preview(&c.window.id, &tab.id, now);
-    let row = press_handlers(c, tab, row).when_some(split_look.as_ref(), |this, look| {
-        this.opacity(1.0 - look.shown)
-    });
+    let drag_icon = if tab
+        .pin
+        .as_ref()
+        .is_some_and(ardia_state::model::TabPin::is_tile)
+    {
+        c.tile_favicon(tab)
+    } else {
+        favicon
+    };
+    let payload = crate::sidebar::tab_row::drag_payload_with(c, tab, drag_icon, container);
+    let row = press_handlers_in(c, tab, row, None, payload)
+        .when_some(split_look.as_ref(), |this, look| {
+            this.opacity(1.0 - look.shown)
+        });
     let paint_active = active
         && !crate::sidebar::active_indicator::strip_gliding_to(c.window.id.as_str(), &tab.id);
     chip_shell(row_id("strip", tab.id.as_str()), width)
@@ -1723,7 +1730,7 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
             Some(slots::split_part(
                 c,
                 id,
-                press_handlers(c, tab, part).into_any_element(),
+                press_handlers_in(c, tab, part, None, drag_payload(c, tab)).into_any_element(),
             ))
         })
         .collect();
@@ -2659,8 +2666,8 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                         pinned_face_radius(),
                     ))
                 });
-            let face =
-                press_handlers_in(c, tab, face, Some((index, cells))).on_drop(folder_cell_drop(c));
+            let face = press_handlers_in(c, tab, face, Some((index, cells)), drag_payload(c, tab))
+                .on_drop(folder_cell_drop(c));
             Some(dock_slot(
                 div()
                     .flex_none()
@@ -3728,8 +3735,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     });
     let dragging_in =
         crate::sidebar::strip_drag::external(&c.window.id).map(|(x, y)| (x - frame.origin, y));
-    let state = c.host.store().snapshot();
-    let incoming = crate::sidebar::strip_drag::incoming(&c.window.id, &state.focus_order)
+    let incoming = crate::sidebar::strip_drag::incoming(&c.window.id, &c.state.focus_order)
         .map(|(x, y)| (x - frame.origin, y))
         .or(dragging_in);
     let insert = incoming.and_then(|(x, y)| {
@@ -4690,6 +4696,29 @@ pub fn strip_peek(c: &Chrome, controls: Vec<AnyElement>, surface: StripPeekSurfa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_fill_matches_sequential_source_over_on_translucent_surfaces() {
+        let fills = [
+            gpui::hsla(0.2, 0.5, 0.4, 0.7),
+            gpui::hsla(0.7, 0.6, 0.5, 0.4),
+            gpui::hsla(0.1, 0.8, 0.6, 0.2),
+        ];
+        let base = ardia_theme::RgbaColor::new(0.2, 0.4, 0.8, 0.6);
+        for count in 1..=fills.len() {
+            let layers = &fills[..count];
+            let composite = |layers: &[Hsla]| {
+                layers.iter().fold(base, |under, layer| {
+                    let top = gpui::Rgba::from(*layer);
+                    ardia_theme::RgbaColor::new(top.r, top.g, top.b, top.a).over(under)
+                })
+            };
+            assert_eq!(
+                composite(&[selected_fill(layers)]).to_u8(),
+                composite(layers).to_u8()
+            );
+        }
+    }
 
     #[test]
     fn a_floating_active_split_lifts_its_favicon_against_the_card_it_draws() {

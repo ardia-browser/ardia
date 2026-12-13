@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -124,6 +126,7 @@ class FilterLists(
     private var custom: MutableList<CustomFilterList>
     private var myFilters: String
     private var myFiltersResult = MyFiltersResult(0, 0)
+    private val myFiltersLock = Mutex()
     private var record: FilterBuildRecord
     private val states = HashMap<String, FilterListState>()
     private var isUpdating = false
@@ -280,14 +283,17 @@ class FilterLists(
         rebuildOnSerial()
     }
 
-    suspend fun applyMyFilters(text: String): MyFiltersResult = withContext(serial) {
-        myFilters = text
-        store.setString(KEY_MINE, text)
-        val parsed = withContext(workDispatcher) { parseMine(text) }
-        myFiltersResult = parsed?.let { MyFiltersResult(it.convertedLines, it.skippedLines) } ?: MyFiltersResult(0, 0, isTooLarge = true)
-        publish()
-        rebuildOnSerial()
-        myFiltersResult
+    suspend fun applyMyFilters(text: String): MyFiltersResult = myFiltersLock.withLock {
+        withContext(serial) {
+            val parsed = if (text.isBlank()) null else withContext(workDispatcher) { parseMine(text) }
+            if (!text.isBlank() && parsed == null) return@withContext MyFiltersResult(0, 0, isTooLarge = true)
+            myFilters = text
+            store.setString(KEY_MINE, text)
+            myFiltersResult = parsed?.let { MyFiltersResult(it.convertedLines, it.skippedLines) } ?: MyFiltersResult(0, 0)
+            publish()
+            rebuildOnSerial()
+            myFiltersResult
+        }
     }
 
     suspend fun resetToDefaults() = withContext(serial) {

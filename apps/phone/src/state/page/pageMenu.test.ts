@@ -223,6 +223,7 @@ test("system back closes the topmost layer first", () => {
   assert.equal(backLayer(back({ isReading: true, isMenuOpen: true })), "reader");
   assert.equal(backLayer(back({ isMenuOpen: true, isFinding: true })), "menu");
   assert.equal(backLayer(back({ isMenuOpen: true, isOnMenuSubpage: true })), "menuSubpage");
+  assert.equal(backLayer(back({ isHidingItems: true, isFinding: true, canGoBack: true })), "hideItems");
   assert.equal(backLayer(back({ isMenuOpen: false, isOnMenuSubpage: true, canGoBack: true })), "pageHistory");
   assert.equal(backLayer(back({ isFinding: true, canGoBack: true })), "find");
   assert.equal(backLayer(back({ canGoBack: true })), "pageHistory");
@@ -306,4 +307,13 @@ test("the page menu's switches that close the menu and reload the page say so in
   assert.equal(menuSwitchHint("blockers"), MENU_SWITCH_RELOAD_HINT);
   assert.equal(menuSwitchHint("desktopSite"), MENU_SWITCH_RELOAD_HINT);
   assert.equal(menuSwitchHint("nightShade"), undefined);
+});
+
+test("Hide Distracting Items requires a loaded web page and reports hidden item count", () => {
+  const loaded = menuModel(input({ hiddenItemCount: 2 }));
+  assert.equal(loaded.hideItems, true);
+  assert.equal(loaded.hiddenItemCount, 2);
+  assert.equal(menuModel(input({ isLoading: true })).hideItems, false);
+  assert.equal(menuModel(input({ hasPage: false })).hideItems, false);
+  assert.equal(menuModel(input({ url: "about:blank" })).hideItems, false);
 });

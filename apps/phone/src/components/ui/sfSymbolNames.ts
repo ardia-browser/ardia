@@ -82,6 +82,8 @@ export const SF_SYMBOL_NAMES: Record<SymbolName, SFSymbolName | null> = {
   squareGrid2x2: "square.grid.2x2",
   squareStack: "square.stack",
   pinFill: "pin.fill",
+  eye: "eye",
+  eyeSlash: "eye.slash",
   clockArrow: "clock.arrow.circlepath",
   textCursor: "character.cursor.ibeam",
   docOnDoc: "doc.on.doc",

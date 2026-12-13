@@ -410,7 +410,7 @@ test("BrowsingScreen scopes tab switching pager.gesture to the address bar inste
     "../../state/browse/deckTurn": { deckLive: { value: 0 } },
     "../../state/browse/deckHold": { refreshHiddenDeck: () => undefined },
     "../../state/page/actions": { closePageMenu: () => undefined, editPageQuery: () => undefined, openDockedSiteSettings: () => undefined, openPageMenu: () => undefined },
-    "../../state/page/hooks": { useDrawnMenuOpen: () => false, useFindOpen: () => false, useMenuDocked: () => false, usePressOpen: () => false, useReaderTabId: () => null },
+    "../../state/page/hooks": { useDrawnMenuOpen: () => false, useFindOpen: () => false, useHidingTabId: () => null, useMenuDocked: () => false, usePressOpen: () => false, useReaderTabId: () => null },
     "../../state/browse/store": {
       ARRIVAL_COVER_ID: "arrival",
       arriveAtNeighbour: () => undefined,
@@ -485,6 +485,7 @@ test("BrowsingScreen scopes tab switching pager.gesture to the address bar inste
     "./HostPill": { HostPill: Symbol("HostPill"), pillHoldAsked: () => false, pillSampleHold: () => null, useBarFold: () => ({ progress: { value: 0 }, bar: {}, pill: {}, pillGlass: {}, pillContent: {}, barLook: {}, attached: { bar: true, pill: false } }) },
     "./hostPillTokens": { hostPillLayout: { height: 40 } },
     "./FindBar": { FindBar: Symbol("FindBar") },
+    "./HideItemsBar": { HideItemsBar: Symbol("HideItemsBar"), MaterialHideItemsBar: Symbol("MaterialHideItemsBar") },
     "./MaterialFindBar": { MaterialFindBar: Symbol("MaterialFindBar") },
     "./PageMenu": { PageMenu: Symbol("PageMenu"), usesWarmPageMenu: () => false, WarmPageMenuHost: Symbol("WarmPageMenuHost") },
     "./pageMenuTone": { usePageMenuTone: () => ({ paused: false, changed: undefined }) },

@@ -29,7 +29,9 @@ import {
   setBlockersOn,
   shareCurrentPage,
   showFind,
+  showHiddenItems,
   showReader,
+  startHidingItems,
   summarizeCurrentPage,
 } from "../../state/page/actions";
 import { orderedMenuActions, type MenuActionId } from "../../state/page/menuActionOrder";
@@ -140,6 +142,8 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
               onChange={setBlockersOn}
             />
           ) : null}
+          {model.pageRows ? <ListRow icon="eyeSlash" title="Hide Distracting Items" enabled={model.hideItems} onPress={startHidingItems} /> : null}
+          {model.pageRows && model.hiddenItemCount > 0 ? <ListRow icon="eye" title={model.hiddenItemCount === 1 ? "Show Hidden Item" : `Show ${model.hiddenItemCount} Hidden Items`} enabled onPress={showHiddenItems} /> : null}
           {model.pageRows && model.offersOpenInApp ? <ListRow icon="arrowUpForwardAppFill" title="Open in App" enabled onPress={openCurrentInApp} /> : null}
           {model.pageRows && model.offersDefaultBrowser ? <ListRow icon="safariFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} /> : null}
           {offersSummary ? <ListRow icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}

@@ -190,11 +190,11 @@ export async function addList(url: string): Promise<string | null> {
 
 const myFiltersOutcome = (result: MyFiltersResult | null) => (result === null || result.isTooLarge ? "error" : result.skippedCount > 0 ? "warning" : "success");
 
-export async function applyMyFilters(text: string) {
+export async function applyMyFilters(text: string, { silent = false } = {}) {
   const result = await settled(() => blocking.setMyFilters(text), null);
   const state = await settled(() => blocking.state(), null);
   if (state) useBlocking.setState({ state });
-  haptic(myFiltersOutcome(result));
+  if (!silent) haptic(myFiltersOutcome(result));
   return result;
 }
 

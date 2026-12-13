@@ -119,14 +119,44 @@ cleanup() {
 }
 trap cleanup EXIT
 
+pidless_lock_grace=10
+
+seconds_since_modified() {
+  local modified
+  modified="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)" || return 1
+  [[ "$modified" =~ ^[0-9]+$ ]] || return 1
+  echo $(($(date +%s) - modified))
+}
+
+lock_is_stale() {
+  local holder age
+  holder="$(cat "$lock/pid" 2>/dev/null || true)"
+  if [[ -n "$holder" ]]; then
+    ! kill -0 "$holder" 2>/dev/null
+    return
+  fi
+  age="$(seconds_since_modified "$lock")" && ((age >= pidless_lock_grace))
+}
+
+clear_stale_lock() {
+  local breaker="$lock.break" cleared=1 age
+  if ! mkdir "$breaker" 2>/dev/null; then
+    if age="$(seconds_since_modified "$breaker")" && ((age >= pidless_lock_grace)); then rmdir "$breaker" 2>/dev/null || true; fi
+    return 1
+  fi
+  if lock_is_stale; then
+    rm -rf "$lock"
+    cleared=0
+  fi
+  rmdir "$breaker" 2>/dev/null || true
+  return $cleared
+}
+
 acquire_lock() {
   local waited=0 holder
   until mkdir "$lock" 2>/dev/null; do
+    if clear_stale_lock; then continue; fi
     holder="$(cat "$lock/pid" 2>/dev/null || true)"
-    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
-      rm -rf "$lock"
-      continue
-    fi
     if ((waited % 30 == 0)); then echo "waiting for another Android core build (pid ${holder:-?})" >&2; fi
     if ((waited >= 1800)); then echo "error: gave up after 30 minutes waiting for $lock" >&2; exit 1; fi
     waited=$((waited + 1))

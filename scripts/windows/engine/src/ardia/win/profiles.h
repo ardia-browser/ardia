@@ -25,6 +25,9 @@ void WithProfile(std::string_view name,
                  base::OnceCallback<void(Profile*)> callback,
                  std::string_view empty_original = {});
 
+void AfterPendingProfileLoad(const base::FilePath& path,
+                             base::OnceCallback<void(bool)> callback);
+
 std::string NameOfProfile(Profile* profile);
 
 std::string NameOfProfilePath(const base::FilePath& path);

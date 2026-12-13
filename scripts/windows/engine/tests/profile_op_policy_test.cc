@@ -7,6 +7,19 @@ namespace {
 
 using namespace ardia_win::profile_op;
 
+void TestProfileDeletionTargets() {
+  assert(IsDeletableProfileName("work-profile_2"));
+  assert(!IsDeletableProfileName(""));
+  assert(!IsDeletableProfileName("private@work"));
+  assert(!IsDeletableProfileName("@work"));
+  assert(!IsDeletableProfileName("."));
+  assert(!IsDeletableProfileName(".."));
+  assert(!IsDeletableProfileName("../work"));
+  assert(!IsDeletableProfileName("..\\work"));
+  assert(!IsDeletableProfileName("C:work"));
+  assert(!IsDeletableProfileName(std::string_view("work\0other", 10)));
+}
+
 void TestLongPrefixes() {
   assert(WithoutLongPrefix(L"\\\\?\\C:\\Ardia") == L"C:\\Ardia");
   assert(WithoutLongPrefix(L"\\\\?\\UNC\\server\\share\\Ardia") ==
@@ -42,6 +55,7 @@ void TestManifestPlacement() {
 }
 
 int main() {
+  TestProfileDeletionTargets();
   TestLongPrefixes();
   TestContainment();
   TestManifestPlacement();

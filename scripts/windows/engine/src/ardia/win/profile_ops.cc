@@ -6,19 +6,30 @@
 #include <string>
 #include <utility>
 
+#include "ardia/win/host.h"
 #include "ardia/win/profile_op_policy.h"
 #include "ardia/win/profiles.h"
 #include "base/base_paths.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/path_service.h"
-#include "base/task/thread_pool.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/win/scoped_handle.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/component_loader.h"
+#include "chrome/browser/profiles/delete_profile_helper.h"
+#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_metrics.h"
+#include "chrome/browser/profiles/profiles_state.h"
 #include "components/crx_file/id_util.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/common/extension.h"
@@ -148,10 +159,74 @@ void LoadIntoProfile(std::string profile,
                                       std::move(*root), std::move(reply)));
 }
 
+void ReplyWhenDeletionIsMarked(base::FilePath path,
+                               base::TimeTicks deadline,
+                               Reply reply) {
+  const bool marked = IsProfileDirectoryMarkedForDeletion(path);
+  if (marked || base::TimeTicks::Now() >= deadline) {
+    std::move(reply).Run(base::DictValue().Set("deleted", marked));
+    return;
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce(&ReplyWhenDeletionIsMarked, std::move(path),
+                               deadline, std::move(reply)),
+      base::Milliseconds(100));
+}
+
+void DeleteProfileData(std::string_view name, Reply reply) {
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || !profiles::IsMultipleProfilesEnabled() ||
+      !profile_op::IsDeletableProfileName(name)) {
+    std::move(reply).Run(Error("expected an isolated regular profile"));
+    return;
+  }
+
+  const base::FilePath path = ProfilePath(ParseProfileName(name));
+  if (!manager->IsAllowedProfilePath(path)) {
+    std::move(reply).Run(Error("expected a profile in the browser data folder"));
+    return;
+  }
+  if (IsProfileDirectoryMarkedForDeletion(path)) {
+    std::move(reply).Run(base::DictValue().Set("deleted", true));
+    return;
+  }
+  auto& profiles = manager->GetProfileAttributesStorage();
+  if (!profiles.GetProfileAttributesWithPath(path)) {
+    AfterPendingProfileLoad(
+        path, base::BindOnce(
+                  [](std::string name, Reply reply, bool loaded) {
+                    if (loaded) {
+                      DeleteProfileData(name, std::move(reply));
+                    } else {
+                      std::move(reply).Run(base::DictValue().Set("deleted", false));
+                    }
+                  },
+                  std::string(name), std::move(reply)));
+    return;
+  }
+  if (Profile* loaded = manager->GetProfileByPath(path)) {
+    if (!loaded->IsRegularProfile()) {
+      std::move(reply).Run(Error("expected a regular profile"));
+      return;
+    }
+    Host::Get()->ForgetProfile(loaded);
+  }
+
+  manager->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(
+      path, base::DoNothing(), ProfileMetrics::DELETE_PROFILE_SETTINGS);
+  ReplyWhenDeletionIsMarked(path, base::TimeTicks::Now() + base::Seconds(5),
+                            std::move(reply));
+}
+
 }
 
 void RunProfileOp(base::DictValue args, Reply reply) {
   const std::string op = Text(args, "op");
+  if (op == "delete") {
+    DeleteProfileData(Text(args, "profile"), std::move(reply));
+    return;
+  }
   if (op != "loadComponentExtension") {
     std::move(reply).Run(Error("unsupported"));
     return;

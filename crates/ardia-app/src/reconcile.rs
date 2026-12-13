@@ -3625,6 +3625,21 @@ mod little_frame_tests {
                 take().is_empty(),
                 "updates, close and foreground entry leave focus alone"
             );
+            let peek = world
+                .app
+                .dispatch_action(Action::OpenPeek {
+                    window: world.window.clone(),
+                    url: "https://peek.example/".into(),
+                    source: Some(world.tabs[1].0.clone()),
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            world.app.pump();
+            world.app.reconcile();
+            take();
+            pip(2, true);
+            assert_eq!(take(), vec![peek], "the Peek page owns the keyboard");
         }
     }
 

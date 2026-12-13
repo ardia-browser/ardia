@@ -4083,6 +4083,33 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn posted_tab_switches_retire_the_previous_visit_before_returning_to_the_same_tab() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = SwitchWorld::new();
+        pump_settled(&world.app);
+        world.select(1);
+        let previous = world.defer(1).expect("the first visit waits for a frame");
+        for index in [0, 1] {
+            let tab = world.tabs[index].0.clone();
+            world.app.post(move |app| {
+                app.dispatch_action(Action::ActivateTab { tab }).unwrap();
+            });
+        }
+        WAKES_SWITCHES_WITHOUT_A_WINDOW.with(|wakes| {
+            let previous = wakes.replace(true);
+            world.app.pump();
+            wakes.set(previous);
+        });
+        let (tab, current) = world.deferred().expect("the last visit waits for a frame");
+        assert_eq!(tab, world.tabs[1].0);
+        assert_ne!(current, previous);
+        world.release(1, previous);
+        assert_eq!(world.shown(), Some(world.tabs[2].1));
+        world.release(1, current);
+        assert_eq!(world.shown(), Some(world.tabs[1].1));
+    }
+
+    #[test]
     fn deferred_tab_switch_tickets_releases_and_echoes() {
         let world = SwitchWorld::new();
         assert_eq!(world.shown(), Some(world.tabs[2].1));

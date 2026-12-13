@@ -2828,6 +2828,42 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[gpui::test]
+    fn a_pump_coalesces_tab_switches_into_the_final_tabs_menu(cx: &mut gpui::TestAppContext) {
+        use ardia_state::actions::{Action, PageUpdate};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(2);
+        let app = &world.app;
+        let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+        app.dispatch_quietly(Action::UpdatePage {
+            tab: world.hidden[1].clone(),
+            update: PageUpdate {
+                loading: Some(true),
+                ..PageUpdate::default()
+            },
+        });
+        cx.update(|cx| shell.run_pump(cx));
+        cx.update(|cx| shell.run_pump(cx));
+        let before = shell.menu_rebuilds();
+        let signature = shell.menu_signature;
+        for tab in world.hidden {
+            app.post(move |app| {
+                app.dispatch_action(Action::ActivateTab { tab }).unwrap();
+            });
+        }
+        cx.update(|cx| shell.run_pump(cx));
+        assert_eq!(shell.menu_rebuilds(), before + 1);
+        assert_ne!(shell.menu_signature, signature);
+        assert!(
+            !app.menu_marks(&app.store().snapshot())
+                .is_disabled("stop", None)
+        );
+        cx.update(|cx| shell.run_pump(cx));
+        assert_eq!(shell.menu_rebuilds(), before + 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
     fn sync_menu_skips_scroll_progress_ticks_and_updates_on_real_changes(
         cx: &mut gpui::TestAppContext,
     ) {

@@ -1751,7 +1751,7 @@ enum Teardown {
 pub struct DesktopEngine<T: DesktopTransport> {
     shared: Arc<DesktopShared>,
     transport: Arc<T>,
-    tab_containers: std::cell::Cell<Option<bool>>,
+    tab_containers: host_info::CapabilityCache,
     owner: ThreadId,
     _stays_on_its_thread: PhantomData<MutexGuard<'static, ()>>,
 }
@@ -1855,7 +1855,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         Ok(Self {
             shared,
             transport: Arc::new(transport),
-            tab_containers: std::cell::Cell::new(None),
+            tab_containers: host_info::CapabilityCache::new(),
             owner: std::thread::current().id(),
             _stays_on_its_thread: PhantomData,
         })

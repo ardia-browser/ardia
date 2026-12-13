@@ -1,4 +1,35 @@
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use super::{DesktopEngine, DesktopTransport, EngineError, EngineResult, Value, json};
+
+const UNKNOWN: u8 = 0;
+const SUPPORTED: u8 = 1;
+const UNSUPPORTED: u8 = 2;
+
+pub(super) struct CapabilityCache(AtomicU8);
+
+impl CapabilityCache {
+    pub(super) const fn new() -> Self {
+        Self(AtomicU8::new(UNKNOWN))
+    }
+
+    pub(super) fn get(&self) -> Option<bool> {
+        match self.0.load(Ordering::Acquire) {
+            SUPPORTED => Some(true),
+            UNSUPPORTED => Some(false),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set(&self, value: Option<bool>) {
+        let encoded = match value {
+            Some(true) => SUPPORTED,
+            Some(false) => UNSUPPORTED,
+            None => UNKNOWN,
+        };
+        self.0.store(encoded, Ordering::Release);
+    }
+}
 
 impl<T: DesktopTransport> DesktopEngine<T> {
     pub(super) fn host_info(&self) -> EngineResult<Value> {

@@ -2041,6 +2041,7 @@ mod platform {
         standard: Retained<AnyObject>,
         shown_build: std::cell::RefCell<Option<String>>,
         pending_install: crate::update_prewarm::PendingInstall,
+        retry_quit: std::cell::RefCell<Option<block2::RcBlock<dyn Fn()>>>,
     }
 
     define_class!(
@@ -2186,9 +2187,18 @@ mod platform {
                 };
             }
 
+            #[unsafe(method(showInstallingUpdateWithApplicationTerminated:retryTerminatingApplication:))]
+            fn installing(&self, terminated: Bool, retry: &block2::Block<dyn Fn()>) {
+                *self.ivars().retry_quit.borrow_mut() = (!terminated.as_bool()).then(|| retry.copy());
+                let _: () = unsafe {
+                    msg_send![&*self.ivars().standard, showInstallingUpdateWithApplicationTerminated: terminated, retryTerminatingApplication: retry]
+                };
+            }
+
             #[unsafe(method(dismissUpdateInstallation))]
             fn dismiss_installation(&self) {
                 self.ivars().pending_install.clear();
+                self.ivars().retry_quit.borrow_mut().take();
                 *self.ivars().shown_build.borrow_mut() = None;
                 let _: () = unsafe { msg_send![&*self.ivars().standard, dismissUpdateInstallation] };
             }
@@ -2201,15 +2211,24 @@ mod platform {
                 standard,
                 shown_build: std::cell::RefCell::new(None),
                 pending_install: crate::update_prewarm::PendingInstall::default(),
+                retry_quit: std::cell::RefCell::new(None),
             });
             unsafe { msg_send![super(this), init] }
+        }
+
+        fn retry_quit(&self) -> bool {
+            let Some(retry) = self.ivars().retry_quit.borrow().clone() else {
+                return false;
+            };
+            retry.call(());
+            true
         }
     }
 
     pub struct Sparkle {
         updater: Retained<AnyObject>,
         _standard: Retained<AnyObject>,
-        _driver: Retained<QuietDriver>,
+        driver: Retained<QuietDriver>,
         _delegate: Retained<UpdaterDelegate>,
     }
 
@@ -2277,7 +2296,7 @@ mod platform {
             Some(Sparkle {
                 updater,
                 _standard: standard,
-                _driver: driver,
+                driver,
                 _delegate: delegate,
             })
         }
@@ -2333,7 +2352,11 @@ mod platform {
         }
 
         pub fn install(&self) -> bool {
-            false
+            if !self.driver.retry_quit() {
+                return false;
+            }
+            log::info!("[updater] the quit to install was cancelled; asking to quit again");
+            true
         }
     }
 }

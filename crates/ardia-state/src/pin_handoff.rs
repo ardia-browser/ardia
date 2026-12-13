@@ -103,8 +103,9 @@ impl<P: Clone> PinHandoffs<P> {
         for (id, w) in s.windows.iter() {
             let same = prev.windows.get(id).is_some_and(|was| {
                 was.active_tab_ids == w.active_tab_ids
-                    && was.chrome.popover == w.chrome.popover
-                    && was.chrome.command_bar == w.chrome.command_bar
+                    && (was.chrome.popover == w.chrome.popover || w.chrome.popover.is_none())
+                    && (was.chrome.command_bar == w.chrome.command_bar
+                        || !w.chrome.command_bar.open)
             });
             if !same {
                 *self.interactions.entry(id.clone()).or_insert(0) += 1;

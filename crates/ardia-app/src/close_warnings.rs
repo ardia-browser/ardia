@@ -283,7 +283,13 @@ fn window_warning(state: &BrowserState, next: &BrowserState, window: &WindowId) 
     let closing: Vec<TabId> = w
         .tab_ids
         .iter()
-        .filter(|t| next.tab(t.as_str()).is_none() && kept_open(state, t))
+        .filter(|t| {
+            next.tab(t.as_str()).is_none()
+                && kept_open(state, t)
+                && state
+                    .tab(t.as_str())
+                    .is_some_and(|tab| !ardia_state::tab_share::shared_elsewhere(state, tab))
+        })
         .cloned()
         .collect();
     (closing.len() >= MIN_WINDOW_TABS).then(|| close_window_warning(state, window, &closing))
@@ -1151,5 +1157,15 @@ mod tests {
         assert!(!warnings_paused());
         assert!(without_warnings(warnings_paused));
         assert!(!warnings_paused());
+    }
+
+    #[test]
+    fn closing_a_window_whose_tabs_are_shared_in_another_window_does_not_warn() {
+        let mut w = World::new();
+        w.set("shareTabsAcrossWindows", true);
+        w.set("warnBeforeClosingWindow", true);
+        let _first = w.window(&["https://one.example/", "https://two.example/"]);
+        let second = w.window(&[""]);
+        assert_eq!(w.warning(&Action::CloseWindow { window: second }), None);
     }
 }

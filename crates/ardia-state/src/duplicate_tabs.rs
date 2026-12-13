@@ -40,18 +40,49 @@ fn same_page_tabs<'a>(state: &'a BrowserState, window: &str) -> IndexMap<&'a str
     pages
 }
 
-fn kept_copy(state: &BrowserState, page: &SamePageTabs, selected: Option<&TabId>) -> Option<TabId> {
+fn shown_elsewhere(state: &BrowserState, tab: &crate::tabs::Tab) -> bool {
+    if !crate::tab_share::shares_tabs(state) {
+        return false;
+    }
+    let key = tab.pin_key();
+    state.windows.values().any(|w| {
+        w.id != tab.window_id
+            && w.kind == crate::windows::WindowKind::Main
+            && w.active_tab().is_some_and(|active| {
+                state.tab(active.as_str()).is_some_and(|other| {
+                    other.profile_id == tab.profile_id && other.pin_key() == key
+                })
+            })
+    })
+}
+
+fn kept_copy(
+    state: &BrowserState,
+    window: &str,
+    page: &SamePageTabs,
+    selected: Option<&TabId>,
+) -> Option<TabId> {
     if let Some(selected) = selected.filter(|s| page.closable.contains(s)) {
         return Some(selected.clone());
     }
     if page.held {
         return None;
     }
-    let last_active = |id: &TabId| state.tab(id.as_str()).map_or(0, |t| t.last_active_at);
+    let view = crate::tab_share::shared_view(state, &crate::WindowId::new(window));
+    let rank = |id: &TabId| -> (bool, i64) {
+        let Some(t) = state.tab(id.as_str()) else {
+            return (false, 0);
+        };
+        let active_other = shown_elsewhere(state, t);
+        let used = view
+            .as_ref()
+            .map_or(t.last_active_at, |shared| shared.last_used(t));
+        (active_other, used)
+    };
     page.closable
         .iter()
         .fold(None::<&TabId>, |best, id| match best {
-            Some(best) if last_active(id) <= last_active(best) => Some(best),
+            Some(best) if rank(id) <= rank(best) => Some(best),
             _ => Some(id),
         })
         .cloned()
@@ -64,7 +95,7 @@ pub fn duplicate_tab_ids(state: &BrowserState, window: &str) -> Vec<TabId> {
         if page.closable.len() + usize::from(page.held) < 2 {
             continue;
         }
-        let kept = kept_copy(state, page, selected.as_ref());
+        let kept = kept_copy(state, window, page, selected.as_ref());
         closing.extend(
             page.closable
                 .iter()

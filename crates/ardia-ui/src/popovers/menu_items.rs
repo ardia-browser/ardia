@@ -317,12 +317,16 @@ fn top_app_unloads(state: &BrowserState, tab: &Tab) -> bool {
 }
 
 fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
-    tab.live.engine_tab_id.is_some()
-        && !tab.url.is_empty()
-        && !tab.live.discarded
-        && !matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
+    let live_id = ardia_state::pin_share::live_page_of(state, &tab.id);
+    let live = state.tab(live_id.as_str()).map_or(tab, |v| v);
+    let live_window = state.window(live.window_id.as_str()).map_or(window, |v| v);
+    live.live.engine_tab_id.is_some()
+        && !live.url.is_empty()
+        && !live.live.discarded
+        && !matches!(live.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
         && !visible_with_active(state, window, tab)
-        && !top_app_unloads(state, tab)
+        && !visible_with_active(state, live_window, live)
+        && !top_app_unloads(state, live)
 }
 
 pub fn tab_or_selection(

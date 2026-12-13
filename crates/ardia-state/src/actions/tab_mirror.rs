@@ -176,15 +176,11 @@ impl Tx<'_> {
             self.now,
         );
         t.container_id = container;
-        t.zoom = self.s.settings.page_zoom();
-        t.title = src.title.clone();
-        t.favicon = src.favicon.clone();
         t.custom_title = src.custom_title.clone();
         t.custom_icon = src.custom_icon.clone();
         t.tile_letters = src.tile_letters.clone();
         t.reopen_at_pinned_url = src.reopen_at_pinned_url;
-        t.muted = src.muted;
-        t.zoom = src.zoom;
+        crate::pin_share::take_shown_fields(&mut t, src);
         t.pin_key = Some(src.pin_key().to_owned());
         t.page = TabPage::IDLE;
         t.last_active_at = src.last_active_at;
@@ -195,16 +191,31 @@ impl Tx<'_> {
         id
     }
 
+    pub(super) fn mirror_tab_into(&mut self, src: &Tab, window: &WindowId) -> TabId {
+        let id = self.list_copy(src, window, &src.profile_id);
+        if src.pin.is_some() || src.pinned_url.is_some() {
+            let _ = self.edit_tab(&id, Topics::TABS, false, |t| {
+                t.pin = src.pin.clone();
+                t.pinned_url = src.pinned_url.clone();
+            });
+        }
+        if let Some(w) = self.window_mut(window) {
+            w.tab_ids.push(id.clone());
+        }
+        id
+    }
+
     pub(super) fn keep_shown_profile(&mut self, window: &WindowId, gone: &[TabId]) {
         let Some(w) = self.s.windows.get(window).cloned() else {
             return;
         };
-        if !w.tab_ids.iter().any(|id| gone.contains(id)) {
+        let gone_set: HashSet<&TabId> = gone.iter().collect();
+        if !w.tab_ids.iter().any(|id| gone_set.contains(id)) {
             return;
         }
-        let rest = w.tab_ids.iter().any(|id| !gone.contains(id));
+        let rest = w.tab_ids.iter().any(|id| !gone_set.contains(id));
         let awake_here = w.tab_ids.iter().any(|id| {
-            !gone.contains(id)
+            !gone_set.contains(id)
                 && self
                     .s
                     .tabs
@@ -501,15 +512,22 @@ impl Tx<'_> {
         };
         let cur = list_section(self.s, &w, profile);
         let mine: Vec<Arc<Tab>> = cur.items.iter().map(|i| Arc::clone(&i.tab)).collect();
+        let mut by_key: HashMap<&str, Vec<&Arc<Tab>>> = HashMap::with_capacity(mine.len());
+        for m in &mine {
+            by_key.entry(m.pin_key()).or_default().push(m);
+        }
         let mut used: HashSet<TabId> = HashSet::new();
         let order = tree_order(spec);
-        let mut placed: Vec<TabId> = Vec::new();
+        let mut placed: Vec<TabId> = Vec::with_capacity(order.len());
         for item in &order {
             let src = &item.tab;
             let key = src.pin_key().to_owned();
-            let same: Vec<&Arc<Tab>> = mine
-                .iter()
-                .filter(|m| m.pin_key() == key && !used.contains(&m.id))
+            let same: Vec<&Arc<Tab>> = by_key
+                .get(key.as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|m| !used.contains(&m.id))
                 .collect();
             let found = same
                 .iter()
@@ -596,6 +614,7 @@ impl Tx<'_> {
             .filter(|t| !demoted.contains(&t.id))
             .map(|t| t.id.clone())
             .collect();
+        let gone_set: HashSet<&TabId> = gone.iter().collect();
         for id in &demoted {
             let key = kept_by_key
                 .contains_key(id.as_str())
@@ -615,7 +634,7 @@ impl Tx<'_> {
             if section.contains(id) && kept.contains(id) {
                 anchor = Some(id.clone());
             }
-            if section.contains(id) && !gone.contains(id) {
+            if section.contains(id) && !gone_set.contains(id) {
                 continue;
             }
             followers
@@ -666,6 +685,7 @@ impl Tx<'_> {
         let mut holders: HashMap<String, Arc<Tab>> = HashMap::new();
         let mut copies: Vec<Arc<Tab>> = Vec::new();
         let mut asleep: Vec<Arc<Tab>> = Vec::new();
+        let mut discarded_families: HashSet<String> = HashSet::new();
         for (profile, ids) in by_profile {
             for id in ids {
                 let Some(w) = self.s.windows.get(id).cloned() else {
@@ -673,14 +693,18 @@ impl Tx<'_> {
                 };
                 for item in list_section_with(self.s, &w, profile, &member).items {
                     let tab = item.tab;
+                    let key = family_key(&tab);
                     if tab.page.is_asleep() {
-                        asleep.push(Arc::clone(&tab));
+                        if tab.live.discarded {
+                            discarded_families.insert(key.clone());
+                        } else {
+                            asleep.push(Arc::clone(&tab));
+                        }
                     }
                     if ids.len() < 2 {
                         continue;
                     }
                     if tab.page.has_page() {
-                        let key = family_key(&tab);
                         if holders
                             .get(&key)
                             .is_none_or(|was| tab.last_active_at > was.last_active_at)
@@ -694,6 +718,9 @@ impl Tx<'_> {
             }
         }
         for t in asleep {
+            if discarded_families.contains(&family_key(&t)) {
+                continue;
+            }
             let _ = self.edit_tab(&t.id, Topics::TABS, false, |e| {
                 e.page = TabPage {
                     kind: PageKind::Idle,
@@ -712,10 +739,7 @@ impl Tx<'_> {
                 continue;
             }
             let _ = self.edit_tab(&c.id, Topics::TABS, false, |e| {
-                e.url = holder.url.clone();
-                e.title = holder.title.clone();
-                e.favicon = holder.favicon.clone();
-                e.muted = holder.muted;
+                crate::pin_share::take_shown_fields(e, &holder);
                 e.page = crate::pin_share::frozen_on(e, &holder.id);
             });
         }

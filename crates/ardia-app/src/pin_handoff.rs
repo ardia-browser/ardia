@@ -44,7 +44,7 @@ async fn capture_still(engine: Arc<dyn BrowserEngine>, tab: EngineTabId) -> Opti
 }
 
 impl AppCoordinator {
-    pub(crate) fn hands_off_pin(&self, tab: &TabId) -> bool {
+    pub(crate) fn hands_off_pin(&self, tab: &TabId, action: Action) -> bool {
         let state = self.store.snapshot();
         let request = {
             let mut bridge = self.bridge.lock();
@@ -56,19 +56,19 @@ impl AppCoordinator {
         let Some(request) = request else {
             return false;
         };
-        let capture = if request.on_screen {
-            self.engine().zip(self.engine_tab(&request.holder))
-        } else {
-            None
+        let Some((engine, engine_tab)) = request
+            .on_screen
+            .then(|| self.engine().zip(self.engine_tab(&request.holder)))
+            .flatten()
+        else {
+            self.bridge.lock().pin_handoffs.settle(&request);
+            return false;
         };
         let me = self.weak();
         self.spawn(async move {
-            let picture = match capture {
-                Some((engine, engine_tab)) => capture_still(engine, engine_tab).await,
-                None => None,
-            };
+            let picture = capture_still(engine, engine_tab).await;
             if let Some(me) = me.upgrade() {
-                me.picture_taken(request, state, picture);
+                me.picture_taken(request, state, action, picture);
             }
         });
         true
@@ -85,6 +85,7 @@ impl AppCoordinator {
         &self,
         request: HandoffRequest,
         begun: Arc<BrowserState>,
+        action: Action,
         picture: Option<Arc<Image>>,
     ) {
         if !self.still_current(&request, &begun) {
@@ -114,15 +115,15 @@ impl AppCoordinator {
                     "ardia-pin-handoff",
                     crate::counted::token(),
                     paint_wait(),
-                    move |me| me.commit_handoff(request, begun),
+                    move |me| me.commit_handoff(request, begun, action),
                 );
                 return;
             }
         }
-        self.commit_handoff(request, begun);
+        self.commit_handoff(request, begun, action);
     }
 
-    fn commit_handoff(&self, request: HandoffRequest, begun: Arc<BrowserState>) {
+    fn commit_handoff(&self, request: HandoffRequest, begun: Arc<BrowserState>, action: Action) {
         let still = self.still_current(&request, &begun);
         self.bridge.lock().pin_handoffs.settle(&request);
         if still {
@@ -130,9 +131,7 @@ impl AppCoordinator {
                 .lock()
                 .pin_handoffs
                 .committing(Some(request.copy.clone()));
-            let done = self.dispatch_action(Action::ActivateTab {
-                tab: request.copy.clone(),
-            });
+            let done = self.dispatch_action(action);
             self.bridge.lock().pin_handoffs.committing(None);
             if let Err(problem) = done {
                 log::debug!("the pinned page didn't move: {problem}");

@@ -16,6 +16,12 @@ impl Tx<'_> {
         cur: &Section,
         tabs: &ListTabs<'_>,
     ) -> groups::Groups {
+        let id_set: HashSet<&TabId> = tabs.ids.iter().collect();
+        let mut own_by_key: HashMap<&str, Vec<&Arc<TabGroup>>> =
+            HashMap::with_capacity(cur.own.len());
+        for g in &cur.own {
+            own_by_key.entry(g.pin_key()).or_default().push(g);
+        }
         let mut groups = (*self.s.groups).clone();
         let mut used_groups: HashSet<GroupId> = HashSet::new();
         let mut group_of: HashMap<String, GroupId> = HashMap::new();
@@ -23,10 +29,12 @@ impl Tx<'_> {
             let Some(src) = spec.groups.get(key) else {
                 continue;
             };
-            let own = cur
-                .own
-                .iter()
-                .find(|g| !used_groups.contains(&g.id) && g.pin_key() == key)
+            let own = own_by_key
+                .get(key.as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+                .find(|g| !used_groups.contains(&g.id))
                 .cloned();
             let id = own
                 .as_ref()
@@ -38,7 +46,7 @@ impl Tx<'_> {
                 .map(|g| {
                     g.tab_ids
                         .iter()
-                        .filter(|x| !tabs.section.contains(*x) && tabs.ids.contains(*x))
+                        .filter(|x| !tabs.section.contains(*x) && id_set.contains(*x))
                         .cloned()
                         .collect()
                 })
@@ -97,7 +105,7 @@ impl Tx<'_> {
                 .iter()
                 .filter(|x| {
                     (!tabs.section.contains(*x) || tabs.demoted.contains(*x))
-                        && tabs.ids.contains(*x)
+                        && id_set.contains(*x)
                         && !held_for_another(&g.id, x)
                 })
                 .cloned()

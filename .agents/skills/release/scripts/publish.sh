@@ -73,6 +73,7 @@ arm_repodata=()
 if [ "$arch" != arm64 ]; then
   echo "note: the $arch publish adds the Mac app's assets alone; the Apple Silicon publish carries Linux and Windows"
 else
+  combined_arch=0
   for cpu in x64 arm64; do
     suffix=""
     [ "$cpu" = x64 ] || suffix=-arm64
@@ -80,12 +81,15 @@ else
     [ -d "$linux" ] || continue
     linux_assets="$("$root/scripts/linux/release-assets.sh" "$linux" "$version" --cpu "$cpu")" \
       || die "the Linux build in $linux can't ship as $version (above)"
+    if [ "$cpu" = x64 ] && [ -d "$dist/linux-arm64" ] && tar -xOzf "$linux/ardia-bin-$version.src.tar.gz" ardia-bin/.SRCINFO | grep -Fx $'\tarch = aarch64' >/dev/null; then
+      combined_arch=1
+    fi
     while IFS= read -r asset; do
       [ -n "$asset" ] || continue
       case "${asset##*/}" in
         ardia-rpm-repodata-*) new_repodata+=("$asset") ;;
         ardia-rpm-arm64-repodata-*) arm_repodata+=("$asset") ;;
-        ardia-bin-*-arm64.src.tar.gz*) [ ! -d "$dist/linux" ] || continue ;;
+        ardia-bin-*-arm64.src.tar.gz*) [ "$combined_arch" = 0 ] || continue ;;
       esac
       assets+=("$asset")
     done <<<"$linux_assets"

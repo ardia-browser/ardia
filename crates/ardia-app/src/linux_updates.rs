@@ -9,13 +9,14 @@ use ardia_crypto::RustCrypto;
 use ardia_ui::host::UpdateChannel;
 use ardia_update_core::{
     Channel, LINUX_UPDATE_PUBLIC_KEY, MAX_MANIFEST_BYTES, PUBLIC_KEY_BYTES, Package, PackageKind,
-    SIGNATURE_BYTES, UpdateCpu, UpdateError, Version, verify_linux_manifest,
+    SIGNATURE_BYTES, UpdateError, Version, verify_linux_manifest,
 };
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 
+pub use crate::linux_update_kind::manifest_name;
 use crate::linux_update_kind::{
-    self as kind, HELPER_NAME, InstallKind, MARKER_NAME, MAX_MARKER_BYTES, PackageManager,
+    self as kind, CPU, HELPER_NAME, InstallKind, MARKER_NAME, MAX_MARKER_BYTES, PackageManager,
     RpmRepositories,
 };
 use crate::net::Transport;
@@ -95,19 +96,6 @@ impl Feed {
 
     pub fn asset_url(&self, version: &str, name: &str) -> String {
         format!("{}v{version}/{name}", self.downloads)
-    }
-}
-
-const CPU: UpdateCpu = if cfg!(target_arch = "aarch64") {
-    UpdateCpu::Arm64
-} else {
-    UpdateCpu::X64
-};
-
-pub fn manifest_name(version: &str) -> String {
-    match CPU {
-        UpdateCpu::X64 => format!("Ardia-{version}-linux-update.txt"),
-        UpdateCpu::Arm64 => format!("Ardia-{version}-linux-arm64-update.txt"),
     }
 }
 

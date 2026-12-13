@@ -827,6 +827,18 @@ bookmark, settings, profile or group edit, and on Sync Now. A cycle:
     Android's `compileDebugSyncBundle` runs it, so a name the tests import that the bundle's entry
     (`companion/index.ts`) doesn't export fails here and not only in the Android build.
   - `scripts/legacy-migration-e2e.mjs`: the migration tool run end to end on a scratch install.
+- Model: `pnpm -C packages/sync run model` checks `model/SnapshotPrune.tla` with TLA-ts (`npx tla@0.0.21`, fetched
+  when run, not a dependency). Two devices publish logs, read the folder's files one at a time in any order (a seq
+  past a gap waits in `extra`), write snapshots and remove files the way `compact` does: after its own snapshot, the
+  logs and dominated snapshots it knows of; on an idle cycle, only the logs its newest snapshot covers. Compaction may
+  run at any time and nothing waits out the hour, so the model allows more removals than the app makes. It checks that
+  every published log stays recoverable from the folder, as itself or inside a snapshot (`Recoverable`), and that a
+  version vector never claims a log its replica hasn't taken in (`VectorsHonest`). Two logs and two snapshots per
+  device: 201,844 states in about 3 s; three of each: 16.4 million in about 90 s (`-workers 4`). Changing
+  `PruneIdle`'s `"logs"` to `"logsAndSnapshots"` (the idle branch of `compact` removing snapshots too) fails
+  `Recoverable` in 9 states: two snapshots with equal vectors remove each other and the folder is left empty. Not
+  modelled: record values and merging, tombstones and their collection, pending and damaged files, the journal and
+  crashes, rebase, and three or more devices (over 46 million states in 5 minutes without finishing).
 - Rust core (`packages/core-rs`; the Mac app, the iPhone and Linux link it, Windows still has its own C++):
   `packages/core-rs/scripts/build-xcframework.sh` builds `ArdiaCoreRS.xcframework` (Mac, iPhone, simulator; release,
   `panic = abort`, RustCrypto) into `packages/sync/ios/Frameworks`, untracked. The `ArdiaSync` podspec runs it at

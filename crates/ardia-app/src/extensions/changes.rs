@@ -1,3 +1,4 @@
+use ardia_state::downloads::engine_profile_of_folder;
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
@@ -18,18 +19,16 @@ impl AppCoordinator {
         if !crate::import_readers::extensions::is_extension_id(id) {
             return false;
         }
-        let source = service
-            .profile
-            .as_deref()
-            .map(ardia_state::downloads::engine_profile_of_folder);
+        let source = service.profile.as_deref().map(engine_profile_of_folder);
         let state = self.store.snapshot();
         self.bridge
             .lock()
             .extension_lists
             .iter()
             .any(|(profile, items)| {
-                source.is_none_or(|source| source == state.engine_profile(profile))
-                    && !items.iter().any(|(item, _)| item.id == id)
+                source.is_none_or(|source| {
+                    source == engine_profile_of_folder(&state.engine_profile(profile))
+                }) && !items.iter().any(|(item, _)| item.id == id)
             })
     }
 
@@ -56,5 +55,49 @@ impl AppCoordinator {
             self.reload_extensions(&profile);
         }
         self.refresh_snapshots();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use ardia_state::ids::IdGen;
+    use ardia_state::persistence::session::{LoadOptions, SessionData};
+    use ardia_state::{BrowserState, BrowserStore, ProfileId};
+
+    use super::*;
+
+    #[test]
+    fn an_early_action_matches_a_prefixed_profile_data_id() {
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        let profile = ProfileId::default_profile();
+        let saved = Arc::make_mut(&mut state.profiles)
+            .get_mut(&profile)
+            .unwrap();
+        Arc::make_mut(saved).data_id = Some("Profile work".into());
+        let app = AppCoordinator::new(
+            Arc::new(BrowserStore::in_memory(
+                state,
+                IdGen::with_launch("extensions"),
+            )),
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig::default(),
+        );
+        app.bridge
+            .lock()
+            .extension_lists
+            .insert(profile, Vec::new());
+        let needs_list = |source: &str| {
+            app.extension_action_needs_list(&ardia_engine::ServiceEvent {
+                topic: "extensions.action".into(),
+                profile: Some(source.into()),
+                off_the_record: false,
+                payload: serde_json::json!({"id": "b".repeat(32), "kind": "action"}),
+            })
+        };
+        assert!(needs_list("/data/Chromium/Profile work"));
+        assert!(needs_list("work"));
+        assert!(!needs_list("other"));
     }
 }

@@ -158,7 +158,7 @@ fn rules_group(view: &SettingsWindowView) -> AnyElement {
         .anchor("automations.linkRules")
         .title("Rules")
         .description(Some(
-            "The first rule that matches a link decides where it opens.",
+            "The first rule that matches a link decides where it opens. Drag to reorder.",
         ));
     if !hooks.is_empty() {
         header = header.control(

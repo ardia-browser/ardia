@@ -713,3 +713,49 @@ fn native_widgets_receive_materialized_children(app: &mut TestAppContext) {
         Some(1)
     );
 }
+
+const KEY_PANES_APP: &str = r#"
+export default function KeyPanes(_props: {}, cx: any) {
+  const [left, setLeft] = cx.useState("");
+  const [right, setRight] = cx.useState("");
+  return (
+    <div class="flex flex-row size-full">
+      <div
+        class="flex-1 h-full"
+        onKeyDown={(event: { key: string }) => setLeft((prev: string) => prev + event.key)}
+      >
+        {`left:${left}`}
+      </div>
+      <div
+        class="flex-1 h-full"
+        onKeyDown={(event: { key: string }) => setRight((prev: string) => prev + event.key)}
+      >
+        {`right:${right}`}
+      </div>
+    </div>
+  );
+}
+"#;
+
+#[gpui::test]
+fn on_key_down_focuses_its_own_node_and_keeps_focus_across_renders(app: &mut TestAppContext) {
+    let runtime = spawn(config(&[("keys.tsx", KEY_PANES_APP)]));
+    let (view, mut cx) = open(app, &runtime, MountSpec::new("keys.tsx"));
+    let size = cx.update(|window, _| window.viewport_size());
+    let left_point = gpui::point(size.width * 0.25, size.height * 0.5);
+    let right_point = gpui::point(size.width * 0.75, size.height * 0.5);
+
+    cx.simulate_click(left_point, gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("a");
+    wait_for_text(&view, &mut cx, "left:a");
+    cx.simulate_keystrokes("b");
+    wait_for_text(&view, &mut cx, "left:ab");
+    assert_eq!(view_texts(&view, &mut cx), vec!["left:ab", "right:"]);
+
+    cx.simulate_click(right_point, gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("c");
+    wait_for_text(&view, &mut cx, "right:c");
+    assert_eq!(view_texts(&view, &mut cx), vec!["left:ab", "right:c"]);
+}

@@ -1829,6 +1829,201 @@ fn a_full_size_overlay_wrapper_cuts_holes_only_under_its_badges(cx: &mut TestApp
     assert!(opened.host.measured_page_holes_for(&first).is_empty());
 }
 
+const TRANSPARENT_OVERLAY: &str = r##"
+export default function Overlay() {
+  return <div class="size-full relative" />;
+}
+"##;
+
+const INTERACTIVE_OVERLAY: &str = r##"
+export default function Overlay(_props: {}, cx: any) {
+  const [clicks, setClicks] = cx.useState(0);
+  const [lastKey, setLastKey] = cx.useState("none");
+  return (
+    <div class="size-full relative">
+      <div
+        class="absolute top-[12px] left-[12px] w-[80px] h-[32px] rounded-[6px] bg-accent cursor-pointer"
+        onClick={() => setClicks((n: number) => n + 1)}
+      >
+        {`clicks:${clicks}`}
+      </div>
+      <div
+        class="absolute bottom-[12px] right-[12px] w-[80px] h-[32px] rounded-[6px] bg-surface"
+        onKeyDown={(event: { key: string }) => setLastKey(event.key)}
+      >
+        {`key:${lastKey}`}
+      </div>
+    </div>
+  );
+}
+"##;
+
+fn pump_shell_view(
+    opened: &Opened,
+    shell: &Entity<ShellView>,
+    cx: &mut TestAppContext,
+    ready: impl Fn(&ShellView) -> bool,
+) {
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        let done = cx.update(|cx| {
+            shell.update(cx, |view, cx| {
+                view.flush(SHELL_TIMEOUT, cx);
+                ready(view) || view.failure().is_some()
+            })
+        });
+        opened.settle(cx);
+        if done {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the shell view never settled");
+    }
+    let failure = cx.read(|cx| shell.read(cx).failure().map(|f| f.error.message.clone()));
+    assert_eq!(failure, None);
+}
+
+#[gpui::test]
+fn shell_view_in_content_overlay_passes_webview_clicks_through_transparent_areas(
+    cx: &mut TestAppContext,
+) {
+    let opened = Opened::open(cx, |host| host.enable_page_slots());
+    let first = opened.active();
+    opened
+        .host
+        .set_native_views(first.clone(), Some(handle_of(PAGE_A)), None);
+    opened.settle(cx);
+
+    let source = MemorySource::new();
+    source.insert("transparent.tsx", TRANSPARENT_OVERLAY);
+    source.insert("interactive.tsx", INTERACTIVE_OVERLAY);
+    let runtime =
+        ShellRuntime::spawn(RuntimeConfig::memory(source).widgets(Arc::new(ardia_widgets())))
+            .expect("the shell runtime starts");
+
+    let page = opened
+        .handle
+        .read_with(cx, |view, _| view.chrome_layout().expect("a layout").page())
+        .expect("the window is open");
+    let page_center = point(px(page.x + page.w / 2.0), px(page.y + page.h / 2.0));
+    let window: gpui::AnyWindowHandle = opened.handle.into();
+
+    let transparent = cx.update(|cx| {
+        cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("transparent.tsx"), cx))
+    });
+    let transparent_handle = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "transparent-overlay",
+                SlotId::ContentOverlay,
+                Composition::Append,
+                transparent.clone().into(),
+            ),
+            cx,
+        )
+    });
+    pump_shell_view(&opened, &transparent, cx, |view| view.snapshot().is_some());
+    assert!(
+        opened.host.measured_page_holes_for(&first).is_empty(),
+        "a transparent overlay cuts zero page holes"
+    );
+    assert!(
+        cx.hit_test_native_view(window, page_center).is_some(),
+        "a transparent ShellView in content.overlay lets clicks reach the webview"
+    );
+    let input_takes_center = opened
+        .handle
+        .update(cx, |_, window, _| {
+            window.native_view_input_region_takes(page_center)
+        })
+        .expect("the window is open");
+    assert!(
+        input_takes_center,
+        "Linux/Wayland native-view input routing also lets clicks reach the webview"
+    );
+    cx.update(|cx| assert!(transparent_handle.dispose(cx)));
+    opened.settle(cx);
+
+    let interactive = cx.update(|cx| {
+        cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("interactive.tsx"), cx))
+    });
+    let interactive_handle = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "interactive-overlay",
+                SlotId::ContentOverlay,
+                Composition::Append,
+                interactive.clone().into(),
+            ),
+            cx,
+        )
+    });
+    pump_shell_view(&opened, &interactive, cx, |view| view.snapshot().is_some());
+
+    let scale = opened
+        .handle
+        .update(cx, |_, window, _| window.scale_factor())
+        .expect("the window is open") as f64;
+    let holes = opened.host.measured_page_holes_for(&first);
+    assert_eq!(
+        holes.len(),
+        2,
+        "only the two painted overlay controls cut page holes: {holes:?}"
+    );
+    assert!(
+        holes
+            .iter()
+            .all(|hole| hole.frame.width < f64::from(page.w) * scale),
+        "no hole covers the full webview: {holes:?}"
+    );
+    assert!(
+        cx.hit_test_native_view(window, page_center).is_some(),
+        "open space between overlay controls still reaches the webview"
+    );
+    let input_takes_open = opened
+        .handle
+        .update(cx, |_, window, _| {
+            window.native_view_input_region_takes(page_center)
+        })
+        .expect("the window is open");
+    assert!(input_takes_open);
+
+    let badge_center = point(px(page.x + 12.0 + 40.0), px(page.y + 12.0 + 16.0));
+    assert!(
+        cx.hit_test_native_view(window, badge_center).is_none(),
+        "the clickable badge intercepts mouse events above the webview"
+    );
+    opened
+        .visual(cx)
+        .simulate_click(badge_center, Modifiers::none());
+    pump_shell_view(&opened, &interactive, cx, |view| {
+        view.snapshot()
+            .is_some_and(|snap| format!("{snap:?}").contains("clicks:1"))
+    });
+
+    let key_card_center = point(
+        px(page.x + page.w - 12.0 - 40.0),
+        px(page.y + page.h - 12.0 - 16.0),
+    );
+    assert!(
+        cx.hit_test_native_view(window, key_card_center).is_none(),
+        "the focusable keyDown card intercepts mouse events above the webview"
+    );
+    opened
+        .visual(cx)
+        .simulate_click(key_card_center, Modifiers::none());
+    cx.run_until_parked();
+    opened.visual(cx).simulate_keystrokes("k");
+    pump_shell_view(&opened, &interactive, cx, |view| {
+        view.snapshot()
+            .is_some_and(|snap| format!("{snap:?}").contains("key:k"))
+    });
+
+    cx.update(|cx| assert!(interactive_handle.dispose(cx)));
+    opened.settle(cx);
+    assert!(opened.host.measured_page_holes_for(&first).is_empty());
+    assert!(runtime.shutdown(SHELL_TIMEOUT));
+}
+
 #[gpui::test]
 fn a_dock_panel_moved_from_right_to_bottom_renders_in_the_bottom_rail(cx: &mut TestAppContext) {
     let opened = Opened::open(cx, |_| {});

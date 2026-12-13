@@ -830,15 +830,17 @@ bookmark, settings, profile or group edit, and on Sync Now. A cycle:
 - Model: `pnpm -C packages/sync run model` checks `model/SnapshotPrune.tla` with TLA-ts (`npx tla@0.0.21`, fetched
   when run, not a dependency). Two devices publish logs, read the folder's files one at a time in any order (a seq
   past a gap waits in `extra`), write snapshots and remove files the way `compact` does: after its own snapshot, the
-  logs and dominated snapshots it knows of; on an idle cycle, only the logs its newest snapshot covers. Compaction may
-  run at any time and nothing waits out the hour, so the model allows more removals than the app makes. It checks that
+  logs and dominated snapshots it knows of; on an idle cycle, only logs covered by one of its own snapshots. Each
+  removal takes any part of what `retiredBy` allows, so the hour's wait, a failed remove and an idle cycle that picks
+  an older snapshot after a clock went back are all included, and compaction may run at any time. It checks that
   every published log stays recoverable from the folder, as itself or inside a snapshot (`Recoverable`), and that a
-  version vector never claims a log its replica hasn't taken in (`VectorsHonest`). Two logs and two snapshots per
-  device: 201,844 states in about 3 s; three of each: 16.4 million in about 90 s (`-workers 4`). Changing
+  version vector never claims a log its replica hasn't taken in (`VectorsHonest`). It runs two bounds, about 10 s in
+  all: two logs and one snapshot per device (105,449 states) and one log and two snapshots (231,179). Changing
   `PruneIdle`'s `"logs"` to `"logsAndSnapshots"` (the idle branch of `compact` removing snapshots too) fails
-  `Recoverable` in 9 states: two snapshots with equal vectors remove each other and the folder is left empty. Not
-  modelled: record values and merging, tombstones and their collection, pending and damaged files, the journal and
-  crashes, rebase, and three or more devices (over 46 million states in 5 minutes without finishing).
+  `Recoverable` in 9 states under either bound: two snapshots with equal vectors remove each other and the folder is
+  left empty. Not modelled: record values and merging, tombstones and their collection, pending and damaged files,
+  the journal and crashes, rebase, and larger bounds (two logs and two snapshots reached 22 million states with no
+  violation and hadn't finished after 10 minutes; three devices passed 46 million in 5).
 - Rust core (`packages/core-rs`; the Mac app, the iPhone and Linux link it, Windows still has its own C++):
   `packages/core-rs/scripts/build-xcframework.sh` builds `ArdiaCoreRS.xcframework` (Mac, iPhone, simulator; release,
   `panic = abort`, RustCrypto) into `packages/sync/ios/Frameworks`, untracked. The `ArdiaSync` podspec runs it at

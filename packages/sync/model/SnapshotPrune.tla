@@ -46,8 +46,6 @@ RetiredBy(files, snapshot, kinds) ==
 
 OwnSnapshots(d) == {f \in view[d] : f.k = "snapshot" /\ f.d = d}
 
-NewestOwn(d) == CHOOSE f \in OwnSnapshots(d) : \A g \in OwnSnapshots(d) : g.at <= f.at
-
 Idle(d) == pruning[d] = {}
 
 Init ==
@@ -91,19 +89,18 @@ WriteSnapshot(d) ==
 
 PruneAfterSnapshot(d) ==
   /\ pruning[d] # {}
-  /\ LET retired == RetiredBy(view[d], CHOOSE s \in pruning[d] : TRUE, "logsAndSnapshots")
-     IN /\ folder' = folder \ retired
-        /\ view' = [view EXCEPT ![d] = @ \ retired]
+  /\ \E retired \in SUBSET RetiredBy(view[d], CHOOSE s \in pruning[d] : TRUE, "logsAndSnapshots") :
+       /\ folder' = folder \ retired
+       /\ view' = [view EXCEPT ![d] = @ \ retired]
   /\ pruning' = [pruning EXCEPT ![d] = {}]
   /\ UNCHANGED <<seq, vv, extra, holds, snapshots>>
 
 PruneIdle(d) ==
   /\ Idle(d)
-  /\ OwnSnapshots(d) # {}
-  /\ LET retired == RetiredBy(view[d], NewestOwn(d), "logs")
-     IN /\ retired # {}
-        /\ folder' = folder \ retired
-        /\ view' = [view EXCEPT ![d] = @ \ retired]
+  /\ \E own \in OwnSnapshots(d) :
+       \E retired \in (SUBSET RetiredBy(view[d], own, "logs")) \ {{}} :
+         /\ folder' = folder \ retired
+         /\ view' = [view EXCEPT ![d] = @ \ retired]
   /\ UNCHANGED <<seq, vv, extra, holds, snapshots, pruning>>
 
 Next ==

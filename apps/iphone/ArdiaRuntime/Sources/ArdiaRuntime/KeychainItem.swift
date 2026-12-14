@@ -65,6 +65,17 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
     }
   }
 
+  public static func syncMaterial(deviceId: String) -> KeychainItem {
+    KeychainItem(service: syncService, account: "material." + deviceId, access: .afterFirstUnlock)
+  }
+
+  public static func sealedSyncEntropy(deviceId: String) -> KeychainItem {
+    KeychainItem(service: syncService, account: "sealed." + deviceId, access: .passcodeSet)
+  }
+
+  public static let presencePublicKey = KeychainItem(service: loginsService, account: "presence-public", access: .passcodeSet)
+  public static let presenceEnclaveKey = KeychainItem(service: loginsService, account: "presence-enclave", access: .passcodeSet)
+  public static let presenceSoftwareKey = KeychainItem(service: loginsService, account: "presence-software", access: .passcodeSetWithPresence)
   public static let loginsState = KeychainItem(service: loginsService, account: "native-state", access: .passcodeSet)
   public static let loginsKey = KeychainItem(service: loginsService, account: "native-key", access: .passcodeSetWithPresence)
   public static let expoLoginsState = KeychainItem(service: loginsService, account: "state", access: .passcodeSet)

@@ -39,15 +39,19 @@ fn peek_then_leave(
             view.handle(Msg::EdgeHover(false), window, cx);
         })
         .expect("open");
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
+    advance(cx, Duration::from_millis(400));
     browser.redraw(cx);
+}
+
+fn advance(cx: &mut TestAppContext, by: Duration) {
+    crate::sidebar::motion_clock::advance(by);
+    cx.executor().advance_clock(by);
+    cx.run_until_parked();
 }
 
 fn settles(browser: &Browser, cx: &mut TestAppContext) {
     browser.redraw(cx);
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
+    advance(cx, Duration::from_millis(400));
     browser.redraw(cx);
 }
 
@@ -312,6 +316,7 @@ fn double_clicking_the_sidebar_edge_without_a_theme_width_returns_to_ardias_defa
 
 #[gpui::test]
 fn resizing_the_floating_sidebar_past_its_edge_keeps_it_out(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     hide_sidebar(&browser, cx);
     peek_then_leave(&browser, cx, |browser, cx| {
@@ -336,6 +341,7 @@ fn resizing_the_floating_sidebar_past_its_edge_keeps_it_out(cx: &mut TestAppCont
 
 #[gpui::test]
 fn the_downloads_popover_keeps_the_floating_sidebar_out(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     hide_sidebar(&browser, cx);
     peek_then_leave(&browser, cx, |browser, cx| {
@@ -383,6 +389,7 @@ fn site_controls_hold_the_peek_only_with_the_address_field_in_the_sidebar(cx: &m
 
 #[gpui::test]
 fn an_empty_window_floats_the_hidden_sidebar_out_and_holds_it(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     hide_sidebar(&browser, cx);
     assert!(!peeking(&browser));
@@ -560,6 +567,37 @@ fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppCo
         "the floating sidebar closes once the pointer leaves the window"
     );
 }
+
+#[gpui::test]
+fn the_floating_sidebar_closes_only_once_the_motion_clock_reaches_its_close_delay(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let close_delay = crate::sidebar::edge_peek::PEEK_CLOSE_DELAY;
+    let browser = Browser::open(cx);
+    hide_sidebar(&browser, cx);
+    peek_out(&browser, cx);
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.handle(Msg::EdgeHover(false), window, cx);
+        })
+        .expect("open");
+    cx.executor().advance_clock(close_delay * 5);
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        peeking(&browser),
+        "executor-only time leaves the floating sidebar out while the motion clock holds"
+    );
+    advance(cx, close_delay);
+    browser.redraw(cx);
+    assert!(
+        !peeking(&browser),
+        "the floating sidebar closes once the motion clock reaches its close delay"
+    );
+}
+
 type PageSlotFrames = Vec<(ardia_state::TabId, ardia_engine::Rect)>;
 
 fn split_slots_as_the_floating_sidebar_covers_a_pane(

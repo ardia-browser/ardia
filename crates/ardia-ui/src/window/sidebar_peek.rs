@@ -355,24 +355,28 @@ impl BrowserWindowView {
         let wait = at.saturating_duration_since(crate::sidebar::motion_clock::now());
         if wait.is_zero() {
             self.sidebar_edge.timer = None;
-            self.sidebar_close_due(at, window, cx);
+            self.sidebar_close_due(window, cx);
             return;
         }
         self.sidebar_edge.timer = Some(cx.spawn_in(window, async move |view, cx| {
             cx.background_executor().timer(wait).await;
-            let _ = view.update_in(cx, |view, window, cx| {
-                view.sidebar_close_due(at, window, cx)
-            });
+            let _ = view.update_in(cx, |view, window, cx| view.sidebar_close_due(window, cx));
         }));
     }
 
-    fn sidebar_close_due(&mut self, at: Instant, window: &mut Window, cx: &mut Context<Self>) {
+    fn sidebar_close_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let held = self.sidebar_peek_held(window);
         self.sidebar_edge.timer = None;
-        if self.sidebar_edge.peek.due(at, held) {
+        let now = crate::sidebar::motion_clock::now();
+        if self.sidebar_edge.peek.due(now, held) {
             self.ui.url_hover = false;
             self.ui.url_buttons_hover = false;
             self.update_peek(window, cx);
+            return;
+        }
+        let hide_at = self.sidebar_edge.peek.gate.hide_at();
+        if hide_at.is_some_and(|at| now < at) {
+            self.schedule_sidebar_close(hide_at, window, cx);
         }
     }
 

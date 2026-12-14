@@ -1029,6 +1029,7 @@ fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContex
 
 #[gpui::test]
 fn the_sidebar_peek_closes_two_hundred_ms_after_the_pointer_leaves(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     b.hide_sidebar(cx);
     b.edges(cx, &[false, true, false]);

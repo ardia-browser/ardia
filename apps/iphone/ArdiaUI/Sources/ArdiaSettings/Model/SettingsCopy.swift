@@ -97,6 +97,7 @@ nonisolated public enum SettingsCopy {
       case "camera": String(localized: "Camera")
       case "microphone": String(localized: "Microphone")
       case "location": String(localized: "Location")
+      case "popups": String(localized: "Pop-Ups")
       default: kind.capitalized
       }
     }

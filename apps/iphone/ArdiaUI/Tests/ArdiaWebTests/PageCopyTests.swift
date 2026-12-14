@@ -35,6 +35,7 @@ import Testing
     (NSURLErrorTimedOut, "The server took too long to respond. Try again later."),
     (NSURLErrorNetworkConnectionLost, "The server stopped responding. Try again later."),
     (NSURLErrorAppTransportSecurityRequiresSecureConnection, "This page needs a secure connection, and the site doesn’t offer one."),
+    (NSURLErrorHTTPTooManyRedirects, "The page redirected too many times. Try again later."),
     (NSURLErrorBadURL, "Something went wrong while loading this page. Try again."),
   ])
   func `network failures use the spec's messages`(code: Int, message: String) throws {

@@ -168,6 +168,17 @@ public final class AppModel {
     }
   }
 
+  public func openWindow(_ url: ValidatedUrl?, isPrivate: Bool, opener: String) -> CoreTab? {
+    do {
+      tabs = try core.apply(.openWindow(url: url?.url ?? "about:blank", isPrivate: isPrivate, opener: opener), nowMs: wallClockMs())
+      send(.showSelectedTab(hasPage: true))
+      return tabs.selected
+    } catch {
+      reportStorage(error)
+      return nil
+    }
+  }
+
   public func loadInSelectedTab(_ url: ValidatedUrl, isPrivate: Bool = false) {
     guard let selected = selectedTab, selected.isPrivate == isPrivate, selectedTabLoader?(url) == true else {
       openPage(url, isPrivate: isPrivate)

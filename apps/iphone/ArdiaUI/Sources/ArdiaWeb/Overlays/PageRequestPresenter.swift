@@ -56,7 +56,7 @@ public struct PageRequestPresenter: ViewModifier {
       Button(cancel, role: .cancel) { page.finish(request, with: .declined) }
     }
     if let alternative = request.copy.alternative {
-      Button(alternative) { page.finish(request, with: .viewed) }
+      Button(alternative) { page.finish(request, with: .alternative) }
     }
     Button(request.copy.confirm) {
       switch request.copy.field {

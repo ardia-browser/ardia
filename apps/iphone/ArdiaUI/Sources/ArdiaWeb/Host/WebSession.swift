@@ -23,11 +23,14 @@ public final class WebSession {
   @ObservationIgnored public let blocker: ContentBlocker
   @ObservationIgnored let sessions: SessionStateStore
   @ObservationIgnored public private(set) var certificateExceptions = CertificateExceptions()
+  @ObservationIgnored private var popupSites = SessionPopupSites()
+  @ObservationIgnored private var popupGate = PopupGate()
   @ObservationIgnored public var haptics: Haptics?
   @ObservationIgnored public var isInspectable = false
   @ObservationIgnored weak var model: AppModel?
   @ObservationIgnored private var liveOwnerID: UUID?
   @ObservationIgnored private var tabs: [String: WebTab] = [:]
+  @ObservationIgnored private var openers: [String: String] = [:]
   @ObservationIgnored private var privateStore: WKWebsiteDataStore?
   @ObservationIgnored private var nowPlaying: NowPlayingBridge?
   @ObservationIgnored public var loginVault: any LoginVault = UnconnectedLoginVault()
@@ -158,6 +161,7 @@ public final class WebSession {
     for (id, tab) in tabs where !alive.contains(id) {
       tab.discard()
       tabs[id] = nil
+      openers[id] = nil
       snapshots.remove(id)
       sessions.remove(id)
       if liveTabID == id { liveTabID = nil }
@@ -265,11 +269,17 @@ public final class WebSession {
     configuration.allowsAirPlayForMediaPlayback = true
     configuration.mediaTypesRequiringUserActionForPlayback = .audio
     configuration.upgradeKnownHostsToHTTPS = true
-    configuration.preferences.isFraudulentWebsiteWarningEnabled = true
-    configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-    configuration.preferences.isElementFullscreenEnabled = true
+    configuration.preferences = Self.preferences()
     configuration.dataDetectorTypes = [.phoneNumber, .address, .calendarEvent, .trackingNumber, .flightNumber]
     return configuration
+  }
+
+  private static func preferences() -> WKPreferences {
+    let preferences = WKPreferences()
+    preferences.isFraudulentWebsiteWarningEnabled = true
+    preferences.javaScriptCanOpenWindowsAutomatically = false
+    preferences.isElementFullscreenEnabled = true
+    return preferences
   }
 
   private func privateDataStore() -> WKWebsiteDataStore {
@@ -284,6 +294,7 @@ public final class WebSession {
     guard privateStore != nil else { return }
     privateStore = nil
     certificateExceptions.forgetPrivate()
+    popupSites.forgetPrivate()
     snapshots.forgetPrivate()
     downloads.forgetPrivate()
   }
@@ -352,12 +363,57 @@ public final class WebSession {
     }
   }
 
+  func admitsPopup() -> Bool {
+    popupGate.admit(at: ProcessInfo.processInfo.systemUptime)
+  }
+
+  func openWindow(from opener: WebTab, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView? {
+    guard let model, opener.id == liveTabID, admitsPopup() else { return nil }
+    var validated: ValidatedUrl?
+    if let url, NavigationPolicy.isWebPage(url) {
+      guard let checked = try? model.core.validateExternalUrl(url.absoluteString, source: .page) else { return nil }
+      validated = checked
+    }
+    guard let core = model.openWindow(validated, isPrivate: opener.isPrivate, opener: opener.id), core.isPrivate == opener.isPrivate, tabs[core.id] == nil else { return nil }
+    configuration.userContentController = WKUserContentController()
+    configuration.preferences = Self.preferences()
+    let view = WKWebView(frame: .zero, configuration: configuration)
+    let tab = WebTab(id: core.id, isPrivate: core.isPrivate, url: nil, title: "", session: self, adopting: view)
+    tabs[core.id] = tab
+    openers[core.id] = opener.id
+    tab.prepareWindow()
+    return view
+  }
+
+  func allowsPopups(from origin: SitePermissionOrigin?, host: String, isPrivate: Bool) -> Bool {
+    if let origin, SitePermissionMemory(sites: sites).isRemembered([.popups], for: origin, isPrivate: isPrivate) { return true }
+    return popupSites.allows(host: host, isPrivate: isPrivate)
+  }
+
+  func allowPopups(from origin: SitePermissionOrigin?, host: String, isPrivate: Bool) {
+    if let origin, !isPrivate, sites != nil {
+      SitePermissionMemory(sites: sites).remember([.popups], for: origin, isPrivate: isPrivate)
+    } else {
+      popupSites.allow(host: host, isPrivate: isPrivate)
+    }
+  }
+
+  func pageReloadedAfterCrash() {
+    model?.toasts.show(.pageReloaded())
+  }
+
   func closeRequested(_ tab: WebTab) {
     if tab.isPeek {
       if peek?.tab === tab { closePeek() }
       return
     }
-    model?.closeTab(id: tab.id)
+    guard let model else { return }
+    let opener = openers.removeValue(forKey: tab.id)
+    let wasShown = model.tabs.selected?.id == tab.id
+    model.closeTab(id: tab.id)
+    if wasShown, let opener, model.tabs.tabs.contains(where: { $0.id == opener }) {
+      model.selectTab(id: opener)
+    }
   }
 
   func openExternal(_ url: URL) {

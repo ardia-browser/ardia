@@ -372,6 +372,11 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
           request: OpenRequest(
             url: url, title: nil, origin: fromAnotherApp ? .link : .typed, isPrivate: isPrivate, after: nil, selecting: true,
             spaceId: nil, received: nil, pinnedKey: nil))
+      case .openWindow(let url, let isPrivate, let opener):
+        .open(
+          request: OpenRequest(
+            url: url, title: nil, origin: .link, isPrivate: isPrivate, after: opener, selecting: true, spaceId: nil, received: nil,
+            pinnedKey: nil))
       case .select(let id): .select(id: id)
       case .close(let id): .close(id: id)
       case .closeAll: .closeAll

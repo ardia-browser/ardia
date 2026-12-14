@@ -6,6 +6,7 @@ nonisolated public enum SitePermissionKind: String, Hashable, Sendable, CaseIter
   case camera
   case microphone
   case location
+  case popups
 }
 
 nonisolated public struct SendDevice: Hashable, Sendable, Identifiable {

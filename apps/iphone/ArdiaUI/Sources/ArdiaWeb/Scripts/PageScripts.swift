@@ -6,6 +6,30 @@ nonisolated public enum PageScripts {
   public static let mediaWorldName = "ArdiaMedia"
   public static let mediaHandler = "ardiaMedia"
 
+  public static let popupHandler = "ardiaBlockedPopup"
+
+  public static let popupReporter = #"""
+  (() => {
+    const open = window.open;
+    const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ardiaBlockedPopup;
+    if (typeof open !== 'function' || !handler) { return; }
+    let reported = 0;
+    const wrapped = function (...args) {
+      const opened = open.apply(this, args);
+      if (opened === null && reported < 3) {
+        reported += 1;
+        try {
+          const target = args.length > 0 && args[0] !== undefined ? String(args[0]).slice(0, 4096) : '';
+          handler.postMessage(target);
+        } catch (error) {}
+      }
+      return opened;
+    };
+    Object.defineProperty(wrapped, 'toString', { value: () => open.toString() });
+    window.open = wrapped;
+  })();
+  """#
+
   public static let mediaReporter = #"""
   (() => {
     if (window.__ardiaMediaReporter) { return; }

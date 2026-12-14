@@ -45,6 +45,8 @@ fn strip_windows_verbatim(path: &str) -> &str {
     path
 }
 
+const WINDOWS_RUN_COMMAND_MAX_UTF16: usize = 260;
+
 pub(super) fn windows_run_command(exe: &str) -> Option<String> {
     if exe.is_empty()
         || !is_windows_absolute_path(exe)
@@ -55,7 +57,11 @@ pub(super) fn windows_run_command(exe: &str) -> Option<String> {
     {
         return None;
     }
-    Some(format!("\"{exe}\""))
+    let command = format!("\"{exe}\"");
+    if command.encode_utf16().count() > WINDOWS_RUN_COMMAND_MAX_UTF16 {
+        return None;
+    }
+    Some(command)
 }
 
 fn windows_parse_run_executable(stored: &str) -> Option<&str> {

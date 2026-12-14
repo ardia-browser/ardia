@@ -10,12 +10,46 @@ use super::is_login_item_isolated;
 
 static LINUX_AUTOSTART_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) const LINUX_AUTOSTART_FILE: &str = "ardia.desktop";
+const LINUX_LAUNCHER_NAME: &str = "ardia-launch";
 const MAX_DESKTOP_ENTRY_BYTES: u64 = 64 * 1024;
 const LINUX_EXEC_RESERVED: &str = " \t\n\"'\\><~|&;$*?#()`=";
 const LINUX_EXEC_QUOTED_ESCAPES: &str = "\"`$\\";
 
 fn is_posix_absolute(path: &OsStr) -> bool {
     path.as_encoded_bytes().starts_with(b"/")
+}
+
+pub(super) fn linux_is_flatpak(flatpak_id: Option<&OsStr>, flatpak_info_exists: bool) -> bool {
+    flatpak_info_exists || flatpak_id.is_some_and(|id| !id.is_empty())
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+    }
+}
+
+pub(super) fn linux_login_executable(
+    appimage: Option<&OsStr>,
+    current_exe: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(appimage) = appimage.filter(|path| !path.is_empty() && is_posix_absolute(path)) {
+        return Some(PathBuf::from(appimage));
+    }
+    let exe = current_exe?;
+    if let Some(launcher) = exe.parent().map(|dir| dir.join(LINUX_LAUNCHER_NAME))
+        && is_executable_file(&launcher)
+    {
+        return Some(launcher);
+    }
+    Some(exe.to_path_buf())
 }
 
 pub(super) fn linux_autostart_dir(
@@ -32,6 +66,7 @@ pub(super) fn linux_autostart_dir(
 pub(super) fn linux_escape_exec(path: &str) -> Option<String> {
     if path.is_empty()
         || !path.starts_with('/')
+        || path.contains('=')
         || path.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
     {
         return None;
@@ -74,14 +109,122 @@ fn linux_autostart_entry(exe: &Path) -> Option<String> {
     ))
 }
 
-fn linux_autostart_enabled(text: &str) -> bool {
+fn unescape_desktop_string(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next()? {
+                's' => out.push(' '),
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                '\\' => out.push('\\'),
+                _ => return None,
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+fn unescape_exec_field_codes(token: &str) -> Option<String> {
+    let mut out = String::with_capacity(token.len());
+    let mut chars = token.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '%' {
+            if chars.next() != Some('%') {
+                return None;
+            }
+            out.push('%');
+        } else {
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+pub(super) fn linux_parse_exec_executable(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
+        return None;
+    }
+    let unescaped = unescape_desktop_string(raw)?;
+    let trimmed = unescaped.trim_matches([' ', '\t']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (token, tail) = if let Some(rest) = trimmed.strip_prefix('"') {
+        let mut token = String::with_capacity(rest.len());
+        let mut chars = rest.chars();
+        let mut closed = false;
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' => {
+                    let esc = chars.next()?;
+                    if !LINUX_EXEC_QUOTED_ESCAPES.contains(esc) {
+                        return None;
+                    }
+                    token.push(esc);
+                }
+                '"' => {
+                    closed = true;
+                    break;
+                }
+                _ => token.push(ch),
+            }
+        }
+        if !closed {
+            return None;
+        }
+        let tail = chars.as_str();
+        if !tail.is_empty() && !tail.starts_with([' ', '\t']) {
+            return None;
+        }
+        (token, tail)
+    } else {
+        let split = trimmed.find([' ', '\t']).unwrap_or(trimmed.len());
+        let token = &trimmed[..split];
+        if token.chars().any(|ch| LINUX_EXEC_RESERVED.contains(ch)) {
+            return None;
+        }
+        (token.to_owned(), &trimmed[split..])
+    };
+    if !tail
+        .split([' ', '\t'])
+        .all(|arg| arg.is_empty() || matches!(arg, "%u" | "%U" | "%f" | "%F"))
+    {
+        return None;
+    }
+    let exe = unescape_exec_field_codes(&token)?;
+    if exe.is_empty()
+        || !exe.starts_with('/')
+        || exe.contains('=')
+        || exe.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
+        return None;
+    }
+    Some(exe)
+}
+
+fn linux_paths_match(actual: &Path, expected: &Path) -> bool {
+    if let (Ok(left), Ok(right)) = (
+        std::fs::canonicalize(actual),
+        std::fs::canonicalize(expected),
+    ) {
+        return left == right;
+    }
+    actual == expected
+}
+
+fn linux_autostart_enabled(text: &str, expected_exe: &Path) -> bool {
     if text.len() as u64 > MAX_DESKTOP_ENTRY_BYTES || text.contains('\0') {
         return false;
     }
     let mut seen_entry = false;
     let mut in_entry = false;
     let mut is_application = false;
-    let mut has_exec = false;
+    let mut exec: Option<String> = None;
     let mut hidden = false;
     let mut gnome_disabled = false;
     for raw_line in text.split('\n') {
@@ -119,16 +262,19 @@ fn linux_autostart_enabled(text: &str) -> bool {
         let value = raw_value.trim_matches([' ', '\t']);
         match key {
             "Type" => is_application = value == "Application",
-            "Exec" => {
-                has_exec =
-                    !value.is_empty() && !value.bytes().any(|byte| byte < 0x20 || byte == 0x7f);
-            }
+            "Exec" => exec = linux_parse_exec_executable(value),
             "Hidden" => hidden = value.eq_ignore_ascii_case("true"),
             "X-GNOME-Autostart-enabled" => gnome_disabled = value.eq_ignore_ascii_case("false"),
             _ => {}
         }
     }
-    seen_entry && is_application && has_exec && !hidden && !gnome_disabled
+    seen_entry
+        && is_application
+        && !hidden
+        && !gnome_disabled
+        && exec
+            .as_deref()
+            .is_some_and(|path| linux_paths_match(Path::new(path), expected_exe))
 }
 
 fn read_desktop_entry(path: &Path) -> Option<String> {
@@ -154,10 +300,13 @@ fn read_desktop_entry(path: &Path) -> Option<String> {
     String::from_utf8(buf).ok()
 }
 
-pub(super) fn linux_login_item_in(autostart_dir: &Path) -> LoginItem {
+pub(super) fn linux_login_item_in(autostart_dir: &Path, expected_exe: &Path) -> LoginItem {
+    if expected_exe.to_str().and_then(linux_escape_exec).is_none() {
+        return LoginItem::NotFound;
+    }
     let path = autostart_dir.join(LINUX_AUTOSTART_FILE);
     match read_desktop_entry(&path) {
-        Some(text) if linux_autostart_enabled(&text) => LoginItem::Enabled,
+        Some(text) if linux_autostart_enabled(&text, expected_exe) => LoginItem::Enabled,
         _ => LoginItem::NotRegistered,
     }
 }
@@ -230,11 +379,22 @@ pub(super) fn linux_set_open_at_login_in(autostart_dir: &Path, exe: &Path, on: b
 #[cfg(target_os = "linux")]
 mod linux {
     use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
 
     use super::{
-        LoginItem, is_login_item_isolated, linux_autostart_dir, linux_login_item_in,
-        linux_set_open_at_login_in,
+        LoginItem, is_login_item_isolated, linux_autostart_dir, linux_is_flatpak,
+        linux_login_executable, linux_login_item_in, linux_set_open_at_login_in,
     };
+
+    pub fn is_flatpak() -> bool {
+        static IN_FLATPAK: OnceLock<bool> = OnceLock::new();
+        *IN_FLATPAK.get_or_init(|| {
+            linux_is_flatpak(
+                std::env::var_os("FLATPAK_ID").as_deref(),
+                Path::new("/.flatpak-info").exists(),
+            )
+        })
+    }
 
     fn autostart_dir() -> Option<PathBuf> {
         let xdg = std::env::var_os("XDG_CONFIG_HOME");
@@ -242,17 +402,30 @@ mod linux {
         linux_autostart_dir(xdg.as_deref(), home.as_deref())
     }
 
+    fn resolved_executable() -> Option<PathBuf> {
+        let appimage = std::env::var_os("APPIMAGE");
+        let current = std::env::current_exe().ok();
+        linux_login_executable(appimage.as_deref(), current.as_deref())
+    }
+
     pub fn login_item() -> LoginItem {
-        if is_login_item_isolated() {
+        if is_login_item_isolated() || is_flatpak() {
             return LoginItem::NotRegistered;
         }
         let Some(dir) = autostart_dir() else {
             return LoginItem::NotRegistered;
         };
-        linux_login_item_in(&dir)
+        let Some(exe) = resolved_executable() else {
+            return LoginItem::NotFound;
+        };
+        linux_login_item_in(&dir, &exe)
     }
 
     pub fn set_open_at_login(on: bool) -> bool {
+        if is_flatpak() {
+            log::info!("open-at-login: unsupported inside Flatpak");
+            return false;
+        }
         if is_login_item_isolated() {
             log::info!("open-at-login: refused in a scratch data-dir instance");
             return false;
@@ -264,7 +437,7 @@ mod linux {
         if !on {
             return linux_set_open_at_login_in(&dir, Path::new(""), false);
         }
-        let Ok(exe) = std::env::current_exe() else {
+        let Some(exe) = resolved_executable() else {
             log::warn!("open-at-login: couldn't resolve current executable");
             return false;
         };
@@ -273,4 +446,4 @@ mod linux {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{login_item, set_open_at_login};
+pub use linux::{is_flatpak, login_item, set_open_at_login};

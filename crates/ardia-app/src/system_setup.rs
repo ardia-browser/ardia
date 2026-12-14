@@ -54,8 +54,11 @@ pub fn apply(
     if choice.set_default && !before.is_default {
         applied.became_default = calls.set_default_browser();
     }
-    if choice.login != before.login_enabled && calls.set_login(choice.login) {
-        applied.login = Some(choice.login);
+    if let Some(on) = choice.login
+        && on != before.login_enabled
+        && calls.set_login(on)
+    {
+        applied.login = Some(on);
     }
     if choice.dock && before.dock_available && !before.in_dock {
         applied.added_to_dock = calls.add_to_dock();
@@ -598,14 +601,10 @@ pub mod mac {
     }
 
     fn url_path(url: &NSURL) -> Option<String> {
-        let standard: Option<Retained<NSURL>> = unsafe { msg_send![url, standardizedURL] };
-        standard
+        let resolved: Option<Retained<NSURL>> = unsafe { msg_send![url, standardizedURL] };
+        resolved
             .and_then(|u| u.path())
-            .map(|p| standard_path(&p.to_string()))
-    }
-
-    fn standard_path(path: &str) -> String {
-        standard(path)
+            .map(|p| standard(&p.to_string()))
     }
 
     fn main_app_service() -> Option<Retained<AnyObject>> {
@@ -994,7 +993,7 @@ mod tests {
         let choice = OnboardingSystemChoice {
             set_default: true,
             trial: false,
-            login: true,
+            login: Some(true),
             dock: true,
         };
         let applied = apply(&fake, choice, before, true);
@@ -1019,6 +1018,36 @@ mod tests {
     }
 
     #[test]
+    fn untouched_onboarding_login_choice_never_disables_an_existing_login_item() {
+        let fake = Fake {
+            login: true,
+            ..Fake::default()
+        };
+        let before = probe(&fake);
+        let untouched = OnboardingSystemChoice {
+            set_default: false,
+            trial: false,
+            login: None,
+            dock: false,
+        };
+        assert_eq!(apply(&fake, untouched, before, true), Applied::default());
+        assert!(fake.calls.borrow().is_empty());
+
+        let turn_off = OnboardingSystemChoice {
+            login: Some(false),
+            ..untouched
+        };
+        assert_eq!(
+            apply(&fake, turn_off, before, true),
+            Applied {
+                login: Some(false),
+                ..Applied::default()
+            }
+        );
+        assert_eq!(*fake.calls.borrow(), vec!["login off"]);
+    }
+
+    #[test]
     fn background_and_scratch_instances_never_touch_the_system() {
         let fake = Fake {
             dock: Some(false),
@@ -1027,7 +1056,7 @@ mod tests {
         let choice = OnboardingSystemChoice {
             set_default: true,
             trial: true,
-            login: true,
+            login: Some(true),
             dock: true,
         };
         assert_eq!(

@@ -9,7 +9,8 @@ mod windows_login;
 
 #[cfg(test)]
 use linux_login::{
-    LINUX_AUTOSTART_FILE, linux_autostart_dir, linux_escape_exec, linux_login_item_in,
+    LINUX_AUTOSTART_FILE, linux_autostart_dir, linux_escape_exec, linux_is_flatpak,
+    linux_login_executable, linux_login_item_in, linux_parse_exec_executable,
     linux_set_open_at_login_in,
 };
 #[cfg(target_os = "linux")]
@@ -128,16 +129,17 @@ impl<T: Copy + PartialEq + Send + 'static> ProbeCache<T> {
         );
     }
 
-    pub fn forget(&self) {
+    pub fn forget(&self) -> u64 {
         let mut known = self.known.lock();
-        self.generation.fetch_add(1, Ordering::AcqRel);
+        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         *known = None;
+        generation
     }
 
     pub fn reprobe(&self, probe: fn() -> T) -> T {
-        self.forget();
+        let generation = self.forget();
         let value = probe();
-        self.store(value);
+        self.store_if_current(value, generation);
         value
     }
 
@@ -207,7 +209,21 @@ static LOGIN_ITEM: ProbeCache<LoginItem> = ProbeCache::new(LOGIN_ITEM_FRESH_FOR)
 static SCRATCH_INSTANCE: AtomicBool = AtomicBool::new(false);
 
 pub const SETTINGS_CAN_CHANGE_SYSTEM: bool = cfg!(target_os = "macos");
-pub const LOGIN_ITEM_SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));
+
+pub fn login_item_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        !linux_login::is_flatpak()
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    {
+        false
+    }
+}
 
 pub fn note_instance(scratch: bool) {
     SCRATCH_INSTANCE.store(scratch, Ordering::Relaxed);
@@ -225,14 +241,14 @@ fn is_login_item_isolated() -> bool {
 }
 
 pub fn cached_login_item(on_change: impl FnOnce() + Send + 'static) -> Option<LoginItem> {
-    if !LOGIN_ITEM_SUPPORTED {
+    if !login_item_supported() {
         return None;
     }
     LOGIN_ITEM.peek(login_item, on_change)
 }
 
 pub fn prewarm_login_item() {
-    if !LOGIN_ITEM_SUPPORTED {
+    if !login_item_supported() {
         return;
     }
     LOGIN_ITEM.prewarm(login_item);
@@ -444,7 +460,7 @@ mod tests {
         assert!(DEFAULT_BROWSER.known.lock().is_some());
         assert!(LOGIN_ITEM.known.lock().is_some());
         assert_eq!(cached_default_browser(|| {}), None);
-        if LOGIN_ITEM_SUPPORTED {
+        if login_item_supported() {
             assert_eq!(cached_login_item(|| {}), Some(probed));
         } else {
             assert_eq!(cached_login_item(|| {}), None);
@@ -522,6 +538,8 @@ mod tests {
         for invalid in [
             "",
             "relative/ardia",
+            "/opt/a=b/ardia",
+            "/usr/bin/ardia=1",
             "/usr/bin/ardia\nHidden=false",
             "/usr/bin/ardia\rExec=evil",
             "/usr/bin/ardia\0bad",
@@ -533,18 +551,117 @@ mod tests {
     }
 
     #[test]
+    fn linux_flatpak_detection_checks_env_and_marker() {
+        assert!(!linux_is_flatpak(None, false));
+        assert!(!linux_is_flatpak(Some(OsStr::new("")), false));
+        assert!(linux_is_flatpak(Some(OsStr::new("dev.ardia.Ardia")), false));
+        assert!(linux_is_flatpak(None, true));
+        assert!(linux_is_flatpak(Some(OsStr::new("dev.ardia.Ardia")), true));
+    }
+
+    #[test]
+    fn linux_login_executable_prefers_appimage_then_launcher_then_current_exe() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let bin = root.path().join("ardia");
+        let launcher = root.path().join("ardia-launch");
+        std::fs::write(&bin, "binary").expect("write bin");
+        std::fs::write(&launcher, "#!/bin/sh\n").expect("write launcher");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o644))
+                .expect("chmod non-exec");
+            assert_eq!(linux_login_executable(None, Some(&bin)), Some(bin.clone()));
+            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod exec");
+        }
+
+        assert_eq!(
+            linux_login_executable(
+                Some(OsStr::new("/home/alice/Applications/Ardia.AppImage")),
+                Some(&bin),
+            ),
+            Some(PathBuf::from("/home/alice/Applications/Ardia.AppImage"))
+        );
+        assert_eq!(
+            linux_login_executable(Some(OsStr::new("relative.AppImage")), Some(&bin)),
+            Some(launcher.clone())
+        );
+        assert_eq!(
+            linux_login_executable(Some(OsStr::new("")), Some(&bin)),
+            Some(launcher.clone())
+        );
+        assert_eq!(linux_login_executable(None, Some(&bin)), Some(launcher));
+
+        let standalone_dir = root.path().join("standalone");
+        std::fs::create_dir_all(&standalone_dir).expect("mkdir");
+        let standalone = standalone_dir.join("ardia");
+        assert_eq!(
+            linux_login_executable(None, Some(&standalone)),
+            Some(standalone)
+        );
+        assert_eq!(linux_login_executable(None, None), None);
+    }
+
+    #[test]
+    fn linux_parse_exec_executable_round_trips_and_rejects_malformed_values() {
+        for path in [
+            "/usr/bin/ardia",
+            "/opt/My Ardia/ardia",
+            "/opt/100%/ardia",
+            r#"/opt/a"b$c`d\e/ardia"#,
+            "/opt/a'b/ardia",
+        ] {
+            let escaped = linux_escape_exec(path).expect("escape");
+            assert_eq!(
+                linux_parse_exec_executable(&escaped).as_deref(),
+                Some(path),
+                "{path:?} -> {escaped:?}"
+            );
+        }
+        assert_eq!(
+            linux_parse_exec_executable("/usr/bin/ardia %U").as_deref(),
+            Some("/usr/bin/ardia")
+        );
+        for invalid in [
+            "",
+            "ardia",
+            "/usr/bin/ardia --other",
+            "\"/opt/Ardia/ardia\"extra",
+            "\"/opt/Ardia/ardia",
+            "/opt/100%/ardia",
+            "/opt/a=b/ardia",
+            r"/opt/bad\x/ardia",
+        ] {
+            assert_eq!(linux_parse_exec_executable(invalid), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
     fn linux_autostart_round_trips_atomically_and_honors_hidden_and_disable() {
         let root = tempfile::tempdir().expect("tempdir");
         let autostart = root.path().join("autostart");
         let exe = Path::new("/opt/Ardia Browser/ardia");
 
-        assert_eq!(linux_login_item_in(&autostart), LoginItem::NotRegistered);
+        assert_eq!(
+            linux_login_item_in(&autostart, exe),
+            LoginItem::NotRegistered
+        );
         assert!(linux_set_open_at_login_in(&autostart, exe, false));
 
         assert!(linux_set_open_at_login_in(&autostart, exe, true));
-        assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+        assert_eq!(linux_login_item_in(&autostart, exe), LoginItem::Enabled);
         assert!(linux_set_open_at_login_in(&autostart, exe, true));
-        assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+        assert_eq!(linux_login_item_in(&autostart, exe), LoginItem::Enabled);
+        assert_eq!(
+            linux_login_item_in(&autostart, Path::new("/opt/Other Browser/ardia")),
+            LoginItem::NotRegistered
+        );
+        assert_eq!(
+            linux_login_item_in(&autostart, Path::new("/opt/bad=path/ardia")),
+            LoginItem::NotFound
+        );
 
         let entry_path = autostart.join(LINUX_AUTOSTART_FILE);
         let text = std::fs::read_to_string(&entry_path).expect("desktop entry");
@@ -563,7 +680,10 @@ mod tests {
         assert_eq!(entries, vec![OsStr::new(LINUX_AUTOSTART_FILE)]);
 
         std::fs::write(&entry_path, format!("{text}Hidden=true\n")).expect("write hidden");
-        assert_eq!(linux_login_item_in(&autostart), LoginItem::NotRegistered);
+        assert_eq!(
+            linux_login_item_in(&autostart, exe),
+            LoginItem::NotRegistered
+        );
 
         std::fs::write(
             &entry_path,
@@ -573,22 +693,54 @@ mod tests {
             ),
         )
         .expect("write gnome disabled");
-        assert_eq!(linux_login_item_in(&autostart), LoginItem::NotRegistered);
+        assert_eq!(
+            linux_login_item_in(&autostart, exe),
+            LoginItem::NotRegistered
+        );
+
+        std::fs::write(
+            &entry_path,
+            text.replace(
+                "Exec=\"/opt/Ardia Browser/ardia\"",
+                "Exec=/tmp/.mount_stale/usr/lib/ardia/ardia",
+            ),
+        )
+        .expect("write stale exec");
+        assert_eq!(
+            linux_login_item_in(&autostart, exe),
+            LoginItem::NotRegistered
+        );
+
+        std::fs::write(
+            &entry_path,
+            text.replace(
+                "Exec=\"/opt/Ardia Browser/ardia\"",
+                "Exec=/usr/bin/unrelated-app",
+            ),
+        )
+        .expect("write unrelated exec");
+        assert_eq!(
+            linux_login_item_in(&autostart, exe),
+            LoginItem::NotRegistered
+        );
 
         std::fs::write(&entry_path, format!("{text}\n[Other Group]\nHidden=true\n"))
             .expect("write other group");
-        assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+        assert_eq!(linux_login_item_in(&autostart, exe), LoginItem::Enabled);
 
         assert!(!linux_set_open_at_login_in(
             &autostart,
             Path::new("/bad\npath/ardia"),
             true,
         ));
-        assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+        assert_eq!(linux_login_item_in(&autostart, exe), LoginItem::Enabled);
 
         assert!(linux_set_open_at_login_in(&autostart, exe, false));
         assert!(!entry_path.exists());
-        assert_eq!(linux_login_item_in(&autostart), LoginItem::NotRegistered);
+        assert_eq!(
+            linux_login_item_in(&autostart, exe),
+            LoginItem::NotRegistered
+        );
         assert!(linux_set_open_at_login_in(&autostart, exe, false));
 
         #[cfg(unix)]
@@ -607,7 +759,17 @@ mod tests {
                     .file_type()
                     .is_symlink()
             );
-            assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+            assert_eq!(linux_login_item_in(&autostart, exe), LoginItem::Enabled);
+
+            let real_bin = root.path().join("lib-ardia-launch");
+            let link_bin = root.path().join("bin-ardia");
+            std::fs::write(&real_bin, "#!/bin/sh\n").expect("write real bin");
+            std::os::unix::fs::symlink(&real_bin, &link_bin).expect("symlink bin");
+            assert!(linux_set_open_at_login_in(&autostart, &link_bin, true));
+            assert_eq!(
+                linux_login_item_in(&autostart, &real_bin),
+                LoginItem::Enabled
+            );
         }
     }
 
@@ -643,6 +805,20 @@ mod tests {
         ] {
             assert_eq!(windows_run_command(invalid), None, "{invalid:?}");
         }
+        let max_ascii = format!(r"C:\{}\a.exe", "a".repeat(249));
+        let over_ascii = format!(r"C:\{}\a.exe", "a".repeat(250));
+        assert_eq!(
+            windows_run_command(&max_ascii).map(|cmd| cmd.encode_utf16().count()),
+            Some(260)
+        );
+        assert_eq!(windows_run_command(&over_ascii), None);
+        let max_surrogate = format!(r"C:\{}😀\a.exe", "a".repeat(247));
+        let over_surrogate = format!(r"C:\{}😀\a.exe", "a".repeat(248));
+        assert_eq!(
+            windows_run_command(&max_surrogate).map(|cmd| cmd.encode_utf16().count()),
+            Some(260)
+        );
+        assert_eq!(windows_run_command(&over_surrogate), None);
     }
 
     #[test]
@@ -865,6 +1041,41 @@ mod tests {
         assert_eq!(REPROBE_CACHE.get(reprobe_probe, || {}), 1);
         assert_eq!(REPROBE_CACHE.reprobe(reprobe_probe), 2);
         assert_eq!(REPROBE_CACHE.get(reprobe_probe, || {}), 2);
+    }
+
+    static REPROBE_RACE_VALUE: AtomicUsize = AtomicUsize::new(1);
+    static REPROBE_RACE_GATE: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+    static REPROBE_RACE_ENTERED: AtomicBool = AtomicBool::new(false);
+    static REPROBE_RACE_CACHE: ProbeCache<usize> = ProbeCache::new(Duration::from_secs(60));
+
+    fn slow_reprobe_probe() -> usize {
+        let seen = REPROBE_RACE_VALUE.load(Ordering::SeqCst);
+        REPROBE_RACE_ENTERED.store(true, Ordering::SeqCst);
+        drop(REPROBE_RACE_GATE.lock());
+        seen
+    }
+
+    fn fast_reprobe_probe() -> usize {
+        REPROBE_RACE_VALUE.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn an_older_overlapping_reprobe_cannot_overwrite_a_newer_reprobe() {
+        let gate = REPROBE_RACE_GATE.lock();
+        let older = std::thread::spawn(|| REPROBE_RACE_CACHE.reprobe(slow_reprobe_probe));
+        assert!(wait_until(|| REPROBE_RACE_ENTERED.load(Ordering::SeqCst)));
+        REPROBE_RACE_VALUE.store(2, Ordering::SeqCst);
+        assert_eq!(REPROBE_RACE_CACHE.reprobe(fast_reprobe_probe), 2);
+        assert_eq!(
+            REPROBE_RACE_CACHE.known.lock().map(|(value, _)| value),
+            Some(2)
+        );
+        drop(gate);
+        assert_eq!(older.join().expect("older reprobe thread"), 1);
+        assert_eq!(
+            REPROBE_RACE_CACHE.known.lock().map(|(value, _)| value),
+            Some(2)
+        );
     }
 
     #[test]

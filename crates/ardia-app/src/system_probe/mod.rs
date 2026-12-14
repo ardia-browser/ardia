@@ -7,11 +7,12 @@ mod linux_login;
 #[cfg(any(test, windows))]
 mod windows_login;
 
+#[cfg(all(test, unix))]
+use linux_login::{LINUX_AUTOSTART_FILE, linux_login_item_in, linux_set_open_at_login_in};
 #[cfg(test)]
 use linux_login::{
-    LINUX_AUTOSTART_FILE, linux_autostart_dir, linux_escape_exec, linux_is_flatpak,
-    linux_login_executable, linux_login_item_in, linux_parse_exec_executable,
-    linux_set_open_at_login_in,
+    linux_autostart_dir, linux_escape_exec, linux_is_flatpak, linux_login_executable,
+    linux_parse_exec_executable,
 };
 #[cfg(target_os = "linux")]
 pub use linux_login::{login_item, set_open_at_login};
@@ -448,7 +449,9 @@ pub fn set_open_at_login(_on: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    #[cfg(unix)]
+    use std::path::Path;
+    use std::path::PathBuf;
     use std::sync::atomic::AtomicUsize;
 
     #[cfg(not(target_os = "macos"))]
@@ -637,6 +640,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn linux_autostart_round_trips_atomically_and_honors_hidden_and_disable() {
         let root = tempfile::tempdir().expect("tempdir");

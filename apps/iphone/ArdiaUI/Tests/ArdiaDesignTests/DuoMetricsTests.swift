@@ -67,6 +67,19 @@ struct DuoMetricsTests {
     #expect(DuoMetrics.commandBarPlacement(width: Self.landscape.screen.width, insets: Self.landscape.insets, keyboardTop: 100).maxHeight == 0)
   }
 
+  @Test func `with the keyboard up, the command bar stays at the same screen spot inside the lifted search stage`() {
+    let (screen, insets) = Self.portrait
+    let lift: CGFloat = 336
+    let stage = screen.height - insets.bottom
+    let stageTop = DuoMetrics.commandBarKeyboardTop(height: screen.height, lift: lift) - stage
+    #expect(stageTop == -302)
+    let riding = DuoMetrics.commandBarPlacement(width: screen.width, insets: insets, keyboardTop: stage, stageTop: stageTop)
+    #expect(riding == .init(top: 492, left: 35, width: 599, maxHeight: 401))
+    #expect(riding.top + stageTop == 190)
+    let resting = DuoMetrics.commandBarPlacement(width: screen.width, insets: insets, keyboardTop: stage, stageTop: 0)
+    #expect(resting.top == 190)
+  }
+
   @Test func `the command bar fades in from 0.96 scale and under Reduce Motion only fades`() {
     #expect(DuoMetrics.commandBarRise(0, reduceMotion: false) == .init(opacity: 0, scale: 0.96))
     #expect(DuoMetrics.commandBarRise(1, reduceMotion: false) == .init(opacity: 1, scale: 1))

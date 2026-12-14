@@ -41,7 +41,8 @@ errors, iOS 26 minimum, iPhone only.
   - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
   - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.
   - `ArdiaWeb`: `WebTab` (one WKWebView per tab), navigation policy, page scripts, downloads, passwords, reader,
-    summaries and tab snapshot storage.
+    summaries and tab snapshot storage. `Overlays/` holds the page views every browsing surface shows: the failure
+    view, the request alerts, the password save banner and fill pill, and the summary stage.
   - `ArdiaBrowsing`: the browsing screen, its bar, gestures, overlays and reader root.
   - `ArdiaDuo`: the iPhone Duo surfaces. The wide and half-folded layouts (page card, toolbar, sidebar and its
     panel) and the open Duo's tab rail in the status strip. `ScreenSpace`, `ScreenLayout`, `DuoCanvas`, the hinge and
@@ -169,6 +170,10 @@ Sync
 UI
 - WKWebView, one per tab, hosted through UIKit in `ArdiaWeb/Host`. Unloaded tabs keep their interaction state and a
   snapshot.
+- On any screen with a side safe area (the closed Duo's strip, and every iPhone on its side beside the camera) the
+  page lays out inside the safe area and draws its background and overflow into the margin, as Safari does (#4640).
+  `PageSideInsets` switches the scroll view to `.always` only there and takes the safe top and bottom back out of
+  `contentInset`, so the top and bottom stay where they were. Upright iPhones keep `.never`.
 - The search morph is the system Liquid Glass morph (`glassEffectID` in a `GlassEffectContainer`). The UIKit
   SearchStage animation was not ported.
 - Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.

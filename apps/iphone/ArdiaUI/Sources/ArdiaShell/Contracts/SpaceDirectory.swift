@@ -22,20 +22,21 @@ nonisolated public struct SpaceEntry: Identifiable, Hashable, Sendable {
 public protocol SpaceDirectory: AnyObject, Observable {
   var spaces: [SpaceEntry] { get }
   var currentSpaceID: String? { get }
+  func scope(for tabs: [CoreTab]) -> SpaceScope
   func selectSpace(id: String)
 }
 
 extension SpaceDirectory {
   public var currentSpace: SpaceEntry? {
-    spaces.first { $0.id == currentSpaceID } ?? spaces.first
+    let spaces = spaces
+    let current = currentSpaceID
+    return spaces.first { $0.id == current } ?? spaces.first
   }
 
   public func tabs(in snapshot: CoreTabsSnapshot, incognito: Bool) -> [CoreTab] {
     if incognito { return snapshot.tabs.filter(\.isPrivate) }
-    let wanted = currentSpace?.id
-    return snapshot.tabs.filter { tab in
-      !tab.isPrivate && (spaces.isEmpty || (tab.spaceId ?? spaces.first?.id) == wanted)
-    }
+    let scope = scope(for: snapshot.tabs)
+    return snapshot.tabs.filter { !$0.isPrivate && scope.contains($0) }
   }
 }
 

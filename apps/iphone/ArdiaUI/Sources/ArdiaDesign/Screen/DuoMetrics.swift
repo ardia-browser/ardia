@@ -160,8 +160,8 @@ nonisolated public enum DuoMetrics {
     }
   }
 
-  public static func commandBarPlacement(width: CGFloat, insets: EdgeInsets, keyboardTop: CGFloat) -> CommandBarPlacement {
-    let top = cardTop(safeTop: insets.top) + commandTop
+  public static func commandBarPlacement(width: CGFloat, insets: EdgeInsets, keyboardTop: CGFloat, stageTop: CGFloat = 0) -> CommandBarPlacement {
+    let top = cardTop(safeTop: insets.top) + commandTop - stageTop
     let side = commandSide + commandPanelInset
     return CommandBarPlacement(
       top: top,

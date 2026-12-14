@@ -47,12 +47,13 @@ extension AppModel {
 
   public func openPinned(_ link: PinnedLink) -> Bool {
     if let id = pinnedTab(for: link) {
-      selectTab(id: id)
+      guard selectTab(id: id) else { return false }
+      pinnedTabs.remember(link, tab: id)
       return true
     }
     guard let validated = try? core.validateExternalUrl(link.url, source: .sync), validated.kind == .web else { return false }
-    openPage(validated)
-    if let opened = selectedTab?.id { pinnedTabs.remember(link, tab: opened) }
+    guard openPage(validated), let opened = selectedTab?.id else { return false }
+    pinnedTabs.remember(link, tab: opened)
     return true
   }
 }

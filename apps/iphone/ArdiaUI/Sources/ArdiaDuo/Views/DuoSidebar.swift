@@ -17,6 +17,7 @@ struct DuoSidebar: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.glassClarity) private var clarity
   @State private var pins: [OmniboxPin] = []
+  @State private var sidebar = DuoSidebarState.shared
 
   private let session = WebSession.shared
 
@@ -57,7 +58,12 @@ struct DuoSidebar: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(variant == .overlay ? "Sidebar" : "Tabs")
-    .task(id: spaces?.currentSpaceID) { await loadPins() }
+    .task(id: PinsLoad(spaceID: spaces?.currentSpaceID, opening: sidebar.openings)) { await loadPins() }
+  }
+
+  private struct PinsLoad: Hashable {
+    var spaceID: String?
+    var opening: Int
   }
 
   private var incognito: Bool { model.selectedTab?.isPrivate ?? model.isIncognito }

@@ -116,7 +116,7 @@ struct SearchStage: View {
   private func commandBarPlacement(container proxy: GeometryProxy) -> DuoMetrics.CommandBarPlacement? {
     guard commandBar else { return nil }
     let insets = EdgeInsets(top: screenSpace.safeInsets.top, leading: proxy.safeAreaInsets.leading, bottom: 0, trailing: proxy.safeAreaInsets.trailing)
-    return DuoMetrics.commandBarPlacement(width: proxy.size.width, insets: insets, keyboardTop: proxy.size.height)
+    return DuoMetrics.commandBarPlacement(width: proxy.size.width, insets: insets, keyboardTop: proxy.size.height, stageTop: proxy.frame(in: .global).minY)
   }
 
   private func companion(width: CGFloat, height: CGFloat, opensDownward: Bool) -> some View {
@@ -249,7 +249,7 @@ struct SearchStage: View {
         change: { text, deletion in query.update(text, isDeletion: deletion) },
         submit: { apply(query.commitTyped()) },
         escape: { close(fromDrag: false) },
-        arrow: { up in query.moveHighlight(up: up) },
+        arrow: { up in query.moveHighlight(up: up, rowsBelowField: commandBar) },
         accept: { query.acceptCompletion() },
         dismissCompletion: { query.dismissCompletion() }
       ),
@@ -431,8 +431,9 @@ struct SearchStage: View {
   }
 
   private func openPin(_ link: PinnedLink) {
-    if let id = model.pinnedTab(for: link) { return apply(.switchTab(id: id)) }
-    guard let validated = try? model.core.validateExternalUrl(link.url, source: .sync), validated.kind == .web else { return apply(.refused) }
+    if model.pinnedTab(for: link) == nil {
+      guard let validated = try? model.core.validateExternalUrl(link.url, source: .sync), validated.kind == .web else { return apply(.refused) }
+    }
     depart { _ = model.openPinned(link) }
   }
 

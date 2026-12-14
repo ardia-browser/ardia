@@ -94,4 +94,16 @@ struct TabRailTests {
     state.show(false)
     #expect(!state.isShown)
   }
+
+  @Test func `each time the sidebar opens it counts a new opening so its pins reload`() {
+    let state = DuoSidebarState()
+    #expect(state.openings == 0)
+    state.show(true)
+    state.show(true)
+    #expect(state.openings == 1)
+    state.show(false)
+    #expect(state.openings == 1)
+    state.show(true)
+    #expect(state.openings == 2)
+  }
 }

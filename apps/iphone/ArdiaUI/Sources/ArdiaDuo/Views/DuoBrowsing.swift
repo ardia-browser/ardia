@@ -27,7 +27,7 @@ struct DuoBrowsing: View {
       let toolbar = DuoMetrics.toolbarFrame(card: card)
       ZStack(alignment: .topLeading) {
         SpaceGradient(look: model.spaceLook, incognito: incognito, dark: scheme == .dark)
-        DuoPageCard(core: shownTab, session: session, edge: edge)
+        DuoPageCard(core: shownTab, session: session, edge: edge, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
           .placed(card)
           .accessibilityHidden(sidebar.isShown && fold == nil)
         DuoToolbar(
@@ -46,7 +46,9 @@ struct DuoBrowsing: View {
         } else {
           overlay(frame: DuoMetrics.sidebarFrame(screen: screen, insets: insets), screen: screen)
         }
+        summary(screen: screen, insets: insets)
       }
+      .animation(.smooth(duration: 0.5), value: shownPage?.state.summary == nil)
       .frame(width: screen.width, height: screen.height, alignment: .topLeading)
       .incognitoGlassScheme(incognito)
       .ignoresSafeArea()
@@ -70,6 +72,24 @@ struct DuoBrowsing: View {
   }
 
   private var incognito: Bool { model.selectedTab?.isPrivate ?? model.isIncognito }
+
+  private var shownPage: WebTab? { shownTab.flatMap { session.existingTab($0.id) } }
+
+  @ViewBuilder
+  private func summary(screen: CGSize, insets: EdgeInsets) -> some View {
+    if let tab = shownPage, let summary = tab.state.summary {
+      let page = tab.state
+      SummaryStage(
+        phase: summary, title: page.title, host: page.barHost, isPrivate: page.isPrivate,
+        share: { text in TextShare.present(text) },
+        close: { withAnimation(.smooth(duration: 0.45)) { tab.closeSummary() } }
+      )
+      .safeAreaPadding(insets)
+      .placed(CGRect(origin: .zero, size: screen))
+      .transition(.opacity.combined(with: .scale(scale: 0.96)))
+      .zIndex(5)
+    }
+  }
 
   private var shownTab: CoreTab? {
     guard model.shell.surface != .start, let tab = model.selectedTab, tab.hasPage else { return nil }
@@ -118,7 +138,9 @@ struct DuoPageCard: View {
   let core: CoreTab?
   let session: WebSession
   let edge: DuoMetrics.CardEdge
+  let bottomInset: CGFloat
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: edge.radius, style: .continuous)
@@ -137,28 +159,42 @@ struct DuoPageCard: View {
     }
   }
 
-  @ViewBuilder
   private func page(_ core: CoreTab) -> some View {
     let tab = session.tab(for: core)
-    if tab.webView != nil {
-      WebPageView(tab: tab, topInset: DuoMetrics.toolbarClearance, bottomInset: 0)
-        .id(tab.state.isLoaded ? "loaded" : "unloaded")
-    }
-    if !tab.state.hasPainted, let image = session.snapshots.snapshot(for: core.id) {
-      image.resizable().aspectRatio(contentMode: .fill).frame(maxHeight: .infinity, alignment: .top)
-        .transition(.opacity.animation(Motion.fade))
-    }
-    if let failure = tab.state.failure {
-      ContentUnavailableView {
-        Label(failure.title, systemImage: failure.symbol)
-      } description: {
-        Text(failure.message)
-      } actions: {
-        Button("Try Again") { tab.reload() }
-          .buttonStyle(.glass)
+    let page = tab.state
+    return ZStack {
+      if tab.webView != nil {
+        WebPageView(tab: tab, topInset: DuoMetrics.toolbarClearance, bottomInset: 0)
+          .id(page.isLoaded ? "loaded" : "unloaded")
       }
-      .background(Color(uiColor: .systemBackground))
+      if !page.hasPainted, let image = session.snapshots.snapshot(for: core.id) {
+        image.resizable().aspectRatio(contentMode: .fill).frame(maxHeight: .infinity, alignment: .top)
+          .transition(.opacity.animation(Motion.fade))
+      }
+      if let failure = page.failure {
+        PageFailureView(failure: failure, isRetrying: page.isRetrying, retry: { tab.reload() }, visitAnyway: { tab.visitDespiteCertificate() })
+          .padding(.top, DuoMetrics.toolbarClearance)
+          .padding(.bottom, bottomInset)
+          .background(Color(uiColor: .systemBackground))
+      }
+      if let offer = page.saveOffer {
+        PasswordSaveBanner(offer: offer) { choice in
+          withAnimation(reduceMotion ? Motion.fade : Motion.depart.animation) { tab.answerSave(offer, save: choice ?? false) }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.top, DuoMetrics.toolbarClearance + Spacing.tight)
+        .transition(.opacity.combined(with: .offset(y: -18)))
+      }
     }
+    .animation(.easeOut(duration: 0.22), value: page.saveOffer)
+    .overlay(alignment: .bottom) {
+      if let offer = page.loginOffer {
+        PasswordFillPill(offer: offer, fill: { tab.fill($0) }, dismiss: { tab.dismissLoginOffer() })
+          .padding(.bottom, bottomInset + 10)
+          .transition(.opacity)
+      }
+    }
+    .modifier(PageRequestPresenter(page: page))
   }
 }
 

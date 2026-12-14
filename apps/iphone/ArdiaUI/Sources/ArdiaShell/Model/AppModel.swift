@@ -107,12 +107,15 @@ public final class AppModel {
     }
   }
 
-  public func selectTab(id: String?) {
+  @discardableResult
+  public func selectTab(id: String?) -> Bool {
     do {
       tabs = try core.apply(.select(id: id), nowMs: wallClockMs())
       send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
+      return true
     } catch {
       reportStorage(error)
+      return false
     }
   }
 
@@ -125,12 +128,15 @@ public final class AppModel {
     }
   }
 
-  public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false) {
+  @discardableResult
+  public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false) -> Bool {
     do {
       tabs = try core.apply(.open(url: url.url, isPrivate: isPrivate, fromAnotherApp: url.fromAnotherApp), nowMs: wallClockMs())
       send(.showSelectedTab(hasPage: true))
+      return true
     } catch {
       reportStorage(error)
+      return false
     }
   }
 

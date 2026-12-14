@@ -20,6 +20,7 @@ struct PageSideInsetsTests {
 
   @Test func `a landscape iPhone with a status bar still clears it exactly once`() {
     let landscape = PageSideInsets(top: 20, left: 62, bottom: 21, right: 62)
+    #expect(landscape.laysOutInsideSides)
     #expect(landscape.contentTop(wanted: 20) + landscape.top == 20)
     #expect(landscape.contentBottom + landscape.bottom == 0)
   }

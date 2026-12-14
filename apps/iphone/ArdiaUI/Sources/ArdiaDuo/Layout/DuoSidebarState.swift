@@ -7,11 +7,14 @@ public final class DuoSidebarState {
   public static let shared = DuoSidebarState()
 
   public private(set) var isShown = false
+  public private(set) var openings = 0
 
   public init() {}
 
   public func show(_ shown: Bool) {
-    if isShown != shown { isShown = shown }
+    guard isShown != shown else { return }
+    isShown = shown
+    if shown { openings += 1 }
   }
 
   public static func leavesDeck(hiding: Bool, surface: Surface, selected: CoreTab?) -> Bool {

@@ -1,5 +1,5 @@
-import ArdiaShell
 import Testing
+@testable import ArdiaShell
 
 struct PinnedTabsTests {
   private func snapshot(_ tabs: [CoreTab]) -> CoreTabsSnapshot {
@@ -60,5 +60,29 @@ struct PinnedTabsTests {
     #expect(model.openPinned(link))
     #expect(model.selectedTab?.id == first)
     #expect(model.tabs.tabs.count == count)
+  }
+
+  @Test func `a pin that adopts an already open tab keeps it after that tab redirects`() {
+    let model = AppModel(core: PreviewCoreServices(tabs: [tab("t1", "https://example.com/")], selectedId: nil))
+    let link = PinnedLink(key: "example", url: "https://example.com/")
+    #expect(model.openPinned(link))
+    #expect(model.selectedTab?.id == "t1")
+    #expect(model.pinnedTabs.tab(for: link, in: snapshot([tab("t1", "https://example.com/signed-in")])) == "t1")
+  }
+
+  @Test func `a pin whose open fails stays unpaired and reports the failure`() async {
+    let core = PreviewCoreServices(tabs: [tab("t1", "https://ardia.dev/")], selectedId: "t1")
+    let model = AppModel(core: core)
+    await core.close()
+    let link = PinnedLink(key: "example", url: "https://example.com/")
+    #expect(!model.openPinned(link))
+    #expect(model.pinnedTab(for: link) == nil)
+  }
+
+  @Test func `a pin whose tab cannot be selected reports the failure`() async {
+    let core = PreviewCoreServices(tabs: [tab("t1", "https://example.com/")], selectedId: nil)
+    let model = AppModel(core: core)
+    await core.close()
+    #expect(!model.openPinned(PinnedLink(key: "example", url: "https://example.com/")))
   }
 }

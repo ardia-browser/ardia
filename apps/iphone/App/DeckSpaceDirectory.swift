@@ -16,6 +16,10 @@ final class DeckSpaceDirectory: SpaceDirectory {
 
   var currentSpaceID: String? { deck.source.snapshot.currentSpace?.id }
 
+  func scope(for tabs: [CoreTab]) -> SpaceScope {
+    deck.source.snapshot.spaceScope(core: tabs)
+  }
+
   func selectSpace(id: String) {
     deck.deck.refresh()
     guard let space = deck.deck.snapshot.spaces.first(where: { $0.id == id }) else { return }

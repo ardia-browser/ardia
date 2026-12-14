@@ -1502,15 +1502,24 @@ class ScopeTest(unittest.TestCase):
         flags = ("linux_portable", "linux_os", "macos", "macos_bundle", "windows_lint", "windows_tests")
         for expected, paths in (
             ({"linux_portable"}, [
-                "crates/ardia-state/src/lib.rs", "crates/ardia-state/Cargo.toml",
+                "crates/ardia-state/src/lib.rs",
                 "crates/ardia-import-readers/src/lib.rs", "crates/ardia-telemetry/src/lib.rs",
+            ]),
+            ({"linux_portable", "macos_bundle"}, [
+                "crates/ardia-state/Cargo.toml",
+                "crates/ardia-app/build.rs",
             ]),
             ({"macos", "macos_bundle"}, [
                 "crates/ardia-engine/src/macos/pip/view.mm",
-                "crates/ardia-app/swift/One.swift", "crates/ardia-app/tests/native_windows.rs",
-                "crates/ardia-app/src/view_mac.rs", "crates/ardia-app/tests/macos_integration/main.rs",
-                "third_party/gpui/gpui_macos/src/lib.rs", "third_party/gpui/gpui_apple/Cargo.toml",
+                "crates/ardia-app/swift/One.swift",
+                "third_party/gpui/gpui_apple/Cargo.toml",
                 "scripts/build-gpui-macos.sh", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
+            ]),
+            ({"macos"}, [
+                "crates/ardia-app/src/view_mac.rs",
+                "third_party/gpui/gpui_macos/src/lib.rs",
+                "crates/ardia-app/tests/native_windows.rs",
+                "crates/ardia-app/tests/macos_integration/main.rs",
             ]),
             ({"windows_lint", "windows_tests"}, [
                 "third_party/gpui/gpui_windows/src/window.rs", "crates/ardia-app/src/fs_windows.rs",
@@ -1527,7 +1536,7 @@ class ScopeTest(unittest.TestCase):
                     self.assertEqual({flag for flag in flags if scope[f"run_{flag}"]}, expected)
                     self.assertFalse(scope["full"])
                     self.assertEqual(scope["windows_tests"], "all" if "windows_tests" in expected and "linux_portable" not in expected else "focused" if "windows_tests" in expected else "none")
-                    self.assertEqual(scope["windows_shards"], [1])
+                    self.assertEqual(scope["windows_shards"], [1, 2, 3, 4] if scope["windows_tests"] == "all" else [1])
                     self.assertEqual(scope["macos_all_tests"] and scope["run_macos"], "macos" in expected)
                     for platform in ("linux", "windows"):
                         self.assertEqual(self.planner.package_depth(platform, [path])["build"], f"{platform}_os" in expected or f"{platform}_tests" in expected)
@@ -1536,9 +1545,11 @@ class ScopeTest(unittest.TestCase):
                 self.assertTrue(self.planner.package_depth(platform, [path])["build"], path)
         for platform in ("linux", "windows"):
             self.assertTrue(self.planner.package_depth(platform, ["engine/ardiacore/src/ardia/core/view.mm"])["full"])
+        self.assertTrue(self.planner.package_depth("linux", ["packages/ardiacore/prebuilt-engines-linux-arm64.tsv"])["arm64"])
+        self.assertFalse(self.planner.package_depth("linux", ["scripts/linux/package.py"])["arm64"])
         full = self.plan(full=True)
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
-        self.assertTrue(full["macos_all_tests"])
+        self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "all")
         self.assertEqual(full["windows_shards"], [1, 2, 3, 4])
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
@@ -1552,17 +1563,32 @@ class ScopeTest(unittest.TestCase):
         self.assertFalse(scope["full"] or scope["run_macos"] or scope["macos_visual"])
         self.assertFalse(scope["run_windows_tests"])
         scope = self.plan("crates/ardia-ui/src/lib.rs")
-        self.assertTrue(scope["run_macos"] and scope["run_macos_bundle"] and scope["macos_visual"])
+        self.assertTrue(scope["run_macos"] and scope["macos_visual"])
+        self.assertFalse(scope["run_macos_bundle"])
         self.assertFalse(scope["macos_all_tests"])
         webkit_scope = self.plan("crates/ardia-webkit/src/lib.rs")
-        self.assertTrue(webkit_scope["run_linux_portable"] and webkit_scope["run_macos"] and webkit_scope["run_macos_bundle"])
-        self.assertFalse(webkit_scope["macos_visual"] or webkit_scope["run_windows_tests"])
+        self.assertTrue(webkit_scope["run_linux_portable"] and webkit_scope["run_macos"])
+        self.assertFalse(webkit_scope["run_macos_bundle"] or webkit_scope["macos_visual"] or webkit_scope["run_windows_tests"])
         scope = self.plan("scripts/ci/gpui-tests.py")
         self.assertFalse(scope["run_macos_bundle"])
         self.assertEqual(scope["windows_tests"], "focused")
         scope = self.plan("crates/ardia-state/src/lib.rs", "crates/ardia-app/src/probe_windows.rs")
         self.assertEqual(scope["windows_test_crates_csv"], "ardia-app")
         self.assertFalse(scope["run_macos_bundle"])
+
+    def test_mobile_only_crates_are_excluded_from_desktop_gpui_plans(self):
+        self.packages["crates/ardia-mobile"] = {"name": "ardia-mobile", "dependencies": []}
+        self.packages["crates/ardia-mobile-store"] = {"name": "ardia-mobile-store", "dependencies": []}
+        self.packages["crates/ardia-uniffi-bindgen"] = {"name": "ardia-uniffi-bindgen", "dependencies": []}
+        full = self.plan(full=True)
+        for key in ("linux_crates_csv", "macos_crates_csv", "windows_test_crates_csv", "crates_csv"):
+            for crate in ("ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"):
+                self.assertNotIn(crate, full[key].split(","))
+        mobile_only = self.plan("crates/ardia-mobile/src/lib.rs", "crates/ardia-mobile-store/src/lib.rs")
+        for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_lint", "run_windows_tests", "macos_all_tests"):
+            self.assertFalse(mobile_only[flag], flag)
+        self.assertEqual(mobile_only["windows_tests"], "none")
+        self.assertEqual(mobile_only["crates"], [])
 
     def test_only_edited_cfg_items_on_either_side_of_the_git_diff_schedule_their_platform(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(self.planner, "ROOT", Path(directory)):
@@ -1611,7 +1637,7 @@ class ScopeTest(unittest.TestCase):
                 self.assertEqual(changes.get(path, set()), platforms, path)
                 scope = self.planner.plan(self.packages, [path], changes={path: platforms})
                 self.assertEqual(scope["windows_tests"], "all" if "windows" in platforms else "none")
-                self.assertEqual(scope["windows_shards"], [1])
+                self.assertEqual(scope["windows_shards"], [1, 2, 3, 4] if "windows" in platforms else [1])
                 self.assertEqual(scope["run_macos"], "macos" in platforms)
                 self.assertEqual(scope["run_linux_os"], "linux" in platforms)
 
@@ -1681,7 +1707,8 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(changes["crates/ardia-app/build.rs"], {"macos"})
             self.assertEqual(changes["crates/ardia-app/src/import_run.rs"], {"windows"})
             self.assertTrue(self.plan("scripts/lib/releases.sh")["run_macos_bundle"])
-            self.assertTrue(self.plan("third_party/gpui/gpui/src/app.rs")["run_macos_bundle"])
+            self.assertFalse(self.plan("third_party/gpui/gpui/src/app.rs")["run_macos_bundle"])
+            self.assertTrue(self.plan("third_party/gpui/gpui/Cargo.toml")["run_macos_bundle"])
             self.assertTrue(self.planner.package_depth("windows", ["crates/ardia-app/src/control_ops/windows.rs"])["build"])
             self.assertTrue(self.planner.package_depth("windows", ["crates/ardia-app/src/hidden_windows.rs"])["build"])
             for pkg_os in ("linux", "windows"):
@@ -1689,7 +1716,8 @@ class ScopeTest(unittest.TestCase):
                     [sys.executable, str(gpui.REPO / "scripts/ci/gpui-plan.py"), "--package", pkg_os, "--full"],
                     text=True,
                 )
-                self.assertEqual(json.loads(out), {"full": True, "build": True})
+                expected = {"full": True, "build": True, "arm64": True} if pkg_os == "linux" else {"full": True, "build": True}
+                self.assertEqual(json.loads(out), expected)
             _, direct = gpui.scan_source_tree(root / "crates/ardia-app/src", "windows")
             self.assertIn(("adopt", "non_unix_branch"), direct)
             self.assertIn(("adopt", "cfg_macro_not_windows_fallback"), direct)
@@ -2006,6 +2034,10 @@ class WindowsArchiveTest(unittest.TestCase):
             gpui.load_windows_tests(packed, ["ardia-app", "gpui_windows"], list(gpui.WINDOWS_PLATFORM_HARNESSES), root=self.root)
         with self.assertRaisesRegex(ValueError, "compiled-in paths are wrong here"):
             gpui.load_windows_tests(packed, ["ardia-app", "gpui_windows"], harnesses, root=self.root / "elsewhere")
+        with tempfile.TemporaryDirectory(prefix="gpui-windows-alias-") as alias_dir:
+            alias = Path(alias_dir) / "mapped-root"
+            alias.symlink_to(self.root, target_is_directory=True)
+            gpui.load_windows_tests(packed, ["gpui_windows", "ardia-app"], harnesses, root=alias)
         focused_dir = self.root / "focused-artifact"
         focused_harnesses = list(gpui.WINDOWS_PLATFORM_HARNESSES)
         focused_build, _ = self.built(focused_harnesses)

@@ -265,18 +265,6 @@ pub enum HostCommand {
     ToggleReader(TabId),
 }
 
-pub fn top_app_popout(source: &ardia_state::tabs::Tab, url: String) -> Action {
-    Action::NewTab {
-        window: source.window_id.clone(),
-        tab: ardia_state::NewTab {
-            url: Some(url),
-            profile: Some(source.profile_id.clone()),
-            container: source.container_id.clone(),
-            ..Default::default()
-        },
-    }
-}
-
 pub trait UiHost: Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
@@ -327,6 +315,7 @@ pub trait UiHost: Send + Sync + 'static {
         self.open_utility_window(UtilityWindowKind::Onboarding);
     }
     fn request_window_close(&self, window_id: WindowId);
+    fn note_usable_window(&self) {}
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle);
     fn unregister_gpui_window(&self, window_id: WindowId);
     fn raise_window(&self, _window_id: WindowId) {}
@@ -545,7 +534,7 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn haptic_alignment(&self) {}
-    fn favicon_image(&self, profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
+    fn favicon_image(&self, profile: &ProfileId, url: &str) -> Option<Arc<gpui::RenderImage>> {
         let _ = (profile, url);
         None
     }
@@ -744,6 +733,25 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
+    fn native_popovers(&self) -> bool {
+        false
+    }
+
+    fn show_popover(
+        &self,
+        json: String,
+    ) -> Option<futures::channel::mpsc::UnboundedReceiver<crate::native_popover::PopoverEvent>>
+    {
+        let _ = json;
+        None
+    }
+
+    fn update_popover(&self, json: String) {
+        let _ = json;
+    }
+
+    fn close_popover(&self) {}
+
     fn prompt_in_window(
         &self,
         window: WindowId,
@@ -759,7 +767,7 @@ pub trait UiHost: Send + Sync + 'static {
         reply
     }
 
-    fn page_favicon(&self, profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
+    fn page_favicon(&self, profile: &ProfileId, url: &str) -> Option<Arc<gpui::RenderImage>> {
         let _ = (profile, url);
         None
     }
@@ -1497,10 +1505,6 @@ pub struct ConfirmationPrompt<'a> {
 
 impl ConfirmationPrompt<'_> {
     pub fn show(&self, window: &mut Window, cx: &mut App, title: &str) -> oneshot::Receiver<usize> {
-        #[cfg(target_os = "linux")]
-        if let Some(reply) = crate::settings::delete_profile::try_show(self, window, cx, title) {
-            return reply;
-        }
         window.prompt(self.level, title, self.detail, &self.buttons, cx)
     }
 }

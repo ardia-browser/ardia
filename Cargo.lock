@@ -299,6 +299,7 @@ dependencies = [
  "async-io",
  "base64 0.22.1",
  "block2 0.6.2",
+ "dispatch2",
  "ed25519-dalek",
  "env_logger",
  "flate2",
@@ -369,6 +370,14 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "ardia-browsing-core"
+version = "0.3.0"
+dependencies = [
+ "icu_normalizer",
+ "icu_properties",
 ]
 
 [[package]]
@@ -502,8 +511,10 @@ dependencies = [
  "ardia-import-ffi",
  "ardia-mobile-store",
  "ardia-mobile-sync",
+ "ardia-mobile-ux",
  "ardia-omnibox",
  "ardia-sync-core",
+ "ardia-theme",
  "parking_lot",
  "rusqlite",
  "serde_json",
@@ -518,10 +529,9 @@ dependencies = [
 name = "ardia-mobile-store"
 version = "0.3.0"
 dependencies = [
+ "ardia-browsing-core",
  "ardia-omnibox",
  "base64 0.22.1",
- "icu_normalizer",
- "icu_properties",
  "libc",
  "parking_lot",
  "proptest",
@@ -540,6 +550,7 @@ version = "0.3.0"
 dependencies = [
  "ardia-sync-core",
  "ardia-sync-merge",
+ "ardia-sync-protocol",
  "indexmap",
  "parking_lot",
  "proptest",
@@ -550,6 +561,10 @@ dependencies = [
  "tokio",
  "zeroize",
 ]
+
+[[package]]
+name = "ardia-mobile-ux"
+version = "0.3.0"
 
 [[package]]
 name = "ardia-omnibox"
@@ -615,6 +630,7 @@ dependencies = [
 name = "ardia-state"
 version = "0.3.0"
 dependencies = [
+ "ardia-browsing-core",
  "ardia-import-core",
  "ardia-omnibox",
  "ardia-profile",
@@ -624,8 +640,6 @@ dependencies = [
  "ardia-theme",
  "ardia-update-core",
  "hashbrown 0.17.2",
- "icu_normalizer",
- "icu_properties",
  "idna",
  "indexmap",
  "libc",
@@ -650,17 +664,16 @@ dependencies = [
 name = "ardia-sync"
 version = "0.3.0"
 dependencies = [
- "ardia-crypto",
  "ardia-engine",
  "ardia-fs",
  "ardia-mobile-sync",
  "ardia-profile",
  "ardia-state",
+ "ardia-sync-protocol",
  "ardia-telemetry",
  "ardia-theme",
  "base64 0.22.1",
  "block2 0.6.2",
- "ed25519-dalek",
  "jiff",
  "libc",
  "log",
@@ -668,8 +681,6 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "parking_lot",
- "rustls",
- "rustls-native-certs",
  "security-framework",
  "serde",
  "serde_json",
@@ -677,7 +688,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tungstenite",
  "url",
  "uuid",
  "zed-reqwest",
@@ -705,6 +715,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ardia-sync-protocol"
+version = "0.3.0"
+dependencies = [
+ "url",
 ]
 
 [[package]]

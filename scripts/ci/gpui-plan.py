@@ -40,13 +40,15 @@ READ_ON_EVERY_PLATFORM = (
     "engine/ardiacore/src/ardia/core/*.mm",
 )
 MAC_BUNDLE = (
-    "crates/ardia-app/*", "crates/ardia-ui/*", "crates/ardia-webkit/*", "crates/ardia-engine/*",
-    "third_party/gpui/gpui/*", "third_party/gpui/gpui_platform/*",
-    "third_party/gpui/gpui_macos/*", "third_party/gpui/gpui_apple/*", "scripts/build-gpui-macos*",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "*/Cargo.toml",
+    "*/build.rs", "build.rs",
+    "scripts/build-gpui-macos*", "scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
     "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh", "scripts/lib/releases.sh",
     "scripts/release/gpui-*", "*/resources/*", "*/icons/*", "*.icns", "*.xcassets/*", "*.swift", "*.mm",
 )
 BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpui_macos", "gpui_apple"}}
+MOBILE_ONLY = frozenset({"ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"})
+MOBILE_ONLY_PATHS = ("crates/ardia-mobile/*", "crates/ardia-mobile-store/*", "crates/ardia-uniffi-bindgen/*")
 ALL_OS = frozenset(BACKENDS)
 WINDOWS_SHARDS = 4
 CFG = re.compile(r'#(!?)\[cfg\(([^\]]+)\)\]|\bcfg(?:_attr)?!?\(|CARGO_CFG_TARGET_(?:OS|FAMILY)\b[^\n]*')
@@ -522,7 +524,9 @@ def input_roots(packages, path, platform):
 
 
 def plan(packages, paths, full=False, changes=None):
-    changes = changes or {}
+    packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY}
+    paths = [path for path in paths if not matches(path, MOBILE_ONLY_PATHS)]
+    changes = {path: platforms for path, platforms in (changes or {}).items() if not matches(path, MOBILE_ONLY_PATHS)}
     only = {path: platform_path(path) for path in paths}
     roots = {path: input_roots(packages, path, only[path]) for path in paths}
     shared = [path for path in paths if not only[path]]
@@ -535,7 +539,10 @@ def plan(packages, paths, full=False, changes=None):
     macos = workspace or gpui or "macos" in native or any(
         path.startswith(("crates/ardia-ui/", "crates/ardia-engine/", "crates/ardia-webkit/")) for path in shared
     )
-    bundle = full or any(only[path] in (None, "macos") and matches(path, MAC_BUNDLE) for path in paths)
+    bundle = full or any(
+        only[path] in (None, "macos") and not matches(path, ("*/tests/*",)) and matches(path, MAC_BUNDLE)
+        for path in paths
+    )
     windows = workspace or gpui or desktop_harness or "windows" in native
 
     def affected(inputs):
@@ -548,7 +555,7 @@ def plan(packages, paths, full=False, changes=None):
         excluded = set().union(*BACKENDS.values()) - BACKENDS[platform]
         return {packages[p]["name"] for p in scope} - excluded
 
-    selected = affected(paths)
+    selected = affected(paths) if (full or paths) else set()
     linux_scope = affected(path for path in paths if only[path] != "windows") if linux else set()
     macos_scope = affected(path for path in paths if only[path] in (None, "macos")) if macos else set()
     windows_scope = affected(
@@ -558,13 +565,14 @@ def plan(packages, paths, full=False, changes=None):
     windows_names = names_for("windows", windows_scope)
     if windows:
         windows_names.update(pkg["name"] for pkg in packages.values() if pkg["name"] == "gpui_windows")
+    windows_tests = "all" if full or "windows" in native else "focused" if windows else "none"
     return {
         "linux_crates_csv": ",".join(sorted(linux_names)),
         "macos_crates_csv": ",".join(sorted(names_for("macos", macos_scope))),
         "windows_test_crates_csv": ",".join(sorted(windows_names)),
         "windows_lint_crates_csv": ",".join(sorted(name for name in windows_names if not name.startswith("gpui"))) or "none",
-        "windows_tests": "all" if full or "windows" in native else "focused" if windows else "none",
-        "windows_shards": list(range(1, WINDOWS_SHARDS + 1)) if full else [1],
+        "windows_tests": windows_tests,
+        "windows_shards": list(range(1, WINDOWS_SHARDS + 1)) if windows_tests == "all" else [1],
         "crates": sorted(packages[p]["name"] for p in selected),
         "crates_csv": ",".join(sorted(name for name in linux_names if not name.startswith("gpui"))) or "none",
         "full": workspace,
@@ -574,7 +582,7 @@ def plan(packages, paths, full=False, changes=None):
         "run_macos_bundle": bundle,
         "run_windows_lint": windows,
         "run_windows_tests": windows,
-        "macos_all_tests": full or not linux,
+        "macos_all_tests": macos and not linux,
         "macos_visual": full or any(path.startswith("crates/ardia-ui/") and only[path] in (None, "macos") for path in paths),
         "macos_attached": workspace or gpui or any(path.startswith("third_party/gpui/") and only[path] == "macos" for path in paths),
     }
@@ -603,7 +611,10 @@ def package_depth(platform, paths):
         build += ("crates/ardia-app/src/control_ops/windows.rs", "crates/ardia-app/src/hidden_windows.rs")
     relevant = [path for path in paths if platform_path(path) in (None, platform)]
     full = any(matches(path, release) for path in relevant)
-    return {"full": full, "build": full or any(platform_path(path) == platform or matches(path, build) for path in relevant)}
+    result = {"full": full, "build": full or any(platform_path(path) == platform or matches(path, build) for path in relevant)}
+    if platform == "linux":
+        result["arm64"] = any(path == "packages/ardiacore/prebuilt-engines-linux-arm64.tsv" for path in relevant)
+    return result
 
 
 def main():
@@ -620,7 +631,10 @@ def main():
         )
         paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
     if args.package:
-        print(json.dumps({"full": True, "build": True} if args.full else package_depth(args.package, paths)))
+        full_pkg = {"full": True, "build": True}
+        if args.package == "linux":
+            full_pkg["arm64"] = True
+        print(json.dumps(full_pkg if args.full else package_depth(args.package, paths)))
         return
     data = plan(cargo_packages(), paths, args.full, code_changes(args.base, paths) if args.base else {})
     print(json.dumps(data, indent=2))

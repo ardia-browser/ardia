@@ -268,7 +268,6 @@ extern "C" __attribute__((visibility("default"))) int ArdiaCoreMain(
     completion(nil);
     return;
   }
-  ScopedICloudKeychainAnswerForPrefDefaults cached_passkey_default;
   manager->CreateProfileAsync(
       path, base::BindOnce(
                 [](void (^completion)(ArdiaCoreProfile*), Profile* profile) {
@@ -317,10 +316,12 @@ extern "C" __attribute__((visibility("default"))) int ArdiaCoreMain(
 }
 
 + (void)setVideoUpscalingTestConditions:(NSDictionary<NSString*, NSNumber*>*)conditions {
+  NSNumber* on_battery = conditions[@"onBattery"];
   NSNumber* low_power = conditions[@"lowPower"];
   NSNumber* thermal = conditions[@"thermalPressure"];
   NSNumber* capturing = conditions[@"capturing"];
   ardiacore::SetVideoUpscalingTestConditions(
+      on_battery ? std::optional<bool>(on_battery.boolValue) : std::nullopt,
       low_power ? std::optional<bool>(low_power.boolValue) : std::nullopt,
       thermal ? std::optional<bool>(thermal.boolValue) : std::nullopt,
       capturing ? std::optional<bool>(capturing.boolValue) : std::nullopt);

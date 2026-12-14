@@ -58,7 +58,7 @@ chromium chromium-tpm-metrics-off.patch
 chromium chromium-component-extension-restricted-urls.patch
 chromium chromium-component-extension-disk-messages.patch
 chromium chromium-helium-ublock-off.patch
-chromium chromium-component-loader-parsed-manifest.patch linux
+chromium chromium-component-loader-parsed-manifest.patch linux,win
 chromium chromium-helium-onboarding-off.patch
 chromium chromium-helium-services-page-off.patch
 chromium chromium-helium-behavior-switches-off.patch
@@ -130,6 +130,7 @@ chromium chromium-webstore-icon-optional.patch
 chromium chromium-enterprise-context-info.patch
 chromium chromium-password-store-conditional-writes.patch
 chromium chromium-mac-passkey-configured-cached.patch mac
+chromium chromium-mac-window-restoration.patch mac
 chromium chromium-ardia-layer.patch mac
 chromium chromium-session-ending-hook.patch mac
 chromium chromium-ardia-linux-layer.patch linux

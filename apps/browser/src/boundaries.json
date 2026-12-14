@@ -995,7 +995,7 @@
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act_args.cc#ActArgsFromDict",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act_args.cc#ValidActNavigateUrl",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act_reply.cc#AssembleActReply",
-        "crates/ardia-app/src/control_ops/tab_engine.rs#pub fn checked_act_params"
+        "crates/ardia-app/src/control_ops/tab_engine_act.rs#pub fn checked_act_params"
       ],
       "detected": false
     },
@@ -1053,11 +1053,15 @@
     {
       "id": "socket-family:engine-act",
       "source": "socket",
-      "guard": "tabs.act (ac_cli_act) validates action, target ref/point, key/code, text (<= 4096 bytes, no NUL) and navigate URL (http/https without userinfo, about:blank, or file only when allowFilePages) in both checked_act_params and ActArgsFromDict, enforces CliReadRefusal, CliPolicyWatch, FocusedFrameRefusal before keyboard/text input, plugin file isolation (plugin_reads_page), and single-act-per-tab serialization, captures before-action console/network/page cursors before dispatching trusted input, handles Page.javascriptDialogOpening across all phases with DialogFrameRefused withholding, redacts secrets in consoleDelta and networkDelta (redact_act_reply), and enforces the serialized kMaxActReplyBytes (900 KiB) budget with cursor-preserving trimming",
+      "guard": "tabs.act (ac_cli_act) validates action (click, clickBatch, type, press, navigate), target ref/point, clickBatch points (1..256 finite coordinates within +-100000 with no extra object keys, mode click/stroke with >=2 points for stroke, modifiers 0..15, delayMs 0..1000 capped at 30000 ms total), key/code, text (<= 4096 bytes, no NUL) and navigate URL (http/https without userinfo, about:blank, or file only when allowFilePages) in both checked_act_params and ActArgsFromDict, enforces CliReadRefusal and CliAnyFrameRefused before every batch step, CliPolicyWatch, FocusedFrameRefusal before keyboard/text input, plugin file isolation (plugin_reads_page), and single-act-per-tab serialization, captures before-action console/network/page cursors before dispatching trusted input, handles Page.javascriptDialogOpening across all phases with DialogFrameRefused withholding, redacts secrets in consoleDelta and networkDelta (redact_act_reply), and enforces the serialized kMaxActReplyBytes (900 KiB) budget with cursor-preserving trimming",
       "checks": [
-        "crates/ardia-app/src/control_ops/tab_engine.rs#pub fn checked_act_params",
+        "crates/ardia-app/src/control_ops/tab_engine_act.rs#pub fn checked_act_params",
         "crates/ardia-app/src/control_ops/tab_engine.rs#pub fn redact_act_reply",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActTextBytes",
+        "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActBatchPoints",
+        "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActBatchDelayMs",
+        "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActBatchTotalDelayMs",
+        "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActBatchCoordinate",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act.h#kMaxActReplyBytes",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act_args.cc#ValidActNavigateUrl",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_act_args.cc#ActArgsFromDict",
@@ -1400,7 +1404,7 @@
         "apps/phone/src/lib/appUpdate.ts#updateDownloadRequest",
         "apps/phone/src/lib/appUpdate.ts#parseUnpublished",
         "apps/phone/src/lib/appUpdate.ts#readGitHubJson",
-        "apps/phone/src/lib/androidRelease.ts#parseAndroidRelease",
+        "packages/core/src/androidRelease.ts#parseAndroidRelease",
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateHandoff.kt#releaseApkName",
         "apps/phone/src/lib/appUpdate.test.ts#the download action builds its request only from this repo's exact APK address",
         "apps/phone/src/lib/appUpdate.ts#parseReleaseChecksum",
@@ -1411,6 +1415,25 @@
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateInstaller.kt#install",
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateInstaller.kt#report",
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateHandoff.kt#noteInstallRequest"
+      ],
+      "detected": false
+    },
+    {
+      "id": "android-update:findUpdate",
+      "source": "release-list",
+      "guard": "The native Android app's updater (apps/android) applies the same guards as phone-update:findUpdate in Kotlin: store release builds with a stamped ardia_release_version only, in the front; a 10 s deadline across the check, at most 3,000,000 bytes and 1,000,000 characters of each answer, parsed as one JSON value with nothing after it; tags must be refs/tags/android-v<release version> (AndroidRelease.parse, the release-script formula) on the installed build's channel and newer than it, at most 3 looked up a check; a release is offered only when draft is false, its tag_name is that tag, published_at is a real UTC time and uploaded Ardia-<version>.apk and .apk.sha256 assets have exactly the URLs the app builds; stored state is re-validated on read; the download request is rebuilt from that URL and the shared AppUpdateHandoff.kt checks it again, verifies the copy against the .sha256 line (GitHub's sha256 digest must agree, and stands in only when the file can't be reached) and installs it through the shared AppUpdateInstaller.kt for Ardia's own package after the user confirms. REQUEST_INSTALL_PACKAGES and the unexported install receiver are declared only in store builds (src/store/AndroidManifest.xml)",
+      "checks": [
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#newerTaggedVersions",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#publishedRelease",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#releaseOfDownloadUrl",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#updateDownloadRequest",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#parseUnpublished",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#readGitHubJson",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#parseReleaseChecksum",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#checksumVerdict",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/AndroidRelease.kt#fun parse",
+        "apps/android/app/src/test/kotlin/com/ardia/android/update/ReleaseCheckTest.kt#onlyThisReposExactApkDownloadOpensAndTheSharedInstallerAgrees",
+        "apps/android/app/src/test/kotlin/com/ardia/android/update/ReleaseCheckTest.kt#theChecksumFileDecidesAndGitHubsDigestMustAgree"
       ],
       "detected": false
     },
@@ -2050,7 +2073,7 @@
       "guard": "Port of sync-adapter:adapters.ts#deviceTabsAdapter: device tab lists decoded; a recent-device tab opens only through sendable_url (http or https, a parsed host, no leading space or BOM), in SyncAction::OpenRemoteTab; the Recent Tabs menu sends only the device and the URL it showed (syncOpenTab:), and the tab opens only while the engine's own copy of that device's list still has it, in a window of that profile",
       "checks": [
         "crates/ardia-sync/src/adapters/tabs.rs#impl Adapter for DeviceTabsAdapter",
-        "crates/ardia-sync/src/adapters/tabs.rs#pub fn sendable_url",
+        "crates/ardia-sync-protocol/src/tabs.rs#pub fn sendable_url",
         "crates/ardia-sync/src/remote_tab.rs#sendable_url",
         "crates/ardia-sync/src/tests.rs#a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page",
         "crates/ardia-ui/src/tests/host_data.rs#a_recent_device_tab_opens_through_the_checked_sync_action"
@@ -2070,7 +2093,7 @@
       "guard": "Port of sync-adapter:adapters.ts#deviceTabsAdapter for the native iPhone: publishes at most MAX_DEVICE_TABS of this phone's own http(s) tabs and its apply ignores what peers wrote; peer tab lists are read only through the read-only sync view",
       "checks": [
         "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for DeviceTabsAdapter",
-        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_DEVICE_TABS"
+        "crates/ardia-sync-protocol/src/tabs.rs#pub const MAX_DEVICE_TABS"
       ]
     },
     {
@@ -2080,7 +2103,7 @@
       "checks": [
         "crates/ardia-mobile-sync/src/companion/adapters/history.rs#impl Adapter for HistoryAdapter",
         "crates/ardia-mobile-sync/src/companion/adapters/history.rs#fn kept_times",
-        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_VISIT_TIMES"
+        "crates/ardia-sync-protocol/src/history.rs#pub const MAX_VISIT_TIMES"
       ]
     },
     {
@@ -2113,7 +2136,7 @@
       "guard": "Port of sync-adapter:sentTabsAdapter.ts#sentTabsAdapter: send records decoded with send_record; sendable_url opens only http or https with a parsed host and no leading space or BOM (JavaScript's \\s set), at most 8192 UTF-16 units",
       "checks": [
         "crates/ardia-sync/src/adapters/tabs.rs#impl Adapter for SentTabsAdapter",
-        "crates/ardia-sync/src/adapters/tabs.rs#pub fn sendable_url",
+        "crates/ardia-sync-protocol/src/tabs.rs#pub fn sendable_url",
         "crates/ardia-sync/src/remote_tab.rs#sendable_url",
         "crates/ardia-sync/src/tests.rs#a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page"
       ]
@@ -2195,7 +2218,7 @@
         "crates/ardia-app/src/ipc.rs#fn alias_url",
         "crates/ardia-app/tests/integration/coordinator.rs#the_socket_aliases_take_only_what_tabs_navigate_takes",
         "crates/ardia-app/src/control_ops/tab_engine.rs#pub fn checked_input",
-        "crates/ardia-app/src/control_ops/tab_engine.rs#pub fn checked_act_params",
+        "crates/ardia-app/src/control_ops/tab_engine_act.rs#pub fn checked_act_params",
         "crates/ardia-app/src/control_ops/redact.rs#pub fn redact_text",
         "crates/ardia-app/tests/integration/socket_methods.rs#hostile_params_never_reach_a_handler_unchecked",
         "crates/ardia-app/src/launch_open.rs#a_launch_batch_counts_only_the_links_it_opens_and_rejects_bad_lists",
@@ -3168,11 +3191,12 @@
     {
       "id": "extension:windows-bundled-component",
       "source": "extension",
-      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc) loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW, sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (HasUsableKey), so ComponentLoader::AddOrReplace never reaches its CHECK on a missing or broken key. It never loads into a private profile, and any other op answers unsupported. profile_op_policy_test.cc unit-tests the containment and manifest rules",
+      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc, ac_desktop_profile_ops.cc) runs every file read on the thread pool (BundledComponentExtension): it loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW (FinalPath), sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (ManifestWithUsableKey). Once the profile's extension system is ready (FinishLoadDesktopComponentExtension), the UI thread validates with Extension::Create(REQUIRE_KEY) and hands the parsed manifest to ComponentLoader::AddOrReplace(base::DictValue, root) (chromium-component-loader-parsed-manifest.patch, Linux and Windows), so Chromium never rereads manifest.json or reaches its CHECK on a missing or broken key. It never loads into a private profile or one shutting down, and any other op answers unsupported. profile_op_policy_test.cc unit-tests the containment and manifest rules",
       "checks": [
-        "scripts/windows/engine/src/ardia/win/profile_ops.cc#BundledExtension",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#BundledComponentExtension",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#ManifestWithUsableKey",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#FinishLoadDesktopComponentExtension",
         "scripts/windows/engine/src/ardia/win/profile_ops.cc#FinalPath",
-        "scripts/windows/engine/src/ardia/win/profile_ops.cc#HasUsableKey",
         "scripts/windows/engine/src/ardia/win/profile_op_policy.h#InsideFolder",
         "scripts/windows/engine/src/ardia/win/profile_op_policy.h#IsManifestOf",
         "scripts/windows/engine/tests/profile_op_policy_test.cc#TestContainment",
@@ -3183,12 +3207,12 @@
     {
       "id": "extension:linux-bundled-component",
       "source": "extension",
-      "guard": "Linux GPUI host: profile.op loadComponentExtension (ac_linux_app_host.cc) does every file read on the thread pool (BundledComponentExtension): it loads a component extension only from a folder whose canonical path, with symlinks resolved by base::MakeAbsoluteFilePath (CanonicalPath), sits inside the canonical path of the launcher's Resources/Extensions folder (InsideFolder, which also refuses any path with empty, . or .. parts); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (ManifestWithUsableKey). Once the profile's extension system is ready (AddCheckedComponent), the UI thread builds the extension from that parsed manifest with Extension::Create(REQUIRE_KEY) and refuses an invalid one before anything is replaced, then hands the manifest to ComponentLoader::AddOrReplace(base::DictValue, root) (chromium-component-loader-parsed-manifest.patch, Linux only), so Chromium never rereads manifest.json, loads exactly the checked bytes, and never reaches its CHECK on a missing or broken key. It answers {id} only when that id matches the built extension and the registry has it enabled from the checked folder, and removes the component otherwise. It never loads into a private profile or one shutting down. Hidden page parents from window.hidden are host handles in [2^62, 2^63), a range no X11 window id or Wayland surface pointer reaches and that ValidateWindowSurface refuses for attached surfaces; the app refuses any answer outside it (hidden_parent_of), and window.op close force-closes every page the parent still owns (CloseHiddenParentPages, PagesOfHiddenParent) before releasing it. component_extension_policy_test.cc unit-tests the containment and manifest rules",
+      "guard": "Linux GPUI host: profile.op loadComponentExtension (ac_linux_app_host.cc, ac_desktop_profile_ops.cc) does every file read on the thread pool (BundledComponentExtension): it loads a component extension only from a folder whose canonical path, with symlinks resolved by base::MakeAbsoluteFilePath (CanonicalPath), sits inside the canonical path of the launcher's Resources/Extensions folder (InsideFolder, which also refuses any path with empty, . or .. parts); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (ManifestWithUsableKey). Once the profile's extension system is ready (FinishLoadDesktopComponentExtension), the UI thread builds the extension from that parsed manifest with Extension::Create(REQUIRE_KEY) and refuses an invalid one before anything is replaced, then hands the manifest to ComponentLoader::AddOrReplace(base::DictValue, root) (chromium-component-loader-parsed-manifest.patch, Linux and Windows), so Chromium never rereads manifest.json, loads exactly the checked bytes, and never reaches its CHECK on a missing or broken key. It answers {id} only when that id matches the built extension and the registry has it enabled from the checked folder, and removes the component otherwise. It never loads into a private profile or one shutting down. Hidden page parents from window.hidden are host handles in [2^62, 2^63), a range no X11 window id or Wayland surface pointer reaches and that ValidateWindowSurface refuses for attached surfaces; the app refuses any answer outside it (hidden_parent_of), and window.op close force-closes every page the parent still owns (CloseHiddenParentPages, PagesOfHiddenParent) before releasing it. component_extension_policy_test.cc unit-tests the containment and manifest rules",
       "checks": [
-        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#BundledComponentExtension",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#BundledComponentExtension",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#CanonicalPath",
-        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#ManifestWithUsableKey",
-        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#AddCheckedComponent",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#ManifestWithUsableKey",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#FinishLoadDesktopComponentExtension",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#CloseHiddenParentPages",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_core.h#PagesOfHiddenParent",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_component_extension_policy.h#InsideFolder",
@@ -3319,6 +3343,18 @@
       "detected": false
     },
     {
+      "id": "programmable-plugin:chrome-hooks",
+      "source": "plugin",
+      "guard": "Action bindings require chrome, a declared command and an eligible event. Replacements require UI Overrides. Dispatch uses the live command registry, respects private windows and Safe Mode and leaves recovery commands native. Page registrations require an exact owner and page name in replace mode.",
+      "checks": [
+        "crates/ardia-app/src/plugins/v3/host/chrome.rs#action_ctx.manifest.capabilities.chrome",
+        "crates/ardia-app/src/plugins/v3/manifest.rs#fn check_page(",
+        "crates/ardia-ui/src/plugins/hooks.rs#pub fn supported(",
+        "crates/ardia-ui/src/plugins/hooks.rs#pub fn dispatch("
+      ],
+      "detected": false
+    },
+    {
       "id": "programmable-plugin:chrome",
       "source": "plugin",
       "guard": "Plugin chrome registrations go through register_checked and register_dock_panel_checked: owners are 1 to 128 bytes with no control characters, dock panel ids pass valid_panel_id and titles are at most 256 bytes with no control characters, any window.root contribution needs the user's Window Root grant and wrap/replace need the UI Overrides grant, and contributions only reach private windows for owners the user allowed (never window.root). The main-thread applier keeps every handle, keymap and view per owner and release() disposes them all when the plugin stops",
@@ -3351,6 +3387,18 @@
         "crates/ardia-ui/src/window/viewports.rs#pub fn on_screen(",
         "crates/ardia-ui/src/shell_widgets.rs#pub fn plugin_widgets(",
         "crates/ardia-app/src/tab_lifecycle.rs#MAX_VIEWPORTS_PER_WINDOW"
+      ],
+      "detected": false
+    },
+    {
+      "id": "programmable-plugin:tab-thumbnail",
+      "source": "plugin",
+      "guard": "<TabThumbnail> requires Show Tabs in Its Panels. Only a tab in the current non-private window and profile can display its cached preview. The native renderer never returns pixels to the plugin, requests a fresh capture or mounts a live viewport.",
+      "checks": [
+        "crates/ardia-ui/src/shell_widgets/thumbnail.rs#fn cached_picture(",
+        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_reads_only_local_cached_pictures_without_mounting_a_viewport",
+        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_requires_viewport_access",
+        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_never_reads_private_pictures_even_with_private_chrome_access"
       ],
       "detected": false
     },
@@ -3856,23 +3904,6 @@
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#configuration.preferences.isElementFullscreenEnabled = true",
         "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
-      ],
-      "detected": false
-    },
-    {
-      "id": "sync-relay:client-and-server",
-      "source": "sync",
-      "guard": "The desktop, Android and iOS sync relay clients parse a relay URL, whether typed or advertised by the relay, and accept it only when it has a host, no userinfo, no query and no fragment, and uses https, or http to a parsed loopback host (Android also accepts 10.0.2.2, the emulator's alias for the host loopback). They sign every authenticated HTTP and WebSocket request with a per-device Ed25519 key over method, path, timestamp and body SHA-256, and open every returned blob with AES-256-GCM bound to chain, scope and file id so tampered or swapped payloads fail authentication and are marked damaged. Only the desktop client caps a streamed response body as it arrives; the Android and iOS clients read the whole body. The Hexclave sync relay validates all chain, scope and file tags, checks Ed25519 signatures within a 5-minute clock window, keys rate limiters from the configured proxy header (fly-client-ip on Hexclave) or peer IP, enforces per-chain byte and device quotas (413) and token buckets (429), caps the inline bytes in one pull page, rejects reused sequences with mismatched hashes (409 SeqReused), stale cursors (409 CatchUpRequired) and live device clones (409 DeviceCloned), burns pairing slots after 3 failures or expiry, and immediately disconnects WebSockets on device revocation",
-      "checks": [
-        "crates/ardia-state/src/sync_api.rs#pub fn relay_url(",
-        "packages/phone/android/src/main/java/com/ardia/sync/RelaySyncClient.kt#fun isAllowedRelayUrl(",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/RelaySyncClient.swift#public static func isAllowedURL(",
-        "crates/ardia-sync/src/relay.rs#fn signed_request(",
-        "crates/ardia-sync/src/relay.rs#fn classify_error(",
-        "apps/sync-relay/src/auth.rs#pub fn verify_request_signature(",
-        "apps/sync-relay/src/http.rs#async fn authenticate_device(",
-        "apps/sync-relay/src/http.rs#fn client_ip(",
-        "apps/sync-relay/src/store.rs#fn within_page_budget("
       ],
       "detected": false
     }

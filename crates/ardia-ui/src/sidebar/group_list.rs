@@ -5,9 +5,11 @@ mod folder_motion;
 pub(crate) mod glyphs;
 pub(crate) mod motion;
 pub(crate) mod panel;
+mod slots;
 
 use std::sync::Arc;
 
+use crate::chrome_slots::{self, SlotId};
 use crate::primitives::a11y::Accessible;
 use crate::scale::{px, snap_to_device};
 use crate::sidebar::motion_clock;
@@ -480,7 +482,12 @@ pub(crate) fn group_header(id: gpui::ElementId) -> gpui::Stateful<gpui::Div> {
         .items_center()
 }
 
-fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString) -> AnyElement {
+fn header(
+    c: &Chrome,
+    group: &Arc<TabGroup>,
+    children: &[Entry],
+    label: SharedString,
+) -> AnyElement {
     let p = *c.p;
     let collapsed = group.collapsed;
     let renaming = matches!(&c.ui.rename, Some(RenameTarget::Group(id)) if *id == group.id);
@@ -511,25 +518,11 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
         .and_then(|id| c.state.tab(id.as_str()))
         .cloned();
     let drag_source = lead.filter(|_| !renaming).map(|lead| {
-        let mut ghost = crate::sidebar::drag::Ghost::new(
-            c,
-            &lead,
-            crate::sidebar::drag::DragKind::Group,
-            crate::sidebar::drag::row_ghost_width(c),
-            sidebar::pinned_tile_height() * 1.5,
-        );
-        ghost.title = label.clone();
-        ghost.art = ghost_folder_art(c, group);
-        if let Some(icon) = group.icon.as_deref().filter(|i| has_own_icon(Some(i))) {
-            ghost.favicon =
-                c.resolve_favicon(favicon_of("", None, Some(icon), ""), &c.window.profile_id);
-        }
-        let members: std::collections::HashSet<TabId> = group.tab_ids.iter().cloned().collect();
         let height = crate::sidebar::model::entry_height(
             c.state,
             c.window.id.as_str(),
             &crate::sidebar::model::Entry::Group {
-                group: Arc::new(group.clone()),
+                group: Arc::clone(group),
                 depth: 0,
                 count: children.len(),
                 children: children.to_vec(),
@@ -537,8 +530,11 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
         );
         (
             crate::sidebar::tab_row::drag_payload(c, &lead),
-            ghost,
-            members,
+            c.drag_source(),
+            lead,
+            Arc::clone(group),
+            label.clone(),
+            sidebar::pinned_tile_height() * 1.5,
             height,
             crate::sidebar::drag::DropContext::new(c),
         )
@@ -550,7 +546,7 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
         .when(!renaming, |this| this.on_click(c.emit.click(toggle)))
         .when_some(
             drag_source,
-            |this, (payload, ghost, members, height, drops)| {
+            |this, (payload, source, tab, group, label, tile, height, drops)| {
                 let key = c.window.id.as_str().to_owned();
                 let press_key = key.clone();
                 let group_id = group.id.clone();
@@ -559,6 +555,23 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
                     crate::sidebar::drag::note_press(&press_key, event.position)
                 })
                 .on_drag(payload, move |_, grab, window, cx| {
+                    let props = source.snapshot();
+                    let c = props.chrome().ink();
+                    let mut ghost = crate::sidebar::drag::Ghost::new(
+                        &c,
+                        &tab,
+                        crate::sidebar::drag::DragKind::Group,
+                        crate::sidebar::drag::row_ghost_width(&c),
+                        tile,
+                    );
+                    ghost.title = label.clone();
+                    ghost.art = ghost_folder_art(&c, &group);
+                    if let Some(icon) = group.icon.as_deref().filter(|i| has_own_icon(Some(i))) {
+                        ghost.favicon = c.resolve_favicon(
+                            favicon_of("", None, Some(icon), ""),
+                            &c.window.profile_id,
+                        );
+                    }
                     crate::sidebar::drag::begin(
                         &key,
                         &lead,
@@ -570,14 +583,12 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
                     crate::sidebar::drag::begin_group(
                         &key,
                         &group_id,
-                        members.clone(),
+                        group.tab_ids.iter().cloned().collect(),
                         f32::from(px(height)),
                     );
                     window.refresh();
-                    let mut ghost = ghost.clone();
                     ghost.card = ghost.card.snapped(window);
-                    let ghost = ghost.view();
-                    cx.new(|_| ghost)
+                    cx.new(|_| ghost.view())
                 })
             },
         )
@@ -777,7 +788,7 @@ fn put_away_group_panel(window_key: String, key: TabId) -> AnyElement {
     .into_any_element()
 }
 
-fn group_panel_body(window: &str, key: &TabId) -> Option<gpui::AnyView> {
+pub(crate) fn group_panel_body(window: &str, key: &TabId) -> Option<gpui::AnyView> {
     GROUP_PANELS.with(|panels| {
         panels
             .borrow()
@@ -903,28 +914,7 @@ fn group_panel_card(
             return;
         }
         let rows = panel::panel_rows(&state, group_id.as_str());
-        let favicons = rows
-            .iter()
-            .filter_map(|row| state.tab(row.id.as_str()))
-            .map(|t| {
-                let favicon = favicon_of(
-                    &t.url,
-                    t.favicon.as_deref(),
-                    t.custom_icon.as_deref(),
-                    &t.label(),
-                );
-                (
-                    t.id.clone(),
-                    crate::primitives::favicon::resolve_tab_favicon(
-                        favicon,
-                        &t.url,
-                        t.live.engine_tab_id.is_some(),
-                        host.as_ref(),
-                        &t.profile_id,
-                    ),
-                )
-            })
-            .collect();
+        let favicons = panel::PanelFavicons::for_rows(&rows, &state, host.as_ref());
         let presented = group_panel_body(&build_window, &build_key)
             .filter(|_| crate::sidebar::hover_card::presents(&build_window, &build_key))
             .and_then(|view| view.downcast::<panel::GroupPanel>().ok());
@@ -980,15 +970,15 @@ pub fn entry(c: &Chrome, entry: &Entry) -> AnyElement {
         Entry::Tab { tab, .. } => {
             let live = crate::sidebar::tab_row::row_in_motion(c, &tab.id);
             let tab = Arc::clone(tab);
-            let wraps = crate::chrome_slots::revision(crate::chrome_slots::SlotId::SidebarTabRow);
+            let wraps = chrome_slots::revision(SlotId::SidebarTabRow);
             crate::window::parts::tab_keyed_part(
                 c,
                 SharedString::from(format!("row:{}", tab.id.as_str())),
                 crate::window::parts::tab_deps([&tab]) ^ wraps.rotate_left(29),
                 live,
                 move |c| {
-                    crate::chrome_slots::compose(
-                        crate::chrome_slots::SlotId::SidebarTabRow,
+                    chrome_slots::compose(
+                        SlotId::SidebarTabRow,
                         c.window.id.as_str(),
                         Some(tab.id.as_str()),
                         || tab_row(c, &tab, 0),
@@ -1140,18 +1130,12 @@ pub fn group_block(c: &Chrome, group: &Arc<TabGroup>, children: &[Entry]) -> Any
         header: div()
             .relative()
             .child(list_motion::origin_probe(window, &inner))
-            .child({
-                let live = crate::sidebar::tab_row::list_in_motion(c);
-                let group = Arc::clone(group);
-                let children = children.to_vec();
-                crate::window::parts::sidebar_part(
-                    c,
-                    SharedString::from(format!("group-header:{}", group.id)),
-                    0,
-                    live,
-                    move |c| header(c, &group, &children, label.clone()),
-                )
-            })
+            .child(slots::group_row(
+                c,
+                Arc::clone(group),
+                children.to_vec(),
+                label,
+            ))
             .into_any_element(),
         members,
         first_gap: [head_gap(children.first()), head_gap(first_kept)],

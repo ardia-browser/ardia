@@ -21,6 +21,7 @@ use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::tooltip;
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::{hover_fill::pressed_scale, tokens::press_scale};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
@@ -151,10 +152,13 @@ fn register_tick(
     redraw: crate::window::panes::Redraw,
     every: u64,
     now: Instant,
+    visible: bool,
 ) -> Option<u64> {
+    if !visible {
+        return None;
+    }
     let deadline = now + Duration::from_millis(every);
-    TICKS.with(|t| {
-        let mut ticks = t.borrow_mut();
+    TICKS.with_borrow_mut(|ticks| {
         if let Some(existing) = ticks.get_mut(key) {
             existing.redraw = redraw;
             if existing.deadline <= deadline {
@@ -179,16 +183,9 @@ fn register_tick(
 }
 
 fn finish_tick(key: &str, generation: u64) -> Option<crate::window::panes::Redraw> {
-    TICKS.with(|t| {
-        let mut ticks = t.borrow_mut();
-        if ticks
-            .get(key)
-            .is_some_and(|pending| pending.generation == generation)
-        {
-            ticks.remove(key).map(|pending| pending.redraw)
-        } else {
-            None
-        }
+    TICKS.with_borrow_mut(|ticks| {
+        ticks.get(key).filter(|p| p.generation == generation)?;
+        ticks.remove(key).map(|pending| pending.redraw)
     })
 }
 
@@ -197,7 +194,9 @@ pub fn ticker(key: String, every: u64) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
-            let Some(generation) = register_tick(&key, redraw, every, motion_clock::now()) else {
+            let now = motion_clock::now();
+            let Some(generation) = register_tick(&key, redraw, every, now, window.is_visible())
+            else {
                 return;
             };
             let key = key.clone();
@@ -206,10 +205,11 @@ pub fn ticker(key: String, every: u64) -> AnyElement {
                     cx.background_executor()
                         .timer(Duration::from_millis(every))
                         .await;
-                    let Some(target) = finish_tick(&key, generation) else {
-                        return;
-                    };
-                    let _ = cx.update(|window, cx| target.run(window, cx));
+                    if let Some(target) = finish_tick(&key, generation) {
+                        let _ = cx.update(|window, cx| {
+                            window.is_visible().then(|| target.run(window, cx))
+                        });
+                    }
                 })
                 .detach();
         },
@@ -553,10 +553,7 @@ fn transport(
         .justify_center()
         .opacity(0.6)
         .hover(|s| s.opacity(1.0))
-        .active(|s| {
-            s.opacity(0.82)
-                .scale(crate::primitives::tokens::press_scale::ICON)
-        })
+        .active(|s| pressed_scale(s.opacity(0.82), press_scale::ICON))
         .tooltip(tooltip(tip.into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
@@ -602,10 +599,7 @@ fn pip_button(c: &Chrome, key: &str, tab: &TabId) -> AnyElement {
         .items_center()
         .justify_center()
         .hover(move |s| s.bg(hover))
-        .active(move |s| {
-            s.bg(pressed)
-                .scale(crate::primitives::tokens::press_scale::ICON)
-        })
+        .active(move |s| pressed_scale(s.bg(pressed), press_scale::ICON))
         .tooltip(tooltip(tip.into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
@@ -957,6 +951,7 @@ fn album_art(
                     "mini-art-button:{}",
                     tab.id
                 )))
+                .debug_selector(|| "mini-player-art".into())
                 .group(group.clone())
                 .size(px(ART))
                 .rounded(px(radius::tile()))
@@ -966,7 +961,7 @@ fn album_art(
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .active(|s| s.scale(crate::primitives::tokens::press_scale::CONTROL))
+                .active(|s| pressed_scale(s, press_scale::CONTROL))
                 .tooltip(tooltip("Back to Tab".into(), c.p))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| {
@@ -1026,7 +1021,7 @@ fn album_art(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .active(|s| s.scale(crate::primitives::tokens::press_scale::ICON))
+                    .active(|s| pressed_scale(s, press_scale::ICON))
                     .tooltip(tooltip("Unmute Site".into(), c.p))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
@@ -1148,9 +1143,11 @@ mod tests {
         let floating = crate::window::panes::redraw_here();
         assert_ne!(docked, floating);
         let t0 = motion_clock::now();
-        let g1 = register_tick(key, docked, 815, t0).expect("first tick arms");
-        assert_eq!(register_tick(key, floating, 900, t0), None);
-        let g2 = register_tick(key, floating, 295, t0).expect("earlier deadline replaces pending");
+        assert_eq!(register_tick(key, docked, 815, t0, false), None);
+        let g1 = register_tick(key, docked, 815, t0, true).expect("first tick arms");
+        assert_eq!(register_tick(key, floating, 900, t0, true), None);
+        let g2 =
+            register_tick(key, floating, 295, t0, true).expect("earlier deadline replaces pending");
         assert_ne!(g1, g2);
         assert_eq!(finish_tick(key, g1), None);
         assert_eq!(finish_tick(key, g2), Some(floating));

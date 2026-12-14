@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -34,6 +35,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +52,7 @@ import com.ardia.android.ArdiaRustApp
 import com.ardia.android.Launch
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.Surface
+import com.ardia.android.browse.selected
 import com.ardia.android.reading.ReadingOverlays
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.theme.ArdiaRustTheme
@@ -112,8 +115,15 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val synced = syncedLook(browser)
     val surface by browser.surface.collectAsState()
     val incognito by browser.incognito.collectAsState()
-    val selected by browser.selectedTab.collectAsState()
-    val page by browser.shownPage.collectAsState()
+    val snapshot by browser.snapshot.collectAsState()
+    val selected = snapshot.selected()
+    var previousSurface by remember(browser) { mutableStateOf(surface) }
+    SideEffect { previousSurface = surface }
+    val deckPick = remember(browser, surface, snapshot.selectedId) {
+        if (previousSurface == Surface.Deck && surface == Surface.Browsing) selected else null
+    }
+    val shownPage by browser.shownPage.collectAsState()
+    val page = shownPage?.takeIf { surface != Surface.Browsing || it.id == snapshot.selectedId }
     val search by browser.search.collectAsState()
     val searchProgress = remember(search?.serial) { Animatable(0f) }
     val library by browser.library.collectAsState()
@@ -159,15 +169,24 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         }
         SystemBarInk(lightIcons = under?.let { it.luminance() < 0.5f } ?: dark)
         Box(Modifier.fillMaxSize().background(scheme.surface).then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
+            val reduceMotion = LocalReduceMotion.current
             AnimatedContent(
                 targetState = surface,
                 modifier = if (browsing && peek != null) Modifier.clearAndSetSemantics {} else Modifier,
-                transitionSpec = { fadeIn(tween(150, easing = EmphasizedDecelerate)) togetherWith fadeOut(tween(100, easing = EmphasizedAccelerate)) },
+                transitionSpec = {
+                    if (initialState == Surface.Deck && targetState == Surface.Browsing && !reduceMotion) {
+                        (fadeIn(tween(140, easing = EmphasizedDecelerate)) +
+                            scaleIn(tween(200, easing = EmphasizedDecelerate), initialScale = 0.97f)) togetherWith
+                            fadeOut(tween(80, delayMillis = 100))
+                    } else {
+                        fadeIn(tween(150, easing = EmphasizedDecelerate)) togetherWith fadeOut(tween(100, easing = EmphasizedAccelerate))
+                    }
+                },
                 label = "surface",
             ) { shown ->
                 when (shown) {
-                    Surface.Browsing -> BrowsingSurface(browser, page, miniPlayer)
-                    Surface.Deck -> TabDeck(browser)
+                    Surface.Browsing -> BrowsingSurface(browser, page, miniPlayer, deckPick)
+                    Surface.Deck -> TabDeck(browser, exiting = surface == Surface.Browsing)
                     Surface.Start -> StartScreen(browser, searchProgress.asState())
                 }
             }

@@ -5,6 +5,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.key
+import com.ardia.mobile.Tab
+import com.ardia.android.browse.selected
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,11 +77,11 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 @Composable
-fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
+fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckPick: Tab?) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val snapshot by browser.snapshot.collectAsState()
-    val selected by browser.selectedTab.collectAsState()
+    val selected = snapshot.selected()
     val pictureRevision by browser.pictures.revision.collectAsState()
     val reduceMotion = LocalReduceMotion.current
     val pager = rememberTabSwipeController()
@@ -202,6 +207,18 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
                 )
             }
         }
+        if (deckPick != null && snapshot.selectedId == deckPick.id) {
+            val cover = remember(deckPick) { Animatable(1f) }
+            LaunchedEffect(deckPick, page) {
+                if (page?.id == deckPick.id) {
+                    awaitWebViewDrawn(page)
+                    cover.animateTo(0f, tween(if (reduceMotion) 0 else 100))
+                }
+            }
+            if (cover.value > 0f) {
+                TabSwipeCard(browser, deckPick, pictureRevision, Modifier.graphicsLayer { alpha = cover.value })
+            }
+        }
         BrowsingBar(browser, page, miniPlayer, pager)
     }
 }
@@ -217,7 +234,7 @@ fun PageLayer(browser: Browser, page: Page?) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 val settings by browser.store.settingValues.collectAsState()
                 val swipe = swipeModeOf((settings[SettingKey.SWIPE_NAVIGATION] as? SettingValue.Text)?.v1)
-                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showDeck)
+                if (page != null) key(page.id) { PinchPageHost(page, browser.reading, swipe, browser::showDeck) }
             }
         }
     }
@@ -304,9 +321,8 @@ fun browsingBarPresentation(
 
 @Composable
 fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager: TabSwipeController? = null) {
-    val selected by browser.selectedTab.collectAsState()
-    val tab = selected ?: return
     val snapshot by browser.snapshot.collectAsState()
+    val tab = snapshot.selected() ?: return
     val settings by browser.store.settingValues.collectAsState()
     val finding by browser.finding.collectAsState()
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)

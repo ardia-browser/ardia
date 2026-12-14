@@ -217,7 +217,7 @@ data class TabGridGeometry(val columns: Int, val columnWidth: Float, val faceHei
 }
 
 @Composable
-fun TabDeck(browser: Browser) {
+fun TabDeck(browser: Browser, exiting: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val incognito by browser.incognito.collectAsState()
     val snapshot by browser.snapshot.collectAsState()
@@ -227,7 +227,14 @@ fun TabDeck(browser: Browser) {
     var query by remember(incognito) { mutableStateOf("") }
     val allGroups by browser.store.groups.collectAsState()
     var naming by remember { mutableStateOf<GroupNaming?>(null) }
-    val all = remember(snapshot, incognito) { browser.visibleTabs(incognito) }
+    var lastDeck by remember { mutableStateOf<Pair<List<Tab>, String?>?>(null) }
+    val (all, selectedId) = if (exiting && lastDeck != null) {
+        requireNotNull(lastDeck)
+    } else {
+        val current = remember(snapshot, incognito) { browser.visibleTabs(incognito) to snapshot.selectedId }
+        androidx.compose.runtime.SideEffect { lastDeck = current }
+        current
+    }
     val ordered = remember(all, grid) { if (grid) all.sortedBy { it.position } else all }
     val groups = remember(ordered, allGroups) { TabGroupLayout.scoped(allGroups, ordered.map { it.id }) }
     val slots = remember(ordered, groups, query) { TabGroupLayout.deck(ordered, groups, query) }
@@ -258,7 +265,7 @@ fun TabDeck(browser: Browser) {
                     browser = browser,
                     tabs = tabs,
                     g = remember(maxWidth, maxHeight) { TabGridGeometry.of(maxWidth.value, maxHeight.value) },
-                    selectedId = snapshot.selectedId,
+                    selectedId = selectedId,
                     pictureRevision = pictureRevision,
                     incognito = incognito,
                     top = status + Bar.topAppBar + (TabGridGeometry.BELOW_HEADER - TabGridGeometry.TOP_FADE).dp,
@@ -268,7 +275,7 @@ fun TabDeck(browser: Browser) {
                     onNewGroup = onNewGroup,
                 )
             } else {
-                DeckCards(browser, tabs, geometry, snapshot.selectedId, pictureRevision, groups, groupNames, onNewGroup)
+                DeckCards(browser, tabs, geometry, selectedId, pictureRevision, groups, groupNames, onNewGroup)
             }
         }
         DeckTopBar(browser, incognito, groups, ordered.map { it.id }) { group -> naming = GroupNaming.Rename(group.id, group.name) }

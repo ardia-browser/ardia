@@ -186,3 +186,30 @@ fn a_corrupt_snapshot_or_journal_is_reported_never_trusted() {
         SyncEngine::prepare_fresh(store.as_ref(), device, &[]).unwrap();
     }
 }
+
+#[test]
+fn a_small_read_budget_still_reads_one_file_per_pass_and_defers_the_rest() {
+    let keys = keys(7);
+    let folder = MemoryFolder::new();
+    let dir = format!("{}/{}", keys.chain_tag(), keys.scope_tag("app"));
+    for name in ['b', 'c'] {
+        folder.put(&format!("{dir}/g{name:a>25}.nns"), &[7u8; 30], 0, true);
+    }
+    let cancel = CancelToken::new();
+    let limits = Limits {
+        max_file_bytes: 100,
+        max_read_bytes: 20,
+    };
+    let listing = Vault {
+        folder: &folder,
+        keys: &keys,
+        cancel: &cancel,
+        limits,
+        now: 0,
+    }
+    .read("app", &[])
+    .unwrap()
+    .listing;
+    assert_eq!(listing.damaged.len(), 1);
+    assert_eq!(listing.pending.len(), 1);
+}

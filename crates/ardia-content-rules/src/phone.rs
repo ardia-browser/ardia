@@ -10,6 +10,7 @@ use crate::user_filters;
 
 pub const PHONE_PREFIX: &str = "ardia-phone-";
 pub const LONGEST_LIST_TEXT: usize = 16 * 1024 * 1024;
+pub const LONGEST_FILTER_TEXT_TOTAL: usize = 32 * 1024 * 1024;
 pub const LONGEST_INFLATED: u64 = 128 * 1024 * 1024;
 pub const MOST_LISTS: usize = 64;
 pub const LONGEST_LIST_ID: usize = 64;
@@ -55,6 +56,7 @@ pub struct Built {
 struct Loaded {
     lines: String,
     blocks: Vec<NetworkRule>,
+    own_allows: Vec<NetworkRule>,
 }
 
 #[must_use]
@@ -100,6 +102,7 @@ fn load(
     bundled_dir: Option<&Path>,
     list: &PhoneList,
     allows: &mut Vec<NetworkRule>,
+    filter_budget: &mut usize,
 ) -> Result<Loaded, ListProblem> {
     match &list.text {
         ListText::Bundled => {
@@ -117,21 +120,23 @@ fn load(
             Ok(Loaded {
                 lines,
                 blocks: Vec::new(),
+                own_allows: Vec::new(),
             })
         }
         ListText::Filters(text) => {
-            if text.len() > LONGEST_LIST_TEXT {
+            if text.len() > LONGEST_LIST_TEXT || text.len() > *filter_budget {
                 return Err(ListProblem::TooLarge);
             }
+            *filter_budget -= text.len();
             let parsed = user_filters::parse(text);
-            let (exceptions, blocks): (Vec<NetworkRule>, Vec<NetworkRule>) = parsed
+            let (own_allows, blocks): (Vec<NetworkRule>, Vec<NetworkRule>) = parsed
                 .network_rules(&std::collections::BTreeSet::new())
                 .into_iter()
                 .partition(|rule| rule.exception);
-            allows.extend(exceptions);
             Ok(Loaded {
                 lines: String::new(),
                 blocks,
+                own_allows,
             })
         }
     }
@@ -161,14 +166,16 @@ pub fn build(bundled_dir: Option<&Path>, lists: &[PhoneList]) -> Built {
     }
     let mut allows = Vec::new();
     let mut loaded = Vec::new();
+    let mut filter_budget = LONGEST_FILTER_TEXT_TOTAL;
     for (id, list) in wanted {
-        match load(bundled_dir, list, &mut allows) {
+        match load(bundled_dir, list, &mut allows, &mut filter_budget) {
             Ok(list) => loaded.push((id, list)),
             Err(problem) => built.skipped.push((id.to_owned(), problem)),
         }
     }
     for (id, list) in loaded {
         let mut extra = list.blocks;
+        extra.extend(list.own_allows);
         extra.extend(allows.iter().cloned());
         let texts = if list.lines.is_empty() {
             Vec::new()
@@ -271,6 +278,51 @@ mod tests {
                 .unwrap()
                 .version,
             ads[0].version
+        );
+    }
+
+    #[test]
+    fn a_subscribed_lists_exceptions_only_unblock_inside_that_list() {
+        let dir = tempfile::tempdir().unwrap();
+        write_rules(dir.path(), "ads", &format!("b1\t{}\n", rule("block", 1)));
+        let filters = |id: &str, text: &str| PhoneList {
+            id: id.to_owned(),
+            text: ListText::Filters(text.to_owned()),
+        };
+        let lists = [
+            bundled("ads"),
+            filters("hostile", "||tracker.example^\n@@||ads.example^\n@@*\n"),
+            filters("mine", "||other.example^\n"),
+        ];
+        let built = build(Some(dir.path()), &lists);
+        let exceptions = |id: &str| {
+            built
+                .chunks
+                .iter()
+                .filter(|c| c.list_id == id)
+                .map(|c| c.json.replace(packer::IGNORE_TOP_DOCUMENTS, ""))
+                .collect::<String>()
+                .matches("ignore-previous-rules")
+                .count()
+        };
+        assert_eq!(exceptions("hostile"), 2);
+        assert_eq!(exceptions("ads"), 0);
+        assert_eq!(exceptions("mine"), 0);
+    }
+
+    #[test]
+    fn subscribed_filter_text_is_capped_across_every_list() {
+        let piece = "||a.example^\n".repeat(LONGEST_LIST_TEXT / 13);
+        let lists: Vec<PhoneList> = (0..3)
+            .map(|n| PhoneList {
+                id: format!("big{n}"),
+                text: ListText::Filters(piece.clone()),
+            })
+            .collect();
+        let built = build(None, &lists);
+        assert_eq!(
+            built.skipped,
+            vec![("big2".to_owned(), ListProblem::TooLarge)]
         );
     }
 

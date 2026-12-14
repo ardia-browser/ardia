@@ -26,6 +26,8 @@ pub enum StoreError {
     OutboxFull { limit: u64 },
     #[error("the store is closed")]
     Closed,
+    #[error("a store step panicked")]
+    Panicked,
 }
 
 pub type StoreResult<T> = Result<T, StoreError>;

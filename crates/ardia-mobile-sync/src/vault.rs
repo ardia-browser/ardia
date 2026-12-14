@@ -11,6 +11,13 @@ pub struct Limits {
     pub max_read_bytes: u64,
 }
 
+impl Limits {
+    pub const PHONE: Limits = Limits {
+        max_file_bytes: 64 * 1024 * 1024,
+        max_read_bytes: 24 * 1024 * 1024,
+    };
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Limits {
@@ -83,6 +90,7 @@ impl Vault<'_> {
         let known: HashSet<&str> = known.iter().map(String::as_str).collect();
         let mut present: HashSet<String> = HashSet::new();
         let mut budget = self.limits.max_read_bytes;
+        let mut read_any = false;
         let listing = &mut out.listing;
         for entry in entries.iter().filter(|e| !e.directory) {
             match classify(&entry.name) {
@@ -115,7 +123,7 @@ impl Vault<'_> {
                         listing.damaged.push((id, age()));
                         continue;
                     }
-                    if entry.size > budget {
+                    if read_any && entry.size > budget {
                         listing.pending.push(id);
                         continue;
                     }
@@ -125,6 +133,7 @@ impl Vault<'_> {
                     }
                     match self.folder.read(&path, self.limits.max_file_bytes) {
                         Ok(sealed) => {
+                            read_any = true;
                             budget = budget.saturating_sub(sealed.len() as u64);
                             match self.keys.open(&sealed, &scope_tag, &id) {
                                 Ok(plain) => listing

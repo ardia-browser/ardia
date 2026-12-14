@@ -1,0 +1,156 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use rusqlite::Connection;
+
+use super::{MOST_PENDING_STEPS, OnError, Writer};
+use crate::db::{Database, needs_check};
+use crate::error::StoreError;
+
+fn connection(path: &Path) -> Connection {
+    let conn = Connection::open(path).unwrap();
+    conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS t (v INTEGER NOT NULL)",
+    )
+    .unwrap();
+    conn
+}
+
+fn recorder() -> (OnError, Arc<Mutex<Vec<StoreError>>>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    (
+        Arc::new(move |error: &StoreError| sink.lock().push(error.clone())),
+        seen,
+    )
+}
+
+fn insert(writer: &Writer, value: i64) {
+    writer
+        .enqueue(move |tx| {
+            tx.execute("INSERT INTO t (v) VALUES (?1)", [value])?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn values(path: &Path) -> Vec<i64> {
+    let conn = Connection::open(path).unwrap();
+    let mut statement = conn.prepare("SELECT v FROM t ORDER BY rowid").unwrap();
+    statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn a_step_that_always_fails_is_dropped_and_reported_and_later_writes_still_land() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w.sqlite");
+    let (on_error, seen) = recorder();
+    let writer = Writer::spawn(connection(&path), on_error).unwrap();
+    insert(&writer, 1);
+    writer
+        .enqueue(|_| Err(StoreError::Invalid("poison")))
+        .unwrap();
+    insert(&writer, 2);
+    assert_eq!(writer.flush(), Err(StoreError::Invalid("poison")));
+    insert(&writer, 3);
+    writer.flush().unwrap();
+    writer.close().unwrap();
+    assert_eq!(values(&path), [1, 2, 3]);
+    assert!(seen.lock().contains(&StoreError::Invalid("poison")));
+}
+
+#[test]
+fn a_panicking_step_or_job_is_reported_and_the_writer_keeps_working() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w.sqlite");
+    let (on_error, seen) = recorder();
+    let writer = Writer::spawn(connection(&path), on_error).unwrap();
+    insert(&writer, 1);
+    writer.enqueue(|_| panic!("step")).unwrap();
+    assert_eq!(writer.flush(), Err(StoreError::Panicked));
+    let answer: Result<(), StoreError> = writer.call(|_| panic!("job"));
+    assert_eq!(answer, Err(StoreError::Panicked));
+    writer.post(|_| panic!("posted"));
+    insert(&writer, 2);
+    writer.flush().unwrap();
+    assert!(!writer.is_closed());
+    writer.close().unwrap();
+    assert_eq!(values(&path), [1, 2]);
+    assert!(
+        seen.lock()
+            .iter()
+            .filter(|e| **e == StoreError::Panicked)
+            .count()
+            >= 2
+    );
+}
+
+#[test]
+fn writes_made_while_the_database_is_busy_wait_and_land_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w.sqlite");
+    let (on_error, seen) = recorder();
+    let writer = Writer::spawn(connection(&path), on_error).unwrap();
+    let holder = connection(&path);
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    insert(&writer, 1);
+    let later: Result<i64, StoreError> = writer.call(|conn| {
+        conn.execute("INSERT INTO t (v) VALUES (2)", [])?;
+        Ok(1)
+    });
+    assert_eq!(later, Err(StoreError::Busy));
+    assert_eq!(writer.flush(), Err(StoreError::Busy));
+    holder.execute_batch("COMMIT").unwrap();
+    insert(&writer, 3);
+    writer.flush().unwrap();
+    writer.close().unwrap();
+    assert_eq!(values(&path), [1, 3]);
+    assert_eq!(seen.lock().first(), Some(&StoreError::Busy));
+}
+
+#[test]
+fn a_long_outage_keeps_the_newest_writes_up_to_the_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w.sqlite");
+    let (on_error, seen) = recorder();
+    let writer = Writer::spawn(connection(&path), on_error).unwrap();
+    let holder = connection(&path);
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let total = i64::try_from(MOST_PENDING_STEPS).unwrap() + 10;
+    for value in 0..total {
+        insert(&writer, value);
+    }
+    let _ = writer.flush();
+    holder.execute_batch("COMMIT").unwrap();
+    writer.flush().unwrap();
+    writer.close().unwrap();
+    let kept = values(&path);
+    let newest: Vec<i64> = (total - i64::try_from(MOST_PENDING_STEPS).unwrap()..total).collect();
+    assert_eq!(kept, newest);
+    assert!(seen.lock().contains(&StoreError::Full));
+}
+
+#[test]
+fn corruption_found_while_running_stops_writes_and_marks_the_file_for_a_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w.sqlite");
+    let (on_error, seen) = recorder();
+    let db = Database::open(&path, false, on_error.clone()).unwrap();
+    db.writer().enqueue(|_| Err(StoreError::Corrupt)).unwrap();
+    assert_eq!(db.writer().flush(), Err(StoreError::Corrupt));
+    assert!(db.writer().is_closed());
+    assert_eq!(db.write(|_| Ok(())), Err(StoreError::Corrupt));
+    assert!(needs_check(&path));
+    assert!(seen.lock().contains(&StoreError::Corrupt));
+    let _ = db.close();
+    drop(db);
+    let reopened = Database::open(&path, false, on_error).unwrap();
+    assert!(!needs_check(&path));
+    reopened.close().unwrap();
+}

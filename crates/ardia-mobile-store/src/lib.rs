@@ -188,7 +188,7 @@ fn check_id(id: &str) -> StoreResult<()> {
 }
 
 fn check_url(url: &str) -> StoreResult<()> {
-    if !url.is_empty() && is_clean_url(url) {
+    if tabs::is_syncable_url(url) && is_clean_url(url) {
         Ok(())
     } else {
         Err(StoreError::Invalid("url"))

@@ -47,6 +47,14 @@ impl Fade {
         !still && !self.span.is_zero() && now.saturating_duration_since(self.started) < self.span
     }
 
+    fn remaining(&self, now: Instant, still: bool) -> Duration {
+        if self.running(now, still) {
+            self.span - now.saturating_duration_since(self.started)
+        } else {
+            Duration::ZERO
+        }
+    }
+
     fn retarget(from: f32, to: f32, now: Instant, still: bool) -> Self {
         let distance = (to - from).abs();
         let ms = if still || distance < 1e-4 {
@@ -277,7 +285,20 @@ fn fade_out_later(key: String, window: &mut Window, cx: &mut App) {
     if wait.is_zero() {
         return;
     }
-    crate::sidebar::hover_card::refresh_after(window, cx, wait, move |_| {
+    let fading = key.clone();
+    let fade_left = move |now, still| {
+        with(&fading, |s| match s.fade {
+            Some(fade)
+                if s.leaving
+                    .as_ref()
+                    .is_some_and(|card| card.generation == generation) =>
+            {
+                fade.remaining(now, still)
+            }
+            _ => Duration::ZERO,
+        })
+    };
+    crate::sidebar::hover_card::refresh_once_faded(window, cx, wait, fade_left, move |_| {
         with(&key, |s| {
             let done = s
                 .leaving

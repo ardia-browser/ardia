@@ -7,7 +7,7 @@ use gpui::{
     point, px,
 };
 
-use super::support::{Browser, swipe_event};
+use super::support::{Browser, SteppedClock, swipe_event};
 use crate::msg::Msg;
 use crate::popovers::closing::SitePanelMotion;
 use crate::popovers::toast::{ToastHold, ToastStack, toast_pose_now};
@@ -268,6 +268,94 @@ fn strip_hover_fade_in_interrupted_by_press_never_jumps_to_full_opacity(cx: &mut
     assert!(
         next < after,
         "interrupted strip fade-out must decrease: {after} -> {next}"
+    );
+}
+
+fn step_both_clocks(cx: &mut TestAppContext, browser: &Browser, millis: u64) {
+    crate::sidebar::motion_clock::advance(Duration::from_millis(millis));
+    step_ms(cx, browser, millis);
+}
+
+fn fade_out_waits_for_the_motion_clock(
+    cx: &mut TestAppContext,
+    browser: &Browser,
+    leave: impl FnOnce(&mut gpui::Window, &mut gpui::App),
+    leaving: impl Fn() -> bool,
+) {
+    let fade = ardia_theme::motion::HOVER_CARD_FADE_MS;
+    step_both_clocks(cx, browser, fade + 40);
+    browser
+        .handle
+        .update(cx, |_, window, cx| leave(window, cx))
+        .expect("window open");
+    assert!(leaving(), "the card starts fading out");
+    step_ms(cx, browser, fade + 50);
+    assert!(
+        leaving(),
+        "executor-only time leaves the card fading while the motion clock holds"
+    );
+    step_both_clocks(cx, browser, fade);
+    assert!(
+        !leaving(),
+        "the card leaves once the motion clock finishes its fade"
+    );
+}
+
+#[gpui::test]
+fn a_dismissed_hover_card_leaves_only_once_the_motion_clock_finishes_its_fade(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://example.org/");
+    browser.new_tab(cx, "https://example.net/");
+    browser.settle_rows(cx);
+    hover_row_until_card(&browser, cx, &tab);
+    let key = browser.window.as_str().to_owned();
+    fade_out_waits_for_the_motion_clock(
+        cx,
+        &browser,
+        |window, cx| hover_card::dismiss(&key, window, cx),
+        || hover_card::presents(&key, &tab) && hover_card::has_overlay(&key),
+    );
+}
+
+#[gpui::test]
+fn a_pressed_strip_hover_card_leaves_only_once_the_motion_clock_finishes_its_fade(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    browser.new_tab(cx, "https://a.test/");
+    let other = browser.new_tab(cx, "https://b.test/");
+    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.keys(cx, "shift-cmd-s");
+    browser.settle_strip(cx);
+    let chip_selector: &'static str =
+        Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
+    let chip = browser.bounds(cx, chip_selector).expect("the chip");
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(
+        chip.center() + point(px(1.), px(0.)),
+        None,
+        Modifiers::none(),
+    );
+    visual.run_until_parked();
+    let mut waited = 0;
+    while browser.bounds(cx, "strip-hover-card").is_none() {
+        assert!(waited < 2000, "strip hover card opens");
+        step_both_clocks(cx, &browser, 10);
+        waited += 10;
+    }
+    let key = browser.window.as_str().to_owned();
+    fade_out_waits_for_the_motion_clock(
+        cx,
+        &browser,
+        |window, cx| strip_hover::chip_pressed(&key, &other, window, cx),
+        || strip_hover::with(&key, |s| s.leaving.is_some()),
     );
 }
 

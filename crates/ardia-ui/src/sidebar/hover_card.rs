@@ -66,6 +66,14 @@ impl Fade {
         !still && !self.span.is_zero() && now.saturating_duration_since(self.started) < self.span
     }
 
+    fn remaining(&self, now: Instant, still: bool) -> Duration {
+        if self.running(now, still) {
+            self.span - now.saturating_duration_since(self.started)
+        } else {
+            Duration::ZERO
+        }
+    }
+
     fn retarget(from: f32, to: f32, now: Instant, still: bool) -> Self {
         let distance = (to - from).abs();
         let ms = if still || distance < 1e-4 {
@@ -236,6 +244,37 @@ pub(crate) fn refresh_after(
         .detach();
 }
 
+pub(crate) fn refresh_once_faded(
+    window: &mut Window,
+    cx: &mut App,
+    wait: Duration,
+    fade_left: impl Fn(Instant, bool) -> Duration + 'static,
+    then: impl FnOnce(&App) -> bool + 'static,
+) {
+    window
+        .spawn(cx, async move |cx| {
+            let mut wait = wait;
+            while !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
+                let Ok(left) = cx.update(|_, cx| {
+                    fade_left(
+                        crate::sidebar::motion_clock::now_in(cx),
+                        crate::sidebar::motion_clock::still(),
+                    )
+                }) else {
+                    return;
+                };
+                wait = left;
+            }
+            let _ = cx.update(|window, cx| {
+                if then(cx) {
+                    window.refresh();
+                }
+            });
+        })
+        .detach();
+}
+
 fn interrupt_state(window_key: &str) -> (bool, Option<LeaveHook>) {
     crate::media::volume::release_under(&mini_owner(window_key));
     let had = with_state(window_key, |s| {
@@ -345,7 +384,16 @@ pub fn dismiss(window_key: &str, window: &mut Window, cx: &mut App) {
     if wait.is_zero() {
         return;
     }
-    refresh_after(window, cx, wait, move |_| {
+    let fading = key.clone();
+    let fade_left = move |now, still| {
+        with_state(&fading, |s| match s.fade {
+            Some(fade) if s.leaving.is_some() && s.leave_generation == leave => {
+                fade.remaining(now, still)
+            }
+            _ => Duration::ZERO,
+        })
+    };
+    refresh_once_faded(window, cx, wait, fade_left, move |_| {
         with_state(&key, |s| {
             if s.leave_generation == leave {
                 s.leaving = None;

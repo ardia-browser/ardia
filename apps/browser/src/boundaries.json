@@ -3931,6 +3931,23 @@
         "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
       ],
       "detected": false
+    },
+    {
+      "id": "rust-webkit-site-data:drm-storage-isolation",
+      "source": "page",
+      "guard": "Cross-engine localStorage carry bounds page-owned key and value classification before parsing (MAX_KEY_BYTES = 128, MAX_JSON_BYTES = 64 KiB, MAX_PLAIN_BYTES = 128, MAX_JSON_DEPTH = 8, MAX_JSON_NODES = 256) via UniqueJson, rejecting duplicate JSON object keys and malformed/truncated payloads while withholding over-budget dedicated DRM capability keys without authorizing deletion. Classification enforces closed-vocabulary keys and values with unconditional auth, preference, and free-text vetoes (restricting metadata strings to numeric/semver/ISO-8601 values and allowing only empty EME label strings inside DRM configs), tracks per-vendor support and rejection so rejected probes, opt-out/disabled flags, FairPlay-capable entries, and negative scheme-only entries never authorize WebKit cleanup, withholds conflicting duplicate encodings, and preserves untouched ordinary baselines. Foreign-engine DRM cleanup runs only in WebKit JS via exact-match removeIf and replaceIf, recording landed replacements and missing-key tombstones per key across timely and expired completions, priming pending_webkit_scrub on site-gate watch startup, keeping unreadable WebKit origins retryable in both normal and WebKit-only carries, and preventing reverse carries from deleting suppressed Chromium entries; Chromium never receives unguarded foreign-DRM deletes.",
+      "checks": [
+        "crates/ardia-webkit/src/site_data/media_storage.rs#pub const MAX_KEY_BYTES",
+        "crates/ardia-webkit/src/site_data/media_storage.rs#pub const MAX_JSON_BYTES",
+        "crates/ardia-webkit/src/site_data/media_storage.rs#pub(super) fn is_allowed_nested_key(",
+        "crates/ardia-webkit/src/site_data/media_storage.rs#fn seal_vendor_node(",
+        "crates/ardia-webkit/src/site_data/storage_merge.rs#pub fn dedup_storage_entries(",
+        "crates/ardia-webkit/src/site_data/storage_merge.rs#pub fn webkit_write_script(",
+        "crates/ardia-webkit/src/site_data/storage_merge.rs#ordinary_source_replaces_stale_webkit_drm_cache_and_beats_native_cache_when_newer",
+        "crates/ardia-webkit/src/site_data/storage_merge.rs#json_and_plain_bounds_and_duplicate_keys_fail_closed",
+        "crates/ardia-app/src/webkit/site_data.rs#chromium_never_runs_unguarded_drm_deletes_and_webkit_replace_if_guards_concurrent_writes"
+      ],
+      "detected": false
     }
   ]
 }

@@ -527,7 +527,11 @@ impl AppCoordinator {
     }
 
     pub(crate) fn sync_site_data_watch(&self) {
-        site_gate::set_watching(self.offers_webkit() && self.carries_site_data_in_background());
+        let watching = self.offers_webkit() && self.carries_site_data_in_background();
+        site_gate::set_watching(watching);
+        if watching {
+            with_ledger(self.config().data_dir.as_deref(), |_| {});
+        }
         let first = with_sync(|sync| !std::mem::replace(&mut sync.hooked, true));
         if !first {
             return;

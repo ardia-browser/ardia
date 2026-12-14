@@ -159,6 +159,7 @@ pub fn needs_webkit_preflight(
                     .storage
                     .get(origin)
                     .is_some_and(|saved| !saved.is_empty())
+                || ledger.pending_webkit_scrub.contains(origin)
         })
 }
 

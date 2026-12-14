@@ -3,8 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use ardia_state::model::PageEngine;
 
 use super::{
-    Base, PageCookie, StorageItems, bare_domain, cookie_expiry_minute, cookie_fingerprint,
-    cookie_map, covered_by, storage_fingerprint, storage_map,
+    Base, PageCookie, bare_domain, cookie_expiry_minute, cookie_fingerprint, cookie_map, covered_by,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -241,24 +240,4 @@ pub fn merge_into<T: Clone>(
         }
     }
     merged
-}
-
-pub fn merge_site_storage(
-    source: &StorageItems,
-    dest: &StorageItems,
-    base: &Base,
-    wins: bool,
-    to: PageEngine,
-    webkit_can_drop: bool,
-) -> Merged<String> {
-    merge_into(
-        &storage_map(source),
-        &storage_map(dest),
-        base,
-        |value| storage_fingerprint(value),
-        |_, _| wins,
-        |_| false,
-        |_| to == PageEngine::Webkit || webkit_can_drop,
-        |_| to == PageEngine::Chromium || webkit_can_drop,
-    )
 }

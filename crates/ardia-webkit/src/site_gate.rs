@@ -62,7 +62,9 @@ pub fn private_profile(profile: &str) -> bool {
 }
 
 pub fn gate_origin(profile: &str, url: &str, current: Option<&str>) -> Option<String> {
-    gate_origin_when(watching(), profile, url, current)
+    let pending = origin_of(url)
+        .is_some_and(|origin| crate::site_data::has_pending_webkit_scrub(profile, &origin));
+    gate_origin_with_pending(watching(), profile, url, current, pending)
 }
 
 pub fn gate_origin_when(
@@ -71,11 +73,22 @@ pub fn gate_origin_when(
     url: &str,
     current: Option<&str>,
 ) -> Option<String> {
+    gate_origin_with_pending(watching, profile, url, current, false)
+}
+
+fn gate_origin_with_pending(
+    watching: bool,
+    profile: &str,
+    url: &str,
+    current: Option<&str>,
+    pending_scrub: bool,
+) -> Option<String> {
     if !watching || private_profile(profile) {
         return None;
     }
     let origin = origin_of(url)?;
-    (Some(origin.as_str()) != current.and_then(origin_of).as_deref()).then_some(origin)
+    (pending_scrub || Some(origin.as_str()) != current.and_then(origin_of).as_deref())
+        .then_some(origin)
 }
 
 pub fn hold(
@@ -219,5 +232,36 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    #[test]
+    fn pending_webkit_scrub_gates_same_origin_reload_until_cleared() {
+        let origin = "https://reload-scrub.test";
+        let url = "https://reload-scrub.test/watch";
+        assert_eq!(
+            gate_origin_with_pending(true, "p-reload", url, Some(url), false),
+            None
+        );
+        assert_eq!(
+            gate_origin_with_pending(true, "p-reload", url, Some(url), true).as_deref(),
+            Some(origin)
+        );
+        assert_eq!(
+            gate_origin_with_pending(true, "p-reload@", url, Some(url), true),
+            None
+        );
+        let profile = "p-reload-sync";
+        crate::site_data::with_ledger(None, |ledger| {
+            ledger
+                .entry(profile.to_owned())
+                .or_default()
+                .pending_webkit_scrub
+                .insert(origin.to_owned());
+        });
+        assert!(crate::site_data::has_pending_webkit_scrub(profile, origin));
+        crate::site_data::with_ledger(None, |ledger| {
+            ledger.remove(profile);
+        });
+        assert!(!crate::site_data::has_pending_webkit_scrub(profile, origin));
     }
 }

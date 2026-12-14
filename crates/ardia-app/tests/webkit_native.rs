@@ -1215,7 +1215,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             origin.to_owned(),
             StorageChange {
                 set: vec![("s31".into(), "late".into())],
-                remove: Vec::new(),
+                ..StorageChange::default()
             },
         );
         let mut late = native::write(profile, epoch, vec![cookie], Vec::new(), storage, None);
@@ -1305,7 +1305,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             origin.to_owned(),
             StorageChange {
                 set: vec![("stale-storage".into(), "late".into())],
-                remove: Vec::new(),
+                ..StorageChange::default()
             },
         );
         let mut write = native::write(profile, epoch, Vec::new(), Vec::new(), storage, Some(still));
@@ -1325,6 +1325,176 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             after.is_some()
         );
         asked.get() >= 3 && after.is_some() && !landed
+    }
+
+    fn a_conditional_storage_write_guards_against_concurrent_changes(origin: &str) -> bool {
+        use ardia_app::webkit::site_data::{self, StorageChange, native};
+        struct CleanDrmCasProfile {
+            profile: &'static str,
+            origin: String,
+            cleaned: bool,
+        }
+        impl CleanDrmCasProfile {
+            fn run_cleanup(&mut self) -> bool {
+                self.cleaned = true;
+                let mut clear = std::collections::BTreeMap::new();
+                clear.insert(
+                    self.origin.clone(),
+                    StorageChange {
+                        remove: vec![
+                            "encryption".into(),
+                            "changed_drm".into(),
+                            "playerState".into(),
+                            "changed_state".into(),
+                            "signed_out_state".into(),
+                        ],
+                        ..StorageChange::default()
+                    },
+                );
+                let epoch = site_data::clear_epoch(self.profile);
+                let mut clean =
+                    native::write(self.profile, epoch, Vec::new(), Vec::new(), clear, None);
+                let ok = poll_ready(&mut clean, 10)
+                    .flatten()
+                    .is_some_and(|w| w.storage_origins.contains(&self.origin));
+                native::close(self.profile);
+                ok
+            }
+        }
+        impl Drop for CleanDrmCasProfile {
+            fn drop(&mut self) {
+                if !self.cleaned {
+                    let _ = self.run_cleanup();
+                }
+            }
+        }
+        let profile = "native-test-drm-cas";
+        native::close(profile);
+        let mut cleanup = CleanDrmCasProfile {
+            profile,
+            origin: origin.to_owned(),
+            cleaned: false,
+        };
+        let epoch = site_data::clear_epoch(profile);
+        let widevine = r#"{"value":{"encryption":["widevine"]}}"#;
+        let stale_state = r#"{"drm":"widevine"}"#;
+        let auth_state = r#"{"sid":"session-1"}"#;
+        let mut seed = std::collections::BTreeMap::new();
+        seed.insert(
+            origin.to_owned(),
+            StorageChange {
+                set: vec![
+                    ("encryption".into(), widevine.into()),
+                    ("changed_drm".into(), "AES-GCM".into()),
+                    ("playerState".into(), stale_state.into()),
+                    ("changed_state".into(), r#"{"sid":"newer"}"#.into()),
+                ],
+                ..StorageChange::default()
+            },
+        );
+        let mut seeded = native::write(profile, epoch, Vec::new(), Vec::new(), seed, None);
+        let seeded_ok = poll_ready(&mut seeded, 10)
+            .flatten()
+            .is_some_and(|w| w.storage == 4 && w.storage_origins.contains(origin));
+
+        let mut partial = std::collections::BTreeMap::new();
+        partial.insert(
+            origin.to_owned(),
+            StorageChange {
+                remove_if: vec![
+                    ("encryption".into(), widevine.into()),
+                    ("already_gone".into(), widevine.into()),
+                    ("changed_drm".into(), widevine.into()),
+                ],
+                replace_if: vec![
+                    ("playerState".into(), stale_state.into(), auth_state.into()),
+                    (
+                        "changed_state".into(),
+                        stale_state.into(),
+                        auth_state.into(),
+                    ),
+                ],
+                ..StorageChange::default()
+            },
+        );
+        let mut partial_write =
+            native::write(profile, epoch, Vec::new(), Vec::new(), partial, None);
+        let partial_res = poll_ready(&mut partial_write, 10).flatten();
+        let partial_ok = partial_res.as_ref().is_some_and(|w| {
+            w.storage == 2 && w.foreign_drm_removed == 2 && !w.storage_origins.contains(origin)
+        });
+
+        let mut check = native::read(profile, &[], &[origin.to_owned()]);
+        let after = poll_ready(&mut check, 10).flatten();
+        let values: std::collections::BTreeMap<String, String> = after
+            .and_then(|read| read.storage.get(origin).cloned().flatten())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let values_ok = !values.contains_key("encryption")
+            && values.get("changed_drm").map(String::as_str) == Some("AES-GCM")
+            && values.get("playerState").map(String::as_str) == Some(auth_state)
+            && values.get("changed_state").map(String::as_str) == Some(r#"{"sid":"newer"}"#);
+
+        let mut absent = std::collections::BTreeMap::new();
+        absent.insert(
+            origin.to_owned(),
+            StorageChange {
+                remove_if: vec![("already_gone".into(), widevine.into())],
+                ..StorageChange::default()
+            },
+        );
+        let mut absent_write = native::write(profile, epoch, Vec::new(), Vec::new(), absent, None);
+        let absent_ok = poll_ready(&mut absent_write, 10)
+            .flatten()
+            .is_some_and(|w| {
+                w.storage == 0 && w.foreign_drm_removed == 0 && w.storage_origins.contains(origin)
+            });
+
+        let mut missing_replace = std::collections::BTreeMap::new();
+        missing_replace.insert(
+            origin.to_owned(),
+            StorageChange {
+                replace_if: vec![(
+                    "signed_out_state".into(),
+                    stale_state.into(),
+                    auth_state.into(),
+                )],
+                ..StorageChange::default()
+            },
+        );
+        let mut missing_write = native::write(
+            profile,
+            epoch,
+            Vec::new(),
+            Vec::new(),
+            missing_replace,
+            None,
+        );
+        let missing_res = poll_ready(&mut missing_write, 10).flatten();
+        let missing_ok = missing_res.as_ref().is_some_and(|w| {
+            w.storage == 0
+                && w.foreign_drm_removed == 0
+                && !w.storage_origins.contains(origin)
+                && w.replace_missing
+                    .get(origin)
+                    .and_then(|m| m.get("signed_out_state"))
+                    == Some(&site_data::storage_fingerprint(auth_state))
+        });
+        let mut missing_check = native::read(profile, &[], &[origin.to_owned()]);
+        let still_absent = poll_ready(&mut missing_check, 10)
+            .flatten()
+            .and_then(|read| read.storage.get(origin).cloned().flatten())
+            .is_some_and(|items| items.iter().all(|(k, _)| k != "signed_out_state"));
+
+        let cleanup_ok = cleanup.run_cleanup();
+        seeded_ok
+            && partial_ok
+            && values_ok
+            && absent_ok
+            && missing_ok
+            && still_absent
+            && cleanup_ok
     }
 
     fn clipboard_guarded(web: &WKWebView) -> bool {
@@ -2061,6 +2231,10 @@ true"#,
         run.check(
             "a storage write whose move went stale while its reader loaded never runs",
             a_storage_write_whose_move_went_stale_while_loading_never_runs(&origin),
+        );
+        run.check(
+            "a conditional storage write guards against concurrent changes",
+            a_conditional_storage_write_guards_against_concurrent_changes(&origin),
         );
         page::flush_history();
         page::close(&cookie_tab);

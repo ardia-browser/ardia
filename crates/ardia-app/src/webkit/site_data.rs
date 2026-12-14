@@ -1,4 +1,6 @@
 pub use ardia_webkit::site_data::*;
+mod drm_isolation;
+mod drm_writes;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
@@ -587,8 +589,10 @@ struct CarryWrite {
     webkit_expiries: BTreeMap<String, i64>,
     cookies: Merged<PageCookie>,
     storage_merges: Vec<(String, Base, Merged<String>)>,
+    drm_plan: drm_isolation::DrmLedgerPlan,
     conflicts: u64,
     moved_page_values: u64,
+    skipped_media_storage: u64,
     writing: bool,
     present: Vec<PageCookie>,
     still: Option<StillWanted>,
@@ -1133,62 +1137,23 @@ impl AppCoordinator {
                     .count() as u64;
             }
         }
-        let mut stored = 0;
-        let mut landed = HashSet::new();
-        if let Some(dir) = dir {
-            for (origin, change) in storage.iter_mut() {
-                let _turn = if change.remove.is_empty() {
-                    None
-                } else {
-                    Some(enter_storage_write_lane(profile, origin).await)
-                };
-                if !allowed() {
-                    break;
-                }
-                if let Some(proof) = chromium_deletions.as_ref()
-                    && !change.remove.is_empty()
-                    && proof.read.storage.get(origin).is_none_or(|grant| {
-                        self.webkit_origins_with_checked_data(profile).get(origin) != Some(grant)
-                    })
-                {
-                    change.remove.clear();
-                    if let Some((_, before, merged)) =
-                        storage_merges.iter_mut().find(|(key, _, _)| key == origin)
-                    {
-                        for (key, _) in merged.drop.drain(..) {
-                            restore_base_key(before, &mut merged.base, &key);
-                        }
-                    }
-                }
-                if change.set.is_empty() && change.remove.is_empty() {
-                    landed.insert(origin.clone());
-                    continue;
-                }
-                let wanted = (change.set.len() + change.remove.len()) as u64;
-                let set = Value::Array(change.set.iter().map(|(k, v)| json!([k, v])).collect());
-                write.submitted.set(true);
-                let reply = Services::new(engine.as_ref(), &dir)
-                    .sites()
-                    .write_storage(origin, set, &change.remove)
-                    .await;
-                let reply = reply.ok();
-                let stopped = reply
-                    .as_ref()
-                    .and_then(|v| v.get("stoppedByClear").and_then(Value::as_bool))
-                    == Some(true);
-                let written = reply
-                    .and_then(|v| v.get("written").and_then(Value::as_u64))
-                    .unwrap_or(0);
-                stored += written;
-                if stopped {
-                    ardia_telemetry::counts::count("site_data_writes_stopped_by_engine_clear");
-                    break;
-                }
-                if written >= wanted {
-                    landed.insert(origin.clone());
-                }
-            }
-        }
+        let (stored, landed) = if let Some(dir) = dir {
+            self.write_chromium_storage(
+                drm_writes::ChromiumStorageWrite {
+                    engine: engine.as_ref(),
+                    dir: &dir,
+                    profile,
+                    storage,
+                    storage_merges,
+                    chromium_deletions: chromium_deletions.as_ref(),
+                    write,
+                },
+                allowed,
+            )
+            .await
+        } else {
+            (0, HashSet::new())
+        };
         Some((cookies, removed, stored, landed, same_site_kept, replaced))
     }
 
@@ -1472,8 +1437,18 @@ impl AppCoordinator {
         });
         let Some(chromium) = chromium else {
             if from == PageEngine::Chromium {
-                telemetry::note_site_data_skip(SiteDataSkip::ChromiumUnreadable);
-                return SiteDataCarry::default();
+                let scrub = drm_writes::WebKitScrub {
+                    turn,
+                    carrying,
+                    binding,
+                    data_dir,
+                    domains,
+                    origins,
+                    wanted,
+                };
+                return self
+                    .scrub_webkit_foreign_drm_storage(scrub, &webkit.storage)
+                    .await;
             }
             let changed: Vec<PageCookie> = cookie_map(&webkit.cookies, now_seconds)
                 .into_iter()
@@ -1570,64 +1545,34 @@ impl AppCoordinator {
         } else {
             moved_page_values(&cookies, dest_cookies, &cookie_base, now_seconds)
         };
-        let mut conflicts = cookies.conflicts;
-        let mut held = cookies.held;
-        let mut storage: BTreeMap<String, StorageChange> = BTreeMap::new();
-        let mut storage_merges: Vec<(String, Base, Merged<String>)> = Vec::new();
-        let storage_bases = with_ledger(data_dir.as_deref(), |ledger| {
-            ledger
-                .entry(profile.to_owned())
-                .or_default()
-                .storage
-                .clone()
+        let (storage_bases, replace_deleted) = with_ledger(data_dir.as_deref(), |ledger| {
+            let p = ledger.entry(profile.to_owned()).or_default();
+            (p.storage.clone(), p.replace_deleted.clone())
         });
-        let mut checked_origins = Vec::new();
-        for o in &origins {
-            let host = host_of_origin(o);
-            let has_storage_base = storage_bases.get(o).is_some_and(|base| !base.is_empty());
-            let storage_readable = matches!(
-                (source_storage.get(o), dest_storage.get(o)),
-                (Some(Some(_)), Some(Some(_)))
-            );
-            if to == PageEngine::Webkit && covered_by(&host, &domains) {
-                if cookies
-                    .divergent
-                    .iter()
-                    .any(|key| cookie_reaches_host(domain_of_key(key), &host))
-                {
-                    if self.revoke_webkit_restore(profile, o) == restore_revision + 1 {
-                        restore_revision += 1;
-                    }
-                } else if storage_readable || !has_storage_base {
-                    checked_origins.push(o.clone());
-                }
+        let storage_plan = drm_isolation::plan_storage_carry(drm_isolation::StoragePlanInput {
+            to,
+            wins,
+            domains: &domains,
+            origins: &origins,
+            source_storage,
+            dest_storage,
+            storage_bases: &storage_bases,
+            replace_deleted: &replace_deleted,
+            webkit_grants: &webkit_origins.storage,
+            divergent_cookies: &cookies.divergent,
+        });
+        for origin in storage_plan.revoked_origins {
+            if self.revoke_webkit_restore(profile, &origin) == restore_revision + 1 {
+                restore_revision += 1;
             }
-            let (Some(Some(s)), Some(Some(d))) = (source_storage.get(o), dest_storage.get(o))
-            else {
-                continue;
-            };
-            let before = storage_bases.get(o).cloned().unwrap_or_default();
-            let merged = merge_site_storage(
-                s,
-                d,
-                &before,
-                wins,
-                to,
-                webkit_origins.storage.contains_key(o),
-            );
-            conflicts += merged.conflicts;
-            held += merged.held;
-            if !merged.put.is_empty() || !merged.drop.is_empty() {
-                storage.insert(
-                    o.clone(),
-                    StorageChange {
-                        set: merged.put.clone(),
-                        remove: merged.drop.iter().map(|(k, _)| k.clone()).collect(),
-                    },
-                );
-            }
-            storage_merges.push((o.clone(), before, merged));
         }
+        let conflicts = cookies.conflicts + storage_plan.conflicts;
+        let held = cookies.held + storage_plan.held;
+        let skipped_media_storage = storage_plan.skipped_media_storage;
+        let checked_origins = storage_plan.checked_origins;
+        let storage = storage_plan.storage;
+        let storage_merges = storage_plan.storage_merges;
+        let drm_plan = storage_plan.drm_plan;
         if held > 0 {
             telemetry::note_site_data_skip(SiteDataSkip::UntrustedDrops);
         }
@@ -1635,6 +1580,11 @@ impl AppCoordinator {
         let drop: Vec<PageCookie> = cookies.drop.iter().map(|(_, c)| c.clone()).collect();
         let writing = !put.is_empty() || !drop.is_empty() || !storage.is_empty();
         if !wanted() {
+            self.note_pending_webkit_scrub_state(
+                &binding,
+                data_dir.as_deref(),
+                &drm_plan.webkit_scrub_state,
+            );
             return SiteDataCarry::default();
         }
         let Some(claim) = claim_write(profile, epoch) else {
@@ -1661,16 +1611,29 @@ impl AppCoordinator {
             webkit_expiries,
             cookies,
             storage_merges,
+            drm_plan,
             conflicts,
             moved_page_values,
+            skipped_media_storage,
             writing,
             present: chromium.cookies.clone(),
             still: Some(wanted),
             write: write.clone(),
         };
-        self.spawn_carry_write(turn, carrying, write, self.clone().write_carry(plan, claim))
-            .await
-            .unwrap_or_default()
+        let pending_scrub = drm_isolation::PendingScrubOnDrop::from_state(
+            self.clone(),
+            plan.binding.clone(),
+            plan.data_dir.clone(),
+            &plan.drm_plan.webkit_scrub_state,
+        );
+        self.spawn_carry_write(
+            turn,
+            carrying,
+            write,
+            self.clone().write_carry(plan, claim, pending_scrub),
+        )
+        .await
+        .unwrap_or_default()
     }
 
     fn spawn_carry_write<T: Default + 'static>(
@@ -1684,21 +1647,23 @@ impl AppCoordinator {
         let clock = self.clock();
         let consent = ardia_telemetry::counts::consent_in_scope();
         self.spawn_under(consent, async move {
-            let deadline = carrying.liveness.wait_for_write_deadline(clock).fuse();
-            let work = work.fuse();
-            futures::pin_mut!(work, deadline);
-            let result = futures::select_biased! {
-                _ = deadline => None,
-                result = work => Some(result),
-            };
-            let expired = result.is_none();
-            if expired {
-                write.expired.set(true);
-                write.publish();
-            }
-            let _ = finished.send(result.unwrap_or_default());
-            if expired && write.submitted.get() {
-                work.await;
+            {
+                let deadline = carrying.liveness.wait_for_write_deadline(clock).fuse();
+                let work = work.fuse();
+                futures::pin_mut!(work, deadline);
+                let result = futures::select_biased! {
+                    _ = deadline => None,
+                    result = work => Some(result),
+                };
+                let expired = result.is_none();
+                if expired {
+                    write.expired.set(true);
+                    write.publish();
+                }
+                let _ = finished.send(result.unwrap_or_default());
+                if expired && write.submitted.get() {
+                    work.await;
+                }
             }
             drop(turn);
         });
@@ -1709,6 +1674,7 @@ impl AppCoordinator {
         self: Arc<Self>,
         mut plan: CarryWrite,
         claim: WriteClaim,
+        mut pending_scrub: drm_isolation::PendingScrubOnDrop,
     ) -> SiteDataCarry {
         let _settle = SettleMutation(plan.write.clone());
         let still = plan.still.take();
@@ -1717,6 +1683,7 @@ impl AppCoordinator {
             !write.expired.get() && still.as_ref().is_none_or(|still| still())
         }));
         if !write_allowed(&plan.binding.store, plan.binding.epoch) {
+            pending_scrub.disarm();
             ardia_telemetry::counts::count("site_data_carries_dropped_by_clear");
             return SiteDataCarry::default();
         }
@@ -1745,8 +1712,10 @@ impl AppCoordinator {
             mut webkit_expiries,
             cookies,
             storage_merges,
+            drm_plan,
             conflicts,
             moved_page_values,
+            skipped_media_storage,
             writing,
             still,
             write,
@@ -1756,42 +1725,71 @@ impl AppCoordinator {
         let epoch = binding.epoch;
         let site = site.as_str();
         let mut landed_cookies = None;
-        let (written_cookies, written_removed, written_storage, landed, same_site_kept, replaced) =
-            if let Some(written) = chromium_written {
-                written
-            } else if writing {
-                let mutation = write.clone();
-                let submitted = Rc::new(move || mutation.submitted.set(true));
-                let _guard = self.begin_webkit_cookie_write(
-                    profile,
-                    put.iter()
-                        .chain(&drop)
-                        .map(|c| bare_domain(&c.domain))
-                        .collect(),
-                );
-                match Self::write_webkit(
-                    profile,
-                    epoch,
-                    put.clone(),
-                    drop.clone(),
-                    storage.clone(),
-                    still.clone(),
-                    submitted,
-                )
-                .await
-                {
-                    Some(w) => {
-                        landed_cookies = w.landed_cookies;
-                        (w.cookies, w.removed, w.storage, w.storage_origins, 0, 0)
-                    }
-                    None => {
-                        telemetry::note_site_data_skip(SiteDataSkip::Failure);
-                        return SiteDataCarry::default();
-                    }
+        let (
+            written_cookies,
+            written_removed,
+            written_storage,
+            foreign_drm_removed,
+            landed,
+            replace_missing,
+            replace_landed,
+            same_site_kept,
+            replaced,
+        ) = if let Some((c, r, s, l, k, rep)) = chromium_written {
+            (c, r, s, 0, l, BTreeMap::new(), BTreeMap::new(), k, rep)
+        } else if writing {
+            let mutation = write.clone();
+            let submitted = Rc::new(move || mutation.submitted.set(true));
+            let _guard = self.begin_webkit_cookie_write(
+                profile,
+                put.iter()
+                    .chain(&drop)
+                    .map(|c| bare_domain(&c.domain))
+                    .collect(),
+            );
+            match Self::write_webkit(
+                profile,
+                epoch,
+                put.clone(),
+                drop.clone(),
+                storage.clone(),
+                still.clone(),
+                submitted,
+            )
+            .await
+            {
+                Some(w) => {
+                    landed_cookies = w.landed_cookies;
+                    (
+                        w.cookies,
+                        w.removed,
+                        w.storage,
+                        w.foreign_drm_removed,
+                        w.storage_origins,
+                        w.replace_missing,
+                        w.replace_landed,
+                        0,
+                        0,
+                    )
                 }
-            } else {
-                (0, 0, 0, HashSet::new(), 0, 0)
-            };
+                None => {
+                    telemetry::note_site_data_skip(SiteDataSkip::Failure);
+                    return SiteDataCarry::default();
+                }
+            }
+        } else {
+            (
+                0,
+                0,
+                0,
+                0,
+                HashSet::new(),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                0,
+                0,
+            )
+        };
         let cookies_landed =
             written_cookies >= put.len() as u64 && written_removed >= drop.len() as u64;
         let carry = SiteDataCarry {
@@ -1801,16 +1799,39 @@ impl AppCoordinator {
             conflicts,
         };
         if clear_epoch(profile) != epoch {
+            pending_scrub.disarm();
             std::mem::drop(claim);
             ardia_telemetry::counts::count("site_data_carries_dropped_by_clear");
             return carry;
         }
+        let settlement = drm_isolation::StorageSettlement {
+            to,
+            plan: &drm_plan,
+            storage: &storage,
+            storage_merges: &storage_merges,
+            landed: &landed,
+            replace_missing: &replace_missing,
+            replace_landed: &replace_landed,
+        };
         if write.expired.get() || !binding.store_is_current(&self) {
+            pending_scrub.disarm();
+            if write.expired.get() {
+                if binding.store_is_current(&self) {
+                    drm_isolation::record_media_storage_counts(0, foreign_drm_removed);
+                }
+                self.record_expired_drm_observations(
+                    &binding,
+                    data_dir.as_deref(),
+                    &settlement,
+                    claim,
+                );
+            }
             return carry;
         }
         if cookies_landed && moved_page_values > 0 {
             ardia_telemetry::counts::add("site_data_moved_page_values_carried", moved_page_values);
         }
+        drm_isolation::record_media_storage_counts(skipped_media_storage, foreign_drm_removed);
         if to == PageEngine::Chromium {
             telemetry::note_site_data_chromium_writes(SiteDataChromiumWrites {
                 same_site_kept,
@@ -1822,13 +1843,16 @@ impl AppCoordinator {
                 },
             });
         }
-        let reconciled = cookies_landed && storage.keys().all(|o| landed.contains(o));
+        let reconciled = cookies_landed
+            && storage.keys().all(|o| landed.contains(o))
+            && drm_plan.unresolved_origins.is_empty();
         if reconciled
             && still.as_ref().is_none_or(|still| still())
             && let Some((revision, checked_origins)) = webkit_restore
         {
             self.note_webkit_restored(profile, checked_origins, revision);
         }
+        pending_scrub.disarm();
         with_ledger(data_dir.as_deref(), |ledger| {
             let p = ledger.entry(profile.to_owned()).or_default();
             for key in cookie_base.keys() {
@@ -1859,19 +1883,7 @@ impl AppCoordinator {
             webkit_expiries.retain(|key, _| base.contains_key(key));
             p.webkit_cookie_expiries.extend(webkit_expiries);
             p.cookies.extend(base);
-            for (o, before, merged) in &storage_merges {
-                let keys: Vec<String> = merged
-                    .put
-                    .iter()
-                    .map(|(k, _)| k.clone())
-                    .chain(merged.drop.iter().map(|(k, _)| k.clone()))
-                    .collect();
-                let landed_here = !storage.contains_key(o) || landed.contains(o);
-                p.storage.insert(
-                    o.clone(),
-                    settled_base(before, &merged.base, &keys, landed_here),
-                );
-            }
+            drm_isolation::settle_storage_ledger(p, &settlement);
             if reconciled {
                 site_entry(ledger, profile, site).carried.set(to, now_ms());
             }
@@ -2516,14 +2528,24 @@ mod tests {
                 webkit_expiries: BTreeMap::new(),
                 cookies,
                 storage_merges: vec![],
+                drm_plan: drm_isolation::DrmLedgerPlan::default(),
                 conflicts: 0,
                 moved_page_values: 0,
+                skipped_media_storage: 0,
                 writing: true,
                 present,
                 still,
                 write: CarryMutation::new(&self.profile, vec![s.into()], vec![]),
             };
-            Arc::clone(&self.app).write_carry(plan, claim).boxed_local()
+            let pending_scrub = drm_isolation::PendingScrubOnDrop::from_state(
+                Arc::clone(&self.app),
+                plan.binding.clone(),
+                plan.data_dir.clone(),
+                &plan.drm_plan.webkit_scrub_state,
+            );
+            Arc::clone(&self.app)
+                .write_carry(plan, claim, pending_scrub)
+                .boxed_local()
         }
     }
 
@@ -2656,7 +2678,7 @@ mod tests {
     fn storage_map(origins: &[&str]) -> St {
         let ch = StorageChange {
             set: vec![("k".into(), "v".into())],
-            remove: vec![],
+            ..StorageChange::default()
         };
         origins.iter().map(|&o| (o.into(), ch.clone())).collect()
     }
@@ -3967,7 +3989,11 @@ mod tests {
                             if let Some(h) = hold {
                                 h.await.unwrap();
                             }
-                            1
+                            StorageWriteResult {
+                                satisfied: 1,
+                                applied: 1,
+                                ..StorageWriteResult::default()
+                            }
                         }
                     })
                     .await;
@@ -4915,5 +4941,377 @@ mod tests {
         assert!(back[""].sites["a.com"].hops == ["login.b.com"] && back[""].cookies.is_empty());
         assert!(source_is_newer(Some(&e), Webkit, false, false));
         assert!(!source_is_newer(Some(&e), Chromium, false, false));
+    }
+
+    fn capture_webkit_storage_writes(landed: bool) -> Rc<RefCell<BTreeMap<String, StorageChange>>> {
+        let sent = Rc::new(RefCell::new(BTreeMap::new()));
+        let seen = sent.clone();
+        let cb: WebKitWriteFixture = Box::new(move |cookies, storage, _, submitted| {
+            let cookie_count = cookies.len() as u64;
+            let (mut storage_count, mut foreign_drm_removed) = (0, 0);
+            let mut storage_origins = HashSet::new();
+            let mut replace_landed = BTreeMap::new();
+            for (origin, change) in &storage {
+                if landed {
+                    storage_count += change.wanted_count();
+                    foreign_drm_removed +=
+                        (change.remove_if.len() + change.replace_if.len()) as u64;
+                    storage_origins.insert(origin.clone());
+                    if !change.replace_if.is_empty() {
+                        replace_landed.insert(
+                            origin.clone(),
+                            change
+                                .replace_if
+                                .iter()
+                                .map(|(k, _, v)| (k.clone(), storage_fingerprint(v)))
+                                .collect(),
+                        );
+                    }
+                }
+            }
+            seen.borrow_mut().extend(storage);
+            submitted();
+            future::ready(Some(WebKitWritten {
+                cookies: cookie_count,
+                storage: storage_count,
+                foreign_drm_removed,
+                storage_origins,
+                replace_landed,
+                ..WebKitWritten::default()
+            }))
+            .boxed_local()
+        });
+        WEBKIT_WRITE_FIXTURE.with(|cell| cell.replace(Some(cb)));
+        sent
+    }
+
+    fn drm_storage_read(origin: &str, items: &[(&str, &str)]) -> WebKitRead {
+        let mut storage = BTreeMap::new();
+        storage.insert(
+            origin.to_owned(),
+            Some(
+                items
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect(),
+            ),
+        );
+        WebKitRead {
+            cookies: Vec::new(),
+            storage,
+        }
+    }
+
+    fn mock_chromium_storage(h: &Harness, items: &[(&str, &str)]) {
+        let rows: Vec<Value> = items.iter().map(|(k, v)| json!([k, v])).collect();
+        h.mock_svc("ac_local_storage_read", json!({ "items": rows }));
+    }
+
+    #[test]
+    fn carrying_to_webkit_isolates_chromium_drm_cache_and_scrubs_poisoned_webkit_entries() {
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let take = || ardia_telemetry::counts::take(consent_now().as_ref());
+        let _ = take();
+        let origin = "https://www.disneyplus.com";
+        remember_domain("www.disneyplus.com", "disneyplus.com");
+        let h = Harness::at("drm-carry-webkit", origin);
+        h.allow_empty_cookies();
+        let wv_enc = r#"{"value":{"encryption":["widevine"]}}"#;
+        let wv_sec = r#"{"value":{"widevine_security_level":["SW_SECURE_DECODE"]}}"#;
+        let wv_caps = r#"{"value":{"clientCapabilities":{"encryption":["widevine","plain"],"package":["hls"]},"drmParameters":{"hdcp_version":["HDCP_V2_2"],"widevine_security_level":["SW_SECURE_DECODE"],"playready_security_level":[]}}}"#;
+        mock_chromium_storage(
+            &h,
+            &[
+                ("loginState", r#"{"sid":"session-1"}"#),
+                ("encryption", wv_enc),
+                ("security_levels", wv_sec),
+                ("_watch_cached_capabilities", wv_caps),
+            ],
+        );
+        read_ok(drm_storage_read(
+            origin,
+            &[
+                ("encryption", wv_enc),
+                ("security_levels", wv_sec),
+                ("_watch_cached_capabilities", wv_caps),
+            ],
+        ));
+        let sent = capture_webkit_storage_writes(true);
+        let carry = block_on(ardia_telemetry::counts::counting_in(
+            consent_now(),
+            h.carry("disneyplus.com", Webkit, Some(origin.into())),
+        ));
+        assert_eq!(carry.storage, 4);
+        let change = sent.borrow().get(origin).cloned().unwrap();
+        assert_eq!(
+            change.set,
+            vec![("loginState".into(), r#"{"sid":"session-1"}"#.into())]
+        );
+        assert!(change.remove.is_empty());
+        assert_eq!(change.remove_if.len(), 3);
+        let counts = take();
+        assert_eq!(counts["site_data_engine_media_storage_skipped"], 3);
+        assert_eq!(counts["site_data_foreign_drm_storage_removed"], 3);
+        h.ledger(|e| assert!(!e.pending_webkit_scrub.contains(origin)));
+    }
+
+    #[test]
+    fn webkit_only_carry_scrubs_poisoned_widevine_storage_when_chromium_is_unreadable() {
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let take = || ardia_telemetry::counts::take(consent_now().as_ref());
+        let _ = take();
+        let origin = "https://www.disneyplus.com";
+        remember_domain("www.disneyplus.com", "disneyplus.com");
+        let wv_enc = r#"{"value":{"encryption":["widevine"]}}"#;
+
+        let h = Harness::at("drm-webkit-only", origin);
+        h.mock
+            .set_devtools_handler("Network.getAllCookies", |_, _| {
+                Err(EngineError::failed("unreadable"))
+            });
+        h.ledger(|e| {
+            e.storage.insert(
+                origin.into(),
+                Base::from([("encryption".into(), storage_fingerprint(wv_enc))]),
+            );
+            e.pending_webkit_scrub.insert(origin.into());
+        });
+        read_ok(drm_storage_read(
+            origin,
+            &[("loginState", r#"{"sid":"ok"}"#), ("encryption", wv_enc)],
+        ));
+        let sent = capture_webkit_storage_writes(true);
+        let carry = block_on(ardia_telemetry::counts::counting_in(
+            consent_now(),
+            h.carry("disneyplus.com", Webkit, Some(origin.into())),
+        ));
+        assert_eq!(carry.storage, 1);
+        let change = sent.borrow().get(origin).cloned().unwrap();
+        assert_eq!(change.remove_if, vec![("encryption".into(), wv_enc.into())]);
+        assert!(change.set.is_empty() && change.remove.is_empty());
+        assert_eq!(take()["site_data_foreign_drm_storage_removed"], 1);
+        h.ledger(|e| {
+            assert!(!e.pending_webkit_scrub.contains(origin));
+            assert!(!e.storage.contains_key(origin));
+        });
+
+        let zp_h = Harness::at("drm-webkit-only-prepoll", origin);
+        let zp_fg = zp_h.attach_fg();
+        let zp_elapsed = zp_h.install_clock();
+        zp_h.mock
+            .set_devtools_handler("Network.getAllCookies", |_, _| {
+                Err(EngineError::failed("unreadable"))
+            });
+        read_ok(drm_storage_read(origin, &[("encryption", wv_enc)]));
+        let _ = capture_webkit_storage_writes(true);
+        let mut bg = zp_h.carry_bg("disneyplus.com", Webkit, origin.into());
+        assert!(pending(&mut bg));
+        zp_elapsed.store(CARRY_DEADLINE.as_millis() as u64 + 1, Ordering::Relaxed);
+        let writer = zp_fg.borrow_mut().pop().unwrap();
+        block_on(writer);
+        assert_eq!(block_on(bg), Carry::default());
+        zp_h.ledger(|e| assert!(e.pending_webkit_scrub.contains(origin)));
+    }
+
+    #[test]
+    fn failed_webkit_drm_scrub_survives_reverse_carry_and_heals_on_next_webkit_preflight() {
+        let origin = "https://www.disneyplus.com";
+        remember_domain("www.disneyplus.com", "disneyplus.com");
+        let h = Harness::at("drm-retry-preflight", origin);
+        h.allow_empty_cookies();
+        let wv_enc = r#"{"value":{"encryption":["widevine"]}}"#;
+
+        let mut failed_read = BTreeMap::new();
+        failed_read.insert(origin.to_owned(), None);
+        mock_chromium_storage(&h, &[("loginState", r#"{"sid":"s1"}"#)]);
+        read_ok(WebKitRead {
+            cookies: Vec::new(),
+            storage: failed_read,
+        });
+        let _ = capture_webkit_storage_writes(true);
+        let _ = block_on(h.carry("disneyplus.com", Webkit, Some(origin.into())));
+        h.ledger(|e| {
+            assert!(e.pending_webkit_scrub.contains(origin));
+            assert!(
+                e.sites
+                    .get("disneyplus.com")
+                    .and_then(|s| s.carried.get(Webkit))
+                    .is_none()
+            );
+        });
+
+        mock_chromium_storage(&h, &[("encryption", wv_enc)]);
+        read_ok(drm_storage_read(origin, &[("encryption", wv_enc)]));
+        let _ = capture_webkit_storage_writes(false);
+        let _ = block_on(h.carry("disneyplus.com", Webkit, Some(origin.into())));
+        h.ledger(|e| assert!(e.pending_webkit_scrub.contains(origin)));
+
+        read_ok(drm_storage_read(origin, &[("encryption", wv_enc)]));
+        let _ = block_on(h.carry("disneyplus.com", Chromium, Some(origin.into())));
+        assert!(!h.mock.calls().into_iter().any(
+            |c| matches!(c, MockCall::Service { name, .. } if name == "ac_local_storage_write")
+        ));
+        h.ledger(|e| assert!(e.pending_webkit_scrub.contains(origin)));
+
+        let sent = capture_webkit_storage_writes(true);
+        read_ok(drm_storage_read(origin, &[("encryption", wv_enc)]));
+        let healed = block_on(h.carry("disneyplus.com", Webkit, Some(origin.into())));
+        assert_eq!(healed.storage, 1);
+        assert_eq!(
+            sent.borrow()[origin].remove_if,
+            vec![("encryption".into(), wv_enc.into())]
+        );
+        h.ledger(|e| assert!(!e.pending_webkit_scrub.contains(origin)));
+    }
+
+    #[test]
+    fn chromium_never_runs_unguarded_drm_deletes_and_webkit_replace_if_guards_concurrent_writes() {
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let take = || ardia_telemetry::counts::take(consent_now().as_ref());
+        let _ = take();
+        let origin = "https://www.disneyplus.com";
+        remember_domain("www.disneyplus.com", "disneyplus.com");
+        let wv = r#"{"drm":"widevine"}"#;
+        let auth = r#"{"sid":"session-1"}"#;
+
+        let h = Harness::at("drm-replace-if", origin);
+        h.allow_empty_cookies();
+        mock_chromium_storage(&h, &[("playerState", auth), ("encryption", wv)]);
+        read_ok(drm_storage_read(
+            origin,
+            &[("playerState", wv), ("encryption", wv)],
+        ));
+        let partial_cb: WebKitWriteFixture = Box::new(move |_, storage, _, submitted| {
+            submitted();
+            async move {
+                let w = write_webkit_storage(
+                    WebKitWritten::default(),
+                    storage,
+                    || true,
+                    |_, _| async {
+                        StorageWriteResult {
+                            satisfied: 1,
+                            applied: 1,
+                            foreign_removed: 1,
+                            replace_missing: Vec::new(),
+                            replace_landed: vec!["playerState".into()],
+                        }
+                    },
+                )
+                .await;
+                Some(w)
+            }
+            .boxed_local()
+        });
+        WEBKIT_WRITE_FIXTURE.with(|cell| cell.replace(Some(partial_cb)));
+        let _ = block_on(h.carry("disneyplus.com", Webkit, Some(origin.into())));
+        h.ledger(|e| {
+            assert!(e.pending_webkit_scrub.contains(origin));
+            assert_eq!(
+                e.storage.get(origin).and_then(|m| m.get("playerState")),
+                Some(&storage_fingerprint(auth))
+            );
+        });
+
+        let miss_h = Harness::at("drm-replace-missing", origin);
+        miss_h.allow_empty_cookies();
+        miss_h.ledger(|e| {
+            e.storage.insert(
+                origin.into(),
+                Base::from([("playerState".into(), storage_fingerprint(auth))]),
+            );
+        });
+        mock_chromium_storage(&miss_h, &[("playerState", auth)]);
+        read_ok(drm_storage_read(origin, &[("playerState", wv)]));
+        let miss_cb: WebKitWriteFixture = Box::new(move |_, storage, _, submitted| {
+            submitted();
+            async move {
+                let w = write_webkit_storage(
+                    WebKitWritten::default(),
+                    storage,
+                    || true,
+                    |_, _| async {
+                        StorageWriteResult {
+                            replace_missing: vec!["playerState".into()],
+                            ..StorageWriteResult::default()
+                        }
+                    },
+                )
+                .await;
+                Some(w)
+            }
+            .boxed_local()
+        });
+        WEBKIT_WRITE_FIXTURE.with(|cell| cell.replace(Some(miss_cb)));
+        let _ = block_on(miss_h.carry("disneyplus.com", Webkit, Some(origin.into())));
+        miss_h.ledger(|e| {
+            assert_eq!(
+                e.replace_deleted
+                    .get(origin)
+                    .and_then(|m| m.get("playerState")),
+                Some(&storage_fingerprint(auth))
+            );
+        });
+        read_ok(drm_storage_read(origin, &[]));
+        let rev = block_on(miss_h.carry("disneyplus.com", Chromium, Some(origin.into())));
+        assert_eq!(rev.storage, 0);
+
+        let late_h = Harness::at("drm-late-replace", origin);
+        let late_fg = late_h.attach_fg();
+        let elapsed = late_h.install_clock();
+        late_h.allow_empty_cookies();
+        mock_chromium_storage(&late_h, &[("playerState", auth)]);
+        read_ok(drm_storage_read(origin, &[("playerState", wv)]));
+        let (tx, rx) = oneshot::channel::<()>();
+        let rx_cell = Rc::new(RefCell::new(Some(rx)));
+        let late_origin = origin.to_owned();
+        let late_auth_fp = storage_fingerprint(auth);
+        let late_cb: WebKitWriteFixture = Box::new(move |_, _, _, submitted| {
+            submitted();
+            let rx = rx_cell.borrow_mut().take().unwrap();
+            let (o, fp) = (late_origin, late_auth_fp);
+            async move {
+                let _ = rx.await;
+                Some(WebKitWritten {
+                    storage: 1,
+                    foreign_drm_removed: 1,
+                    storage_origins: HashSet::from([o.clone()]),
+                    replace_landed: BTreeMap::from([(o, Base::from([("playerState".into(), fp)]))]),
+                    ..WebKitWritten::default()
+                })
+            }
+            .boxed_local()
+        });
+        WEBKIT_WRITE_FIXTURE.with(|cell| cell.replace(Some(late_cb)));
+        let _ = take();
+        let mut bg = ardia_telemetry::counts::counting_in(
+            consent_now(),
+            late_h.carry_bg("disneyplus.com", Webkit, origin.into()),
+        );
+        assert!(pending(&mut bg));
+        let mut writer = late_fg.borrow_mut().pop().unwrap();
+        assert!(pending(&mut writer));
+        elapsed.store(CARRY_DEADLINE.as_millis() as u64 + 1, Ordering::Relaxed);
+        assert!(pending(&mut writer));
+        assert_eq!(block_on(bg), Carry::default());
+        tx.send(()).unwrap();
+        block_on(writer);
+        late_h.ledger(|e| {
+            assert!(!e.pending_webkit_scrub.contains(origin));
+            assert_eq!(
+                e.storage.get(origin).and_then(|m| m.get("playerState")),
+                Some(&storage_fingerprint(auth))
+            );
+        });
+        assert_eq!(take()["site_data_foreign_drm_storage_removed"], 1);
+
+        let cleared_h = Harness::at("drm-clear-fence", origin);
+        cleared_h.allow_empty_cookies();
+        mock_chromium_storage(&cleared_h, &[("encryption", wv)]);
+        read_ok(drm_storage_read(origin, &[("encryption", wv)]));
+        let _ = capture_webkit_storage_writes(false);
+        let _ = block_on(cleared_h.carry("disneyplus.com", Webkit, Some(origin.into())));
+        end_site_data_clear(None, &cleared_h.profile, true, false);
+        cleared_h.ledger(|e| assert!(!e.pending_webkit_scrub.contains(origin)));
     }
 }

@@ -73,20 +73,7 @@ return JSON.stringify(items);"#
 }
 
 pub fn write_script(change: &StorageChange) -> String {
-    let set = serde_json::to_string(&change.set).unwrap_or_else(|_| "[]".into());
-    let remove = serde_json::to_string(&change.remove).unwrap_or_else(|_| "[]".into());
-    format!(
-        r#"const set = JSON.parse({});
-const remove = JSON.parse({});
-let count = 0;
-for (const [key, value] of set) {{
-  try {{ localStorage.setItem(key, value); count++; }} catch {{}}
-}}
-for (const key of remove) {{ localStorage.removeItem(key); count++; }}
-return JSON.stringify(count);"#,
-        serde_json::Value::String(set),
-        serde_json::Value::String(remove)
-    )
+    super::webkit_write_script(change)
 }
 
 pub fn root_url(origin: &str) -> Option<String> {
@@ -594,14 +581,16 @@ pub fn write_tracked(
                     )
                 });
                 async move {
-                    let Some(reply) = reply else { return 0 };
+                    let Some(reply) = reply else {
+                        return super::StorageWriteResult::default();
+                    };
                     reply
                         .await
                         .ok()
                         .flatten()
                         .as_deref()
-                        .and_then(|text| serde_json::from_str::<u64>(text).ok())
-                        .unwrap_or(0)
+                        .map(super::parse_webkit_write_result)
+                        .unwrap_or_default()
                 }
             },
         )
@@ -1121,6 +1110,7 @@ mod tests {
         let change = StorageChange {
             set: vec![("k".into(), "v\"x".into())],
             remove: vec!["gone".into()],
+            ..StorageChange::default()
         };
         let script = write_script(&change);
         assert!(script.contains(r#"JSON.parse("[[\"k\",\"v\\\"x\"]]")"#));

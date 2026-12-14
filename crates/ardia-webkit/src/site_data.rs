@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_engine::Services;
@@ -16,13 +17,21 @@ use serde_json::{Value, json};
 
 use super::telemetry::{self, SiteDataSkip};
 
+pub mod media_storage;
 mod merge;
 #[cfg(target_os = "macos")]
 pub mod native;
+pub mod storage_merge;
+mod unique_json;
 
-pub use merge::{
-    CarryCause, Merged, SiteReach, SourceWins, merge_into, merge_site_cookies, merge_site_storage,
+pub use media_storage::{is_engine_media_storage, is_foreign_engine_drm_storage};
+pub use merge::{CarryCause, Merged, SiteReach, SourceWins, merge_into, merge_site_cookies};
+pub use storage_merge::{
+    StorageMergeReport, StorageWriteResult, dedup_storage_entries, foreign_engine_drm_removals,
+    ledger_origin_keys, merge_site_storage, merge_site_storage_detailed, parse_webkit_write_result,
+    retain_ledger_origins, storage_map, webkit_write_script,
 };
+use storage_merge::{cap_replace_deleted, clear_storage_cap_origin, storage_cap_origin_keys};
 
 pub type StillWanted = std::rc::Rc<dyn Fn() -> bool>;
 pub type StorageItems = Vec<(String, String)>;
@@ -75,6 +84,8 @@ pub struct PageCookie {
 pub struct StorageChange {
     pub set: StorageItems,
     pub remove: Vec<String>,
+    pub remove_if: StorageItems,
+    pub replace_if: Vec<(String, String, String)>,
 }
 
 pub fn fingerprint_of(text: &str) -> String {
@@ -160,10 +171,6 @@ pub fn cookie_map(cookies: &[PageCookie], now_seconds: f64) -> BTreeMap<String, 
         .filter(|c| usable_cookie(c, now_seconds))
         .map(|c| (cookie_key(c), c.clone()))
         .collect()
-}
-
-pub fn storage_map(items: &StorageItems) -> BTreeMap<String, String> {
-    items.iter().cloned().collect()
 }
 
 pub fn bare_domain(domain: &str) -> String {
@@ -369,6 +376,10 @@ pub struct ProfileLedger {
     pub webkit_cookie_expiries: BTreeMap<String, i64>,
     #[serde(default)]
     pub storage: BTreeMap<String, Base>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub pending_webkit_scrub: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub replace_deleted: BTreeMap<String, Base>,
 }
 
 impl ProfileLedger {
@@ -558,8 +569,14 @@ fn over_cap(cookies: usize, origins: usize) -> bool {
     cookies > MAX_COOKIE_KEYS || origins > MAX_STORAGE_ORIGINS
 }
 
+fn origin_cap_count(profile: &ProfileLedger) -> usize {
+    storage_cap_origin_keys(profile).len()
+}
+
 pub fn cap_bases(profile: &mut ProfileLedger) {
-    if !over_cap(profile.cookies.len(), profile.storage.len()) {
+    cap_replace_deleted(profile, MAX_STORAGE_ORIGINS);
+    let cap_origins = storage_cap_origin_keys(profile);
+    if !over_cap(profile.cookies.len(), cap_origins.len()) {
         return;
     }
     let owners = reach_owners(profile);
@@ -575,8 +592,8 @@ pub fn cap_bases(profile: &mut ProfileLedger) {
         });
         group.0.push(key.clone());
     }
-    for origin in profile.storage.keys() {
-        let host = url::Url::parse(origin)
+    for origin in cap_origins {
+        let host = url::Url::parse(&origin)
             .ok()
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_default();
@@ -587,7 +604,7 @@ pub fn cap_bases(profile: &mut ProfileLedger) {
                 owners_of(&host, &owners).into_iter().collect(),
             )
         });
-        group.1.push(origin.clone());
+        group.1.push(origin);
     }
     let mut live: HashMap<String, usize> = HashMap::new();
     let mut by_site: HashMap<String, Vec<String>> = HashMap::new();
@@ -612,7 +629,7 @@ pub fn cap_bases(profile: &mut ProfileLedger) {
                 profile.webkit_cookie_expiries.remove(key);
             }
             for origin in origins {
-                profile.storage.remove(origin);
+                clear_storage_cap_origin(profile, origin);
             }
         }
     };
@@ -626,7 +643,7 @@ pub fn cap_bases(profile: &mut ProfileLedger) {
         .collect();
     names.sort_by(|a, b| a.1.total_cmp(&b.1));
     for (name, _) in names {
-        if !over_cap(profile.cookies.len(), profile.storage.len()) {
+        if !over_cap(profile.cookies.len(), origin_cap_count(profile)) {
             return;
         }
         profile.sites.remove(&name);
@@ -721,6 +738,7 @@ struct Book {
 
 static DOMAINS: PerScope<HashMap<String, String>> = PerScope::new();
 static BOOK: Mutex<Option<Book>> = Mutex::new(None);
+static HAS_PENDING_SCRUBS: AtomicBool = AtomicBool::new(false);
 
 fn with_book<T>(run: impl FnOnce(&mut Book) -> T) -> T {
     let mut guard = BOOK.lock();
@@ -857,8 +875,8 @@ pub fn ledger_site_clear_candidates(
                 out.push(host);
             }
         }
-        for origin in p.storage.keys() {
-            if let Some(host) = suffix_subdomain_of(&host_of_origin(origin), target_site) {
+        for origin in ledger_origin_keys(p) {
+            if let Some(host) = suffix_subdomain_of(&host_of_origin(&origin), target_site) {
                 out.push(host);
             }
         }
@@ -883,18 +901,16 @@ pub fn forget_site_bases(
             return false;
         };
         let cookies_before = p.cookies.len();
-        let storage_before = p.storage.len();
         if cookies {
             p.cookies
                 .retain(|key, _| !same_registrable_site_in(domain_of_key(key), &target, resolved));
             p.prune_cookie_expiries();
         }
-        if storage {
-            p.storage.retain(|origin, _| {
+        let storage_changed = storage
+            && retain_ledger_origins(p, |origin| {
                 !same_registrable_site_in(&host_of_origin(origin), &target, resolved)
             });
-        }
-        p.cookies.len() != cookies_before || p.storage.len() != storage_before
+        p.cookies.len() != cookies_before || storage_changed
     });
     if changed {
         save_now();
@@ -1014,6 +1030,8 @@ pub fn end_site_data_clear(data_dir: Option<&Path>, profile: &str, site_data: bo
                 p.cookies.clear();
                 p.webkit_cookie_expiries.clear();
                 p.storage.clear();
+                p.pending_webkit_scrub.clear();
+                p.replace_deleted.clear();
             }
             if history {
                 p.sites.clear();
@@ -1041,7 +1059,27 @@ pub fn with_ledger<T>(data_dir: Option<&Path>, run: impl FnOnce(&mut Ledger) -> 
             book.ledger = Some(read_ledger(&text));
             book.path = path;
         }
-        run(book.ledger.get_or_insert_with(Ledger::new))
+        let ledger = book.ledger.get_or_insert_with(Ledger::new);
+        let out = run(ledger);
+        HAS_PENDING_SCRUBS.store(
+            ledger
+                .values()
+                .any(|profile| !profile.pending_webkit_scrub.is_empty()),
+            Ordering::Release,
+        );
+        out
+    })
+}
+
+pub(crate) fn has_pending_webkit_scrub(profile: &str, origin: &str) -> bool {
+    if !HAS_PENDING_SCRUBS.load(Ordering::Acquire) {
+        return false;
+    }
+    with_book(|book| {
+        book.ledger
+            .as_ref()
+            .and_then(|ledger| ledger.get(profile))
+            .is_some_and(|entry| entry.pending_webkit_scrub.contains(origin))
     })
 }
 

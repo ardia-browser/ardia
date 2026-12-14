@@ -8,7 +8,10 @@ pub struct WebKitWritten {
     pub cookies: u64,
     pub removed: u64,
     pub storage: u64,
+    pub foreign_drm_removed: u64,
     pub storage_origins: HashSet<String>,
+    pub replace_missing: BTreeMap<String, Base>,
+    pub replace_landed: BTreeMap<String, Base>,
 }
 
 pub fn verified_cookie_writes(
@@ -42,7 +45,7 @@ pub fn verified_cookie_writes(
 }
 
 #[cfg(any(target_os = "macos", test, feature = "test-hooks"))]
-pub async fn write_webkit_storage<F: Future<Output = u64>>(
+pub async fn write_webkit_storage<F: Future<Output = StorageWriteResult>>(
     mut result: WebKitWritten,
     storage: BTreeMap<String, StorageChange>,
     still: impl Fn() -> bool,
@@ -52,13 +55,34 @@ pub async fn write_webkit_storage<F: Future<Output = u64>>(
         if !still() {
             break;
         }
-        let wanted = (change.set.len() + change.remove.len()) as u64;
+        let wanted = change.wanted_count();
         if wanted == 0 {
             continue;
         }
-        let written = write(&origin, &change).await;
-        result.storage += written;
-        if written >= wanted {
+        let outcome = write(&origin, &change).await;
+        result.storage += outcome.applied;
+        result.foreign_drm_removed += outcome.foreign_removed;
+        if !outcome.replace_missing.is_empty() || !outcome.replace_landed.is_empty() {
+            let planned: HashMap<&str, &str> = change
+                .replace_if
+                .iter()
+                .map(|(k, _, value)| (k.as_str(), value.as_str()))
+                .collect();
+            let collect = |keys: Vec<String>| -> Base {
+                keys.into_iter()
+                    .filter_map(|k| planned.get(k.as_str()).map(|v| (k, storage_fingerprint(v))))
+                    .collect()
+            };
+            let missing = collect(outcome.replace_missing);
+            if !missing.is_empty() {
+                result.replace_missing.insert(origin.clone(), missing);
+            }
+            let landed = collect(outcome.replace_landed);
+            if !landed.is_empty() {
+                result.replace_landed.insert(origin.clone(), landed);
+            }
+        }
+        if outcome.satisfied >= wanted {
             result.storage_origins.insert(origin);
         }
     }

@@ -93,7 +93,7 @@ struct DockSlide {
 
 pub const PAGE_FOCUS_RESTORE_WINDOW: Duration = Duration::from_secs(1);
 pub const PAGE_FOCUS_RETRY: Duration = Duration::from_millis(50);
-const GLOW_END_SLACK: Duration = Duration::from_millis(50);
+const MOTION_END_SLACK: Duration = Duration::from_millis(50);
 const VIEWPORT_PROMPT_ROOM: f32 = 480.0;
 
 thread_local! {
@@ -195,6 +195,7 @@ pub struct BrowserWindowView {
     stock_mounted: Rc<std::cell::Cell<bool>>,
     chrome_recoverable: bool,
     switch_hold: Option<crate::window::switch_hold::SwitchHold>,
+    switch_redraw: Option<Task<()>>,
     warmed_pages: HashMap<TabId, u64>,
     last_bar: Option<CommandBarState>,
     fresh_tab: Option<crate::window::fresh_tab::FreshTab>,
@@ -603,6 +604,7 @@ impl BrowserWindowView {
             stock_mounted: Rc::new(std::cell::Cell::new(false)),
             chrome_recoverable: false,
             switch_hold: None,
+            switch_redraw: None,
             warmed_pages: HashMap::new(),
             last_bar: None,
             fresh_tab: None,
@@ -1043,6 +1045,7 @@ impl BrowserWindowView {
                 ardia_telemetry::counts::count("window_pages_shown_this_turn");
                 window.draw_this_turn();
                 self.switch_hold = self.begin_switch_hold(before, &shown_now, cx);
+                self.schedule_switch_redraw(window, cx);
                 let woken = self.wake_switch_hold_page(window, cx);
                 let keeps_a_page = self
                     .switch_hold
@@ -3934,7 +3937,7 @@ impl BrowserWindowView {
         }
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(glow_left + GLOW_END_SLACK)
+                .timer(glow_left + MOTION_END_SLACK)
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.glow_end_task = None;
@@ -4480,6 +4483,43 @@ impl BrowserWindowView {
         });
         self.layout = Some(computed);
         computed
+    }
+
+    fn schedule_switch_redraw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::window::switch_hold::{SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
+
+        let start = motion_clock::now();
+        let limit = start + SWITCH_HOLD_MAX;
+        self.switch_redraw = Some(cx.spawn_in(window, async move |view, cx| {
+            let mut deadline = start + SWITCH_ACTIVATE_AFTER;
+            loop {
+                motion_clock::sleep_until(cx.background_executor().clone(), deadline).await;
+                let Ok(Some(next)) = view.update_in(cx, |this, window, _| {
+                    if this.removed {
+                        return None;
+                    }
+                    let now = motion_clock::now();
+                    let held = this.switch_hold.is_some();
+                    let glide = this.active_tab().and_then(|tab| {
+                        crate::sidebar::active_indicator::glide_deadline(
+                            this.window_id.as_str(),
+                            tab.profile_id.as_str(),
+                            &tab.id,
+                        )
+                        .map(|end| end + MOTION_END_SLACK)
+                    });
+                    if held || glide.is_some_and(|end| end <= now) {
+                        window.draw_this_turn();
+                    }
+                    glide
+                        .filter(|end| *end > now && *end < limit)
+                        .or_else(|| (held && now < limit).then_some(limit))
+                }) else {
+                    break;
+                };
+                deadline = next;
+            }
+        }));
     }
 
     fn begin_switch_hold(

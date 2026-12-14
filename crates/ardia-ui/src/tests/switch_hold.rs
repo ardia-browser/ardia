@@ -138,6 +138,123 @@ fn a_page_that_never_draws_is_shown_once_the_hold_runs_out(cx: &mut TestAppConte
     crate::sidebar::motion_clock::run_freely();
 }
 
+fn elapse_without_frame(cx: &mut TestAppContext, by: std::time::Duration) {
+    crate::sidebar::motion_clock::advance(by);
+    cx.executor().advance_clock(by);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_stalled_switch_releases_the_engine_and_restores_input_without_display_ticks(
+    cx: &mut TestAppContext,
+) {
+    let (browser, _, second) = two_pages(cx);
+    let target = view_id(&browser, cx, &second);
+    let window = browser.handle.into();
+    let mut visual = gpui::VisualTestContext::from_window(window, cx);
+    let old_title = visual.window_title();
+    let middle = browser.bounds(cx, "page").expect("page").center();
+    let _ = browser.host.take_finished_tab_switches();
+    browser.host.set_page_frame(second.clone(), cold(21));
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    assert_eq!(cx.hit_test_native_view(window, middle), None);
+    assert_eq!(visual.window_title(), old_title);
+
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        vec![(browser.window.clone(), second)]
+    );
+    assert_eq!(visual.window_title(), old_title);
+    elapse_without_frame(cx, SWITCH_HOLD_MAX - SWITCH_ACTIVATE_AFTER);
+    assert_ne!(visual.window_title(), old_title);
+    assert_eq!(cx.hit_test_native_view(window, middle), Some(target));
+    assert!(browser.host.take_finished_tab_switches().is_empty());
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_stalled_switch_shows_a_ready_page_without_display_ticks(cx: &mut TestAppContext) {
+    let (browser, _, second) = two_pages(cx);
+    let target = view_id(&browser, cx, &second);
+    let middle = browser.bounds(cx, "page").expect("page").center();
+    browser.host.set_page_frame(second.clone(), cold(21));
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    browser.host.set_page_frame(second, drawn(22));
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
+    assert_eq!(
+        cx.hit_test_native_view(browser.handle.into(), middle),
+        Some(target)
+    );
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_second_switch_to_the_same_tab_cancels_the_old_deadline(cx: &mut TestAppContext) {
+    let (browser, first, second) = two_pages(cx);
+    let target = view_id(&browser, cx, &second);
+    let middle = browser.bounds(cx, "page").expect("page").center();
+    let window = browser.handle.into();
+    browser.host.set_page_frame(second.clone(), cold(21));
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER / 2);
+    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    browser.host.set_page_frame(second, drawn(22));
+
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER / 2);
+    assert_eq!(cx.hit_test_native_view(window, middle), None);
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER / 2);
+    assert_eq!(cx.hit_test_native_view(window, middle), Some(target));
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_stalled_switch_finishes_the_sidebar_glide_without_a_page_hold(cx: &mut TestAppContext) {
+    use crate::sidebar::active_indicator::{GLIDE_MS, current_vertical_glide};
+
+    let (browser, _, second) = two_pages(cx);
+    let profile = browser
+        .state()
+        .tab(second.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    let glide = || current_vertical_glide(browser.window.as_str(), profile.as_str());
+    elapse_without_frame(cx, SWITCH_HOLD_MAX);
+    browser.redraw(cx);
+    browser.host.set_page_frame(second.clone(), drawn(23));
+    browser.act(cx, Action::ActivateTab { tab: second });
+    let start = glide().expect("first sidebar frame");
+    assert!(start.moving);
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
+    elapse_without_frame(cx, std::time::Duration::from_millis(GLIDE_MS * 2));
+    let end = glide().expect("last sidebar frame");
+    assert!(!end.moving);
+    assert_ne!(end.top, start.top);
+    crate::sidebar::motion_clock::run_freely();
+}
+
 #[gpui::test]
 fn a_page_that_was_already_drawing_is_shown_at_once(cx: &mut TestAppContext) {
     let (browser, _, second) = two_pages(cx);

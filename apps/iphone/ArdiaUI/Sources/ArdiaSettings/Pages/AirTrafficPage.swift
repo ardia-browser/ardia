@@ -17,7 +17,7 @@ struct AirTrafficPage: View {
     Form {
       SettingsHeroView(
         title: SettingsPage.airTraffic.title,
-        subtitle: StatusLine(String(localized: "Send links from other apps to the right Space, or open them in Incognito.")),
+        subtitle: nil,
         systemImage: "airplane",
         tint: SettingsTiles.color("deepBlue")
       ) {
@@ -25,7 +25,7 @@ struct AirTrafficPage: View {
       }
       Section {
         if rules.isEmpty {
-          Text("No rules yet. Links from other apps open in your current Space.")
+          Text("No Rules")
             .foregroundStyle(.secondary)
         } else {
           ForEach(rules) { rule in
@@ -43,7 +43,7 @@ struct AirTrafficPage: View {
       } header: {
         Text("Rules")
       } footer: {
-        Text("Links you open from other apps follow the first rule that matches. Drag to reorder. \(AirTrafficCopy.countLine(rules.count))")
+        Text(store.canAdd ? String(localized: "Links from other apps use the first rule that matches.") : AirTrafficCopy.countLine(rules.count))
       }
       Section {
         Button(String(localized: "Add Rule"), systemImage: "plus") {

@@ -66,15 +66,21 @@ fun ReadingOverlays(reading: Reading, page: Page?, browsing: Boolean) {
     }
 }
 
+data class ReadingMenuState(val readable: Boolean, val summariesOn: Boolean, val isLoading: Boolean)
+
 @Composable
-fun MenuGroupScope.ReadingMenuRows(reading: Reading, page: Page?, dismiss: (() -> Unit) -> Unit) {
+fun rememberReadingMenuState(reading: Reading, page: Page?): ReadingMenuState {
     val summariesOn by reading.choices.summariesOn.collectAsState()
     val state = page?.state?.collectAsState()?.value
     val readable = page != null && state != null && BrowserUrl.isWeb(state.url) && state.failure == null
-    item { MenuRow(ArdiaSymbols.docPlaintext, "Reader", enabled = readable) { dismiss { page?.let(reading::openReader) } } }
-    if (summariesOn) {
+    return ReadingMenuState(readable = readable, summariesOn = summariesOn, isLoading = state?.isLoading == true)
+}
+
+fun MenuGroupScope.readingMenuRows(reading: Reading, page: Page?, state: ReadingMenuState, dismiss: (() -> Unit) -> Unit) {
+    item { MenuRow(ArdiaSymbols.docPlaintext, "Reader", enabled = state.readable) { dismiss { page?.let(reading::openReader) } } }
+    if (state.summariesOn) {
         item {
-            MenuRow(ArdiaSymbols.sparkles, "Summarize Page", enabled = readable && state?.isLoading == false) {
+            MenuRow(ArdiaSymbols.sparkles, "Summarize Page", enabled = state.readable && !state.isLoading) {
                 dismiss { page?.let { reading.summarize(it, PageSummary.Trigger.Menu) } }
             }
         }

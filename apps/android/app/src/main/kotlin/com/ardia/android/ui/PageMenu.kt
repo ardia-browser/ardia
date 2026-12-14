@@ -26,6 +26,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,13 +45,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.LinkMenu
-import com.ardia.android.reading.ReadingMenuRows
+import com.ardia.android.reading.readingMenuRows
+import com.ardia.android.reading.rememberReadingMenuState
 import com.ardia.android.theme.MaterialType
 import com.ardia.browser.Page
 import com.ardia.browser.PageRequest
@@ -85,6 +90,8 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val url = state.url ?: tab.url
     val blocking by browser.blocking.overview.collectAsState()
+    val sendTargets = rememberSendToDeviceTargets(browser, tab, url)
+    val readingMenu = rememberReadingMenuState(browser.reading, page)
     val dismiss: (() -> Unit) -> Unit = { then ->
         scope.launch { sheet.hide() }.invokeOnCompletion {
             browser.closePageMenu()
@@ -102,6 +109,19 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .semantics {
+                        if (sheet.currentValue == SheetValue.PartiallyExpanded) {
+                            expand("Expand") {
+                                scope.launch { sheet.expand() }
+                                true
+                            }
+                        } else if (sheet.currentValue == SheetValue.Expanded && sheet.hasPartiallyExpandedState) {
+                            collapse("Collapse") {
+                                scope.launch { sheet.partialExpand() }
+                                true
+                            }
+                        }
+                    }
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
                     .height(Bar.field)
                     .clip(CircleShape)
@@ -169,8 +189,8 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                 item { MenuSwitchRow(ArdiaSymbols.laptopcomputer, "Desktop Site", state.isDesktopSite) { page?.setDesktopSite(it) } }
                 item { ZoomRow(state.pageZoom, onOut = { page?.zoomOut() }, onIn = { page?.zoomIn() }, onReset = { page?.setPageZoom(1.0) }) }
                 item { MenuRow(ArdiaSymbols.arrowUpForwardAppFill, "Open in App") { dismiss { browser.openExternally(url) } } }
-                SendToDeviceRows(browser, tab, url, state.title.ifBlank { tab.title }, dismiss)
-                ReadingMenuRows(browser.reading, page, dismiss)
+                sendToDeviceRows(browser, tab, url, state.title.ifBlank { tab.title }, sendTargets, dismiss)
+                readingMenuRows(browser.reading, page, readingMenu, dismiss)
             }
             MenuGroup {
                 item { MenuRow(ArdiaSymbols.clockArrowCirclepath, "History") { dismiss { browser.openLibrary(com.ardia.android.browse.LibrarySection.History) } } }
@@ -200,10 +220,8 @@ class MenuGroupScope {
 }
 
 @Composable
-fun MenuGroup(content: @Composable MenuGroupScope.() -> Unit) {
-    val scope = MenuGroupScope()
-    scope.content()
-    val items = scope.items
+fun MenuGroup(content: MenuGroupScope.() -> Unit) {
+    val items = MenuGroupScope().apply(content).items
     if (items.isEmpty()) return
     val fill = MaterialTheme.colorScheme.surfaceContainerHighest
     Column(

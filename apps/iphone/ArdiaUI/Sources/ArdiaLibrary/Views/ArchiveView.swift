@@ -21,11 +21,12 @@ struct ArchiveView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Archive")
         .environment(\.editMode, $editMode)
         .toolbar {
-          ToolbarItem(placement: .topBarLeading) {
-            Button(editMode.isEditing ? "Finish Editing" : "Edit") {
-              withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+          if hasItems || editMode.isEditing {
+            ToolbarItem(placement: .topBarLeading) {
+              Button(editMode.isEditing ? "Done" : "Edit") {
+                withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+              }
             }
-            .disabled((items?.isEmpty ?? true) && !editMode.isEditing)
           }
           ToolbarItem(placement: .primaryAction) {
             Menu {
@@ -48,11 +49,9 @@ struct ArchiveView: View {
               Label("More", systemImage: "ellipsis")
             }
           }
-          ToolbarItem(placement: .confirmationAction) {
-            Button("Done") { dismiss() }
-              .fontWeight(.semibold)
+          ToolbarItem(placement: .topBarTrailing) {
+            Button(role: .close) { dismiss() }
           }
-
         }
         .confirmationDialog("Delete All Archived Tabs?", isPresented: $confirmingDeleteAll, titleVisibility: .visible) {
           Button("Delete All", role: .destructive, action: deleteAll)
@@ -93,6 +92,8 @@ struct ArchiveView: View {
       Color.clear
     }
   }
+
+  private var hasItems: Bool { !(items?.isEmpty ?? true) || !query.isEmpty }
 
   private var intervalBinding: Binding<ArchiveInterval> {
     Binding(get: { store.interval }, set: { store.setInterval($0) })

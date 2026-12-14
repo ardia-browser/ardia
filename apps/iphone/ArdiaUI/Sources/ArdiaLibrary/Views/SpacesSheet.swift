@@ -90,9 +90,7 @@ struct SpacesSheet: View {
       switch state.sync {
       case .off:
         ContentUnavailableView {
-          Label("Sync With Your Mac", systemImage: "laptopcomputer.and.iphone")
-        } description: {
-          Text("See your Mac’s Spaces, pinned tabs and open tabs.")
+          Label("Your Mac’s Spaces", systemImage: "laptopcomputer.and.iphone")
         } actions: {
           Button("Set Up Sync") { app.send(.present(.settings(page: "sync"))) }
             .buttonStyle(.glassProminent)

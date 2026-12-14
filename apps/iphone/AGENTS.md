@@ -292,7 +292,7 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   browsing screen (`BrowsingLaunch.swift`).
 - `-ArdiaDuoCanvas wide|split` forces the iPhone Duo's wide or half-folded layout. It draws in a 669 by 951 canvas
   when that fits the screen, and in the whole screen otherwise (the open Duo's 951 by 669 window).
-- `-ArdiaSystemScreen share|share-many|share-mac|share-not-paired|share-offline|share-links|share-refused|action|widgets|lock-screen|design-system`
+- `-ArdiaSystemScreen share|share-many|share-mac|share-not-paired|share-offline|share-links|share-refused|share-long|share-sent|action|widgets|lock-screen|design-system`
   shows the extension and widget screens inside the app. `design-system` opens the Design System gallery, which test
   builds also show under Settings → About → Debug.
 

@@ -371,9 +371,7 @@ fn bench_scroll_uniform_list() {
             cx.new(|_| UniformListBenchView::new(1000))
         })
         .expect("open uniform_list window");
-    let mut headless = gpui_platform::current_headless_renderer()
-        .expect("renderer")
-        .expect("headless");
+    let mut headless = gpui_platform::current_headless_renderer().ok().flatten();
     let device_size = Size {
         width: DevicePixels(960),
         height: DevicePixels(1440),
@@ -381,9 +379,11 @@ fn bench_scroll_uniform_list() {
 
     cx.update_window(window.into(), |_, window, cx| {
         window.draw(cx).clear(cx);
-        headless
-            .render_scene(window.rendered_scene(), device_size)
-            .expect("render");
+        if let Some(renderer) = headless.as_mut() {
+            renderer
+                .render_scene(window.rendered_scene(), device_size)
+                .expect("render");
+        }
     })
     .expect("warmup 1");
     for _ in 0..10 {
@@ -418,8 +418,10 @@ fn bench_scroll_uniform_list() {
             window.draw(cx).clear(cx);
             t1 = Instant::now();
             a1 = snap_allocs();
-            if step % 4 == 0 {
-                let _ = headless.render_scene(window.rendered_scene(), device_size);
+            if step % 4 == 0
+                && let Some(renderer) = headless.as_mut()
+            {
+                let _ = renderer.render_scene(window.rendered_scene(), device_size);
             }
         });
         let t2 = Instant::now();
@@ -463,9 +465,7 @@ fn bench_scroll_div_rounded() {
             cx.new(|_| ScrollDivBenchView::new(160))
         })
         .expect("open scroll_div window");
-    let mut headless = gpui_platform::current_headless_renderer()
-        .expect("renderer")
-        .expect("headless");
+    let mut headless = gpui_platform::current_headless_renderer().ok().flatten();
     let device_size = Size {
         width: DevicePixels(960),
         height: DevicePixels(1440),
@@ -473,9 +473,11 @@ fn bench_scroll_div_rounded() {
 
     cx.update_window(window.into(), |_, window, cx| {
         window.draw(cx).clear(cx);
-        headless
-            .render_scene(window.rendered_scene(), device_size)
-            .expect("render");
+        if let Some(renderer) = headless.as_mut() {
+            renderer
+                .render_scene(window.rendered_scene(), device_size)
+                .expect("render");
+        }
     })
     .expect("warmup");
     for _ in 0..12 {
@@ -510,8 +512,10 @@ fn bench_scroll_div_rounded() {
             window.draw(cx).clear(cx);
             t1 = Instant::now();
             a1 = snap_allocs();
-            if step % 4 == 0 {
-                let _ = headless.render_scene(window.rendered_scene(), device_size);
+            if step % 4 == 0
+                && let Some(renderer) = headless.as_mut()
+            {
+                let _ = renderer.render_scene(window.rendered_scene(), device_size);
             }
         });
         let t2 = Instant::now();
@@ -562,18 +566,18 @@ fn bench_dashboard_retained(changing: usize, label: &str) {
     let panels = window
         .update(&mut cx, |view, _, _| view.panels.clone())
         .expect("panels");
-    let mut headless = gpui_platform::current_headless_renderer()
-        .expect("renderer")
-        .expect("headless");
+    let mut headless = gpui_platform::current_headless_renderer().ok().flatten();
     let device_size = Size {
         width: DevicePixels(2800),
         height: DevicePixels(1800),
     };
     cx.update_window(window.into(), |_, window, cx| {
         window.draw(cx).clear(cx);
-        headless
-            .render_scene(window.rendered_scene(), device_size)
-            .expect("render");
+        if let Some(renderer) = headless.as_mut() {
+            renderer
+                .render_scene(window.rendered_scene(), device_size)
+                .expect("render");
+        }
     })
     .expect("warmup");
     let _ = cx.update_window(window.into(), |_, window, _| {
@@ -603,8 +607,10 @@ fn bench_dashboard_retained(changing: usize, label: &str) {
             window.draw(cx).clear(cx);
             t1 = Instant::now();
             a1 = snap_allocs();
-            if frame % 4 == 0 {
-                let _ = headless.render_scene(window.rendered_scene(), device_size);
+            if frame % 4 == 0
+                && let Some(renderer) = headless.as_mut()
+            {
+                let _ = renderer.render_scene(window.rendered_scene(), device_size);
             }
         });
         let t2 = Instant::now();

@@ -42,18 +42,41 @@ fn opened_tab(answer: &Value) -> Result<bool, String> {
     }
 }
 
-fn normalize_profile_info_path(wire_name: &str, mut info: ProfileInfo) -> ProfileInfo {
+fn windows_profile_directory(wire_name: &str) -> String {
+    if wire_name.is_empty() {
+        return "Default".to_owned();
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut dir = String::from("Ardia ");
+    for byte in wire_name.bytes() {
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' {
+            dir.push(byte as char);
+        } else {
+            dir.push('_');
+            dir.push(HEX[(byte >> 4) as usize] as char);
+            dir.push(HEX[(byte & 0xf) as usize] as char);
+        }
+    }
+    dir
+}
+
+fn normalize_profile_info_path(
+    backend: EngineBackend,
+    wire_name: &str,
+    mut info: ProfileInfo,
+) -> ProfileInfo {
     if info.off_the_record || wire_name.contains('@') {
         info.path = wire_name.to_owned();
         return info;
     }
-    if info.path.is_empty() {
+    if backend != EngineBackend::Windows || info.path.is_empty() {
         return info;
     }
+    let expected_physical = windows_profile_directory(wire_name);
     let logical = profile_folder(wire_name);
     let last_sep = info.path.rfind(['/', '\\']);
     let basename = last_sep.map_or(info.path.as_str(), |idx| &info.path[idx + 1..]);
-    if basename != logical {
+    if basename == expected_physical && basename != logical {
         info.path = match last_sep {
             Some(idx) => format!("{}{}", &info.path[..=idx], logical),
             None => logical,
@@ -383,10 +406,10 @@ impl<T: DesktopTransport> DesktopEngine<T> {
                 ..ProfileInfo::default()
             })
         };
+        let backend = self.transport.backend();
         match answer {
-            Ok(answer) => {
-                typed("info", answer).map(|info| normalize_profile_info_path(&wire_name, info))
-            }
+            Ok(answer) => typed("info", answer)
+                .map(|info| normalize_profile_info_path(backend, &wire_name, info)),
             Err(EngineError::Unsupported(_)) => local(),
             Err(error) if is_missing_profile_error(&error) => {
                 self.shared.state.lock().profiles.remove(&profile);
@@ -1675,9 +1698,32 @@ mod tests {
                     "preloadPages": false,
                 }),
             );
+            let expected_path = if backend == EngineBackend::Windows {
+                r"C:\Users\Alice\Chromium\Profile Work"
+            } else {
+                r"C:\Users\Alice\Chromium\Ardia _57ork"
+            };
             assert_eq!(
                 s.engine.profile_info(s.profile).unwrap().path,
-                r"C:\Users\Alice\Chromium\Profile Work"
+                expected_path
+            );
+            answer(
+                &s.host,
+                "profile.op info",
+                json!({
+                    "name": "Default",
+                    "path": "/data/Default",
+                    "offTheRecord": false,
+                    "destroyed": false,
+                    "passwordsOffered": true,
+                    "addressesAutofilled": true,
+                    "cardsAutofilled": false,
+                    "preloadPages": false,
+                }),
+            );
+            assert_eq!(
+                s.engine.profile_info(s.profile).unwrap().path,
+                "/data/Default"
             );
             answer(
                 &s.host,

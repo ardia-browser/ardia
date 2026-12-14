@@ -133,7 +133,9 @@ impl AppCoordinator {
                         coordinator.show_imported(&job.profile, kind);
                     }
                     let tally = tallies.entry(kind).or_default();
-                    tally.done += landed;
+                    if job.count_done {
+                        tally.done += landed;
+                    }
                     tally.problems.extend(problems);
                 }
             }

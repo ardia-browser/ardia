@@ -639,6 +639,43 @@ fn settings_popups_pick_values_and_use_native_menus_when_available(cx: &mut Test
     }
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn mouse_gesture_radius_tracks_the_toggle_and_resets_to_default(cx: &mut TestAppContext) {
+    use ardia_state::settings::{
+        MOUSE_GESTURE_RADIUS_DEFAULT, MOUSE_GESTURE_RADIUS_MAX, MOUSE_GESTURE_RADIUS_MIN,
+    };
+    let mut s = Win::settings_on(cx, "settings-pane:Shortcuts");
+    let show_clicks = |s: &mut Win<'_, SettingsWindowView>| {
+        s.update(|view, _, cx| {
+            view.scroll.scroll_to_bottom();
+            cx.notify();
+        });
+        s.cx.run_until_parked();
+    };
+    show_clicks(&mut s);
+    assert!(!s.has("slider:mouseGestureRadius"));
+    s.click("toggle:mouseGestures");
+    assert!(s.cfg().mouse_gestures);
+    show_clicks(&mut s);
+    assert_eq!(s.cfg().mouse_gesture_radius, MOUSE_GESTURE_RADIUS_DEFAULT);
+    assert!(!s.has("reset:mouseGestureRadius"));
+    s.click("slider:mouseGestureRadius");
+    assert_eq!(
+        s.cfg().mouse_gesture_radius,
+        (MOUSE_GESTURE_RADIUS_MAX + MOUSE_GESTURE_RADIUS_MIN) / 2.
+    );
+    s.click("toggle:mouseGestures");
+    assert!(!s.cfg().mouse_gestures);
+    assert!(!s.has("slider:mouseGestureRadius"));
+    s.click("toggle:mouseGestures");
+    assert!(s.cfg().mouse_gestures);
+    show_clicks(&mut s);
+    s.click("reset:mouseGestureRadius");
+    assert_eq!(s.cfg().mouse_gesture_radius, MOUSE_GESTURE_RADIUS_DEFAULT);
+    assert!(!s.has("reset:mouseGestureRadius"));
+}
+
 #[gpui::test]
 fn sidebar_text_size_slider_keys_and_menu_resize_the_sidebar_live(cx: &mut TestAppContext) {
     use ardia_theme::SidebarTextSize;

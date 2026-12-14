@@ -771,6 +771,7 @@
   "minimalismPinnedIcons": "letters",
   "mouseButtonsSwitchProfiles": true,
   "mouseGestures": false,
+  "mouseGestureRadius": 100,
   "mouseShortcuts": {},
   "mutedSites": [],
   "neverTranslateSites": {},

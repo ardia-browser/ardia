@@ -30,7 +30,7 @@ fn increase_contrast() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn reduce_motion() -> bool {
+pub(crate) fn reduce_motion() -> bool {
     use objc2::msg_send;
     use objc2_app_kit::NSWorkspace;
     let workspace = NSWorkspace::sharedWorkspace();

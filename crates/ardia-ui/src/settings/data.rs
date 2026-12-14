@@ -1352,7 +1352,7 @@ mod tests {
             assert!(line.contains(action), "{action}");
         }
         assert!(line.contains("once an hour"));
-        assert!(line.contains("Never which page"));
+        assert!(line.contains("Never which page or where you dragged"));
     }
 
     #[test]

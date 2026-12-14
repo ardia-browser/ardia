@@ -10,9 +10,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -159,10 +156,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                 label = "surface",
             ) { shown ->
                 when (shown) {
-                    Surface.Browsing -> Box(Modifier.fillMaxSize()) {
-                        PageLayer(browser, page)
-                        BrowsingBar(browser, page, miniPlayer)
-                    }
+                    Surface.Browsing -> BrowsingSurface(browser, page, miniPlayer)
                     Surface.Deck -> TabDeck(browser)
                     Surface.Start -> StartScreen(browser)
                 }
@@ -184,13 +178,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         Box(Modifier.fillMaxSize()) {
             Overlay(visible = archive) { ArchiveScreen(browser) }
             Overlay(visible = library != null) { library?.let { LibraryScreen(browser, it) } }
-            AnimatedVisibility(visible = settingsOpen, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.2f)).windowInsetsPadding(WindowInsets.statusBars)) {
-                    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp))) {
-                        SettingsScreen(browser)
-                    }
-                }
-            }
+            Overlay(visible = settingsOpen) { SettingsScreen(browser) }
             NativeOnboarding(browser, visible = !onboarded)
         }
     }

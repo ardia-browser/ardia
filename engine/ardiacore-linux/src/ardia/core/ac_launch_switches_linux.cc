@@ -29,8 +29,13 @@ namespace ardiacore {
 namespace {
 
 constexpr size_t kVersionFileLimit = 256;
+constexpr char kEnableFeaturesSwitch[] = "enable-features";
 constexpr char kDisableFeaturesSwitch[] = "disable-features";
 constexpr char kApprovalDebuggingFeature[] = "DevToolsAcceptDebuggingConnections";
+constexpr char kV8HighPriorityFeatures[] =
+    "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
+    "V8ConcurrentMaglevHighPriorityThreads,"
+    "V8ConcurrentMarkingHighPriorityThreads";
 constexpr size_t kVersionLimit = 64;
 
 LinuxPackageInfo& PackageStorage() {
@@ -403,6 +408,7 @@ void InitializeLinuxLaunchConfig() {
       command->AppendSwitchNative("ardia-hyprland-runtime-dir", *runtime);
     }
   }
+  MergeLinuxFeatures(command, kEnableFeaturesSwitch, kV8HighPriorityFeatures);
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
   const bool isolated = command->HasSwitch(switches::kUserDataDir);
   ReadPackage(*environment, isolated);

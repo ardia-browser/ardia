@@ -326,6 +326,10 @@ int main(int argc, char** argv) {
   } else if (scenario == "approval") {
     assert(command->GetSwitchValueASCII("disable-features") == "Example,DevToolsAcceptDebuggingConnections");
     assert(command->SwitchCount("disable-features") == 1);
+    assert(command->GetSwitchValueASCII("enable-features") ==
+           "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
+           "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads");
+    assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
            "HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections");
@@ -334,7 +338,9 @@ int main(int argc, char** argv) {
                                   "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard");
     ardiacore::MergeLinuxFeatures(command, "enable-features", "WebContentsDiscard, WebUICodeCache");
     assert(command->GetSwitchValueASCII("enable-features") ==
-           "Example,BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,WebUICodeCache");
+           "Example,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
+           "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
+           "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "disable-features", "HardwareMediaKeyHandling");
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -344,6 +350,7 @@ int main(int argc, char** argv) {
     assert(!command->HasSwitch("force-fieldtrials") && command->SwitchCount("force-fieldtrials") == 0);
   } else if (scenario == "child") {
     assert(!command->HasSwitch("disable-features"));
+    assert(!command->HasSwitch("enable-features"));
     assert(!ardiacore::BackgroundInstance());
     assert(!ardiacore::SwitchOverride(example_experiment).value_or(false));
     assert(config.At("instance").dict->values.empty());

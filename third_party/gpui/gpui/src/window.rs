@@ -15596,7 +15596,6 @@ mod pointer_exit_tests {
         .unwrap();
     }
 
-    #[cfg(target_vendor = "apple")]
     #[gpui::test]
     fn paint_image_enters_gpu_upload_scope_and_releases_cpu_pixels(cx: &mut TestAppContext) {
         use crate::{AtlasKey, AtlasTile, Corners, DevicePixels, PlatformAtlas, RenderImage, Size};
@@ -15679,7 +15678,12 @@ mod pointer_exit_tests {
             window.draw(cx).clear(cx);
         })
         .unwrap();
-        assert!(saw_scope.load(Ordering::SeqCst));
-        assert!(!image.has_cpu_pixels(0));
+        if cfg!(target_vendor = "apple") {
+            assert!(saw_scope.load(Ordering::SeqCst));
+            assert!(!image.has_cpu_pixels(0));
+        } else {
+            assert!(!saw_scope.load(Ordering::SeqCst));
+            assert!(image.has_cpu_pixels(0));
+        }
     }
 }

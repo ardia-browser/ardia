@@ -195,6 +195,9 @@ export function extractDeclaredOps() {
         if (/TabCommand::ExecuteJavaScript\s*\{[^}]*frame:\s*None/.test(fn.body)) {
           add("tab.executeJavaScriptInFrame", `${file}:${fn.name}`);
         }
+        if (/TabCommand::CallPage[\s\S]*?"mediaCommand"/.test(fn.body)) {
+          add("tab.mediaCommand", `${file}:${fn.name}`);
+        }
       }
     }
   }
@@ -272,6 +275,9 @@ export function extractMacHandledOps() {
   if (handled.has("tab.executeJavaScript")) {
     handled.add("tab.executeJavaScriptInFrame");
   }
+  if (handled.has("tab.callPage") || handled.has("tab.callFrame")) {
+    handled.add("tab.mediaCommand");
+  }
   return handled;
 }
 
@@ -284,6 +290,9 @@ function extractRustRouting() {
     /TabCommand::([A-Z][A-Za-z0-9_]*)(?:\s*\{[^}]*\})?\s*=>\s*(?:\{\s*)?\(\s*"([A-Za-z0-9_]+)"/g,
   )) {
     tabMethodMap.set(camel(match[1]), match[2]);
+  }
+  if (/TabCommand::CallPage[\s\S]*?"mediaCommand"/.test(tabMethodBody)) {
+    tabMethodMap.set("mediaCommand", "mediaCommand");
   }
   const directTabCallAlias = new Map([["getSecurityInfo", "securityInfo"]]);
   const directTabCallMap = new Map();

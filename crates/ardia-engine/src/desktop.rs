@@ -2754,6 +2754,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
 
     fn set_link_keys(&self, peek: &str, split: &str) -> EngineResult<()> {
         if self.backend() != EngineBackend::Windows {
+            self.shared.note_unsupported_op();
             return Err(EngineError::Unsupported("set the link peek keys"));
         }
         self.require_host("set the link peek keys")?;
@@ -3463,12 +3464,14 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
     }
 
     fn page_view(&self, _: &NativeView, _: PageViewQuery) -> EngineResult<bool> {
+        self.shared.note_unsupported_op();
         Err(EngineError::Unsupported(
             "inspect page views on this platform",
         ))
     }
 
     fn set_scroll_observer(&self, _: bool) -> EngineResult<()> {
+        self.shared.note_unsupported_op();
         Err(EngineError::Unsupported(
             "observe page scrolling on this platform",
         ))

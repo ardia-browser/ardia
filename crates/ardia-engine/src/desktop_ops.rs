@@ -1846,6 +1846,24 @@ mod tests {
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v1.engine.unsupported_ops(), 5);
+        assert!(matches!(
+            v1.engine.set_link_keys("alt", "shift"),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 6);
+        assert!(matches!(
+            v1.engine.page_view(
+                &NativeView::borrowed(NativeViewHandle(std::ptr::null_mut())),
+                PageViewQuery::IsPageView,
+            ),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 7);
+        assert!(matches!(
+            v1.engine.set_scroll_observer(true),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 8);
 
         let v2 = setup(true);
         let unsupported = json!({ "error": "unsupported" });

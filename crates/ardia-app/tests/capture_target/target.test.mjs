@@ -100,6 +100,16 @@ test("a content column running past the window isn't the default pick", () => {
   assert.ok(reply.candidates.some((box) => box[3] === 680), JSON.stringify(reply.candidates));
 });
 
+test("a short paragraph in a very long page is the pick, not the column cut to the window", () => {
+  const html = element("HTML", [0, 0, 1100, 58472]);
+  const entries = element("DIV", [301, -9000, 763, 57404]);
+  const article = element("ARTICLE", [301, -2000, 763, 14655]);
+  const list = element("UL", [432, -1855, 632, 4057]);
+  const paragraph = element("LI", [432, 332, 632, 80], { display: "list-item" });
+  const reply = pick([html, entries, article, list, paragraph], [472, 372], { width: 1100, height: 673, dpr: 1, backing: 1 });
+  assert.deepEqual(reply.candidates[reply.best], [432, 332, 632, 80]);
+});
+
 test("page zoom maps CSS pixels to view points", () => {
   const card = element("DIV", [100, 100, 200, 160]);
   const reply = pick([card], [150, 150], { dpr: 2.5, backing: 2, width: 1024, height: 640 });

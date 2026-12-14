@@ -101,7 +101,7 @@
     if (rect.height >= shownHeight) points -= 5;
     if (rect.width * rect.height > shownWidth * shownHeight * 0.7) points -= 5;
     if (MEDIA.has(element.tagName) || (style.backgroundImage && style.backgroundImage.startsWith("url("))) points += 5;
-    points += (rect.width + rect.height) / 2 / 500;
+    points += (shown.width + shown.height) / 2 / 500;
     return points;
   };
 
@@ -133,5 +133,5 @@
       bestPoints = points;
     }
   }
-  post("result", JSON.stringify({ candidates, best }));
+  post("result", JSON.stringify({ candidates, best: best < 0 && candidates.length ? 0 : best }));
 }

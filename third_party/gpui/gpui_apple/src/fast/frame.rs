@@ -252,33 +252,32 @@ impl MetalRenderer {
         if scene.polychrome_sprites.is_empty() || scene.layers.frames.is_empty() {
             return Ok(());
         }
-        for child in crate::fast::rounded_clip::child_scenes(scene) {
-            let key = child as *const Scene as usize;
-            if self.fast_clip_groups.iter().any(|(seen, _)| *seen == key) {
+        let mut stack: SmallVec<[&Scene; 8]> = SmallVec::new();
+        stack.push(scene);
+        while let Some(current) = stack.pop() {
+            if current.polychrome_sprites.is_empty() || current.layers.frames.is_empty() {
                 continue;
             }
-            if !child.groups.is_empty() {
-                let targets = self.encode_groups(
-                    child,
-                    target,
-                    command_buffer,
-                    writer,
-                    surface_textures,
-                    owned_textures,
-                    next_group_texture,
-                    &[],
-                )?;
-                self.fast_clip_groups.push((key, Rc::new(targets)));
+            for child in crate::fast::rounded_clip::child_scenes(current) {
+                let key = child as *const Scene as usize;
+                if self.fast_clip_groups.iter().any(|(seen, _)| *seen == key) {
+                    continue;
+                }
+                if !child.groups.is_empty() {
+                    let targets = self.encode_groups(
+                        child,
+                        target,
+                        command_buffer,
+                        writer,
+                        surface_textures,
+                        owned_textures,
+                        next_group_texture,
+                        &[],
+                    )?;
+                    self.fast_clip_groups.push((key, Rc::new(targets)));
+                }
+                stack.push(child);
             }
-            self.encode_clip_groups(
-                child,
-                target,
-                command_buffer,
-                writer,
-                surface_textures,
-                owned_textures,
-                next_group_texture,
-            )?;
         }
         Ok(())
     }
@@ -706,33 +705,76 @@ impl MetalRenderer {
     ) -> Result<()> {
         let child = frame.content.scene().context("rounded clip content")?;
         let radii = crate::fast::rounded_clip::vertical_radii(child)?;
-        let child_bindings = write_instances(child, writer, &mut self.hsla_cache)?;
-        let key = child as *const Scene as usize;
-        let child_groups = self
-            .fast_clip_groups
-            .iter()
-            .find(|(scene, _)| *scene == key)
-            .map(|(_, targets)| targets.clone());
-        let child_groups = child_groups.as_deref().map_or(&[][..], Vec::as_slice);
         let prev_clipped = state.clipped;
         state.clipped = true;
         for sprite in &scene.polychrome_sprites[range] {
+            let base_clips_len = clips.len();
             clips.push(crate::fast::rounded_clip::Clip::new(sprite, radii));
-            crate::fast::rounded_clip::bind(state.encoder, clips, writer)?;
+            let mut leaf = child;
+            while leaf.quads.is_empty()
+                && leaf.shadows.is_empty()
+                && leaf.underlines.is_empty()
+                && leaf.monochrome_sprites.is_empty()
+                && leaf.subpixel_sprites.is_empty()
+                && leaf.paths.is_empty()
+                && leaf.surfaces.is_empty()
+                && leaf.native_views.is_empty()
+                && leaf.groups.is_empty()
+                && leaf.polychrome_sprites.len() == 1
+                && let Some(next_frame) = crate::fast::rounded_clip::group(
+                    leaf,
+                    leaf.polychrome_sprites[0].tile.texture_id,
+                )
+                && let Some(next_child) = next_frame.content.scene()
+            {
+                let next_radii = match crate::fast::rounded_clip::vertical_radii(next_child) {
+                    Ok(radii) => radii,
+                    Err(err) => {
+                        clips.truncate(base_clips_len);
+                        state.clipped = prev_clipped;
+                        return Err(err);
+                    }
+                };
+                clips.push(crate::fast::rounded_clip::Clip::new(
+                    &leaf.polychrome_sprites[0],
+                    next_radii,
+                ));
+                leaf = next_child;
+            }
+            let leaf_bindings = match write_instances(leaf, writer, &mut self.hsla_cache) {
+                Ok(bindings) => bindings,
+                Err(err) => {
+                    clips.truncate(base_clips_len);
+                    state.clipped = prev_clipped;
+                    return Err(err);
+                }
+            };
+            let key = leaf as *const Scene as usize;
+            let leaf_groups = self
+                .fast_clip_groups
+                .iter()
+                .find(|(scene, _)| *scene == key)
+                .map(|(_, targets)| targets.clone());
+            let leaf_groups = leaf_groups.as_deref().map_or(&[][..], Vec::as_slice);
+            if let Err(err) = crate::fast::rounded_clip::bind(state.encoder, clips, writer) {
+                clips.truncate(base_clips_len);
+                state.clipped = prev_clipped;
+                return Err(err);
+            }
             let drawn = self.encode_batches(
-                child,
-                &child_bindings,
+                leaf,
+                &leaf_bindings,
                 writer,
                 pass,
                 state,
-                child_groups,
+                leaf_groups,
                 surface_textures,
                 owned_textures,
                 pipelines,
                 clips,
                 false,
             );
-            clips.pop();
+            clips.truncate(base_clips_len);
             if let Err(err) = drawn {
                 state.clipped = prev_clipped;
                 return Err(err);

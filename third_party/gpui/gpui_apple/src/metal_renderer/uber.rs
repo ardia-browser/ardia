@@ -159,7 +159,7 @@ const HSLA_CACHE_LEN: usize = 256;
 pub(crate) struct HslaCache {
     pub(super) last_key: [u64; 2],
     pub(super) last_val: Color,
-    table: [([u64; 2], Color); HSLA_CACHE_LEN],
+    table: Box<[([u64; 2], Color)]>,
 }
 
 impl Default for HslaCache {
@@ -167,7 +167,7 @@ impl Default for HslaCache {
         Self {
             last_key: [0; 2],
             last_val: [0.; 4],
-            table: [([0; 2], [0.; 4]); HSLA_CACHE_LEN],
+            table: vec![([0; 2], [0.; 4]); HSLA_CACHE_LEN].into_boxed_slice(),
         }
     }
 }

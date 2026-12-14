@@ -4442,7 +4442,7 @@ impl InteractiveElement for Div {
                 .as_deref()
                 .is_none_or(|e| e.interactivity.is_none() && e.element_id.is_none());
         if can_fast {
-            let mut refined = f(StyleRefinement::empty_tracked());
+            let mut refined = f(StyleRefinement::default());
             if let Some(bg) = refined.only_solid_bg() {
                 self.fast.layout.bits |= FAST_BIT_HOVER_BG;
                 self.ensure_extra().hover_bg = Some(bg);
@@ -4675,6 +4675,21 @@ impl Element for Div {
         cx: &mut App,
     ) -> Option<Hitbox> {
         if self.is_plain_fast(inspector_id) {
+            if let Some(global_id) = global_id {
+                window.with_element_state::<InteractiveElementState, _>(
+                    global_id,
+                    |element_state, _| {
+                        let mut state = element_state.unwrap_or_default();
+                        if let Some(long_press_tooltip_active) =
+                            state.long_press_tooltip_active.as_ref()
+                        {
+                            long_press_tooltip_active.set(false);
+                        }
+                        state.active_tooltip.take();
+                        ((), state)
+                    },
+                );
+            }
             if self.fast.layout.display == Display::None {
                 self.prepainted_children = PREPAINTED_NONE;
                 return None;
@@ -4754,6 +4769,7 @@ impl Element for Div {
         } else if let Some(scroll_handle) = interactivity.tracked_scroll_handle.as_ref() {
             crate::fast::layers::input::track_handle(window, &scroll_handle.0);
             let mut state = scroll_handle.0.borrow_mut();
+            state.bounds_are_uniform = false;
             state.child_bounds.clear();
             state.child_bounds.reserve(child_layout_ids.len());
             for child_layout_id in child_layout_ids {
@@ -4912,6 +4928,8 @@ impl Element for Div {
             }
             let bits = self.fast.layout.bits;
             let hover_bg = if bits & FAST_BIT_HOVER_BG != 0
+                && !cx.has_active_drag()
+                && !window.last_input_was_touch()
                 && hitbox.as_ref().is_some_and(|hb| hb.is_hovered(window))
             {
                 self.extra.0.as_deref().and_then(|e| e.hover_bg)
@@ -8096,6 +8114,7 @@ pub(crate) struct ScrollHandleState {
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) max_offset: Point<Pixels>,
     pub(crate) child_bounds: Vec<Bounds<Pixels>>,
+    pub(crate) bounds_are_uniform: bool,
     pub(crate) scroll_to_bottom: bool,
     pub(crate) overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,

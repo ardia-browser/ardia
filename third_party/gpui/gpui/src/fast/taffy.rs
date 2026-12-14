@@ -697,7 +697,6 @@ impl<'a> CompactLayoutStore<'a> {
             cross_size: f32,
             explicit_main: Option<f32>,
             explicit_cross: Option<f32>,
-            pb_main: f32,
             pb_cross: f32,
         }
 
@@ -713,7 +712,6 @@ impl<'a> CompactLayoutStore<'a> {
             cross_size: 0.0,
             explicit_main: None,
             explicit_cross: None,
-            pb_main: 0.0,
             pb_cross: 0.0,
         };
         let mut slots = [zero_slot; 32];
@@ -758,7 +756,6 @@ impl<'a> CompactLayoutStore<'a> {
                 cross_size: explicit_cross.map_or(0.0, |v| v.max(pb_cross)),
                 explicit_main,
                 explicit_cross,
-                pb_main,
                 pb_cross,
             };
         }
@@ -766,68 +763,7 @@ impl<'a> CompactLayoutStore<'a> {
         let mut total_main = gap_main * (count - 1) as f32;
         for item in &mut slots[..count] {
             if item.explicit_main.is_none() {
-                let child_cross_known = if let Some(c) = item.explicit_cross {
-                    Some(c)
-                } else if is_stretch_cross {
-                    Some(inner_cross)
-                } else {
-                    None
-                };
-                let child_cross_definite = child_cross_known.is_some();
-                let child_inputs = taffy::LayoutInput {
-                    run_mode: RunMode::ComputeSize,
-                    sizing_mode: SizingMode::ContentSize,
-                    axis: if is_row {
-                        RequestedAxis::Horizontal
-                    } else {
-                        RequestedAxis::Vertical
-                    },
-                    known_dimensions: if is_row {
-                        TaffySize {
-                            width: None,
-                            height: child_cross_known,
-                        }
-                    } else {
-                        TaffySize {
-                            width: child_cross_known,
-                            height: None,
-                        }
-                    },
-                    known_dimensions_are_definite: if is_row {
-                        TaffySize {
-                            width: false,
-                            height: child_cross_definite,
-                        }
-                    } else {
-                        TaffySize {
-                            width: child_cross_definite,
-                            height: false,
-                        }
-                    },
-                    parent_size: if is_row {
-                        TaffySize {
-                            width: None,
-                            height: Some(inner_h),
-                        }
-                    } else {
-                        TaffySize {
-                            width: Some(inner_w),
-                            height: None,
-                        }
-                    },
-                    available_space: TaffySize {
-                        width: TaffyAvailableSpace::Definite(inner_w),
-                        height: TaffyAvailableSpace::Definite(inner_h),
-                    },
-                    vertical_margins_are_collapsible: taffy::Line::FALSE,
-                };
-                let measured = self.compute(item.node, child_inputs, None).size;
-                let m = if is_row {
-                    measured.width
-                } else {
-                    measured.height
-                };
-                item.main_size = m.max(item.pb_main);
+                return None;
             }
             total_main += item.main_size;
         }

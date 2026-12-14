@@ -1200,9 +1200,7 @@ impl StyleRefinement {
     #[inline]
     pub(crate) fn only_solid_bg(&mut self) -> Option<Hsla> {
         let Fill::Color(bg) = self.background.take()?;
-        if bg.tag == BackgroundTag::Solid
-            && (self.present == STYLE_BIT_BACKGROUND || refineable::IsEmpty::is_empty(self))
-        {
+        if bg.tag == BackgroundTag::Solid && refineable::IsEmpty::is_empty(self) {
             return Some(bg.solid);
         }
         self.background = Some(Fill::Color(bg));

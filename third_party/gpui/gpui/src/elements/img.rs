@@ -187,7 +187,7 @@ impl StyledImage for Stateful<Img> {
 /// An image element.
 pub struct Img {
     interactivity: Interactivity,
-    source: ImageSource,
+    pub(crate) source: ImageSource,
     style: ImageStyle,
     image_cache: Option<AnyImageCache>,
 }

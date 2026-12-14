@@ -1014,6 +1014,10 @@ impl BrowserWindowView {
         let tab_details_only =
             changed && !library_only && crate::window::panes::page_details_only(&self.state, &next);
         let shown_before = changed.then(|| self.shown_page_ids());
+        let redraw_card = !tab_details_only
+            || shown_before
+                .as_ref()
+                .is_none_or(|shown| !same_page_tabs(&self.state, &next, shown));
         self.state = next;
         if changed
             && topics.intersects(
@@ -1259,7 +1263,9 @@ impl BrowserWindowView {
         self.restore_page_focus(window, cx);
         self.restore_focus_after_peek(window, cx);
         if quiet {
-            self.card_pane.invalidate(cx);
+            if redraw_card {
+                self.card_pane.invalidate(cx);
+            }
         } else if library_only {
             ardia_telemetry::counts::count("window_library_updates_kept_parts");
             self.sidebar_state = None;
@@ -1271,7 +1277,9 @@ impl BrowserWindowView {
             self.sidebar_state = None;
             self.sidebar_pane.redraw_keeping_parts(cx);
             self.strip_pane.redraw_keeping_parts(cx);
-            self.card_pane.invalidate(cx);
+            if redraw_card {
+                self.card_pane.invalidate(cx);
+            }
         } else {
             self.sidebar_state = None;
             cx.notify();
@@ -6086,13 +6094,18 @@ impl BrowserWindowView {
             ..chrome
         };
         let pointer = crate::scale::logical_point(window.mouse_position());
-        let sidebar_view = layout.sidebar.map(|rect| {
+        let mut place_sidebar = |rect: Rect| {
             self.sidebar_pane
                 .set_live(rect.contains(pointer.0, pointer.1));
             self.sidebar_pane
                 .place(&sidebar_chrome, &SidebarSpec { rect }, cx)
-        });
-        let card_view = self.card_pane.place(
+        };
+        let sidebar_view = layout.sidebar.map(&mut place_sidebar);
+        let floating_body = layout
+            .peek
+            .filter(|_| !root_replaced && layout.sidebar.is_none())
+            .map(place_sidebar);
+        let card_view = self.card_pane.place_card(
             &chrome,
             &CardSpec {
                 card,
@@ -6537,6 +6550,7 @@ impl BrowserWindowView {
                     &chrome,
                     window,
                     rect,
+                    floating_body,
                     self.holds_key_appearance(cx),
                     peek_controls,
                     self.backdrop.panel_fallback(window),
@@ -6847,6 +6861,34 @@ pub(crate) fn drop_tab_actions(
     }
 }
 
+fn same_page_tabs(before: &BrowserState, after: &BrowserState, shown: &[TabId]) -> bool {
+    shown.iter().all(|id| {
+        before
+            .tabs
+            .get(id)
+            .zip(after.tabs.get(id))
+            .is_some_and(|(old, new)| {
+                Arc::ptr_eq(old, new)
+                    && match &old.page.kind {
+                        ardia_state::model::PageKind::Frozen { holder } => before
+                            .tabs
+                            .get(holder)
+                            .zip(after.tabs.get(holder))
+                            .is_some_and(|(a, b)| Arc::ptr_eq(a, b)),
+                        _ => true,
+                    }
+            })
+    })
+}
+
+pub(super) fn shown_pages_unchanged(
+    before: &BrowserState,
+    after: &BrowserState,
+    window: &WindowId,
+) -> bool {
+    same_page_tabs(before, after, &shown_page_ids_in(before, window))
+}
+
 fn shown_page_ids_in(state: &BrowserState, window_id: &WindowId) -> Vec<TabId> {
     if let Some(full) = state.fullscreen_tab(window_id.as_str()) {
         return vec![full.id.clone()];
@@ -6861,5 +6903,42 @@ fn shown_page_ids_in(state: &BrowserState, window_id: &WindowId) -> Vec<TabId> {
             .filter_map(|id| state.tab(id.as_str()).map(|tab| tab.id.clone()))
             .collect(),
         None => vec![active.id.clone()],
+    }
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+
+    #[gpui::test]
+    fn detail_updates_only_affect_the_card_for_shown_pages(cx: &mut gpui::TestAppContext) {
+        let browser = crate::tests::support::Browser::open(cx);
+        let first = browser.active();
+        let second = browser.new_tab(cx, "https://second.test");
+        let changed = |cx: &mut gpui::TestAppContext, tab: &TabId, title: &str| {
+            let before = browser.state();
+            browser.act(
+                cx,
+                Action::UpdatePage {
+                    tab: tab.clone(),
+                    update: ardia_state::actions::PageUpdate {
+                        title: Some(title.into()),
+                        ..Default::default()
+                    },
+                },
+            );
+            !shown_pages_unchanged(&before, &browser.state(), &browser.window)
+        };
+        assert!(!changed(cx, &first, "Background"));
+        assert!(changed(cx, &second, "Foreground"));
+        browser.act(
+            cx,
+            Action::SplitTabs {
+                tabs: vec![first.clone(), second.clone()],
+                orientation: ardia_state::model::Orientation::Horizontal,
+            },
+        );
+        assert!(changed(cx, &first, "Left"));
+        assert!(changed(cx, &second, "Right"));
     }
 }

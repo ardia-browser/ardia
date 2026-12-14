@@ -1449,27 +1449,53 @@ fn plain_width_of_widest(choices: &[SharedString], window: &mut Window) -> Optio
     if choices.is_empty() {
         return None;
     }
+    type WidthKey = (gpui::FontId, u32, u32, u32, u64);
+    thread_local! {
+        static WIDTHS: RefCell<std::collections::HashMap<WidthKey, f32>> = RefCell::default();
+    }
+    use std::hash::{Hash, Hasher};
     let font = window.text_style().font();
-    let widest = choices
-        .iter()
-        .map(|choice| {
-            let run = gpui::TextRun {
-                len: choice.len(),
-                font: font.clone(),
-                color: gpui::black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let shaped = window.text_system().shape_line(
-                choice.clone(),
-                px(type_size::body()),
-                std::slice::from_ref(&run),
-                None,
-            );
-            crate::scale::points(shaped.width).ceil()
-        })
-        .reduce(f32::max)?;
+    let font_size = px(type_size::body());
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    choices.hash(&mut hasher);
+    let key = (
+        window.text_system().resolve_font(&font),
+        f32::from(font_size).to_bits(),
+        crate::scale::current().to_bits(),
+        window.scale_factor().to_bits(),
+        hasher.finish(),
+    );
+    let widest = WIDTHS.with(|cache| {
+        if let Some(width) = cache.borrow().get(&key) {
+            return *width;
+        }
+        let widest = choices
+            .iter()
+            .map(|choice| {
+                let run = gpui::TextRun {
+                    len: choice.len(),
+                    font: font.clone(),
+                    color: gpui::black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped = window.text_system().shape_line(
+                    choice.clone(),
+                    font_size,
+                    std::slice::from_ref(&run),
+                    None,
+                );
+                crate::scale::points(shaped.width).ceil()
+            })
+            .fold(0.0, f32::max);
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 128 {
+            cache.clear();
+        }
+        cache.insert(key, widest);
+        widest
+    });
     let insets = spacing(space::S + space::XS + space::XXS);
     Some((widest + insets + m::PLAIN_GLYPH_BOX.0).min(m::PLAIN_MAX_WIDTH))
 }
@@ -1556,8 +1582,8 @@ fn pressing(
     cx: &mut App,
 ) -> (gpui::Stateful<gpui::Div>, Interaction) {
     let state = press_state(&key, window, cx);
-    let shown = resolve_interaction(&state, |_, _| false, true, window, cx);
-    (track_press(element, &state, scale, cx), shown)
+    let shown = resolve_interaction(&state, scale, |_, _| false, true, window, cx);
+    (track_press(element, &state), shown)
 }
 
 pub mod field_metrics {

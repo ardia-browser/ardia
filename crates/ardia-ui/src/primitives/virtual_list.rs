@@ -585,6 +585,7 @@ pub struct VirtualList<'a> {
     small_list_rows: usize,
     viewport_hint: Option<f32>,
     scope: Option<SharedString>,
+    notify_owner: bool,
     empty: Option<Empty<'a>>,
 }
 
@@ -601,6 +602,7 @@ pub fn virtual_list<'a>(key: impl Into<SharedString>, scroll: &ScrollHandle) -> 
         small_list_rows: SMALL_LIST_ROWS,
         viewport_hint: None,
         scope: None,
+        notify_owner: false,
         empty: None,
     }
 }
@@ -672,6 +674,11 @@ impl<'a> VirtualList<'a> {
         self
     }
 
+    pub fn notify_owner(mut self) -> Self {
+        self.notify_owner = true;
+        self
+    }
+
     pub fn empty(mut self, empty: impl FnOnce() -> AnyElement + 'a) -> Self {
         self.empty = Some(Box::new(empty));
         self
@@ -690,6 +697,7 @@ impl<'a> VirtualList<'a> {
             small_list_rows,
             viewport_hint,
             scope,
+            notify_owner,
             empty,
         } = self;
         let mut memory = LISTS.with(|lists| lists.borrow_mut().remove(&key).unwrap_or_default());
@@ -780,16 +788,15 @@ impl<'a> VirtualList<'a> {
                 }
             })
             .collect();
-        let tops: HashMap<SharedString, f32> = shown
-            .iter()
-            .flat_map(|&row| {
-                let r = &plan.rows[row];
-                r.items.clone().map(move |ix| (ix, r.top))
-            })
-            .map(|(ix, top)| (items[ix].key.clone(), top))
-            .collect();
+        std::mem::swap(&mut m.previous_tops, &mut m.tops);
+        m.tops.clear();
+        for &row in &shown {
+            let r = &plan.rows[row];
+            for ix in r.items.clone() {
+                m.tops.insert(items[ix].key.clone(), r.top);
+            }
+        }
         let gap = plan.gap;
-        m.previous_tops = std::mem::replace(&mut m.tops, tops);
         m.shown = shown;
         m.painted_all = everything;
         LISTS.with(|lists| lists.borrow_mut().insert(key.clone(), memory));
@@ -852,11 +859,14 @@ impl<'a> VirtualList<'a> {
                         }
                         if m.items.get(probe.index).is_some_and(|i| i.key == probe.key)
                             && let Some(slot) = m.measured.get_mut(probe.index)
+                            && slot.is_none_or(|(estimate, height)| {
+                                estimate != probe.estimate || (real - height).abs() > SETTLE_SLOP
+                            })
                         {
                             *slot = Some((probe.estimate, real));
                             m.plan_stale = true;
+                            settle = true;
                         }
-                        settle = true;
                     }
                     if !m.painted_all {
                         let viewport = points(view.size.height);
@@ -876,7 +886,12 @@ impl<'a> VirtualList<'a> {
                 });
                 if settle {
                     SETTLE_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
-                    window.on_next_frame(move |window, cx| redraw.run(window, cx));
+                    if notify_owner {
+                        let owner = window.current_view();
+                        window.on_next_frame(move |_, cx| cx.notify(owner));
+                    } else {
+                        window.on_next_frame(move |window, cx| redraw.run(window, cx));
+                    }
                 }
             })
             .into_any_element()
@@ -1141,6 +1156,37 @@ mod tests {
         assert_eq!(step("step-test", Some("b"), 1).as_deref(), Some("b"));
         assert_eq!(step("step-test", Some("a"), -1).as_deref(), Some("a"));
         forget("step-test");
+    }
+
+    struct MeasuredList(ScrollHandle);
+
+    impl gpui::Render for MeasuredList {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            virtual_list("measured-test", &self.0)
+                .notify_owner()
+                .items([VirtualItem::new("a", 24.), VirtualItem::new("b", 24.)])
+                .render(|_, _| div().flex_none().h(px(32.)).into_any_element())
+        }
+    }
+
+    #[gpui::test]
+    fn scoped_settle_reuses_unchanged_row_heights(cx: &mut gpui::TestAppContext) {
+        crate::scale::set(1.);
+        let (_, cx) = cx.add_window_view(|_, _| MeasuredList(ScrollHandle::new()));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        assert_eq!(item_top("measured-test", "b"), Some(32.));
+        let settled = settle_generation();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(settle_generation(), settled);
+        forget("measured-test");
     }
 
     struct Long {

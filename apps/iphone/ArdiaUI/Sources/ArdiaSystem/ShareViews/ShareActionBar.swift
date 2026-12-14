@@ -70,7 +70,7 @@
       }
     }
 
-    private var ink: SpaceSwatch.Ink? {
+    private var ink: SwatchInk? {
       guard model.status != .notPaired, let space = model.space else { return nil }
       return SpaceSwatch.ink(for: space.color)
     }

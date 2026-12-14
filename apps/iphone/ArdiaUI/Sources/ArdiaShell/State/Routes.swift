@@ -45,6 +45,7 @@ nonisolated public enum SheetRoute: Hashable, Sendable, Codable, Identifiable {
 
 nonisolated public enum CoverRoute: String, Hashable, Sendable, Codable, Identifiable {
   case reader
+  case summary
   case voiceSearch
   case browseForMe
   case scanner

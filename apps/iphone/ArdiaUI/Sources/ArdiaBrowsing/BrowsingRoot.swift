@@ -99,6 +99,10 @@ public struct BrowsingRoot: View {
     ZStack {
       StageBackdrop(transition: deckTransition, canvas: Color(rgb: SpaceInk.windowTintStops(for: model.spaceLook, dark: page.isPrivate || appScheme == .dark).0))
       pageStack(tab: tab, line: line, index: index, geometry: geometry, safeTop: safeTop, bottomInset: bottomInset)
+      Color.clear
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .presentationSource(.page)
       ScrollEdgeAnchor(scrollView: tab.webView?.scrollView)
         .frame(width: geometry.row.width, height: geometry.control)
         .position(x: geometry.row.midX, y: geometry.row.midY)
@@ -141,8 +145,6 @@ public struct BrowsingRoot: View {
       miniPlayerBeside(geometry: geometry, presentation: presentation, barPage: shown.state)
         .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: miniPlayerState(presentation: presentation))
       SaveOfferLayer(tab: tab, safeTop: safeTop)
-      SummaryLayer(tab: tab)
-        .zIndex(5)
       ElementZapLayer(tab: tab, geometry: geometry)
         .zIndex(5)
       PagerCatcher(pager: pager) { event in barEvent(event, core: core, line: line, index: index, geometry: geometry) }
@@ -213,6 +215,7 @@ public struct BrowsingRoot: View {
           PageFailureView(failure: failure, isRetrying: tab.state.isRetrying, retry: { tab.reload() }, visitAnyway: { tab.visitDespiteCertificate() })
             .padding(.bottom, bottomInset)
             .background(Color(uiColor: .systemBackground))
+            .transition(.opacity.animation(Motion.fade))
         }
       }
     }

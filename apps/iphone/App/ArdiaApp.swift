@@ -202,6 +202,7 @@ extension ShellFeatures {
     cover: { route in
       switch route {
       case .voiceSearch: AnyView(VoiceSearchRoot())
+      case .summary: AnyView(SummaryRoot())
       case .reader, .browseForMe, .scanner: AnyView(ReaderRoot(route: route))
       }
     },

@@ -188,6 +188,7 @@ extension WebTab {
       session?.toggleReader()
     case .summary:
       if session?.summarizer == nil { state.summary = .unavailable(.turnedOff) } else { summarize() }
+      session?.presentSummary(of: self, from: .pageMenu)
     }
   }
 }

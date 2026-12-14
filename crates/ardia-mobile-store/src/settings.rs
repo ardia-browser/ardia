@@ -164,6 +164,7 @@ settings! {
     SearchSuggestions = "browsing.searchSuggestions", Kind::Flag, SettingValue::Bool(true);
     SearchEngine = "browsing.searchEngine", Kind::Pattern(engine_id), SettingValue::Text("google".into());
     CustomSiteSearches = "search.customSiteSearches", Kind::Pattern(custom_site_searches), SettingValue::Text("[]".into());
+    HoldPlusToSpeak = "browsing.holdPlusToSpeak", Kind::Flag, SettingValue::Bool(true);
     CollapseBottomBar = "settings.collapseBottomBar", Kind::OptionalFlag, SettingValue::Bool(true);
     AutoOpenKeyboard = "settings.autoOpenKeyboard", Kind::Flag, SettingValue::Bool(false);
     FinishedOnboarding = "settings.finishedOnboarding", Kind::Flag, SettingValue::Bool(false);
@@ -395,6 +396,14 @@ mod tests {
             assert!(seen.insert(key.key()), "{}", key.key());
             assert!(key.validate(&key.default_value()).is_ok(), "{}", key.key());
         }
+    }
+
+    #[test]
+    fn hold_plus_to_speak_is_on_by_default() {
+        assert_eq!(
+            Settings::default().get(SettingKey::HoldPlusToSpeak),
+            SettingValue::Bool(true)
+        );
     }
 
     #[test]

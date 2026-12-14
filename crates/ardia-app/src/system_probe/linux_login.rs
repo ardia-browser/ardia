@@ -66,7 +66,7 @@ pub(super) fn linux_escape_exec(path: &str) -> Option<String> {
     Some(escaped)
 }
 
-pub(super) fn linux_autostart_entry(exe: &Path) -> Option<String> {
+fn linux_autostart_entry(exe: &Path) -> Option<String> {
     let raw = exe.to_str()?;
     let exec = linux_escape_exec(raw)?;
     Some(format!(
@@ -74,7 +74,7 @@ pub(super) fn linux_autostart_entry(exe: &Path) -> Option<String> {
     ))
 }
 
-pub(super) fn linux_autostart_enabled(text: &str) -> bool {
+fn linux_autostart_enabled(text: &str) -> bool {
     if text.len() as u64 > MAX_DESKTOP_ENTRY_BYTES || text.contains('\0') {
         return false;
     }

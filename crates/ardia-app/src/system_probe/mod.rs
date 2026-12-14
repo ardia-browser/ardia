@@ -1,14 +1,16 @@
 use std::ffi::OsStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+#[cfg(any(test, target_os = "linux"))]
 mod linux_login;
+#[cfg(any(test, windows))]
 mod windows_login;
 
 #[cfg(test)]
 use linux_login::{
-    LINUX_AUTOSTART_FILE, linux_autostart_dir, linux_autostart_enabled, linux_autostart_entry,
-    linux_escape_exec, linux_login_item_in, linux_set_open_at_login_in,
+    LINUX_AUTOSTART_FILE, linux_autostart_dir, linux_escape_exec, linux_login_item_in,
+    linux_set_open_at_login_in,
 };
 #[cfg(target_os = "linux")]
 pub use linux_login::{login_item, set_open_at_login};
@@ -16,8 +18,7 @@ pub use linux_login::{login_item, set_open_at_login};
 pub use windows_login::{login_item, set_open_at_login};
 #[cfg(test)]
 use windows_login::{
-    windows_parse_run_executable, windows_run_command, windows_run_value_matches,
-    windows_startup_approved_disabled,
+    windows_run_command, windows_run_value_matches, windows_startup_approved_disabled,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,6 +433,7 @@ pub fn set_open_at_login(_on: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicUsize;
 
     #[cfg(not(target_os = "macos"))]

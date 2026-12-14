@@ -1,10 +1,13 @@
 #[cfg(windows)]
 use super::{LoginItem, is_login_item_isolated};
 
-pub(super) const WINDOWS_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-pub(super) const WINDOWS_STARTUP_APPROVED_KEY: &str =
+#[cfg(windows)]
+const WINDOWS_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const WINDOWS_STARTUP_APPROVED_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-pub(super) const WINDOWS_RUN_VALUE: &str = "Ardia";
+#[cfg(windows)]
+const WINDOWS_RUN_VALUE: &str = "Ardia";
 
 fn is_windows_absolute_path(path: &str) -> bool {
     let bytes = path.as_bytes();
@@ -55,7 +58,7 @@ pub(super) fn windows_run_command(exe: &str) -> Option<String> {
     Some(format!("\"{exe}\""))
 }
 
-pub(super) fn windows_parse_run_executable(stored: &str) -> Option<&str> {
+fn windows_parse_run_executable(stored: &str) -> Option<&str> {
     let trimmed = stored.trim_matches([' ', '\t']);
     if trimmed.is_empty() || trimmed.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
         return None;

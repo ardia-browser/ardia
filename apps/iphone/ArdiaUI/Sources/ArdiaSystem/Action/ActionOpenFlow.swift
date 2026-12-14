@@ -9,13 +9,13 @@ public enum ActionOpenFlow {
   ) async -> OpenFallback? {
     guard let link = item.link, let request = ShareOutboxPlan.open(item) else { return .noWebPage }
     if let url = SystemLink.open(url: link.url).url(), await open(url) { return nil }
-    do {
-      try outbox.enqueue(request)
+    switch await outbox.enqueueInBackground(request) {
+    case nil:
       signal()
       return .opensLater
-    } catch .full {
+    case .full:
       return .tooManyWaiting
-    } catch {
+    case .refused, .unavailable:
       return .couldNotOpen
     }
   }

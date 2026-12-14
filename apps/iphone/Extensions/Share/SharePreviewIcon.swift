@@ -24,7 +24,11 @@ nonisolated enum SharePreviewIcon {
   static func thumbnail(_ item: (any NSSecureCoding)?) -> UIImage? {
     let data: Data?
     switch item {
-    case let image as UIImage: data = image.pngData()
+    case let image as UIImage:
+      let scale = CGFloat(pixelSide) / max(image.size.width * image.scale, image.size.height * image.scale, 1)
+      guard image.size.width * image.scale >= 16 else { return nil }
+      guard scale < 1 else { return image }
+      return image.preparingThumbnail(of: CGSize(width: image.size.width * image.scale * scale, height: image.size.height * image.scale * scale))
     case let bytes as Data: data = bytes
     case let url as URL where url.isFileURL: data = try? Data(contentsOf: url, options: .mappedIfSafe)
     default: data = nil

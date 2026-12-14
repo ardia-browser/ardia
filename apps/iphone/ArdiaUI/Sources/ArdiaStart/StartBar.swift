@@ -7,6 +7,7 @@ struct StartBarActions {
   var plus: () -> Void
   var menu: (StartPlusMenuItem) -> Void
   var settings: () -> Void
+  var voice: PlusVoice
 }
 
 struct StartBar: View {
@@ -70,18 +71,14 @@ struct StartBar: View {
     .materializedGlass(!searching, clarity.glass.interactive(), in: .capsule, handedOff: hidesPlusGlass, clarity: clarity)
     .modifier(SharedMorphID(id: SearchAnchorID.startPlus.rawValue, namespace: morph))
     .searchAnchor(.startPlus, shape: .capsule, glyph: .symbol("plus"))
-    .contextMenu {
-      ForEach(StartPlusMenuItem.items(incognito: incognito, canReopen: canReopen), id: \.self) { item in
-        Button(item.title, systemImage: item.symbol) { actions.menu(item) }
-      }
-    }
+    .plusMenu([menuItems], anchor: .startPlus, voice: actions.voice)
     .capsuleMenuPreview()
     .accessibilityLabel(incognito ? "New Incognito Tab" : "New Tab")
-    .accessibilityHint("Touch and hold for more options.")
-    .accessibilityActions {
-      ForEach(StartPlusMenuItem.items(incognito: incognito, canReopen: canReopen), id: \.self) { item in
-        Button(item.title) { actions.menu(item) }
-      }
+  }
+
+  private var menuItems: [PlusMenuItem] {
+    StartPlusMenuItem.items(incognito: incognito, canReopen: canReopen).map { item in
+      PlusMenuItem(item.title, systemImage: item.symbol) { actions.menu(item) }
     }
   }
 }

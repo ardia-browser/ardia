@@ -147,7 +147,8 @@ public struct BrowsingRoot: View {
       .modifier(PullFade(transition: deckTransition))
       .gesture(BarPanGesture(
         intent: { translation in
-          BarGestureRules.intent(translation: translation, pullEnabled: model.shell.search == nil, pagerEnabled: presentation == .expanded)
+          guard !model.voiceHold.isHolding else { return .none }
+          return BarGestureRules.intent(translation: translation, pullEnabled: model.shell.search == nil, pagerEnabled: presentation == .expanded)
         },
         onEvent: { event in barEvent(event, core: core, line: line, index: index, geometry: geometry) }
       ))
@@ -392,10 +393,13 @@ public struct BrowsingRoot: View {
       selectTab: { id in model.selectTab(id: id) },
       closeTab: { model.closeTab(id: core.id) },
       newTabSearch: {
-        model.haptics.play(.snap)
-        model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: tab.isPrivate)))
+        model.tapPlus {
+          model.haptics.play(.snap)
+          model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: tab.isPrivate)))
+        }
       },
       newTab: { incognito in model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: incognito))) },
+      plusVoice: model.plusVoice(anchor: .barPlus, incognito: tab.isPrivate),
       goBack: { tab.goBack() },
       goForward: { tab.goForward() },
       goToHistory: { item in tab.goToHistory(item) },

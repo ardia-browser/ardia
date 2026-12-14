@@ -30,29 +30,4 @@ struct DeckGroupEditorAlert: ViewModifier {
     )
   }
 }
-
-struct DeckGroupMenuRow: View {
-  let group: TabGroupEntry
-  let onToggle: () -> Void
-  let onRename: () -> Void
-  let onUngroup: () -> Void
-
-  var body: some View {
-    let count = TabGroupCopy.tabCount(group.tabIDs.count)
-    Menu {
-      Button(
-        group.isCollapsed ? TabGroupCopy.expand : TabGroupCopy.collapse,
-        systemImage: group.isCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
-        action: onToggle
-      )
-      Button(TabGroupCopy.rename, systemImage: "pencil", action: onRename)
-      Button(TabGroupCopy.ungroup, systemImage: "rectangle.stack.badge.minus", action: onUngroup)
-    } label: {
-      Label("\(group.name) · \(count)", systemImage: "rectangle.stack")
-    }
-    .menuOrder(.fixed)
-    .accessibilityLabel(group.name)
-    .accessibilityValue(count)
-  }
-}
 #endif

@@ -17,6 +17,7 @@ struct BarActions {
   var closeTab: () -> Void
   var newTabSearch: () -> Void
   var newTab: (_ incognito: Bool) -> Void
+  var plusVoice: PlusVoice
   var goBack: () -> Void
   var goForward: () -> Void
   var goToHistory: (PageHistoryItem) -> Void
@@ -292,21 +293,30 @@ struct PageBar: View {
     .buttonStyle(.ardiaGlyphOnGlass)
     .disabled(!enabled)
     .roundMenuPreview()
-    .contextMenu {
-      if plus {
-        if incognito {
-          Button(String(localized: "New Tab"), systemImage: "plus") { actions.newTab(false) }
-        }
-        Button(String(localized: "New Incognito Tab"), systemImage: "eyes") { actions.newTab(true) }
-      } else {
-        historyMenu(page.history.back)
-      }
-    }
+    .plusMenu(
+      plus ? plusMenuItems : [historyItems(page.history.back)],
+      anchor: .barPlus,
+      voice: plus ? actions.plusVoice : .off,
+      listsActions: plus,
+      hint: plus ? nil : historyHint(page.history.back)
+    )
     .accessibilityLabel(label)
-    .accessibilityHint(plus ? String(localized: "Touch and hold for more options.") : historyHint(page.history.back))
     .accessibilityShowsLargeContentViewer {
       Label(label, systemImage: symbol)
     }
+  }
+
+  private var plusMenuItems: [[PlusMenuItem]] {
+    var items: [PlusMenuItem] = []
+    if incognito {
+      items.append(PlusMenuItem(String(localized: "New Tab"), systemImage: "plus") { actions.newTab(false) })
+    }
+    items.append(PlusMenuItem(String(localized: "New Incognito Tab"), systemImage: "eyes") { actions.newTab(true) })
+    return [items]
+  }
+
+  private func historyItems(_ items: [PageHistoryItem]) -> [PlusMenuItem] {
+    items.map { item in PlusMenuItem(item.title, id: String(item.offset)) { actions.goToHistory(item) } }
   }
 
   private var newTabLabel: String {

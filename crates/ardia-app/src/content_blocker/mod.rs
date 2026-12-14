@@ -39,6 +39,9 @@ pub const RETRY_AFTER: Duration = Duration::from_millis(250);
 pub const PAGE_IDLE: Duration = Duration::from_secs(10);
 pub const SETTLE_AFTER_LAUNCH: Duration = Duration::from_millis(1500);
 pub const INHERIT_FOR: Duration = Duration::from_secs(180);
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+pub const LAUNCH_READ_FOR: Duration = Duration::from_secs(180);
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub const LAUNCH_READ_FOR: Duration = Duration::from_secs(16);
 pub const LAUNCH_READ_LONGEST_WAIT: Duration = Duration::from_secs(8);
 pub const PAGE_LOAD_LIMIT: Duration = Duration::from_secs(10);
@@ -1074,6 +1077,25 @@ impl AppCoordinator {
                 drop(coordinator);
                 if read.await {
                     return;
+                }
+            }
+            if let Some(coordinator) = me.upgrade()
+                && !coordinator.is_shutting_down()
+                && let Some(extension) = coordinator.blocker_extension()
+            {
+                let version = bundled_version(Some(&extension));
+                let published = {
+                    let mut bridge = coordinator.bridge.lock();
+                    if bridge.blocker.view.is_none() {
+                        bridge.blocker.view =
+                            Some(unavailable(version, "the launch read timed out".into()));
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if published {
+                    coordinator.signal.emit(HostTopics::SITE);
                 }
             }
             ardia_telemetry::counts::count("content_blocker_launch_read_gave_up");

@@ -6,6 +6,7 @@ struct GalleryPatterns: View {
   let clarity: GlassClarity
   @State private var syncsTabs = true
   @State private var isDeleting = false
+  @State private var deleteRun = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: Spacing.large) {
@@ -42,12 +43,18 @@ struct GalleryPatterns: View {
       Text("Delete 12 Archived Tabs?").textRole(.heading)
       Text("This can’t be undone.").textRole(.body).foregroundStyle(SemanticColor.supporting.scheme.style)
       HStack(spacing: Spacing.tight) {
-        Button("Cancel") { isDeleting = false }
+        Button("Cancel") {
+          deleteRun += 1
+          isDeleting = false
+        }
           .buttonStyle(.ardia(.secondary, fullWidth: true))
         Button("Delete") {
+          deleteRun += 1
+          let run = deleteRun
           isDeleting = true
           Task {
             try? await Task.sleep(for: .seconds(2))
+            guard run == deleteRun else { return }
             isDeleting = false
           }
         }

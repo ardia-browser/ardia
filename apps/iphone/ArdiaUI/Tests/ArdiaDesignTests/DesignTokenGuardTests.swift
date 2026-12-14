@@ -4,7 +4,7 @@ import Testing
 nonisolated struct DesignTokenGuardTests {
   static let rawColorPattern = #"\b(?:Color\(red:|Color\(white:|Color\.adaptive\(|RGB\(hex:|RGBA\(hex:|RGBA\(red:)"#
   static let hardcodedRadiusPattern = #"cornerRadius:\s*(?:12|16|22|38)\b"#
-  static let rawTypographyPattern = #"\.system\(size:\s*[0-9]"#
+  static let rawTypographyPattern = #"\.system\(\s*size:\s*[0-9]"#
   static let handBuiltControlPattern = #"\.onTapGesture\b|\.buttonStyle\(\s*\.(?:plain|borderless)\s*\)|PlainButtonStyle\(\)|BorderlessButtonStyle\(\)"#
 
   static let legacyRawTypography: [String: Int] = [
@@ -145,13 +145,13 @@ nonisolated struct DesignTokenGuardTests {
 
   @Test func `typography guard catches raw sizes and ignores tokens`() throws {
     let files: [(relativePath: String, text: String)] = [
-      ("Feature/Raw.swift", "Text(\"a\").font(.system(size: 17, weight: .medium))\nText(\"b\").font(Font.system(size:12))"),
+      ("Feature/Raw.swift", "Text(\"a\").font(.system(size: 17, weight: .medium))\nText(\"b\").font(Font.system(size:12))\nText(\"c\").font(.system(\n  size: 13))"),
       ("Feature/Tokens.swift", "Text(\"a\").textRole(.body).font(.system(size: BarGlyph.nav)).fixedFont(.barHost)"),
     ]
     let found = try Self.matchCounts(Self.rawTypographyPattern, in: files)
-    #expect(found == ["Feature/Raw.swift": 2])
+    #expect(found == ["Feature/Raw.swift": 3])
     let failures = Self.ratchetFailures(found: found, legacy: ["Feature/Raw.swift": 1, "Feature/Gone.swift": 1])
-    #expect(failures.added == ["Feature/Raw.swift (2, allowed 1)"])
+    #expect(failures.added == ["Feature/Raw.swift (3, allowed 1)"])
     #expect(failures.stale == ["Feature/Gone.swift (0, baseline 1)"])
   }
 

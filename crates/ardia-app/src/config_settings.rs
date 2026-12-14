@@ -51,6 +51,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("swipeBetweenTabs", "must be true or false"),
     ("extendWebsiteColor", "must be true or false"),
     ("cmdClickCreatesTabGroup", "must be true or false"),
+    ("linksFollowNewTabPosition", "must be true or false"),
     ("optShiftClickOpensInGroup", "must be true or false"),
     ("peekModifier", "must be alt, shift or off"),
     ("peekLinksToOtherSites", "must be true or false"),

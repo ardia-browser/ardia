@@ -969,6 +969,9 @@ pub const ROWS: &[Row] = &[
     row("tabs.newTabPosition", Tabs, "New tabs", "Add new tabs", Control::Custom(C::NewTabPosition))
         .says("Where ⌘T puts the new tab.")
         .keys("new tab position next to current tab after current tab beside right of below adjacent end left top bottom order cmd t new tab button plus position"),
+    row("tabs.linksFollowNewTabPosition", Tabs, "New tabs", "Put tabs from links there too", Toggle("linksFollowNewTabPosition"))
+        .explains("Off, a link's tab opens right after the page you clicked it on.")
+        .keys("link tabs links cmd click command click target blank background tab top bottom new tab position opener beside after page"),
     row("tabs.showTabMenuButton", Tabs, "New tabs", "Show tab menu button", Toggle("showTabMenuButton"))
         .says("Use the chevron next to New Tab to see open tabs and reopen closed ones.")
         .keys("overflow menu hide chevron new tab arrow"),

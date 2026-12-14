@@ -289,7 +289,17 @@ impl Tx<'_> {
             .as_ref()
             .and_then(|o| self.s.tabs.get(o))
             .filter(|o| o.window_id == w.id && o.profile_id == tab.profile_id);
+        let link_position = crate::strip_mode::new_tab_position_in(self.s, w.id.as_str());
         let index = match opener {
+            Some(opener)
+                if self.s.settings.links_follow_new_tab_position
+                    && !self.s.in_pinned_container(opener.id.as_str())
+                    && self.s.group_of(opener.id.as_str()).is_none()
+                    && !(background && self.s.settings.cmd_click_creates_tab_group)
+                    && link_position != NewTabPosition::NextToCurrent =>
+            {
+                self.position_index(w, &tab.profile_id, link_position)
+            }
             Some(opener) if !self.s.in_pinned_container(opener.id.as_str()) => {
                 let at = self.after_panes(w, &opener.id);
                 let genius = crate::strip_mode::genius_strip(self.s, w.id.as_str());
@@ -318,16 +328,17 @@ impl Tx<'_> {
                     }
                 }
             }
-            None => {
-                let position = if background {
-                    self.s.settings.new_tab_position
-                } else {
-                    crate::strip_mode::new_tab_position_in(self.s, w.id.as_str())
-                };
-                self.position_index(w, &tab.profile_id, position)
-            }
+            None => self.position_index(w, &tab.profile_id, self.new_tab_position(w, background)),
         };
         self.outside_split(w, index)
+    }
+
+    fn new_tab_position(&self, w: &BrowserWindow, background: bool) -> NewTabPosition {
+        if background {
+            self.s.settings.new_tab_position
+        } else {
+            crate::strip_mode::new_tab_position_in(self.s, w.id.as_str())
+        }
     }
 
     pub(super) fn arrival_index(&self, w: &BrowserWindow, profile: &ProfileId) -> usize {

@@ -727,6 +727,7 @@
   "cliControl": true,
   "closedTopAppTiles": true,
   "cmdClickCreatesTabGroup": false,
+  "linksFollowNewTabPosition": false,
   "commandBarHistory": true,
   "commandBarPlacement": "field",
   "commandBarStart": {},

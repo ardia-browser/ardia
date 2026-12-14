@@ -34,6 +34,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "swipeBetweenTabs",
     "extendWebsiteColor",
     "cmdClickCreatesTabGroup",
+    "linksFollowNewTabPosition",
     "optShiftClickOpensInGroup",
     "peekModifier",
     "peekLinksToOtherSites",

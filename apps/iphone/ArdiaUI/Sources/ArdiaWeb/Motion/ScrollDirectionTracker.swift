@@ -45,3 +45,21 @@ nonisolated public struct ScrollDirectionTracker: Hashable, Sendable {
     return next
   }
 }
+
+nonisolated public struct ScrollMetrics: Hashable, Sendable {
+  public let offset: Double
+  public let viewport: Double
+
+  public static func measure(
+    contentOffsetY: Double,
+    boundsHeight: Double,
+    adjustedTop: Double,
+    adjustedBottom: Double,
+    obscuredTop: Double,
+    obscuredBottom: Double
+  ) -> ScrollMetrics {
+    let top = max(adjustedTop, obscuredTop)
+    let bottom = max(adjustedBottom, obscuredBottom)
+    return ScrollMetrics(offset: contentOffsetY + top, viewport: boundsHeight - top - bottom)
+  }
+}

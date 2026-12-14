@@ -83,6 +83,9 @@ fn windows_parse_run_executable(stored: &str) -> Option<&str> {
 }
 
 pub(super) fn windows_run_value_matches(stored: &str, exe: &str) -> bool {
+    if stored.encode_utf16().count() > WINDOWS_RUN_COMMAND_MAX_UTF16 {
+        return false;
+    }
     if windows_run_command(exe).is_none() {
         return false;
     }

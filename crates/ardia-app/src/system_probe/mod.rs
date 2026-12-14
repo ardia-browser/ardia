@@ -258,7 +258,6 @@ pub fn reprobe_login_item() -> LoginItem {
     LOGIN_ITEM.reprobe(login_item)
 }
 
-#[cfg(any(target_os = "linux", windows))]
 pub fn set_open_at_login_now(enabled: bool) -> bool {
     let ok = set_open_at_login(enabled);
     reprobe_login_item();
@@ -642,7 +641,21 @@ mod tests {
     fn linux_autostart_round_trips_atomically_and_honors_hidden_and_disable() {
         let root = tempfile::tempdir().expect("tempdir");
         let autostart = root.path().join("autostart");
-        let exe = Path::new("/opt/Ardia Browser/ardia");
+        let bin_dir = root.path().join("Ardia Browser");
+        std::fs::create_dir_all(&bin_dir).expect("mkdir bin_dir");
+        let exe_path = bin_dir.join("ardia");
+        std::fs::write(&exe_path, "#!/bin/sh\n").expect("write exe");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe_path, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod exe");
+        }
+        let exe = exe_path.as_path();
+        let expected_exec = format!(
+            "Exec={}\n",
+            linux_escape_exec(exe.to_str().expect("utf8 exe")).expect("escape exe")
+        );
 
         assert_eq!(
             linux_login_item_in(&autostart, exe),
@@ -668,7 +681,7 @@ mod tests {
         assert!(text.contains("[Desktop Entry]\n"));
         assert!(text.contains("Type=Application\n"));
         assert!(text.contains("Name=Ardia\n"));
-        assert!(text.contains("Exec=\"/opt/Ardia Browser/ardia\"\n"));
+        assert!(text.contains(&expected_exec));
         assert!(text.contains("StartupNotify=false\n"));
         assert!(text.contains("X-GNOME-Autostart-enabled=true\n"));
 
@@ -701,8 +714,8 @@ mod tests {
         std::fs::write(
             &entry_path,
             text.replace(
-                "Exec=\"/opt/Ardia Browser/ardia\"",
-                "Exec=/tmp/.mount_stale/usr/lib/ardia/ardia",
+                &expected_exec,
+                "Exec=/tmp/.mount_stale/usr/lib/ardia/ardia\n",
             ),
         )
         .expect("write stale exec");
@@ -713,10 +726,7 @@ mod tests {
 
         std::fs::write(
             &entry_path,
-            text.replace(
-                "Exec=\"/opt/Ardia Browser/ardia\"",
-                "Exec=/usr/bin/unrelated-app",
-            ),
+            text.replace(&expected_exec, "Exec=/usr/bin/unrelated-app\n"),
         )
         .expect("write unrelated exec");
         assert_eq!(
@@ -743,8 +753,57 @@ mod tests {
         );
         assert!(linux_set_open_at_login_in(&autostart, exe, false));
 
+        let missing_appimage = root.path().join("Ardia.AppImage");
+        std::fs::write(&missing_appimage, "#!/bin/sh\n").expect("write appimage");
         #[cfg(unix)]
         {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&missing_appimage, std::fs::Permissions::from_mode(0o644))
+                .expect("chmod non-exec appimage");
+            assert!(!linux_set_open_at_login_in(
+                &autostart,
+                &missing_appimage,
+                true
+            ));
+            std::fs::set_permissions(&missing_appimage, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod exec appimage");
+        }
+        assert!(linux_set_open_at_login_in(
+            &autostart,
+            &missing_appimage,
+            true
+        ));
+        assert_eq!(
+            linux_login_item_in(&autostart, &missing_appimage),
+            LoginItem::Enabled
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&missing_appimage, std::fs::Permissions::from_mode(0o644))
+                .expect("chmod non-exec after register");
+            assert_eq!(
+                linux_login_item_in(&autostart, &missing_appimage),
+                LoginItem::NotRegistered
+            );
+            std::fs::set_permissions(&missing_appimage, std::fs::Permissions::from_mode(0o755))
+                .expect("restore exec");
+        }
+        std::fs::remove_file(&missing_appimage).expect("delete appimage");
+        assert_eq!(
+            linux_login_item_in(&autostart, &missing_appimage),
+            LoginItem::NotRegistered
+        );
+        assert!(!linux_set_open_at_login_in(
+            &autostart,
+            &missing_appimage,
+            true
+        ));
+        assert!(linux_set_open_at_login_in(&autostart, exe, false));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
             let target = root.path().join("outside-target");
             std::fs::write(&target, "untouched").expect("write target");
             std::os::unix::fs::symlink(&target, &entry_path).expect("symlink");
@@ -764,6 +823,8 @@ mod tests {
             let real_bin = root.path().join("lib-ardia-launch");
             let link_bin = root.path().join("bin-ardia");
             std::fs::write(&real_bin, "#!/bin/sh\n").expect("write real bin");
+            std::fs::set_permissions(&real_bin, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod real bin");
             std::os::unix::fs::symlink(&real_bin, &link_bin).expect("symlink bin");
             assert!(linux_set_open_at_login_in(&autostart, &link_bin, true));
             assert_eq!(
@@ -853,6 +914,19 @@ mod tests {
         assert!(!windows_run_value_matches(
             r#""relative\ardia.exe""#,
             r"relative\ardia.exe"
+        ));
+        let max_ascii = format!(r"C:\{}\a.exe", "a".repeat(249));
+        assert!(windows_run_value_matches(
+            &format!("\"{max_ascii}\""),
+            &max_ascii
+        ));
+        assert!(!windows_run_value_matches(
+            &format!(" \"{max_ascii}\" "),
+            &max_ascii
+        ));
+        assert!(!windows_run_value_matches(
+            &format!("\"\\\\?\\{max_ascii}\""),
+            &max_ascii
         ));
         assert!(!windows_startup_approved_disabled(&[]));
         assert!(!windows_startup_approved_disabled(&[0x02, 0, 0, 0]));

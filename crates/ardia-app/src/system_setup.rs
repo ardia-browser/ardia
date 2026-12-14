@@ -364,7 +364,6 @@ pub mod desktop {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
 fn login_status_from_probe() -> LoginStatus {
     match crate::system_probe::login_item() {
         crate::system_probe::LoginItem::Enabled => LoginStatus::Enabled,
@@ -572,9 +571,6 @@ pub mod mac {
         fn LSSetDefaultHandlerForURLScheme(scheme: CFTypeRef, bundle: CFTypeRef) -> i32;
     }
 
-    #[link(name = "ServiceManagement", kind = "framework")]
-    unsafe extern "C" {}
-
     fn cf(text: &NSString) -> CFTypeRef {
         (text as *const NSString).cast()
     }
@@ -605,11 +601,6 @@ pub mod mac {
         resolved
             .and_then(|u| u.path())
             .map(|p| standard(&p.to_string()))
-    }
-
-    fn main_app_service() -> Option<Retained<AnyObject>> {
-        let class = AnyClass::get(c"SMAppService")?;
-        unsafe { msg_send![class, mainAppService] }
     }
 
     fn dock_tiles() -> Option<Retained<AnyObject>> {
@@ -773,29 +764,11 @@ pub mod mac {
         }
 
         fn login_status(&self) -> LoginStatus {
-            let Some(service) = main_app_service() else {
-                return LoginStatus::NotRegistered;
-            };
-            let status: isize = unsafe { msg_send![&*service, status] };
-            match status {
-                1 => LoginStatus::Enabled,
-                2 => LoginStatus::RequiresApproval,
-                3 => LoginStatus::NotFound,
-                _ => LoginStatus::NotRegistered,
-            }
+            super::login_status_from_probe()
         }
 
         fn set_login(&self, enabled: bool) -> bool {
-            let Some(service) = main_app_service() else {
-                return false;
-            };
-            let mut error: *mut AnyObject = std::ptr::null_mut();
-            let error_out: *mut *mut AnyObject = &mut error;
-            if enabled {
-                unsafe { msg_send![&*service, registerAndReturnError: error_out] }
-            } else {
-                unsafe { msg_send![&*service, unregisterAndReturnError: error_out] }
-            }
+            crate::system_probe::set_open_at_login_now(enabled)
         }
     }
 }

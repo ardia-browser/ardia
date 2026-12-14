@@ -208,13 +208,13 @@ pub(super) fn linux_parse_exec_executable(raw: &str) -> Option<String> {
 }
 
 fn linux_paths_match(actual: &Path, expected: &Path) -> bool {
-    if let (Ok(left), Ok(right)) = (
+    let (Ok(left), Ok(right)) = (
         std::fs::canonicalize(actual),
         std::fs::canonicalize(expected),
-    ) {
-        return left == right;
-    }
-    actual == expected
+    ) else {
+        return false;
+    };
+    left == right && is_executable_file(&left)
 }
 
 fn linux_autostart_enabled(text: &str, expected_exe: &Path) -> bool {
@@ -347,6 +347,14 @@ pub(super) fn linux_set_open_at_login_in(autostart_dir: &Path, exe: &Path, on: b
                 false
             }
         };
+    }
+    let Ok(resolved_exe) = std::fs::canonicalize(exe) else {
+        log::warn!("open-at-login: refusing nonexistent executable path for desktop entry");
+        return false;
+    };
+    if !is_executable_file(&resolved_exe) {
+        log::warn!("open-at-login: refusing non-executable path for desktop entry");
+        return false;
     }
     let Some(contents) = linux_autostart_entry(exe) else {
         log::warn!("open-at-login: refusing invalid executable path for desktop entry");

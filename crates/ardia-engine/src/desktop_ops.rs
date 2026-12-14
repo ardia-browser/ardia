@@ -1398,7 +1398,21 @@ mod tests {
             4096
         );
         answer(&s.host, "tab.op nativeView", json!({ "handle": "0" }));
-        assert!(s.engine.native_view_handle(s.tab).is_err());
+        assert!(matches!(
+            s.engine.native_view_handle(s.tab),
+            Err(EngineError::BadReply(_))
+        ));
+        answer(&s.host, "tab.op nativeView", json!({ "handle": null }));
+        assert!(matches!(
+            s.engine.native_view_handle(s.tab),
+            Err(EngineError::BadReply(_))
+        ));
+        answer(&s.host, "tab.op nativeView", json!(null));
+        assert!(matches!(
+            s.engine.native_view_handle(s.tab),
+            Err(EngineError::Failed(_))
+        ));
+        assert!(s.engine.devtools_view_handle(s.tab).unwrap().is_none());
         answer(
             &s.host,
             "tab.op coverPage",
@@ -2028,11 +2042,24 @@ mod tests {
                 .tab_action(
                     s.tab,
                     TabAction::HasLiveFrame {
-                        frame: "main".into(),
+                        frame: "1:7".into(),
                     },
                 )
                 .unwrap()
         );
+        assert_eq!(last(&s.host).1["frame"], "1:7");
+        answer(&s.host, "tab.op hasLiveFrame", json!(false));
+        assert!(
+            !s.engine
+                .tab_action(
+                    s.tab,
+                    TabAction::HasLiveFrame {
+                        frame: "9:99".into(),
+                    },
+                )
+                .unwrap()
+        );
+        assert_eq!(last(&s.host).1["frame"], "9:99");
         s.engine
             .tab_command(s.tab, TabCommand::CloseDevTools)
             .unwrap();

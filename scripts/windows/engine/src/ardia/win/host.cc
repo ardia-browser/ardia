@@ -4,7 +4,6 @@
 #include <dwmapi.h>
 
 #include <cmath>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -13,6 +12,7 @@
 #include "ardia/core/ac_host_visibility.h"
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/win/autoplay.h"
 #include "ardia/win/context_menu.h"
@@ -121,25 +121,6 @@ Reply DictReply(ValueReply reply) {
         std::move(done).Run(base::Value(std::move(result)));
       },
       std::move(reply));
-}
-
-std::optional<uint64_t> ParseDecimalUint64(std::string_view text) {
-  if (text.empty() || text.size() > 20 ||
-      (text.size() > 1 && text.front() == '0')) {
-    return std::nullopt;
-  }
-  uint64_t value = 0;
-  for (char c : text) {
-    if (c < '0' || c > '9') {
-      return std::nullopt;
-    }
-    const uint64_t digit = static_cast<uint64_t>(c - '0');
-    if (value > (std::numeric_limits<uint64_t>::max() - digit) / 10) {
-      return std::nullopt;
-    }
-    value = value * 10 + digit;
-  }
-  return value;
 }
 
 void MakeBare(HWND window) {
@@ -468,11 +449,13 @@ void Host::Start() {
 }
 
 void Host::Stop() {
+  while (!parents_.empty()) {
+    UnwatchParent(*parents_.begin());
+  }
   extension_views_.clear();
   extension_view_browsers_.clear();
   attached_windows_.clear();
   automation_parents_.clear();
-  pending_terminate_attempt_.reset();
 }
 
 void Host::AttachWindow(HWND window) {
@@ -487,6 +470,7 @@ void Host::DetachWindow(HWND window) {
   if (!window) {
     return;
   }
+  UnwatchParent(window);
   attached_windows_.erase(window);
   extension_view_browsers_.erase(window);
   automation_parents_.erase(window);
@@ -658,7 +642,6 @@ void Host::TabDestroyed(TabState* state) {
 }
 
 void Host::ParentDestroying(HWND parent) {
-  parents_.erase(parent);
   DetachWindow(parent);
 }
 
@@ -969,8 +952,6 @@ base::DictValue Host::Info() {
   base::DictValue result = core_.BuildHostInfo(params);
   result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
   result.Set("keepAlive", KeepAliveActive());
-  result.Set("askBeforeTerminating", ask_before_terminating_);
-  result.Set("reportsQuitCancelled", true);
   return result;
 }
 
@@ -1003,23 +984,21 @@ void Host::DispatchExtensionViewOp(HostedExtensionView& hosted,
     HWND hwnd = which && *which == 0
                     ? WindowOfNative(hosted.view->native_window())
                     : nullptr;
-    base::DictValue result;
     if (hwnd && ::IsWindow(hwnd)) {
+      base::DictValue result;
       result.Set(
           "handle",
           base::NumberToString(static_cast<uint64_t>(
               reinterpret_cast<uintptr_t>(hwnd))));
-    } else {
-      result.Set("handle", base::Value());
+      std::move(reply).Run(base::Value(std::move(result)));
+      return;
     }
-    std::move(reply).Run(base::Value(std::move(result)));
+    std::move(reply).Run(base::Value());
     return;
   }
   if (op == "hasLiveFrame") {
-    content::RenderFrameHost* frame =
-        hosted.view->contents() ? hosted.view->contents()->GetPrimaryMainFrame()
-                                : nullptr;
-    std::move(reply).Run(base::Value(frame && frame->IsRenderFrameLive()));
+    std::move(reply).Run(base::Value(
+        ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)));
     return;
   }
   std::move(reply).Run(base::Value(Error("unsupported")));
@@ -1267,32 +1246,6 @@ void Host::DispatchEngineOp(const base::DictValue& args, ValueReply reply) {
   }
   if (op == "writeClipboardText") {
     WriteClipboardText(args, std::move(reply));
-    return;
-  }
-  if (op == "askBeforeTerminating") {
-    ask_before_terminating_ = args.FindBool("enabled").value_or(false);
-    std::move(reply).Run(base::Value(Ok()));
-    return;
-  }
-  if (op == "answerTerminate") {
-    const std::optional<uint64_t> attempt =
-        ParseDecimalUint64(Text(args, "attempt"));
-    const bool current = pending_terminate_attempt_.has_value() &&
-                         attempt.has_value() &&
-                         *pending_terminate_attempt_ == *attempt;
-    base::DictValue result = Ok();
-    result.Set("current", current);
-    if (!current) {
-      std::move(reply).Run(base::Value(std::move(result)));
-      return;
-    }
-    pending_terminate_attempt_.reset();
-    std::move(reply).Run(base::Value(std::move(result)));
-    if (args.FindBool("quit").value_or(false)) {
-      QuitApp();
-    } else {
-      Emit("bridge", base::DictValue().Set("event", "quitCancelled"));
-    }
     return;
   }
   std::move(reply).Run(base::Value(Error("unsupported")));
@@ -1710,8 +1663,18 @@ void Host::WatchParent(HWND parent) {
   if (!parent || parents_.contains(parent)) {
     return;
   }
-  parents_.insert(parent);
-  ::SetWindowSubclass(parent, &ParentProcedure, kParentSubclass, 0);
+  if (::SetWindowSubclass(parent, &ParentProcedure, kParentSubclass, 0)) {
+    parents_.insert(parent);
+  }
+}
+
+void Host::UnwatchParent(HWND parent) {
+  if (!parent || !parents_.erase(parent)) {
+    return;
+  }
+  if (::IsWindow(parent)) {
+    ::RemoveWindowSubclass(parent, &ParentProcedure, kParentSubclass);
+  }
 }
 
 std::string Host::PageKeyFor(ui::Event* event) const {

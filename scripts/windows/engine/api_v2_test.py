@@ -22,6 +22,7 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.host = (WIN / 'host.cc').read_text()
         self.profile_ops = (WIN / 'profile_ops.cc').read_text()
         self.tab_calls = (WIN / 'tab_calls.cc').read_text()
+        self.desktop_tab_calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
         self.extension_view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
 
     def test_windows_engine_api_header_matches_canonical_v2_abi(self):
@@ -49,7 +50,10 @@ class WindowsApiV2Tests(unittest.TestCase):
         ext_op = method_body(self.host, 'void Host::DispatchExtensionViewOp(')
         self.assertIn('op == "nativeView"', ext_op)
         self.assertIn('WindowOfNative(hosted.view->native_window())', ext_op)
+        self.assertIn('std::move(reply).Run(base::Value());', ext_op)
+        self.assertNotIn('result.Set("handle", base::Value())', ext_op)
         self.assertIn('op == "hasLiveFrame"', ext_op)
+        self.assertIn('ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)', ext_op)
 
         window_op = method_body(self.host, 'void Host::DispatchWindowOp(')
         for op in ('"close"', '"setInternal"', '"setAutomation"', '"openExtensionView"'):
@@ -60,22 +64,82 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.assertLess(finish.index('MakeBareExtensionView('), finish.index('view->ShowInactive()'))
 
         detach = method_body(self.host, 'void Host::DetachWindow(')
+        self.assertLess(detach.index('UnwatchParent(window)'), detach.index('CloseExtensionViewsOf(window)'))
         self.assertLess(detach.index('CloseExtensionViewsOf(window)'), detach.index('for (auto& entry : hosted_)'))
         self.assertIn('extension_view_browsers_.erase(window)', detach)
+
+        unwatch = method_body(self.host, 'void Host::UnwatchParent(')
+        self.assertIn('parents_.erase(parent)', unwatch)
+        self.assertIn('::RemoveWindowSubclass(parent, &ParentProcedure, kParentSubclass)', unwatch)
+
+        destroying = method_body(self.host, 'void Host::ParentDestroying(')
+        self.assertIn('DetachWindow(parent)', destroying)
+        self.assertNotIn('parents_.erase(parent)', destroying)
 
         close_tab = method_body(self.host, 'base::DictValue Host::CloseTab(')
         self.assertLess(close_tab.index('extension_views_.erase(key)'), close_tab.index('core_.CloseTab('))
 
         closed = method_body(self.host, 'void Host::ExtensionViewClosed(')
-        self.assertLess(closed.index('"windowClose"'), closed.index('extension_views_.erase(found)'))
+        self.assertIn('std::unique_ptr<ardia::desktop::DesktopExtensionView> view =', closed)
+        self.assertLess(closed.index('std::move(found->second.view)'), closed.index('extension_views_.erase(found)'))
+        self.assertLess(closed.index('extension_views_.erase(found)'), closed.index('"windowClose"'))
 
         resized = method_body(self.host, 'void Host::ExtensionViewResized(')
         self.assertIn('"preferredSize"', resized)
 
+        info = method_body(self.host, 'base::DictValue Host::Info(')
+        self.assertNotIn('"askBeforeTerminating"', info)
+        self.assertNotIn('"reportsQuitCancelled"', info)
+
         engine_op = method_body(self.host, 'void Host::DispatchEngineOp(')
         for op in ('"chromiumVersion"', '"keepAliveState"', '"readClipboardText"',
-                   '"writeClipboardText"', '"askBeforeTerminating"', '"answerTerminate"'):
+                   '"writeClipboardText"'):
             self.assertIn(op, engine_op)
+        self.assertNotIn('"askBeforeTerminating"', engine_op)
+        self.assertNotIn('"answerTerminate"', engine_op)
+        self.assertIn('Error("unsupported")', engine_op)
+
+    def test_windows_api_lifecycle_guards_tasks_and_replies(self):
+        admit = method_body(self.api, 'bool TryAdmitUiTask(')
+        self.assertIn('\n  std::lock_guard<std::mutex> lock(state.mutex);\n', admit)
+        self.assertNotIn('\n  {\n', admit)
+        self.assertLess(admit.index('\n  std::lock_guard<std::mutex> lock(state.mutex);\n'),
+                        admit.index('state.ui_runner->PostTask'))
+        self.assertLess(admit.index('\n  std::lock_guard<std::mutex> lock(state.mutex);\n'),
+                        admit.index('state.ui_runner->PostDelayedTask'))
+
+        post_task = method_body(self.api, 'int32_t ARDIA_CALL PostTask(')
+        self.assertIn('TryAdmitUiTask(delay, std::move(closure))', post_task)
+
+        can_reply = method_body(self.api, 'bool CanDeliverReply(')
+        self.assertIn('state.phase == ApiPhase::kStopping && is_inline', can_reply)
+        self.assertIn('state.inline_call_depth > 0', can_reply)
+
+        host_call = method_body(self.api, 'void ARDIA_CALL HostCall(')
+        self.assertIn('DeliverWrongThread(reply, context)', host_call)
+        self.assertIn('ScopedInlineCall inline_scope;', host_call)
+        self.assertIn('std::make_unique<AppReply>(reply, context, inline_flag)', host_call)
+        self.assertIn('*inline_flag = false;', host_call)
+
+        engine_call = method_body(self.api, 'void ARDIA_CALL EngineCall(')
+        self.assertIn('DeliverWrongThread(reply, context)', engine_call)
+        self.assertIn('ScopedInlineCall inline_scope;', engine_call)
+        self.assertIn('&ServiceReplyTrampoline', engine_call)
+        self.assertNotIn('call(directory.c_str(), arguments.c_str(), reply,', engine_call)
+        self.assertIn('*inline_flag = false;', engine_call)
+
+        trampoline = method_body(self.api, 'void ServiceReplyTrampoline(')
+        self.assertIn('reply->SendSecretJson(', trampoline)
+
+        finish_start = method_body(self.api, 'void FinishApiStart(')
+        self.assertIn('state.ui_runner.reset();', finish_start)
+
+        deliver = method_body(self.api, 'void DeliverValue(')
+        self.assertIn('reply->SendValue(result);', deliver)
+
+        tab_op = method_body(self.desktop_tab_calls, 'bool DispatchDesktopTabOp(')
+        self.assertLess(tab_op.index('args.FindDouble("factor")'), tab_op.index('args.FindDouble("zoom")'))
+        self.assertIn('HasLiveDesktopFrame(contents, args)', tab_op)
 
     def test_windows_profile_ops_routes_all_ops_through_desktop_layer(self):
         run_profile = method_body(self.profile_ops, 'void RunProfileOp(')

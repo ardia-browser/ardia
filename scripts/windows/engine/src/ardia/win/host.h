@@ -182,6 +182,7 @@ class Host : public TabStripModelObserver,
   void CloseBrowser(Browser* browser);
   void Place(HWND window, const Hosted& hosted);
   void WatchParent(HWND parent);
+  void UnwatchParent(HWND parent);
   void FocusFor(ui::Event* event);
   std::string PageKeyFor(ui::Event* event) const;
   void EmitOpened(base::DictValue payload,
@@ -212,8 +213,6 @@ class Host : public TabStripModelObserver,
   std::set<HWND> fullscreen_pages_;
   std::set<HWND> leaving_fullscreen_;
   std::set<HWND> put_back_pending_;
-  bool ask_before_terminating_ = false;
-  std::optional<uint64_t> pending_terminate_attempt_;
   bool placing_ = false;
   bool started_ = false;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>

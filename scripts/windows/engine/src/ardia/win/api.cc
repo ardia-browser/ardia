@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -49,6 +50,7 @@ struct ApiState {
   ApiPhase phase = ApiPhase::kIdle;
   std::thread::id ui_thread;
   scoped_refptr<base::SingleThreadTaskRunner> ui_runner;
+  int inline_call_depth = 0;
 };
 
 ApiState& State() {
@@ -68,6 +70,53 @@ bool CanDeliverCallback() {
   std::lock_guard<std::mutex> lock(state.mutex);
   return state.phase == ApiPhase::kStarting ||
          state.phase == ApiPhase::kRunning;
+}
+
+bool CanDeliverReply(bool is_inline) {
+  ApiState& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.phase == ApiPhase::kStarting ||
+      state.phase == ApiPhase::kRunning) {
+    return true;
+  }
+  return state.phase == ApiPhase::kStopping && is_inline &&
+         state.inline_call_depth > 0;
+}
+
+class ScopedInlineCall {
+ public:
+  ScopedInlineCall() {
+    ApiState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    ++state.inline_call_depth;
+  }
+
+  ~ScopedInlineCall() {
+    ApiState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.inline_call_depth > 0) {
+      --state.inline_call_depth;
+    }
+  }
+
+  ScopedInlineCall(const ScopedInlineCall&) = delete;
+  ScopedInlineCall& operator=(const ScopedInlineCall&) = delete;
+};
+
+bool TryAdmitUiTask(base::TimeDelta delay, base::OnceClosure closure) {
+  ApiState& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.phase != ApiPhase::kStarting &&
+      state.phase != ApiPhase::kRunning) {
+    return false;
+  }
+  if (!state.ui_runner) {
+    return false;
+  }
+  return delay.is_zero()
+             ? state.ui_runner->PostTask(FROM_HERE, std::move(closure))
+             : state.ui_runner->PostDelayedTask(FROM_HERE, std::move(closure),
+                                                delay);
 }
 
 ArdiaEngineEventSink g_sink = nullptr;
@@ -107,17 +156,132 @@ void ARDIA_CALL OnQuestionAnswer(void* context, const char* json) {
   found->second->json = json;
 }
 
-void DeliverValue(ArdiaEngineReply reply,
-                  uintptr_t context,
-                  base::Value result) {
+class AppReply {
+ public:
+  AppReply(ArdiaEngineReply callback,
+           void* context,
+           std::shared_ptr<bool> inline_flag)
+      : callback_(callback),
+        context_(reinterpret_cast<uintptr_t>(context)),
+        inline_flag_(std::move(inline_flag)) {}
+
+  AppReply(AppReply&& other) noexcept
+      : callback_(std::exchange(other.callback_, nullptr)),
+        context_(std::exchange(other.context_, 0)),
+        inline_flag_(std::move(other.inline_flag_)) {}
+
+  AppReply& operator=(AppReply&& other) noexcept {
+    if (this != &other) {
+      DeliverErrorIfPending();
+      callback_ = std::exchange(other.callback_, nullptr);
+      context_ = std::exchange(other.context_, 0);
+      inline_flag_ = std::move(other.inline_flag_);
+    }
+    return *this;
+  }
+
+  ~AppReply() { DeliverErrorIfPending(); }
+
+  void SendJson(std::string json) {
+    if (!callback_) {
+      return;
+    }
+    ArdiaEngineReply callback = std::exchange(callback_, nullptr);
+    uintptr_t context = std::exchange(context_, 0);
+    if (!OnUiThread()) {
+      inline_flag_.reset();
+      TryAdmitUiTask(
+          base::TimeDelta(),
+          base::BindOnce(
+              [](ArdiaEngineReply cb, uintptr_t ctx, std::string payload) {
+                if (CanDeliverReply(false)) {
+                  cb(reinterpret_cast<void*>(ctx), payload.c_str());
+                }
+              },
+              callback, context, std::move(json)));
+      return;
+    }
+    const bool is_inline = inline_flag_ && *inline_flag_;
+    inline_flag_.reset();
+    if (!CanDeliverReply(is_inline)) {
+      return;
+    }
+    callback(reinterpret_cast<void*>(context), json.c_str());
+  }
+
+  void SendSecretJson(ardia::Secret payload) {
+    if (!callback_) {
+      return;
+    }
+    ArdiaEngineReply callback = std::exchange(callback_, nullptr);
+    uintptr_t context = std::exchange(context_, 0);
+    if (!OnUiThread()) {
+      inline_flag_.reset();
+      TryAdmitUiTask(
+          base::TimeDelta(),
+          base::BindOnce(
+              [](ArdiaEngineReply cb, uintptr_t ctx, ardia::Secret secret) {
+                if (CanDeliverReply(false)) {
+                  cb(reinterpret_cast<void*>(ctx), secret.value().c_str());
+                }
+              },
+              callback, context, std::move(payload)));
+      return;
+    }
+    const bool is_inline = inline_flag_ && *inline_flag_;
+    inline_flag_.reset();
+    if (!CanDeliverReply(is_inline)) {
+      return;
+    }
+    callback(reinterpret_cast<void*>(context), payload.value().c_str());
+  }
+
+  void SendValue(base::ValueView value) {
+    SendJson(ardia::desktop::SerializeJson(value));
+  }
+
+  void SendDict(base::DictValue dict) {
+    SendJson(ardia::desktop::SerializeJson(dict));
+  }
+
+ private:
+  void DeliverErrorIfPending() {
+    if (callback_) {
+      SendDict(Error("no reply"));
+    }
+  }
+
+  ArdiaEngineReply callback_ = nullptr;
+  uintptr_t context_ = 0;
+  std::shared_ptr<bool> inline_flag_;
+};
+
+void DeliverWrongThread(ArdiaEngineReply reply, void* context) {
+  if (!reply) {
+    return;
+  }
+  TryAdmitUiTask(
+      base::TimeDelta(),
+      base::BindOnce(
+          [](ArdiaEngineReply cb, uintptr_t ctx) {
+            if (CanDeliverReply(false)) {
+              cb(reinterpret_cast<void*>(ctx), "{\"error\":\"wrong thread\"}");
+            }
+          },
+          reply, reinterpret_cast<uintptr_t>(context)));
+}
+
+void DeliverValue(std::unique_ptr<AppReply> reply, base::Value result) {
   if (reply) {
-    reply(reinterpret_cast<void*>(context),
-          ardia::desktop::SerializeJson(result).c_str());
+    reply->SendValue(result);
   }
 }
 
-void Deliver(ArdiaEngineReply reply, uintptr_t context, base::DictValue result) {
-  DeliverValue(reply, context, base::Value(std::move(result)));
+void ServiceReplyTrampoline(void* context, const char* json) {
+  std::unique_ptr<AppReply> reply(static_cast<AppReply*>(context));
+  if (reply) {
+    reply->SendSecretJson(ardia::Secret(std::string(json ? json : "{}")));
+  }
 }
 
 void ARDIA_CALL SetEventSink(ArdiaEngineEventSink sink, void* context) {
@@ -133,17 +297,25 @@ void ARDIA_CALL HostCall(const char* verb,
                          uint64_t window_handle,
                          ArdiaEngineReply reply,
                          void* context) {
-  ValueReply done = base::BindOnce(&DeliverValue, reply,
-                                   reinterpret_cast<uintptr_t>(context));
+  if (!OnUiThread()) {
+    DeliverWrongThread(reply, context);
+    return;
+  }
+  auto inline_flag = std::make_shared<bool>(true);
+  ScopedInlineCall inline_scope;
+  auto app_reply = std::make_unique<AppReply>(reply, context, inline_flag);
   std::optional<base::DictValue> args = base::JSONReader::ReadDict(
       args_json && *args_json ? args_json : "{}", base::JSON_PARSE_RFC);
   if (!args) {
-    std::move(done).Run(base::Value(Error("bad arguments")));
+    app_reply->SendDict(Error("bad arguments"));
+    *inline_flag = false;
     return;
   }
+  ValueReply done = base::BindOnce(&DeliverValue, std::move(app_reply));
   Host::Get()->Call(verb ? verb : "", std::move(*args),
                     reinterpret_cast<HWND>(static_cast<uintptr_t>(window_handle)),
                     std::move(done));
+  *inline_flag = false;
 }
 
 std::optional<std::string> CanonicalProfileNameFromPath(
@@ -187,11 +359,18 @@ void ARDIA_CALL EngineCall(const char* name,
                            const char* args_json,
                            ArdiaEngineReply reply,
                            void* context) {
+  if (!OnUiThread()) {
+    DeliverWrongThread(reply, context);
+    return;
+  }
+  auto inline_flag = std::make_shared<bool>(true);
+  ScopedInlineCall inline_scope;
+  auto app_reply = std::make_unique<AppReply>(reply, context, inline_flag);
   const std::string service = name ? name : "";
   ac_engine_call_t call = FindEngineCall(service);
-  const uintptr_t reply_context = reinterpret_cast<uintptr_t>(context);
   if (!call) {
-    Deliver(reply, reply_context, Error("unknown call"));
+    app_reply->SendDict(Error("unknown call"));
+    *inline_flag = false;
     return;
   }
   std::optional<std::string> resolved =
@@ -205,29 +384,37 @@ void ARDIA_CALL EngineCall(const char* name,
       profile,
       base::BindOnce(
           [](ac_engine_call_t call, std::string service,
-             bool off_the_record, ardia::Secret args, ArdiaEngineReply reply,
-             uintptr_t context, Profile* profile) {
+             bool off_the_record, ardia::Secret args,
+             std::unique_ptr<AppReply> app_reply, Profile* profile) {
+            auto pending = std::make_shared<std::unique_ptr<AppReply>>(
+                std::move(app_reply));
             ardia::desktop::RunEngineServiceCall(
                 service, off_the_record, std::move(args), profile,
                 base::BindOnce(
-                    [](ac_engine_call_t call, ArdiaEngineReply reply,
-                       uintptr_t context, std::string_view,
+                    [](ac_engine_call_t call,
+                       std::shared_ptr<std::unique_ptr<AppReply>> pending,
+                       std::string_view,
                        const std::string& directory,
                        const std::string& arguments) {
-                      call(directory.c_str(), arguments.c_str(), reply,
-                           reinterpret_cast<void*>(context));
+                      std::unique_ptr<AppReply> reply = std::move(*pending);
+                      call(directory.c_str(), arguments.c_str(),
+                           &ServiceReplyTrampoline, reply.release());
                     },
-                    call, reply, context),
+                    call, pending),
                 base::BindOnce(
-                    [](ArdiaEngineReply reply, uintptr_t context,
+                    [](std::shared_ptr<std::unique_ptr<AppReply>> pending,
                        std::string_view message) {
-                      Deliver(reply, context, Error(message));
+                      if (*pending) {
+                        (*pending)->SendDict(Error(message));
+                        pending->reset();
+                      }
                     },
-                    reply, context));
+                    pending));
           },
           call, service, ParseProfileName(profile).off_the_record,
           ardia::Secret(std::string(args_json && *args_json ? args_json : "{}")),
-          reply, reply_context));
+          std::move(app_reply)));
+  *inline_flag = false;
 }
 
 const char* ARDIA_CALL ApiTestGateRefusal() {
@@ -245,19 +432,6 @@ int32_t ARDIA_CALL PostTask(uint64_t delay_microseconds,
   const base::TimeDelta delay = base::Microseconds(
       static_cast<int64_t>(std::min(delay_microseconds, kMaxDelayMicros)));
   const uintptr_t raw_ctx = reinterpret_cast<uintptr_t>(context);
-  scoped_refptr<base::SingleThreadTaskRunner> runner;
-  {
-    ApiState& state = State();
-    std::lock_guard<std::mutex> lock(state.mutex);
-    if (state.phase != ApiPhase::kStarting &&
-        state.phase != ApiPhase::kRunning) {
-      return ARDIA_ENGINE_ERROR_STOPPING;
-    }
-    runner = state.ui_runner;
-  }
-  if (!runner) {
-    return ARDIA_ENGINE_ERROR_STOPPING;
-  }
   base::OnceClosure closure = base::BindOnce(
       [](ArdiaEngineTask fn, uintptr_t ctx) {
         if (CanDeliverCallback()) {
@@ -265,11 +439,9 @@ int32_t ARDIA_CALL PostTask(uint64_t delay_microseconds,
         }
       },
       task, raw_ctx);
-  const bool posted =
-      delay.is_zero()
-          ? runner->PostTask(FROM_HERE, std::move(closure))
-          : runner->PostDelayedTask(FROM_HERE, std::move(closure), delay);
-  return posted ? ARDIA_ENGINE_OK : ARDIA_ENGINE_ERROR_STOPPING;
+  return TryAdmitUiTask(delay, std::move(closure))
+             ? ARDIA_ENGINE_OK
+             : ARDIA_ENGINE_ERROR_STOPPING;
 }
 
 uint64_t ARDIA_CALL WatchFd(int32_t, uint32_t, ArdiaEngineFdReady, void*) {
@@ -404,10 +576,15 @@ void BeginApiStart() {
 }
 
 void FinishApiStart(bool started) {
-  ApiState& state = State();
-  std::lock_guard<std::mutex> lock(state.mutex);
-  if (state.phase == ApiPhase::kStarting) {
-    state.phase = started ? ApiPhase::kRunning : ApiPhase::kStopped;
+  {
+    ApiState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.phase == ApiPhase::kStarting) {
+      state.phase = started ? ApiPhase::kRunning : ApiPhase::kStopped;
+    }
+    if (!started) {
+      state.ui_runner.reset();
+    }
   }
   if (!started) {
     g_sink = nullptr;
@@ -445,7 +622,7 @@ void WatchEngineEvents() {
 }
 
 void Emit(std::string_view topic, base::DictValue payload) {
-  if (!g_sink || !CanDeliverCallback()) {
+  if (!OnUiThread() || !g_sink || !CanDeliverCallback()) {
     return;
   }
   std::string name(topic);

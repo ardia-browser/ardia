@@ -2418,7 +2418,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const std::optional<int> which =
         args.contains("which") ? OptionalIntArg(args, "which")
                                 : std::optional<int>(0);
-    base::DictValue result;
     if (which && *which == 0) {
       Browser* browser = BrowserOf(contents);
       const uint64_t handle =
@@ -2430,14 +2429,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
         if (auto found = hosted_.find(browser); found != hosted_.end()) {
           found->second.app_owned_placement = true;
         }
+        base::DictValue result;
         result.Set("handle", FormatDecimalUint64(handle));
-      } else {
-        result.Set("handle", base::Value());
+        std::move(reply).Run(base::Value(std::move(result)));
+        return;
       }
-    } else {
-      result.Set("handle", base::Value());
     }
-    std::move(reply).Run(base::Value(std::move(result)));
+    std::move(reply).Run(base::Value());
   }
 
   ardia::desktop::DesktopTabCallHooks TabCallHooks() {
@@ -2999,21 +2997,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
                            WaylandSurfaceOfNative(native)))
                      : X11WindowOfNative(native))
               : 0;
-      base::DictValue result;
       if (handle != 0) {
+        base::DictValue result;
         result.Set("handle", FormatDecimalUint64(handle));
-      } else {
-        result.Set("handle", base::Value());
+        reply.SendDict(std::move(result));
+        return;
       }
-      reply.SendDict(std::move(result));
+      reply.SendValue(base::Value());
       return;
     }
     if (op == "hasLiveFrame") {
-      content::RenderFrameHost* frame =
-          hosted.view->contents()
-              ? hosted.view->contents()->GetPrimaryMainFrame()
-              : nullptr;
-      reply.SendValue(base::Value(frame && frame->IsRenderFrameLive()));
+      reply.SendValue(base::Value(
+          ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)));
       return;
     }
     reply.SendError("unsupported");

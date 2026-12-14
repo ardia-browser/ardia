@@ -152,6 +152,10 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("shortcuts", "must be an object"),
     ("mouseShortcuts", "must be an object"),
     ("mouseGestures", "must be true or false"),
+    (
+        "mouseGestureRadius",
+        "must be a whole number from 64 to 160",
+    ),
     ("middleClickAutoscroll", "must be true or false"),
     ("openLinksInLittleArdia", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),

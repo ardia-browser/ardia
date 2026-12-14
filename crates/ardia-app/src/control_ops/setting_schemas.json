@@ -1515,6 +1515,17 @@
   "synced": true
  },
  {
+  "key": "mouseGestureRadius",
+  "schema": {
+   "type": "integer",
+   "minimum": 64,
+   "maximum": 160
+  },
+  "default": 100,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "middleClickAutoscroll",
   "schema": {
    "type": "boolean"

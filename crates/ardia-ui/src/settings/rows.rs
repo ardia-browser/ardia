@@ -188,6 +188,7 @@ pub enum Custom {
     TabCorners,
     CtrlTab,
     ShortcutList,
+    MouseGestureRadius,
     MemorySaver,
     BatterySaver,
     InstalledExtensions,
@@ -252,6 +253,8 @@ pub enum When {
     NoOfficialCli,
     OfficialAi,
     GlobalShortcut,
+    MouseGesturesAvailable,
+    MouseGestures,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -334,6 +337,7 @@ impl Row {
             When::NoOfficialCli => !system.official_cli_installed,
             When::OfficialAi => system.official_ai,
             When::GlobalShortcut => system.global_shortcut,
+            When::MouseGesturesAvailable | When::MouseGestures => cfg!(target_os = "macos"),
             When::Always
             | When::Sidebar
             | When::TopTabs
@@ -384,7 +388,9 @@ impl Row {
             | When::OfficialCli
             | When::NoOfficialCli
             | When::OfficialAi
+            | When::MouseGesturesAvailable
             | When::GlobalShortcut => true,
+            When::MouseGestures => settings.mouse_gestures,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -1186,8 +1192,12 @@ pub const ROWS: &[Row] = &[
         .explains("Opens the tab in a group with the current tab.")
         .keys("option shift click split"),
     row("shortcuts.mouseGestures", Shortcuts, "Clicks", "Mouse gestures", Toggle("mouseGestures"))
-        .explains("Hold the right button and draw on a page: ← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← and ↑→ switch tabs. A right-click without drawing still opens the menu.")
-        .keys("mouse gesture gestures right click drag right drag draw edge vivaldi opera"),
+        .explains("Hold the right mouse button and drag on a page to open the radial menu. Release to run the highlighted action, or release in the center to cancel.")
+        .keys("mouse gesture gestures right click drag right drag radial menu pie menu edge vivaldi opera")
+        .when(When::MouseGesturesAvailable, ""),
+    row("shortcuts.mouseGestureRadius", Shortcuts, "Clicks", "Radial menu radius", Control::Custom(C::MouseGestureRadius))
+        .keys("mouse gestures pie menu size right drag distance")
+        .when(When::MouseGestures, ""),
     row("shortcuts.middleClickAutoscroll", Shortcuts, "Clicks", "Middle-click autoscroll", Toggle("middleClickAutoscroll"))
         .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
         .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
@@ -1694,9 +1704,37 @@ mod tests {
         );
         assert_eq!(
             g.description,
-            "Hold the right button and draw on a page: ← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← and ↑→ switch tabs. A right-click without drawing still opens the menu."
+            "Hold the right mouse button and drag on a page to open the radial menu. Release to run the highlighted action, or release in the center to cancel."
         );
-        assert!(g.shown(&settings));
+        let supported = cfg!(target_os = "macos");
+        assert_eq!(g.shown(&settings), supported);
+        for query in [
+            "mouse gestures",
+            "mouse gesture",
+            "right drag",
+            "pie menu",
+            "radial menu",
+            "edge",
+        ] {
+            assert_eq!(has_hit(query, &settings, g.id), supported, "{query}");
+        }
+        assert_eq!(
+            top_hit("mouse gestures", &settings),
+            supported.then_some(g.id)
+        );
+        let radius = row("shortcuts.mouseGestureRadius");
+        assert_eq!(radius.section, g.section);
+        assert_eq!(pos(g.pane, g.id) + 1, pos(g.pane, radius.id));
+        assert!(!radius.shown(&settings));
+        assert!(!has_hit("gesture radius", &settings, radius.id));
+        let enabled = Settings {
+            mouse_gestures: true,
+            ..Settings::default()
+        };
+        assert_eq!(radius.shown(&enabled), supported);
+        for query in ["gesture radius", "radial menu size", "pie menu size"] {
+            assert_eq!(has_hit(query, &enabled, radius.id), supported, "{query}");
+        }
 
         for (query, id) in [
             ("switching tabs", "tabs.ctrlTab"),
@@ -1706,19 +1744,11 @@ mod tests {
             ("reopen pinned", "tabs.pinnedTabsReopenAtPinnedUrl"),
             ("pinned", "tabs.pinnedTabsReopenAtPinnedUrl"),
             ("unused tabs", "advanced.sleepUnusedTabsAfter"),
-            ("mouse gestures", "shortcuts.mouseGestures"),
-            ("mouse gesture", "shortcuts.mouseGestures"),
-            ("right drag", "shortcuts.mouseGestures"),
-            ("edge", "shortcuts.mouseGestures"),
             ("dark", "appearance.theme"),
             ("borderless", "appearance.pageFrame"),
         ] {
             assert!(has_hit(query, &settings, id), "{query}");
         }
-        assert_eq!(
-            top_hit("mouse gestures", &settings),
-            Some("shortcuts.mouseGestures")
-        );
         assert_eq!(top_hit("frame", &settings), Some("appearance.pageFrame"));
         assert_eq!(top_hit("ublock", &settings), Some("general.blockAds"));
         assert!(search("zzzz-nothing", &settings).is_empty() && search("", &settings).is_empty());

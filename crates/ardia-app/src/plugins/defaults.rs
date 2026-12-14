@@ -117,6 +117,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "shortcuts",
     "mouseShortcuts",
     "mouseGestures",
+    "mouseGestureRadius",
     "middleClickAutoscroll",
     "openLinksInLittleArdia",
     "littleArdiaOpensNewTabLinks",

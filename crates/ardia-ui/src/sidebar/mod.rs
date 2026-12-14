@@ -866,7 +866,7 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                     "Find on Page",
                     crate::keybindings::hint(c.state, "findInPage"),
                 ),
-                Msg::Find(crate::msg::FindMsg::Open),
+                Msg::FindIn(tab.id.clone(), crate::msg::FindMsg::Open),
             ),
             AddressBarAction::CopyLink => field_control(
                 c,

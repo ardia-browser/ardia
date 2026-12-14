@@ -865,6 +865,51 @@ fn the_address_bar_action_picks_the_sidebar_fields_page_button(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn the_sidebar_fields_find_opens_on_the_fields_tab_under_a_peek(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("addressBar", "sidebar")
+                .set("addressBarButtons", "always")
+                .set("addressBarAction", "findOnPage"),
+            from_sync: false,
+        },
+    );
+    let tab = browser.new_tab(cx, "https://field.example/");
+    browser.act(
+        cx,
+        Action::OpenPeek {
+            window: browser.window.clone(),
+            url: "https://peeked.example/".into(),
+            source: Some(tab.clone()),
+        },
+    );
+    browser.open_peek_fully(cx);
+    let state = browser.state();
+    let peek_tab = state
+        .shown_peek(browser.window.as_str())
+        .expect("peek")
+        .tab_id
+        .clone();
+    assert!(browser.bounds(cx, "field-find").is_some());
+    browser.click(cx, "field-find");
+    browser.redraw(cx);
+    let find_of = |id: &ardia_state::TabId| {
+        browser
+            .state()
+            .tab(id.as_str())
+            .expect("tab")
+            .live
+            .find
+            .clone()
+    };
+    assert!(find_of(&tab).open, "the field's tab gets the find bar");
+    assert!(!find_of(&peek_tab).open, "the peek page stays unfound");
+}
+
+#[gpui::test]
 fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestAppContext) {
     use crate::sidebar::motion_clock;
     let browser = Browser::open(cx);

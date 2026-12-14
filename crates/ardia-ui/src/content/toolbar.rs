@@ -616,6 +616,14 @@ fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
             .chain([Msg::command(command)])
             .collect::<Vec<_>>()
     };
+    let on_this_tab_find = |tab: &TabId| {
+        let activate = (!c.is_active(tab))
+            .then(|| Msg::Store(ardia_state::Action::ActivateTab { tab: tab.clone() }));
+        activate
+            .into_iter()
+            .chain([Msg::FindIn(tab.clone(), crate::msg::FindMsg::Open)])
+            .collect::<Vec<_>>()
+    };
     let settings = &c.state.settings;
     let action = match (
         settings.address_bar_action,
@@ -670,7 +678,7 @@ fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
                 crate::keybindings::hint(c.state, "findInPage"),
             ),
             false,
-            on_this_tab("findInPage"),
+            on_this_tab_find(&tab.id),
         ),
         ardia_state::settings::AddressBarAction::CopyLink => bar.field(
             "url-copy",

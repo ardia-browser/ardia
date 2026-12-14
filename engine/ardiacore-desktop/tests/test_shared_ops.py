@@ -145,24 +145,30 @@ class FilePath {
 namespace base {
 template <typename T>
 T* Unretained(T* ptr) { return ptr; }
+namespace detail {
+template <typename F, typename Tuple, std::size_t... I, typename... Args>
+decltype(auto) InvokeOnce(F&& fn, Tuple&& tup, std::index_sequence<I...>, Args&&... args) {
+  if constexpr (requires { std::move(fn).Run(std::get<I>(std::move(tup))..., std::forward<Args>(args)...); }) {
+    return std::move(fn).Run(std::get<I>(std::move(tup))..., std::forward<Args>(args)...);
+  } else {
+    return std::invoke(fn, std::get<I>(std::move(tup))..., std::forward<Args>(args)...);
+  }
+}
+template <typename F, typename Tuple, std::size_t... I, typename... Args>
+decltype(auto) InvokeRepeating(const F& fn, const Tuple& tup, std::index_sequence<I...>, Args&&... args) {
+  return std::invoke(fn, std::get<I>(tup)..., std::forward<Args>(args)...);
+}
+}
 template <typename F, typename... Bound>
 auto BindOnce(F&& f, Bound&&... bound) {
   return [fn = std::forward<F>(f), tup = std::make_tuple(std::forward<Bound>(bound)...)](auto&&... args) mutable {
-    return std::apply([&](auto&&... b) {
-      if constexpr (requires { std::move(fn).Run(std::move(b)..., std::forward<decltype(args)>(args)...); }) {
-        return std::move(fn).Run(std::move(b)..., std::forward<decltype(args)>(args)...);
-      } else {
-        return std::invoke(fn, std::move(b)..., std::forward<decltype(args)>(args)...);
-      }
-    }, std::move(tup));
+    return detail::InvokeOnce(std::move(fn), std::move(tup), std::index_sequence_for<Bound...>{}, std::forward<decltype(args)>(args)...);
   };
 }
 template <typename F, typename... Bound>
 auto BindRepeating(F&& f, Bound&&... bound) {
   return [fn = std::forward<F>(f), tup = std::make_tuple(std::forward<Bound>(bound)...)](auto&&... args) {
-    return std::apply([&](const auto&... b) {
-      return std::invoke(fn, b..., std::forward<decltype(args)>(args)...);
-    }, tup);
+    return detail::InvokeRepeating(fn, tup, std::index_sequence_for<Bound...>{}, std::forward<decltype(args)>(args)...);
   };
 }
 }

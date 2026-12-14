@@ -18,6 +18,7 @@ public struct BrowsingRoot: View {
   @State private var pillTapped = false
   @State private var pager = BarPager()
   @State private var drag = BarDrag()
+  @State private var frozenOrder: [String]?
   @State private var launched = false
 
   public init(session: WebSession = .shared) {
@@ -64,7 +65,7 @@ public struct BrowsingRoot: View {
     }
     .onDisappear { session.parkLive() }
     .onChange(of: model.shell.surface) { _, surface in
-      if surface != .browsing { drag.frozenOrder = nil }
+      if surface != .browsing { frozenOrder = nil }
     }
     .onChange(of: session.mediaTab?.state.media != nil, initial: true) { _, showing in
       if model.isMiniPlayerShowing != showing { model.isMiniPlayerShowing = showing }
@@ -86,7 +87,7 @@ public struct BrowsingRoot: View {
     ).presentation
     let bottomInset = presentation == .hidden ? 0 : geometry.pageBottomSlot
     let tabs = drag.tabs(for: model.tabs)
-    let line = tabs.line(isPrivate: core.isPrivate, frozen: drag.frozenOrder)
+    let line = tabs.line(isPrivate: core.isPrivate, frozen: frozenOrder)
     let index = line.firstIndex { $0.id == core.id } ?? 0
     let shown = shownTab(line: line, index: index) ?? tab
     ZStack {
@@ -173,7 +174,7 @@ public struct BrowsingRoot: View {
       pillTapped = false
       if drag.committedID != core.id {
         pager.reset()
-        drag.frozenOrder = nil
+        frozenOrder = nil
       }
       drag.committedID = nil
       session.show(core)
@@ -325,9 +326,14 @@ public struct BrowsingRoot: View {
     let steps = pager.end(velocity: velocity)
     model.haptics.end(&drag.threshold, committed: steps != 0)
     guard steps != 0, let target = neighbour(line: line, index: index, step: steps) else { return }
-    drag.frozenOrder = line.map(\.id)
     drag.committedID = target.id
     model.selectTab(id: target.id)
+    guard model.selectedTab?.id == target.id else {
+      drag.committedID = nil
+      frozenOrder = nil
+      return
+    }
+    frozenOrder = line.map(\.id)
   }
 
   private func openDeck(core: CoreTab, geometry: BarGeometry) {
@@ -463,7 +469,6 @@ final class BarDrag {
   var kind: BarGestureKind = .none
   var threshold = HapticThreshold()
   var committedID: String?
-  var frozenOrder: [String]?
   private var snapshot: CoreTabsSnapshot?
   private var cached = BarTabs.empty
 

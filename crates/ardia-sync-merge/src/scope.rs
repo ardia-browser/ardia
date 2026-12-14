@@ -389,6 +389,15 @@ pub fn is_applied(state: &ScopeState, origin: (&str, u64)) -> bool {
         .is_some_and(|extra| extra.binary_search(&origin.1).is_ok())
 }
 
+pub const MOST_HELD_SEQS: usize = 4096;
+
+fn keep_held(state: &mut ScopeState, device: &str, mut left: Vec<u64>) {
+    left.truncate(MOST_HELD_SEQS);
+    if !left.is_empty() {
+        state.extra.insert(device.to_owned(), left);
+    }
+}
+
 pub fn mark_applied(state: &mut ScopeState, device: &str, seq: u64) {
     if covered(&state.vv, (device, seq)) {
         return;
@@ -405,9 +414,7 @@ pub fn mark_applied(state: &mut ScopeState, device: &str, seq: u64) {
     }
     state.vv.insert(device.to_owned(), top);
     let left: Vec<u64> = extra.split_off(taken);
-    if !left.is_empty() {
-        state.extra.insert(device.to_owned(), left);
-    }
+    keep_held(state, device, left);
 }
 
 pub fn raise_applied(state: &mut ScopeState, device: &str, seq: u64) {
@@ -415,7 +422,7 @@ pub fn raise_applied(state: &mut ScopeState, device: &str, seq: u64) {
         return;
     }
     state.vv.insert(device.to_owned(), seq);
-    let extra: Vec<u64> = state
+    let mut extra: Vec<u64> = state
         .extra
         .remove(device)
         .unwrap_or_default()
@@ -429,10 +436,8 @@ pub fn raise_applied(state: &mut ScopeState, device: &str, seq: u64) {
         state.vv.insert(device.to_owned(), extra[taken]);
         taken += 1;
     }
-    let left = extra[taken..].to_vec();
-    if !left.is_empty() {
-        state.extra.insert(device.to_owned(), left);
-    }
+    let left = extra.split_off(taken);
+    keep_held(state, device, left);
 }
 
 fn is_count(v: &Value) -> bool {
@@ -1055,6 +1060,7 @@ enum Merged {
     Kept,
     Unchanged,
     Refused,
+    Ahead,
 }
 
 fn merge_remote(
@@ -1063,9 +1069,13 @@ fn merge_remote(
     record: SyncRecord,
     clock: &mut Clock,
 ) -> Merged {
-    if !is_hlc(&record.h) || !clock.accepts(&record.h) {
+    if !is_hlc(&record.h) {
         state.runtime.stamps_refused += 1;
         return Merged::Refused;
+    }
+    if !clock.accepts(&record.h) {
+        state.runtime.stamps_refused += 1;
+        return Merged::Ahead;
     }
     if merge_record(state, key, record, clock) {
         Merged::Kept
@@ -1092,12 +1102,13 @@ fn ingest_log(
     file: &LogFile,
     clock: &mut Clock,
     changed: &mut IndexSet<String>,
-) {
+) -> Held {
     state.see(&file.device, file.at);
     if is_applied(state, (&file.device, file.seq)) {
-        return;
+        return Held::No;
     }
     let mut refused = false;
+    let mut held = Held::No;
     for op in &file.ops {
         let record = SyncRecord {
             h: op.h.clone(),
@@ -1110,11 +1121,22 @@ fn ingest_log(
             }
             Merged::Unchanged => {}
             Merged::Refused => refused = true,
+            Merged::Ahead => {
+                refused = true;
+                held = Held::UntilAccepted;
+            }
         }
     }
     if !refused {
         mark_applied(state, &file.device, file.seq);
     }
+    held
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    No,
+    UntilAccepted,
 }
 
 pub fn ingest_snapshot(
@@ -1122,22 +1144,27 @@ pub fn ingest_snapshot(
     file: &SnapshotFile,
     clock: &mut Clock,
     changed: &mut IndexSet<String>,
-) {
+) -> Held {
     for (device, at) in &file.seen {
         state.see(device, *at);
     }
     state.see(&file.device, file.at);
     let mut held_below: BTreeMap<String, u64> = BTreeMap::new();
+    let mut held = Held::No;
     for (key, record) in &file.records {
         if is_applied(state, (&record.o.0, record.o.1)) {
             continue;
         }
-        match merge_remote(state, key, record.clone(), clock) {
+        let merged = merge_remote(state, key, record.clone(), clock);
+        match merged {
             Merged::Kept => {
                 changed.insert(key.clone());
             }
             Merged::Unchanged => {}
-            Merged::Refused => {
+            Merged::Refused | Merged::Ahead => {
+                if matches!(merged, Merged::Ahead) {
+                    held = Held::UntilAccepted;
+                }
                 let below = record.o.1.saturating_sub(1);
                 let cap = held_below.entry(record.o.0.clone()).or_insert(below);
                 *cap = (*cap).min(below);
@@ -1168,6 +1195,7 @@ pub fn ingest_snapshot(
         let seq = held_below.get(device).map_or(*seq, |cap| (*seq).min(*cap));
         raise_applied(state, device, seq);
     }
+    held
 }
 
 struct Change {
@@ -1602,7 +1630,9 @@ pub fn pull(
     for (id, file, b) in &parsed {
         match file {
             SyncFile::Snapshot(snapshot) => {
-                ingest_snapshot(state, snapshot, clock, &mut changed);
+                if ingest_snapshot(state, snapshot, clock, &mut changed) == Held::UntilAccepted {
+                    continue;
+                }
                 state.files.insert(
                     id.clone(),
                     FileMeta {
@@ -1616,7 +1646,9 @@ pub fn pull(
                 );
             }
             SyncFile::Log(log) => {
-                ingest_log(state, log, clock, &mut changed);
+                if ingest_log(state, log, clock, &mut changed) == Held::UntilAccepted {
+                    continue;
+                }
                 state.files.insert(
                     id.clone(),
                     FileMeta {
@@ -2442,7 +2474,7 @@ mod rest_value_tests {
         let ahead = crate::hlc::format_hlc(NOW + 31 * 86_400_000, 0, "peer");
         assert!(matches!(
             merge_remote(&mut state, "k", record(ahead, Value::from(1)), &mut clock),
-            Merged::Refused
+            Merged::Ahead
         ));
         assert!(state.records.get("k").is_none());
         let near = crate::hlc::format_hlc(NOW + 60_000, 0, "peer");

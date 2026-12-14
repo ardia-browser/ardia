@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::Command;
 
 use ardia_state::sync_engine::scope::{
-    Adapter, ApplyRecords, ExtractContext, Extraction, Listing, ScopeOptions, ScopeState,
-    SyncScopeArgs, Transport, TransportError, pull, sync_scope,
+    Adapter, ApplyRecords, ExtractContext, Extraction, Listing, MOST_HELD_SEQS, ScopeOptions,
+    ScopeState, SyncScopeArgs, Transport, TransportError, pull, sync_scope,
 };
 use ardia_state::sync_engine::{Clock, IndexMap, IndexSet, format_hlc, hlc_wall};
 use serde_json::{Value, json};
@@ -19,6 +19,7 @@ fn fixed_now() -> i64 {
 
 struct Folder {
     files: RefCell<IndexMap<String, String>>,
+    served: RefCell<u64>,
 }
 
 impl Folder {
@@ -31,6 +32,7 @@ impl Folder {
                     .map(|(i, p)| (format!("{:z<26}", format!("file{i}")), p.clone()))
                     .collect(),
             ),
+            served: RefCell::new(0),
         }
     }
 }
@@ -47,12 +49,14 @@ impl Transport for Folder {
     fn read(&self, _scope: &str, known: &[String]) -> Result<Listing, TransportError> {
         let known: HashSet<&String> = known.iter().collect();
         let files = self.files.borrow();
+        let unknown: Vec<(String, String)> = files
+            .iter()
+            .filter(|(id, _)| !known.contains(id))
+            .map(|(id, p)| (id.clone(), p.clone()))
+            .collect();
+        *self.served.borrow_mut() += unknown.len() as u64;
         Ok(Listing {
-            files: files
-                .iter()
-                .filter(|(id, _)| !known.contains(id))
-                .map(|(id, p)| (id.clone(), p.clone()))
-                .collect(),
+            files: unknown,
             pending: Vec::new(),
             damaged: Vec::new(),
             present: files.keys().cloned().collect(),
@@ -407,4 +411,100 @@ fn compaction_keeps_the_file_of_a_record_whose_stamp_could_not_be_read() {
     }
     assert!(folder.files.borrow().contains_key(evil_log));
     assert!(folder.files.borrow().contains_key(worse_snapshot));
+}
+
+fn log_at(device: &str, seq: u64, at: i64, ops: &[(&str, &str)]) -> String {
+    json!({
+        "v": 1,
+        "kind": "log",
+        "device": device,
+        "seq": seq,
+        "at": at,
+        "ops": ops.iter().map(|(k, h)| json!({"k": k, "h": h, "v": {"by": device}})).collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
+fn pull_at(state: &mut ScopeState, folder: &Folder, now: i64) -> u64 {
+    let mut clock = Clock::with_clock("HERE", None, std::sync::Arc::new(move || now));
+    let served_before = *folder.served.borrow();
+    pull(
+        state,
+        folder,
+        "app",
+        &mut clock,
+        now,
+        &ScopeOptions::default(),
+    )
+    .unwrap();
+    *folder.served.borrow() - served_before
+}
+
+#[test]
+fn a_record_stamped_past_the_lead_is_retried_until_the_clock_catches_up() {
+    let far = format_hlc(fixed_now() + 40 * DAY, 0, "AHEAD");
+    let good = format_hlc(fixed_now() - 5_000, 0, "AHEAD");
+    let folder = Folder::with(&[
+        log("AHEAD", 1, &[("kv:far", &far), ("kv:near", &good)]),
+        snapshot("WORSE", &[("kv:snap", &far)]),
+    ]);
+    let mut state = ScopeState::default();
+    for round in 0..2 {
+        assert_eq!(
+            pull_at(&mut state, &folder, fixed_now()),
+            2,
+            "round {round}: both held files are read again"
+        );
+        assert!(state.records.contains_key("kv:near"));
+        assert!(!state.records.contains_key("kv:far"));
+        assert!(!state.records.contains_key("kv:snap"));
+        assert_eq!(
+            state.vv.get("AHEAD").copied().unwrap_or(0),
+            0,
+            "round {round}: the vv jumped past a held log"
+        );
+        assert_eq!(
+            state.vv.get("WORSE").copied().unwrap_or(0),
+            0,
+            "round {round}: the vv jumped past a held snapshot"
+        );
+    }
+    let later = fixed_now() + 11 * DAY;
+    assert_eq!(pull_at(&mut state, &folder, later), 2);
+    assert_eq!(state.records["kv:far"].h, far);
+    assert_eq!(state.records["kv:snap"].h, far);
+    assert_eq!(state.vv["AHEAD"], 1);
+    assert_eq!(state.vv["WORSE"], 1);
+    assert!(state.extra.is_empty());
+    assert_eq!(
+        pull_at(&mut state, &folder, later),
+        0,
+        "an applied file is not read again"
+    );
+}
+
+#[test]
+fn logs_behind_a_held_record_keep_bounded_state_and_catch_up_after() {
+    let far = format_hlc(fixed_now() + 40 * DAY, 0, "AHEAD");
+    let good = format_hlc(fixed_now() - 5_000, 0, "AHEAD");
+    let later_logs = MOST_HELD_SEQS as u64 + 500;
+    let mut payloads = vec![log_at("AHEAD", 1, fixed_now(), &[("kv:far", &far)])];
+    payloads.extend(
+        (2..=later_logs + 1).map(|seq| log_at("AHEAD", seq, fixed_now(), &[("kv:near", &good)])),
+    );
+    let folder = Folder::with(&payloads);
+    let mut state = ScopeState::default();
+    pull_at(&mut state, &folder, fixed_now());
+    assert_eq!(state.vv.get("AHEAD").copied().unwrap_or(0), 0);
+    assert!(state.extra["AHEAD"].len() <= MOST_HELD_SEQS);
+    assert_eq!(
+        pull_at(&mut state, &folder, fixed_now()),
+        1,
+        "only the held log is read again"
+    );
+    assert!(state.extra["AHEAD"].len() <= MOST_HELD_SEQS);
+    pull_at(&mut state, &folder, fixed_now() + 11 * DAY);
+    assert_eq!(state.records["kv:far"].h, far);
+    assert_eq!(state.vv["AHEAD"], MOST_HELD_SEQS as u64 + 1);
+    assert!(state.extra.is_empty());
 }

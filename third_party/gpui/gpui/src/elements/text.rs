@@ -1678,7 +1678,7 @@ fn incremental_shape_and_wrap(
             let mut glyphs = Vec::with_capacity(new_bytes.len().max(256));
             glyphs.extend_from_slice(&prev_line.layout.unwrapped_layout.runs[0].glyphs[..prefix]);
             glyphs.extend_from_slice(&tail_glyphs);
-            let mut line_layout = LineLayout {
+            let line_layout = LineLayout {
                 font_size,
                 width: new_width,
                 ascent,
@@ -2473,18 +2473,23 @@ fn paint_direct_ascii(
             height: line_height_total,
         },
     };
-    let ink_bounds = Bounds {
-        origin: point(
-            line_bounds.origin.x - (max_glyph_size.width + px(2.0)),
-            line_bounds.origin.y - (max_glyph_size.height + px(2.0)),
-        ),
-        size: Size {
-            width: line_bounds.size.width + (max_glyph_size.width + px(2.0)) * 2.0,
-            height: line_bounds.size.height + (max_glyph_size.height + px(2.0)) * 2.0,
-        },
-    };
-    if ink_bounds.intersect(&logical_mask).is_empty() {
-        window.invalidator.debug_assert_paint();
+    let clipped = line_bounds.intersect(&logical_mask);
+    if clipped.is_empty() {
+        let ink_bounds = Bounds {
+            origin: point(
+                line_bounds.origin.x - (max_glyph_size.width + px(2.0)),
+                line_bounds.origin.y - (max_glyph_size.height + px(2.0)),
+            ),
+            size: Size {
+                width: line_bounds.size.width + (max_glyph_size.width + px(2.0)) * 2.0,
+                height: line_bounds.size.height + (max_glyph_size.height + px(2.0)) * 2.0,
+            },
+        };
+        if ink_bounds.intersect(&logical_mask).is_empty() {
+            window.invalidator.debug_assert_paint();
+        } else {
+            paint_direct_ascii_fallback(text, direct, window, cx);
+        }
         return;
     }
 

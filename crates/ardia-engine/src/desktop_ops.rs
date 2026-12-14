@@ -711,6 +711,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             return Reply::err(error);
         }
         if !self.transport.has_host_calls() || !self.transport.speaks_v2() {
+            self.shared.note_unsupported_op();
             return Reply::ok(true);
         }
         self.later_answer(
@@ -1819,6 +1820,15 @@ mod tests {
             Err(EngineError::BadArgument(_))
         ));
         assert_eq!(v1.engine.unsupported_ops(), 2);
+        assert!(v1.engine.ask_before_leaving(v1.tab).block().unwrap());
+        assert_eq!(v1.engine.unsupported_ops(), 3);
+        answer(&v1.host, "tab.call ", json!({ "outcome": "unsupported" }));
+        assert!(
+            !v1.engine
+                .tab_action(v1.tab, TabAction::UnloadKeepingHistory)
+                .unwrap()
+        );
+        assert_eq!(v1.engine.unsupported_ops(), 4);
 
         let v2 = setup(true);
         let unsupported = json!({ "error": "unsupported" });

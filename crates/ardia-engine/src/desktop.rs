@@ -3227,7 +3227,11 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         };
         let (args, native) = self.tab_call(tab, "discard", json!({ "unload": unload }))?;
         let answer = self.sync("tab.call", args, native)?;
-        Ok(answer.get("outcome").and_then(Value::as_str) == Some("discarded"))
+        let outcome = answer.get("outcome").and_then(Value::as_str);
+        if outcome == Some("unsupported") {
+            self.shared.note_unsupported_op();
+        }
+        Ok(outcome == Some("discarded"))
     }
 
     fn sleep_if_hidden(&self, tab: EngineTabId, seconds: f64) -> EngineResult<Vec<i32>> {

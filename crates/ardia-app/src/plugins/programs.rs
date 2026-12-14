@@ -35,6 +35,7 @@ pub struct Places {
     pub store: PathBuf,
     pub bin_dir: PathBuf,
     pub shadowable: Vec<PathBuf>,
+    pub own_launcher: Option<PathBuf>,
     pub confined: Option<PathBuf>,
     pub handoff: Option<PathBuf>,
 }
@@ -45,6 +46,7 @@ impl Places {
             store,
             bin_dir,
             shadowable: os::system_dirs(),
+            own_launcher: os::own_launcher(),
             confined: None,
             handoff: None,
         }
@@ -575,11 +577,7 @@ fn check_link(
         Ok(bin) => bin,
         Err(refused) => return Err(refused.clone()),
     };
-    if let Some(hidden) = places
-        .shadowable
-        .iter()
-        .find_map(|dir| os::shadowed(dir, &program.name))
-    {
+    if let Some(hidden) = os::hidden(places, &program.name) {
         return Err(refusal(
             format!(
                 "{} would hide {}, so it isn't put on PATH",

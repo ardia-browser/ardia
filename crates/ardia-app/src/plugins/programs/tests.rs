@@ -212,6 +212,154 @@ fn conflicts_are_refused_with_the_old_copy() {
     );
 }
 
+#[cfg(unix)]
+pub fn app_under(s: &mut Scratch) -> PathBuf {
+    let prefix = s.root.join("usr");
+    let launcher = prefix.join("lib/ardia/ardia-launch");
+    std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(prefix.join("bin")).unwrap();
+    write_script(&launcher, "the browser");
+    s.places.shadowable = vec![prefix.join("bin")];
+    s.places.own_launcher = Some(launcher.clone());
+    launcher
+}
+
+#[cfg(unix)]
+pub fn write_stub(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+pub fn installed_stub(launcher: &Path) -> String {
+    format!(
+        "#!/usr/bin/env sh\nexec \"{}\" \"$@\"\n",
+        launcher.display()
+    )
+}
+
+#[cfg(unix)]
+const UNPACKED_STUB: &str = "#!/usr/bin/env sh\nardia_bin_dir=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\nexec \"$ardia_bin_dir/../lib/ardia/ardia-launch\" \"$@\"\n";
+
+#[cfg(unix)]
+fn installs_ardia(s: &Scratch) -> Result<Linked, String> {
+    install_version(s, "cli", "0.7.0", &["ardia"])
+}
+
+#[cfg(unix)]
+#[test]
+fn the_launcher_install_sh_writes_does_not_hide_a_program_named_ardia() {
+    let mut s = scratch();
+    let launcher = app_under(&mut s);
+    write_stub(
+        &s.places.shadowable[0].join("ardia"),
+        &installed_stub(&launcher),
+    );
+    let linked = installs_ardia(&s).unwrap();
+    assert!(linked.refused.is_empty(), "{:?}", linked.refused);
+    assert_eq!(linked.linked, vec!["ardia".to_owned()]);
+    assert!(run_from_path(&s, "ardia").contains("ardia 0.7.0"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_launcher_a_package_links_does_not_hide_a_program_named_ardia() {
+    let mut s = scratch();
+    app_under(&mut s);
+    std::os::unix::fs::symlink(
+        "../lib/ardia/ardia-launch",
+        s.places.shadowable[0].join("ardia"),
+    )
+    .unwrap();
+    let linked = installs_ardia(&s).unwrap();
+    assert!(linked.refused.is_empty(), "{:?}", linked.refused);
+    assert_eq!(linked.linked, vec!["ardia".to_owned()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_launcher_copied_from_an_unpacked_tarball_does_not_hide_a_program_named_ardia() {
+    let mut s = scratch();
+    app_under(&mut s);
+    write_stub(&s.places.shadowable[0].join("ardia"), UNPACKED_STUB);
+    let linked = installs_ardia(&s).unwrap();
+    assert!(linked.refused.is_empty(), "{:?}", linked.refused);
+    assert_eq!(linked.linked, vec!["ardia".to_owned()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn another_program_named_ardia_in_a_system_folder_still_hides_the_plugins() {
+    let mut s = scratch();
+    let launcher = app_under(&mut s);
+    let elsewhere = s.root.join("elsewhere/lib/ardia/ardia-launch");
+    std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+    write_script(&elsewhere, "another install");
+    let hidden = s.places.shadowable[0].join("ardia");
+    let foreign = [
+        "#!/bin/sh\necho not ardia\n".to_owned(),
+        format!("{}echo more\n", installed_stub(&launcher)),
+        format!("#!/bin/sh\n{}", installed_stub(&launcher)),
+        installed_stub(&elsewhere),
+        installed_stub(&s.root.join("usr/lib/ardia/missing-launch")),
+        installed_stub(Path::new("relative/ardia-launch")),
+        UNPACKED_STUB.replace("ardia-launch", "ardia-other"),
+    ];
+    for text in foreign {
+        std::fs::remove_file(&hidden).ok();
+        write_stub(&hidden, &text);
+        let linked = installs_ardia(&s).unwrap();
+        assert!(linked.linked.is_empty(), "{text}");
+        assert_eq!(linked.refused["ardia"].cause, Cause::Shadowed, "{text}");
+        assert_eq!(
+            linked.refused["ardia"].reason,
+            format!(
+                "ardia would hide {}, so it isn't put on PATH",
+                hidden.display()
+            )
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_apps_own_launcher_in_one_system_folder_does_not_excuse_another_ardia_in_the_next() {
+    let mut s = scratch();
+    let launcher = app_under(&mut s);
+    write_stub(
+        &s.places.shadowable[0].join("ardia"),
+        &installed_stub(&launcher),
+    );
+    let local = s.root.join("local-bin");
+    std::fs::create_dir_all(&local).unwrap();
+    write_script(&local.join("ardia"), "someone else's");
+    s.places.shadowable.push(local.clone());
+    let linked = installs_ardia(&s).unwrap();
+    assert!(linked.linked.is_empty());
+    assert_eq!(linked.refused["ardia"].cause, Cause::Shadowed);
+    assert_eq!(
+        linked.refused["ardia"].reason,
+        format!(
+            "ardia would hide {}, so it isn't put on PATH",
+            local.join("ardia").display()
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_launcher_stubs_the_scripts_ship_are_the_ones_the_check_recognises() {
+    let installer = include_str!("../../../../../scripts/linux/install.sh");
+    assert!(installer.contains(
+        r#"printf '#!/usr/bin/env sh\nexec "%s/lib/ardia/ardia-launch" "$@"\n' "$prefix""#
+    ));
+    let packager = include_str!("../../../../../scripts/linux/package.py");
+    assert!(packager.contains(&format!(
+        "launcher.write_text('{}')",
+        UNPACKED_STUB.replace('\n', r"\n")
+    )));
+}
+
 #[test]
 fn updates_keep_the_previous_version_and_a_refused_update_keeps_the_old_one() {
     let s = scratch();

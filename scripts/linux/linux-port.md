@@ -2339,6 +2339,11 @@ It works as on the Mac ([cli.md](../../spec/cli.md), [automation.md](../../spec/
     unset or relative `XDG_DATA_HOME`, as its installer does. It never does as root. URLs, dotted hosts, hosts with a
     port, files and switches still open in the browser; a bare word like `localhost` reaches the command, as it does
     when the command comes first on `PATH`.
+  - The Command Line plugin's `ardia` is never refused as hiding the launcher. The shadow check in `plugins/programs`
+    skips an `ardia` in a system folder (`/usr/bin`, `/usr/local/bin`, ...) when it is the running app's own
+    `lib/ardia/ardia-launch`: a link to it (the `.deb` and `.rpm`), the two-line stub `install.sh` writes, or the
+    relative stub the tarball ships in `bin/ardia`. Any other executable named `ardia` there still refuses the link, and
+    because the link is made, the old installer's `current` link is taken over as on the Mac.
   - An instance started with its own `--user-data-dir` is a test instance: it installs only with both
     `ARDIA_CLI_HOME` and `ARDIA_CLI_BIN_DIR` set, and reports no installed version without `ARDIA_CLI_HOME`.
 - **Config files** ([config.md](../../spec/config.md)). `config.json` and `themes/` live in `<user data dir>/config`

@@ -2,8 +2,10 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::*;
-use crate::plugins::programs::tests::{plugin_folder, programs_of, scratch};
-use crate::plugins::programs::{CURRENT, LEASES, install_adopting, link_target};
+use crate::plugins::programs::tests::{
+    app_under, installed_stub, plugin_folder, programs_of, scratch, write_stub,
+};
+use crate::plugins::programs::{CURRENT, Cause, LEASES, install_adopting, link_target};
 use crate::plugins::records::approval_hash;
 
 fn old_home(root: &Path, versions: &[&str], current: Option<&str>) -> LegacyInstall {
@@ -184,6 +186,51 @@ fn the_old_install_is_taken_over_its_old_versions_go_and_its_launcher_link_follo
     );
     assert!(!installed(&entry), "nothing left to adopt");
     assert_eq!(install_cli(&s, &entry).adoption, Adoption::Already);
+}
+
+#[test]
+fn the_old_install_is_taken_over_when_a_system_folder_holds_the_apps_own_launcher() {
+    let mut s = scratch();
+    let launcher = app_under(&mut s);
+    write_stub(
+        &s.places.shadowable[0].join("ardia"),
+        &installed_stub(&launcher),
+    );
+    let entry = old_home(&s.root, &["0.6.0"], Some("0.6.0"));
+    link_old_launcher(&s, &entry);
+    let linked = install_cli(&s, &entry);
+    assert!(linked.refused.is_empty(), "{:?}", linked.refused);
+    assert_eq!(linked.linked, vec!["ardia".to_owned()]);
+    assert_eq!(linked.adoption, Adoption::Adopted);
+    assert_eq!(
+        link_target(&entry.folder().join("current")).map(PathBuf::from),
+        Some(s.places.plugin_store("cli").join(CURRENT))
+    );
+    let target = link_target(&s.places.bin_dir.join("ardia")).unwrap();
+    assert!(
+        target.starts_with(s.places.store.to_str().unwrap()),
+        "{target}"
+    );
+}
+
+#[test]
+fn the_old_install_stays_when_another_program_named_ardia_is_in_a_system_folder() {
+    let mut s = scratch();
+    app_under(&mut s);
+    write_stub(
+        &s.places.shadowable[0].join("ardia"),
+        "#!/bin/sh\necho not ardia\n",
+    );
+    let entry = old_home(&s.root, &["0.6.0"], Some("0.6.0"));
+    link_old_launcher(&s, &entry);
+    let linked = install_cli(&s, &entry);
+    assert!(linked.linked.is_empty());
+    assert_eq!(linked.refused["ardia"].cause, Cause::Shadowed);
+    assert_eq!(linked.adoption, Adoption::None);
+    assert_eq!(
+        link_target(&entry.folder().join("current")).as_deref(),
+        Some("0.6.0")
+    );
 }
 
 #[test]

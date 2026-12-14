@@ -1,4 +1,28 @@
+use std::path::PathBuf;
+
+use super::Places;
+
 pub use imp::*;
+
+#[cfg(target_os = "linux")]
+pub fn own_launcher() -> Option<PathBuf> {
+    let app = std::env::current_exe().ok()?;
+    Some(app.parent()?.join(crate::linux_updates::LAUNCHER))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn own_launcher() -> Option<PathBuf> {
+    None
+}
+
+pub fn hidden(places: &Places, name: &str) -> Option<PathBuf> {
+    let own = places.own_launcher.as_deref();
+    places
+        .shadowable
+        .iter()
+        .filter_map(|dir| shadowed(dir, name))
+        .find(|hit| !own.is_some_and(|launcher| is_launcher(hit, launcher)))
+}
 
 #[cfg(any(windows, test))]
 pub mod cmd {
@@ -110,6 +134,7 @@ pub mod cmd {
 #[cfg(unix)]
 mod imp {
     use std::fs::{File, Metadata};
+    use std::io::Read;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
@@ -197,6 +222,30 @@ mod imp {
         std::fs::metadata(&path)
             .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
             .then_some(path)
+    }
+
+    const STUB_LIMIT: u64 = 512;
+    const STUB_HEAD: &str = "#!/usr/bin/env sh\n";
+    const STUB_TAIL: &str = "\" \"$@\"\n";
+    const STUB_BESIDE: &str =
+        "ardia_bin_dir=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\nexec \"$ardia_bin_dir/";
+
+    pub fn is_launcher(entry: &Path, launcher: &Path) -> bool {
+        same_file(entry, launcher) || stub_runs(entry).is_some_and(|run| same_file(&run, launcher))
+    }
+
+    fn stub_runs(entry: &Path) -> Option<PathBuf> {
+        let mut text = String::new();
+        let file = File::open(entry).ok()?;
+        file.take(STUB_LIMIT).read_to_string(&mut text).ok()?;
+        let body = text.strip_prefix(STUB_HEAD)?.strip_suffix(STUB_TAIL)?;
+        let plain = |path: &str| !path.is_empty() && !path.contains(['"', '$', '`', '\\', '\n']);
+        if let Some(relative) = body.strip_prefix(STUB_BESIDE) {
+            let beside = plain(relative).then(|| entry.parent())?;
+            return beside.map(|folder| folder.join(relative));
+        }
+        let absolute = body.strip_prefix("exec \"")?;
+        (plain(absolute) && absolute.starts_with('/')).then(|| PathBuf::from(absolute))
     }
 
     pub fn runnable_name(_path: &Path) -> bool {
@@ -382,6 +431,10 @@ mod imp {
     }
 
     pub fn same_file(_entry: &Path, _other: &Path) -> bool {
+        false
+    }
+
+    pub fn is_launcher(_entry: &Path, _launcher: &Path) -> bool {
         false
     }
 

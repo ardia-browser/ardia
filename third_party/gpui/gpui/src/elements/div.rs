@@ -2255,7 +2255,7 @@ impl Drop for PooledDivExtra {
 }
 
 pub(crate) struct TextLeaf {
-    text: SharedString,
+    pub(crate) text: SharedString,
     layout_id: LayoutId,
     layout: Option<crate::elements::text::TextLayout>,
 }
@@ -5306,8 +5306,10 @@ impl Interactivity {
                 if let Some(inspector_state) = inspector_state {
                     self.base_style = inspector_state.base_style.clone();
                 } else {
+                    let mut base_style = self.base_style.clone();
+                    base_style.present = STYLE_MASK_ALL;
                     *inspector_state = Some(DivInspectorState {
-                        base_style: self.base_style.clone(),
+                        base_style,
                         bounds: Default::default(),
                         content_size: Default::default(),
                     })
@@ -8241,6 +8243,7 @@ impl ScrollHandle {
                 size: child.size,
             })
             .collect();
+        state.bounds_are_uniform = false;
     }
 
     #[allow(missing_docs)]

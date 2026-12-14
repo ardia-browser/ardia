@@ -187,7 +187,7 @@ impl StyledImage for Stateful<Img> {
 /// An image element.
 pub struct Img {
     interactivity: Interactivity,
-    pub(crate) source: ImageSource,
+    source: ImageSource,
     style: ImageStyle,
     image_cache: Option<AnyImageCache>,
 }
@@ -204,6 +204,12 @@ pub fn img(source: impl Into<ImageSource>) -> Img {
 }
 
 impl Img {
+    pub(crate) fn is_pure_render_source(&self) -> bool {
+        matches!(self.source, ImageSource::Render(_))
+            && self.style.fallback.is_none()
+            && self.style.loading.is_none()
+    }
+
     /// A list of all format extensions currently supported by this img element
     pub fn extensions() -> &'static [&'static str] {
         // This is the list in [image::ImageFormat::from_extension] + `svg`

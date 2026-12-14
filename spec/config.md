@@ -80,6 +80,11 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
   (← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← Previous Tab, ↑→ Next Tab). A
   right-click that doesn't draw still opens the page's menu, on release.
+- `openLinksInApps` (`true`, synced) is Settings › Tabs › Links › Open links in installed apps. A link that matches a
+  site you installed as an app (same origin and profile, the same match as Open in App) opens in that app's window
+  instead of a tab: links from other apps when Ardia is the default browser, and a plain click on a link that would
+  open a new tab or window. Typed or pasted addresses, ⌘-clicks, middle clicks, private windows, WebKit tabs and
+  links already inside the app's own window keep opening as before. `false` turns it off everywhere.
 - `launchActions` is a list of up to 20 Ardia command ids (`"newTab"`, or `"selectTab:2"` for a variant) that the app
   runs itself, once per launch, after the session is restored and the first window is up, in the focused window: no
   CLI control and no LaunchAgent needed. `"launchActions": ["newTab"]` keeps your tabs and lands on a new tab.

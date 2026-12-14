@@ -117,6 +117,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "mouseShortcuts",
     "mouseGestures",
     "openLinksInLittleArdia",
+    "openLinksInApps",
     "littleArdiaOpensNewTabLinks",
     "littleArdiaShortcutFromAnyApp",
     "littleArdiaSize",

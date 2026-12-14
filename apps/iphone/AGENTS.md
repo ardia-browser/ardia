@@ -205,7 +205,7 @@ always the replacement identity.
   background tasks, alternate icons, privacy manifests, per-extension dSYMs and the app group in every signature. It
   rebuilds the Rust core, requires a clean tree and the generator's project, and stamps `ArdiaBuildCommit`,
   `ArdiaBuildDirty` and `ArdiaBuildSource`. `--unsigned` needs no Apple account and sends nothing.
-- `ios-release.yml` takes `app: expo | native` (default `expo`) for `dry-run`, `upload`, `device`, `listing` and
+- `ios-release.yml` takes `app: native | expo` (default `native`) for `dry-run`, `upload`, `device`, `listing` and
   `app-store`. `release.yml` passes nothing, so the nightly and stable pipeline keeps archiving Expo until the
   default changes.
 - Both apps ship under one App Store record, so their release inputs live here and both `release-ios` scripts read

@@ -227,12 +227,13 @@ public struct BrowsingRoot: View {
   }
 
   private var miniPlayerTab: WebTab? {
-    guard let playing = session.mediaTab, playing.state.media != nil else { return nil }
+    let viewingPrivate = model.selectedTab?.isPrivate ?? false
+    guard let playing = session.mediaTab(isPrivate: viewingPrivate), playing.state.media != nil else { return nil }
     let shows = MiniPlayerRules.shows(
       mediaTabID: playing.id,
       mediaIsPrivate: playing.isPrivate,
       selectedID: model.selectedTab?.id,
-      viewingPrivate: model.selectedTab?.isPrivate ?? false,
+      viewingPrivate: viewingPrivate,
       covered: model.shell.search != nil || model.shell.sheet != nil
     )
     return shows ? playing : nil

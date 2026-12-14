@@ -73,6 +73,14 @@ struct ToastTests {
     #expect(haptics.played == [.success])
   }
 
+  @Test(arguments: [StorageCode?.none, .newerSchema, .protectedDataUnavailable, .corrupt, .io])
+  func `toasts from background state play no haptic`(code: StorageCode?) {
+    let haptics = Haptics(recordsPlayed: true)
+    let center = ToastCenter(haptics: haptics, clock: ManualClock())
+    center.show(code.map(Toast.storageProblem) ?? .unsavedChanges())
+    #expect(haptics.played.isEmpty)
+  }
+
   @Test func `warning toasts use the warning glyph`() {
     #expect(Toast(key: "w", title: "W", systemImage: "link", tone: .warning).systemImage == "exclamationmark.triangle.fill")
   }

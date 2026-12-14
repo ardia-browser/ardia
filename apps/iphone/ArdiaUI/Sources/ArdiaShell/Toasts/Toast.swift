@@ -77,7 +77,7 @@ extension Toast {
   }
 
   public static func unsavedChanges() -> Toast {
-    Toast(key: "unsaved", title: "Changes Not Saved", tone: .warning, length: .long, outcome: .warning)
+    Toast(key: "unsaved", title: "Changes Not Saved", tone: .warning, length: .long)
   }
 
   public static func noOpenTabs() -> Toast {

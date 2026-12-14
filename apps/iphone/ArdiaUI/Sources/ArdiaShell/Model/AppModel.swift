@@ -38,6 +38,7 @@ public final class AppModel {
   @ObservationIgnored private let now: () -> ContinuousClock.Instant
   @ObservationIgnored private let wallClockMs: () -> Int64
   @ObservationIgnored private var recentOpens = RecentOpens()
+  @ObservationIgnored var pinnedTabs = PinnedTabs()
   @ObservationIgnored private var awaitingHydration = true
   @ObservationIgnored private var linkEpoch = 0
   @ObservationIgnored private var restoredSurface: Surface?

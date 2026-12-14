@@ -43,10 +43,13 @@ errors, iOS 26 minimum, iPhone only.
   - `ArdiaWeb`: `WebTab` (one WKWebView per tab), navigation policy, page scripts, downloads, passwords, reader,
     summaries and tab snapshot storage.
   - `ArdiaBrowsing`: the browsing screen, its bar, gestures, overlays and reader root.
+  - `ArdiaDuo`: the iPhone Duo surfaces. The wide and half-folded layouts (page card, toolbar, sidebar and its
+    panel) and the open Duo's tab rail in the status strip. `ScreenSpace`, `ScreenLayout`, `DuoCanvas`, the hinge and
+    division probes and `DuoMetrics` live in `ArdiaDesign/Screen` because search and the app read them too.
   - `ArdiaSearch`: the search stage, field, rows and voice.
   - `ArdiaStart`, `ArdiaDeck`, `ArdiaLibrary`, `ArdiaPageMenu`, `ArdiaSettings`, `ArdiaOnboarding`: one screen each.
-  - Feature modules depend only on `ArdiaDesign` and `ArdiaShell`. Only two more edges exist: `ArdiaBrowsing` to
-    `ArdiaWeb`, and `ArdiaWeb` to `ArdiaSystem`. `ArdiaSystem` depends on `ArdiaDesign` for `AppIdentity`. Anything
+  - Feature modules depend only on `ArdiaDesign` and `ArdiaShell`. Only three more edges exist: `ArdiaBrowsing` and
+    `ArdiaDuo` to `ArdiaWeb`, and `ArdiaWeb` to `ArdiaSystem`. `ArdiaSystem` depends on `ArdiaDesign` for `AppIdentity`. Anything
     else goes through a contract.
 - `ArdiaRuntime/`: an iOS-only package that implements the `ArdiaUI` protocols on top of the Rust core
   (`Live*Source`, `LiveServices`, `CoreRuntime`, `SyncCoordinator`, `KeychainItem`, `CorePaths`, the legacy import
@@ -259,6 +262,8 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   full list.
 - `-ArdiaPageURL <url>`, `-ArdiaFind <query>`, `-ArdiaPageOverlay <name>`, `-ArdiaBrowseDelay <0-60 s>` stage the
   browsing screen (`BrowsingLaunch.swift`).
+- `-ArdiaDuoCanvas wide|split` forces the iPhone Duo's wide or half-folded layout. It draws in a 669 by 951 canvas
+  when that fits the screen, and in the whole screen otherwise (the open Duo's 951 by 669 window).
 - `-ArdiaSystemScreen share|share-many|share-mac|share-not-paired|share-offline|share-links|share-refused|action|widgets|lock-screen|design-system`
   shows the extension and widget screens inside the app. `design-system` opens the Design System gallery, which test
   builds also show under Settings → About → Debug.

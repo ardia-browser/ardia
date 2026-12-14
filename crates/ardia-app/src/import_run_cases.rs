@@ -522,6 +522,780 @@ fn zen_with_every_space_unchecked_imports_no_space() {
     );
 }
 
+type SentByProfile = Arc<parking_lot::Mutex<std::collections::BTreeMap<String, Vec<String>>>>;
+type TaskQueue = std::rc::Rc<std::cell::RefCell<Vec<crate::coordinator::LocalTask>>>;
+
+fn test_cookie(name: &str) -> Cookie {
+    Cookie {
+        domain: ".example.com".into(),
+        name: name.into(),
+        value: zeroize::Zeroizing::new("v".into()),
+        path: "/".into(),
+        created: None,
+        expires: None,
+        last_access: None,
+        secure: true,
+        http_only: false,
+        same_site: "lax",
+        priority: "medium",
+        source_scheme: "secure",
+        source_port: 443,
+        partition: None,
+    }
+}
+
+fn test_credential(url: &str) -> Credential {
+    Credential {
+        url: url.into(),
+        username: "alex".into(),
+        password: zeroize::Zeroizing::new("pw".into()),
+        realm: None,
+    }
+}
+
+fn test_space(id: &str, name: &str, container: Option<i64>) -> SpaceSuggestion {
+    SpaceSuggestion {
+        id: id.into(),
+        name: name.into(),
+        container,
+        ..SpaceSuggestion::default()
+    }
+}
+
+fn synthetic_plan(source_id: &str, source_name: &str, kinds: &[&str]) -> ImportPlan {
+    ImportPlan {
+        source_id: source_id.into(),
+        source_name: source_name.into(),
+        kinds: kinds.iter().map(|k| (*k).to_owned()).collect(),
+        ..ImportPlan::default()
+    }
+}
+
+fn profile_dirs(app: &AppCoordinator) -> std::collections::BTreeMap<String, String> {
+    let state = app.store().snapshot();
+    let mut out = std::collections::BTreeMap::new();
+    for id in state.profile_order.iter() {
+        let _ = app.resolve_profile(id);
+        if let (Some(profile), Some(dir)) =
+            (state.profile(id.as_str()), app.service_profile_dir(id))
+        {
+            out.insert(profile.name.clone(), dir);
+        }
+    }
+    out
+}
+
+fn map_by_owner<T>(
+    app: &AppCoordinator,
+    by_dir: std::collections::BTreeMap<String, T>,
+) -> std::collections::BTreeMap<String, T> {
+    let state = app.store().snapshot();
+    let mut owner_of = std::collections::HashMap::new();
+    for id in state.profile_order.iter() {
+        let _ = app.resolve_profile(id);
+        if let (Some(profile), Some(dir)) =
+            (state.profile(id.as_str()), app.service_profile_dir(id))
+        {
+            owner_of.entry(dir).or_insert_with(|| profile.name.clone());
+        }
+    }
+    by_dir
+        .into_iter()
+        .map(|(dir, value)| {
+            let owner = owner_of
+                .remove(&dir)
+                .unwrap_or_else(|| panic!("no profile owns {dir}"));
+            (owner, value)
+        })
+        .collect()
+}
+
+fn defer_spawner(app: &AppCoordinator) -> TaskQueue {
+    let tasks: TaskQueue = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = std::rc::Rc::clone(&tasks);
+    app.attach_spawner(move |task| sink.borrow_mut().push(task));
+    tasks
+}
+
+fn drain_import_tasks(app: &AppCoordinator, tasks: &TaskQueue) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut cx = std::task::Context::from_waker(futures::task::noop_waker_ref());
+    while !app.import_progress().is_some_and(|p| p.finished) {
+        assert!(std::time::Instant::now() < deadline, "the import finishes");
+        app.pump();
+        app.poll_parked();
+        let pending = std::mem::take(&mut *tasks.borrow_mut());
+        let mut still = Vec::new();
+        for mut task in pending {
+            if task.as_mut().poll(&mut cx).is_pending() {
+                still.push(task);
+            }
+        }
+        tasks.borrow_mut().extend(still);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[cfg(target_os = "macos")]
+struct ZenContainerImport {
+    cookies: std::collections::BTreeMap<String, Vec<String>>,
+    passwords: std::collections::BTreeMap<String, usize>,
+    dirs: std::collections::BTreeMap<String, String>,
+    chips_partition: Option<Value>,
+    cookie_calls: Vec<Value>,
+    cookies_stage: ardia_ui::host_data::ImportStage,
+    passwords_stage: ardia_ui::host_data::ImportStage,
+    notes: Vec<String>,
+}
+
+#[cfg(target_os = "macos")]
+fn zen_containers_profile() -> ImportBrowserProfile {
+    let root = fixture("home/Library/Application Support/zen");
+    let zen = crate::import::definition("zen").unwrap();
+    crate::import::firefox_profiles(zen, &root)
+        .into_iter()
+        .find(|p| p.id.contains("Containers"))
+        .unwrap()
+}
+
+#[cfg(target_os = "macos")]
+fn zen_containers_import(
+    pick: impl FnOnce(&[SpaceSuggestion]) -> Option<Vec<String>>,
+) -> ZenContainerImport {
+    let boxes = zen_containers_profile();
+    let spaces = crate::import_readers::zen::load(std::path::Path::new(&boxes.path), &boxes.id)
+        .unwrap()
+        .spaces;
+    let mut plan = ImportPlan {
+        source_id: "zen".into(),
+        source_name: "Zen".into(),
+        profiles: vec![boxes],
+        kinds: ["tabs", "spaces", "pinnedTabs", "passwords", "cookies"]
+            .iter()
+            .map(|k| (*k).to_owned())
+            .collect(),
+        ..Default::default()
+    };
+    if let Some(chosen) = pick(&spaces) {
+        plan.spaces = chosen;
+        plan.spaces_chosen = true;
+    }
+    let cookies: SentByProfile = Arc::default();
+    let passwords: SentByProfile = Arc::default();
+    let chips_partition = Arc::new(parking_lot::Mutex::new(None::<Value>));
+    let (sent_cookies, sent_passwords, seen_chips) = (
+        Arc::clone(&cookies),
+        Arc::clone(&passwords),
+        Arc::clone(&chips_partition),
+    );
+    let (app, mock) = coordinator_and_engine(move |engine| {
+        engine.set_service_handler("ac_cookies_import", move |dir, args| {
+            let names = args["cookies"].as_array().map_or(&[][..], Vec::as_slice);
+            for cookie in names {
+                if cookie["name"].as_str() == Some("chips") {
+                    *seen_chips.lock() = Some(cookie["partitionKey"].clone());
+                }
+            }
+            sent_cookies
+                .lock()
+                .entry(dir.to_owned())
+                .or_default()
+                .extend(
+                    names
+                        .iter()
+                        .map(|c| c["name"].as_str().unwrap_or_default().to_owned()),
+                );
+            Ok(json!({ "imported": names.len() }))
+        });
+        engine.set_service_handler("ac_passwords_add", move |dir, args| {
+            sent_passwords
+                .lock()
+                .entry(dir.to_owned())
+                .or_default()
+                .push(args["origin"].as_str().unwrap_or_default().to_owned());
+            Ok(json!({ "ok": true }))
+        });
+    });
+    let read = read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+    let notes = read[0].notes.clone();
+    apply(&app, plan, read);
+    let dirs = profile_dirs(&app);
+    let by_profile = map_by_owner(&app, std::mem::take(&mut *cookies.lock()));
+    let password_counts: std::collections::BTreeMap<String, usize> =
+        std::mem::take(&mut *passwords.lock())
+            .into_iter()
+            .map(|(dir, origins)| (dir, origins.len()))
+            .collect();
+    let saved = map_by_owner(&app, password_counts);
+    let cookie_calls = mock
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            ardia_engine::mock::MockCall::Service { name, args, .. }
+                if name == "ac_cookies_import" =>
+            {
+                Some(args)
+            }
+            _ => None,
+        })
+        .collect();
+    let chips_partition = chips_partition.lock().take();
+    ZenContainerImport {
+        cookies: by_profile,
+        passwords: saved,
+        dirs,
+        chips_partition,
+        cookie_calls,
+        cookies_stage: stage(&app, "cookies"),
+        passwords_stage: stage(&app, "passwords"),
+        notes,
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn zen_container_cookies_land_in_the_profile_made_for_their_container() {
+    let got = zen_containers_import(|_| None);
+    assert_eq!(
+        got.cookies,
+        std::collections::BTreeMap::from([
+            ("Bank".to_owned(), vec!["bank".to_owned()]),
+            ("Home".to_owned(), vec!["home".to_owned()]),
+            (
+                "Work".to_owned(),
+                vec!["work".to_owned(), "sso".to_owned(), "chips".to_owned()],
+            ),
+        ]),
+        "the Personal container has no space, so its cookie stays behind"
+    );
+    assert_eq!(got.dirs.get("Side"), got.dirs.get("Home"));
+    assert!(got.dirs.contains_key("Home"));
+    assert_ne!(got.dirs["Home"], got.dirs["Work"]);
+    assert_ne!(got.dirs["Home"], got.dirs["Bank"]);
+    assert_ne!(got.dirs["Work"], got.dirs["Bank"]);
+    assert_eq!(
+        got.passwords,
+        std::collections::BTreeMap::from([
+            ("Bank".to_owned(), 4),
+            ("Home".to_owned(), 4),
+            ("Work".to_owned(), 4),
+        ]),
+        "every data profile gets Zen's shared logins"
+    );
+    assert_eq!(
+        (got.passwords_stage.done, got.passwords_stage.state),
+        (4, StageState::Done)
+    );
+    assert_eq!(
+        (got.cookies_stage.done, got.cookies_stage.state),
+        (5, StageState::Done)
+    );
+    assert_eq!(
+        got.chips_partition,
+        Some(json!({ "topLevelSite": "https://work.example", "crossSite": false }))
+    );
+    assert_eq!(got.cookie_calls, vec![json!("<secret>"); 3]);
+    assert!(
+        got.notes
+            .contains(&"4 cookies from containers or private windows weren't imported.".to_owned()),
+        "{:?}",
+        got.notes
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn zen_spaces_that_all_use_containers_leave_the_uncontained_cookies_behind() {
+    let got = zen_containers_import(|spaces| {
+        Some(
+            spaces
+                .iter()
+                .filter(|s| s.container.is_some())
+                .map(|s| s.id.clone())
+                .collect(),
+        )
+    });
+    assert_eq!(
+        got.cookies,
+        std::collections::BTreeMap::from([
+            ("Bank".to_owned(), vec!["bank".to_owned()]),
+            (
+                "Work".to_owned(),
+                vec!["work".to_owned(), "sso".to_owned(), "chips".to_owned()],
+            ),
+        ])
+    );
+    assert_eq!(
+        got.passwords,
+        std::collections::BTreeMap::from([("Bank".to_owned(), 4), ("Work".to_owned(), 4)])
+    );
+    assert_eq!(
+        (got.cookies_stage.done, got.cookies_stage.state),
+        (4, StageState::Done)
+    );
+    assert_eq!(
+        (got.passwords_stage.done, got.passwords_stage.state),
+        (4, StageState::Done)
+    );
+    assert_eq!(got.cookie_calls, vec![json!("<secret>"); 2]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn zen_with_every_space_unchecked_imports_no_cookies_or_passwords() {
+    let got = zen_containers_import(|_| Some(Vec::new()));
+    assert!(got.cookies.is_empty(), "{:?}", got.cookies);
+    assert!(got.passwords.is_empty(), "{:?}", got.passwords);
+    assert_eq!(got.cookies_stage.done, 0);
+    assert_eq!(got.passwords_stage.done, 0);
+    assert!(got.cookie_calls.is_empty());
+}
+
+#[test]
+fn zen_container_password_failure_marks_passwords_failed_without_doubling_done() {
+    let _serial = crate::telemetry::test_client::serial();
+    let fail_folder = Arc::new(parking_lot::Mutex::new(None::<String>));
+    let failed_dir = Arc::new(parking_lot::Mutex::new(None::<String>));
+    let calls = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let (target_folder, failed, seen) = (
+        Arc::clone(&fail_folder),
+        Arc::clone(&failed_dir),
+        Arc::clone(&calls),
+    );
+    let app = coordinator(move |engine| {
+        engine.set_service_handler("ac_passwords_add", move |dir, _| {
+            seen.lock().push(dir.to_owned());
+            let matches_bank = target_folder.lock().as_deref().is_some_and(|folder| {
+                std::path::Path::new(dir)
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    == Some(folder)
+            });
+            if matches_bank {
+                *failed.lock() = Some(dir.to_owned());
+                Err(ardia_engine::EngineError::Failed("keychain locked".into()))
+            } else {
+                Ok(json!({ "ok": true }))
+            }
+        });
+    });
+    let tasks = defer_spawner(&app);
+    let plan = synthetic_plan("zen", "Zen", &["spaces", "tabs", "passwords"]);
+    let read = vec![ReadProfile {
+        spaces: Some(Ok(vec![
+            test_space("home", "Home", None),
+            test_space("work", "Work", Some(2)),
+            test_space("bank", "Bank", Some(3)),
+        ])),
+        passwords: Some(Ok(vec![test_credential("https://one.example/")])),
+        ..ReadProfile::default()
+    }];
+    let run = begin(&app, &plan);
+    let cancel = Arc::new(AtomicBool::new(false));
+    app.apply_import(run, &cancel, plan, Ok(read), None);
+    {
+        let state = app.store().snapshot();
+        let bank = state
+            .profile_order
+            .iter()
+            .find(|id| state.profile(id.as_str()).is_some_and(|p| p.name == "Bank"))
+            .expect("Bank profile created");
+        *fail_folder.lock() = Some(crate::reconcile::chromium_profile_folder(
+            &state.engine_profile(bank),
+        ));
+    }
+    drain_import_tasks(&app, &tasks);
+    let dirs = profile_dirs(&app);
+    assert_eq!(failed_dir.lock().as_deref(), Some(dirs["Bank"].as_str()));
+    assert_eq!(calls.lock().len(), 3);
+    let passwords = stage(&app, "passwords");
+    assert_eq!(passwords.done, 1);
+    assert!(
+        matches!(passwords.state, StageState::Failed(ref msg) if msg.contains("keychain locked")),
+        "{passwords:?}"
+    );
+}
+
+#[test]
+fn zen_all_container_import_skips_empty_destination_cookie_and_password_jobs() {
+    use std::sync::atomic::AtomicUsize;
+    let _serial = crate::telemetry::test_client::serial();
+    let cookies: SentByProfile = Arc::default();
+    let password_calls = Arc::new(AtomicUsize::new(0));
+    let (sent_cookies, counted_passwords) = (Arc::clone(&cookies), Arc::clone(&password_calls));
+    let app = coordinator(move |engine| {
+        engine.set_service_handler("ac_cookies_import", move |dir, args| {
+            let names = args["cookies"].as_array().map_or(&[][..], Vec::as_slice);
+            sent_cookies
+                .lock()
+                .entry(dir.to_owned())
+                .or_default()
+                .extend(
+                    names
+                        .iter()
+                        .map(|c| c["name"].as_str().unwrap_or_default().to_owned()),
+                );
+            Ok(json!({ "imported": names.len() }))
+        });
+        engine.set_service_handler("ac_passwords_add", move |_, _| {
+            counted_passwords.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({ "ok": true }))
+        });
+    });
+    let tasks = defer_spawner(&app);
+    let work_id = app.store().snapshot().last_active_profile();
+    let plan = synthetic_plan("zen", "Zen", &["spaces", "tabs", "cookies", "passwords"]);
+    let read = vec![ReadProfile {
+        spaces: Some(Ok(vec![
+            test_space("work", "Work", Some(2)),
+            test_space("bank", "Bank", Some(3)),
+        ])),
+        cookies: Some(Ok(Vec::new())),
+        container_cookies: std::collections::BTreeMap::from([
+            (2, Vec::new()),
+            (3, vec![test_cookie("bank")]),
+        ]),
+        passwords: Some(Ok(Vec::new())),
+        ..ReadProfile::default()
+    }];
+    let run = begin(&app, &plan);
+    let cancel = Arc::new(AtomicBool::new(false));
+    app.apply_import(run, &cancel, plan, Ok(read), None);
+    assert_eq!(
+        app.store()
+            .snapshot()
+            .profile(work_id.as_str())
+            .unwrap()
+            .name,
+        "Work"
+    );
+    app.dispatch_action(ardia_state::Action::DeleteProfile {
+        profile: work_id.clone(),
+    })
+    .unwrap();
+    assert!(app.store().snapshot().profile(work_id.as_str()).is_none());
+    drain_import_tasks(&app, &tasks);
+    let cookies_stage = stage(&app, "cookies");
+    assert_eq!(
+        (cookies_stage.done, cookies_stage.state),
+        (1, StageState::Done)
+    );
+    let passwords_stage = stage(&app, "passwords");
+    assert_eq!(
+        (passwords_stage.done, passwords_stage.state),
+        (0, StageState::Done)
+    );
+    assert_eq!(
+        map_by_owner(&app, std::mem::take(&mut *cookies.lock())),
+        std::collections::BTreeMap::from([("Bank".to_owned(), vec!["bank".to_owned()])])
+    );
+    assert_eq!(password_calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn zen_replaced_shared_profile_does_not_write_passwords_twice() {
+    let _serial = crate::telemetry::test_client::serial();
+    let dirs = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&dirs);
+    let app = coordinator(move |engine| {
+        engine.set_service_handler("ac_passwords_add", move |dir, _| {
+            seen.lock().push(dir.to_owned());
+            Ok(json!({ "ok": true }))
+        });
+    });
+    let starter = app.store().snapshot().last_active_profile();
+    let work = app
+        .dispatch_action(ardia_state::Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .expect("Work profile");
+    app.dispatch_action(ardia_state::Action::ShareProfileData {
+        profile: work.clone(),
+        with: starter.clone(),
+    })
+    .unwrap();
+    app.pump();
+    {
+        let state = app.store().snapshot();
+        assert_eq!(state.engine_profile(&work), state.engine_profile(&starter));
+    }
+    let mut plan = synthetic_plan("zen", "Zen", &["spaces", "tabs", "passwords"]);
+    plan.target = Some(starter.clone());
+    let read = vec![ReadProfile {
+        spaces: Some(Ok(vec![
+            test_space("home", "Home", None),
+            test_space("work", "Work", Some(2)),
+        ])),
+        passwords: Some(Ok(vec![test_credential("https://shared.example/")])),
+        ..ReadProfile::default()
+    }];
+    app.hold_confirmations();
+    let run = begin(&app, &plan);
+    app.apply_import_after_asking(run, Arc::new(AtomicBool::new(false)), plan, Ok(read), None);
+    let mut asked = 0;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !app.import_progress().is_some_and(|p| p.finished) {
+        assert!(std::time::Instant::now() < deadline, "the import finishes");
+        if app.held_confirmations() > 0 {
+            asked += app.held_confirmations();
+            app.answer_held_confirmations(cfg!(target_os = "linux"));
+            app.hold_confirmations();
+        }
+        app.pump();
+        app.poll_parked();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(asked, 1);
+    assert_eq!(app.store().snapshot().profile_order.len(), 2);
+    let starter_dir = app.service_profile_dir(&starter).unwrap();
+    assert_eq!(dirs.lock().as_slice(), std::slice::from_ref(&starter_dir));
+    let passwords = stage(&app, "passwords");
+    assert_eq!((passwords.done, passwords.state), (1, StageState::Done));
+}
+
+#[test]
+fn zen_routing_when_uncontained_space_is_not_first_and_spaces_share_container() {
+    let cookies: SentByProfile = Arc::default();
+    let passwords: SentByProfile = Arc::default();
+    let (sent_cookies, sent_passwords) = (Arc::clone(&cookies), Arc::clone(&passwords));
+    let app = coordinator(move |engine| {
+        engine.set_service_handler("ac_cookies_import", move |dir, args| {
+            let names = args["cookies"].as_array().map_or(&[][..], Vec::as_slice);
+            sent_cookies
+                .lock()
+                .entry(dir.to_owned())
+                .or_default()
+                .extend(
+                    names
+                        .iter()
+                        .map(|c| c["name"].as_str().unwrap_or_default().to_owned()),
+                );
+            Ok(json!({ "imported": names.len() }))
+        });
+        engine.set_service_handler("ac_passwords_add", move |dir, args| {
+            sent_passwords
+                .lock()
+                .entry(dir.to_owned())
+                .or_default()
+                .push(args["origin"].as_str().unwrap_or_default().to_owned());
+            Ok(json!({ "ok": true }))
+        });
+    });
+    let plan = synthetic_plan("zen", "Zen", &["spaces", "tabs", "cookies", "passwords"]);
+    let read = vec![ReadProfile {
+        spaces: Some(Ok(vec![
+            test_space("work-a", "WorkA", Some(2)),
+            test_space("home", "Home", None),
+            test_space("work-b", "WorkB", Some(2)),
+            test_space("bank", "Bank", Some(3)),
+        ])),
+        cookies: Some(Ok(vec![test_cookie("home")])),
+        container_cookies: std::collections::BTreeMap::from([
+            (2, vec![test_cookie("work")]),
+            (3, vec![test_cookie("bank")]),
+        ]),
+        passwords: Some(Ok(vec![test_credential("https://shared.example/")])),
+        ..ReadProfile::default()
+    }];
+    apply(&app, plan, read);
+    let dirs = profile_dirs(&app);
+    assert_eq!(dirs["WorkA"], dirs["WorkB"]);
+    assert_ne!(dirs["Home"], dirs["WorkA"]);
+    assert_ne!(dirs["Home"], dirs["Bank"]);
+    assert_ne!(dirs["WorkA"], dirs["Bank"]);
+    assert_eq!(
+        map_by_owner(&app, std::mem::take(&mut *cookies.lock())),
+        std::collections::BTreeMap::from([
+            ("Bank".to_owned(), vec!["bank".to_owned()]),
+            ("Home".to_owned(), vec!["home".to_owned()]),
+            ("WorkA".to_owned(), vec!["work".to_owned()]),
+        ])
+    );
+    let password_counts: std::collections::BTreeMap<String, usize> =
+        std::mem::take(&mut *passwords.lock())
+            .into_iter()
+            .map(|(dir, origins)| (dir, origins.len()))
+            .collect();
+    assert_eq!(
+        map_by_owner(&app, password_counts),
+        std::collections::BTreeMap::from([
+            ("Bank".to_owned(), 1),
+            ("Home".to_owned(), 1),
+            ("WorkA".to_owned(), 1),
+        ])
+    );
+    let cookies_stage = stage(&app, "cookies");
+    assert_eq!(
+        (cookies_stage.done, cookies_stage.state),
+        (3, StageState::Done)
+    );
+    let passwords_stage = stage(&app, "passwords");
+    assert_eq!(
+        (passwords_stage.done, passwords_stage.state),
+        (1, StageState::Done)
+    );
+}
+
+#[test]
+fn zen_missing_container_home_fails_cookies_without_leaking_to_destination() {
+    let cookies: SentByProfile = Arc::default();
+    let sent_cookies = Arc::clone(&cookies);
+    let app = coordinator(move |engine| {
+        engine.set_service_handler("ac_cookies_import", move |dir, args| {
+            let names = args["cookies"].as_array().map_or(&[][..], Vec::as_slice);
+            sent_cookies
+                .lock()
+                .entry(dir.to_owned())
+                .or_default()
+                .extend(
+                    names
+                        .iter()
+                        .map(|c| c["name"].as_str().unwrap_or_default().to_owned()),
+                );
+            Ok(json!({ "imported": names.len() }))
+        });
+    });
+    let plan = synthetic_plan("zen", "Zen", &["spaces", "tabs", "cookies"]);
+    let read = vec![ReadProfile {
+        spaces: Some(Ok(vec![test_space("home", "Home", None)])),
+        cookies: Some(Ok(vec![test_cookie("home")])),
+        container_cookies: std::collections::BTreeMap::from([(
+            2,
+            vec![test_cookie("secret_work")],
+        )]),
+        ..ReadProfile::default()
+    }];
+    apply(&app, plan, read);
+    assert_eq!(
+        map_by_owner(&app, std::mem::take(&mut *cookies.lock())),
+        std::collections::BTreeMap::from([("Home".to_owned(), vec!["home".to_owned()])])
+    );
+    let cookies_stage = stage(&app, "cookies");
+    assert_eq!(cookies_stage.done, 1);
+    assert_eq!(
+        cookies_stage.state,
+        StageState::Failed("1 cookie: the profile isn't open".into())
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn zen_without_spaces_kind_keeps_only_uncontained_cookies() {
+    let plan = ImportPlan {
+        source_id: "zen".into(),
+        source_name: "Zen".into(),
+        profiles: vec![zen_containers_profile()],
+        kinds: vec!["cookies".into()],
+        ..Default::default()
+    };
+    let cookies: SentByProfile = Arc::default();
+    let sent_cookies = Arc::clone(&cookies);
+    let app = coordinator(move |engine| {
+        engine.set_service_handler("ac_cookies_import", move |dir, args| {
+            let names = args["cookies"].as_array().map_or(&[][..], Vec::as_slice);
+            sent_cookies
+                .lock()
+                .entry(dir.to_owned())
+                .or_default()
+                .extend(
+                    names
+                        .iter()
+                        .map(|c| c["name"].as_str().unwrap_or_default().to_owned()),
+                );
+            Ok(json!({ "imported": names.len() }))
+        });
+    });
+    let read = read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+    let notes = read[0].notes.clone();
+    apply(&app, plan, read);
+    assert_eq!(app.store().snapshot().profile_order.len(), 1);
+    let starter = app.store().snapshot().last_active_profile();
+    let starter_dir = app.service_profile_dir(&starter).unwrap();
+    assert_eq!(
+        std::mem::take(&mut *cookies.lock()),
+        std::collections::BTreeMap::from([(starter_dir, vec!["home".to_owned()])])
+    );
+    let cookies_stage = stage(&app, "cookies");
+    assert_eq!(
+        (cookies_stage.done, cookies_stage.state),
+        (1, StageState::Done)
+    );
+    assert!(
+        notes
+            .contains(&"8 cookies from containers or private windows weren't imported.".to_owned()),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn zen_cancelling_mid_container_import_stops_remaining_containers() {
+    use std::sync::atomic::AtomicUsize;
+    let _serial = crate::telemetry::test_client::serial();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (stop, counted) = (Arc::clone(&cancel), Arc::clone(&calls));
+    let app = coordinator(move |engine| {
+        engine.set_service_handler("ac_cookies_import", move |_, args| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            stop.store(true, Ordering::Release);
+            let sent = args["cookies"].as_array().map_or(0, Vec::len);
+            Ok(json!({ "imported": sent }))
+        });
+    });
+    let plan = synthetic_plan("zen", "Zen", &["spaces", "tabs", "cookies"]);
+    let read = vec![ReadProfile {
+        spaces: Some(Ok(vec![
+            test_space("home", "Home", None),
+            test_space("work", "Work", Some(2)),
+            test_space("bank", "Bank", Some(3)),
+        ])),
+        cookies: Some(Ok(vec![test_cookie("home")])),
+        container_cookies: std::collections::BTreeMap::from([
+            (2, vec![test_cookie("work")]),
+            (3, vec![test_cookie("bank")]),
+        ]),
+        ..ReadProfile::default()
+    }];
+    let run = begin(&app, &plan);
+    app.apply_import(run, &cancel, plan, Ok(read), None);
+    settle(&app);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn arc_multi_space_import_writes_passwords_once() {
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&sent);
+    let app = coordinator(move |engine| {
+        engine.set_service_handler("ac_passwords_add", move |dir, _| {
+            seen.lock().push(dir.to_owned());
+            Ok(json!({ "ok": true }))
+        });
+    });
+    let plan = synthetic_plan("arc", "Arc", &["spaces", "tabs", "passwords"]);
+    let read = vec![ReadProfile {
+        spaces: Some(Ok(vec![
+            test_space("personal", "Personal", None),
+            test_space("work", "Work", None),
+        ])),
+        passwords: Some(Ok(vec![test_credential("https://arc.example/")])),
+        ..ReadProfile::default()
+    }];
+    apply(&app, plan, read);
+    let dirs = profile_dirs(&app);
+    assert_eq!(dirs["Personal"], dirs["Work"]);
+    assert_eq!(
+        sent.lock().as_slice(),
+        std::slice::from_ref(&dirs["Personal"])
+    );
+    let passwords = stage(&app, "passwords");
+    assert_eq!((passwords.done, passwords.state), (1, StageState::Done));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn zen_essentials_alone_still_come_over() {

@@ -23,6 +23,17 @@ static void Mark(NSString *key, NSInteger window) {
   MarkAt(key, NSDate.date.timeIntervalSince1970 * 1000, window);
 }
 
+static void MarkCommitted(NSInteger window) {
+  dispatch_block_t arm = ^{
+    [CATransaction addCommitHandler:^{ Mark(@"committed", window); } forPhase:2];
+  };
+  if (NSThread.isMainThread) {
+    arm();
+  } else {
+    dispatch_async(dispatch_get_main_queue(), arm);
+  }
+}
+
 static NSMutableSet<NSNumber *> *gShownWindows;
 static IMP gNextDrawable;
 
@@ -37,7 +48,7 @@ static id<CAMetalDrawable> MarkedNextDrawable(CAMetalLayer *layer, SEL selector)
     [gShownWindows addObject:key];
   }
   Mark(@"content", window);
-  [CATransaction addCommitHandler:^{ Mark(@"committed", window); } forPhase:2];
+  MarkCommitted(window);
   return drawable;
 }
 
@@ -161,6 +172,6 @@ __attribute__((constructor)) static void Start(void) {
                                               usingBlock:^(NSNotification *note) {
     NSInteger window = [note.object isKindOfClass:NSView.class] ? ((NSView *)note.object).window.windowNumber : 0;
     Mark(@"content", window);
-    [CATransaction addCommitHandler:^{ Mark(@"committed", window); } forPhase:2];
+    MarkCommitted(window);
   }];
 }

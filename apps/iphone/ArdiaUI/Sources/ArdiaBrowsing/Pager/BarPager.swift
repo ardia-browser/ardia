@@ -96,6 +96,7 @@ public final class BarPager {
 
   private func refresh() {
     let value = CGFloat(offset.value)
+    if origin != 0, value * CGFloat(origin) >= 0 { origin = 0 }
     let nearest = PagerPhysics.nearest(offset: value, stride: stride, before: before, after: after)
     if nearest != self.nearest { self.nearest = nearest }
     let visible = isMoving || isHeld ? PagerPhysics.visible(offset: value, stride: stride, before: before, after: after) : 0...0

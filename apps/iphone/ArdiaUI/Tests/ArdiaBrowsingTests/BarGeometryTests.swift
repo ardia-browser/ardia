@@ -164,6 +164,21 @@ import Testing
     #expect(pager.before == 3 && pager.after == 1)
   }
 
+  @Test func `catching a settling swipe hands the receding role to the new page once it passes home`() {
+    let pager = BarPager(now: { 0 })
+    pager.configure(stride: 414, before: 0, after: 3)
+    pager.begin()
+    pager.drag(-250)
+    #expect(pager.end(velocity: 0) == 1)
+    #expect(pager.origin == -1)
+    pager.hold()
+    pager.begin()
+    pager.drag(-100)
+    #expect(pager.origin == -1)
+    pager.drag(-200)
+    #expect(pager.origin == 0)
+  }
+
   @Test func `a swipe that does not commit settles back on the same tab`() {
     let pager = BarPager(now: { 0 })
     pager.configure(stride: 414, before: 1, after: 1)

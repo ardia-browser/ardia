@@ -139,8 +139,8 @@ void RestoreAppWindows(Profile* profile) {
       ardiacore::BackgroundInstance() || ardiacore::TestInstance()) {
     return;
   }
-  static std::set<Profile*> restored;
-  if (!restored.insert(profile).second) {
+  static base::NoDestructor<std::set<base::FilePath>> restored;
+  if (!restored->insert(profile->GetPath()).second) {
     return;
   }
   SessionRestore::RestoreSession(profile, nullptr,

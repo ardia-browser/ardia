@@ -3,17 +3,26 @@ import Foundation
 import Synchronization
 
 final class RecordingOutbox: OutboxWriter, Sendable {
-  private let state = Mutex<(requests: [OutboxRequest], failure: OutboxFailure?)>(([], nil))
+  private let state = Mutex<(requests: [OutboxRequest], failure: OutboxFailure?, onMain: [Bool])>(([], nil, []))
 
   init(fails: Bool = false, failure: OutboxFailure = .refused) {
     state.withLock { $0.failure = fails ? failure : nil }
   }
 
   var requests: [OutboxRequest] { state.withLock { $0.requests } }
+  var wroteOnMainThread: [Bool] { state.withLock { $0.onMain } }
+
+  func recover() {
+    state.withLock { $0.failure = nil }
+  }
 
   func enqueue(_ request: OutboxRequest) throws(OutboxFailure) {
+    let onMain = Thread.isMainThread
     let failure = state.withLock { state in
-      if state.failure == nil { state.requests.append(request) }
+      if state.failure == nil {
+        state.requests.append(request)
+        state.onMain.append(onMain)
+      }
       return state.failure
     }
     if let failure { throw failure }

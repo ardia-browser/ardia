@@ -12,7 +12,7 @@ final class ShareViewController: UIViewController {
     super.viewDidLoad()
     let model = ShareSheetModel(
       outbox: CoreOutboxWriter(),
-      recentsStore: DefaultsShareRecentsStore(),
+      recentsStore: DefaultsShareRecentsStore(suiteName: AppGroup.identifier),
       open: { [weak self] url in
         guard let self else { return false }
         return await ContainingAppOpener.open(url, context: extensionContext, from: self)

@@ -91,4 +91,22 @@ struct ShareTargetsTests {
     #expect(SpaceSwatch.hex(for: "#7676F0") == 0x7676F0)
     #expect(SpaceSwatch.hex(for: nil) == SpaceSwatch.fallback)
   }
+
+  @Test(arguments: SpacePreset.allCases)
+  func sendLabelsStayLegibleOnEverySpaceColor(preset: SpacePreset) {
+    let swatch = preset.swatch
+    let label = SpaceSwatch.labelIsDark(for: preset.rawValue) ? RGB(hex: 0x1C1C1E) : RGB(hex: 0xFFFFFF)
+    #expect(swatch.contrast(with: label) >= 3)
+  }
+
+  @Test(arguments: [
+    ("briefcase", "Work", ShareTargets.Glyph.symbol("briefcase")),
+    ("🌱", "Garden", .emoji("🌱")),
+    ("🌱🌱", "Garden", .initial("G")),
+    ("  ", "Garden", .initial("G")),
+    ("", "  ", .symbol("square.stack")),
+  ])
+  func spaceGlyphsFollowTheMacsIcon(icon: String, name: String, expected: ShareTargets.Glyph) {
+    #expect(ShareTargets.glyph(for: SystemSpace(id: "s", name: name, icon: icon)) == expected)
+  }
 }

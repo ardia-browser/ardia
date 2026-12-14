@@ -43,6 +43,20 @@ public nonisolated enum ShareTargets {
     return String(name.prefix(kept - kept / 2)) + "\u{2026}" + String(name.suffix(kept / 2))
   }
 
+  public enum Glyph: Hashable, Sendable {
+    case emoji(String)
+    case symbol(String)
+    case initial(String)
+  }
+
+  public static func glyph(for space: SystemSpace) -> Glyph {
+    if let icon = space.icon?.trimmingCharacters(in: .whitespaces), !icon.isEmpty {
+      if icon.unicodeScalars.allSatisfy(\.isASCII) { return .symbol(icon) }
+      if icon.count == 1 { return .emoji(icon) }
+    }
+    return initial(of: space.name).map(Glyph.initial) ?? .symbol("square.stack")
+  }
+
   public static func initial(of name: String) -> String? {
     name.trimmingCharacters(in: .whitespacesAndNewlines).first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() }
   }

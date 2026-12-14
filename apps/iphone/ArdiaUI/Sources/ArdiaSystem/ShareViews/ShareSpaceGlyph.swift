@@ -2,30 +2,20 @@
   import SwiftUI
   import UIKit
 
-  struct ShareSpaceMark: View {
+  struct ShareSpaceGlyph: View {
     let space: SystemSpace
 
     var body: some View {
-      Circle()
-        .fill(SpaceSwatch.color(for: space.color))
-        .overlay {
-          if let icon = space.icon, icon.count == 1 {
-            Text(verbatim: icon).font(.system(size: 14))
-          } else if let icon = space.icon, UIImage(systemName: icon) != nil {
-            Image(systemName: icon)
-              .font(.system(size: 12, weight: .semibold))
-              .foregroundStyle(.white)
-          } else if let initial = ShareTargets.initial(of: space.name) {
-            Text(verbatim: initial)
-              .font(.system(size: 13, weight: .semibold, design: .rounded))
-              .foregroundStyle(.white)
-          } else {
-            Image(systemName: "square.on.square")
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(.white)
-          }
-        }
-        .padding(2)
+      switch ShareTargets.glyph(for: space) {
+      case .emoji(let emoji):
+        Text(verbatim: emoji)
+      case .symbol(let name) where UIImage(systemName: name) != nil:
+        Image(systemName: name)
+      case .symbol:
+        Text(verbatim: ShareTargets.initial(of: space.name) ?? "").fontDesign(.rounded)
+      case .initial(let letter):
+        Text(verbatim: letter).fontDesign(.rounded)
+      }
     }
   }
 #endif

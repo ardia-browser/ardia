@@ -16,4 +16,12 @@ public nonisolated enum SpaceSwatch {
   public static func color(for name: String?) -> Color {
     Color(systemHex: hex(for: name))
   }
+
+  public static func labelIsDark(for name: String?) -> Bool {
+    RGB(hex: hex(for: name)).contrast(with: RGB(hex: 0xFFFFFF)) < 3
+  }
+
+  public static func label(for name: String?) -> Color {
+    labelIsDark(for: name) ? Color(systemHex: 0x1C1C1E) : .white
+  }
 }

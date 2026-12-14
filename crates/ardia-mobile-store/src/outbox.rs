@@ -24,6 +24,7 @@ pub const MOST_SET_ASIDE: usize = 50;
 pub const SET_ASIDE_LIFETIME_MS: i64 = 30 * 24 * 3_600_000;
 const FUTURE_SLACK_MS: i64 = 24 * 3_600_000;
 const TEMP_PREFIX: &str = ".tmp-";
+const LOCK_NAME: &str = ".lock";
 const EXTENSION: &str = ".json";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +61,33 @@ impl OutboxAction {
             | Self::SendToMac { url, .. }
             | Self::SaveBookmark { url, .. } => url,
         }
+    }
+
+    fn request_key(
+        &self,
+    ) -> (
+        std::mem::Discriminant<Self>,
+        &str,
+        Option<&str>,
+        Option<&str>,
+    ) {
+        let kind = std::mem::discriminant(self);
+        match self {
+            Self::Open { url } => (kind, url, None, None),
+            Self::AddTab { url, space_id, .. } | Self::SaveBookmark { url, space_id, .. } => {
+                (kind, url, None, space_id.as_deref())
+            }
+            Self::SendToMac {
+                url,
+                device_id,
+                space_id,
+                ..
+            } => (kind, url, Some(device_id), space_id.as_deref()),
+        }
+    }
+
+    fn is_same_request(&self, other: &Self) -> bool {
+        self.request_key() == other.request_key()
     }
 
     fn validated(self) -> Option<Self> {
@@ -173,15 +201,31 @@ pub fn enqueue(app_group_dir: &Path, action: OutboxAction, now_ms: i64) -> Store
         .ok_or(StoreError::Invalid("outbox item"))?;
     let dir = outbox_dir(app_group_dir);
     fs::create_dir_all(&dir)?;
-    let waiting = fs::read_dir(&dir)?
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|n| n.ends_with(EXTENSION) && !n.starts_with('.'))
-        })
-        .count();
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(LOCK_NAME))?;
+    lock.lock()?;
+    let mut waiting = 0_usize;
+    for entry in fs::read_dir(&dir)?.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let Some(stem) = name
+            .to_str()
+            .filter(|n| !n.starts_with('.'))
+            .and_then(|n| n.strip_suffix(EXTENSION))
+        else {
+            continue;
+        };
+        waiting = waiting.saturating_add(1);
+        if is_item_id(stem)
+            && let Verdict::Keep(pending) = judge(&entry.path(), stem, now_ms)
+            && pending.action.is_same_request(&action)
+        {
+            return Ok(pending.id);
+        }
+    }
     if waiting >= MOST_ITEMS {
         return Err(StoreError::OutboxFull {
             limit: u64::try_from(MOST_ITEMS).unwrap_or(u64::MAX),
@@ -358,6 +402,9 @@ pub fn read_pending(app_group_dir: &Path, now_ms: i64) -> StoreResult<Drained> {
     names.sort();
     let mut drained = Drained::default();
     for name in names {
+        if name == LOCK_NAME {
+            continue;
+        }
         let path = dir.join(&name);
         if name.starts_with(TEMP_PREFIX) {
             if modified_ms(&path).is_none_or(|at| now_ms.saturating_sub(at) > STALE_TEMP_MS) {
@@ -428,6 +475,7 @@ pub fn mark_applied(tx: &Transaction<'_>, id: &str, now_ms: i64) -> StoreResult<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     const NOW: i64 = 1_700_000_000_000;
 
@@ -519,6 +567,114 @@ mod tests {
         let mut expected = vec![(kept, Some(wire.to_owned())), (plain, None)];
         expected.sort();
         assert_eq!(keys, expected);
+    }
+
+    fn send(url: &str, space: Option<&str>, title: &str) -> OutboxAction {
+        OutboxAction::SendToMac {
+            url: url.into(),
+            title: title.into(),
+            device_id: "maca".into(),
+            space_id: space.map(Into::into),
+        }
+    }
+
+    fn files_in(group: &Path) -> usize {
+        fs::read_dir(outbox_dir(group))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.ends_with(EXTENSION))
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_retried_send_reuses_the_pending_item_until_it_is_delivered() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path();
+        let first = enqueue(group, send("https://a.example/", Some("work"), "A"), NOW).unwrap();
+        let retried = enqueue(
+            group,
+            send("https://a.example/", Some("work"), "A again"),
+            NOW + 5,
+        )
+        .unwrap();
+        assert_eq!(retried, first);
+        assert_eq!(files_in(group), 1);
+
+        let other_space =
+            enqueue(group, send("https://a.example/", Some("home"), "A"), NOW).unwrap();
+        let other_page =
+            enqueue(group, send("https://b.example/", Some("work"), "B"), NOW).unwrap();
+        let added = enqueue(
+            group,
+            OutboxAction::AddTab {
+                url: "https://a.example/".into(),
+                title: "A".into(),
+                space_id: Some("work".into()),
+            },
+            NOW,
+        )
+        .unwrap();
+        let distinct: HashSet<_> = [&first, &other_space, &other_page, &added]
+            .into_iter()
+            .collect();
+        assert_eq!(distinct.len(), 4);
+
+        finish(group, &first).unwrap();
+        let after = enqueue(group, send("https://a.example/", Some("work"), "A"), NOW).unwrap();
+        assert_ne!(after, first);
+    }
+
+    #[test]
+    fn an_expired_or_damaged_item_does_not_absorb_a_new_send() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path();
+        let old = enqueue(
+            group,
+            send("https://a.example/", None, "A"),
+            NOW - ITEM_LIFETIME_MS - 1,
+        )
+        .unwrap();
+        let fresh = enqueue(group, send("https://a.example/", None, "A"), NOW).unwrap();
+        assert_ne!(fresh, old);
+        fs::write(outbox_dir(group).join(format!("{fresh}{EXTENSION}")), b"{").unwrap();
+        let again = enqueue(group, send("https://a.example/", None, "A"), NOW).unwrap();
+        assert_ne!(again, fresh);
+    }
+
+    #[test]
+    fn the_lock_file_is_neither_counted_nor_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path();
+        let id = enqueue(group, send("https://a.example/", None, "A"), NOW).unwrap();
+        let drained = read_pending(group, NOW).unwrap();
+        assert_eq!(drained.set_aside, 0);
+        assert_eq!(drained.items.len(), 1);
+        assert_eq!(drained.items[0].id, id);
+        assert!(outbox_dir(group).join(LOCK_NAME).exists());
+    }
+
+    #[test]
+    fn concurrent_writers_of_the_same_send_leave_one_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path().to_path_buf();
+        let ids: Vec<String> = std::thread::scope(|scope| {
+            let mut writers = Vec::new();
+            for _ in 0..8 {
+                writers.push(scope.spawn(|| {
+                    enqueue(&group, send("https://a.example/", Some("work"), "A"), NOW).unwrap()
+                }));
+            }
+            writers
+                .into_iter()
+                .map(|writer| writer.join().unwrap())
+                .collect()
+        });
+        assert!(ids.windows(2).all(|pair| pair[0] == pair[1]));
+        assert_eq!(files_in(&group), 1);
     }
 
     #[test]

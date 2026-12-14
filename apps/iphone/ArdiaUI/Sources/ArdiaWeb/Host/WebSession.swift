@@ -153,6 +153,10 @@ public final class WebSession {
     liveOwnerID = nil
   }
 
+  public func captureLive() {
+    liveTab?.captureSnapshot()
+  }
+
   public func sync(with snapshot: CoreTabsSnapshot) {
     let alive = Set(snapshot.tabs.map(\.id))
     for (id, tab) in tabs where !alive.contains(id) {

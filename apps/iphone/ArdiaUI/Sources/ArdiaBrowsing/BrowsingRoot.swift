@@ -60,7 +60,11 @@ public struct BrowsingRoot: View {
       deckTransition?.reduceMotion = reduced
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .background { session.sceneDidEnterBackground() }
+      switch phase {
+      case .background: session.sceneDidEnterBackground()
+      case .inactive: session.captureLive()
+      default: break
+      }
     }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
       session.didReceiveMemoryWarning()
@@ -320,6 +324,7 @@ public struct BrowsingRoot: View {
   }
 
   private func beginPull(core: CoreTab, geometry: BarGeometry) {
+    if deckTransition?.phase == .idle { session.captureLive() }
     deckTransition?.beginPull(
       tabID: core.id,
       pageFrame: CGRect(origin: .zero, size: geometry.screen),

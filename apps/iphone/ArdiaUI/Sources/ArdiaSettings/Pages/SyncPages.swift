@@ -76,16 +76,14 @@ struct SyncPage: View {
   }
 
   private func feature(_ systemImage: String, _ title: String) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
-      Image(systemName: systemImage)
-        .font(.body.weight(.semibold))
-        .foregroundStyle(.blue)
-        .frame(width: 28)
-        .accessibilityHidden(true)
+    Label {
       Text(title)
+    } icon: {
+      Image(systemName: systemImage)
+        .fontWeight(.semibold)
+        .foregroundStyle(.blue)
     }
     .padding(.vertical, 2)
-    .accessibilityElement(children: .combine)
   }
 
   @ViewBuilder

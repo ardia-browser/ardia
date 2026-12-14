@@ -61,6 +61,13 @@ import WebKit
     #expect(ResearchAddressPolicy.literalAddress("example.com") == nil)
   }
 
+  @Test func theDirectRouteSkipsMalformedAddressesInsteadOfCrashing() {
+    #expect(ResearchProxy.directRoute([93, 184, 216, 34], 443) != nil)
+    #expect(ResearchProxy.directRoute(Array(repeating: 0x20, count: 16), 443) != nil)
+    #expect(ResearchProxy.directRoute([], 443) == nil)
+    #expect(ResearchProxy.directRoute([1, 2, 3], 80) == nil)
+  }
+
   @Test func proxyRequestsParseTunnelsAndAbsoluteForms() throws {
     let auth = "Basic YXJkaWE6c2VjcmV0"
     let tunnel = try #require(ProxyRequest(head: Data("CONNECT [::1]:443 HTTP/1.1\r\nHost: [::1]:443\r\nProxy-Authorization: \(auth)\r\n\r\n".utf8), expectedAuth: auth))

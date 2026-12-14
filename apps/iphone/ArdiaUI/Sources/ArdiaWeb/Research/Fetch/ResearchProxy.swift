@@ -3,7 +3,7 @@ import Network
 
 nonisolated public final class ResearchProxy: @unchecked Sendable {
   public typealias Resolve = @Sendable (String) -> [[UInt8]]
-  public typealias Route = @Sendable ([UInt8], UInt16) -> NWEndpoint
+  public typealias Route = @Sendable ([UInt8], UInt16) -> NWEndpoint?
 
   static let headLimit = 16 * 1024
   static let headTimeout: TimeInterval = 5
@@ -154,7 +154,9 @@ nonisolated public final class ResearchProxy: @unchecked Sendable {
     let remainingCount = UInt64(addresses.count - index)
     let attemptNanos = index + 1 < addresses.count ? max(1, remainingNanos / remainingCount) : remainingNanos
     let attemptDeadline = DispatchTime(uptimeNanoseconds: now + attemptNanos)
-    let endpoint = route(addresses[index], request.port)
+    guard let endpoint = route(addresses[index], request.port) else {
+      return connect(client, trying: addresses, index: index + 1, deadline: deadline, request: request, rest: rest)
+    }
     let parameters = NWParameters.tcp
     if let options = parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
       let seconds = max(1, Int(ceil(Double(attemptNanos) / 1_000_000_000)))
@@ -269,8 +271,14 @@ nonisolated public final class ResearchProxy: @unchecked Sendable {
   }
 
   public static let directRoute: Route = { address, port in
-    let host: NWEndpoint.Host = address.count == 4 ? .ipv4(IPv4Address(Data(address))!) : .ipv6(IPv6Address(Data(address))!)
-    return .hostPort(host: host, port: NWEndpoint.Port(rawValue: port)!)
+    let host: NWEndpoint.Host? =
+      switch address.count {
+      case 4: IPv4Address(Data(address)).map(NWEndpoint.Host.ipv4)
+      case 16: IPv6Address(Data(address)).map(NWEndpoint.Host.ipv6)
+      default: nil
+      }
+    guard let host, let port = NWEndpoint.Port(rawValue: port) else { return nil }
+    return .hostPort(host: host, port: port)
   }
 }
 

@@ -773,3 +773,28 @@ fn a_private_window_follows_the_normal_window_rule_for_its_last_tab() {
         check_invariants(&w.state);
     }
 }
+
+#[test]
+fn the_last_tab_keeps_its_window_when_the_engine_says_so() {
+    for (bar, keeps) in [(false, false), (false, true), (true, false), (true, true)] {
+        let patch =
+            SettingsPatch::new().set("newTabOpens", if bar { "commandBar" } else { "page" });
+        let (mut w, win, blank) = world_with(Some(patch));
+        w.act(Action::SetLastTabKeepsWindow { keeps });
+        let page = open_named(&mut w, &win, &["page"]).remove(0);
+        load_tabs(&mut w, std::slice::from_ref(&page));
+        w.close(&[&blank]);
+        let leaves = w.state.leaves_empty_window(&page);
+        assert_eq!(leaves, bar || keeps);
+        close_tab(&mut w, &page, !leaves);
+        assert_eq!(w.state.windows.contains_key(&win), bar || keeps);
+        if keeps {
+            let landed = w.active(&win);
+            assert!(w.state.is_empty_card_tab(&w.state.tabs[&landed]));
+            assert!(w.state.leaves_empty_window(&landed));
+            close_tab(&mut w, &landed, false);
+            assert!(w.state.windows.contains_key(&win));
+        }
+        check_invariants(&w.state);
+    }
+}

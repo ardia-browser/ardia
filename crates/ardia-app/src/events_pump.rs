@@ -1828,6 +1828,26 @@ impl AppCoordinator {
             return;
         }
         self.boot_session();
+        self.load_last_tab_policy();
+    }
+
+    fn load_last_tab_policy(&self) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let policy = engine.call_service("ac_tabs_last_tab_policy", "", "{}");
+        let weak = self.weak();
+        self.spawn(async move {
+            let Ok(policy) = policy.await else {
+                return;
+            };
+            let Some(coordinator) = weak.upgrade() else {
+                return;
+            };
+            if policy.get("closesWindow").and_then(|v| v.as_bool()) == Some(false) {
+                let _ = coordinator.dispatch_quietly(Action::SetLastTabKeepsWindow { keeps: true });
+            }
+        });
     }
 
     fn space_sharing_engine_profile(

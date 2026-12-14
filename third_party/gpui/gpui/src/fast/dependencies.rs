@@ -987,14 +987,30 @@ impl Writes {
                 .any(|(began, finished)| written_at > *began && written_at <= *finished)
     }
 
-    fn union(&self, other: &Self) -> Self {
-        let mut own = self.own.clone();
-        own.extend_from_slice(&other.own);
-        Writes {
-            from: self.from.min(other.from),
-            to: self.to.max(other.to),
-            own,
+    pub(crate) fn union(&self, other: &Self) -> Self {
+        let from = self.from.min(other.from);
+        let to = self.to.max(other.to);
+        let mut own = SmallVec::<[(u64, u64); 2]>::new();
+        for &(began, finished) in self.own.iter().chain(other.own.iter()) {
+            if finished > began && finished > from {
+                own.push((began.max(from), finished));
+            }
         }
+        if own.len() > 1 {
+            own.sort_unstable_by_key(|&(began, finished)| (began, finished));
+            let mut write = 0usize;
+            for read in 1..own.len() {
+                let (began, finished) = own[read];
+                if began <= own[write].1 {
+                    own[write].1 = own[write].1.max(finished);
+                } else {
+                    write += 1;
+                    own[write] = (began, finished);
+                }
+            }
+            own.truncate(write + 1);
+        }
+        Writes { from, to, own }
     }
 }
 
@@ -1351,6 +1367,14 @@ impl RenderDependencies {
             },
             ..self.clone()
         }
+    }
+
+    pub(crate) fn replace_writes(&mut self, writes: Writes) {
+        self.writes = writes;
+    }
+
+    pub(crate) fn union_writes(&mut self, other: &Self) {
+        self.writes = self.writes.union(&other.writes);
     }
 
     /// These dependencies without the entities that have been released,

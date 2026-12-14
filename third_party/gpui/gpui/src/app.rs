@@ -4019,7 +4019,12 @@ impl App {
         let mut update = Some(update);
         let mut result = None;
         self.update_window_without_root_erased(id, &mut |args| {
-            result = args.map(|(window, cx)| update.take().unwrap()(window, cx));
+            if let Some((window, cx)) = args {
+                result = Some(update.take().unwrap()(window, cx));
+            } else {
+                drop(update.take());
+                drop(result.take());
+            }
         });
         result.ok_or_else(|| anyhow!("window not found"))
     }

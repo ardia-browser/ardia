@@ -1036,14 +1036,21 @@ impl Window {
         let nested = target.records.len() - index - 1;
 
         let mut layout_keys = kept_layout_keys;
+        let previous_record = &self.rendered_frame.retained.records[previous];
         let mut dependencies = if copied.is_empty() {
-            self.rendered_frame.retained.records[previous]
-                .dependencies
-                .written_up_to(writes_at_layout)
+            previous_record.dependencies.written_up_to(writes_at_layout)
         } else {
-            self.rendered_frame.retained.records[previous]
-                .dependencies
-                .clone()
+            let mut deps = previous_record.dependencies.clone();
+            deps.replace_writes(
+                previous_record
+                    .own_dependencies
+                    .written_up_to(writes_at_layout)
+                    .writes,
+            );
+            for &(copy_index, _) in &copied {
+                deps.union_writes(&target.records[copy_index].dependencies);
+            }
+            deps
         };
         dependencies.updates = entity_updates;
         for gap in &gaps {
@@ -1290,14 +1297,23 @@ impl Window {
         }
         let end = self.paint_index();
 
+        let previous_record = &self.rendered_frame.retained.records[*previous];
         let mut dependencies = if copied.is_empty() {
-            self.rendered_frame.retained.records[*previous]
+            previous_record
                 .dependencies
                 .written_up_to(*writes_at_layout)
         } else {
-            self.rendered_frame.retained.records[*previous]
-                .dependencies
-                .clone()
+            let mut deps = previous_record.dependencies.clone();
+            deps.replace_writes(
+                previous_record
+                    .own_dependencies
+                    .written_up_to(*writes_at_layout)
+                    .writes,
+            );
+            for &(copy_index, _) in copied.iter() {
+                deps.union_writes(&self.next_frame.retained.records[copy_index].dependencies);
+            }
+            deps
         };
         dependencies.updates = *entity_updates;
         for gap in gaps.iter() {
@@ -1595,6 +1611,15 @@ fn tail_gap_start(keys: &[u64], gaps: &[&[u64]]) -> Option<usize> {
             return None;
         }
         cursor += gap.len();
+    }
+    let prefix = &keys[..start];
+    let tail = &keys[start..];
+    if !prefix.is_empty()
+        && !tail.is_empty()
+        && (prefix.len().saturating_mul(tail.len()) > 256
+            || prefix.iter().any(|key| tail.contains(key)))
+    {
+        return None;
     }
     Some(start)
 }
@@ -2423,32 +2448,73 @@ mod dashboard_splice_tests {
     fn clean_parent_splices_child_inside_image_cache_element(cx: &mut TestAppContext) {
         let parent_renders = Rc::new(Cell::new(0));
         let input_renders = Rc::new(Cell::new(0));
-        struct CachedImageParent {
+        let cache_loads = Rc::new(Cell::new(0));
+        struct SpyImageCache {
+            loads: Rc<Cell<usize>>,
+        }
+        impl crate::ImageCache for SpyImageCache {
+            fn load(
+                &mut self,
+                _: &crate::Resource,
+                _: &mut Window,
+                _: &mut App,
+            ) -> Option<
+                std::result::Result<std::sync::Arc<crate::RenderImage>, crate::ImageCacheError>,
+            > {
+                self.loads.set(self.loads.get() + 1);
+                None
+            }
+        }
+        struct ImageChild {
+            step: usize,
             notes: Entity<BenchTextInput>,
+        }
+        impl Render for ImageChild {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(360.))
+                    .h(px(40.))
+                    .child(self.notes.clone())
+                    .child(
+                        crate::img(crate::ImageSource::Resource(crate::Resource::Embedded(
+                            format!("splice-test-{}.png", self.step).into(),
+                        )))
+                        .w(px(16.))
+                        .h(px(16.)),
+                    )
+            }
+        }
+        struct CachedImageParent {
+            cache: Entity<SpyImageCache>,
+            child: Entity<ImageChild>,
             renders: Rc<Cell<usize>>,
         }
         impl Render for CachedImageParent {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 self.renders.set(self.renders.get() + 1);
-                crate::image_cache(crate::retain_all("parent-cache"))
+                crate::image_cache(self.cache.clone())
                     .size_full()
-                    .child(div().w(px(360.)).h(px(40.)).child(self.notes.clone()))
+                    .child(div().w(px(360.)).h(px(40.)).child(self.child.clone()))
             }
         }
         let window = cx.add_window({
             let parent_renders = parent_renders.clone();
             let input_renders = input_renders.clone();
+            let cache_loads = cache_loads.clone();
             move |window, cx| {
                 window.viewport_size = size(px(800.), px(600.));
+                let notes = cx.new(|cx| BenchTextInput::new("hello", input_renders, cx));
                 CachedImageParent {
-                    notes: cx.new(|cx| BenchTextInput::new("hello", input_renders, cx)),
+                    cache: cx.new(|_| SpyImageCache { loads: cache_loads }),
+                    child: cx.new(|_| ImageChild { step: 0, notes }),
                     renders: parent_renders,
                 }
             }
         });
         let any_window: crate::AnyWindowHandle = window.into();
         let parent = window.entity(cx).unwrap();
-        let notes = cx.read(|cx| parent.read(cx).notes.clone());
+        let child = cx.read(|cx| parent.read(cx).child.clone());
+        let notes = cx.read(|cx| child.read(cx).notes.clone());
         cx.update_window(any_window, |_, window, cx| {
             let focus = notes.read(cx).focus_handle.clone();
             focus.focus(window, cx);
@@ -2456,8 +2522,14 @@ mod dashboard_splice_tests {
         })
         .unwrap();
         let baseline = parent_renders.get();
-        for step in 0..6 {
+        let loads_before = cache_loads.get();
+        assert!(loads_before > 0);
+        for step in 1..=6 {
             cx.update_window(any_window, |_, window, cx| {
+                child.update(cx, |child, cx| {
+                    child.step = step;
+                    cx.notify();
+                });
                 notes.update(cx, |input, cx| {
                     if step % 2 == 0 {
                         input.type_char("x", cx);
@@ -2474,5 +2546,6 @@ mod dashboard_splice_tests {
         })
         .unwrap();
         assert_eq!(parent_renders.get(), baseline);
+        assert!(cache_loads.get() > loads_before);
     }
 }

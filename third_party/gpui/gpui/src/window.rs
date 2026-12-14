@@ -5941,6 +5941,16 @@ impl Window {
             }
             invalidator.update_count
         };
+        let notified_until = cx.entities.access_log.update_generation();
+        if frame.retained.records.iter().any(|record| {
+            if record.cached {
+                cx.notified_dependencies_changed(&record.dependencies, notified_until)
+            } else {
+                cx.dependencies_changed(&record.dependencies, false)
+            }
+        }) {
+            return;
+        }
         let mut cached_entities = SmallVec::new();
         for record in &frame.retained.records {
             if record.cached

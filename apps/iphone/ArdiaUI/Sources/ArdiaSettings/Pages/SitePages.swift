@@ -111,7 +111,7 @@ struct SiteSettingsRootPage: View {
           }
         }
       }
-      .tint(.green)
+      .tint(ColorRoles.settingsSwitchTint)
 
       Toggle(isOn: Binding(get: { site.nightShade }, set: { pageMenu?.perform(.setNightShade($0)) })) {
         HStack(spacing: Spacing.small) {
@@ -120,7 +120,7 @@ struct SiteSettingsRootPage: View {
             .foregroundStyle(.primary)
         }
       }
-      .tint(.green)
+      .tint(ColorRoles.settingsSwitchTint)
 
       HStack(spacing: Spacing.small) {
         SettingsIconTile(systemImage: "textformat.size", tint: SettingsTint.blue)
@@ -172,7 +172,7 @@ struct SiteSettingsRootPage: View {
             .foregroundStyle(.primary)
         }
       }
-      .tint(.green)
+      .tint(ColorRoles.settingsSwitchTint)
     }
   }
 }

@@ -412,6 +412,15 @@
   "synced": true
  },
  {
+  "key": "numberKeysSkipCollapsedFolders",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "undoReopensClosedTab",
   "schema": {
    "type": "boolean"

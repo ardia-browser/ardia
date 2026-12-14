@@ -838,7 +838,7 @@ bool CallTabMethod(content::WebContents* contents,
       BuildTabCallHooks(true, std::move(on_extension_browser));
   const bool is_tab_op = method == "executeExtensionAction" ||
                          method == "actionStates" ||
-                         method == "sidePanelUrl";
+                         method == "sidePanelUrl" || method == "setZoom";
   if (is_tab_op && ardia::desktop::DispatchDesktopTabOp(
                        contents, method, args, done, hooks)) {
     return true;

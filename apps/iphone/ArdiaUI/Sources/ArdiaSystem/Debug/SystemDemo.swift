@@ -38,14 +38,14 @@ public nonisolated enum SystemDemo {
   public static let snapshot = SystemSnapshot(isSyncEnabled: true, macs: [macBook], spaces: threeSpaces)
   public static let longSpaceSnapshot = SystemSnapshot(
     isSyncEnabled: true,
-    macs: [SystemMac(id: "mac-1", name: "Luke’s MacBook Pro with a Long Name")],
+    macs: [SystemMac(id: "mac-1", name: "Studio MacBook Pro with a Long Name")],
     spaces: [
       SystemSpace(id: "long", name: "Research for the Spring Conference Talk", color: "green", icon: "🌱", receivers: ["mac-1"]),
       SystemSpace(id: "personal", name: "Personal", color: "yellow", receivers: ["mac-1"]),
     ]
   )
   public static let manySnapshot = SystemSnapshot(isSyncEnabled: true, macs: [macBook, studio], spaces: threeSpaces + moreSpaces)
-  public static let spacelessSnapshot = SystemSnapshot(isSyncEnabled: true, macs: [SystemMac(id: "mac-3", name: "Luke’s iMac")])
+  public static let spacelessSnapshot = SystemSnapshot(isSyncEnabled: true, macs: [SystemMac(id: "mac-3", name: "iMac")])
 
   public static let macTabs = SystemSnapshot(
     isSyncEnabled: true,

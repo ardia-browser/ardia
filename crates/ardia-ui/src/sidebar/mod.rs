@@ -918,10 +918,6 @@ fn native_rows(
             profile.as_str(),
         ))
         .children(active_glide)
-        .when(tiles_above == Some(false), |this| {
-            let gap = sidebar::gap_under_scrolling_pins(pinned_rows);
-            this.child(div().flex_none().h(px(gap)))
-        })
         .when(pinned_rows, |this| {
             this.child(div().flex().flex_col().children(pinned))
         })
@@ -1308,6 +1304,7 @@ fn page(
                                         scrolling,
                                         || tile_grid(c, profile, inner, drag::GridPlace::Scrolling),
                                     ))
+                                    .child(div().flex_none().h(px(sidebar::pinned_to_list())))
                                 })
                                 .child(crate::window::parts::inline_while(scrolling, || {
                                     rows(

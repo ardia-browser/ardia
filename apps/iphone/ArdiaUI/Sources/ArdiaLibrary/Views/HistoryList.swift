@@ -4,32 +4,21 @@ import ArdiaShell
 import SwiftUI
 
 struct HistoryList: View {
-  @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
-  @State private var visits: [HistoryVisit]?
+  @State private var sections: [DaySection<HistoryVisit>]?
   @State private var query = ""
 
   var body: some View {
     Group {
-      if let visits {
-        if visits.isEmpty {
+      if let sections {
+        if sections.isEmpty {
           if query.isEmpty {
             ContentUnavailableView("No History", systemImage: "clock", description: Text("Pages you visit here and on your Mac show up here."))
           } else {
             ContentUnavailableView.search(text: query)
           }
         } else {
-          List {
-            ForEach(store.historySections(visits)) { section in
-              Section(section.title) {
-                ForEach(section.items) { visit in
-                  HistoryRow(visit: visit, onOpen: { store.open(visit.url, app: app) }, onDelete: { delete([visit.id]) })
-                }
-                .onDelete { offsets in delete(offsets.map { section.items[$0].id }) }
-              }
-            }
-          }
-          .modifier(LibraryListStyle())
+          HistorySectionsList(sections: $sections)
         }
       } else {
         Color.clear
@@ -40,15 +29,35 @@ struct HistoryList: View {
       if !query.isEmpty {
         do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
       }
-      let result = (try? await store.source.history(query: query)) ?? []
+      let result = (try? await store.history(query: query)) ?? []
       guard !Task.isCancelled else { return }
-      visits = result
+      sections = result
     }
+  }
+}
+
+private struct HistorySectionsList: View {
+  @Binding var sections: [DaySection<HistoryVisit>]?
+  @Environment(AppModel.self) private var app
+  @Environment(LibraryStore.self) private var store
+
+  var body: some View {
+    List {
+      ForEach(sections ?? []) { section in
+        Section(section.title) {
+          ForEach(section.items) { visit in
+            HistoryRow(visit: visit, onOpen: { store.open(visit.url, app: app) }, onDelete: { delete([visit.id]) })
+          }
+          .onDelete { offsets in delete(offsets.map { section.items[$0].id }) }
+        }
+      }
+    }
+    .modifier(LibraryListStyle())
   }
 
   private func delete(_ ids: [String]) {
     let source = store.source
-    withAnimation { visits?.removeAll { ids.contains($0.id) } }
+    withAnimation { sections = sections.map { DaySections.removing(Set(ids), from: $0) } }
     Task { try? await source.deleteVisits(ids: ids) }
   }
 }

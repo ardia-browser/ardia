@@ -8,7 +8,7 @@ struct ArchiveView: View {
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
   @Environment(\.dismiss) private var dismiss
-  @State private var items: [ArchivedTab]?
+  @State private var sections: [DaySection<ArchivedTab>]?
   @State private var query = ""
   @State private var editMode: EditMode = .inactive
   @State private var confirmingDeleteAll = false
@@ -25,7 +25,7 @@ struct ArchiveView: View {
             Button(editMode.isEditing ? "Finish Editing" : "Edit") {
               withAnimation { editMode = editMode.isEditing ? .inactive : .active }
             }
-            .disabled((items?.isEmpty ?? true) && !editMode.isEditing)
+            .disabled((sections?.isEmpty ?? true) && !editMode.isEditing)
           }
           ToolbarItem(placement: .primaryAction) {
             Menu {
@@ -43,7 +43,7 @@ struct ArchiveView: View {
               .pickerStyle(.menu)
               Divider()
               Button("Delete All…", systemImage: "trash", role: .destructive) { confirmingDeleteAll = true }
-                .disabled(items?.isEmpty ?? true)
+                .disabled(sections?.isEmpty ?? true)
             } label: {
               Label("More", systemImage: "ellipsis")
             }
@@ -60,23 +60,22 @@ struct ArchiveView: View {
           Text("This can’t be undone.")
         }
     }
-    .presentationDetents(items?.isEmpty == true && query.isEmpty ? [.medium] : [.large])
+    .presentationDetents(sections?.isEmpty == true && query.isEmpty ? [.medium] : [.large])
     .task(id: query) { await load(debounced: !query.isEmpty) }
   }
 
   @ViewBuilder
   private var content: some View {
-    if let items {
-      let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
-      if items.isEmpty {
-        if searching {
+    if let sections {
+      if sections.isEmpty {
+        if !query.trimmingCharacters(in: .whitespaces).isEmpty {
           ContentUnavailableView.search(text: query)
         } else {
           ContentUnavailableView("No Archived Tabs", systemImage: "archivebox")
         }
       } else {
         List {
-          ForEach(store.archiveSections(items, searching: searching)) { section in
+          ForEach(sections) { section in
             Section {
               ForEach(section.items) { tab in
                 ArchiveRow(tab: tab, onOpen: { open(tab) }, onDelete: { delete([tab.id]) })
@@ -102,9 +101,9 @@ struct ArchiveView: View {
     if debounced {
       do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
     }
-    let result = (try? await store.source.archived(query: query)) ?? []
+    let result = (try? await store.archive(query: query)) ?? []
     guard !Task.isCancelled else { return }
-    items = result
+    sections = result
   }
 
   private func open(_ tab: ArchivedTab) {
@@ -113,13 +112,13 @@ struct ArchiveView: View {
 
   private func delete(_ ids: [String]) {
     let source = store.source
-    withAnimation { items?.removeAll { ids.contains($0.id) } }
+    withAnimation { sections = sections.map { DaySections.removing(Set(ids), from: $0) } }
     Task { try? await source.deleteArchived(ids: ids) }
   }
 
   private func deleteAll() {
     let source = store.source
-    withAnimation { items = [] }
+    withAnimation { sections = [] }
     editMode = .inactive
     Task { try? await source.clearArchive() }
   }

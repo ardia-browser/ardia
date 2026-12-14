@@ -12,8 +12,37 @@ CHROMIUM_SRC="$CB/chromium_git/chromium/src" "$AC_MAC_BUILD_DIR/game-resource.sh
 cd "$CB/chromium_git/chromium/src"
 "$AC_REPO/scripts/windows/engine/toolchain-mount.sh" "$PWD"
 TARGETS="${TARGETS:-base_unittests}"
-if [[ " $TARGETS " == *" chrome "* ]]; then
-  autoninja -j "${BINDINGS_JOBS:-3}" -k "${KEEP_GOING:-0}" -C "out/$GN_OUT_CONFIGS" \
-    phony/third_party/blink/renderer/bindings/generate_bindings_all
+out_dir="out/$GN_OUT_CONFIGS"
+set -f
+set -- $TARGETS
+set +f
+[[ $# -gt 0 ]] || { echo "05-build.sh: TARGETS is empty" >&2; exit 64; }
+builds_chrome=0
+for _target in "$@"; do
+  case "$_target" in
+    -*)
+      echo "05-build.sh: TARGETS must name build targets, not options: $_target" >&2
+      exit 64
+      ;;
+    chrome | //chrome:chrome) builds_chrome=1 ;;
+  esac
+done
+if [[ "$builds_chrome" -eq 0 ]]; then
+  exec autoninja -j "${JOBS:-8}" -k "${KEEP_GOING:-0}" -C "$out_dir" "$@"
 fi
-exec autoninja -j "${JOBS:-8}" -k "${KEEP_GOING:-0}" -C "out/$GN_OUT_CONFIGS" $TARGETS
+for path in "$out_dir" "$out_dir/.ardia-chrome-built.json"; do
+  if [[ -L "$path" ]] || { [[ -f "$path" ]] && [[ "$(stat -c %h "$path" 2>/dev/null || stat -f %l "$path")" -gt 1 ]]; }; then
+    echo "05-build.sh: $path is a link: refusing to write through it" >&2
+    exit 64
+  fi
+done
+rm -f "$out_dir/.ardia-chrome-built.json"
+interrupted=0
+trap 'interrupted=130' INT
+trap 'interrupted=143' TERM
+autoninja -j "${BINDINGS_JOBS:-3}" -k "${KEEP_GOING:-0}" -C "$out_dir" \
+  phony/third_party/blink/renderer/bindings/generate_bindings_all
+[[ "$interrupted" -eq 0 ]] || exit "$interrupted"
+autoninja -j "${JOBS:-8}" -k "${KEEP_GOING:-0}" -C "$out_dir" "$@"
+[[ "$interrupted" -eq 0 ]] || exit "$interrupted"
+python3 "$AC_WIN_BUILD_DIR/package_win.py" --write-build-stamp --src "$PWD" --out "$out_dir" --cpu "$WIN_CPU"

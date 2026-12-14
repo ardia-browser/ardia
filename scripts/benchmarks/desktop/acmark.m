@@ -4,6 +4,7 @@
 #import <libproc.h>
 #import <objc/runtime.h>
 #import <os/lock.h>
+#import <stdatomic.h>
 #import <sys/resource.h>
 
 @interface CATransaction (ACMarkPrivate)
@@ -23,32 +24,91 @@ static void Mark(NSString *key, NSInteger window) {
   MarkAt(key, NSDate.date.timeIntervalSince1970 * 1000, window);
 }
 
-static void MarkCommitted(NSInteger window) {
-  dispatch_block_t arm = ^{
+static NSMutableSet<NSNumber *> *gShownWindows;
+static os_unfair_lock gHookLock = OS_UNFAIR_LOCK_INIT;
+static _Atomic(IMP) gSetDevice;
+static _Atomic(IMP) gNextDrawable;
+static _Atomic(IMP) gDrawablePresent;
+static _Atomic(IMP) gPresentDrawable;
+
+static void MarkPresentedLayer(CAMetalLayer *layer) {
+  if (!layer) return;
+  dispatch_block_t mark = ^{
+    id delegate = layer.delegate;
+    NSInteger window = [delegate isKindOfClass:NSView.class] ? ((NSView *)delegate).window.windowNumber : 0;
+    if (window <= 0) return;
+    NSNumber *key = @(window);
+    @synchronized(gShownWindows) {
+      if ([gShownWindows containsObject:key]) return;
+      [gShownWindows addObject:key];
+    }
+    Mark(@"content", window);
     [CATransaction addCommitHandler:^{ Mark(@"committed", window); } forPhase:2];
   };
   if (NSThread.isMainThread) {
-    arm();
+    mark();
   } else {
-    dispatch_async(dispatch_get_main_queue(), arm);
+    dispatch_async(dispatch_get_main_queue(), mark);
   }
 }
 
-static NSMutableSet<NSNumber *> *gShownWindows;
-static IMP gNextDrawable;
+static void MarkedDrawablePresent(id<CAMetalDrawable> drawable, SEL selector) {
+  CAMetalLayer *layer = [drawable conformsToProtocol:@protocol(CAMetalDrawable)] ? drawable.layer : nil;
+  IMP original = atomic_load_explicit(&gDrawablePresent, memory_order_acquire);
+  if (original) ((void (*)(id, SEL))original)(drawable, selector);
+  MarkPresentedLayer(layer);
+}
+
+static void MarkedPresentDrawable(id<MTLCommandBuffer> buffer, SEL selector, id<MTLDrawable> drawable) {
+  CAMetalLayer *layer = [drawable conformsToProtocol:@protocol(CAMetalDrawable)] ? ((id<CAMetalDrawable>)drawable).layer : nil;
+  IMP original = atomic_load_explicit(&gPresentDrawable, memory_order_acquire);
+  if (original) ((void (*)(id, SEL, id))original)(buffer, selector, drawable);
+  MarkPresentedLayer(layer);
+}
+
+static void HookDrawableClass(Class cls) {
+  if (!cls || atomic_load_explicit(&gDrawablePresent, memory_order_acquire)) return;
+  os_unfair_lock_lock(&gHookLock);
+  if (!atomic_load_explicit(&gDrawablePresent, memory_order_relaxed)) {
+    Method method = class_getInstanceMethod(cls, @selector(present));
+    if (method) {
+      atomic_store_explicit(&gDrawablePresent, method_getImplementation(method), memory_order_release);
+      method_setImplementation(method, (IMP)MarkedDrawablePresent);
+    }
+  }
+  os_unfair_lock_unlock(&gHookLock);
+}
+
+static void HookCommandBufferForDevice(id<MTLDevice> device) {
+  if (!device || atomic_load_explicit(&gPresentDrawable, memory_order_acquire)) return;
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  id<MTLCommandBuffer> buffer = [queue commandBuffer];
+  Class cls = buffer ? object_getClass(buffer) : Nil;
+  if (!cls) return;
+  os_unfair_lock_lock(&gHookLock);
+  if (!atomic_load_explicit(&gPresentDrawable, memory_order_relaxed)) {
+    Method method = class_getInstanceMethod(cls, @selector(presentDrawable:));
+    if (method) {
+      atomic_store_explicit(&gPresentDrawable, method_getImplementation(method), memory_order_release);
+      method_setImplementation(method, (IMP)MarkedPresentDrawable);
+    }
+  }
+  os_unfair_lock_unlock(&gHookLock);
+}
+
+static void MarkedSetDevice(CAMetalLayer *layer, SEL selector, id<MTLDevice> device) {
+  IMP original = atomic_load_explicit(&gSetDevice, memory_order_acquire);
+  if (original) ((void (*)(CAMetalLayer *, SEL, id<MTLDevice>))original)(layer, selector, device);
+  HookCommandBufferForDevice(device);
+}
 
 static id<CAMetalDrawable> MarkedNextDrawable(CAMetalLayer *layer, SEL selector) {
-  id<CAMetalDrawable> drawable = ((id<CAMetalDrawable> (*)(CAMetalLayer *, SEL))gNextDrawable)(layer, selector);
-  id delegate = layer.delegate;
-  NSInteger window = [delegate isKindOfClass:NSView.class] ? ((NSView *)delegate).window.windowNumber : 0;
-  if (!drawable || window <= 0) return drawable;
-  NSNumber *key = @(window);
-  @synchronized(gShownWindows) {
-    if ([gShownWindows containsObject:key]) return drawable;
-    [gShownWindows addObject:key];
+  IMP original = atomic_load_explicit(&gNextDrawable, memory_order_acquire);
+  id<CAMetalDrawable> drawable = original ? ((id<CAMetalDrawable> (*)(CAMetalLayer *, SEL))original)(layer, selector) : nil;
+  if (drawable) {
+    HookDrawableClass(object_getClass(drawable));
+    HookCommandBufferForDevice(layer.device);
   }
-  Mark(@"content", window);
-  MarkCommitted(window);
   return drawable;
 }
 
@@ -146,8 +206,17 @@ static void MarkPremain(void) {
 
 static void MarkMetalFrames(void) {
   gShownWindows = [NSMutableSet set];
-  Method method = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
-  if (method) gNextDrawable = method_setImplementation(method, (IMP)MarkedNextDrawable);
+  HookDrawableClass(NSClassFromString(@"CAMetalDrawable"));
+  Method setDevice = class_getInstanceMethod(CAMetalLayer.class, @selector(setDevice:));
+  if (setDevice) {
+    atomic_store_explicit(&gSetDevice, method_getImplementation(setDevice), memory_order_release);
+    method_setImplementation(setDevice, (IMP)MarkedSetDevice);
+  }
+  Method nextDrawable = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
+  if (nextDrawable) {
+    atomic_store_explicit(&gNextDrawable, method_getImplementation(nextDrawable), memory_order_release);
+    method_setImplementation(nextDrawable, (IMP)MarkedNextDrawable);
+  }
 }
 
 __attribute__((constructor)) static void Start(void) {
@@ -172,6 +241,12 @@ __attribute__((constructor)) static void Start(void) {
                                               usingBlock:^(NSNotification *note) {
     NSInteger window = [note.object isKindOfClass:NSView.class] ? ((NSView *)note.object).window.windowNumber : 0;
     Mark(@"content", window);
-    MarkCommitted(window);
+    if (NSThread.isMainThread) {
+      [CATransaction addCommitHandler:^{ Mark(@"committed", window); } forPhase:2];
+    } else {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [CATransaction addCommitHandler:^{ Mark(@"committed", window); } forPhase:2];
+      });
+    }
   }];
 }

@@ -311,6 +311,7 @@ struct DeckModelTests {
     deck.togglePin(tab)
     #expect(deck.tabs.first { $0.id == "t2" }?.isPinned == true)
     #expect(app.toasts.current?.title == "Pinned to Mac")
+    #expect(!app.haptics.played.contains(.success))
     let pinned = try #require(deck.tabs.first { $0.id == "t2" })
     deck.togglePin(pinned)
     #expect(deck.tabs.first { $0.id == "t2" }?.isPinned == false)

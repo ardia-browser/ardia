@@ -1,4 +1,5 @@
 import CoreGraphics
+import ArdiaDesign
 import ArdiaShell
 import Testing
 @testable import ArdiaPageMenu
@@ -74,6 +75,14 @@ import Testing
     #expect(PageMenuLayout.nextZoom(300, steps: steps, up: true) == 300)
     #expect(PageMenuLayout.nextZoom(50, steps: steps, up: false) == 50)
     #expect(PageMenuLayout.nextZoom(110, steps: steps, up: true) == 115)
+  }
+
+  @Test func menuHapticsLeaveSystemControlsAndLaterOutcomesAlone() {
+    let silent: [PageMenuAction] = [.setBlockers(false), .setNightShade(true), .setDesktopSite(true), .setZoom(percent: 115), .togglePin, .reader]
+    #expect(silent.allSatisfy { PageMenuFeedback.haptic(for: $0) == nil })
+    #expect(PageMenuFeedback.haptic(for: .copyLink) == .success)
+    #expect(PageMenuFeedback.haptic(for: .find) == .commit)
+    #expect(PageMenuFeedback.haptic(for: .send(deviceID: "mac")) == .commit)
   }
 
   @Test func feedbackActionsKeepTheMenuOpen() {

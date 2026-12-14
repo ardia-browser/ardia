@@ -29,6 +29,15 @@ struct PresentationOriginTests {
     #expect(model.presentationSource(for: .cover(.reader)) == nil)
   }
 
+  @Test func `presenting from a control confirms with one light impact`() {
+    let haptics = Haptics(recordsPlayed: true)
+    let model = AppModel(core: PreviewCoreServices.demo(), haptics: haptics, signer: SignedWith(key: "secret"), toastClock: ManualClock())
+    model.send(.present(.archive))
+    #expect(haptics.played.isEmpty)
+    model.present(.settings(page: nil), from: .settings)
+    #expect(haptics.played == [.commit])
+  }
+
   @Test func `closing search resets the closing flag for the next session`() {
     model.send(.openSearch(SearchSession(anchor: .startPlus, incognito: false)))
     _ = model.beginSearchClose()

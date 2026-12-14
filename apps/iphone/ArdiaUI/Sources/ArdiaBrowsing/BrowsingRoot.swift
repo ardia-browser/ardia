@@ -356,7 +356,10 @@ public struct BrowsingRoot: View {
       editAddress: {
         model.send(.openSearch(SearchSession(anchor: .address, query: tab.state.url?.absoluteString ?? "", incognito: tab.isPrivate)))
       },
-      pageMenu: { model.send(.present(.pageMenu)) },
+      pageMenu: {
+        model.haptics.play(.commit)
+        model.send(.present(.pageMenu))
+      },
       expand: {
         pillTapped = true
         tab.expandBar()

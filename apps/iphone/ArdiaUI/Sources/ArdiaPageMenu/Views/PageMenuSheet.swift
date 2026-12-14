@@ -31,7 +31,10 @@ struct PageMenuSheet: View {
       } message: {
         Text("Google will see this page’s address.")
       }
-      .task { await source.refresh() }
+      .task {
+        model.haptics.prepare(.commit, .success)
+        await source.refresh()
+      }
       .onDisappear {
         feedbackTask?.cancel()
         if let pending { source.perform(pending) }
@@ -93,6 +96,7 @@ struct PageMenuSheet: View {
   }
 
   private func run(_ action: PageMenuAction) {
+    model.haptics.play(PageMenuFeedback.haptic(for: action))
     if case .togglePin = action, let facts = source.facts {
       if PageMenuLayout.pinNeedsSync(facts) {
         source.perform(action)

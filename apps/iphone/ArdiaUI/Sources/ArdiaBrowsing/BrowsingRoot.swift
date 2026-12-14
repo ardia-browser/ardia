@@ -63,6 +63,9 @@ public struct BrowsingRoot: View {
       session.didReceiveMemoryWarning()
     }
     .onDisappear { session.parkLive() }
+    .onChange(of: model.shell.surface) { _, surface in
+      if surface != .browsing { drag.frozenOrder = nil }
+    }
     .onChange(of: session.mediaTab?.state.media != nil, initial: true) { _, showing in
       if model.isMiniPlayerShowing != showing { model.isMiniPlayerShowing = showing }
     }
@@ -83,7 +86,7 @@ public struct BrowsingRoot: View {
     ).presentation
     let bottomInset = presentation == .hidden ? 0 : geometry.pageBottomSlot
     let tabs = drag.tabs(for: model.tabs)
-    let line = tabs.line(isPrivate: core.isPrivate)
+    let line = tabs.line(isPrivate: core.isPrivate, frozen: drag.frozenOrder)
     let index = line.firstIndex { $0.id == core.id } ?? 0
     let shown = shownTab(line: line, index: index) ?? tab
     ZStack {
@@ -168,7 +171,10 @@ public struct BrowsingRoot: View {
     }
     .onChange(of: core.id) {
       pillTapped = false
-      if drag.committedID != core.id { pager.reset() }
+      if drag.committedID != core.id {
+        pager.reset()
+        drag.frozenOrder = nil
+      }
       drag.committedID = nil
       session.show(core)
     }
@@ -319,6 +325,7 @@ public struct BrowsingRoot: View {
     let steps = pager.end(velocity: velocity)
     model.haptics.end(&drag.threshold, committed: steps != 0)
     guard steps != 0, let target = neighbour(line: line, index: index, step: steps) else { return }
+    drag.frozenOrder = line.map(\.id)
     drag.committedID = target.id
     model.selectTab(id: target.id)
   }
@@ -456,6 +463,7 @@ final class BarDrag {
   var kind: BarGestureKind = .none
   var threshold = HapticThreshold()
   var committedID: String?
+  var frozenOrder: [String]?
   private var snapshot: CoreTabsSnapshot?
   private var cached = BarTabs.empty
 

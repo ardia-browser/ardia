@@ -10,6 +10,7 @@ struct LibrarySwitcher: View {
   @Environment(\.haptics) private var haptics
   @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = LibrarySwitcherFit.nameSize
   @State private var frames: [LibrarySection: LibrarySwitcherFit.Frame] = [:]
+  @State private var pressed: LibrarySection?
 
   private nonisolated static let space = "librarySwitcher"
 
@@ -27,7 +28,17 @@ struct LibrarySwitcher: View {
     }
     .coordinateSpace(.named(Self.space))
     .contentShape(.rect)
-    .gesture(DragGesture(minimumDistance: 0).onEnded { value in pick(at: value.location.x) })
+    .gesture(
+      DragGesture(minimumDistance: 0)
+        .onChanged { value in
+          let touched = hitSection(at: value.location.x)
+          if pressed != touched { pressed = touched }
+        }
+        .onEnded { value in
+          pressed = nil
+          if let touched = hitSection(at: value.location.x) { choose(touched) }
+        }
+    )
     .accessibilityElement(children: .contain)
   }
 
@@ -44,6 +55,7 @@ struct LibrarySwitcher: View {
       }
     }
     .foregroundStyle(selected ? HierarchicalShapeStyle.primary : .secondary)
+    .pressEffect(.glyphOnGlass, isPressed: pressed == item && !selected)
     .padding(.horizontal, named ? LibrarySwitcherFit.namePadding : 0)
     .frame(minWidth: LibrarySwitcherFit.target, minHeight: LibrarySwitcherFit.target)
     .background {
@@ -58,10 +70,10 @@ struct LibrarySwitcher: View {
     .accessibilityAction { choose(item) }
   }
 
-  private func pick(at x: CGFloat) {
+  private func hitSection(at x: CGFloat) -> LibrarySection? {
     let sections = LibrarySection.allCases
-    guard let index = LibrarySwitcherFit.segment(at: Double(x), frames: sections.map { frames[$0] }), sections.indices.contains(index) else { return }
-    choose(sections[index])
+    guard let index = LibrarySwitcherFit.segment(at: Double(x), frames: sections.map { frames[$0] }), sections.indices.contains(index) else { return nil }
+    return sections[index]
   }
 
   private func choose(_ item: LibrarySection) {

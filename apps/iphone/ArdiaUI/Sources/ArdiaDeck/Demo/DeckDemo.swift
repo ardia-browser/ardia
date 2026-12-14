@@ -9,13 +9,16 @@ public enum DeckDemo {
   public static func controller(
     app: AppModel, arguments: [String], thumbnails share: (@escaping TabThumbnails.Locate) -> TabThumbnails = { TabThumbnails(locate: $0) }
   ) -> DeckController {
-    guard let plan = DeckDemoPlan(arguments: arguments) else { return DeckController(app: app, thumbnails: share { _ in nil }) }
     let folder = FileManager.default.temporaryDirectory.appending(path: "deck-demo", directoryHint: .isDirectory)
     let files = DeckDemoFiles()
     let thumbnails = share { id in
       guard let name = files.name(for: id) else { return nil }
       let file = folder.appending(path: name)
       return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+    guard let plan = DeckDemoPlan(arguments: arguments) else {
+      dressExisting(core: app.core, folder: folder, files: files)
+      return DeckController(app: app, thumbnails: thumbnails)
     }
     let spaces = plan.spaces ? demoSpaces : []
     let source = ShellDeckSource(model: app, spaces: spaces, syncOn: plan.spaces, devices: plan.spaces ? ["Luke’s MacBook Pro"] : [])
@@ -63,6 +66,14 @@ public enum DeckDemo {
     let selected = plan.incognitoSide ? lastPrivate ?? lastNormal : lastNormal ?? lastPrivate
     _ = try? core.apply(.select(id: selected), nowMs: now)
     app.refreshTabs()
+  }
+
+  private static func dressExisting(core: any CoreServices, folder: URL, files: DeckDemoFiles) {
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for tab in core.tabsSnapshot().tabs where !tab.isPrivate {
+      let site = DeckDemoSites.site(url: tab.url, title: tab.title)
+      files.assign(tab.id, render(site, key: "tab-" + String(Monogram.hash(tab.url + tab.title)), into: folder))
+    }
   }
 
   private static func open(_ site: DeckDemoSites.Site, isPrivate: Bool, core: any CoreServices, now: Int64) -> String? {

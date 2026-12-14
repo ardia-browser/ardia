@@ -7,6 +7,14 @@ nonisolated enum DeckDemoSites {
     let ink: UInt32
   }
 
+  static let fallbackInk: UInt32 = 0xC2477A
+
+  static func site(url: String, title: String) -> Site {
+    let host = Monogram.host(of: url)
+    let ink = all.first { Monogram.host(of: $0.url) == host }?.ink ?? fallbackInk
+    return Site(url: url, title: title, ink: ink)
+  }
+
   static let all: [Site] = [
     Site(url: "https://www.apple.com/iphone/", title: "iPhone - Apple", ink: 0x1D1D1F),
     Site(url: "https://github.com/ardia/ardia", title: "ardia/ardia: A calmer browser", ink: 0x24292F),

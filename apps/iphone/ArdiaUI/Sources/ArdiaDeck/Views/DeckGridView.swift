@@ -40,16 +40,9 @@ struct DeckGridView: View {
       .scrollTargetLayout()
     }
     .scrollPosition($position, anchor: .center)
-    .contentMargins(.top, layout.top, for: .scrollContent)
     .contentMargins(.bottom, layout.bottom, for: .scrollContent)
-    .mask {
-      VStack(spacing: 0) {
-        Color.clear.frame(height: max(layout.top - DeckGridLayout.headerFade, 0))
-        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-          .frame(height: DeckGridLayout.headerFade)
-        Rectangle()
-      }
-    }
+    .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: layout.top) }
+    .scrollEdgeEffectStyle(.hard, for: .top)
     .scrollIndicators(.hidden)
     .scrollDismissesKeyboard(.immediately)
     .onAppear {

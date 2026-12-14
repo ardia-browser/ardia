@@ -15,7 +15,6 @@ struct DeckGridTile: View {
   let onSwipeClose: (CGFloat, CGFloat) -> Void
 
   @Environment(AppModel.self) private var app
-  @Environment(\.colorScheme) private var scheme
   @Environment(\.displayScale) private var displayScale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var swipe: CGFloat = 0
@@ -24,7 +23,6 @@ struct DeckGridTile: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: layout.corner, style: .continuous)
-    let accent = RGBA(SpaceInk.accent(for: app.spaceLook, dark: scheme == .dark).glyph).color
     VStack(alignment: .leading, spacing: DeckGridLayout.belowHeader) {
       HStack(spacing: DeckHeaderLayout.iconSpacing) {
         Favicon(image: nil, pageURL: tab.url, size: DeckHeaderLayout.icon)
@@ -40,12 +38,8 @@ struct DeckGridTile: View {
         DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(layout.columnWidth * displayScale))
           .frame(width: layout.columnWidth, height: layout.faceHeight)
           .clipShape(shape)
-          .overlay(
-            shape.strokeBorder(
-              isSelected ? AnyShapeStyle(accent) : AnyShapeStyle(Color.primary.opacity(0.08)),
-              lineWidth: isSelected ? DeckGridLayout.selectedEdge : 0.5
-            )
-          )
+          .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+          .overlay { selectionRing }
           .overlay(alignment: .bottomLeading) {
             if let name = tab.groupName {
               DeckGroupBadge(name: name)
@@ -93,15 +87,28 @@ struct DeckGridTile: View {
     .modifier(DeckPinAction(tab: tab, snapshot: snapshot, actions: actions))
   }
 
+  @ViewBuilder
+  private var selectionRing: some View {
+    if isSelected {
+      let outset = Self.ringGap + DeckGridLayout.selectedEdge
+      RoundedRectangle(cornerRadius: layout.corner + outset, style: .continuous)
+        .strokeBorder(.tint, lineWidth: DeckGridLayout.selectedEdge)
+        .padding(-outset)
+        .allowsHitTesting(false)
+    }
+  }
+
+  private static let ringGap: CGFloat = 3
+
   private var closeButton: some View {
     Button {
       actions.close(tab)
     } label: {
       Image(systemName: "xmark")
-        .font(.system(size: DeckGridLayout.closeGlyph, weight: .medium))
-        .foregroundStyle(.primary)
+        .font(.system(size: DeckGridLayout.closeGlyph, weight: .bold))
+        .foregroundStyle(.white)
         .frame(width: DeckGridLayout.closePlate, height: DeckGridLayout.closePlate)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.regular.tint(.black.opacity(0.42)).interactive(), in: .circle)
         .frame(width: HitTarget.minimum, height: HitTarget.minimum)
         .contentShape(.rect)
     }

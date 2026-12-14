@@ -42,6 +42,26 @@ fn opened_tab(answer: &Value) -> Result<bool, String> {
     }
 }
 
+fn normalize_profile_info_path(wire_name: &str, mut info: ProfileInfo) -> ProfileInfo {
+    if info.off_the_record || wire_name.contains('@') {
+        info.path = wire_name.to_owned();
+        return info;
+    }
+    if info.path.is_empty() {
+        return info;
+    }
+    let logical = profile_folder(wire_name);
+    let last_sep = info.path.rfind(['/', '\\']);
+    let basename = last_sep.map_or(info.path.as_str(), |idx| &info.path[idx + 1..]);
+    if basename != logical {
+        info.path = match last_sep {
+            Some(idx) => format!("{}{}", &info.path[..=idx], logical),
+            None => logical,
+        };
+    }
+    info
+}
+
 fn unsupported_as<R>(answer: EngineResult<R>, fallback: impl FnOnce() -> R) -> EngineResult<R> {
     match answer {
         Err(EngineError::Unsupported(_)) => Ok(fallback()),
@@ -348,6 +368,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     }
 
     pub(super) fn profile_info_op(&self, profile: EngineProfileId) -> EngineResult<ProfileInfo> {
+        let wire_name = self.shared.state.lock().profile(profile)?.to_owned();
         let target = self.profile_target(profile, op("info"));
         let answer = if self.supports_shared_profile_ops() {
             self.now_on_any_engine("profile.op", target)
@@ -363,8 +384,14 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             })
         };
         match answer {
-            Ok(answer) => typed("info", answer),
+            Ok(answer) => {
+                typed("info", answer).map(|info| normalize_profile_info_path(&wire_name, info))
+            }
             Err(EngineError::Unsupported(_)) => local(),
+            Err(error) if is_missing_profile_error(&error) => {
+                self.shared.state.lock().profiles.remove(&profile);
+                Err(EngineError::UnknownProfile(profile))
+            }
             Err(error) => Err(error),
         }
     }
@@ -1637,6 +1664,24 @@ mod tests {
             answer(
                 &s.host,
                 "profile.op info",
+                json!({
+                    "name": "Ardia _57ork",
+                    "path": r"C:\Users\Alice\Chromium\Ardia _57ork",
+                    "offTheRecord": false,
+                    "destroyed": false,
+                    "passwordsOffered": true,
+                    "addressesAutofilled": true,
+                    "cardsAutofilled": false,
+                    "preloadPages": false,
+                }),
+            );
+            assert_eq!(
+                s.engine.profile_info(s.profile).unwrap().path,
+                r"C:\Users\Alice\Chromium\Profile Work"
+            );
+            answer(
+                &s.host,
+                "profile.op info",
                 json!({ "error": "unsupported" }),
             );
             assert_eq!(
@@ -1645,10 +1690,52 @@ mod tests {
             );
             answer(
                 &s.host,
+                "profile.op info",
+                json!({ "error": "profile not loaded" }),
+            );
+            assert!(matches!(
+                s.engine.profile_info(second),
+                Err(EngineError::UnknownProfile(id)) if id == second
+            ));
+            assert!(matches!(
+                s.engine.profile_info(second),
+                Err(EngineError::UnknownProfile(id)) if id == second
+            ));
+            answer(
+                &s.host,
                 "profile.op load",
                 json!({ "error": "unsupported" }),
             );
             assert!(s.engine.load_profile("Profile Third").block().is_ok());
         }
+
+        let linux = setup(true);
+        answer(
+            &linux.host,
+            "profile.op offTheRecord",
+            json!({ "profile": "private-1@Work" }),
+        );
+        let private = linux
+            .engine
+            .off_the_record_op(linux.profile)
+            .block()
+            .unwrap();
+        answer(
+            &linux.host,
+            "profile.op info",
+            json!({
+                "name": "Profile Work",
+                "path": "/data/Profile Work",
+                "offTheRecord": true,
+                "destroyed": false,
+                "passwordsOffered": false,
+                "addressesAutofilled": false,
+                "cardsAutofilled": false,
+                "preloadPages": false,
+            }),
+        );
+        let private_info = linux.engine.profile_info(private).unwrap();
+        assert!(private_info.off_the_record);
+        assert_eq!(private_info.path, "private-1@Work");
     }
 }

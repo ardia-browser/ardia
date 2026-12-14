@@ -23,7 +23,6 @@ use super::{Div, ListHorizontalSizingBehavior, Stateful};
 type RenderItemsFn = dyn for<'a> Fn(Range<usize>, &'a mut Window, &'a mut App, &'a mut RowStorage);
 
 enum RenderItems {
-    Arena(crate::ArenaBox<RenderItemsFn>),
     Heap(Box<RenderItemsFn>),
 }
 
@@ -31,7 +30,6 @@ impl RenderItems {
     #[inline]
     fn call(&self, range: Range<usize>, window: &mut Window, cx: &mut App, out: &mut RowStorage) {
         match self {
-            Self::Arena(f) => f(range, window, cx, out),
             Self::Heap(f) => f(range, window, cx, out),
         }
     }
@@ -654,15 +652,7 @@ where
                 items.push(component.into_any_element());
             }
         };
-    let render_items = if crate::window::draw_in_progress() {
-        RenderItems::Arena(crate::window::with_element_arena(|arena| {
-            arena
-                .alloc(move || render_range)
-                .map(|closure| closure as &mut RenderItemsFn)
-        }))
-    } else {
-        RenderItems::Heap(Box::new(render_range))
-    };
+    let render_items = RenderItems::Heap(Box::new(render_range));
 
     UniformList {
         item_count,

@@ -1,15 +1,17 @@
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::hint::black_box;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Instant;
 
 use gpui::{
     AppContext, Context, DevicePixels, Font, FontFeatures, FontStyle, FontWeight, ImageSource,
-    IntoElement, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Size,
-    TextRun, TouchPhase, UniformListScrollHandle, VisualTestAppContext, Window, WindowHandle, div,
-    hsla, img, prelude::*, px, size, uniform_list,
+    IntoElement, Pixels, PlatformAtlas, PlatformHeadlessRenderer, Point, Render, RenderImage,
+    Scene, ScrollDelta, ScrollEvent, SharedString, Size, TextRun, TouchPhase,
+    UniformListScrollHandle, VisualTestAppContext, Window, WindowHandle, div, hsla, img,
+    prelude::*, px, size, uniform_list,
 };
 
 struct GauntletAllocator;
@@ -90,12 +92,63 @@ fn pct(sorted: &[f64], p: f64) -> f64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
-fn make_cx() -> VisualTestAppContext {
+type SharedRendererHandle = Rc<RefCell<Box<dyn PlatformHeadlessRenderer>>>;
+type RendererSlot = Rc<RefCell<Option<SharedRendererHandle>>>;
+
+struct SharedHeadlessRenderer(SharedRendererHandle);
+
+impl PlatformHeadlessRenderer for SharedHeadlessRenderer {
+    fn render_scene_to_image(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+    ) -> anyhow::Result<image::RgbaImage> {
+        self.0.borrow_mut().render_scene_to_image(scene, size)
+    }
+
+    fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
+        self.0.borrow_mut().render_scene(scene, size)
+    }
+
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        self.0.borrow().sprite_atlas()
+    }
+
+    fn render_scene_to_float_image(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+    ) -> anyhow::Result<image::Rgba32FImage> {
+        self.0.borrow_mut().render_scene_to_float_image(scene, size)
+    }
+
+    fn set_deep_color(&mut self, deep_color: bool) -> anyhow::Result<()> {
+        self.0.borrow_mut().set_deep_color(deep_color)
+    }
+}
+
+fn make_cx_with_renderer() -> (VisualTestAppContext, RendererSlot) {
+    let slot: RendererSlot = Rc::new(RefCell::new(None));
+    let factory_slot = slot.clone();
     let platform = gpui::bench_platform(
-        Some(Box::new(gpui_platform::current_headless_renderer)),
+        Some(Box::new(move || {
+            let renderer = gpui_platform::current_headless_renderer()?;
+            match renderer {
+                Some(inner) => {
+                    let shared = Rc::new(RefCell::new(inner));
+                    *factory_slot.borrow_mut() = Some(shared.clone());
+                    Ok(Some(Box::new(SharedHeadlessRenderer(shared))))
+                }
+                None => Ok(None),
+            }
+        })),
         gpui_platform::bench_text_system(),
     );
-    VisualTestAppContext::new(platform)
+    (VisualTestAppContext::new(platform), slot)
+}
+
+fn make_cx() -> VisualTestAppContext {
+    make_cx_with_renderer().0
 }
 
 fn scroll_ev(x: f32, y: f32, dy: Pixels) -> gpui::PlatformInput {
@@ -404,22 +457,22 @@ impl Render for MultiParagraphEditorView {
 }
 
 fn bench_shelf_7300_scroll() {
-    let mut cx = make_cx();
+    let (mut cx, renderer_slot) = make_cx_with_renderer();
     let window: WindowHandle<Shelf7300View> = cx
         .open_offscreen_window(size(px(900.0), px(720.0)), |_w, cx| {
             cx.new(|_| Shelf7300View::new())
         })
         .expect("shelf");
-    let mut headless = gpui_platform::current_headless_renderer()
-        .expect("r")
-        .expect("h");
+    let headless = renderer_slot.borrow().clone();
     let dev = Size {
         width: DevicePixels(1800),
         height: DevicePixels(1440),
     };
     cx.update_window(window.into(), |_, w, cx| {
         w.draw(cx).clear(cx);
-        let _ = headless.render_scene(w.rendered_scene(), dev);
+        if let Some(renderer) = &headless {
+            let _ = renderer.borrow_mut().render_scene(w.rendered_scene(), dev);
+        }
     })
     .expect("w1");
     for _ in 0..8 {
@@ -446,7 +499,9 @@ fn bench_shelf_7300_scroll() {
         let m0 = snap();
         let mt0 = Instant::now();
         let _ = cx.update_window(window.into(), |_, w, _cx| {
-            let _ = headless.render_scene(w.rendered_scene(), dev);
+            if let Some(renderer) = &headless {
+                let _ = renderer.borrow_mut().render_scene(w.rendered_scene(), dev);
+            }
         });
         let mdt = mt0.elapsed().as_secs_f64() * 1e6;
         let m1 = snap();
@@ -813,23 +868,23 @@ fn bench_text_and_hittest_micro() {
 }
 
 fn bench_warm_first_frame() {
-    let mut cx = make_cx();
+    let (mut cx, renderer_slot) = make_cx_with_renderer();
     let t0 = Instant::now();
     let window: WindowHandle<Shelf7300View> = cx
         .open_offscreen_window(size(px(900.0), px(720.0)), |_w, cx| {
             cx.new(|_| Shelf7300View::new())
         })
         .expect("warm");
-    let mut headless = gpui_platform::current_headless_renderer()
-        .expect("r")
-        .expect("h");
+    let headless = renderer_slot.borrow().clone();
     let dev = Size {
         width: DevicePixels(1800),
         height: DevicePixels(1440),
     };
     cx.update_window(window.into(), |_, w, cx| {
         w.draw(cx).clear(cx);
-        let _ = headless.render_scene(w.rendered_scene(), dev);
+        if let Some(renderer) = &headless {
+            let _ = renderer.borrow_mut().render_scene(w.rendered_scene(), dev);
+        }
     })
     .expect("first_frame");
     let first_ms = t0.elapsed().as_secs_f64() * 1e3;

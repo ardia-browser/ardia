@@ -1163,8 +1163,8 @@ struct PhaseBreakdown {
 }
 
 impl PhaseBreakdown {
-    fn from_stats(stats: LayoutStats) -> Self {
-        let denom = stats.frames.max(1) as f64;
+    fn from_stats(stats: LayoutStats, frames: usize) -> Self {
+        let denom = frames.max(1) as f64;
         Self {
             build_us: stats.build_time.as_secs_f64() * 1e6 / denom,
             layout_us: stats.compute_layout_time.as_secs_f64() * 1e6 / denom,
@@ -1277,7 +1277,7 @@ fn bench_scroll(row_count: usize) -> ScrollScenarioResult {
         total_us: cold_cpu_us + cold_metal_us,
         allocs: cold_a1.allocs.saturating_sub(cold_a0.allocs),
         alloc_bytes: cold_a1.bytes.saturating_sub(cold_a0.bytes),
-        breakdown: PhaseBreakdown::from_stats(cold_stats),
+        breakdown: PhaseBreakdown::from_stats(cold_stats, 1),
     };
 
     cx.update_window(window.into(), |_, w, cx| {
@@ -1375,7 +1375,7 @@ fn bench_scroll(row_count: usize) -> ScrollScenarioResult {
         theoretical_fps,
         rss_mib: mem.rss_mib,
         phys_footprint_mib: mem.phys_footprint_mib,
-        breakdown: PhaseBreakdown::from_stats(stats),
+        breakdown: PhaseBreakdown::from_stats(stats, SCROLL_FRAMES),
     }
 }
 
@@ -1712,7 +1712,7 @@ fn summarize_dashboard_phase(
         theoretical_fps,
         rss_mib: mem.rss_mib,
         phys_footprint_mib: mem.phys_footprint_mib,
-        breakdown: PhaseBreakdown::from_stats(stats),
+        breakdown: PhaseBreakdown::from_stats(stats, frames),
     }
 }
 
@@ -1861,7 +1861,7 @@ fn bench_dashboard_all_phases(image_dir: &Path) -> DashboardAllPhasesResult {
         mean_rss_mib,
         mean_phys_footprint_mib,
         peak_phys_footprint_mib,
-        breakdown: PhaseBreakdown::from_stats(stats),
+        breakdown: PhaseBreakdown::from_stats(stats, total_frames),
     }
 }
 

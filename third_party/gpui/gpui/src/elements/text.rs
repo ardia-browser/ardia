@@ -909,12 +909,25 @@ fn plain_decoration(
 
 #[inline]
 fn is_safe_ascii_wrap(bytes: &[u8]) -> bool {
-    bytes.iter().all(|&b| {
-        matches!(
-            b,
-            b' ' | b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b',' | b':' | b';' | b'_'
-        )
-    })
+    let mut prev_space = false;
+    for &b in bytes {
+        match b {
+            b' ' => {
+                prev_space = true;
+            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' => {
+                prev_space = false;
+            }
+            b'.' | b',' | b':' | b';' => {
+                if prev_space {
+                    return false;
+                }
+                prev_space = false;
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[inline]
@@ -1638,7 +1651,7 @@ fn incremental_shape_and_wrap(
                     );
                     if !line_layouts_agree(u_mut, &theirs) {
                         metrics.disagreed = true;
-                        *u_mut = theirs;
+                        return None;
                     } else {
                         metrics.checked = metrics.checked.saturating_add(1);
                     }
@@ -1684,7 +1697,7 @@ fn incremental_shape_and_wrap(
                 );
                 if !line_layouts_agree(&line_layout, &theirs) {
                     metrics.disagreed = true;
-                    line_layout = theirs;
+                    return None;
                 } else {
                     metrics.checked = metrics.checked.saturating_add(1);
                 }
@@ -2460,8 +2473,17 @@ fn paint_direct_ascii(
             height: line_height_total,
         },
     };
-    let clipped = line_bounds.intersect(&logical_mask);
-    if clipped.is_empty() {
+    let ink_bounds = Bounds {
+        origin: point(
+            line_bounds.origin.x - (max_glyph_size.width + px(2.0)),
+            line_bounds.origin.y - (max_glyph_size.height + px(2.0)),
+        ),
+        size: Size {
+            width: line_bounds.size.width + (max_glyph_size.width + px(2.0)) * 2.0,
+            height: line_bounds.size.height + (max_glyph_size.height + px(2.0)) * 2.0,
+        },
+    };
+    if ink_bounds.intersect(&logical_mask).is_empty() {
         window.invalidator.debug_assert_paint();
         return;
     }
@@ -2675,6 +2697,7 @@ pub(crate) fn layout_text_leaf(
             && text_style.background_color.is_none()
             && text_style.underline.is_none()
             && text_style.strikethrough.is_none()
+            && (text_style.white_space == WhiteSpace::Nowrap || is_safe_ascii_wrap(text.as_bytes()))
         {
             let (font_id, font_size, line_height, real_font) =
                 ASCII_SHAPER.with(|cell| cell.borrow_mut().resolve_style(&text_style, window));
@@ -3115,9 +3138,9 @@ impl PaintedLineCache {
 
     #[inline]
     fn set_index(layout_ptr: usize, origin_x_bits: u32) -> usize {
-        let h = layout_ptr.wrapping_mul(0x9e37_79b9_7f4a_7c15usize)
-            ^ (origin_x_bits as usize).wrapping_mul(0x517c_c1b7_2722_0a95usize);
-        (h >> (usize::BITS - 8)) & (PAINTED_LINE_SETS - 1)
+        let h = (layout_ptr as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15u64)
+            ^ (origin_x_bits as u64).wrapping_mul(0x517c_c1b7_2722_0a95u64);
+        ((h >> 56) as usize) & (PAINTED_LINE_SETS - 1)
     }
 
     #[inline]
@@ -3741,7 +3764,27 @@ fn paint_wrapped_line_cached(
         }
     }
 
-    let wrapped_bounds = Bounds::new(origin, line.size(line_height));
+    let painted_size = line.size(line_height);
+    let (span_x, span_w) = if line.layout.wrap_boundaries.is_empty() {
+        let align_x = match (align, align_width) {
+            (TextAlign::Center, Some(w)) => origin.x + (w - painted_size.width) / 2.,
+            (TextAlign::Right, Some(w)) => origin.x + w - painted_size.width,
+            _ => origin.x,
+        };
+        (align_x, painted_size.width)
+    } else {
+        (
+            origin.x,
+            align_width
+                .unwrap_or(painted_size.width)
+                .max(painted_size.width),
+        )
+    };
+    let ink_pad = unwrapped.font_size;
+    let full_ink_bounds = Bounds {
+        origin: point(span_x - ink_pad, origin.y - ink_pad),
+        size: size(span_w + ink_pad * 2., painted_size.height + ink_pad * 2.),
+    };
     let baseline_y =
         ((line_height - unwrapped.ascent - unwrapped.descent) / 2. + unwrapped.ascent).0;
     let all_zero_glyph_y = unwrapped
@@ -3749,7 +3792,7 @@ fn paint_wrapped_line_cached(
         .iter()
         .all(|run| run.glyphs.iter().all(|g| g.position.y.0 == 0.0));
     let unclipped = all_sprites_inside
-        && wrapped_bounds.is_contained_within(&logical_mask)
+        && full_ink_bounds.is_contained_within(&logical_mask)
         && baseline_y >= 0.0
         && baseline_y <= line_height.0
         && union_bounds.is_some();

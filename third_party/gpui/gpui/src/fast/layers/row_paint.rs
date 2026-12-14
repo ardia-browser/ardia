@@ -125,6 +125,22 @@ fn translate_bounds(
 }
 
 pub(crate) fn inspect_simple_div<'a>(div: &'a mut Div) -> Option<SimpleRowRef<'a>> {
+    if div.extra.0.as_deref().is_some_and(|e| e.rare.is_some()) {
+        return None;
+    }
+    match &mut div.children {
+        crate::elements::DivChildren::Empty | crate::elements::DivChildren::Text(_) => {}
+        crate::elements::DivChildren::One(child) => {
+            let tid = (*child.0.inner_element()).type_id();
+            if tid != std::any::TypeId::of::<crate::SharedString>()
+                && tid != std::any::TypeId::of::<&'static str>()
+                && tid != std::any::TypeId::of::<crate::Empty>()
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
     let i = div.interactivity();
     let id = i.element_id.as_ref()?;
     let base = i.base_style.as_ref();
@@ -1163,6 +1179,9 @@ impl RowPaintCache {
                     if quad.is_some() || layer_depth != 0 || !has_quad {
                         return;
                     }
+                    if q.content_mask.bounds != clip {
+                        return;
+                    }
                     all_contained &= contains_bounds(clip, q.bounds);
                     quad_clipped = q.bounds.intersect(&q.content_mask.bounds);
                     quad = Some(*q);
@@ -1183,6 +1202,7 @@ impl RowPaintCache {
                 }
                 PaintOperation::Primitive(Primitive::MonochromeSprite(s)) => {
                     if layer_depth != 1
+                        || s.content_mask.bounds != clip
                         || s.transformation != crate::TransformationMatrix::unit()
                         || s.animation != crate::SpriteAnimationId::NONE
                         || s.color != expected_text_color
@@ -1199,6 +1219,7 @@ impl RowPaintCache {
                 }
                 PaintOperation::Primitive(Primitive::SubpixelSprite(s)) => {
                     if layer_depth != 1
+                        || s.content_mask.bounds != clip
                         || s.transformation != crate::TransformationMatrix::unit()
                         || s.color != expected_text_color
                     {

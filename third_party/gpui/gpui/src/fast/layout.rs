@@ -1698,6 +1698,7 @@ impl TaffyLayoutEngine {
                 self.apply_requested_style(change, id, &default_style, rem_size, scale_factor);
                 self.apply_children(id, &[]);
                 self.retention.remeasures += 1;
+                self.retention.layout_changes += 1;
                 if let Some(context) = self.taffy.get_node_context_mut(id.into()) {
                     *context = boxed;
                 } else {
@@ -1869,6 +1870,7 @@ impl TaffyLayoutEngine {
                 self.apply_requested_style(change, id, &default_style, rem_size, scale_factor);
                 self.apply_children(id, &[]);
                 self.retention.remeasures += 1;
+                self.retention.layout_changes += 1;
                 if let Some(context) = self.taffy.get_node_context_mut(id.into()) {
                     *context = boxed;
                 } else {

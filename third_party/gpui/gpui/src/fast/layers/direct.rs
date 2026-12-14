@@ -335,6 +335,10 @@ fn present_static(window: &mut Window, cx: &App) -> bool {
         || window.active.get() != frame.window_active
         || window.focus != frame.focus
         || window.scale_factor() != sf.scale_factor
+        || frame.scene.client_corner_radii
+            != window
+                .client_corner_radii
+                .map(|radius| radius.scale(window.scale_factor()))
         || window.rem_size() != sf.rem_size
         || window.appearance() != sf.appearance
         || window.mouse_position != sf.mouse_position
@@ -423,6 +427,10 @@ fn eligible(
     let invalidator = window.invalidator.inner.borrow();
     let dirty = &window.retained_state.dirty_subtrees;
     if !super::active(window, cx)
+        || frame.scene.client_corner_radii
+            != window
+                .client_corner_radii
+                .map(|radius| radius.scale(window.scale_factor()))
         || window.a11y.is_active()
         || layer.input.rebuild
         || window.captured_hitbox.is_some()

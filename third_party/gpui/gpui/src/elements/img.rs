@@ -165,7 +165,8 @@ fn resource_memo_epoch() -> u64 {
 
 #[inline]
 fn ptr_slot(ptr: usize) -> usize {
-    (ptr.wrapping_mul(0x9e37_79b9_7f4a_7c15usize) >> (usize::BITS - 7)) & (RESOURCE_MEMO_SLOTS - 1)
+    (((ptr as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15u64) >> 57) as usize)
+        & (RESOURCE_MEMO_SLOTS - 1)
 }
 
 fn intern_path_ref(path: &Path) -> Arc<Path> {
@@ -1424,7 +1425,9 @@ impl Styled for Img {
 
 impl InteractiveElement for Img {
     fn interactivity(&mut self) -> &mut Interactivity {
-        self.ensure_interactivity()
+        let interactivity = self.ensure_interactivity();
+        interactivity.base_style.present = crate::style::STYLE_MASK_ALL;
+        interactivity
     }
 }
 

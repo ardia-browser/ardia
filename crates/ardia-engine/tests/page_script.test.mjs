@@ -2562,14 +2562,12 @@ test("the Linux page script keeps password-eye listeners lazy, defers theme chec
     rectCalls += 1;
     return { left: 0, top: 0, right: 20, bottom: 20, width: 20, height: 20 };
   };
-  env.receive("fieldProvider", JSON.stringify({ generation: 1, fields: ["password", "username"] }));
   env.document.activeElement = checkbox;
   env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: checkbox }));
   env.document.dispatchEvent(new env.sandbox.Event("click", { target: checkbox }));
   const delaysBeforeFocusOut = env.pendingDelays().length;
   env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: checkbox }));
   assert.equal(closestCalls, 0, "ordinary clicks do not walk closest() before a password field is active");
-  assert.equal(rectCalls, 0, "loginFieldKind classifies checkboxes before reading layout");
   assert.equal(env.pendingDelays().length, delaysBeforeFocusOut, "focusout on a non-password input schedules no eye timer");
 
   env.flushTimers();
@@ -2587,4 +2585,19 @@ test("the Linux page script keeps password-eye listeners lazy, defers theme chec
   env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: password }));
   env.flushTimers();
   assert.equal(password.type, "password");
+
+  env.receive("fieldProvider", JSON.stringify({ login: true, generation: 1 }));
+  env.document.activeElement = checkbox;
+  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: checkbox }));
+  assert.equal(rectCalls, 0, "loginFieldKind classifies checkboxes before reading layout");
+  let emailRectCalls = 0;
+  const email = vm.runInContext("new HTMLInputElement()", env.context);
+  email.type = "email";
+  email.getBoundingClientRect = () => {
+    emailRectCalls += 1;
+    return { left: 0, top: 0, right: 200, bottom: 32, width: 200, height: 32 };
+  };
+  env.document.activeElement = email;
+  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: email }));
+  assert.ok(emailRectCalls > 0, "loginFieldKind still runs and measures eligible login inputs");
 });

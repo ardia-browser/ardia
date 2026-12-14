@@ -307,6 +307,11 @@ void CaptureLinuxLaunchArgs() {
   }
 }
 
+std::string_view FeatureName(std::string_view entry) {
+  const size_t cut = entry.find_first_of(":<");
+  return cut == std::string_view::npos ? entry : entry.substr(0, cut);
+}
+
 void MergeLinuxFeatures(base::CommandLine* command_line,
                         std::string_view list,
                         std::string_view features) {
@@ -315,7 +320,11 @@ void MergeLinuxFeatures(base::CommandLine* command_line,
                         base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
   for (std::string& feature : base::SplitString(
            features, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
-    if (std::find(merged.begin(), merged.end(), feature) == merged.end()) {
+    const std::string_view name = FeatureName(feature);
+    const bool present = std::any_of(
+        merged.begin(), merged.end(),
+        [name](const std::string& existing) { return FeatureName(existing) == name; });
+    if (!present) {
       merged.push_back(std::move(feature));
     }
   }

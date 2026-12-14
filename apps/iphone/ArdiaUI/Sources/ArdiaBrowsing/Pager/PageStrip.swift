@@ -83,38 +83,14 @@ struct PageSlot: View {
   let bottomInset: CGFloat
 
   var body: some View {
-    let painted = tab?.state.hasPainted ?? false
     ZStack {
       if let tab, tab.webView != nil {
         WebPageView(tab: tab, topInset: topInset, bottomInset: bottomInset, isLive: isLive)
           .id(tab.state.isLoaded ? "loaded" : "unloaded")
       }
-      if !painted {
-        if isCurrent, let tab {
-          PagePlaceholder(page: tab.state, snapshot: snapshots.snapshot(for: core.id))
-            .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade)))
-        } else {
-          SnapshotFace(core: core, image: snapshots.snapshot(for: core.id))
-        }
-      } else if tab?.state.isOnScreen == false, let image = snapshots.snapshot(for: core.id) {
-        SnapshotFace(core: core, image: image)
+      if PageCover.isShown(hasPainted: tab?.state.hasPainted ?? false, isOnScreen: tab?.state.isOnScreen ?? false) {
+        PageCover(core: core, page: tab?.state, image: snapshots.snapshot(for: core.id))
           .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade)))
-      }
-    }
-  }
-}
-
-private struct SnapshotFace: View {
-  let core: CoreTab
-  let image: Image?
-
-  var body: some View {
-    ZStack {
-      Color(uiColor: .systemBackground)
-      if let image {
-        image.resizable().aspectRatio(contentMode: .fill).frame(maxHeight: .infinity, alignment: .top)
-      } else {
-        Favicon(image: nil, pageURL: core.url, size: FaviconSize.placeholder)
       }
     }
   }

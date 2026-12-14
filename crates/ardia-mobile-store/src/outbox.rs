@@ -421,6 +421,13 @@ pub fn read_pending(app_group_dir: &Path, now_ms: i64) -> StoreResult<Drained> {
             break;
         }
         match judge(&path, stem, now_ms) {
+            Verdict::Keep(item)
+                if drained.items.iter().any(|kept| {
+                    kept.send_key == item.send_key && kept.action.is_same_request(&item.action)
+                }) =>
+            {
+                let _ = fs::remove_file(&path);
+            }
             Verdict::Keep(item) => drained.items.push(item),
             Verdict::SetAside => {
                 set_aside(&dir, &path, &name);
@@ -643,6 +650,39 @@ mod tests {
         fs::write(outbox_dir(group).join(format!("{fresh}{EXTENSION}")), b"{").unwrap();
         let again = enqueue(group, send("https://a.example/", None, "A"), NOW).unwrap();
         assert_ne!(again, fresh);
+    }
+
+    #[test]
+    fn duplicate_files_left_by_an_older_writer_are_read_once_keeping_the_earliest() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path();
+        let first = write_send(group, None, "sendToMac");
+        let later = format!("{:013}-{}", NOW + 1, uuid::Uuid::new_v4().hyphenated());
+        fs::copy(
+            outbox_dir(group).join(format!("{first}{EXTENSION}")),
+            outbox_dir(group).join(format!("{later}{EXTENSION}")),
+        )
+        .unwrap();
+        let envelope = fs::read_to_string(outbox_dir(group).join(format!("{later}{EXTENSION}")))
+            .unwrap()
+            .replace(&first, &later);
+        fs::write(
+            outbox_dir(group).join(format!("{later}{EXTENSION}")),
+            envelope,
+        )
+        .unwrap();
+
+        let drained = read_pending(group, NOW).unwrap();
+        assert_eq!(
+            drained
+                .items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            [first.as_str()]
+        );
+        assert_eq!(drained.set_aside, 0);
+        assert_eq!(files_in(group), 1);
     }
 
     #[test]

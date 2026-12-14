@@ -1,7 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::rc::autoreleasepool;
-use objc2_quartz_core::CATransaction;
 
 use crate::renderer;
 
@@ -31,14 +30,9 @@ pub fn start() {
 
 fn warm() {
     autoreleasepool(|_| {
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        let renderer = renderer::new_renderer(renderer::Context::default(), false, true, false);
-        if let Err(problem) = &renderer {
+        if let Err(problem) = renderer::prewarm() {
             log::warn!("Metal prewarm failed: {problem:#}");
         }
-        drop(renderer);
-        CATransaction::commit();
     });
 }
 
@@ -62,5 +56,33 @@ mod tests {
         assert!(claim(&started));
         assert!(!claim(&started));
         assert!(!claim(&started));
+    }
+    #[test]
+    fn first_masked_frame_after_prewarm_builds_no_pipelines() -> anyhow::Result<()> {
+        use gpui::{Bounds, ContentMask, DevicePixels, ScaledPixels, Scene, point, size};
+        std::thread::spawn(warm).join().unwrap();
+        let bounds = Bounds::new(
+            point(ScaledPixels(0.), ScaledPixels(0.)),
+            size(ScaledPixels(16.), ScaledPixels(16.)),
+        );
+        let mut scene = Scene::default();
+        scene.push_group(0.5);
+        scene.push_group(0.5);
+        scene.insert_primitive(gpui::PaintNativeView::new(
+            gpui::NativeViewId::for_test(7),
+            gpui::HitboxId::placeholder(),
+            bounds,
+            ContentMask { bounds },
+            gpui::transparent_black(),
+        ));
+        scene.pop_group();
+        scene.pop_group();
+        scene.finish();
+        for deep_color in [false, true] {
+            let mut renderer = renderer::new_renderer(Default::default(), false, true, deep_color)?;
+            renderer.render_scene_to_image(&scene, size(DevicePixels(16), DevicePixels(16)))?;
+            assert_eq!(renderer.pipeline_builds(), 0);
+        }
+        Ok(())
     }
 }

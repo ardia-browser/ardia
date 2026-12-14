@@ -6,13 +6,12 @@ use crate::error::{StoreError, StoreResult};
 use crate::rows::{ID_CHUNK, like_pattern};
 use crate::tabs::is_syncable_url;
 
-pub const HISTORY_RETENTION_MS: i64 = 90 * 24 * 3_600_000;
+pub use ardia_browsing_core::history::{HISTORY_RETENTION_MS, day_start};
+
 pub const SUMMARY_LIMIT: u32 = 5000;
 const LONGEST_PAGE: u32 = 1000;
 const MOST_WORDS: usize = 8;
 pub const MOST_DELETED_IDS: usize = 10_000;
-const DAY_MS: i64 = 86_400_000;
-const WIDEST_OFFSET_MS: i64 = 18 * 3_600_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Transition {
@@ -106,11 +105,11 @@ pub struct VisitCursor {
     pub id: i64,
 }
 
-fn stored_text(text: &str) -> &str {
+pub(crate) fn stored_text(text: &str) -> &str {
     text.split('\0').next().unwrap_or_default()
 }
 
-fn stored_title(title: &str) -> String {
+pub(crate) fn stored_title(title: &str) -> String {
     clamp_text(stored_text(title), LONGEST_TITLE)
 }
 
@@ -131,6 +130,62 @@ fn visit_from_row(row: &Row<'_>) -> rusqlite::Result<Visit> {
 }
 
 const VISIT_COLUMNS: &str = "id, url, title, visited_ms, space_id, transition";
+
+pub fn max_id(conn: &Connection) -> StoreResult<i64> {
+    Ok(
+        conn.query_row("SELECT coalesce(max(id), 0) FROM visits", [], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
+#[must_use]
+pub fn build_visit(id: i64, visit: &VisitInput) -> Option<Visit> {
+    if visit.is_private || !keeps_url(stored_text(&visit.url)) {
+        return None;
+    }
+    Some(Visit {
+        id,
+        url: stored_text(&visit.url).to_owned(),
+        title: stored_title(&visit.title),
+        visited_ms: visit.visited_ms,
+        space_id: visit.space_id.clone(),
+        transition: visit.transition,
+    })
+}
+
+pub fn insert_visit(tx: &Transaction<'_>, visit: &Visit) -> StoreResult<()> {
+    tx.prepare_cached(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?
+    .execute(params![
+        visit.id,
+        visit.url,
+        visit.title,
+        visit.visited_ms,
+        visit.space_id,
+        visit.transition.key()
+    ])?;
+    Ok(())
+}
+
+pub fn update_visit(
+    tx: &Transaction<'_>,
+    id: i64,
+    url: Option<&str>,
+    title: Option<&str>,
+) -> StoreResult<()> {
+    let url = url.map(stored_text).filter(|url| keeps_url(url));
+    let title = title.map(stored_title).filter(|t| !t.is_empty());
+    if url.is_none() && title.is_none() {
+        return Ok(());
+    }
+    tx.prepare_cached(
+        "UPDATE visits SET url = coalesce(?2, url), title = coalesce(?3, title) WHERE id = ?1",
+    )?
+    .execute(params![id, url, title])?;
+    Ok(())
+}
 
 pub fn record(tx: &Transaction<'_>, visit: &VisitInput) -> StoreResult<Option<Visit>> {
     if visit.is_private || !keeps_url(stored_text(&visit.url)) {
@@ -182,16 +237,6 @@ pub fn by_id(conn: &Connection, id: i64) -> StoreResult<Option<Visit>> {
         conn.prepare_cached(&format!("SELECT {VISIT_COLUMNS} FROM visits WHERE id = ?1"))?;
     let mut rows = statement.query_map(params![id], visit_from_row)?;
     Ok(rows.next().transpose()?)
-}
-
-#[must_use]
-pub fn day_start(visited_ms: i64, utc_offset_ms: i64) -> i64 {
-    let offset = utc_offset_ms.clamp(-WIDEST_OFFSET_MS, WIDEST_OFFSET_MS);
-    visited_ms
-        .saturating_add(offset)
-        .div_euclid(DAY_MS)
-        .saturating_mul(DAY_MS)
-        .saturating_sub(offset)
 }
 
 #[must_use]

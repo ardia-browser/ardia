@@ -1,6 +1,5 @@
 package com.ardia.android.ui
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -36,6 +34,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -43,7 +42,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +50,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -62,13 +61,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.ardia.design.ArdiaSymbols
+import com.ardia.android.theme.LocalBarLook
 import com.ardia.android.theme.MaterialType
-import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
@@ -95,7 +92,7 @@ fun BarSurface(modifier: Modifier = Modifier, plain: Boolean = false, content: @
     Surface(
         modifier = modifier.fillMaxWidth().height(Bar.height),
         shape = CircleShape,
-        color = if (plain) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+        color = if (plain) Color.Transparent else barFill(),
         shadowElevation = if (plain) 0.dp else 3.dp,
     ) {
         Row(
@@ -106,6 +103,12 @@ fun BarSurface(modifier: Modifier = Modifier, plain: Boolean = false, content: @
         )
     }
 }
+
+@Composable
+fun barFill(): Color = MaterialTheme.colorScheme.surfaceContainer.let { fill -> LocalBarLook.current.tint?.compositeOver(fill) ?: fill }
+
+@Composable
+fun plusMenuFill(): Color = MenuDefaults.containerColor.let { fill -> LocalBarLook.current.menuTint?.compositeOver(fill) ?: fill }
 
 @Composable
 fun LoadWash(progress: Float, loading: Boolean, modifier: Modifier = Modifier) {
@@ -142,13 +145,12 @@ fun PageBar(
     onForward: () -> Unit,
     onStep: (Int) -> Unit,
     onSwipeUp: () -> Unit,
+    pager: TabSwipeController? = null,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val drag = remember { Animatable(0f) }
     var tabsMenu by remember { mutableStateOf(false) }
     val swipeAt = with(density) { 72.dp.toPx() }
     val upAt = with(density) { 36.dp.toPx() }
@@ -212,28 +214,32 @@ fun PageBar(
             modifier = Modifier
                 .weight(1f)
                 .height(Bar.field)
-                .offset { IntOffset(drag.value.roundToInt(), 0) }
                 .clip(CircleShape)
                 .background(scheme.surfaceContainerHigh)
-                .pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            val moved = drag.value
-                            scope.launch {
-                                if (abs(moved) > swipeAt) {
-                                    onStep(if (moved < 0) 1 else -1)
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                drag.animateTo(0f, tween(250, easing = Emphasized))
-                            }
-                        },
-                        onDragCancel = { scope.launch { drag.animateTo(0f) } },
-                        onHorizontalDrag = { change, amount ->
-                            change.consume()
-                            scope.launch { drag.snapTo((drag.value + amount * 0.6f).coerceIn(-swipeAt * 1.6f, swipeAt * 1.6f)) }
-                        },
-                    )
-                }
+                .then(
+                    if (pager != null) {
+                        Modifier.tabSwipeGesture(pager, onStep)
+                    } else {
+                        Modifier.pointerInput(Unit) {
+                            var travelled = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { travelled = 0f },
+                                onDragEnd = {
+                                    if (abs(travelled) > swipeAt) {
+                                        onStep(if (travelled < 0) 1 else -1)
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    travelled = 0f
+                                },
+                                onDragCancel = { travelled = 0f },
+                                onHorizontalDrag = { change, amount ->
+                                    change.consume()
+                                    travelled += amount
+                                },
+                            )
+                        }
+                    },
+                )
                 .combinedClickable(
                     onClick = onAddress,
                     onLongClick = {
@@ -280,17 +286,25 @@ fun AddressGlyph(model: PageBarModel, size: androidx.compose.ui.unit.Dp = Bar.fi
 }
 
 @Composable
-fun BarPill(model: PageBarModel, onExpand: () -> Unit, onMenu: () -> Unit, modifier: Modifier = Modifier) {
+fun BarPill(
+    model: PageBarModel,
+    onExpand: () -> Unit,
+    onMenu: () -> Unit,
+    modifier: Modifier = Modifier,
+    onStep: ((Int) -> Unit)? = null,
+    pager: TabSwipeController? = null,
+) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     Surface(
         modifier = modifier.height(Bar.pillHeight).widthIn(max = Bar.pillMaxWidth),
         shape = CircleShape,
-        color = scheme.surfaceContainer,
+        color = barFill(),
         shadowElevation = 3.dp,
     ) {
         Box(
             Modifier
+                .then(if (pager != null && onStep != null) Modifier.tabSwipeGesture(pager, onStep) else Modifier)
                 .combinedClickableCompat(onClick = onExpand, onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onMenu()
@@ -321,6 +335,9 @@ fun FoldingPageBar(
     bar: @Composable (Modifier) -> Unit,
     onExpand: () -> Unit,
     onMenu: () -> Unit,
+    beside: @Composable () -> Unit = {},
+    onStep: ((Int) -> Unit)? = null,
+    pager: TabSwipeController? = null,
 ) {
     val fold by animateFloatAsState(if (collapsed) 1f else 0f, tween(300, easing = Emphasized), label = "fold")
     Box(contentAlignment = Alignment.BottomCenter) {
@@ -336,18 +353,19 @@ fun FoldingPageBar(
             )
         }
         if (fold > 0f) {
-            BarPill(
-                model,
-                onExpand,
-                onMenu,
-                Modifier.graphicsLayer {
+            Row(
+                modifier = Modifier.graphicsLayer {
                     val scale = 1f / Bar.PILL_SCALE + (1f - 1f / Bar.PILL_SCALE) * fold
                     scaleX = scale
                     scaleY = scale
                     alpha = fold
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
                 },
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BarPill(model, onExpand, onMenu, Modifier.weight(1f, fill = false), onStep = onStep, pager = pager)
+                beside()
+            }
         }
     }
 }
@@ -371,6 +389,7 @@ fun DeckBar(
     val haptics = LocalHapticFeedback.current
     var incognitoMenu by remember { mutableStateOf(false) }
     var plusMenu by remember { mutableStateOf(false) }
+    val barLook = LocalBarLook.current
     BarSurface(modifier) {
         Box {
             Box(
@@ -387,7 +406,7 @@ fun DeckBar(
                     .semantics { contentDescription = "Incognito, ${if (incognito) "On" else "Off"}" },
                 contentAlignment = Alignment.Center,
             ) {
-                Symbol(ArdiaSymbols.eyes, tint = if (incognito) scheme.primary else scheme.onSurfaceVariant)
+                IncognitoMark(Bar.icon, if (incognito) scheme.primary else scheme.onSurfaceVariant, closed = incognito)
             }
             DropdownMenu(expanded = incognitoMenu, onDismissRequest = { incognitoMenu = false }, shape = RoundedCornerShape(16.dp)) {
                 DropdownMenuItem(text = { Text("Close Incognito Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = {
@@ -427,6 +446,7 @@ fun DeckBar(
                 Modifier
                     .size(Bar.touchTarget)
                     .clip(CircleShape)
+                    .then(barLook.plusTint?.let { Modifier.background(it) } ?: Modifier)
                     .combinedClickable(onClick = onNewTab, onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         plusMenu = true
@@ -436,7 +456,12 @@ fun DeckBar(
             ) {
                 Symbol(ArdiaSymbols.plus, tint = scheme.onSurfaceVariant)
             }
-            DropdownMenu(expanded = plusMenu, onDismissRequest = { plusMenu = false }, shape = RoundedCornerShape(16.dp)) {
+            DropdownMenu(
+                expanded = plusMenu,
+                onDismissRequest = { plusMenu = false },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = plusMenuFill(),
+            ) {
                 if (incognito) {
                     DropdownMenuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { plusMenu = false; onNewTab() })
                 } else {

@@ -34,6 +34,7 @@ public struct BrowsingRoot: View {
         screen: screen,
         safeLeading: proxy.safeAreaInsets.leading,
         safeTrailing: proxy.safeAreaInsets.trailing,
+        safeBottom: proxy.safeAreaInsets.bottom,
         fontScale: Typography.fontScale(for: dynamicTypeSize)
       )
       if let core = model.selectedTab {
@@ -44,6 +45,7 @@ public struct BrowsingRoot: View {
         Color(uiColor: .systemBackground).ignoresSafeArea()
       }
     }
+    .ignoresSafeArea(.keyboard)
     .onAppear {
       session.attach(model)
     }
@@ -79,7 +81,7 @@ public struct BrowsingRoot: View {
       fullscreen: page.isFullscreen,
       failed: page.failure != nil
     ).presentation
-    let bottomInset = presentation == .hidden ? 0 : BarGeometry.pageBottomSlot
+    let bottomInset = presentation == .hidden ? 0 : geometry.pageBottomSlot
     let tabs = drag.tabs(for: model.tabs)
     let line = tabs.line(isPrivate: core.isPrivate)
     let index = line.firstIndex { $0.id == core.id } ?? 0
@@ -87,14 +89,6 @@ public struct BrowsingRoot: View {
     ZStack {
       StageBackdrop(transition: deckTransition)
       pageStack(tab: tab, line: line, index: index, geometry: geometry, safeTop: safeTop, bottomInset: bottomInset)
-      SoftEdgeFade(color: fadeColor(page))
-        .frame(height: geometry.screen.height - fadeTop(geometry: geometry, presentation: presentation))
-        .frame(maxHeight: .infinity, alignment: .bottom)
-        .opacity(presentation == .hidden || page.failure != nil || !page.hasPainted || (model.shell.search != nil && !model.isSearchClosing) ? 0 : 1)
-        .animation(.easeOut(duration: 0.2), value: presentation)
-        .modifier(PullFade(transition: deckTransition))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
       ScrollEdgeAnchor(scrollView: tab.webView?.scrollView)
         .frame(width: geometry.row.width, height: geometry.control)
         .position(x: geometry.row.midX, y: geometry.row.midY)
@@ -128,7 +122,7 @@ public struct BrowsingRoot: View {
         },
         onEvent: { event in barEvent(event, core: core, line: line, index: index, geometry: geometry) }
       ))
-      miniPlayer(geometry: geometry, presentation: presentation)
+      miniPlayer(geometry: geometry, presentation: presentation, barPage: shown.state)
         .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: miniPlayerState(presentation: presentation))
       if let offer = page.saveOffer {
         PasswordSaveBanner(offer: offer) { choice in
@@ -213,16 +207,19 @@ public struct BrowsingRoot: View {
   }
 
   @ViewBuilder
-  private func miniPlayer(geometry: BarGeometry, presentation: BarPresentation) -> some View {
+  private func miniPlayer(geometry: BarGeometry, presentation: BarPresentation, barPage: PageState) -> some View {
     if let playing = session.mediaTab, let media = playing.state.media, presentation != .hidden, model.shell.search == nil {
+      let scheme = playing.isPrivate ? .dark : barScheme(barPage)
       let fold = presentation == .folded ? 1.0 : 0.0
       let goTo = { if playing.id != model.selectedTab?.id { model.selectTab(id: playing.id) } else { playing.expandBar() } }
       MiniPlayer(tab: playing, media: media, geometry: geometry, fold: fold, goToTab: goTo)
+        .environment(\.colorScheme, scheme)
         .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: fold)
         .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 20).combined(with: .opacity), removal: .opacity))
       if presentation == .folded {
         let pill = geometry.pill(width: 0)
         MiniPlayerBeside(tab: playing, media: media)
+          .environment(\.colorScheme, scheme)
           .position(x: geometry.row.maxX - 32, y: pill.midY)
           .transition(.opacity)
       }
@@ -232,15 +229,6 @@ public struct BrowsingRoot: View {
   private func miniPlayerState(presentation: BarPresentation) -> MiniPlayerState {
     guard session.mediaTab?.state.media != nil, presentation != .hidden, model.shell.search == nil else { return .hidden }
     return presentation == .folded ? .beside : .card
-  }
-
-  private func fadeTop(geometry: BarGeometry, presentation: BarPresentation) -> CGFloat {
-    presentation == .folded ? geometry.pill(width: 0).minY - SoftEdgeFade.lead : geometry.row.minY - SoftEdgeFade.lead
-  }
-
-  private func fadeColor(_ page: PageState) -> Color {
-    if let background = page.backgroundColor ?? page.themeColor { return Color(rgb: background) }
-    return barScheme(page) == .dark ? Color(white: 0.07) : .white
   }
 
   private func barScheme(_ page: PageState) -> ColorScheme {

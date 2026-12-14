@@ -7,7 +7,8 @@ use ardia_state::settings::PressMotion;
 use ardia_theme::motion::Spring;
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Entity, Global, InteractiveElement, IntoElement,
-    MouseButton, Pixels, Stateful, StatefulInteractiveElement, Styled, Window, canvas,
+    MouseButton, Pixels, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    canvas,
 };
 
 use crate::primitives::controls::hover_fill_tween;
@@ -78,13 +79,21 @@ pub fn release_delay(held: Duration) -> Duration {
     press_motion::SHORTEST_PRESS.saturating_sub(held)
 }
 
+pub fn pressed_scale(style: StyleRefinement, scale: f32) -> StyleRefinement {
+    if crate::sidebar::motion_clock::still() {
+        style
+    } else {
+        style.scale(scale)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScaleSpring {
     from: f32,
     to: f32,
     velocity: f32,
     started: Option<Instant>,
-    spring: Spring,
+    spring: ardia_theme::motion::SpringCurve,
     rest: f32,
 }
 
@@ -95,7 +104,7 @@ impl ScaleSpring {
             to: value,
             velocity: 0.0,
             started: None,
-            spring: SNAPPY,
+            spring: SNAPPY.snapshot(),
             rest: press_motion::STILL_REST,
         }
     }
@@ -153,7 +162,7 @@ impl ScaleSpring {
             to,
             velocity,
             started: Some(now),
-            spring,
+            spring: spring.snapshot(),
             rest,
         };
     }

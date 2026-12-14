@@ -1,6 +1,7 @@
 pub mod alert;
 pub mod bookmarks_bar;
 pub mod chrome_slots;
+mod chrome_surfaces;
 pub mod click_chain;
 pub mod content;
 pub mod file_prompt;
@@ -17,6 +18,7 @@ pub mod look;
 pub mod media;
 pub mod mock;
 pub mod msg;
+pub mod native_popover;
 pub mod ntp;
 pub mod omnibox;
 pub mod onboarding;
@@ -105,7 +107,7 @@ pub fn open_browser_window(
     let view_host = Arc::clone(&host);
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Main, window, cx);
-        launch_frames::watch_first_window(window);
+        launch_frames::watch_first_window(window, Arc::downgrade(&view_host));
         launch_frames::watch_journey_frames(window);
         cx.new(|cx| BrowserWindowView::new(view_host, id, window, cx))
     })?;
@@ -145,7 +147,7 @@ pub fn open_little_ardia_window(
     let mut options = window::window_options(window::WindowSpec {
         bounds,
         class: window::WindowClass::Little,
-        title: "Little Ardia",
+        title: little_ardia::WINDOW_TITLE,
         lights: primitives::theme_bridge::traffic_light_origin(
             ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
         ),

@@ -53,6 +53,15 @@ thread_local! {
 const ACTIVE_FOR: Duration = Duration::from_millis(1000);
 
 impl PaneParts {
+    #[cfg(test)]
+    pub(super) fn renders(&self, cx: &App) -> u64 {
+        self.slots
+            .borrow()
+            .values()
+            .map(|slot| slot.entity.read(cx).renders)
+            .sum()
+    }
+
     pub(super) fn note_activity(&self) {
         self.active.set(Some(crate::sidebar::motion_clock::now()));
     }
@@ -262,9 +271,9 @@ fn part_keyed_by(
     let target = BUILDING.with(|cell| {
         cell.borrow().as_ref().and_then(|b| {
             let built = b.props.chrome();
-            let same_chrome = std::ptr::eq(c.sections, built.sections)
-                && std::ptr::eq(c.state, built.state)
-                && std::ptr::eq(c.window, built.window);
+            let same_chrome = Rc::ptr_eq(c.sections, built.sections)
+                && std::sync::Arc::ptr_eq(c.state, built.state)
+                && std::sync::Arc::ptr_eq(c.window, built.window);
             same_chrome.then(|| (Rc::clone(&b.parts), Rc::clone(&b.props), b.stamp))
         })
     });

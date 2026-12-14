@@ -83,8 +83,9 @@ mod visual_effect;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use liquid_glass::PaintLiquidGlass;
+pub use native_view::NativeViewInputStep;
 use native_view::NativeViewState;
-pub use native_view::{ForeignWindowShade, NativeView, NativeViewId, NativeViewInputStep};
+pub use native_view::{ForeignWindowShade, NativeView, NativeViewDevicePlacement, NativeViewId};
 pub use visual_effect::PaintVisualEffect;
 
 use self::a11y::A11y;
@@ -1595,6 +1596,14 @@ enum InputModality {
     Touch,
 }
 
+#[derive(Default)]
+struct AtlasSweep {
+    live_tiles: FxHashSet<(crate::AtlasTextureId, u32)>,
+    visited_scenes: FxHashSet<*const crate::Scene>,
+    layer_count: usize,
+    skipped_draws: u8,
+}
+
 struct UploadedAtlasEntry {
     image: std::sync::Weak<RenderImage>,
     tiles: SmallVec<[(crate::AtlasKey, crate::AtlasTextureId, crate::TileId); 2]>,
@@ -1631,7 +1640,11 @@ pub struct Window {
     last_window_bounds: WindowBounds,
     pub(crate) sprite_atlas: Arc<dyn PlatformAtlas>,
     uploaded_images: FxHashMap<crate::ImageId, UploadedAtlasEntry>,
+    pending_atlas_sweep: bool,
     pub(crate) has_deferred_atlas_drops: bool,
+    atlas_sweep: AtlasSweep,
+    #[cfg(test)]
+    pub(crate) atlas_scene_scans: usize,
     pub(crate) text_system: Rc<WindowTextSystem>,
     text_rendering_mode: Rc<Cell<TextRenderingMode>>,
     rem_size: Pixels,
@@ -2962,7 +2975,11 @@ impl Window {
             last_window_bounds: window_bounds,
             sprite_atlas,
             uploaded_images: FxHashMap::default(),
+            pending_atlas_sweep: false,
             has_deferred_atlas_drops: false,
+            atlas_sweep: AtlasSweep::default(),
+            #[cfg(test)]
+            atlas_scene_scans: 0,
             text_system,
             text_rendering_mode: cx.text_rendering_mode.clone(),
             rem_size: px(16.),
@@ -6448,6 +6465,14 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn view_cache_epoch(&self) -> (u64, u64) {
+        (
+            self.force_render_epoch,
+            self.sprite_atlas.full_clear_generation(),
+        )
+    }
+
+    #[allow(missing_docs)]
     pub fn scene_snapshot_epoch(&self) -> (u64, u64) {
         (
             self.force_render_epoch,
@@ -8005,7 +8030,32 @@ impl Window {
         }
     }
 
+    pub(crate) fn note_atlas_drops(&mut self, dropped: Option<&[crate::ImageId]>) {
+        if !self.pending_atlas_sweep && !self.uploaded_images.is_empty() {
+            self.pending_atlas_sweep = dropped
+                .is_none_or(|ids| ids.iter().any(|id| self.uploaded_images.contains_key(id)));
+        }
+    }
+
+    pub(crate) fn sweep_pending_atlas_images(&mut self) {
+        if !self.pending_atlas_sweep {
+            if !self.has_deferred_atlas_drops {
+                return;
+            }
+            if self.atlas_sweep.layer_count == self.fast_layers.layers.len()
+                && self.atlas_sweep.skipped_draws < 15
+            {
+                self.atlas_sweep.skipped_draws += 1;
+                return;
+            }
+        }
+        self.sweep_unused_atlas_images();
+    }
+
     pub(crate) fn sweep_unused_atlas_images(&mut self) {
+        self.pending_atlas_sweep = false;
+        self.atlas_sweep.skipped_draws = 0;
+        self.atlas_sweep.layer_count = self.fast_layers.layers.len();
         if self.uploaded_images.is_empty() {
             self.has_deferred_atlas_drops = false;
             return;
@@ -8018,13 +8068,19 @@ impl Window {
             self.has_deferred_atlas_drops = false;
             return;
         }
-        let mut live_tiles: FxHashSet<(crate::AtlasTextureId, u32)> = FxHashSet::default();
-        let mut visited_scenes: FxHashSet<*const crate::Scene> = FxHashSet::default();
+        #[cfg(test)]
+        {
+            self.atlas_scene_scans += 1;
+        }
+        let live_tiles = &mut self.atlas_sweep.live_tiles;
+        let visited_scenes = &mut self.atlas_sweep.visited_scenes;
+        live_tiles.clear();
+        visited_scenes.clear();
         self.rendered_frame
             .scene
-            .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
+            .collect_live_atlas_tiles(live_tiles, visited_scenes);
         self.fast_layers
-            .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
+            .collect_live_atlas_tiles(live_tiles, visited_scenes);
         let mut deferred = false;
         self.uploaded_images.retain(|_, entry| {
             if entry.image.strong_count() > 0 {
@@ -8048,7 +8104,9 @@ impl Window {
 
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        self.uploaded_images.remove(&data.id);
+        if self.uploaded_images.remove(&data.id).is_some() {
+            self.force_render_epoch = self.force_render_epoch.wrapping_add(1);
+        }
         let accepts_half_floats = self.sprite_atlas.accepts_half_float_images();
         for frame_index in 0..data.frame_count() {
             let params = image_atlas_params(&data, frame_index, accepts_half_floats);
@@ -9859,17 +9917,6 @@ impl Window {
         receiver
     }
 
-    #[allow(missing_docs)]
-    pub fn prompt_with_view<V: Prompt + Render>(
-        &mut self,
-        view: Entity<V>,
-        cx: &mut App,
-    ) -> oneshot::Receiver<usize> {
-        let (sender, receiver) = oneshot::channel();
-        self.prompt = Some(PromptHandle::new(sender).with_view(view, self, cx));
-        receiver
-    }
-
     fn build_custom_prompt(
         &mut self,
         prompt_builder: &PromptBuilder,
@@ -11182,6 +11229,209 @@ mod tests {
             assert!(!window.has_active_prompt());
         })
         .unwrap();
+    }
+
+    struct CountsMouseDowns {
+        mouse_downs: Rc<Cell<usize>>,
+    }
+
+    impl Render for CountsMouseDowns {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let mouse_downs = self.mouse_downs.clone();
+            div()
+                .size_full()
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    mouse_downs.set(mouse_downs.get() + 1)
+                })
+        }
+    }
+
+    #[gpui::test]
+    fn fallback_prompt_backdrop_keeps_clicks_from_the_view_beneath(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_prompt_builder(crate::fallback_prompt_renderer));
+        let mouse_downs = Rc::new(Cell::new(0));
+        let handle = cx.add_window({
+            let mouse_downs = mouse_downs.clone();
+            move |_, _| CountsMouseDowns { mouse_downs }
+        });
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let click = MouseDownEvent {
+                position: point(px(2.), px(2.)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            };
+            window.dispatch_event(click.clone().to_platform_input(), cx);
+            assert_eq!(mouse_downs.get(), 1);
+
+            let mut answer = window.prompt(
+                crate::PromptLevel::Warning,
+                "modal",
+                None,
+                &[
+                    crate::PromptButton::new("Allow"),
+                    crate::PromptButton::cancel("Cancel"),
+                ],
+                cx,
+            );
+            window.draw(cx).clear(cx);
+            window.dispatch_event(click.to_platform_input(), cx);
+            assert_eq!(mouse_downs.get(), 1);
+            assert!(window.has_active_prompt());
+            assert_eq!(answer.try_recv().unwrap(), None);
+        })
+        .unwrap();
+    }
+
+    fn open_fallback_prompt(
+        cx: &mut TestAppContext,
+        handle: AnyWindowHandle,
+        level: crate::PromptLevel,
+    ) -> futures::channel::oneshot::Receiver<usize> {
+        cx.update_window(handle, |_, window, cx| {
+            let answer = window.prompt(
+                level,
+                "choose",
+                None,
+                &[
+                    crate::PromptButton::new("Save"),
+                    crate::PromptButton::new("Discard"),
+                    crate::PromptButton::cancel("Cancel"),
+                ],
+                cx,
+            );
+            window.draw(cx).clear(cx);
+            answer
+        })
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn fallback_prompt_buttons_move_focus_by_keyboard_and_answer_with_enter_or_space(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_prompt_builder(crate::fallback_prompt_renderer));
+        let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
+
+        for (keys, expected) in [
+            ("enter", 0),
+            ("tab enter", 1),
+            ("tab tab space", 2),
+            ("tab tab tab enter", 0),
+            ("shift-tab space", 2),
+            ("right down enter", 2),
+            ("left up space", 1),
+        ] {
+            let mut answer = open_fallback_prompt(cx, handle, crate::PromptLevel::Warning);
+            cx.simulate_keystrokes(handle, keys);
+            assert_eq!(answer.try_recv().unwrap(), Some(expected), "{keys}");
+            cx.update_window(handle, |_, window, _| assert!(!window.has_active_prompt()))
+                .unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn critical_fallback_prompt_focuses_cancel_first(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_prompt_builder(crate::fallback_prompt_renderer));
+        let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
+
+        let mut answer = open_fallback_prompt(cx, handle, crate::PromptLevel::Critical);
+        cx.simulate_keystrokes(handle, "enter");
+        assert_eq!(answer.try_recv().unwrap(), Some(2));
+
+        let mut answer = open_fallback_prompt(cx, handle, crate::PromptLevel::Critical);
+        cx.simulate_keystrokes(handle, "tab space");
+        assert_eq!(answer.try_recv().unwrap(), Some(0));
+    }
+
+    fn fallback_prompt_accessibility_tree(
+        cx: &mut TestAppContext,
+        handle: AnyWindowHandle,
+    ) -> accesskit::TreeUpdate {
+        cx.update_window(handle, |_, window, _| window.a11y_tree_for_tests())
+            .unwrap()
+            .expect("an accessibility tree update")
+    }
+
+    fn fallback_prompt_button_node(tree: &accesskit::TreeUpdate, label: &str) -> accesskit::Node {
+        tree.nodes
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.role() == accesskit::Role::Button && node.label() == Some(label))
+            .unwrap_or_else(|| panic!("no {label} button in the accessibility tree"))
+            .clone()
+    }
+
+    #[gpui::test]
+    fn fallback_prompt_actions_are_buttons_assistive_technology_can_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_prompt_builder(crate::fallback_prompt_renderer));
+        let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
+        cx.update_window(handle, |_, window, _| window.activate_a11y_for_tests())
+            .unwrap();
+
+        let _answer = open_fallback_prompt(cx, handle, crate::PromptLevel::Warning);
+        let tree = fallback_prompt_accessibility_tree(cx, handle);
+        for label in ["Save", "Discard", "Cancel"] {
+            fallback_prompt_button_node(&tree, label);
+        }
+        let focused = tree
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == tree.focus)
+            .map(|(_, node)| node)
+            .expect("the focused node in the accessibility tree");
+        assert_eq!(focused.role(), accesskit::Role::Button);
+        assert_eq!(focused.label(), Some("Save"));
+    }
+
+    #[gpui::test]
+    fn clicking_the_fallback_prompt_message_keeps_the_focused_button(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_prompt_builder(crate::fallback_prompt_renderer));
+        let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
+        cx.update_window(handle, |_, window, _| window.activate_a11y_for_tests())
+            .unwrap();
+
+        let mut answer = open_fallback_prompt(cx, handle, crate::PromptLevel::Warning);
+        cx.simulate_keystrokes(handle, "tab");
+        let save =
+            fallback_prompt_button_node(&fallback_prompt_accessibility_tree(cx, handle), "Save")
+                .bounds()
+                .expect("Save button bounds");
+        cx.update_window(handle, |_, window, cx| {
+            let scale = window.scale_factor() as f64;
+            let position = point(
+                px(((save.x0 + save.x1) / 2. / scale) as f32),
+                px((save.y0 / scale - 8.) as f32),
+            );
+            window.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        assert_eq!(answer.try_recv().unwrap(), None);
+        cx.simulate_keystrokes(handle, "enter");
+        assert_eq!(answer.try_recv().unwrap(), Some(1));
     }
 
     #[gpui::test]

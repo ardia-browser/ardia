@@ -35,6 +35,49 @@ pub enum NativeViewInputStep {
     ScrollThrough(Bounds<Pixels>),
 }
 
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeViewDevicePlacement {
+    pub container: [i32; 4],
+    pub view: [i32; 4],
+}
+
+impl NativeViewDevicePlacement {
+    pub fn new(native_view: &PaintNativeView, subtract: fn(i32, i32) -> i32) -> Option<Self> {
+        let bounds = native_view.bounds;
+        let visible = bounds.intersect(&native_view.content_mask.bounds);
+        if visible.is_empty() {
+            return None;
+        }
+        let rect = |bounds: Bounds<ScaledPixels>| {
+            let left = bounds.origin.x.0.round() as i32;
+            let top = bounds.origin.y.0.round() as i32;
+            let right = (bounds.origin.x + bounds.size.width).0.round() as i32;
+            let bottom = (bounds.origin.y + bounds.size.height).0.round() as i32;
+            [left, top, subtract(right, left), subtract(bottom, top)]
+        };
+        let container = rect(visible);
+        if container[2] <= 0 || container[3] <= 0 {
+            return None;
+        }
+        let [x, y, width, height] = rect(bounds);
+        Some(Self {
+            container,
+            view: [
+                subtract(x, container[0]),
+                subtract(y, container[1]),
+                width.max(1),
+                height.max(1),
+            ],
+        })
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        let [left, top, width, height] = self.container;
+        x >= left && y >= top && x < left + width && y < top + height
+    }
+}
+
 impl NativeViewId {
     pub(crate) const LIQUID_GLASS: Self = Self(u64::MAX);
 }
@@ -111,6 +154,7 @@ pub(crate) struct NativeViewState {
     background: Cell<Hsla>,
     scales_by_layer: Cell<bool>,
     round_visible_clip: Cell<bool>,
+    resting_offset: Cell<Point<ScaledPixels>>,
     /// The hitbox of the occurrence that shows the view, which is the one
     /// painted first in a frame that paints the view more than once.
     shown_hitbox: Cell<Option<HitboxId>>,
@@ -155,6 +199,7 @@ impl NativeView {
             background: Cell::new(Hsla::transparent_black()),
             scales_by_layer: Cell::new(false),
             round_visible_clip: Cell::new(false),
+            resting_offset: Cell::new(Point::default()),
             shown_hitbox: Cell::new(None),
             corner_radii: Cell::new(Corners::default()),
             hole_radii: Cell::new(Corners::default()),
@@ -200,6 +245,11 @@ impl NativeView {
     #[allow(missing_docs)]
     pub fn set_round_visible_clip(&self, on: bool) {
         self.0.round_visible_clip.set(on);
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_resting_offset(&self, offset: Point<ScaledPixels>) {
+        self.0.resting_offset.set(offset);
     }
 
     /// Makes key bindings for `A` apply before the view sees the key.
@@ -377,6 +427,11 @@ impl Element for NativeViewElement {
             };
         let round_visible_clip =
             self.0.0.round_visible_clip.get() && scale == 1. && axis_scale == unscaled;
+        let resting_offset = if window.next_frame.scene.paint_transform().is_none() {
+            self.0.0.resting_offset.get()
+        } else {
+            Point::default()
+        };
         let content_mask = ContentMask {
             bounds: if round_visible_clip {
                 window.snap_bounds(hitbox.content_mask.bounds)
@@ -410,6 +465,7 @@ impl Element for NativeViewElement {
             },
             hole_corner_radii,
             round_visible_clip,
+            resting_offset,
         });
     }
 }

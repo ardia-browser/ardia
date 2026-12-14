@@ -14,7 +14,6 @@ struct PageMenuSheet: View {
   @State private var feedback: String?
   @State private var feedbackTask: Task<Void, Never>?
   @State private var confirmingTranslate = false
-  @State private var heldBlockers: Bool?
 
   init(source: any PageMenuSource) {
     self.source = source
@@ -67,7 +66,7 @@ struct PageMenuSheet: View {
   }
 
   private func menu(_ facts: PageMenuFacts) -> some View {
-    let groups = PageMenuLayout.groups(for: shown(facts))
+    let groups = PageMenuLayout.groups(for: facts)
     return VStack(spacing: PageMenuLayout.spacing) {
       NavCapsule(facts: facts, feedback: feedback, run: run)
       PageMenuTiles(isEnabled: facts.isWebPage, isPrivate: facts.isPrivate, run: tile)
@@ -82,12 +81,6 @@ struct PageMenuSheet: View {
     return scene?.keyWindow?.safeAreaInsets.bottom ?? 0
   }
 
-  private func shown(_ facts: PageMenuFacts) -> PageMenuFacts {
-    var facts = facts
-    if let heldBlockers { facts.blockersOn = heldBlockers }
-    return facts
-  }
-
   private func tile(_ tile: PageMenuTile) {
     switch tile {
     case .reader: run(.reader)
@@ -100,7 +93,6 @@ struct PageMenuSheet: View {
   }
 
   private func run(_ action: PageMenuAction) {
-    if case .setBlockers(let on) = action { heldBlockers = on }
     if case .togglePin = action, let facts = source.facts {
       if PageMenuLayout.pinNeedsSync(facts) {
         source.perform(action)

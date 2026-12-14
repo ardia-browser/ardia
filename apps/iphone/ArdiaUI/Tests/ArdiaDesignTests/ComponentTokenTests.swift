@@ -94,6 +94,14 @@ struct ComponentTokenTests {
     #expect(GlassClarity(0.05).stepped(false) == .frosted)
   }
 
+  @Test func `the folded pill keeps a frosted veil at any clarity so its host reads over images`() {
+    for clarity in [GlassClarity.clear, .standard, GlassClarity(0.8)] {
+      #expect(clarity.legible.glass == .regular)
+      #expect(clarity.legible.veil > 0)
+    }
+    #expect(GlassClarity.frosted.legible == .frosted)
+  }
+
   @Test func `standard clarity is the system's regular glass with no veil`() {
     #expect(GlassClarity.standard.glass == .regular)
     #expect(GlassClarity.standard.veil == 0)

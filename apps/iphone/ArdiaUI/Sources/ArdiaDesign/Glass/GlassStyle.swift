@@ -21,6 +21,10 @@ nonisolated public struct GlassClarity: Hashable, Sendable {
 
   public var isStandard: Bool { self == .standard }
 
+  public var legible: GlassClarity { GlassClarity(min(value, Self.legibleCap)) }
+
+  static let legibleCap = 0.25
+
   public func title(locale: Locale = .autoupdatingCurrent) -> String {
     switch self {
     case .frosted: String(localized: "Frosted")

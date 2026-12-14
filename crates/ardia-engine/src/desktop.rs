@@ -3133,6 +3133,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         password: Option<&str>,
     ) -> EngineResult<()> {
         if password.is_some() {
+            self.shared.note_unsupported_op();
             return Err(EngineError::Unsupported(
                 "save an edited password on this platform",
             ));

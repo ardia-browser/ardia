@@ -1829,6 +1829,23 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(v1.engine.unsupported_ops(), 4);
+        assert!(matches!(
+            v1.engine.resolve_shown_password_prompt(
+                v1.tab,
+                &PasswordPrompt {
+                    state: "save".into(),
+                    origin: "https://example.test".into(),
+                    username: "alice".into(),
+                    usernames: vec!["alice".into()],
+                    ..PasswordPrompt::default()
+                },
+                PasswordPromptAction::Save,
+                None,
+                Some("new-pass"),
+            ),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 5);
 
         let v2 = setup(true);
         let unsupported = json!({ "error": "unsupported" });

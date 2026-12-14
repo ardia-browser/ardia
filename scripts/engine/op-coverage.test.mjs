@@ -358,6 +358,9 @@ const parseVerbBlocks = (body) => {
 const HOST_INFO_ONLY_ENGINE_OPS = new Set(["chromiumVersion", "keepAliveState"]);
 const TAB_CALL_ONLY_TAB_OPS = new Set(["evaluate", "discard", "unloadKeepingHistory"]);
 
+const isTabCallOnlyOp = (op, routing) =>
+  TAB_CALL_ONLY_TAB_OPS.has(op) || routing.tabMethodMap.has(op) || routing.directTabCallMap.has(op);
+
 function extractLinuxHandledOps(routing, shared) {
   const apiMatch = read("engine/ardiacore-linux/src/ardia/linux/public/ardia_engine_api.h").match(
     /#define\s+ARDIA_ENGINE_API_VERSION\s+(\d+)/,
@@ -369,11 +372,10 @@ function extractLinuxHandledOps(routing, shared) {
   const dispatchHostCallBody = braceBlock(host, /void DispatchHostCall\([^)]*\)\s*\{/, "Linux DispatchHostCall");
   const verbBlocks = parseVerbBlocks(dispatchHostCallBody);
   const hasVerbCall = (verb, call) => verbBlocks.get(verb)?.includes(call) ?? false;
+  const hostInfoBody = braceBlock(host, /base::DictValue HostInfo\(\)[^{]*\{/, "Linux HostInfo");
   const hostInfoKeys = new Set([
-    ...shared.hostInfoKeys,
-    ...[...braceBlock(host, /base::DictValue HostInfo\(\)[^{]*\{/, "Linux HostInfo").matchAll(/result\.Set\("([^"]+)"/g)].map(
-      (m) => m[1],
-    ),
+    ...(hostInfoBody.includes("BuildHostInfo(") ? shared.hostInfoKeys : []),
+    ...[...hostInfoBody.matchAll(/result\.Set\("([^"]+)"/g)].map((m) => m[1]),
   ]);
   const hooks = new Set(
     [...braceBlock(host, /DesktopTabCallHooks TabCallHooks\(\)\s*\{/, "Linux TabCallHooks").matchAll(/\bhooks\.([a-z0-9_]+)\s*=/g)].map(
@@ -387,7 +389,7 @@ function extractLinuxHandledOps(routing, shared) {
   const tabCallBody = braceBlock(host, /void DispatchTabCall\([^)]*\)\s*\{/, "Linux DispatchTabCall");
 
   const handled = new Set();
-  if (verbBlocks.has("host.info")) {
+  if (hasVerbCall("host.info", "HostInfo(")) {
     if (hostInfoKeys.has("chromiumVersion") || hostInfoKeys.has("chromium")) handled.add("engine.chromiumVersion");
     if (hostInfoKeys.has("keepAlive")) handled.add("engine.keepAliveState");
   }
@@ -441,11 +443,11 @@ function extractLinuxHandledOps(routing, shared) {
   }
   if (speaksV2 && hasVerbCall("tab.op", "DispatchTabOp(")) {
     for (const op of parseIfOps(tabOpBody, "op").keys()) {
-      if (!TAB_CALL_ONLY_TAB_OPS.has(op)) handled.add(`tab.${op}`);
+      if (!isTabCallOnlyOp(op, routing)) handled.add(`tab.${op}`);
     }
     if (tabOpBody.includes("DispatchDesktopTabOp(")) {
       for (const [op, meta] of shared.tabOps) {
-        if (!TAB_CALL_ONLY_TAB_OPS.has(op) && hooksSatisfied(meta.hookReqs, hooks)) {
+        if (!isTabCallOnlyOp(op, routing) && hooksSatisfied(meta.hookReqs, hooks)) {
           handled.add(`tab.${op}`);
         }
       }
@@ -474,11 +476,10 @@ function extractWindowsHandledOps(routing, shared) {
   const hostCallBody = braceBlock(host, /void Host::Call\([^)]*\)\s*\{/, "Windows Host::Call");
   const verbBlocks = parseVerbBlocks(hostCallBody);
   const hasVerbCall = (verb, call) => verbBlocks.get(verb)?.includes(call) ?? false;
+  const hostInfoBody = braceBlock(host, /base::DictValue Host::Info\(\)\s*\{/, "Windows Host::Info");
   const hostInfoKeys = new Set([
-    ...shared.hostInfoKeys,
-    ...[...braceBlock(host, /base::DictValue Host::Info\(\)\s*\{/, "Windows Host::Info").matchAll(/result\.Set\("([^"]+)"/g)].map(
-      (m) => m[1],
-    ),
+    ...(hostInfoBody.includes("BuildHostInfo(") ? shared.hostInfoKeys : []),
+    ...[...hostInfoBody.matchAll(/result\.Set\("([^"]+)"/g)].map((m) => m[1]),
   ]);
   const callTabBody = braceBlock(host, /Host::CallTab\([^)]*\)\s*\{/, "Windows Host::CallTab");
   const callTabMethodBody = braceBlock(tabCalls, /bool CallTabMethod\([^)]*\)\s*\{/, "Windows CallTabMethod");
@@ -500,7 +501,7 @@ function extractWindowsHandledOps(routing, shared) {
   }
 
   const handled = new Set();
-  if (verbBlocks.has("host.info")) {
+  if (hasVerbCall("host.info", "Info(")) {
     if (hostInfoKeys.has("chromiumVersion") || hostInfoKeys.has("chromium")) handled.add("engine.chromiumVersion");
     if (hostInfoKeys.has("keepAlive")) handled.add("engine.keepAliveState");
   }
@@ -571,11 +572,11 @@ function extractWindowsHandledOps(routing, shared) {
     if (tabOpFn && hasVerbCall("tab.op", `${tabOpFn[1]}(`)) {
       const body = braceBlock(allWinCpp, /(?:void|bool)\s+\w*TabOp\([^)]*\)\s*\{/, "Windows TabOp");
       for (const op of parseIfOps(body, "op").keys()) {
-        if (!TAB_CALL_ONLY_TAB_OPS.has(op)) handled.add(`tab.${op}`);
+        if (!isTabCallOnlyOp(op, routing)) handled.add(`tab.${op}`);
       }
       if (body.includes("DispatchDesktopTabOp(")) {
         for (const [op, meta] of shared.tabOps) {
-          if (!TAB_CALL_ONLY_TAB_OPS.has(op) && hooksSatisfied(meta.hookReqs, hooks)) {
+          if (!isTabCallOnlyOp(op, routing) && hooksSatisfied(meta.hookReqs, hooks)) {
             handled.add(`tab.${op}`);
           }
         }

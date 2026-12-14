@@ -2,8 +2,8 @@
 """Measure Ardia's GitHub Actions usage, Blacksmith spend, step timings, and cache budget.
 
 Usage:
-  audit.py [--days 7] [--sample-pr 40] [--sample-main 15] [--json]
-  audit.py --steps <workflow.yml> [--event pull_request|push] [--limit 3]
+  audit.py [--days 7] [--sample-pr 40] [--sample-main 15] [--exclude-branch-prefix PREFIX] [--json]
+  audit.py --steps <workflow.yml> [--sha SHA | --run-id ID] [--event pull_request|push] [--limit 3]
   audit.py --caches
 """
 
@@ -17,6 +17,8 @@ import subprocess
 import sys
 
 REPO = "ardia-browser/ardia"
+REPO_CACHE_LIMIT_GB = 30.0
+CACHE_PRUNE_TARGET_GB = 6.5
 PAID_WORKFLOWS = (
     "gpui.yml",
     "linux.yml",
@@ -25,6 +27,7 @@ PAID_WORKFLOWS = (
     "mobile-core.yml",
     "release.yml",
     "engine-ci.yml",
+    "engine-seed.yml",
     "ios-release.yml",
     "android-release.yml",
 )
@@ -72,6 +75,19 @@ def normalize_job_name(name):
     return name
 
 
+def fetch_all_run_jobs(run_id):
+    jobs = []
+    page = 1
+    while True:
+        data = gh_api(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100&filter=all&page={page}")
+        batch = data.get("jobs") or []
+        jobs.extend(batch)
+        if len(jobs) >= data.get("total_count", len(jobs)) or len(batch) < 100:
+            break
+        page += 1
+    return jobs
+
+
 def daily_run_counts(days):
     now = datetime.now(timezone.utc)
     dates = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(1, days + 1)]
@@ -90,26 +106,37 @@ def daily_run_counts(days):
     return dates, counts
 
 
-def sample_organic_workflow(wf, sample_pr, sample_main):
-    runs = gh_api(f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=100")["workflow_runs"]
-    completed = [
-        r for r in runs
-        if r["status"] == "completed" and not (r.get("head_branch") or "").startswith("ci/")
-    ]
-    pr_runs = [r for r in completed if r["event"] == "pull_request"][:sample_pr]
-    main_runs = [r for r in completed if r["event"] == "push"][:sample_main]
-    other_runs = [r for r in completed if r["event"] not in ("pull_request", "push")][:15]
-    total_completed = len(completed) or 1
+def sample_workflow(wf, sample_pr, sample_main, exclude_prefix=""):
+    all_completed = []
+    eligible = []
+    for page in range(1, 4):
+        runs = gh_api(f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=100&page={page}").get("workflow_runs") or []
+        if not runs:
+            break
+        completed = [r for r in runs if r["status"] == "completed"]
+        all_completed.extend(completed)
+        if exclude_prefix:
+            eligible.extend(r for r in completed if not (r.get("head_branch") or "").startswith(exclude_prefix))
+        else:
+            eligible.extend(completed)
+        if eligible:
+            break
+    if not eligible:
+        return {"insufficient_sample": True, "eligible_fraction": 0.0, "shares": {}, "by_kind": {}}
+    eligible_fraction = len(eligible) / max(len(all_completed), 1)
+    pr_runs = [r for r in eligible if r["event"] == "pull_request"][:sample_pr]
+    main_runs = [r for r in eligible if r["event"] == "push"][:sample_main]
+    other_runs = [r for r in eligible if r["event"] not in ("pull_request", "push")][:15]
+    denom = len(eligible)
     shares = {
-        "pull_request": sum(1 for r in completed if r["event"] == "pull_request") / total_completed,
-        "push": sum(1 for r in completed if r["event"] == "push") / total_completed,
-        "other": sum(1 for r in completed if r["event"] not in ("pull_request", "push")) / total_completed,
+        "pull_request": sum(1 for r in eligible if r["event"] == "pull_request") / denom,
+        "push": sum(1 for r in eligible if r["event"] == "push") / denom,
+        "other": sum(1 for r in eligible if r["event"] not in ("pull_request", "push")) / denom,
     }
     selected = pr_runs + main_runs + other_runs
 
     def fetch(run):
-        jobs = gh_api(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-        return run, jobs
+        return run, fetch_all_run_jobs(run["id"])
 
     with ThreadPoolExecutor(max_workers=16) as pool:
         fetched = list(pool.map(fetch, selected))
@@ -125,6 +152,7 @@ def sample_organic_workflow(wf, sample_pr, sample_main):
         for run, jobs in fetched:
             if run["id"] not in ids:
                 continue
+            run_cancelled = run.get("conclusion") == "cancelled"
             for job in jobs:
                 if job["conclusion"] == "skipped":
                     continue
@@ -140,7 +168,7 @@ def sample_organic_workflow(wf, sample_pr, sample_main):
                 bucket["count"] += 1
                 bucket["mins"].append(mins)
                 bucket["secs"].append(secs)
-                if job["conclusion"] == "cancelled":
+                if run_cancelled or job["conclusion"] == "cancelled":
                     bucket["cancelled"] += mins
         total_cost = 0.0
         canc_cost = 0.0
@@ -157,6 +185,7 @@ def sample_organic_workflow(wf, sample_pr, sample_main):
                 "cancelled_cost_per_run": ccpr,
                 "fire_rate": d["count"] / n,
                 "median_secs": med,
+                "secs": list(d["secs"]),
                 "avg_mins": sum(d["mins"]) / len(d["mins"]),
             }
         by_kind[kind] = {
@@ -165,7 +194,12 @@ def sample_organic_workflow(wf, sample_pr, sample_main):
             "cancelled_cost_per_run": canc_cost,
             "jobs": job_summary,
         }
-    return shares, by_kind
+    return {
+        "insufficient_sample": False,
+        "eligible_fraction": eligible_fraction,
+        "shares": shares,
+        "by_kind": by_kind,
+    }
 
 
 def fetch_caches():
@@ -174,14 +208,49 @@ def fetch_caches():
     return usage, entries
 
 
-def run_steps(workflow, event, limit):
-    query = f"repos/{REPO}/actions/workflows/{workflow}/runs?per_page=30&status=completed"
-    if event:
-        query += f"&event={event}"
-    runs = [r for r in gh_api(query)["workflow_runs"] if r["conclusion"] == "success"][:limit]
+def resolve_full_sha(sha):
+    cleaned = sha.strip().lower()
+    if len(cleaned) == 40 and all(ch in "0123456789abcdef" for ch in cleaned):
+        return cleaned
+    try:
+        resolved = subprocess.check_output(
+            ["git", "rev-parse", "--verify", f"{cleaned}^{{commit}}"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip().lower()
+        if len(resolved) == 40:
+            return resolved
+    except Exception:
+        pass
+    return None
+
+
+def run_steps(workflow, event, limit, sha=None, run_id=None):
+    if run_id is not None:
+        runs = [gh_api(f"repos/{REPO}/actions/runs/{run_id}")]
+    else:
+        full_sha = resolve_full_sha(sha) if sha else None
+        per_page = 100 if (sha and not full_sha) else 30
+        query = f"repos/{REPO}/actions/workflows/{workflow}/runs?per_page={per_page}"
+        if event:
+            query += f"&event={event}"
+        if full_sha:
+            query += f"&head_sha={full_sha}"
+        found = gh_api(query).get("workflow_runs") or []
+        if sha:
+            if not full_sha:
+                prefix = sha.strip().lower()
+                found = [r for r in found if (r.get("head_sha") or "").lower().startswith(prefix)]
+            runs = found[:limit]
+            if not runs:
+                sys.exit(f"audit: no {workflow} runs found for commit {sha}")
+        else:
+            runs = [r for r in found if r["status"] == "completed" and r["conclusion"] == "success"][:limit]
+            if not runs:
+                sys.exit(f"audit: no completed successful {workflow} runs found")
     for run in runs:
-        jobs = gh_api(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-        print(f"\n=== {workflow} [{run['event']}] run {run['id']} ({run['head_branch']}, {run['head_sha'][:8]}) ===")
+        jobs = fetch_all_run_jobs(run["id"])
+        print(f"\n=== {workflow or run.get('name')} [{run['event']}] run {run['id']} ({run['head_branch']}, {run['head_sha'][:8]}, {run['status']}/{run.get('conclusion')}) ===")
         for job in jobs:
             if job["conclusion"] == "skipped":
                 continue
@@ -200,28 +269,49 @@ def run_steps(workflow, event, limit):
 def run_caches():
     usage, entries = fetch_caches()
     gb = usage.get("active_caches_size_in_bytes", 0) / (1024 ** 3)
-    print(f"GitHub Actions cache: {gb:.2f} GB / 10.00 GB ({usage.get('active_caches_count', 0)} entries)")
+    print(
+        f"GitHub Actions cache: {gb:.2f} GB / {REPO_CACHE_LIMIT_GB:.1f} GB repo limit "
+        f"(prune target {CACHE_PRUNE_TARGET_GB:.1f} GB, {usage.get('active_caches_count', 0)} entries)"
+    )
     for item in entries[:20]:
         mb = item["size_in_bytes"] / (1024 ** 2)
         print(f"  {mb:7.1f} MB | {item['ref']:24s} | {item['key']}")
 
 
-def run_audit(days, sample_pr, sample_main, as_json):
+def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
     dates, counts = daily_run_counts(days)
     with ThreadPoolExecutor(max_workers=len(PAID_WORKFLOWS)) as pool:
         sampled = dict(zip(
             PAID_WORKFLOWS,
-            pool.map(lambda wf: sample_organic_workflow(wf, sample_pr, sample_main), PAID_WORKFLOWS),
+            pool.map(lambda wf: sample_workflow(wf, sample_pr, sample_main, exclude_prefix), PAID_WORKFLOWS),
         ))
     usage, _ = fetch_caches()
 
     wf_monthly = {}
-    job_monthly = defaultdict(lambda: {"cost": 0.0, "pr": 0.0, "main": 0.0, "canc": 0.0, "med": 0.0, "runs_day": 0.0})
+    job_monthly = defaultdict(lambda: {
+        "cost": 0.0, "pr": 0.0, "main": 0.0, "canc": 0.0,
+        "secs": [], "pr_med": None, "main_med": None, "runs_day": 0.0,
+    })
     runner_monthly = defaultdict(float)
+    insufficient = []
 
     for wf in PAID_WORKFLOWS:
-        avg_day = sum(counts[wf].values()) / max(len(dates), 1)
-        shares, by_kind = sampled[wf]
+        raw_avg_day = sum(counts[wf].values()) / max(len(dates), 1)
+        info_wf = sampled[wf]
+        if info_wf["insufficient_sample"]:
+            if raw_avg_day > 0:
+                insufficient.append(wf)
+            wf_monthly[wf] = {
+                "avg_runs_day": round(raw_avg_day, 1),
+                "monthly_usd": None if raw_avg_day > 0 else 0.0,
+                "pr_monthly_usd": None if raw_avg_day > 0 else 0.0,
+                "main_monthly_usd": None if raw_avg_day > 0 else 0.0,
+                "cancelled_monthly_usd": None if raw_avg_day > 0 else 0.0,
+                "insufficient_sample": raw_avg_day > 0,
+            }
+            continue
+        avg_day = raw_avg_day * info_wf["eligible_fraction"]
+        shares, by_kind = info_wf["shares"], info_wf["by_kind"]
         wf_cost = 0.0
         wf_canc = 0.0
         wf_pr = 0.0
@@ -244,12 +334,13 @@ def run_audit(days, sample_pr, sample_main, as_json):
                 row["cost"] += jc
                 row["canc"] += jcc
                 row["runs_day"] += runs_day * jinfo["fire_rate"]
+                row["secs"].extend(jinfo["secs"])
                 if kind == "pull_request":
                     row["pr"] += jc
+                    row["pr_med"] = round(jinfo["median_secs"])
                 elif kind == "push":
                     row["main"] += jc
-                if jinfo["median_secs"] > row["med"]:
-                    row["med"] = jinfo["median_secs"]
+                    row["main_med"] = round(jinfo["median_secs"])
                 runner_monthly[label] += jc
         wf_monthly[wf] = {
             "avg_runs_day": round(avg_day, 1),
@@ -257,20 +348,31 @@ def run_audit(days, sample_pr, sample_main, as_json):
             "pr_monthly_usd": round(wf_pr, 2),
             "main_monthly_usd": round(wf_main, 2),
             "cancelled_monthly_usd": round(wf_canc, 2),
+            "insufficient_sample": False,
         }
 
-    total_mo = sum(v["monthly_usd"] for v in wf_monthly.values())
-    total_canc = sum(v["cancelled_monthly_usd"] for v in wf_monthly.values())
+    total_mo = sum(v["monthly_usd"] or 0.0 for v in wf_monthly.values())
+    total_canc = sum(v["cancelled_monthly_usd"] or 0.0 for v in wf_monthly.values())
     cache_gb = usage.get("active_caches_size_in_bytes", 0) / (1024 ** 3)
+
+    def combined_median(secs):
+        if not secs:
+            return 0
+        ordered = sorted(secs)
+        return round(ordered[len(ordered) // 2])
 
     if as_json:
         payload = {
             "window_days": days,
             "dates": list(reversed(dates)),
+            "exclude_branch_prefix": exclude_prefix or None,
+            "insufficient_sample_workflows": insufficient,
             "total_monthly_usd": round(total_mo, 2),
             "net_monthly_usd": round(max(0.0, total_mo - 12.0), 2),
             "cancelled_monthly_usd": round(total_canc, 2),
             "github_cache_gb": round(cache_gb, 2),
+            "github_cache_limit_gb": REPO_CACHE_LIMIT_GB,
+            "github_cache_prune_target_gb": CACHE_PRUNE_TARGET_GB,
             "workflows": wf_monthly,
             "runners": {k: round(v, 2) for k, v in sorted(runner_monthly.items(), key=lambda x: -x[1])},
             "jobs": [
@@ -279,7 +381,9 @@ def run_audit(days, sample_pr, sample_main, as_json):
                     "job": jname,
                     "runner": label,
                     "runs_per_day": round(d["runs_day"], 1),
-                    "median_secs": round(d["med"]),
+                    "median_secs": combined_median(d["secs"]),
+                    "pr_median_secs": d["pr_med"],
+                    "main_median_secs": d["main_med"],
                     "monthly_usd": round(d["cost"], 2),
                     "pr_monthly_usd": round(d["pr"], 2),
                     "main_monthly_usd": round(d["main"], 2),
@@ -294,9 +398,17 @@ def run_audit(days, sample_pr, sample_main, as_json):
     print(f"=== ARDIA CI AUDIT ({days}-day exact UTC run counts) ===")
     print(f"  Estimated gross spend: ${total_mo:,.2f}/mo (${total_mo / 30:,.2f}/day) | net after $12 tier: ${max(0.0, total_mo - 12):,.2f}/mo")
     print(f"  Cancelled-run waste:   ${total_canc:,.2f}/mo ({100 * total_canc / max(total_mo, 0.01):.1f}%)")
-    print(f"  GitHub 10 GB cache:    {cache_gb:.2f} GB ({usage.get('active_caches_count', 0)} entries)")
+    print(
+        f"  GitHub repo cache:     {cache_gb:.2f} GB / {REPO_CACHE_LIMIT_GB:.1f} GB "
+        f"(prune target {CACHE_PRUNE_TARGET_GB:.1f} GB, {usage.get('active_caches_count', 0)} entries)"
+    )
+    if insufficient:
+        print(f"  Insufficient sample:   {', '.join(insufficient)} (excluded by prefix '{exclude_prefix}')")
     print("\n=== BY WORKFLOW ===")
-    for wf, v in sorted(wf_monthly.items(), key=lambda x: -x[1]["monthly_usd"]):
+    for wf, v in sorted(wf_monthly.items(), key=lambda x: -(x[1]["monthly_usd"] or 0.0)):
+        if v["insufficient_sample"]:
+            print(f"  {wf:20s} insufficient sample | {v['avg_runs_day']:5.1f} runs/d")
+            continue
         print(
             f"  {wf:20s} ${v['monthly_usd']:8.2f}/mo | {v['avg_runs_day']:5.1f} runs/d | "
             f"PR=${v['pr_monthly_usd']:7.2f} main=${v['main_monthly_usd']:7.2f} canc=${v['cancelled_monthly_usd']:6.2f}"
@@ -306,9 +418,10 @@ def run_audit(days, sample_pr, sample_main, as_json):
         print(f"  {label:34s} ${cost:8.2f}/mo | rate=${RATES.get(label, 0.032):.3f}/min")
     print("\n=== TOP 20 JOBS ===")
     for (wf, jname, label), d in sorted(job_monthly.items(), key=lambda x: -x[1]["cost"])[:20]:
+        med = combined_median(d["secs"])
         print(
             f"  ${d['cost']:7.2f}/mo | {wf:15s} | {label:32s} | {d['runs_day']:5.1f}/d | "
-            f"med={d['med']:4.0f}s | canc=${d['canc']:6.2f} | {jname}"
+            f"med={med:4.0f}s | canc=${d['canc']:6.2f} | {jname}"
         )
 
 
@@ -317,18 +430,21 @@ def main():
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--sample-pr", type=int, default=40)
     parser.add_argument("--sample-main", type=int, default=15)
+    parser.add_argument("--exclude-branch-prefix", default="")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--steps", metavar="WORKFLOW")
+    parser.add_argument("--sha")
+    parser.add_argument("--run-id", type=int)
     parser.add_argument("--event", choices=("pull_request", "push", "workflow_dispatch"))
     parser.add_argument("--limit", type=int, default=3)
     parser.add_argument("--caches", action="store_true")
     args = parser.parse_args()
     if args.caches:
         run_caches()
-    elif args.steps:
-        run_steps(args.steps, args.event, args.limit)
+    elif args.steps or args.run_id is not None:
+        run_steps(args.steps, args.event, args.limit, sha=args.sha, run_id=args.run_id)
     else:
-        run_audit(args.days, args.sample_pr, args.sample_main, args.json)
+        run_audit(args.days, args.sample_pr, args.sample_main, args.exclude_branch_prefix, args.json)
 
 
 if __name__ == "__main__":

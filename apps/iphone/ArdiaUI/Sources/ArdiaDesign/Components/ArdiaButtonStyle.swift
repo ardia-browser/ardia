@@ -70,14 +70,12 @@ private struct ArdiaButtonBody: View {
       .textRole(.label)
       .lineLimit(1)
       .foregroundStyle(kind.ink.style)
-      .opacity(presentation.labelOpacity)
+      .loadingConcealed(presentation)
       .overlay {
-        LoadingIndicator(presentation.indicator)
-          .foregroundStyle(kind.ink.style)
-          .tint(kind.ink.color)
+        LoadingIndicator(presentation.indicator, tint: kind.ink.color)
           .accessibilityHidden(true)
       }
-      .padding(.horizontal, Spacing.medium)
+      .padding(.horizontal, fullWidth ? Spacing.tight : Spacing.medium)
       .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: HitTarget.minimum)
       .background {
         if let fill = kind.fill {

@@ -42,12 +42,14 @@ public struct DesignSystemGallery: View {
   @State private var appearance = GalleryAppearance.system
   @State private var preset = SpacePreset.plum
   @State private var clarity = GlassClarity.standard.value
+  @Environment(\.colorScheme) private var systemScheme
 
   public init(section: GallerySection = .foundations) {
     _section = State(initialValue: section)
   }
 
   public var body: some View {
+    let scheme = appearance.scheme ?? systemScheme
     ScrollView {
       VStack(alignment: .leading, spacing: Spacing.large) {
         controls
@@ -61,8 +63,11 @@ public struct DesignSystemGallery: View {
       .padding(.vertical, Spacing.large)
     }
     .background(ColorRoles.groupedCanvasSurface.style)
+    .environment(\.colorScheme, scheme)
+    #if os(iOS)
+    .toolbarColorScheme(scheme, for: .navigationBar)
+    #endif
     .navigationTitle("Design System")
-    .preferredColorScheme(appearance.scheme)
     .accessibilityIdentifier("design-system-gallery")
   }
 

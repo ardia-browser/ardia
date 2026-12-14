@@ -35,9 +35,11 @@ extension EnvironmentValues {
 
 public struct LoadingIndicator: View {
   let indicator: LoadingPresentation.Indicator
+  let tint: Color
 
-  public init(_ indicator: LoadingPresentation.Indicator) {
+  public init(_ indicator: LoadingPresentation.Indicator, tint: Color = .primary) {
     self.indicator = indicator
+    self.tint = tint
   }
 
   public var body: some View {
@@ -48,10 +50,11 @@ public struct LoadingIndicator: View {
       ProgressView()
         .progressViewStyle(.circular)
         .controlSize(.small)
-        .tint(.primary)
+        .tint(tint)
     case .still:
       Image(systemName: "ellipsis")
         .textRole(.label)
+        .foregroundStyle(tint)
     }
   }
 }
@@ -75,7 +78,7 @@ private struct LoadingLabel: ViewModifier {
   func body(content: Content) -> some View {
     let presentation = LoadingPresentation(isLoading: isLoading, reduceMotion: reduceMotion)
     content
-      .opacity(presentation.labelOpacity)
+      .loadingConcealed(presentation)
       .overlay {
         LoadingIndicator(presentation.indicator)
           .accessibilityHidden(true)
@@ -84,6 +87,14 @@ private struct LoadingLabel: ViewModifier {
 }
 
 extension View {
+  func loadingConcealed(_ presentation: LoadingPresentation) -> some View {
+    mask {
+      Rectangle()
+        .opacity(presentation.labelOpacity)
+        .padding(-Spacing.tight)
+    }
+  }
+
   public func loading(_ isLoading: Bool) -> some View {
     modifier(LoadingModifier(isLoading: isLoading))
   }

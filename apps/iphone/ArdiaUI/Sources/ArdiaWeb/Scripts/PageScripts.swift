@@ -15,6 +15,9 @@ nonisolated public enum PageScripts {
     };
     let last = 0;
     const heard = new WeakSet();
+    const floating = (element) => {
+      try { return element.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === element; } catch (error) { return false; }
+    };
     const report = (element, state, force) => {
       if (!element.muted && element.volume > 0) { heard.add(element); }
       if (!heard.has(element)) { return; }
@@ -29,7 +32,8 @@ nonisolated public enum PageScripts {
         duration: Number.isFinite(element.duration) ? element.duration : 0,
         position: Number.isFinite(element.currentTime) ? element.currentTime : 0,
         rate: Number.isFinite(element.playbackRate) ? element.playbackRate : 1,
-        video: element instanceof HTMLVideoElement
+        video: element instanceof HTMLVideoElement,
+        pip: floating(element)
       });
     };
     const listen = (type, state, force) => document.addEventListener(type, (event) => {
@@ -41,6 +45,9 @@ nonisolated public enum PageScripts {
     listen('pause', 'paused', true);
     listen('ended', 'ended', true);
     listen('volumechange', null, true);
+    listen('webkitpresentationmodechanged', null, true);
+    listen('enterpictureinpicture', null, true);
+    listen('leavepictureinpicture', null, true);
     listen('timeupdate', null, false);
   })();
   """#
@@ -52,12 +59,28 @@ nonisolated public enum PageScripts {
     case .pause: "element.pause();"
     case .skipBack: "element.currentTime = Math.max(0, element.currentTime - \(skip));"
     case .skipForward: "element.currentTime = Math.min(element.duration || Infinity, element.currentTime + \(skip));"
-    case .pictureInPicture: "if (element.webkitSupportsPresentationMode && element.webkitSupportsPresentationMode('picture-in-picture')) { element.webkitSetPresentationMode(element.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture'); }"
+    case .pictureInPicture: "if (floating(element)) { leave(); } else { enter(); }"
     }
     return """
+    const floating = (one) => one.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === one;
     const elements = Array.from(document.querySelectorAll('video, audio'));
-    const element = elements.find((candidate) => !candidate.paused) || elements[0];
+    const pool = \(command.needsVideo) ? elements.filter((one) => one instanceof HTMLVideoElement) : elements;
+    const element = pool.find(floating) || pool.find((one) => !one.paused) || pool[0];
     if (!element) { return false; }
+    const enter = () => {
+      if (typeof element.webkitSupportsPresentationMode === 'function' && element.webkitSupportsPresentationMode('picture-in-picture')) {
+        element.webkitSetPresentationMode('picture-in-picture');
+      } else if (typeof element.requestPictureInPicture === 'function') {
+        element.requestPictureInPicture().catch(() => {});
+      }
+    };
+    const leave = () => {
+      if (element.webkitPresentationMode === 'picture-in-picture') {
+        element.webkitSetPresentationMode('inline');
+      } else if (document.pictureInPictureElement === element && typeof document.exitPictureInPicture === 'function') {
+        document.exitPictureInPicture().catch(() => {});
+      }
+    };
     \(action)
     return true;
     """

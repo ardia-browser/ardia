@@ -40,6 +40,10 @@ public final class WebSession {
     didSet { tabs.values.forEach { $0.webView?.overrideUserInterfaceStyle = pageStyle } }
   }
   @ObservationIgnored private var warming: Task<Void, Never>?
+  @ObservationIgnored public var mediaPreferences = MediaPreferences() {
+    didSet { if mediaPreferences != oldValue { nowPlaying?.update() } }
+  }
+  @ObservationIgnored private var pictureInPictureReturn = PictureInPictureReturn()
   #if canImport(ActivityKit)
   @ObservationIgnored private let liveActivities = DownloadLiveActivities()
   #endif
@@ -139,8 +143,8 @@ public final class WebSession {
   }
 
   public func didReceiveMemoryWarning() {
-    let playing = playingTab?.id
-    for tab in tabs.values where tab.id != liveTabID && tab.id != playing && tab.webView != nil {
+    let kept = mediaKeptTabIDs
+    for tab in tabs.values where tab.id != liveTabID && !kept.contains(tab.id) && tab.webView != nil {
       tab.unload()
     }
     warming?.cancel()
@@ -148,7 +152,31 @@ public final class WebSession {
     snapshots.trimMemory(keeping: Set([liveTabID].compactMap(\.self)))
   }
 
+  public func sceneWillResignActive() {
+    pictureInPictureReturn.resignedActive()
+  }
+
+  public func sceneDidBecomeActive() {
+    guard let id = pictureInPictureReturn.becameActive(at: ProcessInfo.processInfo.systemUptime) else { return }
+    returnToTab(id)
+  }
+
+  func pictureInPictureEnded(_ tab: WebTab, stillPlaying: Bool) {
+    guard let id = pictureInPictureReturn.ended(tab.id, stillPlaying: stillPlaying, at: ProcessInfo.processInfo.systemUptime) else { return }
+    returnToTab(id)
+  }
+
+  private func returnToTab(_ id: String) {
+    guard let model, tabs[id] != nil, model.selectedTab?.id != id else { return }
+    model.selectTab(id: id)
+  }
+
   public func sceneDidEnterBackground() {
+    if !mediaPreferences.keepsPlaying {
+      for tab in tabs.values where tab.state.media?.state == .playing && tab.state.media?.inPictureInPicture != true {
+        tab.send(.pause)
+      }
+    }
     for tab in tabs.values { tab.saveState() }
     liveTab?.captureSnapshot()
     let sessions = sessions
@@ -213,8 +241,12 @@ public final class WebSession {
     downloads.forgetPrivate()
   }
 
+  private var mediaKeptTabIDs: Set<String> {
+    Set(tabs.values.filter { $0.state.media?.state == .playing || $0.state.media?.inPictureInPicture == true }.map(\.id))
+  }
+
   private func enforceLoadedLimit() {
-    let kept = Set([liveTabID, playingTab?.id].compactMap(\.self))
+    let kept = mediaKeptTabIDs.union([liveTabID].compactMap(\.self))
     let loaded = tabs.values.filter { $0.webView != nil && !kept.contains($0.id) }.sorted { $0.lastShown < $1.lastShown }
     let excess = loaded.count - (Self.loadedLimit - kept.count)
     guard excess > 0 else { return }

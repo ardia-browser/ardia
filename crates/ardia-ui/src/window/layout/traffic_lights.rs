@@ -25,7 +25,11 @@ pub(super) fn placement(
 }
 
 pub(super) fn sidebar_row(arc: bool, field: bool, width: f32, frame: WindowFrame) -> f32 {
-    if field
+    let nav_row = field
+        || (arc
+            && ardia_theme::theme_look::address_field_bottom()
+            && !ardia_theme::theme_look::hides("navButtons"));
+    if nav_row
         && !frame.full_screen
         && platform() == Platform::Mac
         && crate::sidebar::header::needs_lights_row(width)

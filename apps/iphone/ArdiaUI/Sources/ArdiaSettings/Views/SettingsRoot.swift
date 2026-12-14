@@ -42,11 +42,12 @@ public struct SettingsRoot: View {
             SettingsHome(services: services)
           }
         }
-        .toolbar { doneButton }
+        .toolbar { closeButton }
         .navigationDestination(for: SettingsPage.self) { page in
           SettingsPageView(page: page, services: services, path: $path)
         }
       }
+      .presentationDetents([.large])
       .environment(\.settingsActions, SettingsActions(services: services, model: model))
     }
   }
@@ -55,15 +56,6 @@ public struct SettingsRoot: View {
     ToolbarItem(placement: .topBarTrailing) {
       Button(role: .close) { model.send(.dismissSheet) }
     }
-  }
-
-  private var doneButton: some ToolbarContent {
-    ToolbarItem(placement: .confirmationAction) {
-      Button(String(localized: "Done")) { model.send(.dismissSheet) }
-        .fontWeight(.semibold)
-        .tint(SemanticColor.accent.color)
-    }
-    .sharedBackgroundVisibility(.hidden)
   }
 }
 

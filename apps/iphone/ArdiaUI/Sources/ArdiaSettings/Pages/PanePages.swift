@@ -30,8 +30,6 @@ struct GeneralPage: View {
         }
         .pickerStyle(.menu)
         .tint(.secondary)
-      } footer: {
-        Text(SettingsCopy.linksFooter)
       }
       Section {
         NavigationLink(SettingsPage.notifications.title, value: SettingsPage.notifications)
@@ -199,7 +197,7 @@ struct ExperimentalPage: View {
         Section {
           Toggle(String(localized: "Pinch to Summarize"), isOn: services.binding(.pageSummaries))
         } footer: {
-          Text("Pinch in on a page for a short summary, written on this iPhone.")
+          Text("Summaries are written on this iPhone.")
         }
       }
     }

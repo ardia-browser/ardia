@@ -191,32 +191,32 @@ struct FilterListsPage: View {
 
   var body: some View {
     Form {
-      SettingsHeroView(title: SettingsPage.filterLists.title, subtitle: StatusLine(SettingsCopy.filterSummary(services.filterLists)), systemImage: "shield.lefthalf.filled", tint: SettingsTint.teal) { EmptyView() }
-      Section {
-        BusyButton(title: String(localized: "Update Now"), busyTitle: String(localized: "Updating Lists…"), isBusy: services.isBusy.contains(.updatingLists)) { actions.run(.updateLists) }
-      } footer: {
-        Text("Lists you add update when you tap Update Now.")
-      }
       ForEach(groups, id: \.self) { group in
         Section(group) {
           ForEach(services.filterLists.filter { $0.group == group }) { list in
+            let value = SettingsCopy.filterListValue(list)
             NavigationLink(value: SettingsPage.filterList(list.id)) {
-              Toggle(isOn: Binding(get: { list.isOn }, set: { actions.run(.setList(id: list.id, on: $0)) })) {
-                DescriptionLabel(title: list.title, detail: facts(list))
+              LabeledContent(list.title) {
+                Text(value.text)
+                  .foregroundStyle(value.isWarning ? AnyShapeStyle(ColorRoles.warningInk.style) : AnyShapeStyle(.secondary))
+                  .contentTransition(.opacity)
               }
             }
           }
         }
       }
       Section {
+        BusyButton(title: String(localized: "Update Lists"), busyTitle: String(localized: "Updating Lists…"), isBusy: services.isBusy.contains(.updatingLists)) { actions.run(.updateLists) }
         Button(String(localized: "Add a List…")) { adding = true }
         NavigationLink(value: SettingsPage.myFilters) {
           LabeledContent(String(localized: "My Filters"), value: SettingsCopy.myFiltersValue(services.myFilters))
         }
+      }
+      Section {
         Button(String(localized: "Restore Defaults…"), role: .destructive) { restoring = true }
       }
     }
-    .settingsChrome(SettingsPage.filterLists.title, hero: true)
+    .settingsChrome(SettingsPage.filterLists.title)
     .refreshable { _ = await actions.runAndWait(.updateLists) }
     .confirmationDialog(String(localized: "Restore Default Filter Lists?"), isPresented: $restoring, titleVisibility: .visible) {
       Button(String(localized: "Restore Defaults"), role: .destructive) { actions.run(.restoreDefaultLists) }
@@ -224,14 +224,6 @@ struct FilterListsPage: View {
       Text(SettingsCopy.restoreListsMessage(customCount: services.filterLists.filter(\.isCustom).count))
     }
     .sheet(isPresented: $adding) { AddListSheet(services: services) }
-  }
-
-  private func facts(_ list: FilterListRow) -> String {
-    switch list.status {
-    case .updating: String(localized: "Updating…")
-    case .failed(let reason): reason
-    case .ready: list.rules == 1 ? String(localized: "1 rule") : String(localized: "\(list.rules.formatted()) rules")
-    }
   }
 }
 
@@ -329,8 +321,6 @@ struct FilterListPage: View {
         Form {
           Section {
             Toggle(String(localized: "Use This List"), isOn: Binding(get: { list.isOn }, set: { actions.run(.setList(id: list.id, on: $0)) }))
-          } footer: {
-            if list.isDefault { Text("On by default in uBlock Origin.") }
           }
           if case .failed(let reason) = list.status {
             Section {
@@ -341,9 +331,7 @@ struct FilterListPage: View {
           Section {
             LabeledContent(String(localized: "Last Updated"), value: list.lastUpdated ?? String(localized: "Never"))
             LabeledContent(String(localized: "Rules"), value: list.rules.formatted())
-            if list.skipped > 0 { LabeledContent(String(localized: "Skipped"), value: list.skipped.formatted()) }
-          } footer: {
-            if list.skipped > 0 { Text("Some rules need features Safari can’t run.") }
+            if list.skipped > 0 { LabeledContent(String(localized: "Unsupported Rules"), value: list.skipped.formatted()) }
           }
           Section(String(localized: "Source")) {
             Text(list.source).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
@@ -463,9 +451,11 @@ struct ClearDataPage: View {
       } header: {
         Text("Clear")
       } footer: {
-        Text(ClearDataCopy.footer(choice, range: range, syncs: services.sync.isEnabled))
-          .contentTransition(.opacity)
-          .animation(Motion.fade, value: choice)
+        if let footer = ClearDataCopy.footer(choice, range: range, syncs: services.sync.isEnabled) {
+          Text(footer)
+            .contentTransition(.opacity)
+            .animation(Motion.fade, value: choice)
+        }
       }
       Section {
         BusyButton(title: String(localized: "Clear Data…"), busyTitle: nil, isBusy: services.isBusy.contains(.clearing), role: .destructive) { confirming = true }

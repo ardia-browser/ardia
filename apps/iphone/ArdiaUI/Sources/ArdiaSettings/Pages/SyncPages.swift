@@ -33,7 +33,7 @@ struct SyncPage: View {
         } header: {
           Text("Passwords Are Still on This iPhone")
         } footer: {
-          Text("Ardia couldn’t remove your Mac’s passwords from this iPhone. Try again to remove them.")
+          Text("Ardia couldn’t remove them. Try again.")
         }
       }
       if off { whatYouGet }
@@ -41,8 +41,6 @@ struct SyncPage: View {
       case .folder:
         Section {
           Button(String(localized: "Choose Folder…")) { actions.run(.chooseFolder) }
-        } footer: {
-          Text("Choose the Ardia Sync folder again.")
         }
       case .phrase:
         Section {
@@ -71,9 +69,9 @@ struct SyncPage: View {
       feature("paperplane.fill", String(localized: "Send Tabs Both Ways"))
       feature("clock.arrow.circlepath", String(localized: "History and Bookmarks"))
     } header: {
-      Text("What You Get")
+      Text("What Syncs")
     } footer: {
-      Text("End-to-end encrypted, in your own iCloud Drive.")
+      Text(SettingsCopy.syncEncryption)
     }
   }
 
@@ -127,8 +125,6 @@ struct SyncPage: View {
       .onSubmit(saveName)
     } header: {
       Text("This iPhone’s Name")
-    } footer: {
-      Text("Shown on your Mac.")
     }
     Section {
       LabeledContent(String(localized: "Folder"), value: sync.folderName ?? String(localized: "Ardia Sync"))
@@ -136,17 +132,15 @@ struct SyncPage: View {
     } header: {
       Text("Sync Folder")
     } footer: {
-      Text("Encrypted so only your devices can read it.")
+      Text(SettingsCopy.syncEncryption)
     }
     Section {
       BusyButton(title: String(localized: "Stop Syncing…"), busyTitle: nil, isBusy: services.isBusy.contains(.stopping), role: .destructive) { confirmingStop = true }
         .confirmationDialog(String(localized: "Stop Syncing This Device?"), isPresented: $confirmingStop, titleVisibility: .visible) {
           Button(String(localized: "Stop Syncing"), role: .destructive) { actions.run(.stopSyncing) }
         } message: {
-          Text("To sync again, you’ll need your Mac’s code or your recovery phrase.")
+          Text("Tabs stay on this iPhone. To sync again, you’ll need your Mac’s code or your recovery phrase.")
         }
-    } footer: {
-      Text("This iPhone stops syncing. Its tabs stay here.")
     }
   }
 

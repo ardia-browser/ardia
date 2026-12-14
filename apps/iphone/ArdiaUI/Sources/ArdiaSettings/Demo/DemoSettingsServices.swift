@@ -3,7 +3,7 @@ import Observation
 
 @Observable
 public final class DemoSettingsServices: SettingsServices {
-  public var offers = SettingsOffers()
+  public var offers = SettingsOffers(pinchToSummarize: true)
   public var sync = SyncSummary.off
   public var connect = ConnectProgress()
   public var scanner = ScannerState.scanning
@@ -115,7 +115,7 @@ public final class DemoSettingsServices: SettingsServices {
     let studio = SyncDeviceRow(id: "studio", name: "Mac Studio", kind: .desktop, lastSeen: String(localized: "3 hr. ago"))
     switch name {
     case "connected", "passwords":
-      services.sync = SyncSummary(isEnabled: true, statusText: String(localized: "Synced Just Now"), deviceName: "Luke’s iPhone", folderName: "Ardia Sync", devices: [mac, studio])
+      services.sync = SyncSummary(isEnabled: true, statusText: String(localized: "Synced Just Now"), deviceName: "iPhone", folderName: "Ardia Sync", devices: [mac, studio])
       services.passwords = PasswordsState(enabled: name == "passwords", count: 214, neverSaved: 3)
       services.syncedEngine = nil
     case "folder":
@@ -130,7 +130,7 @@ public final class DemoSettingsServices: SettingsServices {
     case "notificationsOff":
       services.notifications = NotificationsState(access: .denied)
     case "nosync":
-      services.offers = SettingsOffers(sync: false, passwords: false)
+      services.offers = SettingsOffers(sync: false, passwords: false, pinchToSummarize: true)
     default: break
     }
     return services

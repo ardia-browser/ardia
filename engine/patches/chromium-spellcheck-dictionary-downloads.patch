@@ -1,0 +1,34 @@
+SPDX-License-Identifier: GPL-3.0-only
+Changes code from Helium's helium/core/reenable-spellcheck-downloads.patch (GPL-3.0, The Helium Authors).
+
+Helium routes Hunspell .bdic dictionary downloads through helium::GetSpellcheckURL, gated on ShouldAccessServices.
+Ardia keeps Helium services disabled for good (chromium-helium-branding.patch), so every dictionary URL became the
+unresolvable services-disabled.qjz9zk placeholder and spell check downloads always failed on Linux and for
+non-OS-dictionary languages on Windows. Gate dictionary downloads on Chromium's browser.enable_spellchecking pref
+instead and fetch dictionaries from Chromium's own redirector.gvt1.com/edgedl/chrome/dict/ server. Linux and
+Windows only (macOS uses AppKit).
+
+--- a/components/helium_services/helium_services_helpers.cc
++++ b/components/helium_services/helium_services_helpers.cc
+@@ -87,8 +87,10 @@
+ }
+ 
+ bool ShouldAccessDictionaryService(const PrefService& prefs) {
+-    return ShouldAccessServices(prefs) &&
+-            prefs.GetBoolean(prefs::kHeliumSpellcheckEnabled);
++    const PrefService::Preference* enabled =
++        prefs.FindPreference("browser.enable_spellchecking");
++    return enabled && enabled->GetValue() &&
++           enabled->GetValue()->GetIfBool().value_or(false);
+ }
+ 
+ bool ShouldFetchBangs(const PrefService& prefs) {
+@@ -138,7 +140,7 @@
+         return GetDummyURL();
+     }
+ 
+-    return GetServicesBaseURL(prefs).Resolve("/dict/");
++    return GURL("https://redirector.gvt1.com/edgedl/chrome/dict/");
+ }
+ 
+ GURL GetBrowserUpdateURL(const PrefService& prefs) {

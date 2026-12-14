@@ -1,6 +1,7 @@
 use crate::content::held_viewport::HeldPageSpans;
 use crate::window::caption_buttons::WindowFrame;
 use ardia_state::model::EffectiveLayout;
+use ardia_state::shortcuts::Platform;
 use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
 
 pub use ardia_theme::layout::DEFAULT_WINDOW_CORNER_RADIUS as WINDOW_CORNER_RADIUS;
@@ -230,6 +231,18 @@ impl ChromeLayout {
         })
     }
 
+    pub fn lights_in_toolbar(&self) -> bool {
+        self.lights.is_some() && toolbar_owns_lights(self.trailing, self.layout)
+    }
+
+    pub fn toolbar_lights_inset(&self) -> f32 {
+        if self.lights_in_toolbar() {
+            (crate::sidebar::header::mac_lights_end() - self.card.x).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     pub fn sidebar_shows_address(&self) -> bool {
         self.layout == EffectiveLayout::ArcSidebar
     }
@@ -364,6 +377,12 @@ pub fn chrome_layout(input: LayoutInput) -> ChromeLayout {
     out
 }
 
+fn toolbar_owns_lights(trailing: bool, layout: EffectiveLayout) -> bool {
+    trailing
+        && layout == EffectiveLayout::Sidebar
+        && crate::window::caption_buttons::platform() == Platform::Mac
+}
+
 fn docked_layout(input: LayoutInput) -> ChromeLayout {
     let width = input.width.max(1.0);
     let height = input.height.max(1.0);
@@ -380,7 +399,15 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         full_screen: input.full_screen,
         titled_by_desktop: input.titled_by_desktop,
     };
-    let caption_row = caption_row_height(arc, window_frame);
+    let caption_row = if sidebar_field
+        && !input.full_screen
+        && crate::window::caption_buttons::platform() == Platform::Mac
+        && crate::sidebar::header::needs_lights_row(sidebar_width)
+    {
+        crate::window::caption_buttons::CAPTION_ROW_HEIGHT
+    } else {
+        caption_row_height(arc, window_frame)
+    };
     let header = if arc {
         sidebar::HEADER + caption_row
     } else {
@@ -514,7 +541,13 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         });
     let reachable_spot =
         light_spot.filter(|spot| spot[0] > -lights::REACH && spot[0] < width + lights::REACH);
-    let visible_lights = reachable_spot.filter(|_| !input.full_screen);
+    let visible_lights = if input.full_screen {
+        None
+    } else if toolbar_owns_lights(input.trailing, input.layout) {
+        Some(lights_center)
+    } else {
+        reachable_spot
+    };
     let on_screen_spot = reachable_spot.filter(|spot| {
         crate::window::caption_buttons::controls_on_screen(
             *spot,
@@ -1024,12 +1057,12 @@ mod tests {
         assert_eq!(layout.card.x, 9.0);
         assert_eq!(layout.card.right(), 1512.0 - 190.0);
         assert_eq!(layout.sidebar.map(|s| s.x), Some(1322.0));
-        assert_eq!(layout.lights, Some([1322.0 + 25.0, 30.0]));
+        assert_eq!(layout.controls, Some([1322.0 + 25.0, 30.0]));
         trailing.dock = 0.5;
         let sliding = chrome_layout(trailing);
         let sidebar = sliding.sidebar.expect("half docked");
         assert_eq!(sidebar.x, 1322.0 + 95.0);
-        assert_eq!(sliding.lights, Some([sidebar.x + 25.0, 30.0]));
+        assert_eq!(sliding.controls, Some([sidebar.x + 25.0, 30.0]));
     }
 
     #[test]

@@ -21,14 +21,19 @@ public final class SystemIntegration {
   let router: IntentRouter
   let spotlight: SpotlightTabIndexer?
   private let voiceAvailable: () -> Bool
+  private let unlocked: @MainActor () -> Bool
   private(set) var catalog: BookmarkCatalog?
   private var bookmarkIndexer: SpotlightBookmarkIndexer?
   private let indexesSpotlight: Bool
   private let indexed: () -> Void
   private var donations: Task<Void, Never>?
 
-  init(model: AppModel, signer: AppLinkSigner, indexesSpotlight: Bool, tabsIndexed: @escaping () -> Void) {
+  init(
+    model: AppModel, signer: AppLinkSigner, indexesSpotlight: Bool, tabsIndexed: @escaping () -> Void,
+    unlocked: @escaping @MainActor () -> Bool = SystemIntegration.isDeviceUnlocked
+  ) {
     self.signer = signer
+    self.unlocked = unlocked
     self.model = model
     self.indexesSpotlight = indexesSpotlight
     indexed = tabsIndexed
@@ -50,10 +55,20 @@ public final class SystemIntegration {
     current = integration
     let router = integration.router
     let icons = integration.icons
-    SystemLinkCenter.shared.install(handler: router.route, tabs: tabFeed(model))
+    SystemLinkCenter.shared.install(handler: router.route, tabs: tabFeed(model), unlocked: integration.unlocked)
     SystemLinkCenter.shared.installIcons { icons.icon(for: $0) }
     integration.donateTabSwitches()
     return integration
+  }
+
+  public var revealsBrowsingData: Bool { unlocked() }
+
+  public static func isDeviceUnlocked() -> Bool {
+    #if os(iOS)
+      UIApplication.shared.isProtectedDataAvailable
+    #else
+      true
+    #endif
   }
 
   static func tabFeed(_ model: AppModel) -> () -> [IntentTab] {

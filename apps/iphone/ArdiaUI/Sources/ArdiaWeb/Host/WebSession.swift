@@ -419,7 +419,7 @@ extension WebSession {
     let vault = loginVault
     Task { [weak self] in
       let saved = await vault.save(origin: pending.origin, username: pending.username, password: pending.password)
-      if saved { self?.haptics?.play(.success) } else { self?.model?.toasts.show(Toast(key: "password-save-failed", title: "Ardia couldn’t save this password.", tone: .warning, outcome: .error)) }
+      if saved { self?.haptics?.play(.success) } else { self?.model?.toasts.show(Toast(key: "password-save-failed", title: "Password Not Saved", tone: .warning, outcome: .error)) }
     }
   }
 

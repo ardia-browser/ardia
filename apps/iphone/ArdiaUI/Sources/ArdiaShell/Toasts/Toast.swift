@@ -77,7 +77,7 @@ extension Toast {
   }
 
   public static func unsavedChanges() -> Toast {
-    Toast(key: "unsaved", title: "Your latest tab changes aren’t saved yet. Ardia keeps trying.", tone: .warning, length: .long, outcome: .warning)
+    Toast(key: "unsaved", title: "Changes Not Saved", tone: .warning, length: .long, outcome: .warning)
   }
 
   public static func noOpenTabs() -> Toast {
@@ -89,6 +89,6 @@ extension Toast {
   }
 
   public static func downloadFailed(file: String, detail: String) -> Toast {
-    Toast(key: "download-failed:" + file, title: "Couldn’t download \(file)", detail: detail, tone: .warning, length: .long, outcome: .error)
+    Toast(key: "download-failed:" + file, title: "Download Failed", detail: detail.isEmpty ? nil : detail, tone: .warning, length: .long, outcome: .error)
   }
 }

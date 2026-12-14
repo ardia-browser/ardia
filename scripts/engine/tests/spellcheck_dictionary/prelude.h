@@ -273,8 +273,27 @@ struct BrowserContext {
   PrefService* prefs = nullptr;
   bool online = true;
   bool defer_disk_check = false;
+  bool defer_downloads = false;
   std::set<std::string> disk_files;
   std::vector<std::string> downloads;
+  std::vector<std::function<void()>> pending_disk_checks;
+  std::vector<std::function<void()>> pending_downloads;
+
+  void RunPendingDiskChecks() {
+    auto callbacks = std::move(pending_disk_checks);
+    pending_disk_checks.clear();
+    for (auto& callback : callbacks) {
+      callback();
+    }
+  }
+
+  void RunPendingDownloads() {
+    auto callbacks = std::move(pending_downloads);
+    pending_downloads.clear();
+    for (auto& callback : callbacks) {
+      callback();
+    }
+  }
 };
 
 }

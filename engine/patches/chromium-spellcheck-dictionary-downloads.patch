@@ -6,7 +6,8 @@ Ardia keeps Helium services disabled for good (chromium-helium-branding.patch), 
 unresolvable services-disabled.qjz9zk placeholder and spell check downloads always failed on Linux and for
 non-OS-dictionary languages on Windows. Gate dictionary downloads on Chromium's browser.enable_spellchecking pref
 instead and fetch dictionaries from Chromium's own redirector.gvt1.com/edgedl/chrome/dict/ server. Defer Hunspell
-dictionary loading while browser.enable_spellchecking is false and load or retry missing dictionaries when
+dictionary loading while browser.enable_spellchecking is false, cancel pending in-flight dictionary checks or downloads
+when browser.enable_spellchecking is turned off, and load or retry missing dictionaries when
 browser.enable_spellchecking is enabled so re-enabling spell check with an unchanged language list downloads
 dictionaries cleanly instead of exhausting Chromium's single download attempt against the dummy URL. Linux and
 Windows only (macOS uses AppKit).
@@ -51,7 +52,7 @@ Windows only (macOS uses AppKit).
  }  // namespace
  
  // TODO(rlp): I do not like globals, but keeping these for now during
-@@ -189,8 +196,27 @@
+@@ -189,8 +196,35 @@
                            base::Unretained(this)));
    pref_change_registrar_.Add(
        spellcheck::prefs::kSpellCheckEnable,
@@ -74,6 +75,14 @@ Windows only (macOS uses AppKit).
 +                  dictionary->Load();
 +                }
 +              }
++            } else if (!DeferredDictionaryLoadServices().contains(service)) {
++              for (const auto& dictionary : service->hunspell_dictionaries_) {
++                if (!dictionary->IsReady() &&
++                    !dictionary->IsDownloadFailure()) {
++                  service->LoadDictionaries();
++                  break;
++                }
++              }
 +            }
 +            service->InitForAllRenderers();
 +          },
@@ -81,7 +90,7 @@ Windows only (macOS uses AppKit).
  
    custom_dictionary_ =
        std::make_unique<SpellcheckCustomDictionary>(context_->GetPath());
-@@ -238,6 +264,7 @@
+@@ -238,6 +272,7 @@
  }
  
  SpellcheckService::~SpellcheckService() {
@@ -89,7 +98,7 @@ Windows only (macOS uses AppKit).
    // Remove pref observers
    pref_change_registrar_.RemoveAll();
  }
-@@ -579,6 +606,8 @@
+@@ -579,6 +614,8 @@
      dictionaries.insert(dictionary_value.GetString());
    }
  
@@ -98,7 +107,7 @@ Windows only (macOS uses AppKit).
    for (const std::string& dictionary : dictionaries) {
      // The spellcheck language passed to platform APIs may differ from the
      // accept language.
-@@ -599,8 +628,15 @@
+@@ -599,8 +636,15 @@
          std::make_unique<SpellcheckHunspellDictionary>(
              dictionary, platform_spellcheck_language, context_, this));
      hunspell_dictionaries_.back()->AddObserver(this);

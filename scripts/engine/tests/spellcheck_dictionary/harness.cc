@@ -39,29 +39,24 @@ class FakeHunspellDictionary {
     (void)observer;
   }
 
+  ~FakeHunspellDictionary() { *alive_ = false; }
+
   void AddObserver(HunspellObserver* observer) { observer_ = observer; }
 
   void Load() {
     ++load_calls_;
     bdict_file_ = language_ + "-10-2.bdic";
     if (browser_context_ && browser_context_->defer_disk_check) {
+      std::shared_ptr<bool> alive = alive_;
+      browser_context_->pending_disk_checks.push_back([this, alive]() {
+        if (!*alive) {
+          return;
+        }
+        CompleteDiskCheck();
+      });
       return;
     }
-    if (browser_context_ && browser_context_->disk_files.contains(bdict_file_)) {
-      file_valid_ = true;
-      download_status_ = DOWNLOAD_NONE;
-      if (observer_) {
-        observer_->OnHunspellDictionaryInitialized(language_);
-      }
-      return;
-    }
-    if (browser_context_) {
-      DownloadDictionary(GetDictionaryURL());
-      return;
-    }
-    if (observer_) {
-      observer_->OnHunspellDictionaryInitialized(language_);
-    }
+    CompleteDiskCheck();
   }
 
   void RetryDownloadDictionary(content::BrowserContext* browser_context) {
@@ -94,11 +89,43 @@ class FakeHunspellDictionary {
     return url_fn_(*browser_context_->prefs).Resolve(bdict_file_);
   }
 
+  void CompleteDiskCheck() {
+    if (browser_context_ && browser_context_->disk_files.contains(bdict_file_)) {
+      file_valid_ = true;
+      download_status_ = DOWNLOAD_NONE;
+      if (observer_) {
+        observer_->OnHunspellDictionaryInitialized(language_);
+      }
+      return;
+    }
+    if (browser_context_) {
+      DownloadDictionary(GetDictionaryURL());
+      return;
+    }
+    if (observer_) {
+      observer_->OnHunspellDictionaryInitialized(language_);
+    }
+  }
+
   void DownloadDictionary(GURL url) {
     content::BrowserContext* context = browser_context_;
     browser_context_ = nullptr;
     download_status_ = DOWNLOAD_IN_PROGRESS;
     context->downloads.push_back(url.spec());
+    if (context->defer_downloads) {
+      std::shared_ptr<bool> alive = alive_;
+      context->pending_downloads.push_back([this, alive, context, url]() {
+        if (!*alive) {
+          return;
+        }
+        CompleteDownload(context, url);
+      });
+      return;
+    }
+    CompleteDownload(context, url);
+  }
+
+  void CompleteDownload(content::BrowserContext* context, const GURL& url) {
     const bool allowed_host =
         url.spec().starts_with("https://redirector.gvt1.com/edgedl/chrome/dict/");
     if (allowed_host && context->online) {
@@ -119,6 +146,7 @@ class FakeHunspellDictionary {
   content::BrowserContext* browser_context_ = nullptr;
   HunspellObserver* observer_ = nullptr;
   SpellcheckURLFn url_fn_;
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
   DownloadStatus download_status_ = DOWNLOAD_NONE;
   bool file_valid_ = false;
   int load_calls_ = 0;
@@ -316,6 +344,12 @@ void ExpectInt(int got, int want, const char* label) {
   std::printf("FAIL %s: got %d, want %d\n", label, got, want);
 }
 
+std::string DownloadAt(const content::BrowserContext& context,
+                       std::size_t index) {
+  return index < context.downloads.size() ? context.downloads[index]
+                                          : std::string("<missing>");
+}
+
 }
 
 int main() {
@@ -511,14 +545,133 @@ int main() {
     content::BrowserContext context;
     context.prefs = &prefs;
     context.defer_disk_check = true;
+    context.defer_downloads = true;
+
+    service_before::SpellcheckService service(&context);
+    ExpectInt(static_cast<int>(context.pending_disk_checks.size()), 1,
+              "reverted service queues async disk check at enabled startup");
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
+    context.RunPendingDiskChecks();
+    ExpectInt(static_cast<int>(context.downloads.size()), 1,
+              "reverted service starts dummy download when disk check finishes while disabled");
+    ExpectEq(DownloadAt(context, 0),
+             "https://services-disabled.qjz9zk/en-US-10-2.bdic",
+             "reverted service hits dummy URL after disabling mid-disk-check");
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsDownloadInProgress(), true,
+               "reverted service leaves dummy download in progress");
+
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    context.RunPendingDownloads();
+    ExpectInt(static_cast<int>(context.downloads.size()), 1,
+              "reverted service does not retry when re-enabled before dummy failure");
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsReady(), false,
+               "reverted service leaves dictionary unavailable after mid-disk-check race");
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsDownloadFailure(), true,
+               "reverted service ends in download failure after mid-disk-check race");
+  }
+
+  {
+    PrefService prefs;
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    prefs.SetList(spellcheck::prefs::kSpellCheckDictionaries, {"en-US"});
+    content::BrowserContext context;
+    context.prefs = &prefs;
+    context.defer_disk_check = true;
+    context.defer_downloads = true;
 
     service_after::SpellcheckService service(&context);
     ExpectInt(service.GetHunspellDictionaries()[0]->load_calls(), 1,
               "enabled startup calls Load once while disk check is in flight");
+    ExpectInt(static_cast<int>(context.pending_disk_checks.size()), 1,
+              "enabled startup queues deferred disk check");
+
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
+    context.RunPendingDiskChecks();
+    ExpectInt(static_cast<int>(context.downloads.size()), 0,
+              "completing deferred disk check while disabled starts zero requests");
+    ExpectInt(static_cast<int>(context.pending_downloads.size()), 0,
+              "completing deferred disk check while disabled queues zero downloads");
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsDownloadInProgress(), false,
+               "deferred disk check completion while disabled leaves no download in progress");
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsDownloadFailure(), false,
+               "deferred disk check completion while disabled marks no failure");
+
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    ExpectInt(service.GetHunspellDictionaries()[0]->load_calls(), 1,
+              "re-enabling after cancelling deferred disk check loads fresh dictionary once");
+    context.RunPendingDiskChecks();
+    ExpectInt(static_cast<int>(context.downloads.size()), 1,
+              "re-enabling after deferred disk check starts one real download");
+    ExpectEq(DownloadAt(context, 0),
+             "https://redirector.gvt1.com/edgedl/chrome/dict/en-US-10-2.bdic",
+             "re-enabling after deferred disk check uses Chromium dictionary URL");
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsDownloadInProgress(), true,
+               "re-enabled download is in progress before completion");
+
+    context.RunPendingDownloads();
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsReady(), true,
+               "re-enabled dictionary becomes ready after download completes");
+    ExpectInt(service.last_ready_count(), 1,
+              "re-enabled dictionary is delivered to renderers");
+  }
+
+  {
+    PrefService prefs;
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    prefs.SetList(spellcheck::prefs::kSpellCheckDictionaries, {"en-US"});
+    content::BrowserContext context;
+    context.prefs = &prefs;
+    context.defer_disk_check = true;
+
+    service_after::SpellcheckService service(&context);
+    ExpectInt(service.GetHunspellDictionaries()[0]->load_calls(), 1,
+              "enabled startup calls Load once before rapid toggle");
     prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
     prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
     ExpectInt(service.GetHunspellDictionaries()[0]->load_calls(), 1,
               "rapid toggle while disk check is in flight does not double-load");
+    context.RunPendingDiskChecks();
+    ExpectInt(static_cast<int>(context.downloads.size()), 1,
+              "rapid toggle cancels stale disk check so only one download runs");
+    ExpectEq(DownloadAt(context, 0),
+             "https://redirector.gvt1.com/edgedl/chrome/dict/en-US-10-2.bdic",
+             "rapid toggle downloads from real Chromium dictionary URL");
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsReady(), true,
+               "rapid toggle completes with dictionary ready");
+  }
+
+  {
+    PrefService prefs;
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    prefs.SetList(spellcheck::prefs::kSpellCheckDictionaries, {"en-US"});
+    content::BrowserContext context;
+    context.prefs = &prefs;
+    context.defer_downloads = true;
+
+    service_after::SpellcheckService service(&context);
+    ExpectInt(static_cast<int>(context.downloads.size()), 1,
+              "enabled startup starts async download");
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsDownloadInProgress(), true,
+               "download stays in progress before completion");
+
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsDownloadInProgress(), false,
+               "disabling cancels in-progress download");
+    context.RunPendingDownloads();
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsReady(), false,
+               "stale download callback after disable is ignored");
+
+    context.defer_downloads = false;
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    ExpectInt(static_cast<int>(context.downloads.size()), 2,
+              "re-enabling after cancelled in-progress download starts fresh download");
+    ExpectEq(DownloadAt(context, 1),
+             "https://redirector.gvt1.com/edgedl/chrome/dict/en-US-10-2.bdic",
+             "fresh download after cancel uses real Chromium dictionary URL");
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsReady(), true,
+               "dictionary becomes ready after re-enabling cancelled download");
+    ExpectInt(service.last_ready_count(), 1,
+              "renderers receive ready dictionary after cancelled download recovers");
   }
 
   {

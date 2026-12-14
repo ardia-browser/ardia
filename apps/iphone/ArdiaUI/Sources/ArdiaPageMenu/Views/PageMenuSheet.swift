@@ -9,7 +9,7 @@ struct PageMenuSheet: View {
   @Environment(AppModel.self) private var model
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var height: CGFloat? = PageMenuHeight.last
-  @State private var detent: PresentationDetent = .medium
+  @State private var detent: PresentationDetent
   @State private var pending: PageMenuAction?
   @State private var feedback: String?
   @State private var feedbackTask: Task<Void, Never>?
@@ -18,13 +18,13 @@ struct PageMenuSheet: View {
 
   init(source: any PageMenuSource) {
     self.source = source
+    _detent = State(initialValue: PageMenuHeight.last.map(PresentationDetent.height) ?? .medium)
   }
 
   var body: some View {
     content
       .presentationDetents(detents, selection: $detent)
       .presentationDragIndicator(.hidden)
-      .onAppear { detent = height.map(PresentationDetent.height) ?? .medium }
       .onChange(of: height) { _, new in
         if let new { detent = .height(new) }
       }
@@ -52,8 +52,9 @@ struct PageMenuSheet: View {
           .padding(PageMenuLayout.padding)
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
             let rounded = (measured - Self.windowBottomInset()).rounded(.up)
+            guard rounded > 0 else { return }
             PageMenuHeight.last = rounded
-            if height != rounded { height = rounded }
+            if height.map({ abs($0 - rounded) > 1 }) ?? true { height = rounded }
           }
       }
       .scrollBounceBehavior(.basedOnSize)

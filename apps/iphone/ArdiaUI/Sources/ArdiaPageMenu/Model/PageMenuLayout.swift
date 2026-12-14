@@ -44,7 +44,6 @@ nonisolated public enum PageMenuLayout {
     guard facts.isWebPage else { return [] }
     var rows: [PageMenuRow] = []
     if facts.offersPasswords { rows.append(.fillPassword) }
-    rows.append(.contentBlockers(isOn: facts.blockersOn, blocked: facts.blockedCount))
     if facts.hasApp { rows.append(.openInApp) }
     if facts.offersDefaultBrowser { rows.append(.openInDefaultBrowser) }
     if facts.summarizeOffered, !facts.isLoading { rows.append(.summarize) }

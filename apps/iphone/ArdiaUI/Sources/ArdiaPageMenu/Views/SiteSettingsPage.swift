@@ -6,11 +6,12 @@ import SwiftUI
 struct SiteSettingsSheet: View {
   let source: any PageMenuSource
   @Environment(AppModel.self) private var model
+  @State private var heldBlockers: Bool?
 
   var body: some View {
     NavigationStack {
       if let facts = source.facts {
-        SiteSettingsPage(facts: facts, perform: run)
+        SiteSettingsPage(facts: shown(facts), perform: run)
           .toolbar {
             ToolbarItem(placement: .confirmationAction) {
               Button(String(localized: "Done"), systemImage: "checkmark") { model.send(.dismissSheet) }
@@ -25,7 +26,14 @@ struct SiteSettingsSheet: View {
     .presentationDragIndicator(.visible)
   }
 
+  private func shown(_ facts: PageMenuFacts) -> PageMenuFacts {
+    var facts = facts
+    if let heldBlockers { facts.blockersOn = heldBlockers }
+    return facts
+  }
+
   private func run(_ action: PageMenuAction) {
+    if case .setBlockers(let on) = action { heldBlockers = on }
     source.perform(action)
     if PageMenuLayout.closesMenu(action) {
       model.send(.dismissSheet)
@@ -42,6 +50,7 @@ struct SiteSettingsPage: View {
   var body: some View {
     Form {
       Section {
+        blockersRow
         Toggle(isOn: Binding(get: { site.nightShade }, set: { perform(.setNightShade($0)) })) {
           Label(String(localized: "Night Shade"), systemImage: site.nightShade ? "moon.fill" : "moon")
         }
@@ -68,6 +77,22 @@ struct SiteSettingsPage: View {
     .navigationTitle(site.host)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
+  }
+
+  private var blockersRow: some View {
+    Toggle(isOn: Binding(get: { facts.blockersOn }, set: { perform(.setBlockers($0)) })) {
+      HStack(spacing: Spacing.tight) {
+        Label(String(localized: "Content Blockers"), systemImage: "hand.raised")
+        Spacer(minLength: 0)
+        if facts.blockersOn, facts.blockedCount > 0 {
+          Text(facts.blockedCount.formatted())
+            .font(.subheadline)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+        }
+      }
+    }
+    .tint(.green)
   }
 
   private var zoomRow: some View {

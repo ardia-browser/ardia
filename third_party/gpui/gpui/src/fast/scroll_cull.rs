@@ -677,10 +677,10 @@ impl TextContainmentCtx {
     }
 
     fn line_height_px(self) -> f32 {
-        self.line_height
-            .to_pixels(self.font_size, self.rem_size)
-            .round()
-            .0
+        let raw = self.line_height.to_pixels(self.font_size, self.rem_size).0;
+        let logical_round = raw.round();
+        let dp_ceil = (raw * self.scale_factor).ceil() / self.scale_factor;
+        logical_round.max(dp_ceil)
     }
 }
 
@@ -703,7 +703,9 @@ fn resolve_len_opt_px(
         Some(Length::Definite(DefiniteLength::Fraction(f))) => {
             let basis = basis_px?;
             if f.is_finite() && (0.0..=1.0).contains(&f) {
-                Some(Some(text_ctx.snap_px(basis * f)))
+                Some(Some(
+                    (basis * f * text_ctx.scale_factor).ceil() / text_ctx.scale_factor,
+                ))
             } else {
                 None
             }
@@ -737,7 +739,9 @@ fn resolve_compact_len_px(
         CompactLen::Frac(f) => {
             let basis = basis_px?;
             if f.is_finite() && (0.0..=1.0).contains(&f) {
-                Some(Some(text_ctx.snap_px(basis * f)))
+                Some(Some(
+                    (basis * f * text_ctx.scale_factor).ceil() / text_ctx.scale_factor,
+                ))
             } else {
                 None
             }
@@ -884,10 +888,14 @@ fn text_extent_px(
             if !line_h.is_finite() || line_h < 0.0 {
                 return None;
             }
+            let hard_lines = 1 + text.as_bytes().iter().filter(|&&b| b == b'\n').count();
             let lines = if text_ctx.white_space == WhiteSpace::Nowrap {
-                1 + text.as_bytes().iter().filter(|&&b| b == b'\n').count()
+                hard_lines
             } else if let Some(clamp) = text_ctx.line_clamp {
-                clamp.max(1)
+                let avail_w = cross_avail_px?;
+                *used_cross_bound = true;
+                let wrapped = wrap_lines_upper_bound(text, text_ctx.font_px(), avail_w)?;
+                wrapped.min(clamp.max(hard_lines))
             } else {
                 let avail_w = cross_avail_px?;
                 *used_cross_bound = true;
@@ -987,10 +995,14 @@ fn definite_horizontal_outer_px(
             .unwrap()
             .interactivity()
             .base_style;
+        if s.flex_basis.is_some() && !matches!(s.flex_basis, Some(Length::Auto)) {
+            return None;
+        }
         let w = resolve_len_opt_px(s.size.width, parent_width, text_ctx)??;
+        let min_w = resolve_len_opt_px(s.min_size.width, parent_width, text_ctx)?.unwrap_or(0.0);
         let m = resolve_nonneg_abs_len_opt(s.margin.left, text_ctx)?
             + resolve_nonneg_abs_len_opt(s.margin.right, text_ctx)?;
-        return Some(w + m);
+        return Some(w.max(min_w) + m);
     }
     if tid == std::any::TypeId::of::<crate::Svg>() {
         let s = &inner
@@ -998,10 +1010,14 @@ fn definite_horizontal_outer_px(
             .unwrap()
             .interactivity()
             .base_style;
+        if s.flex_basis.is_some() && !matches!(s.flex_basis, Some(Length::Auto)) {
+            return None;
+        }
         let w = resolve_len_opt_px(s.size.width, parent_width, text_ctx)??;
+        let min_w = resolve_len_opt_px(s.min_size.width, parent_width, text_ctx)?.unwrap_or(0.0);
         let m = resolve_nonneg_abs_len_opt(s.margin.left, text_ctx)?
             + resolve_nonneg_abs_len_opt(s.margin.right, text_ctx)?;
-        return Some(w + m);
+        return Some(w.max(min_w) + m);
     }
     if tid == std::any::TypeId::of::<crate::Empty>() {
         return Some(0.0);
@@ -1021,10 +1037,14 @@ fn definite_div_horizontal_outer_px(
         .and_then(|e| e.interactivity.as_deref())
     {
         let s = &interactivity.base_style;
+        if s.flex_basis.is_some() && !matches!(s.flex_basis, Some(Length::Auto)) {
+            return None;
+        }
         let w = resolve_len_opt_px(s.size.width, parent_width, text_ctx)??;
+        let min_w = resolve_len_opt_px(s.min_size.width, parent_width, text_ctx)?.unwrap_or(0.0);
         let m = resolve_nonneg_abs_len_opt(s.margin.left, text_ctx)?
             + resolve_nonneg_abs_len_opt(s.margin.right, text_ctx)?;
-        Some(w + m)
+        Some(w.max(min_w) + m)
     } else {
         let layout = &div.fast.layout;
         if layout.bits & FAST_BIT_WIDTH == 0 {
@@ -1055,6 +1075,14 @@ fn div_inner_width_px(
         let outer = match resolve_len_opt_px(s.size.width, parent_width, text_ctx)? {
             Some(w) => w,
             None => (parent_width? - m).max(0.0),
+        };
+        let outer = match resolve_len_opt_px(s.max_size.width, parent_width, text_ctx)? {
+            Some(max_w) => outer.min(max_w),
+            None => outer,
+        };
+        let outer = match resolve_len_opt_px(s.min_size.width, parent_width, text_ctx)? {
+            Some(min_w) => outer.max(min_w),
+            None => outer,
         };
         Some((outer - pb).max(0.0))
     } else {
@@ -1139,12 +1167,7 @@ fn any_element_extent(
         return leaf_styled_extent(s, axis, basis_px, budget_px, text_ctx);
     }
     if tid == std::any::TypeId::of::<crate::Svg>() {
-        let s = &inner
-            .downcast_mut::<crate::Svg>()
-            .unwrap()
-            .interactivity()
-            .base_style;
-        return leaf_styled_extent(s, axis, basis_px, budget_px, text_ctx);
+        return None;
     }
     if tid == std::any::TypeId::of::<SharedString>() {
         let s = inner.downcast_ref::<SharedString>().unwrap();
@@ -1204,6 +1227,7 @@ fn div_subtree_extent(
         let s = &interactivity.base_style;
         if s.display == Some(Display::Grid)
             || matches!(s.flex_wrap, Some(FlexWrap::Wrap | FlexWrap::WrapReverse))
+            || (!is_root && s.flex_basis.is_some() && !matches!(s.flex_basis, Some(Length::Auto)))
         {
             return None;
         }

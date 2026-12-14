@@ -124,3 +124,26 @@ import Testing
     #expect(PageApp(meta: "app-id=", page: page) == nil)
   }
 }
+
+@Suite struct AppLinkMissesTests {
+  @Test func `a host without an app is skipped until the answer goes stale`() {
+    let start = ContinuousClock.now
+    var misses = AppLinkMisses()
+    misses.insert("example.com", at: start)
+    #expect(misses.contains("example.com", at: start + .seconds(599)))
+    #expect(!misses.contains("example.com", at: start + AppLinkMisses.lifetime))
+    #expect(!misses.contains("other.com", at: start))
+  }
+
+  @Test func `a full list forgets the oldest host first`() {
+    let start = ContinuousClock.now
+    var misses = AppLinkMisses()
+    for index in 0..<AppLinkMisses.limit {
+      misses.insert("host\(index).com", at: start + .milliseconds(index))
+    }
+    misses.insert("new.com", at: start + .seconds(1))
+    #expect(!misses.contains("host0.com", at: start + .seconds(1)))
+    #expect(misses.contains("host1.com", at: start + .seconds(1)))
+    #expect(misses.contains("new.com", at: start + .seconds(1)))
+  }
+}

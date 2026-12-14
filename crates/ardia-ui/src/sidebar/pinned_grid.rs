@@ -1591,10 +1591,9 @@ pub fn pinned_grid(
             ^ glass_group.rotate_left(13)
             ^ scale.bits().rotate_left(23)
             ^ seat_bits.rotate_left(31);
-        let cell_owned = (*cell).clone();
-        let drops_owned = drops.clone();
+        let (cell_owned, drops_owned) = ((*cell).clone(), drops.clone());
         let tile_key = match cell {
-            TileCell::Tab(tab) => row_key("tile", tab.id.as_str()),
+            TileCell::Tab(t) => row_key("tile", t.id.as_str()),
             TileCell::Folder { folder, .. } => row_key("tile:folder", &folder.id),
         };
         let element = div()

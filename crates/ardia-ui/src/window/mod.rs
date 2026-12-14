@@ -23,6 +23,8 @@ pub mod motion;
 pub mod native_views;
 pub mod new_tab_linger;
 pub mod page_full_screen;
+#[cfg(target_os = "macos")]
+pub mod page_gestures;
 pub mod page_overlays;
 pub mod panes;
 pub mod parts;

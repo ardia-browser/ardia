@@ -59,6 +59,7 @@ pub struct Site {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageKind {
     Regular,
+    Drawn(ardia_ui::pages::PageKind),
     Little,
     Peek,
 }
@@ -303,6 +304,16 @@ pub fn page_kind(state: &BrowserState, window: &WindowId, tab: &TabId) -> Option
     }
     Some(if shown.kind == WindowKind::LittleArdia {
         PageKind::Little
+    } else if let Some(kind) = ardia_ui::pages::PageKind::of_tab(page) {
+        let active = state.active_tab(window.as_str())?;
+        if active.id != *tab
+            && !state
+                .split_of(active.id.as_str())
+                .is_some_and(|split| split.contains(tab.as_str()))
+        {
+            return None;
+        }
+        PageKind::Drawn(kind)
     } else {
         PageKind::Regular
     })
@@ -325,7 +336,7 @@ pub fn route(state: &BrowserState, site: &Site, command: &str) -> Route {
         };
     }
     let active = state.active_tab(site.window.as_str());
-    let activate = site.kind == PageKind::Regular
+    let activate = site.kind != PageKind::Peek
         && active.map(|t| &t.id) != Some(&site.tab)
         && active
             .and_then(|active| state.split_of(active.id.as_str()))

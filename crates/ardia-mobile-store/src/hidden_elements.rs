@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use ardia_browsing_core::adaptive_dark::normalize_site;
 
@@ -44,8 +44,12 @@ fn balanced(selector: &str) -> bool {
     quote.is_none() && open.is_empty()
 }
 
+fn trim_css_whitespace(text: &str) -> &str {
+    text.trim_matches([' ', '\t', '\n', '\x0c', '\r'])
+}
+
 pub fn clean_selector(selector: &str) -> StoreResult<String> {
-    let selector = selector.trim();
+    let selector = trim_css_whitespace(selector);
     let refused = selector.is_empty()
         || selector.len() > LONGEST_SELECTOR
         || !selector.chars().all(|c| c == ' ' || c.is_ascii_graphic())
@@ -66,9 +70,25 @@ pub fn add(
     selector: &str,
     now: i64,
 ) -> StoreResult<HiddenElement> {
+    let host = clean_host(host)?;
+    let selector = clean_selector(selector)?;
+    let kept: Option<i64> = tx
+        .query_row(
+            "SELECT added_ms FROM hidden_elements WHERE host = ?1 AND selector = ?2",
+            params![host, selector],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(added_ms) = kept {
+        return Ok(HiddenElement {
+            host,
+            selector,
+            added_ms,
+        });
+    }
     let element = HiddenElement {
-        host: clean_host(host)?,
-        selector: clean_selector(selector)?,
+        host,
+        selector,
         added_ms: now,
     };
     let (for_host, total): (u32, u32) = tx.query_row(
@@ -77,20 +97,14 @@ pub fn add(
         params![element.host],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM hidden_elements WHERE host = ?1 AND selector = ?2)",
-        params![element.host, element.selector],
-        |row| row.get(0),
-    )?;
-    if !exists && (for_host >= MOST_SELECTORS_PER_HOST || total >= MOST_HIDDEN_ELEMENTS) {
+    if for_host >= MOST_SELECTORS_PER_HOST || total >= MOST_HIDDEN_ELEMENTS {
         return Err(StoreError::TooLarge {
             field: "hidden elements",
             limit: u64::from(MOST_SELECTORS_PER_HOST),
         });
     }
     tx.prepare_cached(
-        "INSERT INTO hidden_elements (host, selector, added_ms) VALUES (?1, ?2, ?3) \
-         ON CONFLICT(host, selector) DO NOTHING",
+        "INSERT INTO hidden_elements (host, selector, added_ms) VALUES (?1, ?2, ?3)",
     )?
     .execute(params![element.host, element.selector, element.added_ms])?;
     Ok(element)
@@ -116,7 +130,7 @@ pub fn hosts(conn: &Connection) -> StoreResult<Vec<String>> {
 pub fn remove(tx: &Transaction<'_>, host: &str, selector: &str) -> StoreResult<bool> {
     let changed = tx
         .prepare_cached("DELETE FROM hidden_elements WHERE host = ?1 AND selector = ?2")?
-        .execute(params![clean_host(host)?, selector.trim()])?;
+        .execute(params![clean_host(host)?, trim_css_whitespace(selector)])?;
     Ok(changed > 0)
 }
 
@@ -162,6 +176,10 @@ mod tests {
         }
         assert!(clean_selector(&"a".repeat(LONGEST_SELECTOR + 1)).is_err());
         assert_eq!(clean_selector("  .x  ").as_deref(), Ok(".x"));
+        assert_eq!(clean_selector("\t\n\x0c\r .x \r\n").as_deref(), Ok(".x"));
+        assert!(clean_selector("\u{a0}.x").is_err());
+        assert!(clean_selector(".x\u{a0}").is_err());
+        assert!(clean_selector("\u{2003}.x").is_err());
     }
 
     #[test]

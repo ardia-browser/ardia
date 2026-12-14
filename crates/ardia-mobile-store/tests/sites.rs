@@ -275,9 +275,16 @@ fn hidden_elements_are_per_host_validated_and_capped() {
         (added.host.as_str(), added.selector.as_str()),
         ("news.example.com", ".promo")
     );
-    store
-        .add_hidden_element("news.example.com", ".promo", 2)
+    let again = store
+        .add_hidden_element("news.example.com", "\t.promo\n", 2)
         .unwrap();
+    assert_eq!(again, added);
+    assert_eq!(again.added_ms, 1);
+    assert!(
+        store
+            .add_hidden_element("news.example.com", "\u{a0}.promo", 2)
+            .is_err()
+    );
     store
         .add_hidden_element("other.example", "aside[data-ad=\"1\"]", 3)
         .unwrap();
@@ -288,7 +295,7 @@ fn hidden_elements_are_per_host_validated_and_capped() {
     );
     assert!(store.add_hidden_element("bad host", ".x", 4).is_err());
     let listed = store.hidden_elements("news.example.com").unwrap();
-    assert_eq!(listed.len(), 1);
+    assert_eq!(listed, [added]);
     assert_eq!(
         store.hidden_element_hosts().unwrap(),
         ["news.example.com", "other.example"]
@@ -309,7 +316,7 @@ fn hidden_elements_are_per_host_validated_and_capped() {
     );
     assert!(
         store
-            .remove_hidden_element("news.example.com", ".promo")
+            .remove_hidden_element("news.example.com", "\r\n.promo\x0c")
             .unwrap()
     );
     assert_eq!(
@@ -323,4 +330,34 @@ fn hidden_elements_are_per_host_validated_and_capped() {
             .is_empty()
     );
     assert_eq!(store.hidden_elements("other.example").unwrap().len(), 1);
+}
+
+#[test]
+fn concurrent_setting_updates_persist_what_memory_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, seen) = watched_store(dir.path());
+    std::thread::scope(|scope| {
+        for thread in 0..8 {
+            let store = &store;
+            scope.spawn(move || {
+                let page = format!("https://site-{thread}.example/");
+                for _ in 0..25 {
+                    store.toggle_adaptive_dark_site(&page).unwrap();
+                }
+            });
+        }
+    });
+    let in_memory = store.adaptive_dark_sites();
+    assert_eq!(in_memory.len(), 8);
+    store.update_custom_site_searches(Vec::clear).unwrap();
+    seen.lock().clear();
+    assert!(!store.reset_adaptive_dark_site("absent.example").unwrap());
+    store
+        .update_custom_site_searches(|sites| sites.retain(|site| site.id != "absent"))
+        .unwrap();
+    assert!(seen.lock().is_empty());
+    store.flush().unwrap();
+    drop(store);
+    let (reopened, _) = watched_store(dir.path());
+    assert_eq!(reopened.adaptive_dark_sites(), in_memory);
 }

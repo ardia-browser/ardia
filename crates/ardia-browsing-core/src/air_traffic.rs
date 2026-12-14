@@ -121,34 +121,29 @@ pub fn link_text_problem(equals: bool, text: &str) -> Option<&'static str> {
 
 #[must_use]
 pub fn glob_matches(glob: &str, text: &str) -> bool {
-    let g: Vec<char> = glob.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut gi, mut ti, mut star, mut resume) = (0usize, 0usize, None::<usize>, 0usize);
-    while let Some(&tc) = t.get(ti) {
-        match g.get(gi) {
-            Some('*') => {
-                star = Some(gi);
-                gi += 1;
-                resume = ti;
-            }
-            Some(&gc) if gc == tc => {
-                gi += 1;
-                ti += 1;
-            }
-            _ => match star {
-                Some(s) => {
-                    gi = s + 1;
-                    resume += 1;
-                    ti = resume;
-                }
-                None => return false,
-            },
-        }
+    let mut pieces = glob.split('*');
+    let first = pieces.next().unwrap_or_default();
+    let Some(last) = pieces.next_back() else {
+        return glob == text;
+    };
+    if text.len() < first.len().saturating_add(last.len())
+        || !text.starts_with(first)
+        || !text.ends_with(last)
+    {
+        return false;
     }
-    while g.get(gi) == Some(&'*') {
-        gi += 1;
+    let Some(mut rest) = text.get(first.len()..text.len().saturating_sub(last.len())) else {
+        return false;
+    };
+    for piece in pieces.filter(|piece| !piece.is_empty()) {
+        let Some(at) = rest.find(piece) else {
+            return false;
+        };
+        rest = rest
+            .get(at.saturating_add(piece.len())..)
+            .unwrap_or_default();
     }
-    gi == g.len()
+    true
 }
 
 fn split_before(text: &str, at: usize) -> Option<(&str, &str)> {
@@ -666,6 +661,9 @@ mod tests {
             glob_matches("*a*b", "xxaxxb") && !glob_matches("a*", "ba") && glob_matches("*", "")
         );
         assert!(glob_matches("a**b", "a*b") && !glob_matches("ab", "abc"));
+        assert!(glob_matches("ab", "ab") && glob_matches("a*a", "aa") && !glob_matches("a*a", "a"));
+        assert!(glob_matches("*b*b*", "bxb") && !glob_matches("*b*b*", "bx"));
+        assert!(glob_matches("caf\u{e9}*", "caf\u{e9}s") && !glob_matches("*\u{e9}", "e"));
         assert_eq!(
             pattern_problem("git hub"),
             Some("a pattern can't have spaces")
@@ -704,6 +702,23 @@ mod tests {
         ));
         assert!(contains.matches(
             "https://id.atlassian.com/login/authorize?continue=https%3A%2F%2Fcompany.atlassian.net%2F%57iki%2Fspaces"
+        ));
+    }
+
+    #[test]
+    fn long_wildcards_against_long_links_run_in_linear_time() {
+        let pattern = format!("*/*{}b", "a".repeat(16000));
+        let href = format!("https://x.example/{}", "a".repeat(32000));
+        assert!(!LinkCondition::Pattern(pattern.clone()).matches(&href));
+        assert!(!glob_matches(
+            &pattern,
+            &format!("x.example/{}", "a".repeat(32000))
+        ));
+        let unanchored = format!("*{}b*", "a".repeat(16000));
+        assert!(!glob_matches(&unanchored, &"a".repeat(32000)));
+        assert!(glob_matches(
+            &unanchored,
+            &format!("{}b", "a".repeat(32000))
         ));
     }
 

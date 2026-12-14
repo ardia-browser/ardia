@@ -1,6 +1,6 @@
 use rusqlite::{Connection, Row, Transaction, params};
 
-use ardia_omnibox::safety::{clean_title, is_clean_url};
+use ardia_omnibox::safety::{UrlKind, UrlSource, clean_title, validate_external_url};
 
 use crate::error::{StoreError, StoreResult};
 use crate::history::keeps_url;
@@ -26,17 +26,20 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ReadingItem> {
     })
 }
 
-fn checked_url(url: &str) -> StoreResult<&str> {
-    if keeps_url(url) && is_clean_url(url) {
-        Ok(url)
-    } else {
-        Err(StoreError::Invalid("reading list url"))
-    }
+fn web_url(url: &str) -> Option<String> {
+    validate_external_url(url, UrlSource::Page)
+        .ok()
+        .filter(|validated| validated.kind == UrlKind::Web && keeps_url(&validated.url))
+        .map(|validated| validated.url)
+}
+
+fn checked_url(url: &str) -> StoreResult<String> {
+    web_url(url).ok_or(StoreError::Invalid("reading list url"))
 }
 
 pub fn add(tx: &Transaction<'_>, url: &str, title: &str, now: i64) -> StoreResult<ReadingItem> {
     let item = ReadingItem {
-        url: checked_url(url)?.to_owned(),
+        url: checked_url(url)?,
         title: clean_title(title),
         added_ms: now,
         read_ms: None,
@@ -48,10 +51,10 @@ pub fn add(tx: &Transaction<'_>, url: &str, title: &str, now: i64) -> StoreResul
     )?
     .execute(params![item.url, item.title, item.added_ms])?;
     tx.prepare_cached(
-        "DELETE FROM reading_list WHERE url NOT IN \
-         (SELECT url FROM reading_list ORDER BY added_ms DESC, url DESC LIMIT ?1)",
+        "DELETE FROM reading_list WHERE url != ?1 AND url NOT IN \
+         (SELECT url FROM reading_list WHERE url != ?1 ORDER BY added_ms DESC, url DESC LIMIT ?2)",
     )?
-    .execute(params![MOST_READING_ITEMS])?;
+    .execute(params![item.url, MOST_READING_ITEMS.saturating_sub(1)])?;
     Ok(item)
 }
 
@@ -78,11 +81,90 @@ pub fn mark_read(tx: &Transaction<'_>, url: &str, read: bool, now: i64) -> Store
 
 pub fn remove(tx: &Transaction<'_>, urls: &[String]) -> StoreResult<u64> {
     let mut removed = 0u64;
-    for url in urls {
+    for url in urls.iter().filter_map(|url| web_url(url)) {
         let changed = tx
             .prepare_cached("DELETE FROM reading_list WHERE url = ?1")?
             .execute(params![url])?;
         removed = removed.saturating_add(u64::try_from(changed).unwrap_or(0));
     }
     Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::*;
+    use crate::schema;
+
+    fn database() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        schema::migrate(&mut conn).unwrap();
+        conn
+    }
+
+    #[test]
+    fn urls_are_validated_and_stored_normalized() {
+        let mut conn = database();
+        let tx = conn.transaction().unwrap();
+        let item = add(&tx, "https://Me:secret@Read.EXAMPLE/post", "Post", 1).unwrap();
+        assert_eq!(item.url, "https://read.example/post");
+        for bad in [
+            "https://",
+            "javascript:alert(1)",
+            "about:blank",
+            "mailto:a@b.example",
+            "ardia://settings",
+            "",
+        ] {
+            assert!(add(&tx, bad, "x", 2).is_err(), "{bad:?}");
+        }
+        assert!(mark_read(&tx, "https://READ.example/post", true, 3).unwrap());
+        assert!(mark_read(&tx, "https://", true, 3).is_err());
+        assert_eq!(
+            remove(
+                &tx,
+                &["https://".into(), "https://a:b@read.example/post".into()]
+            )
+            .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_backward_clock_never_evicts_the_page_just_saved() {
+        let mut conn = database();
+        let tx = conn.transaction().unwrap();
+        for index in 0..MOST_READING_ITEMS {
+            tx.execute(
+                "INSERT INTO reading_list (url, title, added_ms, read_ms) VALUES (?1, '', ?2, NULL)",
+                params![
+                    format!("https://old.example/{index}"),
+                    1000 + i64::from(index)
+                ],
+            )
+            .unwrap();
+        }
+        let saved = add(&tx, "https://new.example/", "New", 0).unwrap();
+        let count: u32 = tx
+            .query_row("SELECT count(*) FROM reading_list", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, MOST_READING_ITEMS);
+        let kept: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM reading_list WHERE url = ?1)",
+                params![saved.url],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(kept);
+        let oldest_kept: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM reading_list WHERE url = 'https://old.example/0')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!oldest_kept);
+    }
 }

@@ -346,7 +346,7 @@ impl Store {
         key: SettingKey,
         change: impl FnOnce(&settings::Settings) -> StoreResult<(Option<SettingValue>, T)>,
     ) -> StoreResult<T> {
-        let (stored, out) = {
+        let out = {
             let mut settings = self.settings.write();
             let (next, out) = change(&settings)?;
             let Some(next) = next else {
@@ -355,15 +355,14 @@ impl Store {
             let before = settings.get(key);
             let was_explicit = settings.is_explicit(key);
             let stored = settings.set(key, &next)?;
-            let unchanged = settings.get(key) == before && was_explicit == stored.is_some();
-            ((!unchanged).then_some(stored), out)
+            if settings.get(key) == before && was_explicit == stored.is_some() {
+                return Ok(out);
+            }
+            self.db
+                .writer()
+                .enqueue(move |tx| settings::write_setting(tx, key, stored.as_deref()))?;
+            out
         };
-        let Some(stored) = stored else {
-            return Ok(out);
-        };
-        self.db
-            .writer()
-            .enqueue(move |tx| settings::write_setting(tx, key, stored.as_deref()))?;
         self.emit(StoreEvent::SettingsChanged { keys: vec![key] });
         Ok(out)
     }

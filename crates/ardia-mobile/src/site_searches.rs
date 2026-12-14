@@ -5,6 +5,7 @@ use ardia_omnibox::site_search::{
     offered_site_search, scoped_search_url, validate_site_search,
 };
 
+use crate::browsing::web_page_url;
 use crate::error::CoreResult;
 use crate::omnibox::Omnibox;
 
@@ -92,17 +93,24 @@ impl Omnibox {
 
     fn known_scope(&self, scope: SearchScopeInfo) -> Option<SearchScope> {
         let (engines, _) = self.inner.omnibox.engines();
-        let known = scope.url.is_empty()
-            || engines.iter().any(|engine| engine.url == scope.url)
-            || POPULAR_SITE_SEARCHES
-                .iter()
-                .any(|site| site.url == scope.url)
-            || self
-                .inner
-                .store
-                .custom_site_searches()
-                .iter()
-                .any(|site| site.url == scope.url);
+        let fallback = matches!(
+            scope.kind,
+            SearchScopeKind::History | SearchScopeKind::Provider
+        );
+        let known = if scope.url.is_empty() {
+            fallback
+        } else {
+            engines.iter().any(|engine| engine.url == scope.url)
+                || POPULAR_SITE_SEARCHES
+                    .iter()
+                    .any(|site| site.url == scope.url)
+                || self
+                    .inner
+                    .store
+                    .custom_site_searches()
+                    .iter()
+                    .any(|site| site.url == scope.url)
+        };
         known.then_some(SearchScope {
             kind: match scope.kind {
                 SearchScopeKind::Engine => ScopeKind::Engine,
@@ -206,7 +214,7 @@ impl Omnibox {
     pub fn scoped_search_url(&self, scope: SearchScopeInfo, query: String) -> Option<String> {
         let known = self.known_scope(scope)?;
         let (_, engine) = self.inner.omnibox.engines();
-        Some(scoped_search_url(
+        web_page_url(&scoped_search_url(
             &known,
             &clamp_text(&query, LONGEST_QUERY),
             &engine,

@@ -73,6 +73,19 @@ async fn adaptive_dark_toggles_per_site_with_the_mac_rules() {
             .is_err()
     );
     assert!(!settings.adaptive_dark_applies("x\u{202e}".repeat(20_000), true));
+    assert_eq!(
+        settings.adaptive_dark_choice("https://me:pw@READ.example/other".into()),
+        AdaptiveDarkChoice::Off
+    );
+    assert_eq!(
+        settings.adaptive_dark_choice("javascript://read.example/%0aalert(1)".into()),
+        AdaptiveDarkChoice::Default
+    );
+    assert!(
+        settings
+            .toggle_adaptive_dark_site("https://".into())
+            .is_err()
+    );
     assert!(
         settings
             .reset_adaptive_dark_site("read.example".into())
@@ -135,7 +148,7 @@ async fn custom_site_searches_scope_tab_to_search_and_refuse_bad_input() {
     );
     let forged = SearchScopeInfo {
         url: "https://evil.example/?q=%s".into(),
-        ..scope
+        ..scope.clone()
     };
     assert_eq!(omnibox.scoped_search_url(forged, "x".into()), None);
 
@@ -157,6 +170,65 @@ async fn custom_site_searches_scope_tab_to_search_and_refuse_bad_input() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scoped_search_urls_need_a_template_and_a_valid_expansion() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let omnibox = core.omnibox();
+    let saved = omnibox
+        .save_site_search(
+            None,
+            "Team Docs".into(),
+            "td".into(),
+            "https://docs.team.example/search?q=%s".into(),
+            String::new(),
+        )
+        .unwrap();
+    assert!(matches!(saved, SiteSearchSave::Saved { .. }));
+    let scope = omnibox.keyword_search_scope("td".into()).unwrap();
+    for kind in [SearchScopeKind::Site, SearchScopeKind::Engine] {
+        let empty = SearchScopeInfo {
+            kind,
+            url: String::new(),
+            ..scope.clone()
+        };
+        assert_eq!(omnibox.scoped_search_url(empty, "x".into()), None);
+    }
+    let history = SearchScopeInfo {
+        kind: SearchScopeKind::History,
+        url: String::new(),
+        ..scope.clone()
+    };
+    assert!(omnibox.scoped_search_url(history, "x".into()).is_some());
+    let twice = omnibox
+        .save_site_search(
+            None,
+            "Twice".into(),
+            "tw".into(),
+            "https://twice.example/?a=%s&b=%s".into(),
+            String::new(),
+        )
+        .unwrap();
+    let SiteSearchSave::Saved { search: twice } = twice else {
+        panic!("not saved: {twice:?}");
+    };
+    let twice_scope = omnibox.keyword_search_scope("tw".into()).unwrap();
+    assert_eq!(
+        twice_scope.custom_site_id.as_deref(),
+        Some(twice.id.as_str())
+    );
+    assert_eq!(
+        omnibox.scoped_search_url(twice_scope.clone(), "\u{4e2d}".repeat(2048)),
+        None
+    );
+    assert_eq!(
+        omnibox.scoped_search_url(twice_scope, "a b".into()),
+        Some("https://twice.example/?a=a%20b&b=a%20b".into())
+    );
+    assert!(omnibox.remove_site_search(twice.id).unwrap());
+    core.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reading_list_and_hidden_elements_round_trip_through_the_core() {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open(config(dir.path(), None)).await.unwrap();
@@ -172,6 +244,14 @@ async fn reading_list_and_hidden_elements_round_trip_through_the_core() {
             .await
             .is_err()
     );
+    for bad in ["https://", "javascript:alert(1)", "about:blank"] {
+        assert!(reading.add(bad.into(), "x".into()).await.is_err(), "{bad}");
+    }
+    let normalized = reading
+        .add("https://u:p@LATER.example".into(), "Later".into())
+        .await
+        .unwrap();
+    assert_eq!(normalized.url, "https://later.example/");
     assert!(reading.mark_read(item.url.clone(), true).await.unwrap());
     assert_eq!(reading.list(true, 10).await.unwrap(), Vec::new());
     assert_eq!(reading.list(false, 10).await.unwrap().len(), 1);
@@ -246,8 +326,35 @@ fn air_traffic_rules_match_like_the_mac_and_skip_bad_rules() {
         None
     );
     assert_eq!(
-        match_air_traffic_rule(rules, "https://github.com/\u{202e}".into()),
+        match_air_traffic_rule(rules.clone(), "https://github.com/\u{202e}".into()),
         None
+    );
+    assert_eq!(
+        match_air_traffic_rule(rules, "https://me:pw@GitHub.com/a".into()).as_deref(),
+        Some("github")
+    );
+    let any = vec![LinkRule {
+        id: "any".into(),
+        enabled: true,
+        condition: LinkRuleCondition::Any,
+    }];
+    for bad in [
+        "javascript:alert(1)",
+        "javascript://github.com/%0aalert(1)",
+        "data:text/html,hi",
+        "https://",
+        "not a url",
+        "ardia://settings",
+    ] {
+        assert_eq!(
+            match_air_traffic_rule(any.clone(), bad.into()),
+            None,
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        match_air_traffic_rule(any, "https://x.example/".into()).as_deref(),
+        Some("any")
     );
     assert!(
         link_rule_problem(LinkRuleCondition::Pattern {

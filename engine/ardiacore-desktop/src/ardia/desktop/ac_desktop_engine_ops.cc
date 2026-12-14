@@ -199,14 +199,16 @@ bool HostDesktopExtensionInstallPrompt(
       profile->ShutdownStarted() || !state.emit) {
     return false;
   }
-  if (prompt.type() == extensions::InstallPromptData::EXTERNAL_INSTALL_PROMPT) {
-    content::GetUIThreadTaskRunner({})->PostTask(
-        FROM_HERE, base::BindOnce(std::move(*done_callback),
-                                  InstallPayload(InstallResult::ABORTED)));
-    return true;
-  }
   const std::string request_id =
       "install" + base::NumberToString(++state.last_id);
+  if (prompt.type() == extensions::InstallPromptData::EXTERNAL_INSTALL_PROMPT) {
+    state.prompts[request_id] = std::make_unique<DesktopPendingExtensionInstall>(
+        std::move(*done_callback), profile, nullptr, request_id);
+    content::GetUIThreadTaskRunner({})->PostTask(
+        FROM_HERE,
+        base::BindOnce(&AbortDesktopExtensionInstall, request_id));
+    return true;
+  }
   base::ListValue permissions;
   for (size_t i = 0; i < prompt.GetPermissionCount(); ++i) {
     permissions.Append(base::UTF16ToUTF8(prompt.GetPermission(i)));
@@ -245,9 +247,12 @@ bool HostDesktopExtensionInstallPrompt(
       prompt_dict->Set("icon", "");
     }
     if (SerializeJson(event).size() > kMaxPromptEventBytes) {
+      state.prompts[request_id] =
+          std::make_unique<DesktopPendingExtensionInstall>(
+              std::move(*done_callback), profile, nullptr, request_id);
       content::GetUIThreadTaskRunner({})->PostTask(
-          FROM_HERE, base::BindOnce(std::move(*done_callback),
-                                    InstallPayload(InstallResult::ABORTED)));
+          FROM_HERE,
+          base::BindOnce(&AbortDesktopExtensionInstall, request_id));
       return true;
     }
   }

@@ -132,11 +132,13 @@ class DesktopFocusedField
       autofill::AutofillManager& manager,
       autofill::AutofillManager::LifecycleState,
       autofill::AutofillManager::LifecycleState new_state) override {
-    if (manager_.get() == &manager &&
+    if (manager_ &&
         (new_state ==
              autofill::AutofillManager::LifecycleState::kPendingReset ||
          new_state ==
-             autofill::AutofillManager::LifecycleState::kPendingDeletion)) {
+             autofill::AutofillManager::LifecycleState::kPendingDeletion) &&
+        (manager_.get() == &manager ||
+         manager.driver().GetFrameToken() == field_.frame_token)) {
       manager_.reset();
     }
   }

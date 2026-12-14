@@ -1383,6 +1383,7 @@ struct TabLifecycleUnitExternal {
 #define AUTOFILL_MANAGER_H_
 #include <vector>
 #include "base/memory/weak_ptr.h"
+#include "components/autofill/core/browser/foundations/autofill_driver.h"
 #include "components/autofill/core/common/unique_ids.h"
 namespace autofill {
 class AutofillManager {
@@ -1396,10 +1397,13 @@ class AutofillManager {
     virtual void OnBeforeAskForValuesToFill(AutofillManager&, FormGlobalId, FieldGlobalId, const FormData&) {}
     virtual void OnBeforeFocusOnNonFormField(AutofillManager&) {}
   };
+  explicit AutofillManager(AutofillDriver* driver = nullptr) : driver_(driver) {}
+  AutofillDriver& driver() { return *driver_; }
   base::WeakPtr<AutofillManager> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
   void NotifyFocus(FieldGlobalId field) { for (auto* o : observers_) o->OnBeforeFocusOnFormField(*this, {}, field); }
   void NotifyBlur() { for (auto* o : observers_) o->OnBeforeFocusOnNonFormField(*this); }
   void NotifyStateChanged(LifecycleState prev, LifecycleState next) { for (auto* o : observers_) o->OnAutofillManagerStateChanged(*this, prev, next); }
+  AutofillDriver* driver_ = nullptr;
   std::vector<Observer*> observers_;
   base::WeakPtrFactory<AutofillManager> weak_factory_{this};
 };
@@ -1449,7 +1453,7 @@ class ContentAutofillDriver : public AutofillDriver {
   }
   bool active_ = true;
   LocalFrameToken frame_token_{7};
-  AutofillManager manager_;
+  AutofillManager manager_{this};
   FieldGlobalId triggered_field_{};
   AutofillSuggestionTriggerSource triggered_source_ = AutofillSuggestionTriggerSource::kFormControlElementClicked;
   int trigger_count_ = 0;
@@ -2055,6 +2059,7 @@ void TestTabOps() {
     content::RenderFrameHost child_frame;
     autofill::ContentAutofillDriver child_driver;
     child_driver.frame_token_ = {99};
+    child_driver.GetAutofillManager().observers_ = driver.GetAutofillManager().observers_;
     autofill::ContentAutofillDriver::Drivers()[&child_frame] = &child_driver;
     tab0->focused_frame_ = &child_frame;
     driver.GetAutofillManager().NotifyFocus({77, {99}});
@@ -2063,6 +2068,14 @@ void TestTabOps() {
     assert(reply_val.is_bool() && reply_val.GetBool());
     assert(child_driver.triggered_field_.id == 77);
 
+    child_driver.GetAutofillManager().NotifyStateChanged(
+        autofill::AutofillManager::LifecycleState::kActive,
+        autofill::AutofillManager::LifecycleState::kPendingReset);
+    DesktopTabCallReply r4b = base::BindOnce([&](base::Value v) { reply_val = std::move(v); });
+    assert(DispatchDesktopTabOp(tab0, "showAutofillSuggestions", args, r4b, hooks));
+    assert(reply_val.is_bool() && !reply_val.GetBool());
+
+    driver.GetAutofillManager().NotifyFocus({78, {99}});
     driver.GetAutofillManager().NotifyStateChanged(
         autofill::AutofillManager::LifecycleState::kActive,
         autofill::AutofillManager::LifecycleState::kPendingReset);
@@ -2224,6 +2237,21 @@ void TestEngineOpsAndInstallPrompt() {
     assert(res_prof == extensions::ExtensionInstallPromptClient::Result::ABORTED);
     base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
     assert(emitted.size() == 2);
+
+    auto dying_ext_profile = std::make_unique<Profile>("/profiles/Profile DyingExt", false);
+    int ext_done_calls = 0;
+    std::optional<extensions::ExtensionInstallPromptClient::Result> res_dying_ext;
+    extensions::ExtensionInstallPromptClient::DoneCallback done_dying_ext =
+        base::BindOnce([&](extensions::ExtensionInstallPromptClient::DoneCallbackPayload p) {
+          ++ext_done_calls;
+          res_dying_ext = p.result;
+        });
+    assert(g_ardia_extension_install_prompt(dying_ext_profile.get(), nullptr, ext_prompt, &done_dying_ext));
+    dying_ext_profile->NotifyWillBeDestroyed();
+    assert(ext_done_calls == 1);
+    assert(res_dying_ext == extensions::ExtensionInstallPromptClient::Result::ABORTED);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(ext_done_calls == 1);
 
     std::optional<extensions::ExtensionInstallPromptClient::Result> res4;
     extensions::ExtensionInstallPromptClient::DoneCallback done4 =

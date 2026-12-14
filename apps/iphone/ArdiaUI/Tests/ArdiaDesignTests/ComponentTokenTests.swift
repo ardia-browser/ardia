@@ -17,6 +17,34 @@ struct ComponentTokenTests {
     #expect(Monogram(pageURL: "https://github.com").colors.count == 2)
   }
 
+  @Test(arguments: [
+    ("en.wikipedia.org", "W"),
+    ("www.wikipedia.org", "W"),
+    ("mail.google.com", "G"),
+    ("news.ycombinator.com", "Y"),
+    ("bbc.co.uk", "B"),
+    ("shop.example.com.au", "E"),
+    ("localhost", "L"),
+    ("xn--mnchen-3ya.de", "M"),
+    ("sub.xn--bcher-kva.example", "B"),
+    ("example.com.", "E"),
+    ("3m.com", "3"),
+  ])
+  func `monogram letter comes from the site's own domain label`(host: String, letter: Character) {
+    #expect(Monogram.letter(of: host) == letter)
+  }
+
+  @Test(arguments: ["192.168.0.1", "[::1]", "", "...", "-.-"])
+  func `addresses and empty hosts have no monogram letter`(host: String) {
+    #expect(Monogram.letter(of: host) == nil)
+  }
+
+  @Test func `punycode labels decode to the name people read`() {
+    #expect(Monogram.siteLabel(of: "xn--mnchen-3ya.de") == "münchen")
+    #expect(Monogram.siteLabel(of: "xn--fsq.com") == "例")
+    #expect(Monogram.siteLabel(of: "xn--!!.com") == "xn--!!")
+  }
+
   @Test(arguments: PressKind.allCases)
   func `every press style responds when pressed and rests when released`(kind: PressKind) {
     let rest = kind.visual(pressed: false, reduceMotion: false)

@@ -12,17 +12,19 @@ const NARROW: f32 = 160.0;
 const SHORT: f32 = 220.0;
 const TALL: f32 = 1000.0;
 
-fn open_narrow(cx: &mut TestAppContext, height: f32) -> (Browser, TabId) {
+fn open_narrow(cx: &mut TestAppContext, height: f32, clear: bool) -> (Browser, TabId) {
     let browser = Browser::open(cx);
     cx.simulate_window_resize(browser.handle.into(), size(px(960.0), px(height)));
     cx.run_until_parked();
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("showClearButton", serde_json::json!(false)),
-            from_sync: false,
-        },
-    );
+    if !clear {
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: SettingsPatch::new().set("showClearButton", serde_json::json!(false)),
+                from_sync: false,
+            },
+        );
+    }
     browser
         .handle
         .update(cx, |view, window, cx| {
@@ -118,7 +120,7 @@ fn shift(before: gpui::Bounds<Pixels>, after: gpui::Bounds<Pixels>) -> f32 {
 
 #[gpui::test]
 fn a_wrapped_scrolling_top_apps_grid_keeps_six_points_above_the_first_tab(cx: &mut TestAppContext) {
-    let (browser, first) = open_narrow(cx, SHORT);
+    let (browser, first) = open_narrow(cx, SHORT, false);
     pin_tiles(&browser, cx, 3);
     add_tabs(&browser, cx, 12);
     let gap = gap_above(&browser, cx, &first);
@@ -145,7 +147,7 @@ fn a_wrapped_scrolling_top_apps_grid_keeps_six_points_above_the_first_tab(cx: &m
 
 #[gpui::test]
 fn a_docked_single_row_of_top_apps_keeps_its_six_point_gap(cx: &mut TestAppContext) {
-    let (browser, first) = open_narrow(cx, TALL);
+    let (browser, first) = open_narrow(cx, TALL, false);
     pin_tiles(&browser, cx, 2);
     add_tabs(&browser, cx, 24);
     let gap = gap_above(&browser, cx, &first);
@@ -172,7 +174,7 @@ fn a_docked_single_row_of_top_apps_keeps_its_six_point_gap(cx: &mut TestAppConte
 
 #[gpui::test]
 fn a_scrolling_top_apps_grid_keeps_one_six_point_gap_above_pinned_rows(cx: &mut TestAppContext) {
-    let (browser, first) = open_narrow(cx, SHORT);
+    let (browser, first) = open_narrow(cx, SHORT, false);
     pin_tiles(&browser, cx, 3);
     let pinned = browser.new_tab(cx, "https://pinned-row.example/page");
     browser.act(
@@ -207,5 +209,43 @@ fn a_scrolling_top_apps_grid_keeps_one_six_point_gap_above_pinned_rows(cx: &mut 
     assert!(
         (grid_shift - row_shift).abs() <= 1.0,
         "pinned rows keep a single {gap}pt gap while scrolling (grid {grid_shift}, row {row_shift})"
+    );
+}
+
+#[gpui::test]
+fn a_scrolling_grid_keeps_the_clear_divider_against_the_tiles(cx: &mut TestAppContext) {
+    let (browser, _first) = open_narrow(cx, SHORT, true);
+    pin_tiles(&browser, cx, 3);
+    add_tabs(&browser, cx, 12);
+    browser.settle_rows(cx);
+    let grid = grid_bounds(&browser, cx);
+    let divider = browser
+        .bounds(cx, "clear-divider")
+        .expect("the Clear divider");
+    expect_grid_rows(f32::from(grid.size.height), 2.0);
+    let gap = f32::from(divider.origin.y - grid.bottom());
+    assert!(
+        gap.abs() <= 1.0,
+        "with Clear on, the divider sits on the scrolling grid, measured {gap}pt"
+    );
+    assert!(
+        list_can_scroll(&browser) > 48.0,
+        "the wrapped grid shares the scroller with the divider"
+    );
+    scroll_list(&browser, cx);
+    let grid_shift = shift(grid, grid_bounds(&browser, cx));
+    let divider_shift = shift(
+        divider,
+        browser
+            .bounds(cx, "clear-divider")
+            .expect("the Clear divider"),
+    );
+    assert!(
+        grid_shift < -8.0,
+        "Top Apps scroll with the list ({grid_shift}pt)"
+    );
+    assert!(
+        (grid_shift - divider_shift).abs() <= 1.0,
+        "the divider stays against the grid while both scroll (grid {grid_shift}, divider {divider_shift})"
     );
 }

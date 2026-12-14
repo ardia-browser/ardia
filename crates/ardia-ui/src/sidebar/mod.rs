@@ -923,7 +923,7 @@ fn native_rows(
         })
         .when(!pinned_end_inside, |this| this.child(drag::pinned_tail(c)))
         .when(show_divider, |this| {
-            let lift = tiles_above == Some(true) && !pinned_rows;
+            let lift = tiles_above.is_some() && !pinned_rows;
             let align = if tiles_above.is_none() && !pinned_rows {
                 empty_divider_align(c, profile)
             } else {

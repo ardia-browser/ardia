@@ -3635,9 +3635,8 @@ pub enum GridPlace {
 
 impl GridPlace {
     pub fn floor(self) -> f32 {
-        match self {
-            GridPlace::Fixed | GridPlace::Scrolling => sidebar::pinned_to_list(),
-        }
+        let _ = self;
+        sidebar::pinned_to_list()
     }
 
     pub fn scrolls(self) -> bool {
@@ -5812,6 +5811,51 @@ pub(super) mod tests {
                 "pre-scrolled {pre_scrolled}: a fresh approach does not get the hysteresis"
             );
         }
+        crate::window::forget::forget_registered(window);
+    }
+
+    #[gpui::test]
+    fn a_held_scrolling_grid_includes_the_gap_under_the_tiles(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        let window = "top-apps-scrolling-floor";
+        let scroll = gpui::ScrollHandle::new();
+        lifted_over_grid(window, &scroll);
+        let top = 100.0;
+        let height = 80.0;
+        let bottom = top + height;
+        let paint = with_active(window, |s| {
+            s.painted_grid(Bounds::new(
+                at(0., top),
+                size(gpui::px(200.), gpui::px(height)),
+            ))
+        });
+        with_active(window, |s| {
+            s.place_grid(
+                paint,
+                &top_apps_grid(window, 200.0, GridPlace::Scrolling).0,
+                0.0,
+            );
+            s.aim.over_tiles = true;
+        });
+        let floor = GridPlace::Scrolling.floor();
+        let in_gap = at(100., bottom + PIN_ZONE_HYSTERESIS + floor / 2.0);
+        assert_eq!(
+            grid_hits(window, in_gap, cx),
+            (true, true),
+            "a held pointer in the {floor}pt gap under a scrolling grid still hits it"
+        );
+        assert_eq!(
+            fresh_grid_hits(window, in_gap, cx),
+            (false, false),
+            "a fresh pointer in that gap does not get the held reach"
+        );
+        let past = at(100., bottom + floor + PIN_ZONE_HYSTERESIS + 4.0);
+        with_active(window, |s| s.aim.over_tiles = true);
+        assert_eq!(
+            grid_hits(window, past, cx),
+            (false, false),
+            "past the gap and the hysteresis the pointer leaves the scrolling grid"
+        );
         crate::window::forget::forget_registered(window);
     }
 

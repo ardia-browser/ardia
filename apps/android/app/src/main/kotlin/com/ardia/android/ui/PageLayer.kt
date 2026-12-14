@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,7 +87,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?) {
+fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?, showPreview: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val snapshot by browser.snapshot.collectAsState()
@@ -173,6 +174,19 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
                     browser, preview.tab, pictureRevision,
                     modifier = Modifier.blockPreviewTouches().graphicsLayer { alpha = deckTransition.currentOverlayAlpha() },
                 )
+            } else if (showPreview) {
+                selected?.let { tab ->
+                    Box(
+                        Modifier.fillMaxSize().background(scheme.surface).blockPreviewTouches(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!tab.isPrivate && tab.snapshotFile != null) {
+                            TabSwipeCard(browser, tab, pictureRevision)
+                        } else {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
             }
             if (activeDrag) {
                 Box(

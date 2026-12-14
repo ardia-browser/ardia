@@ -115,7 +115,7 @@ jobs:
       run_linux_portable: ${{ steps.scope.outputs.run_linux_portable }}
       run_linux_os: ${{ steps.scope.outputs.run_linux_os }}
       run_macos: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos == 'true' }}
-      run_macos_bundle: ${{ steps.draft.outputs.macos == 'true' && (steps.draft.outputs.bundle_override == 'true' || steps.scope.outputs.run_macos_bundle == 'true') }}
+      run_macos_bundle: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos_bundle == 'true' }}
       macos_all_tests: ${{ steps.scope.outputs.macos_all_tests }}
       run_windows_lint: ${{ steps.scope.outputs.run_windows_lint }}
       run_windows_tests: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_windows_tests == 'true' }}
@@ -137,7 +137,6 @@ jobs:
           set -euo pipefail
           macos=true
           full_ci=false
-          bundle_override=false
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             draft=$DRAFT
             labels=$LABELS
@@ -149,11 +148,9 @@ jobs:
               case "$labels" in *'"full-ci"'* | *'"land"'*) ;; *) macos=false ;; esac
             fi
             case "$labels" in *'"full-ci"'*) full_ci=true ;; esac
-            case "$labels" in *'"full-ci"'* | *'"land"'*) bundle_override=true ;; esac
           fi
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
           echo "full_ci=$full_ci" >> "$GITHUB_OUTPUT"
-          echo "bundle_override=$bundle_override" >> "$GITHUB_OUTPUT"
           if [ "$macos" = false ]; then
             echo "::notice::GPUI macOS, the bundle, and Windows tests skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
           fi

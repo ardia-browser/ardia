@@ -1749,6 +1749,7 @@ impl MetalRenderer {
                 viewport_size,
                 format,
                 keep_bound,
+                use_shared_event,
                 &mut surface_textures,
                 &mut owned_textures,
                 &mut writer,
@@ -2077,6 +2078,7 @@ impl MetalRenderer {
         viewport_size: Size<DevicePixels>,
         format: MTLPixelFormat,
         keep_bound: bool,
+        use_shared_event: bool,
         surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
         owned_textures: &mut SmallVec<[Retained<ProtocolObject<dyn MTLTexture>>; 4]>,
         writer: &mut InstanceBufferWriter,
@@ -2084,8 +2086,10 @@ impl MetalRenderer {
     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         self.bind_pipelines_for(format)?;
         let has_pending_uploads = crate::fast::dynamic_textures::has_pending_uploads();
-        let use_retained =
-            has_pending_uploads || self.frame_tap.is_some() || !scene.surfaces.is_empty();
+        let use_retained = !use_shared_event
+            || has_pending_uploads
+            || self.frame_tap.is_some()
+            || !scene.surfaces.is_empty();
         let mut encode = || -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
             let command_buffer = if use_retained {
                 self.command_queue

@@ -35,7 +35,7 @@ public final class SystemIntegration {
     router = IntentRouter(model: model, signer: signer)
     voiceAvailable = { [weak model] in model?.canSearchByVoice() ?? false }
     spotlight = indexesSpotlight
-      ? SpotlightTabIndexer(tabs: Self.tabFeed(model), indexed: tabsIndexed)
+      ? SpotlightTabIndexer(tabs: Self.tabFeed(model), icons: icons, indexed: tabsIndexed)
       : nil
   }
 
@@ -64,7 +64,7 @@ public final class SystemIntegration {
     let catalog = BookmarkCatalog(children: children)
     self.catalog = catalog
     if indexesSpotlight {
-      bookmarkIndexer = SpotlightBookmarkIndexer(bookmarks: { await catalog.bookmarks() }, entity: { [weak self] in self?.entity($0) }, indexed: indexed)
+      bookmarkIndexer = SpotlightBookmarkIndexer(bookmarks: { await catalog.bookmarks() }, entity: { [weak self] in self?.entity($0) }, icons: icons, indexed: indexed)
     }
   }
 

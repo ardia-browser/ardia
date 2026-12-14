@@ -8,19 +8,21 @@ public final class SpotlightTabIndexer {
 
   private let defaults: UserDefaults
   private let tabs: () -> [IntentTab]
+  private let icons: SiteIcons?
   private let didIndex: () -> Void
   private var pending: Task<Void, Never>?
 
-  public init(defaults: UserDefaults = .standard, tabs: @escaping () -> [IntentTab], indexed: @escaping () -> Void) {
+  public init(defaults: UserDefaults = .standard, tabs: @escaping () -> [IntentTab], icons: SiteIcons? = nil, indexed: @escaping () -> Void) {
     self.defaults = defaults
     self.tabs = tabs
+    self.icons = icons
     didIndex = indexed
   }
 
   public func scheduleUpdate() {
     guard CSSearchableIndex.isIndexingAvailable() else { return }
     pending?.cancel()
-    pending = Task { [weak self] in
+    pending = Task(priority: .utility) { [weak self] in
       try? await Task.sleep(for: Self.debounce)
       guard !Task.isCancelled else { return }
       await self?.reindex()
@@ -32,19 +34,18 @@ public final class SpotlightTabIndexer {
     let fingerprints = SpotlightFingerprints.of(current)
     let change = SpotlightFingerprints.change(from: SpotlightFingerprints.load(from: defaults), to: fingerprints)
     guard !change.isEmpty else { return }
-    let index = CSSearchableIndex.default()
     let indexed = Set(change.indexed)
+    await icons?.prepare(current.filter { indexed.contains($0.id) }.map(\.url))
+    guard !Task.isCancelled else { return }
+    let index = CSSearchableIndex.default()
     do {
       if change.resetsIndex {
         try await index.deleteAppEntities(ofType: TabEntity.self)
       } else if !change.removed.isEmpty {
         try await index.deleteAppEntities(identifiedBy: change.removed, ofType: TabEntity.self)
       }
-      var entities: [TabEntity] = []
-      for tab in current where indexed.contains(tab.id) {
-        entities.append(SystemLinkCenter.shared.entity(tab))
-        if entities.count.isMultiple(of: 24) { await Task.yield() }
-      }
+      let entities = current.filter { indexed.contains($0.id) }.map(SystemLinkCenter.shared.entity)
+      guard !Task.isCancelled else { return }
       if !entities.isEmpty { try await index.indexAppEntities(entities) }
     } catch {
       return

@@ -1,41 +1,88 @@
 import ArdiaDesign
 import ArdiaSystem
 import Foundation
-import ImageIO
-import SwiftUI
-import UniformTypeIdentifiers
+import Synchronization
 
-public final class SiteIcons {
+#if canImport(UIKit)
+import UIKit
+#endif
+
+public nonisolated final class SiteIcons: Sendable {
   public static let side: CGFloat = 60
   public static let cacheLimit = 256
 
-  private var cache: [String: Data] = [:]
-  private var order: [String] = []
+  private struct Cache {
+    var data: [String: Data] = [:]
+    var order: [String] = []
+  }
+
+  private let cache = Mutex(Cache())
 
   public init() {}
 
-  public var count: Int { cache.count }
+  public var count: Int { cache.withLock { $0.data.count } }
 
   public func icon(for pageURL: String) -> Data? {
-    let key = Monogram.host(of: pageURL) ?? ""
-    if let cached = cache[key] { return cached }
+    let key = Self.key(pageURL)
+    if let cached = cache.withLock({ $0.data[key] }) { return cached }
     guard let data = Self.render(pageURL: pageURL) else { return nil }
-    cache[key] = data
-    order.append(key)
-    if order.count > Self.cacheLimit {
-      cache[order.removeFirst()] = nil
-    }
+    store(data, for: key)
     return data
   }
 
+  @concurrent
+  public func prepare(_ pageURLs: [String]) async {
+    var seen = Set<String>()
+    for url in pageURLs {
+      guard !Task.isCancelled else { return }
+      let key = Self.key(url)
+      guard seen.insert(key).inserted, cache.withLock({ $0.data[key] == nil }), let data = Self.render(pageURL: url) else { continue }
+      store(data, for: key)
+    }
+  }
+
+  private static func key(_ pageURL: String) -> String {
+    Monogram.host(of: pageURL) ?? ""
+  }
+
+  private func store(_ data: Data, for key: String) {
+    cache.withLock { cache in
+      guard cache.data.updateValue(data, forKey: key) == nil else { return }
+      cache.order.append(key)
+      if cache.order.count > Self.cacheLimit {
+        cache.data[cache.order.removeFirst()] = nil
+      }
+    }
+  }
+
   static func render(pageURL: String) -> Data? {
-    let renderer = ImageRenderer(content: Favicon(image: nil, pageURL: pageURL, size: side))
-    renderer.scale = 2
-    guard let image = renderer.cgImage else { return nil }
-    let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
-    CGImageDestinationAddImage(destination, image, nil)
-    guard CGImageDestinationFinalize(destination) else { return nil }
-    return data as Data
+    #if canImport(UIKit)
+    let monogram = Monogram(pageURL: pageURL)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 2
+    format.opaque = false
+    let bounds = CGRect(x: 0, y: 0, width: side, height: side)
+    let data = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { context in
+      UIBezierPath(roundedRect: bounds, cornerRadius: side * FaviconSize.cornerShare).addClip()
+      let colors = monogram.colors.map { CGColor(srgbRed: $0.red, green: $0.green, blue: $0.blue, alpha: 1) } as CFArray
+      if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: nil) {
+        context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: side), options: [])
+      }
+      if let letter = monogram.letter {
+        let text = NSAttributedString(
+          string: String(letter),
+          attributes: [.font: UIFont.systemFont(ofSize: side * FaviconSize.letterShare, weight: .semibold), .foregroundColor: UIColor.white])
+        let size = text.size()
+        text.draw(at: CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2))
+      } else if let globe = UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: side * FaviconSize.globeShare))?
+        .withTintColor(.white, renderingMode: .alwaysOriginal)
+      {
+        globe.draw(at: CGPoint(x: (side - globe.size.width) / 2, y: (side - globe.size.height) / 2))
+      }
+    }
+    return data.isEmpty ? nil : data
+    #else
+    return nil
+    #endif
   }
 }

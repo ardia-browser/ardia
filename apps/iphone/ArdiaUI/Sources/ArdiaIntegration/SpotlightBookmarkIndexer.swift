@@ -9,6 +9,7 @@ public final class SpotlightBookmarkIndexer {
   private let defaults: UserDefaults
   private let bookmarks: () async -> [IntentBookmark]
   private let entity: (IntentBookmark) -> BookmarkEntity?
+  private let icons: SiteIcons?
   private let didIndex: () -> Void
   private var pending: Task<Void, Never>?
 
@@ -16,8 +17,10 @@ public final class SpotlightBookmarkIndexer {
     defaults: UserDefaults = .standard,
     bookmarks: @escaping () async -> [IntentBookmark],
     entity: @escaping (IntentBookmark) -> BookmarkEntity?,
+    icons: SiteIcons? = nil,
     indexed: @escaping () -> Void
   ) {
+    self.icons = icons
     self.defaults = defaults
     self.bookmarks = bookmarks
     self.entity = entity
@@ -27,7 +30,7 @@ public final class SpotlightBookmarkIndexer {
   public func scheduleUpdate() {
     guard CSSearchableIndex.isIndexingAvailable() else { return }
     pending?.cancel()
-    pending = Task { [weak self] in
+    pending = Task(priority: .utility) { [weak self] in
       try? await Task.sleep(for: Self.debounce)
       guard !Task.isCancelled else { return }
       await self?.reindex()
@@ -41,19 +44,18 @@ public final class SpotlightBookmarkIndexer {
     let fingerprints = SpotlightFingerprints.of(entries: current.map { ($0.id, [$0.title, $0.url]) })
     let change = SpotlightFingerprints.change(from: SpotlightFingerprints.load(from: defaults, key: key), to: fingerprints)
     guard !change.isEmpty else { return }
-    let index = CSSearchableIndex.default()
     let indexed = Set(change.indexed)
+    await icons?.prepare(current.filter { indexed.contains($0.id) }.map(\.url))
+    guard !Task.isCancelled else { return }
+    let index = CSSearchableIndex.default()
     do {
       if change.resetsIndex {
         try await index.deleteAppEntities(ofType: BookmarkEntity.self)
       } else if !change.removed.isEmpty {
         try await index.deleteAppEntities(identifiedBy: change.removed, ofType: BookmarkEntity.self)
       }
-      var entities: [BookmarkEntity] = []
-      for bookmark in current where indexed.contains(bookmark.id) {
-        if let made = entity(bookmark) { entities.append(made) }
-        if entities.count.isMultiple(of: 24) { await Task.yield() }
-      }
+      let entities = current.filter { indexed.contains($0.id) }.compactMap(entity)
+      guard !Task.isCancelled else { return }
       if !entities.isEmpty { try await index.indexAppEntities(entities) }
     } catch {
       return

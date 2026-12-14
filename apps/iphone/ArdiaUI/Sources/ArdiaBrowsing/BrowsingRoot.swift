@@ -10,6 +10,7 @@ public struct BrowsingRoot: View {
   @Environment(AppModel.self) private var model
   @Environment(\.colorScheme) private var appScheme
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.mediaPreferences) private var mediaPreferences
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.deckTransition) private var deckTransition
@@ -19,6 +20,7 @@ public struct BrowsingRoot: View {
   @State private var pager = BarPager()
   @State private var drag = BarDrag()
   @State private var launched = false
+  @State private var pillWidth: CGFloat = 120
 
   public init(session: WebSession = .shared) {
     self.session = session
@@ -99,13 +101,15 @@ public struct BrowsingRoot: View {
         geometry: geometry,
         page: shown.state,
         presentation: presentation,
+        pillShift: BarGeometry.pillShift(besideShowing: miniPlayerState(presentation: presentation) == .beside),
         tabCount: line.count,
         recentTabs: tabs.recentTabs(excluding: core.id),
         tint: nil,
         lineColor: SpaceInk.loadingLine(for: model.spaceLook, dark: barScheme(shown.state) == .dark, incognito: page.isPrivate),
         hiddenAnchor: model.shell.search?.anchor,
         downloads: session.downloads,
-        actions: actions(tab: tab, core: core, line: line, index: index, geometry: geometry)
+        actions: actions(tab: tab, core: core, line: line, index: index, geometry: geometry),
+        pillWidth: $pillWidth
       )
       .environment(\.colorScheme, barScheme(shown.state))
       .background {
@@ -217,16 +221,17 @@ public struct BrowsingRoot: View {
         .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: fold)
         .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 20).combined(with: .opacity), removal: .opacity))
       if presentation == .folded {
-        let pill = geometry.pill(width: 0)
+        let beside = geometry.beside(pillWidth: pillWidth)
         MiniPlayerBeside(tab: playing, media: media)
           .environment(\.colorScheme, scheme)
-          .position(x: geometry.row.maxX - 32, y: pill.midY)
+          .position(x: beside.midX, y: beside.midY)
           .transition(.opacity)
       }
     }
   }
 
   private var miniPlayerTab: WebTab? {
+    guard mediaPreferences.miniPlayer else { return nil }
     let viewingPrivate = model.selectedTab?.isPrivate ?? false
     guard let playing = session.mediaTab(isPrivate: viewingPrivate), playing.state.media != nil else { return nil }
     let shows = MiniPlayerRules.shows(

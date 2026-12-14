@@ -4,13 +4,16 @@ import Foundation
 
 public struct BrowserKeyCommands {
   public let deck: DeckModel
+  public let pageMenu: (any PageMenuSource)?
 
-  public init(controller: DeckController) {
+  public init(controller: DeckController, pageMenu: (any PageMenuSource)?) {
     deck = controller.deck
+    self.pageMenu = pageMenu
   }
 
-  init(deck: DeckModel) {
+  init(deck: DeckModel, pageMenu: (any PageMenuSource)? = nil) {
     self.deck = deck
+    self.pageMenu = pageMenu
   }
 
   private var app: AppModel { deck.app }
@@ -32,6 +35,19 @@ public struct BrowserKeyCommands {
     deck.source.snapshot.tabs(on: side)
   }
 
+  private var pinnableFacts: PageMenuFacts? {
+    guard page != nil, let facts = pageMenu?.facts, facts.isWebPage, !facts.isPrivate else { return nil }
+    switch facts.sync {
+    case .notOffered: return nil
+    case .notPaired: return facts
+    case .paired(_, let isPinned): return isPinned ? nil : facts
+    }
+  }
+
+  public var readerCommand: BrowserKeyCommand {
+    .reader(isShown: page?.isReaderShown == true)
+  }
+
   private var closingID: String? {
     guard isReady else { return nil }
     return app.shell.surface == .deck ? deck.focusedTab?.id : app.selectedTab?.id
@@ -47,6 +63,15 @@ public struct BrowserKeyCommands {
     case .back: page?.canGoBack == true
     case .forward: page?.canGoForward == true
     case .showTab(let number): isReady && tab(number: number) != nil
+    case .nextTab: neighbour(forward: true) != nil
+    case .previousTab: neighbour(forward: false) != nil
+    case .pinPage: pinnableFacts != nil
+    case .reader: page.map { $0.isReaderAvailable || $0.isReaderShown } == true
+    case .zoomIn: page?.canZoomIn == true
+    case .zoomOut: page?.canZoomOut == true
+    case .actualSize: page.map { $0.zoomPercent != 100 } == true
+    case .settings, .showLibrary: isReady
+    case .stop: page?.isLoading == true
     }
   }
 
@@ -64,7 +89,25 @@ public struct BrowserKeyCommands {
     case .forward: app.pageCommands?.goForward()
     case .showTab(let number): if let tab = tab(number: number) { deck.open(tab) }
     case .showAllTabs: toggleDeck()
+    case .nextTab: if let tab = neighbour(forward: true) { app.selectTab(id: tab.id) }
+    case .previousTab: if let tab = neighbour(forward: false) { app.selectTab(id: tab.id) }
+    case .pinPage: pageMenu?.perform(.togglePin)
+    case .reader: app.pageCommands?.toggleReader()
+    case .zoomIn: app.pageCommands?.zoom(.zoomIn)
+    case .zoomOut: app.pageCommands?.zoom(.zoomOut)
+    case .actualSize: app.pageCommands?.zoom(.reset)
+    case .settings: app.send(.present(.settings(page: nil)))
+    case .stop: app.pageCommands?.stop()
+    case .showLibrary(let section): app.send(.present(.library(section)))
     }
+  }
+
+  func neighbour(forward: Bool) -> DeckTab? {
+    guard isReady, app.shell.surface == .browsing, let current = app.selectedTab?.id else { return nil }
+    let tabs = shownTabs
+    guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == current }) else { return nil }
+    let next = (index + (forward ? 1 : -1) + tabs.count) % tabs.count
+    return tabs[next]
   }
 
   func tab(number: Int) -> DeckTab? {

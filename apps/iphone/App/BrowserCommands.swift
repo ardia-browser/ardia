@@ -1,4 +1,5 @@
 import ArdiaDeck
+import ArdiaShell
 import SwiftUI
 
 struct BrowserCommands: Commands {
@@ -14,16 +15,32 @@ struct BrowserCommands: Commands {
     CommandGroup(after: .textEditing) {
       button(.find)
     }
+    CommandGroup(replacing: .appSettings) {
+      button(.settings)
+    }
     CommandGroup(after: .toolbar) {
       button(.reload)
+      button(.stop)
+      button(keys.readerCommand)
+      button(.zoomIn)
+      button(.zoomOut)
+      button(.actualSize)
       button(.showAllTabs)
+    }
+    CommandMenu("Bookmarks") {
+      button(.pinPage)
+      button(.showLibrary(.bookmarks))
     }
     CommandMenu("History") {
       button(.back)
       button(.forward)
       button(.reopenClosedTab)
+      button(.showLibrary(.history))
+      button(.showLibrary(.downloads))
     }
     CommandGroup(after: .windowArrangement) {
+      button(.nextTab)
+      button(.previousTab)
       ForEach(BrowserKeyCommand.tabNumbers, id: \.self) { number in
         button(.showTab(number))
       }

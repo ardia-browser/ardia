@@ -173,7 +173,7 @@ struct ArdiaApp: App {
       .onChange(of: mediaPreferences, initial: true) { _, preferences in WebSession.shared.mediaPreferences = preferences }
       .onChange(of: live?.settings.bool(.miniPlayerEverySpace) ?? false, initial: true) { _, everySpace in model.miniPlayerEverySpace = everySpace }
     }
-    .commands { BrowserCommands(keys: BrowserKeyCommands(controller: deck)) }
+    .commands { BrowserCommands(keys: BrowserKeyCommands(controller: deck, pageMenu: live?.pageMenu)) }
   }
 }
 
@@ -181,7 +181,7 @@ private struct LiveStart: View {
   @Environment(DeckController.self) private var deck
 
   var body: some View {
-    let commands = BrowserKeyCommands(controller: deck)
+    let commands = BrowserKeyCommands(controller: deck, pageMenu: nil)
     StartRoot(reopenClosedTab: commands.isEnabled(.reopenClosedTab) ? { commands.perform(.reopenClosedTab) } : nil)
   }
 }

@@ -15,7 +15,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use block2::RcBlock;
 use gpui::{DevicePixels, Rgba, Scene, direct_layer_tiles, size};
 use objc2::{Message as _, rc::Retained, runtime::ProtocolObject};
@@ -96,13 +96,17 @@ pub(crate) fn rasterize_tiles(
     }
     let writes = TileWrites(Cell::new(Some(cache.failure_flag())));
     cache.prepare(&renderer.device, format, &scene.layers, &planned);
+    let mut rasterized_any = false;
     for (index, tile) in planned {
         let layer = &scene.layers.frames[index];
-        let texture = renderer
+        let Some(texture) = renderer
             .fast_layers
             .texture(layer.key, tile)
-            .context("preparing scroll layer tile")?
-            .retain();
+            .map(|texture| texture.retain())
+        else {
+            debug_assert!(false, "a planned tile was not prepared");
+            continue;
+        };
         let tile_scene = layer.tile_scene(tile);
         let bindings = write_instances(&tile_scene, writer, &mut renderer.hsla_cache)?;
         let viewport_size = size(
@@ -121,18 +125,21 @@ pub(crate) fn rasterize_tiles(
             owned_textures,
         )?;
         owned_textures.push(texture);
+        rasterized_any = true;
         #[cfg(test)]
         {
             renderer.fast_layers.rasterized += 1;
         }
     }
 
-    let block = RcBlock::new(
-        move |buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-            writes.complete(unsafe { buffer.as_ref() });
-        },
-    );
-    unsafe { command_buffer.addCompletedHandler(RcBlock::as_ptr(&block)) };
+    if rasterized_any {
+        let block = RcBlock::new(
+            move |buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                writes.complete(unsafe { buffer.as_ref() });
+            },
+        );
+        unsafe { command_buffer.addCompletedHandler(RcBlock::as_ptr(&block)) };
+    }
     Ok(())
 }
 

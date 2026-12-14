@@ -119,43 +119,87 @@ pub(crate) fn metal_texture_with_size(
         .map(|(texture, size)| (texture.clone(), *size))
 }
 
-pub(crate) fn encode_uploads(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
-    if !HAS_PENDING_UPLOADS.load(Ordering::Acquire) {
-        return;
+pub(crate) struct EncodedUploads {
+    textures: Arc<MetalDynamicTextures>,
+    pending: Vec<PendingUpload>,
+}
+
+impl EncodedUploads {
+    pub(crate) fn commit(mut self, command_buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
+        let pending = std::mem::take(&mut self.pending);
+        let mut chunks = Vec::<Buffer>::new();
+        for upload in pending {
+            if chunks.len() < MAX_POOLED_CHUNKS
+                && upload.buffer.length() == STAGING_CHUNK
+                && chunks
+                    .last()
+                    .is_none_or(|last| !std::ptr::eq(&**last, &*upload.buffer))
+            {
+                chunks.push(upload.buffer);
+            }
+        }
+        if !chunks.is_empty() {
+            let textures = self.textures.clone();
+            let chunks = std::cell::Cell::new(chunks);
+            let completed =
+                RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                    let mut pool = textures.staging.lock();
+                    let remaining = MAX_POOLED_CHUNKS - pool.len();
+                    pool.extend(chunks.take().into_iter().take(remaining));
+                });
+            unsafe { command_buffer.addCompletedHandler(RcBlock::as_ptr(&completed)) };
+        }
     }
-    let Some(textures) = METAL_TEXTURES.read().clone() else {
-        return;
-    };
-    encode_pending(textures, command_buffer);
+}
+
+impl Drop for EncodedUploads {
+    fn drop(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut locked = self.textures.pending_uploads.lock();
+        let newer = std::mem::take(&mut *locked);
+        locked.extend(self.pending.drain(..));
+        locked.extend(newer);
+        HAS_PENDING_UPLOADS.store(true, Ordering::Release);
+    }
+}
+
+pub(crate) fn encode_uploads(
+    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+) -> Option<EncodedUploads> {
+    if !HAS_PENDING_UPLOADS.load(Ordering::Acquire) {
+        return None;
+    }
+    let textures = METAL_TEXTURES.read().clone()?;
+    encode_pending(textures, command_buffer)
 }
 
 fn encode_pending(
     textures: Arc<MetalDynamicTextures>,
     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-) {
+) -> Option<EncodedUploads> {
     {
         let pending = textures.pending_uploads.lock();
         if pending.is_empty() {
             HAS_PENDING_UPLOADS.store(false, Ordering::Release);
-            return;
+            return None;
         }
     }
-    let Some(encoder) = command_buffer.blitCommandEncoder() else {
-        return;
-    };
+    let encoder = command_buffer.blitCommandEncoder()?;
     let pending = {
         let mut locked = textures.pending_uploads.lock();
         HAS_PENDING_UPLOADS.store(false, Ordering::Release);
         std::mem::take(&mut *locked)
     };
-    let mut chunks = Vec::<Buffer>::new();
-    for upload in pending {
+    if pending.is_empty() {
+        encoder.endEncoding();
+        return None;
+    }
+    for upload in &pending {
         let Some((texture, _)) = textures.textures.lock().get(&upload.id).cloned() else {
             continue;
         };
-        // SAFETY: the region lies inside the texture (checked when the upload
-        // was staged), the source buffer holds exactly the region's rows
-        // tightly packed, and both outlive the command buffer.
         unsafe {
             encoder.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_options(
                 &upload.buffer,
@@ -178,25 +222,9 @@ fn encode_pending(
                 MTLBlitOption::None,
             );
         }
-        if chunks.len() < MAX_POOLED_CHUNKS
-            && upload.buffer.length() == STAGING_CHUNK
-            && chunks
-                .last()
-                .is_none_or(|last| !std::ptr::eq(&**last, &*upload.buffer))
-        {
-            chunks.push(upload.buffer);
-        }
     }
     encoder.endEncoding();
-    if !chunks.is_empty() {
-        let chunks = std::cell::Cell::new(chunks);
-        let completed = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-            let mut pool = textures.staging.lock();
-            let remaining = MAX_POOLED_CHUNKS - pool.len();
-            pool.extend(chunks.take().into_iter().take(remaining));
-        });
-        unsafe { command_buffer.addCompletedHandler(RcBlock::as_ptr(&completed)) };
-    }
+    Some(EncodedUploads { textures, pending })
 }
 
 struct MetalDynamicTextures {
@@ -553,7 +581,9 @@ mod tests {
         let buffer = backend.pending_uploads.lock()[0].buffer.clone();
         let queue = super::command_queue(&backend.device)?;
         let frame = queue.commandBuffer().expect("command buffer");
-        super::encode_pending(backend.clone(), &frame);
+        super::encode_pending(backend.clone(), &frame)
+            .expect("encoded uploads")
+            .commit(&frame);
         let empty_before_commit = backend.staging.lock().is_empty();
         frame.commit();
         crate::metal_renderer::wait_until_rendered(&frame)?;
@@ -600,5 +630,34 @@ mod tests {
             backend.pending_uploads.lock().is_empty(),
             "removing the texture drops its staged updates"
         );
+    }
+
+    #[test]
+    fn abandoned_upload_batch_restores_ahead_of_newer_updates() -> anyhow::Result<()> {
+        use objc2_metal::MTLCommandQueue as _;
+        use std::sync::Arc;
+
+        let Some(backend) = managed_backend() else {
+            return Ok(());
+        };
+        let backend = Arc::new(backend);
+        let id = test_id(3);
+        backend.create_texture(id, size_of(8, 8), &packed_bytes(8, 8, 0))?;
+        backend.update_texture(id, bounds_at((0, 0), 2, 2), &packed_bytes(2, 2, 1))?;
+        let queue = super::command_queue(&backend.device)?;
+        let frame = queue.commandBuffer().expect("command buffer");
+        let batch = super::encode_pending(backend.clone(), &frame).expect("encoded uploads");
+        backend.update_texture(id, bounds_at((2, 0), 2, 2), &packed_bytes(2, 2, 2))?;
+        drop(batch);
+        assert!(super::has_pending_uploads());
+        let origins: Vec<_> = backend
+            .pending_uploads
+            .lock()
+            .iter()
+            .map(|upload| upload.region.origin.x)
+            .collect();
+        assert_eq!(origins, vec![0, 2]);
+        assert!(backend.staging.lock().is_empty());
+        Ok(())
     }
 }

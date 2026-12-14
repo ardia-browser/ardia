@@ -808,9 +808,11 @@ pub struct MetalRenderer {
     pub(crate) instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     instance_ring: InstanceRing,
     pending_resources: VecDeque<(u64, PendingResources)>,
+    unstamped_resources: Vec<PendingResources>,
     last_event_seq: u64,
     submitted_event_frames: bool,
     needs_pending_signal: bool,
+    has_untracked_clear: bool,
     pub(crate) sampled_atlas: bool,
     pub(super) frame_caps: AtlasCaps,
     pub(crate) hsla_cache: uber::HslaCache,
@@ -829,7 +831,7 @@ pub struct MetalRenderer {
 impl Drop for MetalRenderer {
     fn drop(&mut self) {
         if self.submitted_event_frames
-            && (self.instance_ring.has_untracked()
+            && (self.has_untracked_work()
                 || self.sprite_atlas.gpu_reads_ref().event_completed() < self.last_event_seq)
             && let Some(fence) = self.command_queue.commandBuffer()
         {
@@ -970,26 +972,14 @@ impl MetalRenderer {
             if let Some(render_pass) = &mut self.render_pass {
                 render_pass.clear_texture();
             }
-            if let Some(old_target) = self.headless_render_target.take()
-                && (self.instance_ring.has_untracked()
-                    || self.sprite_atlas.gpu_reads_ref().event_completed() < self.last_event_seq)
-            {
-                let hold_seq = if self.instance_ring.has_untracked() {
-                    self.needs_pending_signal = true;
-                    self.last_event_seq + 1
-                } else {
-                    self.last_event_seq
-                };
+            if let Some(old_target) = self.headless_render_target.take() {
                 let mut owned = SmallVec::new();
                 owned.push(old_target);
-                self.pending_resources.push_back((
-                    hold_seq,
-                    PendingResources {
-                        _extra_buffers: SmallVec::new(),
-                        _owned_textures: owned,
-                        _surface_textures: Vec::new(),
-                    },
-                ));
+                self.retire_pending_resources(PendingResources {
+                    _extra_buffers: SmallVec::new(),
+                    _owned_textures: owned,
+                    _surface_textures: Vec::new(),
+                });
             }
             self.headless_target_info = None;
         }
@@ -1185,9 +1175,11 @@ impl MetalRenderer {
             instance_buffer_pool,
             instance_ring,
             pending_resources: VecDeque::new(),
+            unstamped_resources: Vec::new(),
             last_event_seq: 0,
             submitted_event_frames: false,
             needs_pending_signal: false,
+            has_untracked_clear: false,
             sampled_atlas: false,
             frame_caps: AtlasCaps::default(),
             hsla_cache: uber::HslaCache::default(),
@@ -1608,6 +1600,27 @@ impl MetalRenderer {
     }
 
     #[inline(always)]
+    fn has_untracked_work(&self) -> bool {
+        self.instance_ring.has_untracked() || self.has_untracked_clear
+    }
+
+    fn retire_pending_resources(&mut self, resources: PendingResources) {
+        if self.has_untracked_work() {
+            self.needs_pending_signal = true;
+            self.unstamped_resources.push(resources);
+        } else if self.last_event_seq > self.sprite_atlas.gpu_reads_ref().event_completed() {
+            self.pending_resources
+                .push_back((self.last_event_seq, resources));
+        }
+    }
+
+    fn stamp_unstamped_resources(&mut self, seq: u64) {
+        for resources in self.unstamped_resources.drain(..) {
+            self.pending_resources.push_back((seq, resources));
+        }
+    }
+
+    #[inline(always)]
     fn drain_pending_resources(&mut self, completed: u64) {
         while let Some(&(seq, _)) = self.pending_resources.front() {
             if seq > completed {
@@ -1747,25 +1760,12 @@ impl MetalRenderer {
             Ok(command_buffer) => command_buffer,
             Err(error) => {
                 let extra = self.instance_ring.abort_frame(writer);
-                if !extra.is_empty()
-                    && (self.instance_ring.has_untracked()
-                        || self.last_event_seq
-                            > self.sprite_atlas.gpu_reads_ref().event_completed())
-                {
-                    let hold_seq = if self.instance_ring.has_untracked() {
-                        self.needs_pending_signal = true;
-                        self.last_event_seq + 1
-                    } else {
-                        self.last_event_seq
-                    };
-                    self.pending_resources.push_back((
-                        hold_seq,
-                        PendingResources {
-                            _extra_buffers: extra,
-                            _owned_textures: SmallVec::new(),
-                            _surface_textures: Vec::new(),
-                        },
-                    ));
+                if !extra.is_empty() {
+                    self.retire_pending_resources(PendingResources {
+                        _extra_buffers: extra,
+                        _owned_textures: SmallVec::new(),
+                        _surface_textures: Vec::new(),
+                    });
                 }
                 self.fast_layers.clear();
                 return Err(error);
@@ -1775,12 +1775,14 @@ impl MetalRenderer {
         if use_shared_event {
             let force_signal = self.sampled_atlas
                 || self.needs_pending_signal
+                || !self.unstamped_resources.is_empty()
                 || !owned_textures.is_empty()
                 || !surface_textures.is_empty()
                 || writer.has_extra_buffers()
                 || self.instance_ring.should_signal(&writer);
             if !force_signal {
                 self.instance_ring.commit_frame_untracked(writer);
+                self.has_untracked_clear = true;
                 self.submitted_event_frames = true;
                 return Ok(command_buffer);
             }
@@ -1791,6 +1793,7 @@ impl MetalRenderer {
                     let _: () = objc2::msg_send![cb_obj, encodeSignalEvent: event, value: seq];
                 }
                 let extra_buffers = self.instance_ring.commit_frame_event(writer, seq);
+                self.stamp_unstamped_resources(seq);
                 if !extra_buffers.is_empty()
                     || !owned_textures.is_empty()
                     || !surface_textures.is_empty()
@@ -1804,6 +1807,7 @@ impl MetalRenderer {
                         },
                     ));
                 }
+                self.has_untracked_clear = false;
                 self.last_event_seq = seq;
                 self.submitted_event_frames = true;
                 self.needs_pending_signal = false;
@@ -1811,7 +1815,7 @@ impl MetalRenderer {
             }
         }
 
-        if self.instance_ring.has_untracked()
+        if (self.has_untracked_work() || !self.unstamped_resources.is_empty())
             && let Some((event, seq)) = self.sprite_atlas.gpu_reads_ref().begin_event(&self.device)
         {
             let cb_obj: &objc2::runtime::AnyObject = command_buffer.as_ref();
@@ -1819,6 +1823,8 @@ impl MetalRenderer {
                 let _: () = objc2::msg_send![cb_obj, encodeSignalEvent: event, value: seq];
             }
             self.instance_ring.stamp_untracked(seq);
+            self.stamp_unstamped_resources(seq);
+            self.has_untracked_clear = false;
             self.last_event_seq = seq;
             self.submitted_event_frames = true;
             self.needs_pending_signal = false;
@@ -1835,7 +1841,18 @@ impl MetalRenderer {
             _target: texture.retain(),
         };
 
-        if extra_buffers.is_empty() && owned_textures.is_empty() && surface_textures.is_empty() {
+        let fallback_unstamped = if self.unstamped_resources.is_empty() {
+            Vec::new()
+        } else {
+            self.has_untracked_clear = false;
+            self.needs_pending_signal = false;
+            mem::take(&mut self.unstamped_resources)
+        };
+        if extra_buffers.is_empty()
+            && owned_textures.is_empty()
+            && surface_textures.is_empty()
+            && fallback_unstamped.is_empty()
+        {
             let guard = Cell::new(Some(completion));
             let block = RcBlock::new(
                 move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
@@ -1851,6 +1868,7 @@ impl MetalRenderer {
                 extra_buffers,
                 owned_textures,
                 surface_textures,
+                fallback_unstamped,
             )));
             let block = RcBlock::new(
                 move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
@@ -2012,27 +2030,14 @@ impl MetalRenderer {
                 if let Some(render_pass) = &mut self.render_pass {
                     render_pass.clear_texture();
                 }
-                if let Some(old_target) = self.headless_render_target.take()
-                    && (self.instance_ring.has_untracked()
-                        || self.sprite_atlas.gpu_reads_ref().event_completed()
-                            < self.last_event_seq)
-                {
-                    let hold_seq = if self.instance_ring.has_untracked() {
-                        self.needs_pending_signal = true;
-                        self.last_event_seq + 1
-                    } else {
-                        self.last_event_seq
-                    };
+                if let Some(old_target) = self.headless_render_target.take() {
                     let mut owned = SmallVec::new();
                     owned.push(old_target);
-                    self.pending_resources.push_back((
-                        hold_seq,
-                        PendingResources {
-                            _extra_buffers: SmallVec::new(),
-                            _owned_textures: owned,
-                            _surface_textures: Vec::new(),
-                        },
-                    ));
+                    self.retire_pending_resources(PendingResources {
+                        _extra_buffers: SmallVec::new(),
+                        _owned_textures: owned,
+                        _surface_textures: Vec::new(),
+                    });
                 }
                 let texture_descriptor = MTLTextureDescriptor::new();
                 unsafe {
@@ -2091,9 +2096,11 @@ impl MetalRenderer {
                     .commandBufferWithUnretainedReferences()
                     .context("creating command buffer")?
             };
-            if has_pending_uploads {
-                crate::fast::dynamic_textures::encode_uploads(&command_buffer);
-            }
+            let upload_batch = if has_pending_uploads {
+                crate::fast::dynamic_textures::encode_uploads(&command_buffer)
+            } else {
+                None
+            };
             crate::fast::layers::raster::rasterize_tiles(
                 self,
                 scene,
@@ -2158,6 +2165,9 @@ impl MetalRenderer {
                 self.fast_clip_groups.clear();
             }
             encoded?;
+            if let Some(batch) = upload_batch {
+                batch.commit(&command_buffer);
+            }
             Ok(command_buffer)
         };
         if keep_bound {
@@ -3363,7 +3373,8 @@ impl InstanceRing {
             self.capacity = INITIAL_RING_SIZE;
             self.buffer = Some(buffer);
         }
-        let masks = if self.has_classic_in_flight {
+        let classic_sampled = self.has_classic_in_flight;
+        let masks = if classic_sampled {
             let (m, any) = self.completion.load_masks();
             if !any {
                 self.has_classic_in_flight = false;
@@ -3372,7 +3383,7 @@ impl InstanceRing {
         } else {
             [0; RING_SLOTS / 64]
         };
-        if event_completed.is_some() || self.has_classic_in_flight {
+        if event_completed.is_some() || classic_sampled {
             let completed = event_completed.unwrap_or(0);
             while self.head != self.tail {
                 let idx = self.head & (RING_SLOTS - 1);
@@ -6166,6 +6177,98 @@ mod tests {
         let img_covered = renderer.render_scene_to_image(&scene_with_earlier, extent)?;
         assert_eq!(img_zero, img_nonzero);
         assert_eq!(img_zero, img_covered);
+        Ok(())
+    }
+
+    #[test]
+    fn uber_mono_glyph_at_u32_max_without_quads_completes() -> Result<()> {
+        use gpui::PlatformAtlas as _;
+        use std::borrow::Cow;
+
+        let mut renderer =
+            MetalRenderer::new_headless(Arc::new(Mutex::new(InstanceBufferPool::default())))?;
+        let key = gpui::AtlasKey::Glyph(gpui::RenderGlyphParams {
+            font_id: gpui::FontId(0),
+            glyph_id: gpui::GlyphId(1),
+            font_size: gpui::px(14.),
+            subpixel_variant: point(0, 0),
+            scale_factor: 1.,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        });
+        let tile = renderer
+            .sprite_atlas
+            .get_or_insert_with(key, &mut || {
+                Ok(Some((
+                    size(DevicePixels(4), DevicePixels(4)),
+                    Cow::Owned(vec![255; 16]),
+                )))
+            })?
+            .expect("mono tile");
+        let extent = size(DevicePixels(16), DevicePixels(16));
+        let bounds = Bounds {
+            origin: point(ScaledPixels(2.), ScaledPixels(2.)),
+            size: size(ScaledPixels(4.), ScaledPixels(4.)),
+        };
+        let mut scene = Scene::default();
+        scene.monochrome_sprites.push(gpui::MonochromeSprite {
+            order: u32::MAX,
+            bounds,
+            content_mask: ContentMask {
+                bounds: Bounds {
+                    origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+                    size: size(ScaledPixels(16.), ScaledPixels(16.)),
+                },
+            },
+            color: gpui::hsla(0., 0., 1., 1.),
+            tile,
+            transformation: Default::default(),
+            animation: Default::default(),
+        });
+        let img = renderer.render_scene_to_image(&scene, extent)?;
+        assert_eq!(img.width(), 16);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_headless_render_scene_resize_and_classic_ring_reclaim() -> Result<()> {
+        let mut renderer =
+            MetalRenderer::new_headless(Arc::new(Mutex::new(InstanceBufferPool::default())))?;
+        let empty = Scene::default();
+        renderer.render_scene(&empty, size(DevicePixels(16), DevicePixels(16)))?;
+        assert!(renderer.has_untracked_work());
+        renderer.render_scene(&empty, size(DevicePixels(32), DevicePixels(32)))?;
+        assert!(renderer.unstamped_resources.is_empty());
+        assert!(!renderer.has_untracked_work());
+
+        let mut quad_scene = Scene::default();
+        quad_scene.quads.push(gpui::Quad {
+            order: 1,
+            bounds: Bounds {
+                origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+                size: size(ScaledPixels(8.), ScaledPixels(8.)),
+            },
+            content_mask: ContentMask {
+                bounds: Bounds {
+                    origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+                    size: size(ScaledPixels(16.), ScaledPixels(16.)),
+                },
+            },
+            background: gpui::hsla(0.5, 0.8, 0.5, 1.).into(),
+            ..Default::default()
+        });
+        for _ in 0..(RING_SLOTS + 4) {
+            let _ = renderer
+                .render_scene_to_image(&quad_scene, size(DevicePixels(16), DevicePixels(16)))?;
+        }
+        assert!(
+            renderer
+                .instance_ring
+                .tail
+                .wrapping_sub(renderer.instance_ring.head)
+                < RING_SLOTS
+        );
         Ok(())
     }
 }

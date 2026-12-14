@@ -1466,14 +1466,11 @@ impl<'a> Run<'a> {
                     );
                     q_idx += 1;
                 }
-                let next_q_order = if q_idx < q_len {
-                    quads[q_idx].order
-                } else {
-                    u32::MAX
-                };
+                let has_next_q = q_idx < q_len;
+                let next_q_order = if has_next_q { quads[q_idx].order } else { 0 };
                 while g_idx < g_len
                     && monos[g_idx].tile.texture_id == tex_id
-                    && monos[g_idx].order < next_q_order
+                    && (!has_next_q || monos[g_idx].order < next_q_order)
                 {
                     dst = Self::write_mono_fast(
                         &monos[g_idx],

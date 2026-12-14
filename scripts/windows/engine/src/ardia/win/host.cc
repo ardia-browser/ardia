@@ -4,6 +4,7 @@
 #include <dwmapi.h>
 
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -11,6 +12,8 @@
 
 #include "ardia/core/ac_host_visibility.h"
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/win/autoplay.h"
 #include "ardia/win/context_menu.h"
 #include "ardia/win/frame_view.h"
@@ -62,6 +65,9 @@
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/base_window.h"
+#include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
+#include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/events/event.h"
@@ -94,16 +100,46 @@ base::DictValue Ok() {
   return result;
 }
 
+HWND WindowOfNative(gfx::NativeWindow native) {
+  if (!native || !native->GetHost()) {
+    return nullptr;
+  }
+  return native->GetHost()->GetAcceleratedWidget();
+}
+
 HWND WindowOf(BrowserWindowInterface* browser) {
   ui::BaseWindow* window = browser->GetWindow();
   if (!window) {
     return nullptr;
   }
-  gfx::NativeWindow native = window->GetNativeWindow();
-  if (!native || !native->GetHost()) {
-    return nullptr;
+  return WindowOfNative(window->GetNativeWindow());
+}
+
+Reply DictReply(ValueReply reply) {
+  return base::BindOnce(
+      [](ValueReply done, base::DictValue result) {
+        std::move(done).Run(base::Value(std::move(result)));
+      },
+      std::move(reply));
+}
+
+std::optional<uint64_t> ParseDecimalUint64(std::string_view text) {
+  if (text.empty() || text.size() > 20 ||
+      (text.size() > 1 && text.front() == '0')) {
+    return std::nullopt;
   }
-  return native->GetHost()->GetAcceleratedWidget();
+  uint64_t value = 0;
+  for (char c : text) {
+    if (c < '0' || c > '9') {
+      return std::nullopt;
+    }
+    const uint64_t digit = static_cast<uint64_t>(c - '0');
+    if (value > (std::numeric_limits<uint64_t>::max() - digit) / 10) {
+      return std::nullopt;
+    }
+    value = value * 10 + digit;
+  }
+  return value;
 }
 
 void MakeBare(HWND window) {
@@ -127,6 +163,16 @@ void MakeBare(HWND window) {
   const DWM_SYSTEMBACKDROP_TYPE no_backdrop = DWMSBT_NONE;
   ::DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &no_backdrop,
                           sizeof(no_backdrop));
+  ::SetWindowPos(window, nullptr, kParkedAt, kParkedAt, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                     SWP_FRAMECHANGED);
+}
+
+void MakeBareExtensionView(HWND window) {
+  MakeBare(window);
+  LONG_PTR extended = ::GetWindowLongPtrW(window, GWL_EXSTYLE);
+  extended |= WS_EX_TOOLWINDOW;
+  ::SetWindowLongPtrW(window, GWL_EXSTYLE, extended);
   ::SetWindowPos(window, nullptr, kParkedAt, kParkedAt, 0, 0,
                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
                      SWP_FRAMECHANGED);
@@ -421,39 +467,102 @@ void Host::Start() {
   browsers_observation_.Observe(GlobalBrowserCollection::GetInstance());
 }
 
+void Host::Stop() {
+  extension_views_.clear();
+  extension_view_browsers_.clear();
+  attached_windows_.clear();
+  automation_parents_.clear();
+  pending_terminate_attempt_.reset();
+}
+
+void Host::AttachWindow(HWND window) {
+  if (!window || !::IsWindow(window)) {
+    return;
+  }
+  attached_windows_.insert(window);
+  WatchParent(window);
+}
+
+void Host::DetachWindow(HWND window) {
+  if (!window) {
+    return;
+  }
+  attached_windows_.erase(window);
+  extension_view_browsers_.erase(window);
+  automation_parents_.erase(window);
+  CloseExtensionViewsOf(window);
+  for (auto& entry : hosted_) {
+    Hosted& hosted = entry.second;
+    if (hosted.parent != window) {
+      continue;
+    }
+    Hide(entry.first, hosted);
+    if (HWND page = WindowOf(entry.first)) {
+      SetOwner(page, nullptr);
+    }
+    hosted.parent = nullptr;
+  }
+  keyboard_wanted_.erase(window);
+  for (const base::WeakPtr<content::WebContents>& contents :
+       core_.OffersForParent(ParentId(window))) {
+    if (contents) {
+      core_.CloseOffered(contents.get());
+    }
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&Host::CloseSparePages, weak_factory_.GetWeakPtr()));
+}
+
 void Host::Call(const std::string& verb,
                 base::DictValue args,
                 HWND window,
-                Reply reply) {
+                ValueReply reply) {
   if (ardiacore::TestInstance()) {
     NoteForTest("host call " + verb + " " + Text(args, "key"));
     reply = base::BindOnce(
-        [](std::string verb, Reply reply, base::DictValue answer) {
+        [](std::string verb, ValueReply reply, base::Value answer) {
           NoteForTest("host answered " + verb);
           std::move(reply).Run(std::move(answer));
         },
         verb, std::move(reply));
   }
   if (verb == "tab.create") {
-    CreateTab(std::move(args), window, std::move(reply));
+    CreateTab(std::move(args), window, DictReply(std::move(reply)));
     return;
   }
   if (verb == "profile.op") {
-    RunProfileOp(std::move(args), std::move(reply));
+    RunProfileOp(std::move(args), DictReply(std::move(reply)));
+    return;
+  }
+  if (verb == "tab.op") {
+    DispatchTabOp(args, std::move(reply));
+    return;
+  }
+  if (verb == "window.op") {
+    DispatchWindowOp(args, window, std::move(reply));
+    return;
+  }
+  if (verb == "engine.op") {
+    DispatchEngineOp(args, std::move(reply));
     return;
   }
   if (verb == "tab.call") {
     content::WebContents* contents = Find(Text(args, "key"));
     if (!contents) {
-      std::move(reply).Run(Error("no such tab"));
+      std::move(reply).Run(base::Value(Error("no such tab")));
       return;
     }
     if (std::optional<base::DictValue> done = CallTab(contents, args)) {
-      std::move(reply).Run(std::move(*done));
+      std::move(reply).Run(base::Value(std::move(*done)));
       return;
     }
-    if (!CallTabMethod(contents, Text(args, "method"), args, reply)) {
-      std::move(reply).Run(Error("unknown method"));
+    Reply dict_reply = DictReply(std::move(reply));
+    if (!CallTabMethod(
+            contents, Text(args, "method"), args, dict_reply,
+            base::BindRepeating(&Host::NoteExtensionViewForTab,
+                                base::Unretained(this)))) {
+      std::move(dict_reply).Run(Error("unknown method"));
     }
     return;
   }
@@ -504,16 +613,17 @@ void Host::Call(const std::string& verb,
       result.Set("reports", links ? links->ReportsForTest() : base::ListValue());
     }
   } else if (verb == "profile.release") {
-    PrivateSessions::Get()->Release(Text(args, "profile"));
+    PrivateSessions::Get()->Release(Text(args, "profile"), true,
+                                    ProfileDirectoryMapping());
     result = Ok();
   } else if (verb == "app.quit") {
-    std::move(reply).Run(Ok());
+    std::move(reply).Run(base::Value(Ok()));
     QuitApp();
     return;
   } else {
     result = Error("unknown verb");
   }
-  std::move(reply).Run(std::move(result));
+  std::move(reply).Run(base::Value(std::move(result)));
 }
 
 bool Host::Keeps(const BrowserWindowInterface* browser) const {
@@ -549,27 +659,7 @@ void Host::TabDestroyed(TabState* state) {
 
 void Host::ParentDestroying(HWND parent) {
   parents_.erase(parent);
-  for (auto& entry : hosted_) {
-    Hosted& hosted = entry.second;
-    if (hosted.parent != parent) {
-      continue;
-    }
-    Hide(entry.first, hosted);
-    if (HWND window = WindowOf(entry.first)) {
-      SetOwner(window, nullptr);
-    }
-    hosted.parent = nullptr;
-  }
-  keyboard_wanted_.erase(parent);
-  for (const base::WeakPtr<content::WebContents>& contents :
-       core_.OffersForParent(ParentId(parent))) {
-    if (contents) {
-      core_.CloseOffered(contents.get());
-    }
-  }
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&Host::CloseSparePages, weak_factory_.GetWeakPtr()));
+  DetachWindow(parent);
 }
 
 void Host::CloseSparePages() {
@@ -767,6 +857,9 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
 
 base::DictValue Host::CloseTab(const base::DictValue& args) {
   const std::string key = Text(args, "key");
+  if (extension_views_.erase(key) > 0) {
+    return Ok();
+  }
   return core_.CloseTab(
       key, true,
       base::BindOnce(
@@ -874,8 +967,335 @@ base::DictValue Host::Info() {
     params.keyboard_wanted.push_back(entry.second);
   }
   base::DictValue result = core_.BuildHostInfo(params);
+  result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
+  result.Set("keepAlive", KeepAliveActive());
+  result.Set("askBeforeTerminating", ask_before_terminating_);
   result.Set("reportsQuitCancelled", true);
   return result;
+}
+
+void Host::DispatchTabOp(const base::DictValue& args, ValueReply reply) {
+  const std::string key = Text(args, "key");
+  if (auto view = extension_views_.find(key); view != extension_views_.end()) {
+    DispatchExtensionViewOp(view->second, args, std::move(reply));
+    return;
+  }
+  content::WebContents* contents = Find(key);
+  if (!contents) {
+    std::move(reply).Run(base::Value(Error("no such tab")));
+    return;
+  }
+  if (!CallTabOp(contents, Text(args, "op"), args, reply,
+                 base::BindRepeating(&Host::NoteExtensionViewForTab,
+                                     base::Unretained(this)))) {
+    std::move(reply).Run(base::Value(Error("unsupported")));
+  }
+}
+
+void Host::DispatchExtensionViewOp(HostedExtensionView& hosted,
+                                   const base::DictValue& args,
+                                   ValueReply reply) {
+  const std::string op = Text(args, "op");
+  if (op == "nativeView") {
+    const std::optional<int> which =
+        args.contains("which") ? ardia::desktop::OptionalIntArg(args, "which")
+                               : std::optional<int>(0);
+    HWND hwnd = which && *which == 0
+                    ? WindowOfNative(hosted.view->native_window())
+                    : nullptr;
+    base::DictValue result;
+    if (hwnd && ::IsWindow(hwnd)) {
+      result.Set(
+          "handle",
+          base::NumberToString(static_cast<uint64_t>(
+              reinterpret_cast<uintptr_t>(hwnd))));
+    } else {
+      result.Set("handle", base::Value());
+    }
+    std::move(reply).Run(base::Value(std::move(result)));
+    return;
+  }
+  if (op == "hasLiveFrame") {
+    content::RenderFrameHost* frame =
+        hosted.view->contents() ? hosted.view->contents()->GetPrimaryMainFrame()
+                                : nullptr;
+    std::move(reply).Run(base::Value(frame && frame->IsRenderFrameLive()));
+    return;
+  }
+  std::move(reply).Run(base::Value(Error("unsupported")));
+}
+
+void Host::DispatchWindowOp(const base::DictValue& args,
+                            HWND window,
+                            ValueReply reply) {
+  const std::string op = Text(args, "op");
+  if (op == "close") {
+    DetachWindow(window);
+    std::move(reply).Run(base::Value(Ok()));
+    return;
+  }
+  if (op == "setInternal") {
+    if (!window || !::IsWindow(window)) {
+      std::move(reply).Run(base::Value(Error("no window")));
+      return;
+    }
+    std::move(reply).Run(base::Value(Ok()));
+    return;
+  }
+  if (op == "setAutomation") {
+    if (!window || !::IsWindow(window)) {
+      std::move(reply).Run(base::Value(Error("no window")));
+      return;
+    }
+    if (args.FindBool("on").value_or(false)) {
+      automation_parents_.insert(window);
+    } else {
+      automation_parents_.erase(window);
+    }
+    std::move(reply).Run(base::Value(Ok()));
+    return;
+  }
+  if (op == "openExtensionView") {
+    OpenExtensionView(args, window, std::move(reply));
+    return;
+  }
+  std::move(reply).Run(base::Value(Error("unsupported")));
+}
+
+void Host::OpenExtensionView(const base::DictValue& args,
+                             HWND parent,
+                             ValueReply reply) {
+  const std::string key = Text(args, "key");
+  const std::string kind = Text(args, "kind");
+  const GURL url(Text(args, "url"));
+  if (key.empty() || Find(key) || extension_views_.contains(key) ||
+      (kind != "popup" && kind != "sidePanel") || !url.is_valid() ||
+      !ardia::linux_extensions::ExtensionUrlHost(url.spec())) {
+    std::move(reply).Run(base::Value(Error(
+        "openExtensionView needs a new key, a kind and an extension URL")));
+    return;
+  }
+  if (!parent || !::IsWindow(parent)) {
+    std::move(reply).Run(base::Value(Error("the window closed")));
+    return;
+  }
+  ResolveProfile(
+      Text(args, "profile"), false,
+      base::BindOnce(&Host::FinishOpenExtensionView, weak_factory_.GetWeakPtr(),
+                     key, url,
+                     kind == "popup"
+                         ? ardia::desktop::DesktopExtensionViewKind::kPopup
+                         : ardia::desktop::DesktopExtensionViewKind::kSidePanel,
+                     parent, std::move(reply)));
+}
+
+void Host::FinishOpenExtensionView(
+    std::string key,
+    GURL url,
+    ardia::desktop::DesktopExtensionViewKind kind,
+    HWND parent,
+    ValueReply reply,
+    Profile* profile) {
+  if (browser_shutdown::HasShutdownStarted()) {
+    std::move(reply).Run(base::Value(Error("Ardia is quitting")));
+    return;
+  }
+  if (!profile || !::IsWindow(parent)) {
+    std::move(reply).Run(
+        base::Value(Error("the window or its profile is gone")));
+    return;
+  }
+  if (Find(key) || extension_views_.contains(key)) {
+    std::move(reply).Run(base::Value(Error("tab key already in use")));
+    return;
+  }
+  Browser* browser = ShownBrowserIn(parent, profile);
+  if (!browser) {
+    std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
+    return;
+  }
+  std::unique_ptr<ardia::desktop::DesktopExtensionView> view =
+      ardia::desktop::DesktopExtensionView::Open(
+          browser, url, kind,
+          base::BindRepeating(&Host::ExtensionViewResized,
+                              weak_factory_.GetWeakPtr(), key),
+          base::BindOnce(&Host::ExtensionViewClosed, weak_factory_.GetWeakPtr(),
+                         key));
+  if (!view) {
+    std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
+    return;
+  }
+  if (HWND hwnd = WindowOfNative(view->native_window())) {
+    MakeBareExtensionView(hwnd);
+    view->ShowInactive();
+  }
+  const int tab = TabState::TabIdOf(view->contents());
+  HostedExtensionView& hosted = extension_views_[key];
+  hosted.view = std::move(view);
+  hosted.parent = parent;
+  WatchParent(parent);
+  std::move(reply).Run(base::Value(base::DictValue().Set("tab", tab)));
+}
+
+void Host::NoteExtensionViewForTab(content::WebContents* contents) {
+  NoteExtensionViewBrowser(BrowserOf(contents));
+}
+
+void Host::NoteExtensionViewBrowser(Browser* browser) {
+  auto found = browser ? hosted_.find(browser) : hosted_.end();
+  if (found != hosted_.end() && found->second.parent) {
+    extension_view_browsers_[found->second.parent] = browser;
+  }
+}
+
+Browser* Host::ShownBrowserIn(HWND parent, Profile* profile) const {
+  if (auto acted = extension_view_browsers_.find(parent);
+      acted != extension_view_browsers_.end()) {
+    auto found = hosted_.find(acted->second);
+    if (found != hosted_.end() && found->second.parent == parent &&
+        !found->second.shown.empty() &&
+        acted->second->GetProfile() == profile) {
+      return acted->second;
+    }
+  }
+  for (const auto& [browser, hosted] : hosted_) {
+    if (hosted.parent == parent && !hosted.shown.empty() &&
+        browser->GetProfile() == profile) {
+      return browser;
+    }
+  }
+  return nullptr;
+}
+
+void Host::ExtensionViewResized(const std::string& key, const gfx::Size& size) {
+  if (!extension_views_.contains(key)) {
+    return;
+  }
+  Emit("bridge", base::DictValue()
+                     .Set("event", "preferredSize")
+                     .Set("key", key)
+                     .Set("width", size.width())
+                     .Set("height", size.height()));
+}
+
+void Host::ExtensionViewClosed(const std::string& key) {
+  auto found = extension_views_.find(key);
+  if (found == extension_views_.end()) {
+    return;
+  }
+  const std::string closed_key = key;
+  std::unique_ptr<ardia::desktop::DesktopExtensionView> view =
+      std::move(found->second.view);
+  extension_views_.erase(found);
+  Emit("tab", base::DictValue()
+                  .Set("key", closed_key)
+                  .Set("name", "windowClose")
+                  .Set("data", base::DictValue()));
+}
+
+void Host::CloseExtensionViewsOf(HWND parent) {
+  std::erase_if(extension_views_, [parent](const auto& entry) {
+    return entry.second.parent == parent;
+  });
+}
+
+void Host::ReadClipboardText(ValueReply reply) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&Host::ReadClipboardTextOutsideTheCaller,
+                                std::move(reply)));
+}
+
+void Host::ReadClipboardTextOutsideTheCaller(ValueReply reply) {
+  ui::Clipboard* clipboard = ui::Clipboard::GetForCurrentThread();
+  if (!clipboard) {
+    std::move(reply).Run(base::Value(Error("no clipboard")));
+    return;
+  }
+  ui::DataTransferEndpoint reader(ui::EndpointType::kDefault,
+                                  {.notify_if_restricted = false});
+  clipboard->ReadText(
+      ui::ClipboardBuffer::kCopyPaste, reader,
+      base::BindOnce(
+          [](ValueReply done, std::u16string text) {
+            base::DictValue result;
+            result.Set("text", base::UTF16ToUTF8(text));
+            std::move(done).Run(base::Value(std::move(result)));
+          },
+          std::move(reply)));
+}
+
+void Host::WriteClipboardText(const base::DictValue& args, ValueReply reply) {
+  const std::string* text = args.FindString("text");
+  if (!text) {
+    std::move(reply).Run(base::Value(Error("no text")));
+    return;
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&Host::WriteClipboardTextOutsideTheCaller,
+                                base::UTF8ToUTF16(*text), std::move(reply)));
+}
+
+void Host::WriteClipboardTextOutsideTheCaller(std::u16string text,
+                                              ValueReply reply) {
+  if (!ui::Clipboard::GetForCurrentThread()) {
+    std::move(reply).Run(base::Value(Error("no clipboard")));
+    return;
+  }
+  {
+    ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+    writer.WriteText(std::move(text));
+  }
+  std::move(reply).Run(base::Value(Ok()));
+}
+
+void Host::DispatchEngineOp(const base::DictValue& args, ValueReply reply) {
+  const std::string op = Text(args, "op");
+  if (op == "chromiumVersion") {
+    std::move(reply).Run(
+        base::Value(std::string(version_info::GetVersionNumber())));
+    return;
+  }
+  if (op == "keepAliveState") {
+    base::DictValue state;
+    state.Set("active", KeepAliveActive());
+    std::move(reply).Run(base::Value(std::move(state)));
+    return;
+  }
+  if (op == "readClipboardText") {
+    ReadClipboardText(std::move(reply));
+    return;
+  }
+  if (op == "writeClipboardText") {
+    WriteClipboardText(args, std::move(reply));
+    return;
+  }
+  if (op == "askBeforeTerminating") {
+    ask_before_terminating_ = args.FindBool("enabled").value_or(false);
+    std::move(reply).Run(base::Value(Ok()));
+    return;
+  }
+  if (op == "answerTerminate") {
+    const std::optional<uint64_t> attempt =
+        ParseDecimalUint64(Text(args, "attempt"));
+    const bool current = pending_terminate_attempt_.has_value() &&
+                         attempt.has_value() &&
+                         *pending_terminate_attempt_ == *attempt;
+    base::DictValue result = Ok();
+    result.Set("current", current);
+    if (!current) {
+      std::move(reply).Run(base::Value(std::move(result)));
+      return;
+    }
+    pending_terminate_attempt_.reset();
+    std::move(reply).Run(base::Value(std::move(result)));
+    if (args.FindBool("quit").value_or(false)) {
+      QuitApp();
+    } else {
+      Emit("bridge", base::DictValue().Set("event", "quitCancelled"));
+    }
+    return;
+  }
+  std::move(reply).Run(base::Value(Error("unsupported")));
 }
 
 base::DictValue Host::ListTabs() {
@@ -1547,7 +1967,10 @@ void Host::OnBrowserCreated(BrowserWindowInterface* browser) {
 }
 
 void Host::OnBrowserClosed(BrowserWindowInterface* browser) {
-  hosted_.erase(static_cast<Browser*>(browser));
+  Browser* closed = static_cast<Browser*>(browser);
+  std::erase_if(extension_view_browsers_,
+                [closed](const auto& entry) { return entry.second == closed; });
+  hosted_.erase(closed);
   core_.HandleBrowserClosed(browser);
 }
 

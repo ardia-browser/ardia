@@ -13,7 +13,8 @@ DESKTOP = SOURCE / 'ardia' / 'desktop'
 LINUX = REPO / 'engine/ardiacore-linux/src/ardia/linux'
 WIN = REPO / 'scripts/windows/engine/src/ardia/win'
 CHROMIUM_HEADERS = ('ac_desktop_document_reducer.h', 'ac_desktop_engine_api.h',
-                    'ac_desktop_engine_ops.h', 'ac_desktop_host_core.h',
+                    'ac_desktop_engine_ops.h', 'ac_desktop_extension_view.h',
+                    'ac_desktop_host_core.h',
                     'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
                     'ac_desktop_sleep_core.h', 'ac_desktop_tab_observer.h',
                     'ac_desktop_tab_calls.h', 'ac_desktop_tab_policy.h',
@@ -1901,9 +1902,9 @@ int main() {
 
     def test_windows_profile_ops_forwards_shared_ops_and_normalizes_profile_paths(self):
         win_ops = (WIN / 'profile_ops.cc').read_text()
-        for op in ('loadComponentExtension', 'load', 'info', 'setFlag', 'warmSpareRenderer', 'fetchIcon'):
-            self.assertIn(f'op == "{op}"', win_ops)
-        self.assertIn('SupportedProfileOp(*op)', win_ops)
+        self.assertNotIn('SupportedProfileOp', win_ops)
+        self.assertIn('options.service_call =', win_ops)
+        self.assertIn('options.release_session =', win_ops)
         self.assertIn('ardia::desktop::DispatchDesktopProfileOp(', win_ops)
         win_api = (WIN / 'api.cc').read_text()
         self.assertIn('as_path.IsAbsolute()', win_api)

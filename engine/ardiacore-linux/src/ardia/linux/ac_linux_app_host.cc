@@ -24,6 +24,7 @@
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
+#include "ardia/desktop/ac_desktop_extension_view.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
@@ -31,7 +32,6 @@
 #include "ardia/desktop/ac_desktop_window_ops.h"
 #include "ardia/linux/ac_linux_app_core.h"
 #include "ardia/linux/ac_linux_app_call.h"
-#include "ardia/linux/ac_linux_app_extension_view.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
 #include "ardia/linux/ac_linux_component_extension_policy.h"
 #include "ardia/linux/ac_linux_extension_service.h"
@@ -194,8 +194,8 @@ using AppTabObserver = ardia::desktop::DesktopTabObserver;
 
 namespace {
 
-using linux_app::AppExtensionView;
-using linux_app::AppExtensionViewKind;
+using AppExtensionView = ardia::desktop::DesktopExtensionView;
+using AppExtensionViewKind = ardia::desktop::DesktopExtensionViewKind;
 using linux_app::AppLifecycle;
 using linux_app::AppPhase;
 using linux_app::AsksAppForPageShortcut;
@@ -2826,13 +2826,24 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;
     }
+    ardia::desktop::DesktopExtensionViewOptions options;
+    if (IsRunningOnWayland()) {
+      options.configure_params =
+          base::BindOnce([](views::Widget::InitParams* params) {
+            params->wayland_app_id = kHostedPageWindowClass;
+          });
+      options.before_widget_close =
+          base::BindOnce([](gfx::NativeWindow window) {
+            DetachWaylandNative(window);
+          });
+    }
     std::unique_ptr<AppExtensionView> view = AppExtensionView::Open(
         browser, url, kind,
-        IsRunningOnWayland() ? kHostedPageWindowClass : nullptr,
         base::BindRepeating(&LinuxAppHost::ExtensionViewResized,
                             weak_factory_.GetWeakPtr(), key),
         base::BindOnce(&LinuxAppHost::ExtensionViewClosed,
-                       weak_factory_.GetWeakPtr(), key));
+                       weak_factory_.GetWeakPtr(), key),
+        std::move(options));
     if (!view) {
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;

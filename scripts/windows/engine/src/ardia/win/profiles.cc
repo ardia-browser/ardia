@@ -118,10 +118,17 @@ base::FilePath ProfilePath(const ProfileName& name) {
 void WithProfile(std::string_view name,
                  base::OnceCallback<void(Profile*)> callback,
                  std::string_view empty_original) {
+  ResolveProfile(name, true, std::move(callback), empty_original);
+}
+
+void ResolveProfile(std::string_view name,
+                    bool create_otr_if_needed,
+                    base::OnceCallback<void(Profile*)> callback,
+                    std::string_view empty_original) {
   const std::string normalized = NormalizedName(name, empty_original);
   PrivateSessions::Get();
-  ardia::desktop::WithDesktopProfile(
-      normalized, std::move(callback),
+  ardia::desktop::ResolveDesktopProfile(
+      normalized, create_otr_if_needed, std::move(callback),
       base::BindRepeating(&ProfileDirectory), std::string(name));
 }
 

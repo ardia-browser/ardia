@@ -27,6 +27,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
+#include "chrome/browser/profiles/profile_observer.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_types.h"
@@ -119,7 +120,10 @@ std::string InstallPromptTypeName(
   }
 }
 
-class DesktopPendingExtensionInstall : public content::WebContentsObserver {
+void AbortDesktopExtensionInstall(const std::string& request_id);
+
+class DesktopPendingExtensionInstall : public content::WebContentsObserver,
+                                       public ProfileObserver {
  public:
   DesktopPendingExtensionInstall(InstallDone done_callback,
                                  Profile* owner_profile,
@@ -128,7 +132,11 @@ class DesktopPendingExtensionInstall : public content::WebContentsObserver {
       : content::WebContentsObserver(parent),
         done(std::move(done_callback)),
         profile(owner_profile->GetWeakPtr()),
-        request_id_(std::move(request_id)) {}
+        request_id_(std::move(request_id)) {
+    if (owner_profile) {
+      profile_observation_.Observe(owner_profile);
+    }
+  }
 
   void WebContentsDestroyed() override {
     parent_destroyed = true;
@@ -137,11 +145,17 @@ class DesktopPendingExtensionInstall : public content::WebContentsObserver {
         base::BindOnce(&ResolveDesktopExtensionInstall, request_id_, false));
   }
 
+  void OnProfileWillBeDestroyed(Profile*) override {
+    profile_observation_.Reset();
+    AbortDesktopExtensionInstall(request_id_);
+  }
+
   InstallDone done;
   base::WeakPtr<Profile> profile;
   bool parent_destroyed = false;
 
  private:
+  base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
   std::string request_id_;
 };
 
@@ -158,6 +172,22 @@ ExtensionInstallPromptState& InstallPromptState() {
   return *state;
 }
 
+void AbortDesktopExtensionInstall(const std::string& request_id) {
+  auto& state = InstallPromptState();
+  auto it = state.prompts.find(request_id);
+  if (it == state.prompts.end()) {
+    return;
+  }
+  auto pending = std::move(it->second);
+  state.prompts.erase(it);
+  if (!pending || !pending->done) {
+    return;
+  }
+  InstallDone done = std::move(pending->done);
+  pending.reset();
+  std::move(done).Run(InstallPayload(InstallResult::ABORTED));
+}
+
 bool HostDesktopExtensionInstallPrompt(
     Profile* profile,
     content::WebContents* parent,
@@ -166,7 +196,7 @@ bool HostDesktopExtensionInstallPrompt(
   const extensions::Extension* extension = prompt.extension();
   auto& state = InstallPromptState();
   if (!extension || !done_callback || done_callback->is_null() || !profile ||
-      !state.emit) {
+      profile->ShutdownStarted() || !state.emit) {
     return false;
   }
   if (prompt.type() == extensions::InstallPromptData::EXTERNAL_INSTALL_PROMPT) {
@@ -214,6 +244,12 @@ bool HostDesktopExtensionInstallPrompt(
     if (base::DictValue* prompt_dict = event.FindDict("prompt")) {
       prompt_dict->Set("icon", "");
     }
+    if (SerializeJson(event).size() > kMaxPromptEventBytes) {
+      content::GetUIThreadTaskRunner({})->PostTask(
+          FROM_HERE, base::BindOnce(std::move(*done_callback),
+                                    InstallPayload(InstallResult::ABORTED)));
+      return true;
+    }
   }
 
   state.prompts[request_id] = std::make_unique<DesktopPendingExtensionInstall>(
@@ -226,7 +262,9 @@ bool HostDesktopExtensionInstallPrompt(
             auto& current = InstallPromptState();
             auto pending = current.prompts.find(id);
             if (pending != current.prompts.end() &&
-                !pending->second->parent_destroyed && current.emit) {
+                !pending->second->parent_destroyed &&
+                pending->second->profile &&
+                !pending->second->profile->ShutdownStarted() && current.emit) {
               current.emit.Run(std::move(bridge_event));
             }
           },
@@ -284,6 +322,12 @@ void ResolveDesktopExtensionInstall(const std::string& request_id,
   auto pending = std::move(it->second);
   state.prompts.erase(it);
   if (!pending->profile) {
+    return;
+  }
+  if (pending->profile->ShutdownStarted()) {
+    InstallDone done = std::move(pending->done);
+    pending.reset();
+    std::move(done).Run(InstallPayload(InstallResult::ABORTED));
     return;
   }
   accepted = accepted && !pending->parent_destroyed;

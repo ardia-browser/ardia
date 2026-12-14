@@ -109,7 +109,7 @@ class DesktopFocusedField
         frame ? autofill::ContentAutofillDriver::GetForRenderFrameHost(frame)
               : nullptr;
     if (!manager || !driver || !driver->IsActive() ||
-        &driver->GetAutofillManager() != manager) {
+        driver->GetFrameToken() != field_.frame_token) {
       return false;
     }
     static_cast<autofill::AutofillDriver*>(driver)
@@ -128,17 +128,31 @@ class DesktopFocusedField
                     InitializationPolicy::kObservePreexistingManagers);
   }
 
-  void OnAfterFocusOnFormField(autofill::AutofillManager& manager,
-                               autofill::FormGlobalId,
-                               autofill::FieldGlobalId field) override {
+  void OnAutofillManagerStateChanged(
+      autofill::AutofillManager& manager,
+      autofill::AutofillManager::LifecycleState,
+      autofill::AutofillManager::LifecycleState new_state) override {
+    if (manager_.get() == &manager &&
+        (new_state ==
+             autofill::AutofillManager::LifecycleState::kPendingReset ||
+         new_state ==
+             autofill::AutofillManager::LifecycleState::kPendingDeletion)) {
+      manager_.reset();
+    }
+  }
+  void OnBeforeFocusOnFormField(autofill::AutofillManager& manager,
+                                autofill::FormGlobalId,
+                                autofill::FieldGlobalId field) override {
     Focused(manager, field);
   }
-  void OnAfterAskForValuesToFill(autofill::AutofillManager& manager,
-                                 autofill::FormGlobalId,
-                                 autofill::FieldGlobalId field) override {
+  void OnBeforeAskForValuesToFill(autofill::AutofillManager& manager,
+                                  autofill::FormGlobalId,
+                                  autofill::FieldGlobalId field,
+                                  const autofill::FormData&) override {
     Focused(manager, field);
   }
-  void OnAfterFocusOnNonFormField(autofill::AutofillManager& manager) override {
+  void OnBeforeFocusOnNonFormField(
+      autofill::AutofillManager& manager) override {
     if (manager_.get() == &manager) {
       manager_.reset();
     }

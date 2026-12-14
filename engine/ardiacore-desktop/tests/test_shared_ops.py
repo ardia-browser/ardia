@@ -762,16 +762,40 @@ inline base::DictValue SecurityInfoFor(content::WebContents*) { return base::Dic
 }
 #endif
 ''',
+    'chrome/browser/profiles/profile_observer.h': r'''
+#ifndef CHROME_BROWSER_PROFILES_PROFILE_OBSERVER_H_
+#define CHROME_BROWSER_PROFILES_PROFILE_OBSERVER_H_
+class Profile;
+class ProfileObserver {
+ public:
+  virtual ~ProfileObserver() = default;
+  virtual void OnProfileWillBeDestroyed(Profile*) {}
+};
+#endif
+''',
     'chrome/browser/profiles/profile.h': r'''
 #ifndef CHROME_BROWSER_PROFILES_PROFILE_H_
 #define CHROME_BROWSER_PROFILES_PROFILE_H_
+#include <algorithm>
+#include <vector>
 #include "base/files/file_path.h"
 #include "base/memory/weak_ptr.h"
+#include "chrome/browser/profiles/profile_observer.h"
 namespace content { class BrowserContext; }
 class Profile {
  public:
   explicit Profile(std::string path = "/profiles/Default", bool otr = false, Profile* orig = nullptr)
       : path_(std::move(path)), otr_(otr), original_(orig ? orig : this) {}
+  ~Profile() { NotifyWillBeDestroyed(); }
+  void NotifyWillBeDestroyed() {
+    shutting_down_ = true;
+    auto list = observers_;
+    for (auto* obs : list) obs->OnProfileWillBeDestroyed(this);
+  }
+  void AddObserver(ProfileObserver* obs) { observers_.push_back(obs); }
+  void RemoveObserver(ProfileObserver* obs) {
+    observers_.erase(std::remove(observers_.begin(), observers_.end(), obs), observers_.end());
+  }
   static Profile* FromBrowserContext(Profile* p) { return p; }
   const base::FilePath& GetPath() const { return path_; }
   Profile* GetOriginalProfile() { return original_; }
@@ -784,6 +808,7 @@ class Profile {
   bool shutting_down_ = false;
   Profile* original_ = nullptr;
   Profile* otr_child_ = nullptr;
+  std::vector<ProfileObserver*> observers_;
   base::WeakPtrFactory<Profile> weak_factory_{this};
 };
 #endif
@@ -1352,7 +1377,7 @@ struct TabLifecycleUnitExternal {
     'components/zoom/zoom_controller.h': '#pragma once\nnamespace zoom { struct ZoomController { static double GetZoomLevelForWebContents(content::WebContents*) { return 0; } }; }\n',
     'third_party/blink/public/common/page/page_zoom.h': '#pragma once\nnamespace blink { inline double ZoomFactorToZoomLevel(double f) { return f; } }\n',
     'components/autofill/core/common/aliases.h': '#pragma once\nnamespace autofill { enum class AutofillSuggestionTriggerSource { kFormControlElementClicked, kManualFallbackPasswords }; }\n',
-    'components/autofill/core/common/unique_ids.h': '#pragma once\nnamespace autofill { struct FormGlobalId { int id = 0; }; struct FieldGlobalId { int id = 0; bool operator==(const FieldGlobalId&) const = default; }; }\n',
+    'components/autofill/core/common/unique_ids.h': '#pragma once\nnamespace autofill { struct FormData {}; struct LocalFrameToken { int token = 0; bool operator==(const LocalFrameToken&) const = default; }; struct FormGlobalId { int id = 0; }; struct FieldGlobalId { int id = 0; LocalFrameToken frame_token{}; bool operator==(const FieldGlobalId&) const = default; }; }\n',
     'components/autofill/core/browser/foundations/autofill_manager.h': r'''
 #ifndef AUTOFILL_MANAGER_H_
 #define AUTOFILL_MANAGER_H_
@@ -1362,16 +1387,19 @@ struct TabLifecycleUnitExternal {
 namespace autofill {
 class AutofillManager {
  public:
+  enum class LifecycleState { kInactive, kActive, kPendingReset, kPendingDeletion };
   class Observer {
    public:
     virtual ~Observer() = default;
-    virtual void OnAfterFocusOnFormField(AutofillManager&, FormGlobalId, FieldGlobalId) {}
-    virtual void OnAfterAskForValuesToFill(AutofillManager&, FormGlobalId, FieldGlobalId) {}
-    virtual void OnAfterFocusOnNonFormField(AutofillManager&) {}
+    virtual void OnAutofillManagerStateChanged(AutofillManager&, LifecycleState, LifecycleState) {}
+    virtual void OnBeforeFocusOnFormField(AutofillManager&, FormGlobalId, FieldGlobalId) {}
+    virtual void OnBeforeAskForValuesToFill(AutofillManager&, FormGlobalId, FieldGlobalId, const FormData&) {}
+    virtual void OnBeforeFocusOnNonFormField(AutofillManager&) {}
   };
   base::WeakPtr<AutofillManager> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
-  void NotifyFocus(FieldGlobalId field) { for (auto* o : observers_) o->OnAfterFocusOnFormField(*this, {}, field); }
-  void NotifyBlur() { for (auto* o : observers_) o->OnAfterFocusOnNonFormField(*this); }
+  void NotifyFocus(FieldGlobalId field) { for (auto* o : observers_) o->OnBeforeFocusOnFormField(*this, {}, field); }
+  void NotifyBlur() { for (auto* o : observers_) o->OnBeforeFocusOnNonFormField(*this); }
+  void NotifyStateChanged(LifecycleState prev, LifecycleState next) { for (auto* o : observers_) o->OnAutofillManagerStateChanged(*this, prev, next); }
   std::vector<Observer*> observers_;
   base::WeakPtrFactory<AutofillManager> weak_factory_{this};
 };
@@ -1387,6 +1415,7 @@ namespace autofill {
 class AutofillDriver {
  public:
   virtual ~AutofillDriver() = default;
+  virtual LocalFrameToken GetFrameToken() const = 0;
   virtual void RendererShouldTriggerSuggestions(FieldGlobalId, AutofillSuggestionTriggerSource) = 0;
 };
 }
@@ -1411,6 +1440,7 @@ class ContentAutofillDriver : public AutofillDriver {
     return map;
   }
   bool IsActive() const { return active_; }
+  LocalFrameToken GetFrameToken() const override { return frame_token_; }
   AutofillManager& GetAutofillManager() { return manager_; }
   void RendererShouldTriggerSuggestions(FieldGlobalId field, AutofillSuggestionTriggerSource source) override {
     triggered_field_ = field;
@@ -1418,6 +1448,7 @@ class ContentAutofillDriver : public AutofillDriver {
     ++trigger_count_;
   }
   bool active_ = true;
+  LocalFrameToken frame_token_{7};
   AutofillManager manager_;
   FieldGlobalId triggered_field_{};
   AutofillSuggestionTriggerSource triggered_source_ = AutofillSuggestionTriggerSource::kFormControlElementClicked;
@@ -2008,7 +2039,7 @@ void TestTabOps() {
     assert(DispatchDesktopTabOp(tab0, "showAutofillSuggestions", args, r1, hooks));
     assert(reply_val.is_bool() && !reply_val.GetBool());
 
-    driver.GetAutofillManager().NotifyFocus({42});
+    driver.GetAutofillManager().NotifyFocus({42, {7}});
     DesktopTabCallReply r2 = base::BindOnce([&](base::Value v) { reply_val = std::move(v); });
     assert(DispatchDesktopTabOp(tab0, "showAutofillSuggestions", args, r2, hooks));
     assert(reply_val.is_bool() && reply_val.GetBool());
@@ -2020,6 +2051,26 @@ void TestTabOps() {
     assert(DispatchDesktopTabOp(tab0, "showAutofillSuggestions", args, r3, hooks));
     assert(reply_val.is_bool() && reply_val.GetBool());
     assert(driver.triggered_source_ == autofill::AutofillSuggestionTriggerSource::kManualFallbackPasswords);
+
+    content::RenderFrameHost child_frame;
+    autofill::ContentAutofillDriver child_driver;
+    child_driver.frame_token_ = {99};
+    autofill::ContentAutofillDriver::Drivers()[&child_frame] = &child_driver;
+    tab0->focused_frame_ = &child_frame;
+    driver.GetAutofillManager().NotifyFocus({77, {99}});
+    DesktopTabCallReply r4 = base::BindOnce([&](base::Value v) { reply_val = std::move(v); });
+    assert(DispatchDesktopTabOp(tab0, "showAutofillSuggestions", args, r4, hooks));
+    assert(reply_val.is_bool() && reply_val.GetBool());
+    assert(child_driver.triggered_field_.id == 77);
+
+    driver.GetAutofillManager().NotifyStateChanged(
+        autofill::AutofillManager::LifecycleState::kActive,
+        autofill::AutofillManager::LifecycleState::kPendingReset);
+    DesktopTabCallReply r5 = base::BindOnce([&](base::Value v) { reply_val = std::move(v); });
+    assert(DispatchDesktopTabOp(tab0, "showAutofillSuggestions", args, r5, hooks));
+    assert(reply_val.is_bool() && !reply_val.GetBool());
+    tab0->focused_frame_ = &tab0->main_frame_;
+
     autofill::ContentAutofillClient::Clients().clear();
     autofill::ContentAutofillDriver::Drivers().clear();
   }
@@ -2152,6 +2203,26 @@ void TestEngineOpsAndInstallPrompt() {
     dying_tab.reset();
     base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
     assert(res3 == extensions::ExtensionInstallPromptClient::Result::USER_CANCELED);
+    assert(emitted.size() == 2);
+
+    extensions::InstallPromptData huge_perms_prompt = prompt;
+    huge_perms_prompt.permissions_.assign(1, std::u16string(70000, u'P'));
+    std::optional<extensions::ExtensionInstallPromptClient::Result> res_oversize;
+    extensions::ExtensionInstallPromptClient::DoneCallback done_oversize =
+        base::BindOnce([&](extensions::ExtensionInstallPromptClient::DoneCallbackPayload p) { res_oversize = p.result; });
+    assert(g_ardia_extension_install_prompt(&default_profile, &parent_tab, huge_perms_prompt, &done_oversize));
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(res_oversize == extensions::ExtensionInstallPromptClient::Result::ABORTED);
+    assert(emitted.size() == 2);
+
+    auto dying_profile = std::make_unique<Profile>("/profiles/Profile Dying", false);
+    std::optional<extensions::ExtensionInstallPromptClient::Result> res_prof;
+    extensions::ExtensionInstallPromptClient::DoneCallback done_prof =
+        base::BindOnce([&](extensions::ExtensionInstallPromptClient::DoneCallbackPayload p) { res_prof = p.result; });
+    assert(g_ardia_extension_install_prompt(dying_profile.get(), nullptr, prompt, &done_prof));
+    dying_profile->NotifyWillBeDestroyed();
+    assert(res_prof == extensions::ExtensionInstallPromptClient::Result::ABORTED);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
     assert(emitted.size() == 2);
 
     std::optional<extensions::ExtensionInstallPromptClient::Result> res4;

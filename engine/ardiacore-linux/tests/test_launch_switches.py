@@ -324,7 +324,8 @@ int main(int argc, char** argv) {
     assert(config.At("instance").dict->At("downloadsDir").text == "/tmp/cli");
     assert(!config.At("isolated").boolean);
   } else if (scenario == "approval") {
-    assert(command->GetSwitchValueASCII("disable-features") == "Example,DevToolsAcceptDebuggingConnections");
+    assert(command->GetSwitchValueASCII("disable-features") ==
+           "DevToolsAcceptDebuggingConnections:x,DevToolsAcceptDebuggingConnections");
     assert(command->SwitchCount("disable-features") == 1);
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
@@ -562,7 +563,7 @@ class LaunchSwitchTests(unittest.TestCase):
         self.run_case('package', f'user-data-dir={self.user}', environment={'FIXTURE_EXE_DIR': str(real), 'ARDIA_PACKAGE_DIR': 'relative/dir', 'FIXTURE_PACKAGE_DIR': str(real), 'FIXTURE_VERSION': '1.0.0'})
 
     def test_chrome_inspect_approval_mode_never_replaces_the_control_server(self):
-        self.run_case('approval', 'disable-features=Example')
+        self.run_case('approval', 'disable-features=DevToolsAcceptDebuggingConnections:x')
 
     def test_a_user_disabled_feature_survives_ardias_feature_switches_in_one_switch_each(self):
         self.run_case('user-features', 'disable-features=HardwareMediaKeyHandling', 'enable-features=Example,V8ConcurrentSparkplug<Trial',

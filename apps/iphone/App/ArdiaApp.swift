@@ -149,7 +149,7 @@ extension ShellFeatures {
     search: { AnyView(SearchRoot()) },
     sheet: { route in
       switch route {
-      case .pageMenu, .share: AnyView(PageMenuRoot(route: route))
+      case .pageMenu, .siteSettings, .share: AnyView(PageMenuRoot(route: route))
       case .settings, .passwordsPicker: AnyView(SettingsRoot(route: route))
       case .library, .archive, .spaces: AnyView(LibraryRoot(route: route))
       }

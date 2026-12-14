@@ -16,12 +16,19 @@ public struct PageMenuRoot: View {
   }
 
   public var body: some View {
+    let source = injected ?? demo ?? ShellPageMenuSource(model: model)
     switch route {
     case .share(let url):
       ShareActivityView(items: model.pageCommands?.shareItems(for: url) ?? URL(string: url).map { [$0] } ?? [])
         .presentationDetents([.medium, .large])
+    case .siteSettings:
+      SiteSettingsSheet(source: source)
     default:
-      PageMenuSheet(source: injected ?? demo ?? ShellPageMenuSource(model: model), startsOnSite: PageMenuDemo.argument("ArdiaPageMenuPage") == "site")
+      if PageMenuDemo.argument("ArdiaPageMenuPage") == "site" {
+        SiteSettingsSheet(source: source)
+      } else {
+        PageMenuSheet(source: source)
+      }
     }
   }
 }

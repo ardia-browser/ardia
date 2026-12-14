@@ -3,6 +3,36 @@ import ArdiaDesign
 import ArdiaShell
 import SwiftUI
 
+struct SiteSettingsSheet: View {
+  let source: any PageMenuSource
+  @Environment(AppModel.self) private var model
+
+  var body: some View {
+    NavigationStack {
+      if let facts = source.facts {
+        SiteSettingsPage(facts: facts, perform: run)
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+              Button(String(localized: "Done"), systemImage: "checkmark") { model.send(.dismissSheet) }
+            }
+          }
+      } else {
+        ContentUnavailableView(String(localized: "No Page"), systemImage: "safari")
+          .background(Color(.systemGroupedBackground))
+      }
+    }
+    .presentationDetents([.medium])
+    .presentationDragIndicator(.visible)
+  }
+
+  private func run(_ action: PageMenuAction) {
+    source.perform(action)
+    if PageMenuLayout.closesMenu(action) {
+      model.send(.dismissSheet)
+    }
+  }
+}
+
 struct SiteSettingsPage: View {
   let facts: PageMenuFacts
   let perform: (PageMenuAction) -> Void

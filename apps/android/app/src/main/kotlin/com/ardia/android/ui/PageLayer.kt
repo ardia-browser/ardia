@@ -75,10 +75,14 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
     }
     val left = if (index > 0) line[index - 1] else null
     val right = if (index >= 0 && index + 1 < line.size) line[index + 1] else null
+    pager.currentTabId = selected?.id
     pager.left = left
     pager.right = right
     pager.reduceMotion = reduceMotion
     pager.onWarm = browser::warmTab
+    LaunchedEffect(selected?.id) {
+        pager.yieldToSelection(selected?.id)
+    }
     val rubberLimit = with(density) { TabSwipePhysics.RUBBER_LIMIT_DP.dp.toPx() }
     LaunchedEffect(left?.id, left?.snapshotFile, pictureRevision) {
         left?.let { browser.pictures.load(it.id, it.snapshotFile) }

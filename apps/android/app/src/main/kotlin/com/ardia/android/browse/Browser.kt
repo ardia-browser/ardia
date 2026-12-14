@@ -538,6 +538,7 @@ class Browser(
         scope.launch {
             try {
                 val saved = if (tab.isPrivate) null else runCatching { store.tabs.loadState(tab.id) }.getOrNull()
+                if (tab(id) == null) return@launch
                 val page = engine.open(
                     tab.id,
                     PageSetup(url = tab.url, title = tab.title, isPrivate = tab.isPrivate, savedState = saved, firstVisit = VisitKind.Restored),

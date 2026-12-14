@@ -156,6 +156,7 @@ class TabSwipeController(private val scope: CoroutineScope) {
     var settlingTab by mutableStateOf<Tab?>(null)
         private set
     var width by mutableFloatStateOf(0f)
+    var currentTabId by mutableStateOf<String?>(null)
     var left by mutableStateOf<Tab?>(null)
     var right by mutableStateOf<Tab?>(null)
     var reduceMotion by mutableStateOf(false)
@@ -218,6 +219,7 @@ class TabSwipeController(private val scope: CoroutineScope) {
             -1 -> right
             else -> null
         }
+        val sourceTabId = currentTabId
         settleJob?.cancel()
         settleJob = scope.launch {
             if (target != 0 && chosen != null) {
@@ -235,6 +237,10 @@ class TabSwipeController(private val scope: CoroutineScope) {
                         ),
                         initialVelocity = velocity,
                     )
+                }
+                if (currentTabId != sourceTabId) {
+                    offset.snapTo(0f)
+                    return@launch
                 }
                 offset.snapTo(target * span)
                 settlingTab = chosen
@@ -263,6 +269,18 @@ class TabSwipeController(private val scope: CoroutineScope) {
         settleJob?.cancel()
         settleJob = scope.launch {
             offset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium))
+        }
+    }
+
+    fun yieldToSelection(selectedId: String?) {
+        currentTabId = selectedId
+        if (settlingTab?.id == selectedId) return
+        if (!dragging && settleJob?.isActive == true) {
+            settleJob?.cancel()
+            settleJob = null
+            settlingTab = null
+            raw = 0f
+            scope.launch { offset.snapTo(0f) }
         }
     }
 

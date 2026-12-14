@@ -393,10 +393,10 @@ mod autostart_fs {
     }
 }
 
+#[cfg(all(test, unix))]
+pub(super) use autostart_fs::LINUX_AUTOSTART_FILE;
 #[cfg(unix)]
-pub(super) use autostart_fs::{
-    LINUX_AUTOSTART_FILE, linux_login_item_in, linux_set_open_at_login_in,
-};
+pub(super) use autostart_fs::{linux_login_item_in, linux_set_open_at_login_in};
 
 #[cfg(target_os = "linux")]
 mod linux {

@@ -74,6 +74,32 @@ test("a sourcing script's EXIT trap forgets its scratch copies before deleting t
   assert.equal(existsSync(work), false);
 });
 
+const zsh = spawnSync("zsh", ["-c", "exit 0"]).status === 0;
+
+test("forget and sweep work when a zsh script sources the helper", { skip: !zsh && "zsh is not installed" }, () => {
+  const f = fixture();
+  const copy = f.app(join(f.dir, "zsh-work/Ardia.app"));
+  const script = `. ${JSON.stringify(helper)}\nardia_ls_forget ${JSON.stringify(join(f.dir, "zsh-work"))}\nprint "forget=$?"\nardia_ls_sweep --dry-run\nprint "sweep=$?"\n`;
+  const res = spawnSync("zsh", ["-c", script], { encoding: "utf8", env: f.env });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /forget=0/);
+  assert.match(res.stdout, /sweep=0/);
+  assert.equal(res.stderr, "");
+  assert.deepEqual(f.calls().filter((call) => call.startsWith("-u ")), [`-u ${copy}`]);
+});
+
+test("forget and sweep fail loudly when the tools they need are missing from PATH", () => {
+  const f = fixture();
+  const copy = f.app(join(f.dir, "bare/Ardia.app"));
+  const script = `. ${JSON.stringify(helper)}\nPATH=${JSON.stringify(join(f.dir, "no-tools"))}\nardia_ls_forget ${JSON.stringify(copy)}\necho "forget=$?"\nardia_ls_sweep\necho "sweep=$?"\n`;
+  const res = spawnSync("/bin/bash", ["-c", script], { encoding: "utf8", env: f.env });
+  assert.match(res.stdout, /forget=1/);
+  assert.match(res.stdout, /sweep=1/);
+  assert.match(res.stderr, /cannot find tr find on PATH/);
+  assert.match(res.stderr, /cannot find tr awk sort on PATH/);
+  assert.deepEqual(f.calls(), []);
+});
+
 function sweepFixture() {
   const f = fixture();
   const scratch = f.app(join(f.dir, "home/ardia-scratch/n5-lc/Ardia.app"));

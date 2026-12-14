@@ -18,6 +18,7 @@ spec.loader.exec_module(checker)
 HARNESS = pathlib.Path(__file__).resolve().parent / "spellcheck_dictionary"
 HELPER = "components/helium_services/helium_services_helpers.cc"
 SERVICE = "chrome/browser/spellchecker/spellcheck_service.cc"
+DELEGATE = "chrome/browser/extensions/api/language_settings_private/language_settings_private_delegate.cc"
 SPELLCHECK_PATCH = "chromium-spellcheck-dictionary-downloads.patch"
 HELPER_FUNCTIONS = (
     "GURL GetDummyURL(",
@@ -29,6 +30,22 @@ SERVICE_FUNCTIONS = (
     "SpellcheckService::~SpellcheckService(",
     "void SpellcheckService::LoadDictionaries(",
 )
+DELEGATE_FUNCTIONS = (
+    "std::vector<language_settings_private::SpellcheckDictionaryStatus>\n"
+    "LanguageSettingsPrivateDelegate::GetHunspellDictionaryStatuses(",
+    "void LanguageSettingsPrivateDelegate::OnHunspellDictionaryInitialized(",
+    "void LanguageSettingsPrivateDelegate::OnHunspellDictionaryDownloadBegin(",
+    "void LanguageSettingsPrivateDelegate::OnHunspellDictionaryDownloadSuccess(",
+    "void LanguageSettingsPrivateDelegate::OnHunspellDictionaryDownloadFailure(",
+    "void LanguageSettingsPrivateDelegate::RefreshDictionaries(",
+    "const LanguageSettingsPrivateDelegate::WeakDictionaries&\n"
+    "LanguageSettingsPrivateDelegate::GetHunspellDictionaries(",
+    "void LanguageSettingsPrivateDelegate::\n"
+    "    StartOrStopListeningForSpellcheckChanges(",
+    "void LanguageSettingsPrivateDelegate::RetryDownloadHunspellDictionary(",
+    "void LanguageSettingsPrivateDelegate::OnSpellcheckDictionariesChanged(",
+    "void LanguageSettingsPrivateDelegate::RemoveDictionaryObservers(",
+)
 DEFERRED_HELPER_HEADER = "absl::flat_hash_set<const SpellcheckService*>&"
 WARNINGS = ["-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-unused-parameter"]
 SANITIZERS = ["-g", "-O2", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
@@ -36,6 +53,15 @@ SANITIZERS = ["-g", "-O2", "-fsanitize=address,undefined", "-fno-sanitize-recove
 
 def compiler():
     return shutil.which("clang++") or shutil.which("g++")
+
+
+def matches_signature(lines, index, signature):
+    parts = signature.splitlines()
+    if index + len(parts) > len(lines):
+        return False
+    return all(lines[index + offset] == part for offset, part in enumerate(parts[:-1])) and lines[
+        index + len(parts) - 1
+    ].startswith(parts[-1])
 
 
 def extract_functions(source, signatures, label, optional_prefix=None):
@@ -49,7 +75,7 @@ def extract_functions(source, signatures, label, optional_prefix=None):
                 body = [line]
                 index += 1
                 continue
-            signature = next((name for name in signatures if line.startswith(name)), None)
+            signature = next((name for name in signatures if matches_signature(lines, index, name)), None)
             if signature:
                 found.add(signature)
                 body = [line]
@@ -142,13 +168,15 @@ def patched_file_versions(platform, rel_path, scratch):
     return before, (tree / rel_path).read_text(), [step.name for step in touching]
 
 
-def build_and_run(test, before_helper, after_helper, before_service, after_service, directory):
+def build_and_run(test, before_helper, after_helper, before_service, after_service, before_delegate, after_delegate, directory):
     generated = directory / "generated"
     generated.mkdir()
     (generated / "before.inc").write_text(extract_functions(before_helper, HELPER_FUNCTIONS, HELPER))
     (generated / "after.inc").write_text(extract_functions(after_helper, HELPER_FUNCTIONS, HELPER))
     (generated / "service_before.inc").write_text(extract_service_units(before_service))
     (generated / "service_after.inc").write_text(extract_service_units(after_service))
+    (generated / "delegate_before.inc").write_text(extract_functions(before_delegate, DELEGATE_FUNCTIONS, DELEGATE))
+    (generated / "delegate_after.inc").write_text(extract_functions(after_delegate, DELEGATE_FUNCTIONS, DELEGATE))
     executable = directory / "spellcheck_dictionary"
     compiled = subprocess.run(
         [compiler(), "-std=c++20", *WARNINGS, *SANITIZERS, "-I", str(HARNESS), "-I", str(generated),
@@ -178,15 +206,28 @@ class SpellcheckDictionaryDownloadTests(unittest.TestCase):
             scratch = pathlib.Path(scratch)
             before_helper, after_helper, helper_touching = patched_file_versions("linux", HELPER, scratch)
             before_service, after_service, service_touching = patched_file_versions("linux", SERVICE, scratch)
+            before_delegate, after_delegate, delegate_touching = patched_file_versions("linux", DELEGATE, scratch)
             self.assertIn(SPELLCHECK_PATCH, helper_touching)
             self.assertIn(SPELLCHECK_PATCH, service_touching)
+            self.assertIn(SPELLCHECK_PATCH, delegate_touching)
             self.assertIsNotNone(before_helper)
             self.assertIsNotNone(before_service)
+            self.assertIsNotNone(before_delegate)
             self.assertNotEqual(before_helper, after_helper)
             self.assertNotEqual(before_service, after_service)
+            self.assertNotEqual(before_delegate, after_delegate)
             build_dir = scratch / "build"
             build_dir.mkdir()
-            build_and_run(self, before_helper, after_helper, before_service, after_service, build_dir)
+            build_and_run(
+                self,
+                before_helper,
+                after_helper,
+                before_service,
+                after_service,
+                before_delegate,
+                after_delegate,
+                build_dir,
+            )
 
 
 if __name__ == "__main__":

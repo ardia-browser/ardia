@@ -96,6 +96,26 @@ class Value {
 using ListValue = std::vector<Value>;
 
 template <typename T>
+class WeakPtr {
+ public:
+  WeakPtr() = default;
+  WeakPtr(T* ptr, std::shared_ptr<bool> alive)
+      : ptr_(ptr), alive_(std::move(alive)) {}
+
+  T* get() const { return alive_ && *alive_ ? ptr_ : nullptr; }
+  explicit operator bool() const { return get() != nullptr; }
+  T* operator->() const {
+    T* ptr = get();
+    CHECK(ptr != nullptr);
+    return ptr;
+  }
+
+ private:
+  T* ptr_ = nullptr;
+  std::shared_ptr<bool> alive_;
+};
+
+template <typename T>
 T* Unretained(T* ptr) {
   return ptr;
 }
@@ -212,6 +232,31 @@ class PrefService {
     observers_[path].push_back({owner, std::move(callback)});
   }
 
+  void RemoveObserver(const std::string& path, const void* owner) {
+    const auto it = observers_.find(path);
+    if (it == observers_.end()) {
+      return;
+    }
+    std::erase_if(it->second,
+                  [owner](const ObserverEntry& entry) {
+                    return entry.owner == owner;
+                  });
+  }
+
+  std::size_t ObserverCount(std::string_view path, const void* owner) const {
+    const auto it = observers_.find(std::string(path));
+    if (it == observers_.end()) {
+      return 0;
+    }
+    std::size_t count = 0;
+    for (const ObserverEntry& entry : it->second) {
+      if (entry.owner == owner) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
   void RemoveObserversFor(const void* owner) {
     for (auto& [path, entries] : observers_) {
       std::erase_if(entries,
@@ -252,7 +297,19 @@ class PrefChangeRegistrar {
   void Init(PrefService* prefs) { prefs_ = prefs; }
 
   void Add(std::string_view path, std::function<void()> callback) {
+    CHECK(prefs_ != nullptr);
+    CHECK(!IsObserved(path));
     prefs_->AddObserver(std::string(path), this, std::move(callback));
+  }
+
+  void Remove(std::string_view path) {
+    CHECK(prefs_ != nullptr);
+    CHECK(IsObserved(path));
+    prefs_->RemoveObserver(std::string(path), this);
+  }
+
+  bool IsObserved(std::string_view path) const {
+    return prefs_ && prefs_->ObserverCount(path, this) > 0;
   }
 
   void RemoveAll() {
@@ -271,6 +328,8 @@ namespace content {
 
 struct BrowserContext {
   PrefService* prefs = nullptr;
+  void* spellcheck_service = nullptr;
+  void* event_router = nullptr;
   bool online = true;
   bool defer_disk_check = false;
   bool defer_downloads = false;

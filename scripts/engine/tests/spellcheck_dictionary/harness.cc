@@ -21,7 +21,37 @@ using SpellcheckURLFn = GURL (*)(const PrefService&);
 class HunspellObserver {
  public:
   virtual ~HunspellObserver() = default;
-  virtual void OnHunspellDictionaryInitialized(const std::string& language) = 0;
+  virtual void OnHunspellDictionaryInitialized(const std::string& language) {}
+  virtual void OnHunspellDictionaryDownloadBegin(const std::string& language) {}
+  virtual void OnHunspellDictionaryDownloadSuccess(
+      const std::string& language) {}
+  virtual void OnHunspellDictionaryDownloadFailure(
+      const std::string& language) {}
+};
+
+class SpellcheckCustomDictionary {
+ public:
+  void AddObserver(const void* observer) {
+    CHECK(!HasObserver(observer));
+    observers_.push_back(observer);
+  }
+
+  void RemoveObserver(const void* observer) {
+    const std::size_t removed = std::erase(observers_, observer);
+    CHECK(removed == 1);
+  }
+
+  bool HasObserver(const void* observer) const {
+    for (const void* entry : observers_) {
+      if (entry == observer) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+ private:
+  std::vector<const void*> observers_;
 };
 
 class FakeHunspellDictionary {
@@ -41,7 +71,26 @@ class FakeHunspellDictionary {
 
   ~FakeHunspellDictionary() { *alive_ = false; }
 
-  void AddObserver(HunspellObserver* observer) { observer_ = observer; }
+  void AddObserver(HunspellObserver* observer) {
+    CHECK(!HasObserver(observer));
+    observers_.push_back(observer);
+  }
+
+  void RemoveObserver(HunspellObserver* observer) {
+    const std::size_t removed = std::erase(observers_, observer);
+    CHECK(removed == 1);
+  }
+
+  bool HasObserver(const HunspellObserver* observer) const {
+    for (const HunspellObserver* entry : observers_) {
+      if (entry == observer) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  int observer_count() const { return static_cast<int>(observers_.size()); }
 
   void Load() {
     ++load_calls_;
@@ -75,12 +124,22 @@ class FakeHunspellDictionary {
   int load_calls() const { return load_calls_; }
   int retry_calls() const { return retry_calls_; }
 
+ protected:
+  const std::shared_ptr<bool>& alive() const { return alive_; }
+
  private:
   enum DownloadStatus {
     DOWNLOAD_NONE,
     DOWNLOAD_IN_PROGRESS,
     DOWNLOAD_FAILED,
   };
+
+  void NotifyObservers(void (HunspellObserver::*method)(const std::string&)) {
+    const std::vector<HunspellObserver*> snapshot = observers_;
+    for (HunspellObserver* observer : snapshot) {
+      (observer->*method)(language_);
+    }
+  }
 
   GURL GetDictionaryURL() const {
     if (!browser_context_ || !browser_context_->prefs) {
@@ -93,24 +152,21 @@ class FakeHunspellDictionary {
     if (browser_context_ && browser_context_->disk_files.contains(bdict_file_)) {
       file_valid_ = true;
       download_status_ = DOWNLOAD_NONE;
-      if (observer_) {
-        observer_->OnHunspellDictionaryInitialized(language_);
-      }
+      NotifyObservers(&HunspellObserver::OnHunspellDictionaryInitialized);
       return;
     }
     if (browser_context_) {
       DownloadDictionary(GetDictionaryURL());
       return;
     }
-    if (observer_) {
-      observer_->OnHunspellDictionaryInitialized(language_);
-    }
+    NotifyObservers(&HunspellObserver::OnHunspellDictionaryInitialized);
   }
 
   void DownloadDictionary(GURL url) {
     content::BrowserContext* context = browser_context_;
     browser_context_ = nullptr;
     download_status_ = DOWNLOAD_IN_PROGRESS;
+    NotifyObservers(&HunspellObserver::OnHunspellDictionaryDownloadBegin);
     context->downloads.push_back(url.spec());
     if (context->defer_downloads) {
       std::shared_ptr<bool> alive = alive_;
@@ -131,12 +187,12 @@ class FakeHunspellDictionary {
     if (allowed_host && context->online) {
       context->disk_files.insert(bdict_file_);
       download_status_ = DOWNLOAD_NONE;
+      NotifyObservers(&HunspellObserver::OnHunspellDictionaryDownloadSuccess);
       file_valid_ = true;
-      if (observer_) {
-        observer_->OnHunspellDictionaryInitialized(language_);
-      }
+      NotifyObservers(&HunspellObserver::OnHunspellDictionaryInitialized);
     } else {
       download_status_ = DOWNLOAD_FAILED;
+      NotifyObservers(&HunspellObserver::OnHunspellDictionaryDownloadFailure);
     }
   }
 
@@ -144,7 +200,7 @@ class FakeHunspellDictionary {
   std::string platform_spellcheck_language_;
   std::string bdict_file_;
   content::BrowserContext* browser_context_ = nullptr;
-  HunspellObserver* observer_ = nullptr;
+  std::vector<HunspellObserver*> observers_;
   SpellcheckURLFn url_fn_;
   std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
   DownloadStatus download_status_ = DOWNLOAD_NONE;
@@ -248,12 +304,17 @@ class SpellcheckHunspellDictionary
                                browser_context,
                                observer,
                                &ardia_after::GetSpellcheckURL) {}
+
+  base::WeakPtr<SpellcheckHunspellDictionary> AsWeakPtr() {
+    return base::WeakPtr<SpellcheckHunspellDictionary>(this, alive());
+  }
 };
 
 class SpellcheckService : public service_common::HunspellObserver {
  public:
   explicit SpellcheckService(content::BrowserContext* context)
       : context_(context) {
+    context_->spellcheck_service = this;
     PrefService* prefs = user_prefs::UserPrefs::Get(context_);
     pref_change_registrar_.Init(prefs);
     pref_change_registrar_.Add(
@@ -269,6 +330,10 @@ class SpellcheckService : public service_common::HunspellObserver {
   const std::vector<std::unique_ptr<SpellcheckHunspellDictionary>>&
   GetHunspellDictionaries() const {
     return hunspell_dictionaries_;
+  }
+
+  service_common::SpellcheckCustomDictionary* GetCustomDictionary() {
+    return &custom_dictionary_;
   }
 
   void OnHunspellDictionaryInitialized(const std::string& language) override {
@@ -298,6 +363,7 @@ class SpellcheckService : public service_common::HunspellObserver {
 
   PrefChangeRegistrar pref_change_registrar_;
   raw_ptr<content::BrowserContext> context_;
+  service_common::SpellcheckCustomDictionary custom_dictionary_;
   std::vector<std::unique_ptr<SpellcheckHunspellDictionary>>
       hunspell_dictionaries_;
   bool dictionaries_loaded_ = false;
@@ -306,6 +372,224 @@ class SpellcheckService : public service_common::HunspellObserver {
 };
 
 #include "service_after.inc"
+
+}
+
+namespace delegate_common {
+
+namespace language_settings_private {
+
+struct SpellcheckDictionaryStatus {
+  std::string language_code;
+  bool is_ready = false;
+  bool is_downloading = false;
+  bool download_failed = false;
+};
+
+struct OnSpellcheckDictionariesChanged {
+  static constexpr char kEventName[] =
+      "languageSettingsPrivate.onSpellcheckDictionariesChanged";
+};
+
+struct OnCustomDictionaryChanged {
+  static constexpr char kEventName[] =
+      "languageSettingsPrivate.onCustomDictionaryChanged";
+};
+
+}
+
+class EventRouter {
+ public:
+  static EventRouter* Get(content::BrowserContext* context) {
+    return static_cast<EventRouter*>(context->event_router);
+  }
+
+  void SetListener(const std::string& event_name, bool active) {
+    if (active) {
+      listeners_.insert(event_name);
+    } else {
+      listeners_.erase(event_name);
+    }
+  }
+
+  bool HasEventListener(const std::string& event_name) const {
+    return listeners_.contains(event_name);
+  }
+
+  void RecordBroadcast(
+      std::vector<language_settings_private::SpellcheckDictionaryStatus>
+          statuses) {
+    broadcasts_.push_back(std::move(statuses));
+  }
+
+  const std::vector<
+      std::vector<language_settings_private::SpellcheckDictionaryStatus>>&
+  broadcasts() const {
+    return broadcasts_;
+  }
+
+ private:
+  std::set<std::string> listeners_;
+  std::vector<
+      std::vector<language_settings_private::SpellcheckDictionaryStatus>>
+      broadcasts_;
+};
+
+struct SpellcheckServiceFactory {
+  static service_after::SpellcheckService* GetForContext(
+      content::BrowserContext* context) {
+    return static_cast<service_after::SpellcheckService*>(
+        context->spellcheck_service);
+  }
+};
+
+}
+
+namespace delegate_before {
+
+using delegate_common::EventRouter;
+using delegate_common::SpellcheckServiceFactory;
+using service_after::SpellcheckHunspellDictionary;
+using service_after::SpellcheckService;
+using service_common::SpellcheckCustomDictionary;
+namespace language_settings_private =
+    delegate_common::language_settings_private;
+
+class LanguageSettingsPrivateDelegate
+    : public service_common::HunspellObserver {
+ public:
+  explicit LanguageSettingsPrivateDelegate(content::BrowserContext* context)
+      : custom_dictionary_(nullptr),
+        context_(context),
+        listening_spellcheck_(false) {
+    pref_change_registrar_.Init(user_prefs::UserPrefs::Get(context_));
+    StartOrStopListeningForSpellcheckChanges();
+  }
+
+  ~LanguageSettingsPrivateDelegate() override {
+    if (listening_spellcheck_) {
+      RemoveDictionaryObservers();
+      listening_spellcheck_ = false;
+    }
+    pref_change_registrar_.RemoveAll();
+  }
+
+  std::vector<language_settings_private::SpellcheckDictionaryStatus>
+  GetHunspellDictionaryStatuses();
+  void RetryDownloadHunspellDictionary(const std::string& language);
+
+  void OnSpellcheckListenerChanged() {
+    StartOrStopListeningForSpellcheckChanges();
+  }
+
+  bool listening_spellcheck() const { return listening_spellcheck_; }
+  const PrefChangeRegistrar& pref_change_registrar() const {
+    return pref_change_registrar_;
+  }
+
+  void OnHunspellDictionaryInitialized(const std::string& language) override;
+  void OnHunspellDictionaryDownloadBegin(const std::string& language) override;
+  void OnHunspellDictionaryDownloadSuccess(
+      const std::string& language) override;
+  void OnHunspellDictionaryDownloadFailure(
+      const std::string& language) override;
+
+ private:
+  using WeakDictionaries =
+      std::vector<base::WeakPtr<SpellcheckHunspellDictionary>>;
+
+  void RefreshDictionaries(bool was_listening, bool should_listen);
+  const WeakDictionaries& GetHunspellDictionaries();
+  void StartOrStopListeningForSpellcheckChanges();
+  void OnSpellcheckDictionariesChanged();
+  void BroadcastDictionariesChangedEvent() {
+    EventRouter::Get(context_)->RecordBroadcast(
+        GetHunspellDictionaryStatuses());
+  }
+  void RemoveDictionaryObservers();
+
+  WeakDictionaries hunspell_dictionaries_;
+  raw_ptr<SpellcheckCustomDictionary> custom_dictionary_;
+  raw_ptr<content::BrowserContext> context_;
+  bool listening_spellcheck_;
+  PrefChangeRegistrar pref_change_registrar_;
+};
+
+#include "delegate_before.inc"
+
+}
+
+namespace delegate_after {
+
+using delegate_common::EventRouter;
+using delegate_common::SpellcheckServiceFactory;
+using service_after::SpellcheckHunspellDictionary;
+using service_after::SpellcheckService;
+using service_common::SpellcheckCustomDictionary;
+namespace language_settings_private =
+    delegate_common::language_settings_private;
+
+class LanguageSettingsPrivateDelegate
+    : public service_common::HunspellObserver {
+ public:
+  explicit LanguageSettingsPrivateDelegate(content::BrowserContext* context)
+      : custom_dictionary_(nullptr),
+        context_(context),
+        listening_spellcheck_(false) {
+    pref_change_registrar_.Init(user_prefs::UserPrefs::Get(context_));
+    StartOrStopListeningForSpellcheckChanges();
+  }
+
+  ~LanguageSettingsPrivateDelegate() override {
+    if (listening_spellcheck_) {
+      RemoveDictionaryObservers();
+      listening_spellcheck_ = false;
+    }
+    pref_change_registrar_.RemoveAll();
+  }
+
+  std::vector<language_settings_private::SpellcheckDictionaryStatus>
+  GetHunspellDictionaryStatuses();
+  void RetryDownloadHunspellDictionary(const std::string& language);
+
+  void OnSpellcheckListenerChanged() {
+    StartOrStopListeningForSpellcheckChanges();
+  }
+
+  bool listening_spellcheck() const { return listening_spellcheck_; }
+  const PrefChangeRegistrar& pref_change_registrar() const {
+    return pref_change_registrar_;
+  }
+
+  void OnHunspellDictionaryInitialized(const std::string& language) override;
+  void OnHunspellDictionaryDownloadBegin(const std::string& language) override;
+  void OnHunspellDictionaryDownloadSuccess(
+      const std::string& language) override;
+  void OnHunspellDictionaryDownloadFailure(
+      const std::string& language) override;
+
+ private:
+  using WeakDictionaries =
+      std::vector<base::WeakPtr<SpellcheckHunspellDictionary>>;
+
+  void RefreshDictionaries(bool was_listening, bool should_listen);
+  const WeakDictionaries& GetHunspellDictionaries();
+  void StartOrStopListeningForSpellcheckChanges();
+  void OnSpellcheckDictionariesChanged();
+  void BroadcastDictionariesChangedEvent() {
+    EventRouter::Get(context_)->RecordBroadcast(
+        GetHunspellDictionaryStatuses());
+  }
+  void RemoveDictionaryObservers();
+
+  WeakDictionaries hunspell_dictionaries_;
+  raw_ptr<SpellcheckCustomDictionary> custom_dictionary_;
+  raw_ptr<content::BrowserContext> context_;
+  bool listening_spellcheck_;
+  PrefChangeRegistrar pref_change_registrar_;
+};
+
+#include "delegate_after.inc"
 
 }
 
@@ -348,6 +632,31 @@ std::string DownloadAt(const content::BrowserContext& context,
                        std::size_t index) {
   return index < context.downloads.size() ? context.downloads[index]
                                           : std::string("<missing>");
+}
+
+void ExpectBroadcastStatus(const delegate_common::EventRouter& router,
+                           std::size_t index,
+                           const std::string& language,
+                           bool is_ready,
+                           bool is_downloading,
+                           bool download_failed,
+                           const char* label) {
+  if (index >= router.broadcasts().size()) {
+    ++checks;
+    ++failures;
+    std::printf("FAIL %s: missing broadcast index %zu (have %zu)\n", label,
+                index, router.broadcasts().size());
+    return;
+  }
+  const auto& statuses = router.broadcasts()[index];
+  ExpectInt(static_cast<int>(statuses.size()), 1, label);
+  if (statuses.empty()) {
+    return;
+  }
+  ExpectEq(statuses[0].language_code, language, label);
+  ExpectBool(statuses[0].is_ready, is_ready, label);
+  ExpectBool(statuses[0].is_downloading, is_downloading, label);
+  ExpectBool(statuses[0].download_failed, download_failed, label);
 }
 
 }
@@ -709,6 +1018,236 @@ int main() {
     ExpectBool(
         service_after::DeferredDictionaryLoadServices().contains(destroyed_ptr),
         false, "destroying disabled service removes deferred load entry");
+  }
+
+  {
+    PrefService prefs;
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    prefs.SetList(spellcheck::prefs::kSpellCheckDictionaries, {"en-US"});
+    delegate_common::EventRouter router;
+    router.SetListener(
+        delegate_common::language_settings_private::
+            OnSpellcheckDictionariesChanged::kEventName,
+        true);
+    content::BrowserContext context;
+    context.prefs = &prefs;
+    context.event_router = &router;
+    context.defer_disk_check = true;
+    context.defer_downloads = true;
+    context.online = false;
+
+    service_after::SpellcheckService service(&context);
+    delegate_before::LanguageSettingsPrivateDelegate delegate(&context);
+    ExpectBool(delegate.listening_spellcheck(), true,
+               "reverted delegate starts listening with active settings listener");
+    ExpectInt(static_cast<int>(prefs.ObserverCount(
+                  spellcheck::prefs::kSpellCheckDictionaries,
+                  &delegate.pref_change_registrar())),
+              1, "reverted delegate observes kSpellCheckDictionaries");
+    ExpectInt(static_cast<int>(prefs.ObserverCount(
+                  spellcheck::prefs::kSpellCheckEnable,
+                  &delegate.pref_change_registrar())),
+              0, "reverted delegate does not observe kSpellCheckEnable");
+    ExpectBool(service.GetHunspellDictionaries()[0]->HasObserver(&delegate),
+               true, "reverted delegate observes initial dictionary");
+
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
+    context.RunPendingDiskChecks();
+    ExpectBool(service.GetHunspellDictionaries()[0]->HasObserver(&delegate),
+               false,
+               "reverted delegate stays detached after LoadDictionaries recreates dictionary");
+
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    context.RunPendingDiskChecks();
+    ExpectInt(static_cast<int>(router.broadcasts().size()), 0,
+              "reverted delegate misses download begin broadcast after re-enable");
+    context.RunPendingDownloads();
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsDownloadFailure(), true,
+               "reverted delegate scenario records offline failure on dictionary");
+    ExpectInt(static_cast<int>(router.broadcasts().size()), 0,
+              "reverted delegate misses download failure broadcast after re-enable");
+
+    context.online = true;
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    context.RunPendingDownloads();
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsReady(), true,
+               "reverted delegate scenario dictionary becomes ready on retry");
+    ExpectInt(static_cast<int>(router.broadcasts().size()), 0,
+              "reverted delegate misses download success and initialized broadcasts");
+  }
+
+  {
+    PrefService prefs;
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    prefs.SetList(spellcheck::prefs::kSpellCheckDictionaries, {"en-US"});
+    delegate_common::EventRouter router;
+    router.SetListener(
+        delegate_common::language_settings_private::
+            OnSpellcheckDictionariesChanged::kEventName,
+        true);
+    content::BrowserContext context;
+    context.prefs = &prefs;
+    context.event_router = &router;
+    context.defer_disk_check = true;
+    context.defer_downloads = true;
+    context.online = false;
+
+    service_after::SpellcheckService service(&context);
+    delegate_after::LanguageSettingsPrivateDelegate delegate(&context);
+    ExpectBool(delegate.listening_spellcheck(), true,
+               "patched delegate starts listening with active settings listener");
+    ExpectInt(static_cast<int>(prefs.ObserverCount(
+                  spellcheck::prefs::kSpellCheckDictionaries,
+                  &delegate.pref_change_registrar())),
+              1, "patched delegate observes kSpellCheckDictionaries");
+    ExpectInt(static_cast<int>(prefs.ObserverCount(
+                  spellcheck::prefs::kSpellCheckEnable,
+                  &delegate.pref_change_registrar())),
+              1, "patched delegate observes kSpellCheckEnable");
+    ExpectBool(service.GetHunspellDictionaries()[0]->HasObserver(&delegate),
+               true, "patched delegate observes initial dictionary");
+
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
+    context.RunPendingDiskChecks();
+    ExpectBool(service.GetHunspellDictionaries()[0]->HasObserver(&delegate),
+               true,
+               "patched delegate re-subscribes to recreated dictionary on disable");
+    ExpectInt(static_cast<int>(router.broadcasts().size()), 1,
+              "patched delegate broadcasts refreshed state on disable");
+    ExpectBroadcastStatus(router, 0, "en-US", false, false, false,
+                          "disable refresh broadcast shows idle dictionary");
+
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    const std::size_t after_enable = router.broadcasts().size();
+    ExpectInt(static_cast<int>(after_enable), 2,
+              "patched delegate broadcasts refreshed state on re-enable");
+    context.RunPendingDiskChecks();
+    ExpectInt(static_cast<int>(router.broadcasts().size()),
+              static_cast<int>(after_enable + 1),
+              "patched delegate delivers download begin broadcast after re-enable");
+    ExpectBroadcastStatus(router, after_enable, "en-US", false, true, false,
+                          "re-enabled download begin status");
+
+    context.RunPendingDownloads();
+    ExpectInt(static_cast<int>(router.broadcasts().size()),
+              static_cast<int>(after_enable + 2),
+              "patched delegate delivers download failure broadcast after re-enable");
+    ExpectBroadcastStatus(router, after_enable + 1, "en-US", false, false, true,
+                          "re-enabled download failure status");
+
+    context.online = true;
+    delegate.RetryDownloadHunspellDictionary("en-US");
+    ExpectInt(static_cast<int>(router.broadcasts().size()),
+              static_cast<int>(after_enable + 3),
+              "patched delegate delivers download begin broadcast on retry");
+    ExpectBroadcastStatus(router, after_enable + 2, "en-US", false, true, false,
+                          "retry download begin status");
+
+    context.RunPendingDownloads();
+    ExpectInt(static_cast<int>(router.broadcasts().size()),
+              static_cast<int>(after_enable + 5),
+              "patched delegate delivers download success and initialized broadcasts");
+    ExpectBroadcastStatus(router, after_enable + 3, "en-US", false, false,
+                          false, "retry download success status");
+    ExpectBroadcastStatus(router, after_enable + 4, "en-US", true, false, false,
+                          "retry dictionary initialized status");
+
+    router.SetListener(
+        delegate_common::language_settings_private::
+            OnSpellcheckDictionariesChanged::kEventName,
+        false);
+    delegate.OnSpellcheckListenerChanged();
+    ExpectBool(delegate.listening_spellcheck(), false,
+               "patched delegate stops listening when last listener detaches");
+    ExpectInt(static_cast<int>(prefs.ObserverCount(
+                  spellcheck::prefs::kSpellCheckDictionaries,
+                  &delegate.pref_change_registrar())),
+              0, "detaching listener removes kSpellCheckDictionaries observer");
+    ExpectInt(static_cast<int>(prefs.ObserverCount(
+                  spellcheck::prefs::kSpellCheckEnable,
+                  &delegate.pref_change_registrar())),
+              0, "detaching listener removes kSpellCheckEnable observer");
+    ExpectBool(service.GetHunspellDictionaries()[0]->HasObserver(&delegate),
+               false, "detaching listener removes dictionary observer");
+    ExpectBool(service.GetCustomDictionary()->HasObserver(&delegate), false,
+               "detaching listener removes custom dictionary observer");
+
+    const std::size_t after_detach = router.broadcasts().size();
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    ExpectInt(static_cast<int>(router.broadcasts().size()),
+              static_cast<int>(after_detach),
+              "toggling spellcheck after listener removal emits zero broadcasts");
+
+    router.SetListener(
+        delegate_common::language_settings_private::
+            OnSpellcheckDictionariesChanged::kEventName,
+        true);
+    delegate.OnSpellcheckListenerChanged();
+    ExpectInt(static_cast<int>(prefs.ObserverCount(
+                  spellcheck::prefs::kSpellCheckDictionaries,
+                  &delegate.pref_change_registrar())),
+              1, "re-attaching listener restores kSpellCheckDictionaries observer");
+    ExpectInt(static_cast<int>(prefs.ObserverCount(
+                  spellcheck::prefs::kSpellCheckEnable,
+                  &delegate.pref_change_registrar())),
+              1, "re-attaching listener restores kSpellCheckEnable observer");
+    router.SetListener(
+        delegate_common::language_settings_private::
+            OnSpellcheckDictionariesChanged::kEventName,
+        false);
+    delegate.OnSpellcheckListenerChanged();
+    ExpectInt(static_cast<int>(prefs.ObserverCount(
+                  spellcheck::prefs::kSpellCheckEnable,
+                  &delegate.pref_change_registrar())),
+              0, "detaching re-attached listener removes kSpellCheckEnable observer");
+  }
+
+  {
+    PrefService prefs;
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    prefs.SetList(spellcheck::prefs::kSpellCheckDictionaries, {"en-US"});
+    delegate_common::EventRouter router;
+    router.SetListener(
+        delegate_common::language_settings_private::
+            OnSpellcheckDictionariesChanged::kEventName,
+        true);
+    content::BrowserContext context;
+    context.prefs = &prefs;
+    context.event_router = &router;
+    context.defer_disk_check = true;
+    context.defer_downloads = true;
+    context.online = false;
+
+    service_after::SpellcheckService service(&context);
+    delegate_after::LanguageSettingsPrivateDelegate delegate(&context);
+
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
+    context.RunPendingDiskChecks();
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    context.RunPendingDiskChecks();
+    context.RunPendingDownloads();
+    ExpectBool(service.GetHunspellDictionaries()[0]->IsDownloadFailure(), true,
+               "toggle-retry scenario reaches download failure");
+
+    context.online = true;
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, false);
+    const std::size_t before_reenable_retry = router.broadcasts().size();
+    prefs.SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+    ExpectInt(static_cast<int>(router.broadcasts().size()),
+              static_cast<int>(before_reenable_retry + 2),
+              "re-enable retry emits download begin and refreshed pref broadcasts");
+    ExpectBroadcastStatus(router, before_reenable_retry, "en-US", false, true,
+                          false, "toggle-retry download begin status");
+    context.RunPendingDownloads();
+    ExpectInt(static_cast<int>(router.broadcasts().size()),
+              static_cast<int>(before_reenable_retry + 4),
+              "toggle-retry delivers download success and initialized broadcasts");
+    ExpectBroadcastStatus(router, before_reenable_retry + 2, "en-US", false,
+                          false, false, "toggle-retry download success status");
+    ExpectBroadcastStatus(router, before_reenable_retry + 3, "en-US", true,
+                          false, false, "toggle-retry initialized status");
   }
 
   std::printf("spellcheck dictionary: %d checks, %d failures\n", checks,

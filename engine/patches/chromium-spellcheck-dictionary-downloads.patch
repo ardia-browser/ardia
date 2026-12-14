@@ -7,10 +7,11 @@ unresolvable services-disabled.qjz9zk placeholder and spell check downloads alwa
 non-OS-dictionary languages on Windows. Gate dictionary downloads on Chromium's browser.enable_spellchecking pref
 instead and fetch dictionaries from Chromium's own redirector.gvt1.com/edgedl/chrome/dict/ server. Defer Hunspell
 dictionary loading while browser.enable_spellchecking is false, cancel pending in-flight dictionary checks or downloads
-when browser.enable_spellchecking is turned off, and load or retry missing dictionaries when
-browser.enable_spellchecking is enabled so re-enabling spell check with an unchanged language list downloads
-dictionaries cleanly instead of exhausting Chromium's single download attempt against the dummy URL. Linux and
-Windows only (macOS uses AppKit).
+when browser.enable_spellchecking is turned off, refresh LanguageSettingsPrivateDelegate's dictionary observers on
+browser.enable_spellchecking changes so active Settings listeners stay attached when LoadDictionaries recreates
+dictionaries, and load or retry missing dictionaries when browser.enable_spellchecking is enabled so re-enabling spell
+check with an unchanged language list downloads dictionaries cleanly instead of exhausting Chromium's single download
+attempt against the dummy URL. Linux and Windows only (macOS uses AppKit).
 
 --- a/components/helium_services/helium_services_helpers.cc
 +++ b/components/helium_services/helium_services_helpers.cc
@@ -124,3 +125,27 @@ Windows only (macOS uses AppKit).
  
  #if BUILDFLAG(IS_WIN)
    if (RecordSpellingConfigurationMetrics(context_)) {
+--- a/chrome/browser/extensions/api/language_settings_private/language_settings_private_delegate.cc
++++ b/chrome/browser/extensions/api/language_settings_private/language_settings_private_delegate.cc
+@@ -267,15 +267,21 @@
+         base::BindRepeating(
+             &LanguageSettingsPrivateDelegate::OnSpellcheckDictionariesChanged,
+             base::Unretained(this)));
++    pref_change_registrar_.Add(
++        spellcheck::prefs::kSpellCheckEnable,
++        base::BindRepeating(
++            &LanguageSettingsPrivateDelegate::OnSpellcheckDictionariesChanged,
++            base::Unretained(this)));
+     // Observe the dictionary of custom words.
+     if (custom_dictionary_) {
+       custom_dictionary_->AddObserver(this);
+     }
+   } else if (!should_listen && listening_spellcheck_) {
+     // Stop observing any dictionaries that still exist.
+     RemoveDictionaryObservers();
+     hunspell_dictionaries_.clear();
+     pref_change_registrar_.Remove(spellcheck::prefs::kSpellCheckDictionaries);
++    pref_change_registrar_.Remove(spellcheck::prefs::kSpellCheckEnable);
+     if (custom_dictionary_) {
+       custom_dictionary_->RemoveObserver(this);
+     }

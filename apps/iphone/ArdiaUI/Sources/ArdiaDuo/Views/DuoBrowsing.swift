@@ -247,7 +247,7 @@ struct DuoPageCard: View {
     let page = tab.state
     return ZStack {
       if tab.webView != nil {
-        WebPageView(tab: tab, topInset: DuoMetrics.toolbarClearance, bottomInset: 0)
+        WebPageView(tab: tab, topInset: DuoMetrics.toolbarClearance, bottomInset: 0, isLive: true)
           .id(page.isLoaded ? "loaded" : "unloaded")
       }
       if !page.hasPainted, let image = session.snapshots.snapshot(for: core.id) {

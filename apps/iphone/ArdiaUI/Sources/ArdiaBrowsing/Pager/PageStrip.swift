@@ -9,16 +9,22 @@ struct PageStrip<Slot: View>: View {
   let line: [CoreTab]
   let index: Int
   let corner: CGFloat
-  @ViewBuilder let slot: (CoreTab, Bool) -> Slot
+  let deckIdle: Bool
+  let sheetOpen: Bool
+  @ViewBuilder let slot: (CoreTab, Bool, Bool) -> Slot
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     ZStack {
       ForEach(slots, id: \.tab.id) { entry in
-        slot(entry.tab, entry.step == 0)
+        slot(entry.tab, entry.step == 0, entry.step == 0 && isAtRest)
           .modifier(StripPlacement(pager: pager, step: entry.step, corner: corner, reduceMotion: reduceMotion))
       }
     }
+  }
+
+  private var isAtRest: Bool {
+    !pager.isMoving && !pager.isHeld && deckIdle && !sheetOpen
   }
 
   private var slots: [Entry] {
@@ -71,6 +77,7 @@ struct PageSlot: View {
   let core: CoreTab
   let tab: WebTab?
   let isCurrent: Bool
+  let isLive: Bool
   let snapshots: any TabSnapshotProviding
   let topInset: CGFloat
   let bottomInset: CGFloat
@@ -79,7 +86,7 @@ struct PageSlot: View {
     let painted = tab?.state.hasPainted ?? false
     ZStack {
       if let tab, tab.webView != nil {
-        WebPageView(tab: tab, topInset: topInset, bottomInset: bottomInset)
+        WebPageView(tab: tab, topInset: topInset, bottomInset: bottomInset, isLive: isLive)
           .id(tab.state.isLoaded ? "loaded" : "unloaded")
       }
       if !painted {

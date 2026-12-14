@@ -45,6 +45,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     shade.removeFromSuperview()
     landing.removeFromSuperview()
     view?.transform = .identity
+    view?.scrollView.isUserInteractionEnabled = true
     view?.alpha = 1
     view?.layer.shadowOpacity = 0
     view?.layer.shadowPath = nil
@@ -101,6 +102,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
       container.insertSubview(shade, belowSubview: view)
     }
     catcher.isEnabled = false
+    view.scrollView.isUserInteractionEnabled = false
     view.alpha = 1
     view.layer.shadowColor = UIColor.black.cgColor
     view.layer.shadowOpacity = 0.18

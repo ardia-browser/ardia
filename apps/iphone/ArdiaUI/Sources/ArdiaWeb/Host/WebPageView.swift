@@ -8,12 +8,14 @@ public struct WebPageView: UIViewRepresentable {
   let webView: WKWebView?
   let topInset: CGFloat
   let bottomInset: CGFloat
+  let isLive: Bool
 
-  public init(tab: WebTab, topInset: CGFloat, bottomInset: CGFloat) {
+  public init(tab: WebTab, topInset: CGFloat, bottomInset: CGFloat, isLive: Bool) {
     self.tab = tab
     webView = tab.webView
     self.topInset = topInset
     self.bottomInset = bottomInset
+    self.isLive = isLive
   }
 
   public func makeUIView(context: Context) -> PageContainerView {
@@ -22,6 +24,7 @@ public struct WebPageView: UIViewRepresentable {
 
   public func updateUIView(_ container: PageContainerView, context: Context) {
     container.host(webView, tab: tab)
+    container.isUserInteractionEnabled = isLive
     tab.setInsets(top: topInset, bottom: bottomInset)
   }
 

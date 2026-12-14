@@ -2897,14 +2897,28 @@ std::optional<double> last_zoom_level;
 void SetZoomInPage(content::WebContents*, double level) { last_zoom_level = level; }
 }
 
-struct DummyReply {};
-void ReplyOk(DummyReply&) {}
+struct DummyReply {
+  bool ok = false;
+  std::string error;
+};
+base::DictValue ErrorDict(std::string_view message) {
+  base::DictValue d;
+  d.SetString("error", std::string(message));
+  return d;
+}
+void ReplyOk(DummyReply& reply) { reply.ok = true; }
+void ReplyDict(DummyReply& reply, base::DictValue dict) {
+  if (const std::string* err = dict.FindString("error")) {
+    reply.error = *err;
+  }
+}
 
 """ + frame_helpers + r"""
 
-bool RunSetZoom(content::WebContents* contents, const base::DictValue& args) {
+bool RunSetZoom(content::WebContents* contents,
+                const base::DictValue& args,
+                DummyReply& reply) {
   std::string_view op = "setZoom";
-  DummyReply reply;
 """ + zoom_branch + r"""
   return false;
 }
@@ -2953,25 +2967,40 @@ int main() {
   factor_and_zoom.SetDouble("factor", 1.5);
   factor_and_zoom.SetDouble("zoom", 2.0);
   ardia::last_zoom_level.reset();
-  assert(RunSetZoom(&tab, factor_and_zoom));
+  DummyReply ok_reply;
+  assert(RunSetZoom(&tab, factor_and_zoom, ok_reply));
+  assert(ok_reply.ok && ok_reply.error.empty());
   assert(ardia::last_zoom_level && *ardia::last_zoom_level == 15.0);
 
   base::DictValue zoom_only;
   zoom_only.SetDouble("zoom", 1.25);
   ardia::last_zoom_level.reset();
-  assert(RunSetZoom(&tab, zoom_only));
+  DummyReply zoom_reply;
+  assert(RunSetZoom(&tab, zoom_only, zoom_reply));
+  assert(zoom_reply.ok && zoom_reply.error.empty());
   assert(ardia::last_zoom_level && *ardia::last_zoom_level == 12.5);
 
   base::DictValue bad_factor;
   bad_factor.SetDouble("factor", std::numeric_limits<double>::quiet_NaN());
   ardia::last_zoom_level.reset();
-  assert(RunSetZoom(&tab, bad_factor));
+  DummyReply bad_reply;
+  assert(RunSetZoom(&tab, bad_factor, bad_reply));
+  assert(!bad_reply.ok && bad_reply.error == "bad arguments");
   assert(!ardia::last_zoom_level);
 
   base::DictValue zero_factor;
   zero_factor.SetDouble("factor", 0.0);
   ardia::last_zoom_level.reset();
-  assert(RunSetZoom(&tab, zero_factor));
+  DummyReply zero_reply;
+  assert(RunSetZoom(&tab, zero_factor, zero_reply));
+  assert(!zero_reply.ok && zero_reply.error == "bad arguments");
+  assert(!ardia::last_zoom_level);
+
+  base::DictValue missing_factor;
+  ardia::last_zoom_level.reset();
+  DummyReply missing_reply;
+  assert(RunSetZoom(&tab, missing_factor, missing_reply));
+  assert(!missing_reply.ok && missing_reply.error == "bad arguments");
   assert(!ardia::last_zoom_level);
 
   return 0;

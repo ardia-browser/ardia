@@ -444,25 +444,6 @@ int32_t ARDIA_CALL PostTask(uint64_t delay_microseconds,
              : ARDIA_ENGINE_ERROR_STOPPING;
 }
 
-uint64_t ARDIA_CALL WatchFd(int32_t, uint32_t, ArdiaEngineFdReady, void*) {
-  return 0;
-}
-
-void ARDIA_CALL UnwatchFd(uint64_t) {}
-
-const ArdiaEngineDisplay* ARDIA_CALL Display() {
-  if (!OnUiThread()) {
-    return nullptr;
-  }
-  static constexpr ArdiaEngineDisplay kDisplay = {
-      static_cast<uint32_t>(sizeof(ArdiaEngineDisplay)),
-      ARDIA_ENGINE_SURFACE_WIN32,
-      "win32",
-      nullptr,
-  };
-  return &kDisplay;
-}
-
 int32_t ARDIA_CALL AttachWindow(const ArdiaEngineWindowSurface* surface) {
   if (!OnUiThread()) {
     return ARDIA_ENGINE_ERROR_WRONG_THREAD;
@@ -548,9 +529,9 @@ const ArdiaEngineApi kApiV2 = {
     &EngineCall,
     &ApiTestGateRefusal,
     &PostTask,
-    &WatchFd,
-    &UnwatchFd,
-    &Display,
+    nullptr,
+    nullptr,
+    nullptr,
     &AttachWindow,
     &DetachWindow,
     &SetQuestionHandler,

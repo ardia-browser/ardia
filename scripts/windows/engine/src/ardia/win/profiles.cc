@@ -132,6 +132,34 @@ void ResolveProfile(std::string_view name,
       base::BindRepeating(&ProfileDirectory), std::string(name));
 }
 
+Profile* FindLoadedProfile(std::string_view name,
+                           std::string_view empty_original) {
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) {
+    return nullptr;
+  }
+  const ProfileName parsed = ParseProfileName(name, empty_original);
+  if (parsed.directory.empty()) {
+    return nullptr;
+  }
+  Profile* loaded = manager->GetProfileByPath(ProfilePath(parsed));
+  if (!loaded || loaded->ShutdownStarted()) {
+    return nullptr;
+  }
+  if (!parsed.off_the_record) {
+    return loaded;
+  }
+  if (PrivateSessions::Get()->IsReleased(name)) {
+    return nullptr;
+  }
+  Profile* otr = loaded->GetPrimaryOTRProfile(false);
+  if (!otr || otr->ShutdownStarted() || PrivateSessions::Get()->IsEnding(otr)) {
+    return nullptr;
+  }
+  return otr;
+}
+
 std::string NameOfProfile(Profile* profile) {
   return ardia::desktop::DesktopNameOfProfile(
       profile, base::BindRepeating(&DecodedProfileDirectory), "private@");

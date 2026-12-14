@@ -29,10 +29,14 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.assertEqual(self.api_header, self.canonical_header)
         self.assertIn('kApiV1', self.api)
         self.assertIn('kApiV2', self.api)
-        for fn in ('&PostTask', '&WatchFd', '&UnwatchFd', '&Display',
-                   '&AttachWindow', '&DetachWindow', '&SetQuestionHandler',
-                   '&SetDisplayDispatch'):
+        for fn in ('&PostTask', '&AttachWindow', '&DetachWindow',
+                   '&SetQuestionHandler', '&SetDisplayDispatch'):
             self.assertIn(fn, self.api)
+        for absent in ('&WatchFd', '&UnwatchFd', '&Display'):
+            self.assertNotIn(absent, self.api)
+        k_api_v2 = self.api[self.api.index('const ArdiaEngineApi kApiV2 = {'):]
+        k_api_v2 = k_api_v2[:k_api_v2.index('};')]
+        self.assertIn('&PostTask,\n    nullptr,\n    nullptr,\n    nullptr,\n    &AttachWindow,', k_api_v2)
         start_app = method_body(self.main, 'bool StartApp(')
         self.assertIn('ARDIA_APP_ABI_VERSION_SYMBOL', start_app)
         self.assertIn('EngineApiV1()', start_app)
@@ -59,6 +63,17 @@ class WindowsApiV2Tests(unittest.TestCase):
         for op in ('"close"', '"setInternal"', '"setAutomation"', '"openExtensionView"'):
             self.assertIn(op, window_op)
 
+        open_ext = method_body(self.host, 'void Host::OpenExtensionView(')
+        self.assertIn('FindLoadedProfile(', open_ext)
+        self.assertNotIn('ResolveProfile(', open_ext)
+        self.assertIn('FinishOpenExtensionView(', open_ext)
+
+        create_tab = method_body(self.host, 'void Host::CreateTab(')
+        self.assertIn('attach_generation_.find(parent)', create_tab)
+        create_in_profile = method_body(self.host, 'void Host::CreateTabInProfile(')
+        self.assertLess(create_in_profile.index('attach_generation_.find(parent)'),
+                        create_in_profile.index('BrowserFor(parent, profile)'))
+
         finish = method_body(self.host, 'void Host::FinishOpenExtensionView(')
         self.assertIn('DesktopExtensionView::Open(', finish)
         self.assertLess(finish.index('MakeBareExtensionView('), finish.index('view->ShowInactive()'))
@@ -66,6 +81,7 @@ class WindowsApiV2Tests(unittest.TestCase):
         detach = method_body(self.host, 'void Host::DetachWindow(')
         self.assertLess(detach.index('UnwatchParent(window)'), detach.index('CloseExtensionViewsOf(window)'))
         self.assertLess(detach.index('CloseExtensionViewsOf(window)'), detach.index('for (auto& entry : hosted_)'))
+        self.assertIn('attach_generation_.erase(window)', detach)
         self.assertIn('extension_view_browsers_.erase(window)', detach)
 
         unwatch = method_body(self.host, 'void Host::UnwatchParent(')

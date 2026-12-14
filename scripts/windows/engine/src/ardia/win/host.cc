@@ -455,6 +455,7 @@ void Host::Stop() {
   extension_views_.clear();
   extension_view_browsers_.clear();
   attached_windows_.clear();
+  attach_generation_.clear();
   automation_parents_.clear();
 }
 
@@ -462,7 +463,9 @@ void Host::AttachWindow(HWND window) {
   if (!window || !::IsWindow(window)) {
     return;
   }
-  attached_windows_.insert(window);
+  if (attached_windows_.insert(window).second) {
+    attach_generation_[window] = ++next_attach_generation_;
+  }
   WatchParent(window);
 }
 
@@ -472,6 +475,7 @@ void Host::DetachWindow(HWND window) {
   }
   UnwatchParent(window);
   attached_windows_.erase(window);
+  attach_generation_.erase(window);
   extension_view_browsers_.erase(window);
   automation_parents_.erase(window);
   CloseExtensionViewsOf(window);
@@ -709,17 +713,23 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
     return;
   }
   std::string profile_name = Text(args, "profile");
+  std::optional<uint64_t> attach_generation;
+  if (auto found = attach_generation_.find(parent);
+      found != attach_generation_.end()) {
+    attach_generation = found->second;
+  }
   WithProfile(profile_name,
               base::BindOnce(&Host::CreateTabInProfile,
                              weak_factory_.GetWeakPtr(), std::move(key),
                              Text(args, "url"), profile_name, parent,
-                             std::move(reply)));
+                             attach_generation, std::move(reply)));
 }
 
 void Host::CreateTabInProfile(std::string key,
                               std::string url,
                               std::string profile_name,
                               HWND parent,
+                              std::optional<uint64_t> attach_generation,
                               Reply reply,
                               Profile* profile) {
   if (!profile) {
@@ -729,6 +739,14 @@ void Host::CreateTabInProfile(std::string key,
   if (!::IsWindow(parent)) {
     std::move(reply).Run(Error("the window closed"));
     return;
+  }
+  if (attach_generation) {
+    auto found = attach_generation_.find(parent);
+    if (found == attach_generation_.end() ||
+        found->second != *attach_generation) {
+      std::move(reply).Run(Error("the window closed"));
+      return;
+    }
   }
   profile_names_[profile] = profile_name;
   if (content::WebContents* existing = Find(key)) {
@@ -1058,14 +1076,17 @@ void Host::OpenExtensionView(const base::DictValue& args,
     std::move(reply).Run(base::Value(Error("the window closed")));
     return;
   }
-  ResolveProfile(
-      Text(args, "profile"), false,
-      base::BindOnce(&Host::FinishOpenExtensionView, weak_factory_.GetWeakPtr(),
-                     key, url,
-                     kind == "popup"
-                         ? ardia::desktop::DesktopExtensionViewKind::kPopup
-                         : ardia::desktop::DesktopExtensionViewKind::kSidePanel,
-                     parent, std::move(reply)));
+  Profile* profile = FindLoadedProfile(Text(args, "profile"));
+  if (!profile) {
+    std::move(reply).Run(
+        base::Value(base::DictValue().Set("tab", base::Value())));
+    return;
+  }
+  FinishOpenExtensionView(
+      key, url,
+      kind == "popup" ? ardia::desktop::DesktopExtensionViewKind::kPopup
+                      : ardia::desktop::DesktopExtensionViewKind::kSidePanel,
+      parent, std::move(reply), profile);
 }
 
 void Host::FinishOpenExtensionView(

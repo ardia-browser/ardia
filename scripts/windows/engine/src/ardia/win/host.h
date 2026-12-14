@@ -115,6 +115,7 @@ class Host : public TabStripModelObserver,
                           std::string url,
                           std::string profile_name,
                           HWND parent,
+                          std::optional<uint64_t> attach_generation,
                           Reply reply,
                           Profile* profile);
   base::DictValue ShowTab(const base::DictValue& args, HWND parent);
@@ -208,6 +209,8 @@ class Host : public TabStripModelObserver,
   std::map<Profile*, std::string> profile_names_;
   std::set<HWND> parents_;
   std::set<HWND> attached_windows_;
+  std::map<HWND, uint64_t> attach_generation_;
+  uint64_t next_attach_generation_ = 0;
   std::set<HWND> automation_parents_;
   std::map<HWND, std::string> keyboard_wanted_;
   std::set<HWND> fullscreen_pages_;

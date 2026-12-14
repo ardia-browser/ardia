@@ -523,9 +523,11 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     if (!factor) {
       factor = args.FindDouble("zoom");
     }
-    if (factor && std::isfinite(*factor) && *factor > 0.0) {
-      ardia::SetZoomInPage(contents, blink::ZoomFactorToZoomLevel(*factor));
+    if (!factor || !std::isfinite(*factor) || *factor <= 0.0) {
+      ReplyDict(reply, ErrorDict("bad arguments"));
+      return true;
     }
+    ardia::SetZoomInPage(contents, blink::ZoomFactorToZoomLevel(*factor));
     ReplyOk(reply);
     return true;
   }

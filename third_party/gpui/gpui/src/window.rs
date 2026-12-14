@@ -1494,7 +1494,8 @@ impl HitGrid {
         c
     }
 
-    fn build(&mut self, frame: &Frame) {
+    fn build(&mut self, frame: &Frame) -> bool {
+        const MAX_HIT_GRID_ENTRIES: usize = 65_536;
         self.scratch_rects.clear();
         self.scratch_metas.clear();
         self.scratch_spans.clear();
@@ -1608,6 +1609,7 @@ impl HitGrid {
         }
 
         self.scratch_spans.reserve(self.scratch_rects.len());
+        let mut total_entries = 0usize;
         for rect in &self.scratch_rects {
             let c0 = Self::col_for(rect.x0, self.origin_x, self.inv_cell_w, &self.x_edges);
             let mut c1 = Self::col_for(rect.x1, self.origin_x, self.inv_cell_w, &self.x_edges);
@@ -1618,6 +1620,11 @@ impl HitGrid {
             let mut r1 = Self::col_for(rect.y1, self.origin_y, self.inv_cell_h, &self.y_edges);
             while r1 > r0 && rect.y1 <= self.y_edges[r1] {
                 r1 -= 1;
+            }
+            total_entries += (c1 - c0 + 1) * (r1 - r0 + 1);
+            if total_entries > MAX_HIT_GRID_ENTRIES {
+                self.scratch_counts = [0; HIT_GRID_CELLS];
+                return false;
             }
             self.scratch_spans
                 .push((c0 as u8, c1 as u8, r0 as u8, r1 as u8));
@@ -1667,11 +1674,13 @@ impl HitGrid {
                 }
             }
         }
+        true
     }
 }
 
 struct HitIndex {
     built: bool,
+    too_dense: bool,
     misses: u32,
     grid: Option<Box<HitGrid>>,
     overflow_hit: HitTest,
@@ -1681,6 +1690,7 @@ impl HitIndex {
     fn new() -> Self {
         Self {
             built: false,
+            too_dense: false,
             misses: 0,
             grid: None,
             overflow_hit: HitTest::default(),
@@ -1690,6 +1700,7 @@ impl HitIndex {
     #[inline]
     fn invalidate(&mut self) {
         self.built = false;
+        self.too_dense = false;
         self.misses = 0;
     }
 }
@@ -2054,7 +2065,7 @@ impl Frame {
 
         let mut index = self.hit_index.borrow_mut();
         if !index.built {
-            if index.misses == 0 || self.hitboxes.len() < 16 {
+            if index.too_dense || index.misses == 0 || self.hitboxes.len() < 16 {
                 index.misses = index.misses.saturating_add(1);
                 let (hit_test, sx0, sy0, sx1, sy1, cacheable) =
                     self.hit_test_scan_with_safe_rect(position, px, py);
@@ -2067,7 +2078,18 @@ impl Frame {
                 return hit_test;
             }
             let grid = index.grid.get_or_insert_with(|| Box::new(HitGrid::new()));
-            grid.build(self);
+            if !grid.build(self) {
+                index.too_dense = true;
+                let (hit_test, sx0, sy0, sx1, sy1, cacheable) =
+                    self.hit_test_scan_with_safe_rect(position, px, py);
+                if cacheable {
+                    if hit_test.ids.len() > 8 {
+                        index.overflow_hit = hit_test.clone();
+                    }
+                    self.hit_cache.store(sx0, sy0, sx1, sy1, &hit_test);
+                }
+                return hit_test;
+            }
             index.built = true;
         }
 
@@ -3351,7 +3373,7 @@ impl Window {
                 let power_state = handle
                     .update(&mut cx, |_, window, cx| {
                         (
-                            cx.thermal_state(),
+                            cx.cached_thermal_state(),
                             cx.power_mode(),
                             window.platform_window.films_while_hidden(),
                         )
@@ -8565,8 +8587,7 @@ impl Window {
             .is_some_and(|transform| transform.fills_quad_as_paths(&quad));
         if (has_background && is_rectangle)
             || is_filled_as_paths
-            || quad.bounds.size.width.0 < 96.
-            || quad.bounds.size.height.0 < 96.
+            || (quad.bounds.size.width.0 * quad.bounds.size.height.0) < (96. * 96.)
         {
             self.next_frame.scene.insert_primitive(quad);
             return;

@@ -181,6 +181,12 @@ fn trim_deque<T>(deque: &mut VecDeque<T>, peak: usize) {
 }
 
 pub(super) fn sort_small_by_order<T>(slice: &mut [T], key: fn(&T) -> DrawOrder) {
+    if slice.len() > 32 {
+        if !slice.is_sorted_by_key(|item| key(item)) {
+            slice.sort_unstable_by_key(key);
+        }
+        return;
+    }
     for i in 1..slice.len() {
         let k = key(&slice[i]);
         let mut j = i;

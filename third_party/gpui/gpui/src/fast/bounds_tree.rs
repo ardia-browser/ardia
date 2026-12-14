@@ -289,12 +289,13 @@ where
     /// Whether `bounds` has a positive width and height, and an origin that
     /// is a number, which is what it takes to be kept in cells or searched
     /// for through them.
-    #[allow(clippy::eq_op)]
     fn has_area(bounds: &Bounds<U>) -> bool {
+        let right = bounds.origin.x.clone() + bounds.size.width.clone();
+        let bottom = bounds.origin.y.clone() + bounds.size.height.clone();
         bounds.size.width > U::default()
             && bounds.size.height > U::default()
-            && bounds.origin.x == bounds.origin.x
-            && bounds.origin.y == bounds.origin.y
+            && right > bounds.origin.x
+            && bottom > bounds.origin.y
     }
 
     /// Where `bounds` lies along each axis.

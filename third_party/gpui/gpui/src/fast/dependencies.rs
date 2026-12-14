@@ -1390,10 +1390,11 @@ impl RenderDependencies {
         }
         let states = if other.states.is_empty()
             || Rc::ptr_eq(&self.states, &other.states)
-            || other
-                .states
-                .iter()
-                .all(|(b, _)| self.states.iter().any(|(a, _)| a.id() == b.id()))
+            || (self.states.len().saturating_mul(other.states.len()) <= 256
+                && other
+                    .states
+                    .iter()
+                    .all(|(b, _)| self.states.iter().any(|(a, _)| a.id() == b.id())))
         {
             self.states.clone()
         } else if self.states.is_empty() {

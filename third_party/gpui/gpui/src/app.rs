@@ -1175,6 +1175,7 @@ pub struct App {
     pub(crate) element_arena: Rc<RefCell<Arena>>,
     /// Per-App event arena.
     pub(crate) event_arena: Arena,
+    pub(crate) event_arena_dirty: bool,
     pub(crate) frame_demand_listener: FrameDemandListener,
 
     // Drop globals last. We need to ensure all tasks owned by entities and
@@ -1425,6 +1426,7 @@ impl App {
                 element_arena: Rc::new(RefCell::new(Arena::new(1024 * 1024))),
                 frame_demand_listener: FrameDemandListener::default(),
                 event_arena: Arena::new(1024 * 1024),
+                event_arena_dirty: false,
 
                 #[cfg(any(test, gpui_leak_detection))]
                 _ref_counts,
@@ -2033,10 +2035,12 @@ impl App {
                     let root_view = build_root_view(&mut window, cx);
                     cx.window_update_stack.pop();
                     window.root.replace(root_view.into());
+                    let mut deferred_appearance = false;
                     if !window.appearance_observers.is_empty()
                         || window.appearance() != window.platform_window.appearance()
                     {
                         window.defer(cx, |window: &mut Window, cx| window.appearance_changed(cx));
+                        deferred_appearance = true;
                     }
 
                     // allow a window to draw at least once before returning
@@ -2045,6 +2049,9 @@ impl App {
                     // where DispatchTree::root_node_id asserts on empty nodes
                     let clear = window.draw(cx);
                     clear.clear(cx);
+                    if !deferred_appearance && !window.appearance_observers.is_empty() {
+                        window.defer(cx, |window: &mut Window, cx| window.appearance_changed(cx));
+                    }
                     window.present_first_frame(cx);
 
                     cx.window_handles.insert(id, window.handle);
@@ -2171,6 +2178,10 @@ impl App {
 
     /// Returns the current thermal state of the system.
     pub fn thermal_state(&self) -> ThermalState {
+        self.platform.thermal_state()
+    }
+
+    pub(crate) fn cached_thermal_state(&self) -> ThermalState {
         self.thermal_state
     }
 
@@ -2716,8 +2727,9 @@ impl App {
                         }
                     }
 
-                    if emitted_event {
+                    if emitted_event || self.event_arena_dirty {
                         self.event_arena.clear();
+                        self.event_arena_dirty = false;
                     }
                     break;
                 }

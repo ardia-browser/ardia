@@ -915,7 +915,7 @@ impl Window {
                 &mut self.retained_state.splice_keys,
             )
         };
-        let mut own = copy_record(record, prepaint_range.clone(), 0, writes_at_layout);
+        let mut own = copy_record(record, prepaint_range.clone(), 0, Some(writes_at_layout));
         own.layout = layout;
         own.paint = PaintStatus::Unpainted;
         if !kept_layout_keys.is_empty() {
@@ -962,7 +962,6 @@ impl Window {
                 &segment_start,
                 &removed_states,
                 (segment, index),
-                writes_at_layout,
                 &mut copied,
             );
 
@@ -1023,7 +1022,6 @@ impl Window {
             &segment_start,
             &removed_states,
             (segment, index),
-            writes_at_layout,
             &mut copied,
         );
         dispatch.close(&mut self.next_frame.dispatch_tree);
@@ -1038,9 +1036,15 @@ impl Window {
         let nested = target.records.len() - index - 1;
 
         let mut layout_keys = kept_layout_keys;
-        let mut dependencies = self.rendered_frame.retained.records[previous]
-            .dependencies
-            .written_up_to(writes_at_layout);
+        let mut dependencies = if copied.is_empty() {
+            self.rendered_frame.retained.records[previous]
+                .dependencies
+                .written_up_to(writes_at_layout)
+        } else {
+            self.rendered_frame.retained.records[previous]
+                .dependencies
+                .clone()
+        };
         dependencies.updates = entity_updates;
         for gap in &gaps {
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
@@ -1169,7 +1173,6 @@ impl Window {
         to: &PrepaintStateIndex,
         removed_states: &[usize],
         (segment, anchor): (usize, usize),
-        writes_now: u64,
         copied: &mut Vec<(usize, usize)>,
     ) {
         let mut copied_hits = smallvec::SmallVec::<[EntityId; 4]>::new();
@@ -1196,7 +1199,7 @@ impl Window {
             {
                 copied_hits.push(entity);
             }
-            let mut copy = copy_record(record, prepaint_range, anchor, writes_now);
+            let mut copy = copy_record(record, prepaint_range, anchor, None);
             if !painted {
                 copy.paint = PaintStatus::Unpainted;
             }
@@ -1287,9 +1290,15 @@ impl Window {
         }
         let end = self.paint_index();
 
-        let mut dependencies = self.rendered_frame.retained.records[*previous]
-            .dependencies
-            .written_up_to(*writes_at_layout);
+        let mut dependencies = if copied.is_empty() {
+            self.rendered_frame.retained.records[*previous]
+                .dependencies
+                .written_up_to(*writes_at_layout)
+        } else {
+            self.rendered_frame.retained.records[*previous]
+                .dependencies
+                .clone()
+        };
         dependencies.updates = *entity_updates;
         for gap in gaps.iter() {
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
@@ -1443,7 +1452,7 @@ fn copy_record(
     record: &RetainedSubtree,
     prepaint_range: Range<PrepaintStateIndex>,
     anchor: usize,
-    writes_now: u64,
+    writes_now: Option<u64>,
 ) -> RetainedSubtree {
     RetainedSubtree {
         id: record.id.clone(),
@@ -1452,13 +1461,22 @@ fn copy_record(
         paint: PaintStatus::Pending { anchor },
         nested: record.nested,
         context: record.context.clone(),
-        dependencies: record.dependencies.written_up_to(writes_now),
-        own_dependencies: record.own_dependencies.written_up_to(writes_now),
+        dependencies: match writes_now {
+            Some(writes_now) => record.dependencies.written_up_to(writes_now),
+            None => record.dependencies.clone(),
+        },
+        own_dependencies: match writes_now {
+            Some(writes_now) => record.own_dependencies.written_up_to(writes_now),
+            None => record.own_dependencies.clone(),
+        },
         render_offset_reads: record.render_offset_reads.clone(),
-        render_dependencies: record
-            .render_dependencies
-            .as_ref()
-            .map(|render| render.written_up_to(writes_now)),
+        render_dependencies: match writes_now {
+            Some(writes_now) => record
+                .render_dependencies
+                .as_ref()
+                .map(|render| render.written_up_to(writes_now)),
+            None => record.render_dependencies.clone(),
+        },
         hover_dependencies: record.hover_dependencies.clone(),
         own_hovers: record.own_hovers.clone(),
         layout_keys: record.layout_keys.clone(),
@@ -1628,18 +1646,40 @@ fn kept_unique_keys_into(
             }
         }
     }
+    let gap_total: usize = gaps.iter().map(|gap| gap.len()).sum();
     if in_stretches {
         if cursor < keys.len() {
             outside.push(cursor..keys.len());
         }
+        if outside.is_empty() {
+            return;
+        }
         let len: usize = outside.iter().map(Range::len).sum();
         out.reserve(len);
-        for range in outside {
-            out.extend_from_slice(&keys[range]);
+        if gap_total <= 16 {
+            let mut small = SmallVec::<[u64; 16]>::new();
+            for gap in gaps {
+                small.extend_from_slice(gap);
+            }
+            out.extend(
+                outside
+                    .iter()
+                    .flat_map(|range| keys[range.clone()].iter().copied())
+                    .filter(|key| !small.contains(key)),
+            );
+            return;
         }
+        scratch.clear();
+        scratch.extend(gaps.iter().flat_map(|gap| gap.iter().copied()));
+        out.extend(
+            outside
+                .iter()
+                .flat_map(|range| keys[range.clone()].iter().copied())
+                .filter(|key| !scratch.contains(key)),
+        );
+        scratch.clear();
         return;
     }
-    let gap_total: usize = gaps.iter().map(|gap| gap.len()).sum();
     if gap_total <= 16 {
         let mut small = SmallVec::<[u64; 16]>::new();
         for gap in gaps {

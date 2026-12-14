@@ -756,6 +756,7 @@ impl<T> Context<'_, T> {
             .event_arena
             .alloc(|| event)
             .map(|it| it as &mut dyn Any);
+        self.app.event_arena_dirty = true;
         self.app.pending_effects.push_back(Effect::Emit {
             emitter: self.entity_id,
             event_type: TypeId::of::<Evt>(),

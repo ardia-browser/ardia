@@ -81,25 +81,36 @@ pub(super) fn read_firefox(
             }
         }
     }
-    if wants(plan, "passwords") {
+    let containers: Vec<i64> = match &read.spaces {
+        Some(Ok(spaces)) if zen_sidebar && by_spaces(plan) => {
+            spaces.iter().map(|s| s.container.unwrap_or(0)).collect()
+        }
+        _ => vec![0],
+    };
+    if wants(plan, "passwords") && !containers.is_empty() {
         read.passwords = patience.if_there(&patience::PASSWORDS, dir, firefox_reads, |dir, _| {
             firefox_logins::logins(dir, "")
         });
     }
-    if wants(plan, "cookies") {
+    if wants(plan, "cookies") && !containers.is_empty() {
         let now = ardia_state::store::now_ms() as f64;
         let found = patience.if_there(&patience::COOKIES, dir, firefox_reads, move |dir, _| {
             firefox::cookies(dir, now)
         });
-        if let Some(Ok(outcome)) = &found
-            && outcome.skipped > 0
-        {
-            read.notes.push(format!(
-                "{} from containers or private windows weren't imported.",
-                plural(outcome.skipped, "cookie")
-            ));
-        }
-        read.cookies = found.map(|found| found.map(|outcome| outcome.items));
+        read.cookies = found.map(|found| {
+            found.map(|outcome| {
+                let (mut kept, skipped) = outcome.keeping(&containers);
+                if skipped > 0 {
+                    read.notes.push(format!(
+                        "{} from containers or private windows weren't imported.",
+                        plural(skipped, "cookie")
+                    ));
+                }
+                let shared = kept.remove(&0).unwrap_or_default();
+                read.container_cookies = kept;
+                shared
+            })
+        });
     }
     let pages = read_pages(&read);
     if !pages.is_empty() {

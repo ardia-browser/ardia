@@ -747,6 +747,32 @@ mod tests {
     }
 
     #[test]
+    fn cookies_stay_with_the_container_that_set_them() {
+        let dir = profile("Profiles/cnt00000.Containers");
+        let found = super::super::firefox::cookies(&dir, 0.0).unwrap();
+        let names = |container: i64| -> Vec<String> {
+            found.by_container[&container]
+                .iter()
+                .map(|c| c.name.clone())
+                .collect()
+        };
+        assert_eq!(
+            found.by_container.keys().copied().collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        assert_eq!(names(0), ["home"]);
+        assert_eq!(names(1), ["personal"]);
+        assert_eq!(names(2), ["work", "sso", "chips"]);
+        assert_eq!(names(3), ["bank"]);
+        let chips = &found.by_container[&2][2];
+        assert_eq!(
+            chips.partition,
+            Some(("https://work.example".into(), false))
+        );
+        assert_eq!(found.skipped, 3);
+    }
+
+    #[test]
     fn workspaces_come_from_places_before_zen_kept_them_in_its_session() {
         let sidebar = load(&profile("Profiles/plc00000.Places"), "places").unwrap();
         assert_eq!(

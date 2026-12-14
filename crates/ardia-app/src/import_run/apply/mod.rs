@@ -9,9 +9,16 @@ type Work = Box<dyn FnOnce(&AppCoordinator) -> Result<Pending, String>>;
 
 struct Later {
     kind: Option<&'static str>,
+    count_done: bool,
     profile: ProfileId,
     bookmarks: bool,
     work: Work,
+}
+
+struct DataHomes {
+    destination: ProfileId,
+    heads: Vec<ProfileId>,
+    containers: std::collections::HashMap<i64, ProfileId>,
 }
 
 #[derive(Default)]
@@ -139,6 +146,8 @@ impl AppCoordinator {
             let mut destination = None;
             let mut space_favorites: Option<Vec<Vec<ImportedTab>>> = None;
             let mut members: Vec<Vec<ProfileId>> = Vec::new();
+            let mut container_homes: std::collections::HashMap<i64, ProfileId> =
+                std::collections::HashMap::new();
             let mut data_partition = 0usize;
             if let Some(spaces) = profile.spaces.take() {
                 let tally = batch.tallies.entry("tabs").or_default();
@@ -243,6 +252,13 @@ impl AppCoordinator {
                             }
                             if arc {
                                 self.apply_arc_theme(&dest, space.theme.as_deref());
+                            }
+                        }
+                        for entry in &planned.spaces {
+                            if let Some(head) = members[entry.partition].first() {
+                                container_homes
+                                    .entry(entry.space.container.unwrap_or(0))
+                                    .or_insert_with(|| head.clone());
                             }
                         }
                         destination = members
@@ -384,7 +400,15 @@ impl AppCoordinator {
                     u64::from(profile.dia.apple_script),
                 );
             }
-            self.apply_profile(&plan, cancel, destination, profile, &favicons, &mut batch);
+            let homes = DataHomes {
+                destination,
+                heads: members
+                    .into_iter()
+                    .filter_map(|m| m.into_iter().next())
+                    .collect(),
+                containers: container_homes,
+            };
+            self.apply_profile(&plan, cancel, homes, profile, &favicons, &mut batch);
         }
         let homes_named = |name: &str| {
             let state = self.store.snapshot();

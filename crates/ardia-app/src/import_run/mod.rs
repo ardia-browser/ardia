@@ -65,6 +65,7 @@ pub struct ReadProfile {
     pub history: Option<Result<Vec<HistoryEntry>, String>>,
     pub passwords: Option<Result<Vec<Credential>, String>>,
     pub cookies: Option<Result<Vec<Cookie>, String>>,
+    pub container_cookies: std::collections::BTreeMap<i64, Vec<Cookie>>,
     pub cards: Option<Result<Vec<crate::import_readers::ImportedCard>, String>>,
     pub tabs: Option<Result<Vec<ImportedTab>, String>>,
     pub tab_groups: Vec<ImportedTabGroup>,

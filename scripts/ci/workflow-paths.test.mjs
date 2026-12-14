@@ -260,9 +260,12 @@ test("desktop packaging plans even for foreign OS sources so skipped builds can 
 test("gpui.yml combines the draft policy and independent macOS scopes", () => {
   const text = workflow("gpui.yml");
   assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
-  for (const [name, runner, output] of [["GPUI macOS \\(native\\)", "blacksmith-12vcpu-macos-27", "run_macos"], ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27", "run_macos_bundle"]]) {
+  for (const [name, runner, output, expr] of [
+    ["GPUI macOS \\(native\\)", "blacksmith-12vcpu-macos-27", "run_macos", "steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos == 'true'"],
+    ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27", "run_macos_bundle", "steps.draft.outputs.macos == 'true' && (steps.draft.outputs.bundle_override == 'true' || steps.scope.outputs.run_macos_bundle == 'true')"],
+  ]) {
     assert.match(text, new RegExp('name: ' + name + '\\n    needs: plan\\n    if: [^\\n]*outputs\\.' + output + " == 'true' [^\\n]*\\n    runs-on: " + runner));
-    assert.ok(text.includes(output + ": $" + "{{ steps.draft.outputs.macos == 'true' && steps.scope.outputs." + output + " == 'true' }}"));
+    assert.ok(text.includes(output + ": $" + "{{ " + expr + " }}"));
   }
   assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) ;; \*\) macos=false ;; esac/);
 });

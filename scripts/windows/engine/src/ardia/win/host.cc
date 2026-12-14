@@ -623,6 +623,35 @@ bool Host::Keeps(const BrowserWindowInterface* browser) const {
   return false;
 }
 
+bool Host::IsAutomationBrowser(const BrowserWindowInterface* browser) const {
+  if (!browser) {
+    return false;
+  }
+  for (const auto& entry : hosted_) {
+    if (entry.first == browser) {
+      return entry.second.parent &&
+             automation_parents_.contains(entry.second.parent);
+    }
+  }
+  return false;
+}
+
+bool Host::InAutomationWindow(content::WebContents* contents) const {
+  if (!contents) {
+    return false;
+  }
+  if (Browser* browser = BrowserOf(contents)) {
+    return IsAutomationBrowser(browser);
+  }
+  for (const auto& entry : extension_views_) {
+    if (entry.second.view && entry.second.view->contents() == contents) {
+      return entry.second.parent &&
+             automation_parents_.contains(entry.second.parent);
+    }
+  }
+  return false;
+}
+
 void Host::CloseBrowser(Browser* browser) {
   if (auto hosted = hosted_.find(browser); hosted != hosted_.end()) {
     Hide(browser, hosted->second);

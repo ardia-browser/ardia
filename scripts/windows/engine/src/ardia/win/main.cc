@@ -488,18 +488,23 @@ void FailStart(const std::wstring& reason) {
 }
 
 std::wstring AppRefusal(HMODULE module, int result) {
-  auto failure = reinterpret_cast<ArdiaAppStartFailureFunction>(
-      ::GetProcAddress(module, ARDIA_APP_START_FAILURE_SYMBOL));
-  const wchar_t* text = failure ? failure() : nullptr;
   std::wstring reason;
-  if (text && *text) {
-    reason = text;
-  } else {
-    auto narrow = reinterpret_cast<ArdiaAppStartFailureTextFunction>(
-        ::GetProcAddress(module, ARDIA_APP_START_FAILURE_TEXT_SYMBOL));
-    const char* utf8 = narrow ? narrow() : nullptr;
-    reason = utf8 && *utf8 ? base::UTF8ToWide(utf8)
-                           : std::wstring(L"The app stopped while starting");
+  if (auto failure = reinterpret_cast<ArdiaAppStartFailureFunction>(
+          ::GetProcAddress(module, ARDIA_APP_START_FAILURE_SYMBOL))) {
+    const wchar_t* text = failure();
+    if (text && *text) {
+      reason = text;
+    }
+  } else if (auto narrow = reinterpret_cast<ArdiaAppStartFailureTextFunction>(
+                 ::GetProcAddress(module,
+                                  ARDIA_APP_START_FAILURE_TEXT_SYMBOL))) {
+    const char* utf8 = narrow();
+    if (utf8 && *utf8) {
+      reason = base::UTF8ToWide(utf8);
+    }
+  }
+  if (reason.empty()) {
+    reason = L"The app stopped while starting";
   }
   return reason + L" (code " + std::to_wstring(result) + L").";
 }

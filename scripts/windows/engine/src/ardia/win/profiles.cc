@@ -139,15 +139,20 @@ Profile* FindLoadedProfile(std::string_view name,
   if (!manager) {
     return nullptr;
   }
-  const ProfileName parsed = ParseProfileName(name, empty_original);
-  if (parsed.directory.empty()) {
+  const std::string normalized = NormalizedName(name, empty_original);
+  const std::optional<ardia::desktop::ParsedDesktopProfile> parsed =
+      ardia::desktop::ParseDesktopProfile(
+          normalized, base::BindRepeating(&ProfileDirectory));
+  if (!parsed) {
     return nullptr;
   }
-  Profile* loaded = manager->GetProfileByPath(ProfilePath(parsed));
+  const base::FilePath path =
+      ardia::desktop::DesktopProfilePath(manager, *parsed);
+  Profile* loaded = manager->GetProfileByPath(path);
   if (!loaded || loaded->ShutdownStarted()) {
     return nullptr;
   }
-  if (!parsed.off_the_record) {
+  if (!parsed->off_the_record) {
     return loaded;
   }
   if (PrivateSessions::Get()->IsReleased(name)) {

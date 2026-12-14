@@ -61,6 +61,8 @@ class Host : public TabStripModelObserver,
             HWND window,
             ValueReply reply);
   bool Keeps(const BrowserWindowInterface* browser) const;
+  bool IsAutomationBrowser(const BrowserWindowInterface* browser) const;
+  bool InAutomationWindow(content::WebContents* contents) const;
   void CloseBrowsersOf(Profile* profile);
   void ForgetProfile(Profile* profile);
   bool Shows(const std::string& key) const;

@@ -20,6 +20,8 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.api = (WIN / 'api.cc').read_text()
         self.main = (WIN / 'main.cc').read_text()
         self.host = (WIN / 'host.cc').read_text()
+        self.host_visibility = (WIN / 'host_visibility.cc').read_text()
+        self.profiles = (WIN / 'profiles.cc').read_text()
         self.profile_ops = (WIN / 'profile_ops.cc').read_text()
         self.tab_calls = (WIN / 'tab_calls.cc').read_text()
         self.desktop_tab_calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
@@ -67,6 +69,19 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.assertIn('FindLoadedProfile(', open_ext)
         self.assertNotIn('ResolveProfile(', open_ext)
         self.assertIn('FinishOpenExtensionView(', open_ext)
+
+        find_loaded = method_body(self.profiles, 'Profile* FindLoadedProfile(')
+        self.assertIn('ParseDesktopProfile(', find_loaded)
+        self.assertIn('DesktopProfilePath(manager, *parsed)', find_loaded)
+        self.assertNotIn('parsed.directory.empty()', find_loaded)
+
+        self.assertIn('Host::Get()->IsAutomationBrowser(browser)', self.host_visibility)
+        self.assertIn('Host::Get()->InAutomationWindow(contents)', self.host_visibility)
+        self.assertIn('automation_parents_.contains(', method_body(self.host, 'bool Host::IsAutomationBrowser('))
+
+        app_refusal = method_body(self.main, 'std::wstring AppRefusal(')
+        self.assertIn('} else if (auto narrow =', app_refusal)
+        self.assertIn('if (reason.empty())', app_refusal)
 
         create_tab = method_body(self.host, 'void Host::CreateTab(')
         self.assertIn('attach_generation_.find(parent)', create_tab)

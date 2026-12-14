@@ -74,9 +74,9 @@ nonisolated public enum ResearchSearch {
     return links(from: raw, limit: limit)
   }
 
-  nonisolated(unsafe) static let anchorPattern = /(?s)<a(\s[^>]*)>(.*?)<\/a>/
-  nonisolated(unsafe) static let hrefPattern = /href="([^"]*)"/
-  nonisolated(unsafe) static let tagPattern = /<[^>]*>/
+  nonisolated static var anchorPattern: Regex<(Substring, Substring, Substring)> { /(?s)<a(\s[^>]*)>(.*?)<\/a>/ }
+  nonisolated static var hrefPattern: Regex<(Substring, Substring)> { /href="([^"]*)"/ }
+  nonisolated static var tagPattern: Regex<Substring> { /<[^>]*>/ }
 
   static func decodingEntities(_ text: String) -> String {
     var result = text

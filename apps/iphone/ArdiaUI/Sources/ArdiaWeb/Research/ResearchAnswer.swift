@@ -65,9 +65,9 @@ nonisolated public enum ResearchAnswer {
     }
   }
 
-  nonisolated(unsafe) static let citationRunPattern = /\s*((?:\[\d{1,2}(?:\s*,\s*\d{1,2})*\])+)/
-  nonisolated(unsafe) static let citationPattern = /\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/
-  nonisolated(unsafe) static let spacedCitationPattern = /\s*\[\d{1,2}(?:\s*,\s*\d{1,2})*\]/
+  nonisolated static var citationRunPattern: Regex<(Substring, Substring)> { /\s*((?:\[\d{1,2}(?:\s*,\s*\d{1,2})*\])+)/ }
+  nonisolated static var citationPattern: Regex<(Substring, Substring)> { /\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/ }
+  nonisolated static var spacedCitationPattern: Regex<Substring> { /\s*\[\d{1,2}(?:\s*,\s*\d{1,2})*\]/ }
 
   static func stripping(_ line: String, prefixes: [String]) -> String? {
     for prefix in prefixes where line.hasPrefix(prefix) {

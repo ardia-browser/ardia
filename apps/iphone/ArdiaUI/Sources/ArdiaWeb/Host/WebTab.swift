@@ -900,8 +900,7 @@ extension WebTab: UIScrollViewDelegate {
       boundsHeight: Double(scrollView.bounds.height),
       adjustedTop: Double(scrollView.adjustedContentInset.top),
       adjustedBottom: Double(scrollView.adjustedContentInset.bottom),
-      obscuredTop: Double(insets.top),
-      obscuredBottom: Double(insets.bottom)
+      obscuredTop: Double(insets.top)
     )
     if let direction = scrollTracker.offer(offset: metrics.offset, contentHeight: Double(scrollView.contentSize.height), viewportHeight: metrics.viewport, velocity: velocity) {
       state.scrollDirection = direction

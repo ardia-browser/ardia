@@ -55,11 +55,9 @@ nonisolated public struct ScrollMetrics: Hashable, Sendable {
     boundsHeight: Double,
     adjustedTop: Double,
     adjustedBottom: Double,
-    obscuredTop: Double,
-    obscuredBottom: Double
+    obscuredTop: Double
   ) -> ScrollMetrics {
     let top = max(adjustedTop, obscuredTop)
-    let bottom = max(adjustedBottom, obscuredBottom)
-    return ScrollMetrics(offset: contentOffsetY + top, viewport: boundsHeight - top - bottom)
+    return ScrollMetrics(offset: contentOffsetY + top, viewport: boundsHeight - top - adjustedBottom)
   }
 }

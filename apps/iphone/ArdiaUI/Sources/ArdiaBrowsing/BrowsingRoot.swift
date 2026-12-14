@@ -10,6 +10,7 @@ public struct BrowsingRoot: View {
   @Environment(AppModel.self) private var model
   @Environment(\.colorScheme) private var appScheme
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.mediaPreferences) private var mediaPreferences
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.deckTransition) private var deckTransition
@@ -20,6 +21,7 @@ public struct BrowsingRoot: View {
   @State private var drag = BarDrag()
   @State private var frozenOrder: [String]?
   @State private var launched = false
+  @State private var pillWidth: CGFloat = 120
 
   public init(session: WebSession = .shared) {
     self.session = session
@@ -67,7 +69,7 @@ public struct BrowsingRoot: View {
     .onChange(of: model.shell.surface) { _, surface in
       if surface != .browsing { frozenOrder = nil }
     }
-    .onChange(of: session.mediaTab?.state.media != nil, initial: true) { _, showing in
+    .onChange(of: mediaPreferences.miniPlayer && session.mediaTab?.state.media != nil, initial: true) { _, showing in
       if model.isMiniPlayerShowing != showing { model.isMiniPlayerShowing = showing }
     }
     .task { await runLaunchScript() }
@@ -91,7 +93,7 @@ public struct BrowsingRoot: View {
     let index = line.firstIndex { $0.id == core.id } ?? 0
     let shown = shownTab(line: line, index: index) ?? tab
     ZStack {
-      StageBackdrop(transition: deckTransition)
+      StageBackdrop(transition: deckTransition, canvas: Color(rgb: SpaceInk.windowTintStops(for: model.spaceLook, dark: page.isPrivate || appScheme == .dark).0))
       pageStack(tab: tab, line: line, index: index, geometry: geometry, safeTop: safeTop, bottomInset: bottomInset)
       ScrollEdgeAnchor(scrollView: tab.webView?.scrollView)
         .frame(width: geometry.row.width, height: geometry.control)
@@ -103,13 +105,15 @@ public struct BrowsingRoot: View {
         geometry: geometry,
         page: shown.state,
         presentation: presentation,
+        pillShift: BarGeometry.pillShift(besideShowing: miniPlayerState(presentation: presentation) == .beside),
         tabCount: line.count,
         recentTabs: tabs.recentTabs(excluding: core.id),
         tint: nil,
         lineColor: SpaceInk.loadingLine(for: model.spaceLook, dark: barScheme(shown.state) == .dark, incognito: page.isPrivate),
         hiddenAnchor: model.shell.search?.anchor,
         downloads: session.downloads,
-        actions: actions(tab: tab, core: core, line: line, index: index, geometry: geometry)
+        actions: actions(tab: tab, core: core, line: line, index: index, geometry: geometry),
+        pillWidth: $pillWidth
       )
       .environment(\.colorScheme, barScheme(shown.state))
       .background {
@@ -215,7 +219,7 @@ public struct BrowsingRoot: View {
 
   @ViewBuilder
   private func miniPlayer(geometry: BarGeometry, presentation: BarPresentation, barPage: PageState) -> some View {
-    if let playing = session.mediaTab, let media = playing.state.media, presentation != .hidden, model.shell.search == nil {
+    if mediaPreferences.miniPlayer, let playing = session.mediaTab, let media = playing.state.media, presentation != .hidden, model.shell.search == nil {
       let scheme = playing.isPrivate ? .dark : barScheme(barPage)
       let fold = presentation == .folded ? 1.0 : 0.0
       let goTo = { if playing.id != model.selectedTab?.id { model.selectTab(id: playing.id) } else { playing.expandBar() } }
@@ -224,17 +228,17 @@ public struct BrowsingRoot: View {
         .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: fold)
         .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 20).combined(with: .opacity), removal: .opacity))
       if presentation == .folded {
-        let pill = geometry.pill(width: 0)
+        let beside = geometry.beside(pillWidth: pillWidth)
         MiniPlayerBeside(tab: playing, media: media)
           .environment(\.colorScheme, scheme)
-          .position(x: geometry.row.maxX - 32, y: pill.midY)
+          .position(x: beside.midX, y: beside.midY)
           .transition(.opacity)
       }
     }
   }
 
   private func miniPlayerState(presentation: BarPresentation) -> MiniPlayerState {
-    guard session.mediaTab?.state.media != nil, presentation != .hidden, model.shell.search == nil else { return .hidden }
+    guard mediaPreferences.miniPlayer, session.mediaTab?.state.media != nil, presentation != .hidden, model.shell.search == nil else { return .hidden }
     return presentation == .folded ? .beside : .card
   }
 
@@ -352,7 +356,7 @@ public struct BrowsingRoot: View {
       editAddress: {
         model.send(.openSearch(SearchSession(anchor: .address, query: tab.state.url?.absoluteString ?? "", incognito: tab.isPrivate)))
       },
-      pageMenu: { model.present(.pageMenu, from: .pageMenu) },
+      pageMenu: { model.send(.present(.pageMenu)) },
       expand: {
         pillTapped = true
         tab.expandBar()
@@ -437,9 +441,10 @@ private struct PullFade: ViewModifier {
 
 private struct StageBackdrop: View {
   let transition: (any DeckTransition)?
+  let canvas: Color
 
   var body: some View {
-    Color.black.opacity(transition == nil || transition?.phase == .idle ? 1 : 0)
+    canvas.opacity(transition == nil || transition?.phase == .idle ? 1 : 0)
   }
 }
 

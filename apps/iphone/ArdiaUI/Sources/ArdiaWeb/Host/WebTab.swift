@@ -157,6 +157,21 @@ public final class WebTab: NSObject {
     webView?.goForward()
   }
 
+  public func goToHistory(offset: Int) {
+    guard let webView, let item = webView.backForwardList.item(at: offset) else { return }
+    state.failure = nil
+    webView.go(to: item)
+  }
+
+  private func historyChanged() {
+    guard let list = webView?.backForwardList else { return }
+    let history = PageHistory(
+      visitedBack: list.backList.map { ($0.url, $0.title) },
+      visitedForward: list.forwardList.map { ($0.url, $0.title) }
+    )
+    if state.history != history { state.history = history }
+  }
+
   public func visitDespiteCertificate() {
     guard let refusedSite, let url = state.failure?.failingURL else { return }
     session?.allowCertificate(refusedSite, isPrivate: isPrivate)
@@ -416,14 +431,21 @@ public final class WebTab: NSObject {
       let title = PageRequestCopy.clean(view.title ?? "", limit: 300)
       if tab.state.title != title, !title.isEmpty || view.url != nil {
         tab.state.title = title
+        tab.historyChanged()
         if tab.navigationCounter > 0, !title.isEmpty {
           tab.session?.commitNavigation(tab, navigationId: tab.navigationCounter, transition: .other)
         }
       }
     }
     watch(\.hasOnlySecureContent) { tab, _ in tab.securityChanged() }
-    watch(\.canGoBack) { tab, view in tab.state.canGoBack = view.canGoBack }
-    watch(\.canGoForward) { tab, view in tab.state.canGoForward = view.canGoForward }
+    watch(\.canGoBack) { tab, view in
+      tab.state.canGoBack = view.canGoBack
+      tab.historyChanged()
+    }
+    watch(\.canGoForward) { tab, view in
+      tab.state.canGoForward = view.canGoForward
+      tab.historyChanged()
+    }
     watch(\.themeColor) { tab, view in tab.themeChanged(view.themeColor) }
     watch(\.underPageBackgroundColor) { tab, view in
       view.backgroundColor = view.underPageBackgroundColor
@@ -470,6 +492,7 @@ public final class WebTab: NSObject {
       state.url = url
       session?.pageMoved(self)
     }
+    historyChanged()
     if navigationCounter > 0, !isProvisional, url != lastCommittedURL {
       navigationCounter &+= 1
       lastCommittedURL = url

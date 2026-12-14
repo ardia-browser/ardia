@@ -15,6 +15,7 @@ public final class PageState {
   public internal(set) var loadGeneration = 0
   public internal(set) var canGoBack = false
   public internal(set) var canGoForward = false
+  public internal(set) var history = PageHistory()
   public internal(set) var failure: PageFailure?
   public internal(set) var isRetrying = false
   public internal(set) var isFullscreen = false

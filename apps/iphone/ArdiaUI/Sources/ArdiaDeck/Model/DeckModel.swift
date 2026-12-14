@@ -13,10 +13,12 @@ public final class DeckModel {
   public let spaceShift: SpringAnimator
   public private(set) var snapshot: DeckSnapshot {
     didSet {
+      snapshotRevision = app.tabs.revision
       publishScope()
       reloadClosedAndDuplicates()
     }
   }
+  @ObservationIgnored private var snapshotRevision: UInt64 = 0
   public private(set) var tabs: [DeckTab] = []
   public private(set) var recentlyClosed: [DeckTab] = []
   public private(set) var duplicateCount = 0
@@ -53,12 +55,17 @@ public final class DeckModel {
     spaceShift = SpringAnimator(scale: SpringAnimator.pointScale, now: now)
     liftOffset = SpringAnimator(0, scale: SpringAnimator.pointScale, now: now)
     snapshot = source.snapshot
+    snapshotRevision = app.tabs.revision
     tabs = filtered()
     publishScope()
     reloadClosedAndDuplicates()
   }
 
   public static let recentlyClosedLimit = 10
+
+  public var currentSnapshot: DeckSnapshot {
+    snapshotRevision == app.tabs.revision ? snapshot : source.snapshot
+  }
 
   public var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 

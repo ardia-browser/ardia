@@ -21,10 +21,8 @@ public struct PageMenuRoot: View {
     case .share(let url):
       ShareActivityView(items: model.pageCommands?.shareItems(for: url) ?? URL(string: url).map { [$0] } ?? [])
         .presentationDetents([.medium, .large])
-    case .siteSettings:
-      PageMenuSheet(source: source, startsOnSite: true, standaloneSite: true)
     default:
-      PageMenuSheet(source: source, startsOnSite: PageMenuDemo.argument("ArdiaPageMenuPage") == "site", standaloneSite: false)
+      PageMenuSheet(source: source)
     }
   }
 }

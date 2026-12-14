@@ -6,42 +6,25 @@ import UIKit
 
 struct PageMenuSheet: View {
   let source: any PageMenuSource
-  let standaloneSite: Bool
   @Environment(AppModel.self) private var model
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var showingSite: Bool
-  @State private var menuHeight: CGFloat? = PageMenuHeight.last
-  @State private var siteHeight: CGFloat? = PageMenuHeight.site
+  @State private var height: CGFloat? = PageMenuHeight.last
   @State private var detent: PresentationDetent
   @State private var pending: PageMenuAction?
   @State private var feedback: String?
   @State private var feedbackTask: Task<Void, Never>?
   @State private var confirmingTranslate = false
-  @State private var heldBlockers: Bool?
 
-  init(source: any PageMenuSource, startsOnSite: Bool = false, standaloneSite: Bool = false) {
+  init(source: any PageMenuSource) {
     self.source = source
-    self.standaloneSite = standaloneSite
-    _showingSite = State(initialValue: startsOnSite)
-    let initial = startsOnSite ? (PageMenuHeight.site ?? PageMenuHeight.last) : PageMenuHeight.last
-    _detent = State(initialValue: initial.map(PresentationDetent.height) ?? .medium)
+    _detent = State(initialValue: PageMenuHeight.last.map(PresentationDetent.height) ?? .medium)
   }
 
   var body: some View {
     content
       .presentationDetents(detents, selection: $detent)
       .presentationDragIndicator(.hidden)
-      .onChange(of: activeHeight) { _, new in
-        guard let new else { return }
-        withAnimation(Motion.handoff.animation(reduceMotion: reduceMotion)) {
-          detent = .height(new)
-        }
-      }
-      .onChange(of: showingSite) { _, _ in
-        guard let target = activeHeight else { return }
-        withAnimation(Motion.handoff.animation(reduceMotion: reduceMotion)) {
-          detent = .height(target)
-        }
+      .onChange(of: height) { _, new in
+        if let new { detent = .height(new) }
       }
       .confirmationDialog(String(localized: "Translate with Google?"), isPresented: $confirmingTranslate, titleVisibility: .visible) {
         Button(String(localized: "Translate")) { run(.translate) }
@@ -54,45 +37,23 @@ struct PageMenuSheet: View {
       }
   }
 
-  private var activeHeight: CGFloat? {
-    showingSite ? (siteHeight ?? menuHeight) : menuHeight
-  }
-
   private var detents: Set<PresentationDetent> {
-    var set: Set<PresentationDetent> = []
-    if let menuHeight { set.insert(.height(menuHeight)) }
-    if let siteHeight { set.insert(.height(siteHeight)) }
-    if set.isEmpty { set.insert(.medium) }
-    return set
+    guard let height else { return [.medium] }
+    return [.height(height)]
   }
 
   @ViewBuilder
   private var content: some View {
     if let facts = source.facts {
-      let current = shown(facts)
       ScrollView {
-        ZStack {
-          if showingSite {
-            SiteSettingsPage(
-              facts: current,
-              onBack: standaloneSite ? nil : { setShowingSite(false) },
-              onClose: { model.send(.dismissSheet) },
-              perform: run
-            )
-            .padding(PageMenuLayout.padding)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
-              record(measured, into: &siteHeight, cache: { PageMenuHeight.site = $0 })
-            }
-            .transition(pageTransition)
-          } else {
-            menu(current)
-              .padding(PageMenuLayout.padding)
-              .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
-                record(measured, into: &menuHeight, cache: { PageMenuHeight.last = $0 })
-              }
-              .transition(pageTransition)
+        menu(facts)
+          .padding(PageMenuLayout.padding)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
+            let rounded = (measured - Self.windowBottomInset()).rounded(.up)
+            guard rounded > 0 else { return }
+            PageMenuHeight.last = rounded
+            if height.map({ abs($0 - rounded) > 1 }) ?? true { height = rounded }
           }
-        }
       }
       .scrollBounceBehavior(.basedOnSize)
       .background(Color(.systemGroupedBackground))
@@ -103,38 +64,13 @@ struct PageMenuSheet: View {
     }
   }
 
-  private var pageTransition: AnyTransition {
-    reduceMotion
-      ? .opacity
-      : .opacity.combined(with: .scale(scale: 0.98, anchor: .bottom))
-  }
-
-  private func setShowingSite(_ show: Bool) {
-    withAnimation(Motion.handoff.animation(reduceMotion: reduceMotion)) {
-      showingSite = show
-    }
-  }
-
-  private func record(_ measured: CGFloat, into target: inout CGFloat?, cache: (CGFloat) -> Void) {
-    let rounded = (measured - Self.windowBottomInset()).rounded(.up)
-    guard rounded > 0 else { return }
-    cache(rounded)
-    if target.map({ abs($0 - rounded) > 1 }) ?? true { target = rounded }
-  }
-
-  private func shown(_ facts: PageMenuFacts) -> PageMenuFacts {
-    var facts = facts
-    if let heldBlockers { facts.blockersOn = heldBlockers }
-    return facts
-  }
-
   private func menu(_ facts: PageMenuFacts) -> some View {
     let groups = PageMenuLayout.groups(for: facts)
     return VStack(spacing: PageMenuLayout.spacing) {
       NavCapsule(facts: facts, feedback: feedback, run: run)
       PageMenuTiles(isEnabled: facts.isWebPage, isPrivate: facts.isPrivate, run: tile)
       ForEach(Array(groups.enumerated()), id: \.offset) { index, rows in
-        MenuGroup(rows: rows, isLast: index == groups.count - 1, run: run, confirmTranslate: { translate(facts) }, openSite: { setShowingSite(true) })
+        MenuGroup(rows: rows, isLast: index == groups.count - 1, run: run, confirmTranslate: { translate(facts) }, openSite: { run(.allSiteSettings) })
       }
     }
   }
@@ -156,7 +92,6 @@ struct PageMenuSheet: View {
   }
 
   private func run(_ action: PageMenuAction) {
-    if case .setBlockers(let on) = action { heldBlockers = on }
     if case .togglePin = action, let facts = source.facts {
       if PageMenuLayout.pinNeedsSync(facts) {
         source.perform(action)

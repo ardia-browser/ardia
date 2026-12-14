@@ -15,7 +15,6 @@ nonisolated public enum LibrarySection: String, Hashable, Sendable, Codable, Cas
 
 nonisolated public enum SheetRoute: Hashable, Sendable, Codable, Identifiable {
   case pageMenu
-  case siteSettings
   case settings(page: String?)
   case library(LibrarySection)
   case archive
@@ -26,7 +25,6 @@ nonisolated public enum SheetRoute: Hashable, Sendable, Codable, Identifiable {
   public var id: String {
     switch self {
     case .pageMenu: "pageMenu"
-    case .siteSettings: "siteSettings"
     case .settings(let page): "settings:" + (page ?? "")
     case .library(let section): "library:" + section.rawValue
     case .archive: "archive"
@@ -39,7 +37,7 @@ nonisolated public enum SheetRoute: Hashable, Sendable, Codable, Identifiable {
   public var isRestorable: Bool {
     switch self {
     case .settings, .library, .archive, .spaces: true
-    case .pageMenu, .siteSettings, .passwordsPicker, .share: false
+    case .pageMenu, .passwordsPicker, .share: false
     }
   }
 }

@@ -2331,5 +2331,7 @@
  "Removes it and the access you gave it. Its data stays.": "移除它以及你授予它的访问权限。其数据会保留。",
  "It's deleted from Ardia's plugins folder along with the access you gave it. Its data stays.": "它将从 Ardia 的插件文件夹中删除，你授予它的访问权限也会一并移除。其数据会保留。",
  "Needs attention": "需要处理",
- "No special access: it only keeps its own data": "无特殊访问权限：它只保存自己的数据"
+ "No special access: it only keeps its own data": "无特殊访问权限：它只保存自己的数据",
+ "Put tabs from links there too": "链接打开的标签页也放在那里",
+ "Off, a link's tab opens right after the page you clicked it on.": "关闭时，链接打开的标签页会紧跟在你点击它的页面后面。"
 }

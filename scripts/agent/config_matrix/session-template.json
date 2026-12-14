@@ -47,6 +47,7 @@
   "shareTabsAcrossWindows": false,
   "extendWebsiteColor": true,
   "cmdClickCreatesTabGroup": false,
+  "linksFollowNewTabPosition": false,
   "optShiftClickOpensInGroup": true,
   "peekModifier": "shift",
   "peekLinksToOtherSites": true,

@@ -457,6 +457,15 @@
   "synced": true
  },
  {
+  "key": "linksFollowNewTabPosition",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "optShiftClickOpensInGroup",
   "schema": {
    "type": "boolean"

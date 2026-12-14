@@ -402,6 +402,7 @@ settings! {
     share_tabs_across_windows: "shareTabsAcrossWindows" => bool = false, any, false;
     extend_website_color: "extendWebsiteColor" => bool = true, any, true;
     cmd_click_creates_tab_group: "cmdClickCreatesTabGroup" => bool = false, any, true;
+    links_follow_new_tab_position: "linksFollowNewTabPosition" => bool = false, any, true;
     opt_shift_click_opens_in_group: "optShiftClickOpensInGroup" => bool = true, any, true;
     peek_modifier: "peekModifier" => PeekModifier = PeekModifier::Shift, any, true;
     peek_links_to_other_sites: "peekLinksToOtherSites" => bool = true, any, true;
@@ -921,7 +922,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 146);
+        assert_eq!(SETTINGS.len(), 147);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 

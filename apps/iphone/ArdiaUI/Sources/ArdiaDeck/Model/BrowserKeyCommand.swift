@@ -100,7 +100,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
   public var modifiers: EventModifiers {
     switch self {
     case .newIncognitoTab, .reopenClosedTab, .showAllTabs, .nextTab, .previousTab, .reader: [.command, .shift]
-    case .showLibrary(.bookmarks), .showLibrary(.downloads): [.command, .option]
+    case .pinPage, .showLibrary(.bookmarks), .showLibrary(.downloads): [.command, .option]
     default: .command
     }
   }

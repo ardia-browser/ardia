@@ -55,7 +55,7 @@ object SendToDevice {
 }
 
 @Composable
-fun SendToDeviceRows(browser: Browser, tab: Tab, url: String, title: String, dismiss: (() -> Unit) -> Unit) {
+fun MenuGroupScope.SendToDeviceRows(browser: Browser, tab: Tab, url: String, title: String, dismiss: (() -> Unit) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as? ArdiaRustApp ?: return
     val sync = app.sync.collectAsState().value ?: return
@@ -66,22 +66,24 @@ fun SendToDeviceRows(browser: Browser, tab: Tab, url: String, title: String, dis
     if (devices.isEmpty()) return
     val send = { device: ViewDevice -> dismiss { SendToDevice.send(browser, sync, app.scope, tab, url, title, device) } }
     if (devices.size == 1) {
-        MenuRow(ArdiaSymbols.paperplaneFill, "Send to ${devices[0].name}") { send(devices[0]) }
+        item { MenuRow(ArdiaSymbols.paperplaneFill, "Send to ${devices[0].name}") { send(devices[0]) } }
         return
     }
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        MenuRow(ArdiaSymbols.paperplaneFill, "Send to Device") { expanded = true }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            devices.forEach { device ->
-                DropdownMenuItem(
-                    text = { Text(device.name) },
-                    leadingIcon = { Symbol(if (device.kind == DeviceKind.MAC) ArdiaSymbols.laptopcomputer else ArdiaSymbols.iphone) },
-                    onClick = {
-                        expanded = false
-                        send(device)
-                    },
-                )
+    item {
+        var expanded by remember { mutableStateOf(false) }
+        Box {
+            MenuRow(ArdiaSymbols.paperplaneFill, "Send to Device") { expanded = true }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                devices.forEach { device ->
+                    DropdownMenuItem(
+                        text = { Text(device.name) },
+                        leadingIcon = { Symbol(if (device.kind == DeviceKind.MAC) ArdiaSymbols.laptopcomputer else ArdiaSymbols.iphone) },
+                        onClick = {
+                            expanded = false
+                            send(device)
+                        },
+                    )
+                }
             }
         }
     }

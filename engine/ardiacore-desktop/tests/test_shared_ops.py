@@ -257,6 +257,17 @@ class ScopedClosureRunner {
 }
 #endif
 ''',
+    'base/json/json_writer.h': r'''
+#ifndef BASE_JSON_JSON_WRITER_H_
+#define BASE_JSON_JSON_WRITER_H_
+#include <optional>
+#include <string>
+#include "base/values.h"
+namespace base {
+inline std::optional<std::string> WriteJson(ValueView) { return std::string("{}"); }
+}
+#endif
+''',
     'base/location.h': '#define FROM_HERE 0\n',
     'base/memory/raw_ptr.h': r'''
 #ifndef BASE_MEMORY_RAW_PTR_H_
@@ -553,6 +564,7 @@ class DictValue {
   DictValue& operator=(DictValue&&) = default;
   DictValue& Set(std::string_view key, Value value);
   DictValue& Set(std::string_view key, std::string value);
+  DictValue& Set(std::string_view key, std::string_view value);
   DictValue& Set(std::string_view key, const char* value);
   DictValue& Set(std::string_view key, bool value);
   DictValue& Set(std::string_view key, int value);
@@ -605,6 +617,7 @@ inline size_t ListValue::size() const { return items_.size(); }
 inline const Value& ListValue::operator[](size_t i) const { return items_[i]; }
 inline DictValue& DictValue::Set(std::string_view key, Value value) { entries_[std::string(key)] = std::move(value); return *this; }
 inline DictValue& DictValue::Set(std::string_view key, std::string value) { return Set(key, Value(std::move(value))); }
+inline DictValue& DictValue::Set(std::string_view key, std::string_view value) { return Set(key, Value(std::string(value))); }
 inline DictValue& DictValue::Set(std::string_view key, const char* value) { return Set(key, Value(std::string(value))); }
 inline DictValue& DictValue::Set(std::string_view key, bool value) { return Set(key, Value(value)); }
 inline DictValue& DictValue::Set(std::string_view key, int value) { return Set(key, Value(value)); }
@@ -643,6 +656,10 @@ class GURL {
   GURL() = default;
   explicit GURL(std::string s) : spec_(std::move(s)) {}
   const std::string& spec() const { return spec_; }
+  bool SchemeIsHTTPOrHTTPS() const {
+    return spec_.starts_with("http://") || spec_.starts_with("https://");
+  }
+  bool SchemeIsFile() const { return spec_.starts_with("file://"); }
  private:
   std::string spec_;
 };
@@ -679,6 +696,7 @@ class Image {
 #endif
 ''',
     'chrome/app/chrome_command_ids.h': '#pragma once\n#define IDC_INSTALL_PWA 35022\n#define IDC_PRINT 35003\n',
+    'chrome/common/chrome_isolated_world_ids.h': '#pragma once\n#define ISOLATED_WORLD_ID_CHROME_INTERNAL 1\n',
     'chrome/browser/ardia/ac_sensitive_args.h': '#pragma once\n#include <string>\nnamespace ardia { struct Secret { std::string v; const std::string& value() const { return v; } }; }\n',
     'chrome/browser/ardia/ac_engine.h': '#ifndef AC_ENGINE_H_\n#define AC_ENGINE_H_\n#endif\n',
     'chrome/browser/ardia/ac_container_partitions.h': r'''
@@ -1003,17 +1021,37 @@ class NavigationController {
 }
 #endif
 ''',
+    'content/public/browser/page.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_PAGE_H_
+#define CONTENT_PUBLIC_BROWSER_PAGE_H_
+namespace content {
+class Page {
+ public:
+  bool IsPrimary() const { return true; }
+};
+}
+#endif
+''',
     'content/public/browser/render_frame_host.h': r'''
 #ifndef CONTENT_PUBLIC_BROWSER_RENDER_FRAME_HOST_H_
 #define CONTENT_PUBLIC_BROWSER_RENDER_FRAME_HOST_H_
 #include <string>
 #include "base/functional/callback.h"
+#include "content/public/browser/page.h"
+#include "url/gurl.h"
 namespace content {
 class RenderFrameHost {
  public:
   bool IsRenderFrameLive() const { return live; }
+  bool IsActive() const { return true; }
+  Page& GetPage() { return page_; }
+  const GURL& GetLastCommittedURL() const { return url_; }
+  template <typename Fn>
+  void ForEachRenderFrameHost(Fn&& fn) { fn(this); }
   void ExecuteJavaScriptInIsolatedWorld(const std::u16string&, base::OnceClosure, int) {}
   bool live = true;
+  Page page_;
+  GURL url_;
 };
 }
 #endif
@@ -1568,6 +1606,13 @@ inline base::ListValue SleepDesktopTabIfUnused(content::WebContents*, double, st
 namespace ardia::desktop {
 class DesktopTabObserver {
  public:
+  ~DesktopTabObserver() {
+    auto& all = All();
+    for (auto it = all.begin(); it != all.end(); ) {
+      if (it->second == this) it = all.erase(it);
+      else ++it;
+    }
+  }
   static DesktopTabObserver* FromWebContents(content::WebContents* wc) {
     auto it = All().find(wc);
     return it == All().end() ? nullptr : it->second;
@@ -1883,6 +1928,8 @@ void TestWindowOps() {
 
   assert(!DispatchDesktopWindowOp("unknownWindowOp", base::DictValue(), 10, hooks).has_value());
   (void)closed_browsers;
+  DesktopTabObserver::All().clear();
+  DesktopHostCore::Browsers().clear();
   g_browser_process = nullptr;
 }
 
@@ -1973,7 +2020,11 @@ void TestTabOps() {
     assert(DispatchDesktopTabOp(tab0, "showAutofillSuggestions", args, r3, hooks));
     assert(reply_val.is_bool() && reply_val.GetBool());
     assert(driver.triggered_source_ == autofill::AutofillSuggestionTriggerSource::kManualFallbackPasswords);
+    autofill::ContentAutofillClient::Clients().clear();
+    autofill::ContentAutofillDriver::Drivers().clear();
   }
+  DesktopHostCore::Browsers().clear();
+  DesktopTabObserver::All().clear();
 }
 
 void TestEngineOpsAndInstallPrompt() {
@@ -2115,6 +2166,8 @@ void TestEngineOpsAndInstallPrompt() {
   }
 
   assert(!DispatchDesktopEngineOp("unknownEngineOp", base::DictValue(), hooks).has_value());
+  DesktopTabObserver::All().clear();
+  HostContentSettingsMapFactory::Maps().clear();
   g_browser_process = nullptr;
 }
 

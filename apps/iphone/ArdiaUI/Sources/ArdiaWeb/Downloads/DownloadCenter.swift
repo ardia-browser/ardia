@@ -32,13 +32,32 @@ public final class DownloadCenter: NSObject {
   @ObservationIgnored private var downloads: [ObjectIdentifier: (id: UUID, download: WKDownload)] = [:]
   @ObservationIgnored private var progressWatches: [UUID: [NSKeyValueObservation]] = [:]
   @ObservationIgnored private let directory: URL?
+  @ObservationIgnored private let privateRoot: URL?
+  @ObservationIgnored private var privateSession = UUID()
   @ObservationIgnored private let now: () -> TimeInterval
 
   public static let keptFailures = 20
 
-  public init(directory: URL? = DownloadCenter.standardDirectory(), now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+  public init(
+    directory: URL? = DownloadCenter.standardDirectory(), privateRoot: URL? = DownloadCenter.privateDirectory(),
+    now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+  ) {
     self.directory = directory
+    self.privateRoot = privateRoot
     self.now = now
+    if let privateRoot { try? FileManager.default.removeItem(at: privateRoot) }
+  }
+
+  public nonisolated static func privateDirectory() -> URL? {
+    FileManager.default.temporaryDirectory.appending(path: "PrivateDownloads", directoryHint: .isDirectory)
+  }
+
+  var privateFolder: URL? {
+    privateRoot?.appending(path: privateSession.uuidString, directoryHint: .isDirectory)
+  }
+
+  func folder(isPrivate: Bool) -> URL? {
+    isPrivate ? privateFolder : directory
   }
 
   public nonisolated static func standardDirectory() -> URL? {
@@ -101,7 +120,9 @@ public final class DownloadCenter: NSObject {
     for entry in downloads.values where items.first(where: { $0.id == entry.id })?.isPrivate == true {
       entry.download.cancel { _ in }
     }
-    items.removeAll { $0.isPrivate && $0.phase == .running }
+    items.removeAll(where: \.isPrivate)
+    if let privateFolder { try? FileManager.default.removeItem(at: privateFolder) }
+    privateSession = UUID()
   }
 
   private func update(_ id: UUID, received: Int64, expected: Int64?) {
@@ -138,8 +159,8 @@ public final class DownloadCenter: NSObject {
     }
   }
 
-  func destination(for name: String) -> URL? {
-    guard let directory else { return nil }
+  func destination(for name: String, isPrivate: Bool) -> URL? {
+    guard let directory = folder(isPrivate: isPrivate) else { return nil }
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     } catch {
@@ -160,11 +181,12 @@ extension DownloadCenter: WKDownloadDelegate {
   public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
     guard let id = item(for: download) else { return nil }
     let name = DownloadName.shown(suggested: suggestedFilename, url: response.url)
+    let isPrivate = items.first(where: { $0.id == id })?.isPrivate ?? true
     if let index = items.firstIndex(where: { $0.id == id }) {
       items[index].name = name
       if response.expectedContentLength > 0 { items[index].expected = response.expectedContentLength }
     }
-    guard let url = destination(for: name) else {
+    guard let url = destination(for: name, isPrivate: isPrivate) else {
       finish(id, phase: .failed(.cannotWrite))
       return nil
     }
@@ -188,12 +210,12 @@ extension DownloadCenter: WKDownloadDelegate {
   }
 
   public func downloadDidFinish(_ download: WKDownload) {
-    guard let id = item(for: download), let directory else { return }
+    guard let id = item(for: download) else { return }
     let final = download.progress
     if let index = items.firstIndex(where: { $0.id == id }), final.completedUnitCount > items[index].received {
       items[index].received = final.completedUnitCount
     }
-    guard let item = items.first(where: { $0.id == id }) else { return }
+    guard let item = items.first(where: { $0.id == id }), let directory = folder(isPrivate: item.isPrivate) else { return }
     let file = directory.appending(path: item.name)
     try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path(percentEncoded: false))
     finish(id, phase: .finished(file))

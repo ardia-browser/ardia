@@ -23,5 +23,36 @@ import WebKit
     #expect(center.items.first?.phase == .failed(.cancelled))
     #expect(center.running.isEmpty)
   }
+
+  @Test func `an Incognito download stays out of Downloads and is deleted when the private session ends`() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "ardia-private-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appending(path: "report.pdf")
+    try Data(count: 4 * 1024).write(to: source)
+    let downloads = folder.appending(path: "Downloads", directoryHint: .isDirectory)
+    let privateRoot = folder.appending(path: "Private", directoryHint: .isDirectory)
+    let leftover = privateRoot.appending(path: "crashed-session/old.pdf")
+    try FileManager.default.createDirectory(at: leftover.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(count: 8).write(to: leftover)
+    let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    #expect(!FileManager.default.fileExists(atPath: leftover.path(percentEncoded: false)))
+    let download = await WKWebView().startDownload(using: URLRequest(url: source))
+    center.track(download, isPrivate: true)
+    let response = URLResponse(url: source, mimeType: "application/pdf", expectedContentLength: 4096, textEncodingName: nil)
+    let target = try #require(await center.download(download, decideDestinationUsing: response, suggestedFilename: "report.pdf"))
+    try Data(count: 4096).write(to: target)
+    center.downloadDidFinish(download)
+    guard case .finished(let file) = center.items.first?.phase else {
+      Issue.record("the download did not finish: \(String(describing: center.items.first?.phase))")
+      return
+    }
+    #expect(file.path(percentEncoded: false).hasPrefix(privateRoot.path(percentEncoded: false)))
+    #expect(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
+    #expect((try? FileManager.default.contentsOfDirectory(atPath: downloads.path(percentEncoded: false))) ?? [] == [])
+    center.forgetPrivate()
+    #expect(center.items.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
+  }
 }
 #endif

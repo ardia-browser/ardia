@@ -47,11 +47,13 @@
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(.primary)
           .lineLimit(3)
+          .privacySensitive()
         if let host = tab.host {
           Text(verbatim: host)
             .font(.caption)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            .privacySensitive()
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

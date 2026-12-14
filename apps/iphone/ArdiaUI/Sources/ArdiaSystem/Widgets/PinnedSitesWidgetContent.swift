@@ -43,6 +43,7 @@
           .font(.caption2)
           .foregroundStyle(.secondary)
           .lineLimit(1)
+          .privacySensitive()
       }
       .frame(maxWidth: .infinity)
       .contentShape(.rect)

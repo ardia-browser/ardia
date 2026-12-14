@@ -22,13 +22,9 @@ public struct PageMenuRoot: View {
       ShareActivityView(items: model.pageCommands?.shareItems(for: url) ?? URL(string: url).map { [$0] } ?? [])
         .presentationDetents([.medium, .large])
     case .siteSettings:
-      SiteSettingsSheet(source: source)
+      PageMenuSheet(source: source, startsOnSite: true, standaloneSite: true)
     default:
-      if PageMenuDemo.argument("ArdiaPageMenuPage") == "site" {
-        SiteSettingsSheet(source: source)
-      } else {
-        PageMenuSheet(source: source)
-      }
+      PageMenuSheet(source: source, startsOnSite: PageMenuDemo.argument("ArdiaPageMenuPage") == "site", standaloneSite: false)
     }
   }
 }

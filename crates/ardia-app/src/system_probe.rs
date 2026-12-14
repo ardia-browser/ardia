@@ -1,3 +1,7 @@
+use std::ffi::OsStr;
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -184,18 +188,52 @@ impl<T: Copy + PartialEq + Send + 'static> ProbeCache<T> {
 const LOGIN_ITEM_FRESH_FOR: Duration = Duration::from_secs(2);
 
 static LOGIN_ITEM: ProbeCache<LoginItem> = ProbeCache::new(LOGIN_ITEM_FRESH_FOR);
+static SCRATCH_INSTANCE: AtomicBool = AtomicBool::new(false);
+static LINUX_AUTOSTART_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub const SETTINGS_CAN_CHANGE_SYSTEM: bool = cfg!(target_os = "macos");
+pub const LOGIN_ITEM_SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));
+pub const LINUX_AUTOSTART_FILE: &str = "ardia.desktop";
+pub const WINDOWS_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub const WINDOWS_STARTUP_APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+pub const WINDOWS_RUN_VALUE: &str = "Ardia";
+
+const MAX_DESKTOP_ENTRY_BYTES: u64 = 64 * 1024;
+const LINUX_EXEC_RESERVED: &str = " \t\n\"'\\><~|&;$*?#()`=";
+const LINUX_EXEC_QUOTED_ESCAPES: &str = "\"`$\\";
+
+pub fn note_instance(scratch: bool) {
+    SCRATCH_INSTANCE.store(scratch, Ordering::Relaxed);
+}
+
+pub fn login_item_isolated(scratch: bool, data_dir_env: Option<&OsStr>) -> bool {
+    scratch || data_dir_env.is_some_and(|dir| !dir.is_empty())
+}
+
+fn is_login_item_isolated() -> bool {
+    login_item_isolated(
+        SCRATCH_INSTANCE.load(Ordering::Relaxed),
+        std::env::var_os(ardia_state::persistence::DATA_DIR_ENV).as_deref(),
+    )
+}
 
 pub fn cached_login_item(on_change: impl FnOnce() + Send + 'static) -> Option<LoginItem> {
-    if !SETTINGS_CAN_CHANGE_SYSTEM {
+    if !LOGIN_ITEM_SUPPORTED {
         return None;
     }
     LOGIN_ITEM.peek(login_item, on_change)
 }
 
 pub fn prewarm_login_item() {
+    if !LOGIN_ITEM_SUPPORTED {
+        return;
+    }
     LOGIN_ITEM.prewarm(login_item);
+}
+
+pub fn reprobe_login_item() -> LoginItem {
+    LOGIN_ITEM.reprobe(login_item)
 }
 
 const DEFAULT_BROWSER_FRESH_FOR: Duration = Duration::from_secs(2);
@@ -219,6 +257,300 @@ pub fn reprobe_default_browser() -> bool {
 
 pub fn forget_login_item() {
     LOGIN_ITEM.forget();
+}
+
+fn is_posix_absolute(path: &OsStr) -> bool {
+    path.as_encoded_bytes().starts_with(b"/")
+}
+
+pub fn linux_autostart_dir(
+    xdg_config_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> Option<PathBuf> {
+    if let Some(config) = xdg_config_home.filter(|dir| !dir.is_empty() && is_posix_absolute(dir)) {
+        return Some(PathBuf::from(config).join("autostart"));
+    }
+    let home = home.filter(|dir| !dir.is_empty() && is_posix_absolute(dir))?;
+    Some(PathBuf::from(home).join(".config").join("autostart"))
+}
+
+pub fn linux_escape_exec(path: &str) -> Option<String> {
+    if path.is_empty()
+        || !path.starts_with('/')
+        || path.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
+        return None;
+    }
+    let mut argument = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if ch == '%' {
+            argument.push_str("%%");
+        } else {
+            argument.push(ch);
+        }
+    }
+    if !path.chars().any(|ch| LINUX_EXEC_RESERVED.contains(ch)) {
+        return Some(argument);
+    }
+    let mut quoted = String::with_capacity(argument.len() + 2);
+    quoted.push('"');
+    for ch in argument.chars() {
+        if LINUX_EXEC_QUOTED_ESCAPES.contains(ch) {
+            quoted.push('\\');
+        }
+        quoted.push(ch);
+    }
+    quoted.push('"');
+    let mut escaped = String::with_capacity(quoted.len());
+    for ch in quoted.chars() {
+        if ch == '\\' {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    Some(escaped)
+}
+
+pub fn linux_autostart_entry(exe: &Path) -> Option<String> {
+    let raw = exe.to_str()?;
+    let exec = linux_escape_exec(raw)?;
+    Some(format!(
+        "[Desktop Entry]\nType=Application\nName=Ardia\nExec={exec}\nIcon=ardia\nTerminal=false\nStartupNotify=false\nX-GNOME-Autostart-enabled=true\n"
+    ))
+}
+
+pub fn linux_autostart_enabled(text: &str) -> bool {
+    if text.len() as u64 > MAX_DESKTOP_ENTRY_BYTES || text.contains('\0') {
+        return false;
+    }
+    let mut seen_entry = false;
+    let mut in_entry = false;
+    let mut is_application = false;
+    let mut has_exec = false;
+    let mut hidden = false;
+    let mut gnome_disabled = false;
+    for raw_line in text.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let content = line.trim_matches([' ', '\t']);
+        if content.is_empty() || content.starts_with('#') {
+            continue;
+        }
+        if content.starts_with('[') {
+            if !content.ends_with(']') {
+                return false;
+            }
+            let group = &content[1..content.len() - 1];
+            let entry = group == "Desktop Entry";
+            if entry && seen_entry {
+                return false;
+            }
+            in_entry = entry;
+            seen_entry |= entry;
+            continue;
+        }
+        if !in_entry {
+            if !seen_entry {
+                return false;
+            }
+            continue;
+        }
+        let Some((raw_key, raw_value)) = line.split_once('=') else {
+            return false;
+        };
+        let key = raw_key.trim_matches([' ', '\t']);
+        if key.is_empty() || key.contains('[') {
+            continue;
+        }
+        let value = raw_value.trim_matches([' ', '\t']);
+        match key {
+            "Type" => is_application = value == "Application",
+            "Exec" => {
+                has_exec =
+                    !value.is_empty() && !value.bytes().any(|byte| byte < 0x20 || byte == 0x7f);
+            }
+            "Hidden" => hidden = value.eq_ignore_ascii_case("true"),
+            "X-GNOME-Autostart-enabled" => gnome_disabled = value.eq_ignore_ascii_case("false"),
+            _ => {}
+        }
+    }
+    seen_entry && is_application && has_exec && !hidden && !gnome_disabled
+}
+
+fn read_desktop_entry(path: &Path) -> Option<String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_DESKTOP_ENTRY_BYTES {
+        return None;
+    }
+    let mut buf = Vec::new();
+    file.take(MAX_DESKTOP_ENTRY_BYTES + 1)
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() as u64 > MAX_DESKTOP_ENTRY_BYTES {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+pub fn linux_login_item_in(autostart_dir: &Path) -> LoginItem {
+    let path = autostart_dir.join(LINUX_AUTOSTART_FILE);
+    match read_desktop_entry(&path) {
+        Some(text) if linux_autostart_enabled(&text) => LoginItem::Enabled,
+        _ => LoginItem::NotRegistered,
+    }
+}
+
+fn create_temp_autostart_file(autostart_dir: &Path) -> Option<(PathBuf, File)> {
+    let pid = std::process::id();
+    for _ in 0..16 {
+        let seq = LINUX_AUTOSTART_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = autostart_dir.join(format!(".{LINUX_AUTOSTART_FILE}.{pid}.{seq}.tmp"));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o644).custom_flags(libc::O_NOFOLLOW);
+        }
+        match options.open(&path) {
+            Ok(file) => return Some((path, file)),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                log::warn!("open-at-login: couldn't create staging desktop entry: {err}");
+                return None;
+            }
+        }
+    }
+    log::warn!("open-at-login: couldn't allocate a unique staging desktop entry");
+    None
+}
+
+pub fn linux_set_open_at_login_in(autostart_dir: &Path, exe: &Path, on: bool) -> bool {
+    let target = autostart_dir.join(LINUX_AUTOSTART_FILE);
+    if !on {
+        return match std::fs::remove_file(&target) {
+            Ok(()) => true,
+            Err(err) if err.kind() == ErrorKind::NotFound => true,
+            Err(err) => {
+                log::warn!("open-at-login: couldn't remove desktop entry: {err}");
+                false
+            }
+        };
+    }
+    let Some(contents) = linux_autostart_entry(exe) else {
+        log::warn!("open-at-login: refusing invalid executable path for desktop entry");
+        return false;
+    };
+    if let Err(err) = std::fs::create_dir_all(autostart_dir) {
+        log::warn!("open-at-login: couldn't create autostart folder: {err}");
+        return false;
+    }
+    let Some((staging, mut file)) = create_temp_autostart_file(autostart_dir) else {
+        return false;
+    };
+    let written = file
+        .write_all(contents.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(err) = written {
+        let _ = std::fs::remove_file(&staging);
+        log::warn!("open-at-login: couldn't write desktop entry: {err}");
+        return false;
+    }
+    if let Err(err) = std::fs::rename(&staging, &target) {
+        let _ = std::fs::remove_file(&staging);
+        log::warn!("open-at-login: couldn't install desktop entry: {err}");
+        return false;
+    }
+    true
+}
+
+fn is_windows_absolute_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    if bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+    {
+        return true;
+    }
+    if let Some(rest) = path.strip_prefix(r"\\") {
+        let mut parts = rest.split(['\\', '/']);
+        let Some(host) = parts.next() else {
+            return false;
+        };
+        if host.is_empty() || host == "." {
+            return false;
+        }
+        return parts.any(|segment| !segment.is_empty());
+    }
+    false
+}
+
+fn strip_windows_verbatim(path: &str) -> &str {
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() > 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\'
+        {
+            return rest;
+        }
+    }
+    path
+}
+
+pub fn windows_run_command(exe: &str) -> Option<String> {
+    if exe.is_empty()
+        || !is_windows_absolute_path(exe)
+        || exe.ends_with('\\')
+        || exe.ends_with('/')
+        || exe.contains('"')
+        || exe.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
+        return None;
+    }
+    Some(format!("\"{exe}\""))
+}
+
+pub fn windows_parse_run_executable(stored: &str) -> Option<&str> {
+    let trimmed = stored.trim_matches([' ', '\t']);
+    if trimmed.is_empty() || trimmed.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let (exe, tail) = rest.split_once('"')?;
+        if exe.is_empty() || !tail.trim_matches([' ', '\t']).is_empty() {
+            return None;
+        }
+        Some(exe)
+    } else if trimmed.contains('"') {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+pub fn windows_run_value_matches(stored: &str, exe: &str) -> bool {
+    if windows_run_command(exe).is_none() {
+        return false;
+    }
+    let Some(parsed) = windows_parse_run_executable(stored) else {
+        return false;
+    };
+    strip_windows_verbatim(parsed).eq_ignore_ascii_case(strip_windows_verbatim(exe))
+}
+
+pub fn windows_startup_approved_disabled(bytes: &[u8]) -> bool {
+    bytes.first().is_some_and(|first| (first & 1) != 0)
 }
 
 #[cfg(target_os = "macos")]
@@ -325,6 +657,9 @@ mod mac {
     }
 
     pub fn login_item() -> LoginItem {
+        if super::is_login_item_isolated() {
+            return LoginItem::NotRegistered;
+        }
         let Some(service) = main_app_service() else {
             return LoginItem::NotRegistered;
         };
@@ -333,6 +668,10 @@ mod mac {
     }
 
     pub fn set_open_at_login(on: bool) -> bool {
+        if super::is_login_item_isolated() {
+            log::info!("open-at-login: refused in a scratch data-dir instance");
+            return false;
+        }
         let Some(service) = main_app_service() else {
             return false;
         };
@@ -351,6 +690,280 @@ pub use mac::{
     app_version, is_default_browser, login_item, make_default_browser, set_open_at_login,
 };
 
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::path::{Path, PathBuf};
+
+    use super::{
+        LoginItem, is_login_item_isolated, linux_autostart_dir, linux_login_item_in,
+        linux_set_open_at_login_in,
+    };
+
+    fn autostart_dir() -> Option<PathBuf> {
+        let xdg = std::env::var_os("XDG_CONFIG_HOME");
+        let home = std::env::var_os("HOME");
+        linux_autostart_dir(xdg.as_deref(), home.as_deref())
+    }
+
+    pub fn login_item() -> LoginItem {
+        if is_login_item_isolated() {
+            return LoginItem::NotRegistered;
+        }
+        let Some(dir) = autostart_dir() else {
+            return LoginItem::NotRegistered;
+        };
+        linux_login_item_in(&dir)
+    }
+
+    pub fn set_open_at_login(on: bool) -> bool {
+        if is_login_item_isolated() {
+            log::info!("open-at-login: refused in a scratch data-dir instance");
+            return false;
+        }
+        let Some(dir) = autostart_dir() else {
+            log::warn!("open-at-login: no XDG_CONFIG_HOME or HOME available");
+            return false;
+        };
+        if !on {
+            return linux_set_open_at_login_in(&dir, Path::new(""), false);
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            log::warn!("open-at-login: couldn't resolve current executable");
+            return false;
+        };
+        linux_set_open_at_login_in(&dir, &exe, true)
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::{login_item, set_open_at_login};
+
+#[cfg(windows)]
+mod win {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_BINARY,
+        REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW,
+        RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    };
+
+    use super::{
+        LoginItem, WINDOWS_RUN_KEY, WINDOWS_RUN_VALUE, WINDOWS_STARTUP_APPROVED_KEY,
+        is_login_item_isolated, windows_run_command, windows_run_value_matches,
+        windows_startup_approved_disabled,
+    };
+
+    const MAX_RUN_VALUE_BYTES: u32 = 64 * 1024;
+
+    struct RegKey(HKEY);
+
+    impl Drop for RegKey {
+        fn drop(&mut self) {
+            unsafe {
+                RegCloseKey(self.0);
+            }
+        }
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn open_key(subkey: &str, access: u32) -> Result<RegKey, u32> {
+        let subkey = wide(subkey);
+        let mut handle: HKEY = std::ptr::null_mut();
+        let status =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, access, &mut handle) };
+        if status == ERROR_SUCCESS {
+            Ok(RegKey(handle))
+        } else {
+            Err(status)
+        }
+    }
+
+    fn create_key(subkey: &str, access: u32) -> Result<RegKey, u32> {
+        let subkey = wide(subkey);
+        let mut handle: HKEY = std::ptr::null_mut();
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                std::ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                access,
+                std::ptr::null(),
+                &mut handle,
+                std::ptr::null_mut(),
+            )
+        };
+        if status == ERROR_SUCCESS {
+            Ok(RegKey(handle))
+        } else {
+            Err(status)
+        }
+    }
+
+    fn query_run_value() -> Option<String> {
+        let key = open_key(WINDOWS_RUN_KEY, KEY_QUERY_VALUE).ok()?;
+        let name = wide(WINDOWS_RUN_VALUE);
+        let mut kind: REG_VALUE_TYPE = 0;
+        let mut byte_len: u32 = 0;
+        let probe = unsafe {
+            RegQueryValueExW(
+                key.0,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut kind,
+                std::ptr::null_mut(),
+                &mut byte_len,
+            )
+        };
+        if probe != ERROR_SUCCESS
+            || kind != REG_SZ
+            || byte_len == 0
+            || byte_len > MAX_RUN_VALUE_BYTES
+        {
+            return None;
+        }
+        let mut units = vec![0u16; (byte_len as usize).div_ceil(2)];
+        let mut bytes = u32::try_from(units.len().saturating_mul(2)).ok()?;
+        let read = unsafe {
+            RegQueryValueExW(
+                key.0,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut kind,
+                units.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        if read != ERROR_SUCCESS || kind != REG_SZ {
+            return None;
+        }
+        let count = (bytes as usize / 2).min(units.len());
+        let slice = &units[..count];
+        let end = slice
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(slice.len());
+        String::from_utf16(&slice[..end]).ok()
+    }
+
+    fn startup_disabled_by_user() -> bool {
+        let Ok(key) = open_key(WINDOWS_STARTUP_APPROVED_KEY, KEY_QUERY_VALUE) else {
+            return false;
+        };
+        let name = wide(WINDOWS_RUN_VALUE);
+        let mut kind: REG_VALUE_TYPE = 0;
+        let mut data = [0u8; 32];
+        let mut bytes = data.len() as u32;
+        let status = unsafe {
+            RegQueryValueExW(
+                key.0,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut kind,
+                data.as_mut_ptr(),
+                &mut bytes,
+            )
+        };
+        if status != ERROR_SUCCESS || kind != REG_BINARY {
+            return false;
+        }
+        windows_startup_approved_disabled(&data[..(bytes as usize).min(data.len())])
+    }
+
+    fn current_exe_string() -> Option<String> {
+        let exe = std::env::current_exe().ok()?;
+        exe.to_str().map(str::to_owned)
+    }
+
+    pub fn login_item() -> LoginItem {
+        if is_login_item_isolated() {
+            return LoginItem::NotRegistered;
+        }
+        let Some(exe) = current_exe_string() else {
+            return LoginItem::NotFound;
+        };
+        if windows_run_command(&exe).is_none() {
+            return LoginItem::NotFound;
+        }
+        let Some(stored) = query_run_value() else {
+            return LoginItem::NotRegistered;
+        };
+        if !windows_run_value_matches(&stored, &exe) {
+            return LoginItem::NotRegistered;
+        }
+        if startup_disabled_by_user() {
+            LoginItem::RequiresApproval
+        } else {
+            LoginItem::Enabled
+        }
+    }
+
+    pub fn set_open_at_login(on: bool) -> bool {
+        if is_login_item_isolated() {
+            log::info!("open-at-login: refused in a scratch data-dir instance");
+            return false;
+        }
+        let name = wide(WINDOWS_RUN_VALUE);
+        if !on {
+            let key = match open_key(WINDOWS_RUN_KEY, KEY_SET_VALUE) {
+                Ok(key) => key,
+                Err(ERROR_FILE_NOT_FOUND) => return true,
+                Err(status) => {
+                    log::warn!("open-at-login: couldn't open Run key ({status})");
+                    return false;
+                }
+            };
+            let status = unsafe { RegDeleteValueW(key.0, name.as_ptr()) };
+            if status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND {
+                return true;
+            }
+            log::warn!("open-at-login: couldn't remove Run value ({status})");
+            return false;
+        }
+        let Some(exe) = current_exe_string() else {
+            log::warn!("open-at-login: couldn't resolve current executable");
+            return false;
+        };
+        let Some(command) = windows_run_command(&exe) else {
+            log::warn!("open-at-login: refusing invalid executable path for Run key");
+            return false;
+        };
+        let key = match create_key(WINDOWS_RUN_KEY, KEY_SET_VALUE) {
+            Ok(key) => key,
+            Err(status) => {
+                log::warn!("open-at-login: couldn't open or create Run key ({status})");
+                return false;
+            }
+        };
+        let encoded = wide(&command);
+        let Ok(bytes) = u32::try_from(encoded.len().saturating_mul(2)) else {
+            return false;
+        };
+        let status = unsafe {
+            RegSetValueExW(
+                key.0,
+                name.as_ptr(),
+                0,
+                REG_SZ,
+                encoded.as_ptr().cast(),
+                bytes,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            log::warn!("open-at-login: couldn't write Run value ({status})");
+            return false;
+        }
+        true
+    }
+}
+
+#[cfg(windows)]
+pub use win::{login_item, set_open_at_login};
+
 #[cfg(not(target_os = "macos"))]
 pub fn app_version() -> Option<String> {
     None
@@ -366,12 +979,12 @@ pub fn make_default_browser(done: impl FnOnce() + Send + 'static) {
     done();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn login_item() -> LoginItem {
     LoginItem::NotRegistered
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn set_open_at_login(_on: bool) -> bool {
     false
 }
@@ -383,13 +996,249 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     #[test]
-    fn settings_is_offered_no_default_browser_or_login_item_it_cannot_change() {
+    fn settings_is_offered_login_item_on_linux_and_windows_but_not_default_browser() {
         DEFAULT_BROWSER.reprobe(is_default_browser);
-        LOGIN_ITEM.reprobe(login_item);
+        let probed = reprobe_login_item();
         assert!(DEFAULT_BROWSER.known.lock().is_some());
         assert!(LOGIN_ITEM.known.lock().is_some());
         assert_eq!(cached_default_browser(|| {}), None);
-        assert_eq!(cached_login_item(|| {}), None);
+        if LOGIN_ITEM_SUPPORTED {
+            assert_eq!(cached_login_item(|| {}), Some(probed));
+        } else {
+            assert_eq!(cached_login_item(|| {}), None);
+        }
+    }
+
+    #[test]
+    fn login_item_is_isolated_for_scratch_and_custom_data_dir_instances() {
+        assert!(!login_item_isolated(false, None));
+        assert!(!login_item_isolated(false, Some(OsStr::new(""))));
+        assert!(login_item_isolated(true, None));
+        assert!(login_item_isolated(
+            false,
+            Some(OsStr::new("/tmp/ardia-scratch"))
+        ));
+        assert!(login_item_isolated(
+            true,
+            Some(OsStr::new("/tmp/ardia-scratch"))
+        ));
+    }
+
+    #[test]
+    fn linux_autostart_dir_prefers_absolute_xdg_config_home_then_home() {
+        assert_eq!(
+            linux_autostart_dir(
+                Some(OsStr::new("/custom/config")),
+                Some(OsStr::new("/home/alice")),
+            ),
+            Some(PathBuf::from("/custom/config").join("autostart"))
+        );
+        assert_eq!(
+            linux_autostart_dir(
+                Some(OsStr::new("relative/config")),
+                Some(OsStr::new("/home/alice")),
+            ),
+            Some(
+                PathBuf::from("/home/alice")
+                    .join(".config")
+                    .join("autostart")
+            )
+        );
+        assert_eq!(
+            linux_autostart_dir(Some(OsStr::new("")), Some(OsStr::new("/home/alice"))),
+            Some(
+                PathBuf::from("/home/alice")
+                    .join(".config")
+                    .join("autostart")
+            )
+        );
+        assert_eq!(
+            linux_autostart_dir(None, Some(OsStr::new("relative-home"))),
+            None
+        );
+        assert_eq!(linux_autostart_dir(None, None), None);
+    }
+
+    #[test]
+    fn linux_escape_exec_quotes_special_chars_and_rejects_control_or_relative_paths() {
+        assert_eq!(
+            linux_escape_exec("/usr/bin/ardia").as_deref(),
+            Some("/usr/bin/ardia")
+        );
+        assert_eq!(
+            linux_escape_exec("/opt/My Ardia/ardia").as_deref(),
+            Some("\"/opt/My Ardia/ardia\"")
+        );
+        assert_eq!(
+            linux_escape_exec("/opt/100%/ardia").as_deref(),
+            Some("/opt/100%%/ardia")
+        );
+        assert_eq!(
+            linux_escape_exec(r#"/opt/a"b$c`d\e/ardia"#).as_deref(),
+            Some(r#""/opt/a\\"b\\$c\\`d\\\\e/ardia""#)
+        );
+        for invalid in [
+            "",
+            "relative/ardia",
+            "/usr/bin/ardia\nHidden=false",
+            "/usr/bin/ardia\rExec=evil",
+            "/usr/bin/ardia\0bad",
+            "/usr/bin/ardia\tbad",
+            "/usr/bin/ardia\x7fbad",
+        ] {
+            assert_eq!(linux_escape_exec(invalid), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn linux_autostart_round_trips_atomically_and_honors_hidden_and_disable() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let autostart = root.path().join("autostart");
+        let exe = Path::new("/opt/Ardia Browser/ardia");
+
+        assert_eq!(linux_login_item_in(&autostart), LoginItem::NotRegistered);
+        assert!(linux_set_open_at_login_in(&autostart, exe, false));
+
+        assert!(linux_set_open_at_login_in(&autostart, exe, true));
+        assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+        assert!(linux_set_open_at_login_in(&autostart, exe, true));
+        assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+
+        let entry_path = autostart.join(LINUX_AUTOSTART_FILE);
+        let text = std::fs::read_to_string(&entry_path).expect("desktop entry");
+        assert!(text.contains("[Desktop Entry]\n"));
+        assert!(text.contains("Type=Application\n"));
+        assert!(text.contains("Name=Ardia\n"));
+        assert!(text.contains("Exec=\"/opt/Ardia Browser/ardia\"\n"));
+        assert!(text.contains("StartupNotify=false\n"));
+        assert!(text.contains("X-GNOME-Autostart-enabled=true\n"));
+
+        let entries: Vec<_> = std::fs::read_dir(&autostart)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(entries, vec![OsStr::new(LINUX_AUTOSTART_FILE)]);
+
+        std::fs::write(&entry_path, format!("{text}Hidden=true\n")).expect("write hidden");
+        assert_eq!(linux_login_item_in(&autostart), LoginItem::NotRegistered);
+
+        std::fs::write(
+            &entry_path,
+            text.replace(
+                "X-GNOME-Autostart-enabled=true",
+                "X-GNOME-Autostart-enabled=false",
+            ),
+        )
+        .expect("write gnome disabled");
+        assert_eq!(linux_login_item_in(&autostart), LoginItem::NotRegistered);
+
+        std::fs::write(&entry_path, format!("{text}\n[Other Group]\nHidden=true\n"))
+            .expect("write other group");
+        assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+
+        assert!(!linux_set_open_at_login_in(
+            &autostart,
+            Path::new("/bad\npath/ardia"),
+            true,
+        ));
+        assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+
+        assert!(linux_set_open_at_login_in(&autostart, exe, false));
+        assert!(!entry_path.exists());
+        assert_eq!(linux_login_item_in(&autostart), LoginItem::NotRegistered);
+        assert!(linux_set_open_at_login_in(&autostart, exe, false));
+
+        #[cfg(unix)]
+        {
+            let target = root.path().join("outside-target");
+            std::fs::write(&target, "untouched").expect("write target");
+            std::os::unix::fs::symlink(&target, &entry_path).expect("symlink");
+            assert!(linux_set_open_at_login_in(&autostart, exe, true));
+            assert_eq!(
+                std::fs::read_to_string(&target).expect("read target"),
+                "untouched"
+            );
+            assert!(
+                !std::fs::symlink_metadata(&entry_path)
+                    .expect("metadata")
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(linux_login_item_in(&autostart), LoginItem::Enabled);
+        }
+    }
+
+    #[test]
+    fn windows_run_command_quotes_valid_paths_and_rejects_unsafe_paths() {
+        assert_eq!(
+            windows_run_command(r"C:\Program Files\Ardia\ardia.exe").as_deref(),
+            Some(r#""C:\Program Files\Ardia\ardia.exe""#)
+        );
+        assert_eq!(
+            windows_run_command(r"\\server\share\Ardia\ardia.exe").as_deref(),
+            Some(r#""\\server\share\Ardia\ardia.exe""#)
+        );
+        assert_eq!(
+            windows_run_command(r"\\?\C:\Program Files\Ardia\ardia.exe").as_deref(),
+            Some(r#""\\?\C:\Program Files\Ardia\ardia.exe""#)
+        );
+        for invalid in [
+            "",
+            "ardia.exe",
+            r"relative\ardia.exe",
+            "C:ardia.exe",
+            r"C:\Ardia\",
+            r#"C:\Ardia"evil\ardia.exe"#,
+            "C:\\Ardia\\ardia.exe\0",
+            "C:\\Ardia\n\\ardia.exe",
+            "C:\\Ardia\r\\ardia.exe",
+            "C:\\Ardia\t\\ardia.exe",
+            "C:\\Ardia\x7f\\ardia.exe",
+            r"\\",
+            r"\\server",
+            r"\\server\",
+        ] {
+            assert_eq!(windows_run_command(invalid), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn windows_run_value_matching_handles_quoting_case_and_rejects_mismatches() {
+        let exe = r"C:\Users\Alice\AppData\Local\Programs\Ardia\Ardia.exe";
+        assert!(windows_run_value_matches(
+            r#""C:\Users\Alice\AppData\Local\Programs\Ardia\Ardia.exe""#,
+            exe,
+        ));
+        assert!(windows_run_value_matches(
+            r#"  "c:\users\alice\appdata\local\programs\ardia\ardia.exe"  "#,
+            exe,
+        ));
+        assert!(windows_run_value_matches(exe, exe));
+        assert!(windows_run_value_matches(
+            r#""\\?\C:\Users\Alice\AppData\Local\Programs\Ardia\Ardia.exe""#,
+            exe,
+        ));
+        assert!(!windows_run_value_matches(
+            r#""C:\Users\Alice\AppData\Local\Programs\Ardia\Ardia.exe" --other"#,
+            exe,
+        ));
+        assert!(!windows_run_value_matches(
+            r#""C:\Users\Alice\AppData\Local\Programs\Ardia\Ardia.exe"#,
+            exe,
+        ));
+        assert!(!windows_run_value_matches(r#""C:\Other\Ardia.exe""#, exe,));
+        assert!(!windows_run_value_matches(
+            "\"C:\\Users\\Alice\\AppData\\Local\\Programs\\Ardia\\Ardia.exe\"\n",
+            exe,
+        ));
+        assert!(!windows_run_value_matches(
+            r#""relative\ardia.exe""#,
+            r"relative\ardia.exe"
+        ));
+        assert!(!windows_startup_approved_disabled(&[]));
+        assert!(!windows_startup_approved_disabled(&[0x02, 0, 0, 0]));
+        assert!(windows_startup_approved_disabled(&[0x03, 0, 0, 0]));
     }
 
     #[test]

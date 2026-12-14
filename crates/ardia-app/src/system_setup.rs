@@ -233,11 +233,13 @@ pub mod desktop {
         }
 
         fn login_status(&self) -> LoginStatus {
-            LoginStatus::NotRegistered
+            super::login_status_from_probe()
         }
 
-        fn set_login(&self, _enabled: bool) -> bool {
-            false
+        fn set_login(&self, enabled: bool) -> bool {
+            let ok = crate::system_probe::set_open_at_login(enabled);
+            crate::system_probe::reprobe_login_item();
+            ok
         }
     }
 }
@@ -352,12 +354,24 @@ pub mod desktop {
         }
 
         fn login_status(&self) -> LoginStatus {
-            LoginStatus::NotRegistered
+            super::login_status_from_probe()
         }
 
-        fn set_login(&self, _enabled: bool) -> bool {
-            false
+        fn set_login(&self, enabled: bool) -> bool {
+            let ok = crate::system_probe::set_open_at_login(enabled);
+            crate::system_probe::reprobe_login_item();
+            ok
         }
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn login_status_from_probe() -> LoginStatus {
+    match crate::system_probe::login_item() {
+        crate::system_probe::LoginItem::Enabled => LoginStatus::Enabled,
+        crate::system_probe::LoginItem::RequiresApproval => LoginStatus::RequiresApproval,
+        crate::system_probe::LoginItem::NotFound => LoginStatus::NotFound,
+        crate::system_probe::LoginItem::NotRegistered => LoginStatus::NotRegistered,
     }
 }
 
@@ -941,13 +955,16 @@ mod tests {
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
-    fn the_desktop_probe_answers_without_a_dock_or_login_item() {
+    fn the_desktop_probe_answers_without_a_dock_and_matches_system_probe_login() {
         let calls = PlatformSystem;
         assert_eq!(calls.in_dock(), None);
-        assert_eq!(calls.login_status(), LoginStatus::NotRegistered);
+        assert_eq!(calls.login_status(), login_status_from_probe());
         let probed = probe(&calls);
         assert!(!probed.dock_available);
-        assert!(!probed.login_enabled);
+        assert_eq!(
+            probed.login_enabled,
+            login_status_from_probe() == LoginStatus::Enabled
+        );
     }
 
     #[test]

@@ -53,8 +53,8 @@ GN_SCALAR_VALUE = re.compile(r'^(?:true|false|-?[0-9]+|"(?:[^"\\]|\\.)*")$')
 
 def recovery_hint(cpu):
     return (
-        f're-run WIN_CPU={cpu} scripts/windows/engine/02-gn-args.sh --apply and '
-        f'WIN_CPU={cpu} TARGETS=chrome scripts/windows/engine/05-build.sh --apply before packaging'
+        f're-run WIN_CPU={cpu} scripts/agent/locked chromium -- scripts/windows/engine/02-gn-args.sh --apply and '
+        f'WIN_CPU={cpu} TARGETS=chrome scripts/agent/locked chromium -- scripts/windows/engine/05-build.sh --apply before packaging'
     )
 
 
@@ -93,7 +93,7 @@ def read_gn_args(out_dir, cpu):
     try:
         with open(path, 'rb') as f:
             raw_bytes = f.read()
-        lines = raw_bytes.decode('utf-8').splitlines()
+        lines = raw_bytes.decode('utf-8').split('\n')
     except (OSError, UnicodeError) as exc:
         sys.exit(
             f'package_win.py: cannot read {path} ({getattr(exc, "strerror", None) or exc}); '
@@ -176,7 +176,7 @@ def write_build_stamp(out_dir, cpu):
             f.write('\n')
         os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, stamp_path)
-    except Exception:
+    except BaseException:
         if tmp_path and os.path.exists(tmp_path):
             os.unlink(tmp_path)
         raise

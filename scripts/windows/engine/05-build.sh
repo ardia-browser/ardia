@@ -24,7 +24,7 @@ for _target in "$@"; do
       echo "05-build.sh: TARGETS must name build targets, not options: $_target" >&2
       exit 64
       ;;
-    chrome | //chrome:chrome) builds_chrome=1 ;;
+    chrome | chrome:chrome | //chrome:chrome) builds_chrome=1 ;;
   esac
 done
 if [[ "$builds_chrome" -eq 0 ]]; then
@@ -37,12 +37,35 @@ for path in "$out_dir" "$out_dir/.ardia-chrome-built.json"; do
   fi
 done
 rm -f "$out_dir/.ardia-chrome-built.json"
+active_pid=""
 interrupted=0
-trap 'interrupted=130' INT
-trap 'interrupted=143' TERM
-autoninja -j "${BINDINGS_JOBS:-3}" -k "${KEEP_GOING:-0}" -C "$out_dir" \
+on_signal() {
+  interrupted=$1
+  if [[ -n "$active_pid" ]]; then
+    kill "-$2" "$active_pid" 2>/dev/null || true
+  fi
+}
+run_step() {
+  "$@" &
+  active_pid=$!
+  local rc=0
+  while true; do
+    wait "$active_pid" && { rc=0; break; } || rc=$?
+    if [[ "$interrupted" -eq 0 ]] || ! kill -0 "$active_pid" 2>/dev/null; then
+      break
+    fi
+  done
+  active_pid=""
+  if [[ "$interrupted" -ne 0 ]]; then
+    rm -f "$out_dir/.ardia-chrome-built.json"
+    exit "$interrupted"
+  fi
+  [[ "$rc" -eq 0 ]] || exit "$rc"
+}
+trap 'on_signal 130 INT' INT
+trap 'on_signal 143 TERM' TERM
+trap 'on_signal 129 HUP' HUP
+run_step autoninja -j "${BINDINGS_JOBS:-3}" -k "${KEEP_GOING:-0}" -C "$out_dir" \
   phony/third_party/blink/renderer/bindings/generate_bindings_all
-[[ "$interrupted" -eq 0 ]] || exit "$interrupted"
-autoninja -j "${JOBS:-8}" -k "${KEEP_GOING:-0}" -C "$out_dir" "$@"
-[[ "$interrupted" -eq 0 ]] || exit "$interrupted"
-python3 "$AC_WIN_BUILD_DIR/package_win.py" --write-build-stamp --src "$PWD" --out "$out_dir" --cpu "$WIN_CPU"
+run_step autoninja -j "${JOBS:-8}" -k "${KEEP_GOING:-0}" -C "$out_dir" "$@"
+run_step python3 "$AC_WIN_BUILD_DIR/package_win.py" --write-build-stamp --src "$PWD" --out "$out_dir" --cpu "$WIN_CPU"

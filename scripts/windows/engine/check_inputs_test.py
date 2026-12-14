@@ -7,9 +7,11 @@ import gc
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import warnings
 import zipfile
@@ -619,6 +621,7 @@ class GnDefinesTest(unittest.TestCase):
                     'chrome_pgo_phase=0',
                     'use_thin_lto=false',
                     'WIN_CPU=x64',
+                    'scripts/agent/locked chromium --',
                     'TARGETS=chrome',
                 ),
             ),
@@ -762,7 +765,15 @@ class GnDefinesTest(unittest.TestCase):
                     '    exit "${STUB_AUTONINJA_FAIL}"\n'
                     '  fi\n'
                     'fi\n'
-                    'if [[ " $* " == *" chrome "* ]]; then\n'
+                    'if [[ " $* " == *" chrome "* || " $* " == *" chrome:chrome "* ]]; then\n'
+                    '  if [[ -n "${STUB_READY_FILE:-}" ]]; then\n'
+                    '    sleep 30 &\n'
+                    '    sp=$!\n'
+                    '    trap \'kill "$sp" 2>/dev/null || true; printf "terminated\\n" > "$STUB_TERM_FILE"; exit 143\' TERM\n'
+                    '    printf "%s\\n" "$PPID" > "$STUB_READY_FILE"\n'
+                    '    wait "$sp"\n'
+                    '    exit 0\n'
+                    '  fi\n'
                     '  printf "official-exe-%s" "${STUB_BUILD_REV:-1}" > "out/$GN_OUT_CONFIGS/chrome.exe"\n'
                     '  printf "official-dll-%s" "${STUB_BUILD_REV:-1}" > "out/$GN_OUT_CONFIGS/chrome.dll"\n'
                     'fi\n'
@@ -885,8 +896,45 @@ class GnDefinesTest(unittest.TestCase):
             self.assertNotEqual(pack_after_cancel_rebuild.returncode, 0)
             self.assertIn('missing or unreadable build stamp', pack_after_cancel_rebuild.stderr)
 
-            step5_chrome_2 = run_locked('05-build.sh', {'TARGETS': 'chrome', 'STUB_BUILD_REV': '2'})
+            step5_chrome_2 = run_locked('05-build.sh', {'TARGETS': 'chrome:chrome', 'STUB_BUILD_REV': '2'})
             self.assertEqual(step5_chrome_2.returncode, 0, step5_chrome_2.stdout + step5_chrome_2.stderr)
+            pack_colon = run_pack()
+            self.assertEqual(pack_colon.returncode, 0, pack_colon.stdout + pack_colon.stderr)
+            with zipfile.ZipFile(out_zip) as z:
+                self.assertEqual(z.read('chrome-win/chrome.dll'), b'official-dll-2')
+
+            ready_file = os.path.join(tmp, 'autoninja.ready')
+            term_file = os.path.join(tmp, 'autoninja.term')
+            term_env = dict(base_env)
+            term_env.update({'TARGETS': 'chrome', 'STUB_READY_FILE': ready_file, 'STUB_TERM_FILE': term_file})
+            with subprocess.Popen(
+                [
+                    os.path.join(REPO, 'scripts/agent/locked'), 'chromium', '--wait', '10', '--',
+                    os.path.join(HERE, '05-build.sh'), '--apply',
+                ],
+                env=term_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ) as proc:
+                try:
+                    deadline = time.monotonic() + 10.0
+                    while not os.path.exists(ready_file) and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    self.assertTrue(os.path.exists(ready_file), 'autoninja stub did not start')
+                    with open(ready_file, encoding='utf-8') as f:
+                        step5_pid = int(f.read().strip())
+                    os.kill(step5_pid, signal.SIGTERM)
+                    _, term_err = proc.communicate(timeout=10)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                self.assertEqual(proc.returncode, 143, term_err)
+            self.assertTrue(os.path.exists(term_file), 'TERM was not forwarded to active autoninja child')
+            pack_after_term = run_pack()
+            self.assertNotEqual(pack_after_term.returncode, 0)
+            self.assertIn('missing or unreadable build stamp', pack_after_term.stderr)
+
+            step5_chrome_3 = run_locked('05-build.sh', {'TARGETS': 'chrome', 'STUB_BUILD_REV': '3'})
+            self.assertEqual(step5_chrome_3.returncode, 0, step5_chrome_3.stdout + step5_chrome_3.stderr)
             step2_again = run_locked('02-gn-args.sh')
             self.assertEqual(step2_again.returncode, 0, step2_again.stdout + step2_again.stderr)
             pack_after_step2 = run_pack()

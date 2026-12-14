@@ -3949,10 +3949,12 @@ mod tests {
     #[test]
     fn a_host_without_tab_containers_refuses_them_instead_of_using_default_storage() {
         let (engine, host, window, profile) = desktop();
+        assert_eq!(engine.unsupported_ops(), 0);
         assert!(matches!(
             container_tab(&engine, window, profile),
             Err(EngineError::Unsupported(_))
         ));
+        assert_eq!(engine.unsupported_ops(), 1);
         assert!(
             host.calls
                 .lock()
@@ -3964,6 +3966,7 @@ mod tests {
             futures::executor::block_on(engine.delete_container(profile, "ctr-test")),
             Err(EngineError::Unsupported(_))
         ));
+        assert_eq!(engine.unsupported_ops(), 2);
     }
 
     #[test]

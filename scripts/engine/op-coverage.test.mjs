@@ -192,6 +192,9 @@ export function extractDeclaredOps() {
           const opName = method === "getSecurityInfo" ? "securityInfo" : method;
           add(`tab.${opName}`, `${file}:${fn.name}`);
         }
+        if (/TabCommand::ExecuteJavaScript\s*\{[^}]*frame:\s*None/.test(fn.body)) {
+          add("tab.executeJavaScriptInFrame", `${file}:${fn.name}`);
+        }
       }
     }
   }
@@ -266,6 +269,9 @@ export function extractMacHandledOps() {
   if (/fn ask_before_terminating[\s\S]*?platform::ask_before_terminating/.test(macMod)) {
     handled.add("engine.askBeforeTerminating");
   }
+  if (handled.has("tab.executeJavaScript")) {
+    handled.add("tab.executeJavaScriptInFrame");
+  }
   return handled;
 }
 
@@ -321,14 +327,12 @@ function extractSharedDesktopCpp() {
     braceBlock(allCpp, /void DispatchDesktopProfileOp\([^)]*\)\s*\{/, "DispatchDesktopProfileOp"),
     "op",
   );
+  const buildHostInfoBody = braceBlock(allCpp, /DesktopHostCore::BuildHostInfo\([^)]*\)[^{]*\{/, "BuildHostInfo");
   const hostInfoKeys = new Set(
-    [
-      ...braceBlock(allCpp, /DesktopHostCore::BuildHostInfo\([^)]*\)[^{]*\{/, "BuildHostInfo").matchAll(
-        /result\.Set\("([^"]+)"/g,
-      ),
-    ].map((m) => m[1]),
+    [...buildHostInfoBody.matchAll(/result\.Set\("([^"]+)"/g)].map((m) => m[1]),
   );
-  return { tabCalls, tabOps, profileOps, hostInfoKeys };
+  const sharedTabContainers = /result\.Set\("tabContainers"\s*,\s*true\)/.test(buildHostInfoBody);
+  return { tabCalls, tabOps, profileOps, hostInfoKeys, sharedTabContainers };
 }
 
 function hooksSatisfied(required, wired) {
@@ -357,6 +361,7 @@ const parseVerbBlocks = (body) => {
 
 const HOST_INFO_ONLY_ENGINE_OPS = new Set(["chromiumVersion", "keepAliveState"]);
 const TAB_CALL_ONLY_TAB_OPS = new Set(["evaluate", "discard", "unloadKeepingHistory"]);
+const CONTAINER_PROFILE_OPS = new Set(["container_clear", "container_delete"]);
 
 const isTabCallOnlyOp = (op, routing) =>
   TAB_CALL_ONLY_TAB_OPS.has(op) || routing.tabMethodMap.has(op) || routing.directTabCallMap.has(op);
@@ -388,8 +393,13 @@ function extractLinuxHandledOps(routing, shared) {
   const tabOpBody = braceBlock(host, /void DispatchTabOp\([^)]*\)\s*\{/, "Linux DispatchTabOp");
   const tabCallBody = braceBlock(host, /void DispatchTabCall\([^)]*\)\s*\{/, "Linux DispatchTabCall");
 
+  const hostInfoReachable = hasVerbCall("host.info", "HostInfo(");
+  const hasTabContainers =
+    hostInfoReachable &&
+    (/result\.Set\("tabContainers"\s*,\s*true\)/.test(hostInfoBody) ||
+      (hostInfoBody.includes("BuildHostInfo(") && shared.sharedTabContainers));
   const handled = new Set();
-  if (hasVerbCall("host.info", "HostInfo(")) {
+  if (hostInfoReachable) {
     if (hostInfoKeys.has("chromiumVersion") || hostInfoKeys.has("chromium")) handled.add("engine.chromiumVersion");
     if (hostInfoKeys.has("keepAlive")) handled.add("engine.keepAliveState");
   }
@@ -409,6 +419,7 @@ function extractLinuxHandledOps(routing, shared) {
     }
     allProfileOps.delete("release");
     for (const op of allProfileOps) {
+      if (CONTAINER_PROFILE_OPS.has(op) && !hasTabContainers) continue;
       if (speaksV2 || routing.anyEngineProfileOps.has(op)) handled.add(`profile.${op}`);
     }
   }
@@ -442,10 +453,16 @@ function extractLinuxHandledOps(routing, shared) {
     handled.add("tab.unloadKeepingHistory");
   }
   if (speaksV2 && hasVerbCall("tab.op", "DispatchTabOp(")) {
-    for (const op of parseIfOps(tabOpBody, "op").keys()) {
+    const linuxTabOps = parseIfOps(tabOpBody, "op");
+    if (linuxTabOps.has("executeJavaScript")) handled.add("tab.executeJavaScriptInFrame");
+    for (const op of linuxTabOps.keys()) {
       if (!isTabCallOnlyOp(op, routing)) handled.add(`tab.${op}`);
     }
     if (tabOpBody.includes("DispatchDesktopTabOp(")) {
+      const execJsMeta = shared.tabOps.get("executeJavaScript");
+      if (execJsMeta && hooksSatisfied(execJsMeta.hookReqs, hooks)) {
+        handled.add("tab.executeJavaScriptInFrame");
+      }
       for (const [op, meta] of shared.tabOps) {
         if (!isTabCallOnlyOp(op, routing) && hooksSatisfied(meta.hookReqs, hooks)) {
           handled.add(`tab.${op}`);
@@ -500,8 +517,13 @@ function extractWindowsHandledOps(routing, shared) {
     }
   }
 
+  const hostInfoReachable = hasVerbCall("host.info", "Info(");
+  const hasTabContainers =
+    hostInfoReachable &&
+    (/result\.Set\("tabContainers"\s*,\s*true\)/.test(hostInfoBody) ||
+      (hostInfoBody.includes("BuildHostInfo(") && shared.sharedTabContainers));
   const handled = new Set();
-  if (hasVerbCall("host.info", "Info(")) {
+  if (hostInfoReachable) {
     if (hostInfoKeys.has("chromiumVersion") || hostInfoKeys.has("chromium")) handled.add("engine.chromiumVersion");
     if (hostInfoKeys.has("keepAlive")) handled.add("engine.keepAliveState");
   }
@@ -528,6 +550,7 @@ function extractWindowsHandledOps(routing, shared) {
     }
     profileHandled.delete("release");
     for (const op of profileHandled) {
+      if (CONTAINER_PROFILE_OPS.has(op) && !hasTabContainers) continue;
       if (speaksV2 || routing.anyEngineProfileOps.has(op)) handled.add(`profile.${op}`);
     }
   }
@@ -571,10 +594,16 @@ function extractWindowsHandledOps(routing, shared) {
     const tabOpFn = /(?:void|bool)\s+(\w*TabOp)\([^)]*\)\s*\{/.exec(allWinCpp);
     if (tabOpFn && hasVerbCall("tab.op", `${tabOpFn[1]}(`)) {
       const body = braceBlock(allWinCpp, /(?:void|bool)\s+\w*TabOp\([^)]*\)\s*\{/, "Windows TabOp");
-      for (const op of parseIfOps(body, "op").keys()) {
+      const winTabOps = parseIfOps(body, "op");
+      if (winTabOps.has("executeJavaScript")) handled.add("tab.executeJavaScriptInFrame");
+      for (const op of winTabOps.keys()) {
         if (!isTabCallOnlyOp(op, routing)) handled.add(`tab.${op}`);
       }
       if (body.includes("DispatchDesktopTabOp(")) {
+        const execJsMeta = shared.tabOps.get("executeJavaScript");
+        if (execJsMeta && hooksSatisfied(execJsMeta.hookReqs, hooks)) {
+          handled.add("tab.executeJavaScriptInFrame");
+        }
         for (const [op, meta] of shared.tabOps) {
           if (!isTabCallOnlyOp(op, routing) && hooksSatisfied(meta.hookReqs, hooks)) {
             handled.add(`tab.${op}`);

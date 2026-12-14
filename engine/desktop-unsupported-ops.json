@@ -252,6 +252,11 @@
       "issue": 7649,
       "reason": "Per-tab Chrome IDC command execution op is not wired in DispatchDesktopTabOp"
     },
+    "tab.executeJavaScriptInFrame": {
+      "status": "tracked",
+      "issue": 9795,
+      "reason": "Frame-targeted executeJavaScript falls through to tab.op executeJavaScript which is not wired in DispatchDesktopTabOp"
+    },
     "tab.exitExclusiveAccess": {
       "status": "macOS-only",
       "reason": "macOS AppKit pointer/keyboard lock exclusive-access escape path"
@@ -654,6 +659,11 @@
       "status": "tracked",
       "issue": 6646,
       "reason": "Gated by Windows API v1 and per-tab Chrome command op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.executeJavaScriptInFrame": {
+      "status": "tracked",
+      "issue": 7459,
+      "reason": "Gated by Windows API v1 and frame-targeted executeJavaScript falls through to tab.op executeJavaScript"
     },
     "tab.exitExclusiveAccess": {
       "status": "macOS-only",

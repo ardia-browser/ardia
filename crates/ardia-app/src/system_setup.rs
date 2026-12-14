@@ -237,9 +237,7 @@ pub mod desktop {
         }
 
         fn set_login(&self, enabled: bool) -> bool {
-            let ok = crate::system_probe::set_open_at_login(enabled);
-            crate::system_probe::reprobe_login_item();
-            ok
+            crate::system_probe::set_open_at_login_now(enabled)
         }
     }
 }
@@ -358,9 +356,7 @@ pub mod desktop {
         }
 
         fn set_login(&self, enabled: bool) -> bool {
-            let ok = crate::system_probe::set_open_at_login(enabled);
-            crate::system_probe::reprobe_login_item();
-            ok
+            crate::system_probe::set_open_at_login_now(enabled)
         }
     }
 }

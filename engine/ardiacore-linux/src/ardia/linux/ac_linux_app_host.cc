@@ -2834,7 +2834,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
           });
       options.before_widget_close =
           base::BindOnce([](gfx::NativeWindow window) {
-            DetachWaylandNative(window);
+            linux_app::DetachWaylandNative(window);
           });
     }
     std::unique_ptr<AppExtensionView> view = AppExtensionView::Open(

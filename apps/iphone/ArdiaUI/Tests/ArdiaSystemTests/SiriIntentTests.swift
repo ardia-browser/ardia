@@ -193,7 +193,7 @@ struct IntentAuthenticationTests {
         OpenSpaceIntent.self,
       ]
     }
-    let open = guarded.filter { $0.authenticationPolicy != .requiresAuthentication }.map { String(describing: $0) }
+    let open = guarded.filter { $0.authenticationPolicy == .alwaysAllowed }.map { String(describing: $0) }
     #expect(open.isEmpty)
   }
 

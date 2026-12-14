@@ -323,6 +323,21 @@ fn another_program_named_ardia_in_a_system_folder_still_hides_the_plugins() {
 
 #[cfg(unix)]
 #[test]
+fn an_unpacked_stub_that_glues_an_absolute_path_onto_its_folder_is_not_the_apps_launcher() {
+    let mut s = scratch();
+    let launcher = app_under(&mut s);
+    let hidden = s.places.shadowable[0].join("ardia");
+    let absolute_after_the_folder =
+        UNPACKED_STUB.replace("../lib/ardia/ardia-launch", &launcher.display().to_string());
+    assert!(absolute_after_the_folder.contains("$ardia_bin_dir//"));
+    write_stub(&hidden, &absolute_after_the_folder);
+    let linked = installs_ardia(&s).unwrap();
+    assert!(linked.linked.is_empty());
+    assert_eq!(linked.refused["ardia"].cause, Cause::Shadowed);
+}
+
+#[cfg(unix)]
+#[test]
 fn the_apps_own_launcher_in_one_system_folder_does_not_excuse_another_ardia_in_the_next() {
     let mut s = scratch();
     let launcher = app_under(&mut s);

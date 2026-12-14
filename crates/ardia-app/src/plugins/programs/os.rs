@@ -241,7 +241,8 @@ mod imp {
         let body = text.strip_prefix(STUB_HEAD)?.strip_suffix(STUB_TAIL)?;
         let plain = |path: &str| !path.is_empty() && !path.contains(['"', '$', '`', '\\', '\n']);
         if let Some(relative) = body.strip_prefix(STUB_BESIDE) {
-            let beside = plain(relative).then(|| entry.parent())?;
+            let below = plain(relative) && !relative.starts_with('/');
+            let beside = below.then(|| entry.parent()).flatten();
             return beside.map(|folder| folder.join(relative));
         }
         let absolute = body.strip_prefix("exec \"")?;

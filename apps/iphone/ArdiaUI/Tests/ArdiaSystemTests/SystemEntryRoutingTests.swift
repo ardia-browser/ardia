@@ -48,7 +48,8 @@ struct SystemEntryRoutingTests {
     case .newTab:
       #expect(model.shell.search == SearchSession(anchor: nil))
     case .voiceSearch:
-      #expect(model.shell.cover == .voiceSearch)
+      #expect(model.shell.search == SearchSession(anchor: nil, voice: .handsFree))
+      #expect(model.shell.cover == nil)
     case .incognito:
       #expect(model.shell.search?.incognito == true)
       #expect(model.isIncognito)
@@ -58,7 +59,6 @@ struct SystemEntryRoutingTests {
   @Test func `voice search opens the search field when dictation is unavailable`() {
     model.canSearchByVoice = { false }
     router.route(QuickAction.voiceSearch.request)
-    #expect(model.shell.cover == nil)
     #expect(model.shell.search == SearchSession(anchor: nil))
   }
 
@@ -78,7 +78,7 @@ struct SystemEntryRoutingTests {
     router.route(.incognito)
     #expect(model.shell.search?.incognito == true)
     router.route(.voiceSearch)
-    #expect(model.shell.cover == .voiceSearch)
+    #expect(model.shell.search == SearchSession(anchor: nil, voice: .handsFree))
   }
 
   @Test func `the open intent opens web pages as from another app and refuses the rest`() throws {
@@ -112,7 +112,7 @@ struct SystemEntryRoutingTests {
     try tap(search)
     #expect(model.shell.search?.query == "")
     try tap(SystemLink.voiceSearch.url(signedWith: key))
-    #expect(model.shell.cover == .voiceSearch)
+    #expect(model.shell.search?.voice == .handsFree)
   }
 
   @Test func `Mac tab widget rows are signed and open the page as Ardia's own`() throws {

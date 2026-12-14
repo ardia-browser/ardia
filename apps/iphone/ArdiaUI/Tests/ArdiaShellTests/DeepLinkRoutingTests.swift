@@ -109,7 +109,7 @@ struct DeepLinkRoutingTests {
 
   @Test func `unsigned voice and incognito only open the plain field`() throws {
     try open("ardiarust://voice")
-    #expect(model.shell.cover == nil)
+    #expect(model.shell.search?.voice == nil)
     #expect(model.shell.search?.incognito == false)
     try open("ardiarust://incognito")
     #expect(model.shell.search?.incognito == false)
@@ -121,7 +121,7 @@ struct DeepLinkRoutingTests {
     #expect(model.shell.search?.incognito == true)
     #expect(model.isIncognito)
     try open("ardiarust://voice?key=secret")
-    #expect(model.shell.cover == .voiceSearch)
+    #expect(model.shell.search?.voice == .handsFree)
     #expect(!model.isIncognito)
   }
 

@@ -30,6 +30,8 @@ public final class AppModel {
   public var isIncognito = false
   public private(set) var isSearchClosing = false
   public private(set) var searchEpoch = 0
+  public var holdsPlusToSpeak = true
+  public internal(set) var plusMenuRequest: PlusMenuRequest?
   public var onboardingStep: Int?
   public private(set) var outboxWaiting: UInt32 = 0
   public private(set) var presentationOrigin: PresentationOrigin?
@@ -48,6 +50,9 @@ public final class AppModel {
   @ObservationIgnored public var pageCommands: (any PageCommands)?
   @ObservationIgnored public var isSyncEnabled: () -> Bool = { false }
   @ObservationIgnored public var canSearchByVoice: () -> Bool = { true }
+  @ObservationIgnored public let voiceHold = VoiceHoldRelay()
+  @ObservationIgnored public private(set) var voiceScript: VoiceScript?
+  @ObservationIgnored public private(set) var voiceFile: URL?
   @ObservationIgnored public var restoreArchivedTab: (String) -> Bool = { _ in false }
   @ObservationIgnored public var airTraffic: AirTrafficStore?
   @ObservationIgnored public var moveTabToSpace: (_ tabID: String, _ spaceID: String) -> Bool = { _, _ in false }
@@ -215,11 +220,7 @@ public final class AppModel {
       send(.openSearch(SearchSession(anchor: nil, query: query ?? "", incognito: isIncognito)))
     case .voiceSearch:
       isIncognito = false
-      if canSearchByVoice() {
-        send(.presentCover(.voiceSearch))
-      } else {
-        send(.openSearch(SearchSession(anchor: nil, incognito: false)))
-      }
+      send(.openSearch(SearchSession(anchor: nil, incognito: false, voice: canSearchByVoice() ? .handsFree : nil)))
     case .incognito:
       isIncognito = true
       send(.openSearch(SearchSession(anchor: nil, incognito: true)))
@@ -418,7 +419,11 @@ public final class AppModel {
     }
     if let sheet = options.sheet { send(.present(sheet)) }
     if options.incognito { isIncognito = true }
-    if let search = options.search { send(.openSearch(SearchSession(anchor: search.anchor, query: search.query, incognito: isIncognito))) }
+    voiceScript = options.voice
+    voiceFile = options.voiceFile.map { URL(filePath: $0) }
+    if let search = options.search {
+      send(.openSearch(SearchSession(anchor: search.anchor, query: search.query, incognito: isIncognito, voice: search.voice)))
+    }
     if let toast = options.demoToast() {
       toasts.show(toast)
       if options.demo { toasts.hold() }

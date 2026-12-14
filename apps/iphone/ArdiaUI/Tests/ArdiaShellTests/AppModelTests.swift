@@ -52,10 +52,11 @@ struct AppModelTests {
     #expect(model.shell.surface == .browsing)
   }
 
-  @Test func `signed voice opens the voice cover`() throws {
+  @Test func `signed voice opens search listening hands free`() throws {
     let model = model()
     model.receive(url: try #require(URL(string: "ardiarust://voice?key=secret")))
-    #expect(model.shell.cover == .voiceSearch)
+    #expect(model.shell.search == SearchSession(anchor: nil, voice: .handsFree))
+    #expect(model.shell.cover == nil)
   }
 
   @Test func `handoff opens web pages only`() {

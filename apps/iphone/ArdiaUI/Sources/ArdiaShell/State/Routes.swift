@@ -45,21 +45,27 @@ nonisolated public enum SheetRoute: Hashable, Sendable, Codable, Identifiable {
 
 nonisolated public enum CoverRoute: String, Hashable, Sendable, Codable, Identifiable {
   case reader
-  case voiceSearch
   case browseForMe
   case scanner
 
   public var id: String { rawValue }
 }
 
+nonisolated public enum VoiceEntry: String, Hashable, Sendable {
+  case hold
+  case handsFree
+}
+
 nonisolated public struct SearchSession: Hashable, Sendable {
   public var anchor: SearchAnchorID?
   public var query: String
   public var incognito: Bool
+  public var voice: VoiceEntry?
 
-  public init(anchor: SearchAnchorID?, query: String = "", incognito: Bool = false) {
+  public init(anchor: SearchAnchorID?, query: String = "", incognito: Bool = false, voice: VoiceEntry? = nil) {
     self.anchor = anchor
     self.query = query
     self.incognito = incognito
+    self.voice = voice
   }
 }

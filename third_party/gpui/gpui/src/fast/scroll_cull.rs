@@ -113,6 +113,7 @@ struct ContainerAxisLayout {
     cross_border_end_dp: f32,
     align_items: Option<AlignItems>,
     definite_main_px: Option<f32>,
+    definite_cross_px: Option<f32>,
     container_cross_constrained: bool,
     uses_rems: bool,
 }
@@ -375,6 +376,7 @@ pub(crate) struct LazyLayoutPlan {
     laid_out_range: Range<usize>,
     has_leading_spacer: bool,
     prepainted_range: Range<usize>,
+    verified_cross_px: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -615,7 +617,9 @@ struct TextContainmentCtx {
     font_size: AbsoluteLength,
     line_height: DefiniteLength,
     white_space: WhiteSpace,
+    line_clamp: Option<usize>,
     rem_size: Pixels,
+    scale_factor: f32,
 }
 
 impl TextContainmentCtx {
@@ -625,7 +629,9 @@ impl TextContainmentCtx {
             font_size: style.text.font_size.unwrap_or(base.font_size),
             line_height: style.text.line_height.unwrap_or(base.line_height),
             white_space: style.text.white_space.unwrap_or(base.white_space),
+            line_clamp: style.text.line_clamp.or(base.line_clamp),
             rem_size: window.current_rem_size(),
+            scale_factor: window.scale_factor(),
         }
     }
 
@@ -641,7 +647,8 @@ impl TextContainmentCtx {
                 font_size: t.font_size.unwrap_or(self.font_size),
                 line_height: t.line_height.unwrap_or(self.line_height),
                 white_space: t.white_space.unwrap_or(self.white_space),
-                rem_size: self.rem_size,
+                line_clamp: t.line_clamp.or(self.line_clamp),
+                ..self
             }
         } else if div.fast.layout.bits & FAST_BIT_TEXT_SIZE != 0 {
             let font_size = if div.fast.layout.bits & FAST_BIT_TEXT_REM != 0 {
@@ -653,6 +660,16 @@ impl TextContainmentCtx {
         } else {
             self
         }
+    }
+
+    #[inline]
+    fn snap_px(self, v: f32) -> f32 {
+        round_to_device_pixel(v, self.scale_factor) / self.scale_factor
+    }
+
+    #[inline]
+    fn snap_stroke_px(self, v: f32) -> f32 {
+        round_stroke_to_device_pixel(v, self.scale_factor) / self.scale_factor
     }
 
     fn font_px(self) -> f32 {
@@ -668,20 +685,25 @@ impl TextContainmentCtx {
 }
 
 #[inline]
-fn resolve_len_opt_px(len: Option<Length>, avail_px: f32, rem_size: Pixels) -> Option<Option<f32>> {
+fn resolve_len_opt_px(
+    len: Option<Length>,
+    basis_px: Option<f32>,
+    text_ctx: TextContainmentCtx,
+) -> Option<Option<f32>> {
     match len {
         None | Some(Length::Auto) => Some(None),
         Some(Length::Definite(DefiniteLength::Absolute(a))) => {
-            let v = a.to_pixels(rem_size).0;
+            let v = a.to_pixels(text_ctx.rem_size).0;
             if v.is_finite() && v >= 0.0 {
-                Some(Some(v))
+                Some(Some(text_ctx.snap_px(v)))
             } else {
                 None
             }
         }
         Some(Length::Definite(DefiniteLength::Fraction(f))) => {
+            let basis = basis_px?;
             if f.is_finite() && (0.0..=1.0).contains(&f) {
-                Some(Some(avail_px * f))
+                Some(Some(text_ctx.snap_px(basis * f)))
             } else {
                 None
             }
@@ -690,27 +712,32 @@ fn resolve_len_opt_px(len: Option<Length>, avail_px: f32, rem_size: Pixels) -> O
 }
 
 #[inline]
-fn resolve_compact_len_px(len: CompactLen, avail_px: f32, rem_size: Pixels) -> Option<Option<f32>> {
+fn resolve_compact_len_px(
+    len: CompactLen,
+    basis_px: Option<f32>,
+    text_ctx: TextContainmentCtx,
+) -> Option<Option<f32>> {
     match len {
         CompactLen::Auto => Some(None),
         CompactLen::Px(v) => {
             if v.is_finite() && v >= 0.0 {
-                Some(Some(v))
+                Some(Some(text_ctx.snap_px(v)))
             } else {
                 None
             }
         }
         CompactLen::Rem(r) => {
-            let v = r * rem_size.0;
+            let v = r * text_ctx.rem_size.0;
             if v.is_finite() && v >= 0.0 {
-                Some(Some(v))
+                Some(Some(text_ctx.snap_px(v)))
             } else {
                 None
             }
         }
         CompactLen::Frac(f) => {
+            let basis = basis_px?;
             if f.is_finite() && (0.0..=1.0).contains(&f) {
-                Some(Some(avail_px * f))
+                Some(Some(text_ctx.snap_px(basis * f)))
             } else {
                 None
             }
@@ -719,13 +746,13 @@ fn resolve_compact_len_px(len: CompactLen, avail_px: f32, rem_size: Pixels) -> O
 }
 
 #[inline]
-fn resolve_nonneg_abs_len_opt(len: Option<Length>, rem_size: Pixels) -> Option<f32> {
+fn resolve_nonneg_abs_len_opt(len: Option<Length>, text_ctx: TextContainmentCtx) -> Option<f32> {
     match len {
         None => Some(0.0),
         Some(Length::Definite(DefiniteLength::Absolute(a))) => {
-            let v = a.to_pixels(rem_size).0;
+            let v = a.to_pixels(text_ctx.rem_size).0;
             if v.is_finite() && v >= 0.0 {
-                Some(v)
+                Some(text_ctx.snap_px(v))
             } else {
                 None
             }
@@ -735,13 +762,16 @@ fn resolve_nonneg_abs_len_opt(len: Option<Length>, rem_size: Pixels) -> Option<f
 }
 
 #[inline]
-fn resolve_nonneg_def_len_opt(len: Option<DefiniteLength>, rem_size: Pixels) -> Option<f32> {
+fn resolve_nonneg_def_len_opt(
+    len: Option<DefiniteLength>,
+    text_ctx: TextContainmentCtx,
+) -> Option<f32> {
     match len {
         None => Some(0.0),
         Some(DefiniteLength::Absolute(a)) => {
-            let v = a.to_pixels(rem_size).0;
+            let v = a.to_pixels(text_ctx.rem_size).0;
             if v.is_finite() && v >= 0.0 {
-                Some(v)
+                Some(text_ctx.snap_px(v))
             } else {
                 None
             }
@@ -751,13 +781,16 @@ fn resolve_nonneg_def_len_opt(len: Option<DefiniteLength>, rem_size: Pixels) -> 
 }
 
 #[inline]
-fn resolve_nonneg_border_opt(len: Option<AbsoluteLength>, rem_size: Pixels) -> Option<f32> {
+fn resolve_nonneg_border_opt(
+    len: Option<AbsoluteLength>,
+    text_ctx: TextContainmentCtx,
+) -> Option<f32> {
     match len {
         None => Some(0.0),
         Some(a) => {
-            let v = a.to_pixels(rem_size).0;
+            let v = a.to_pixels(text_ctx.rem_size).0;
             if v.is_finite() && v >= 0.0 {
-                Some(v)
+                Some(text_ctx.snap_stroke_px(v))
             } else {
                 None
             }
@@ -766,20 +799,20 @@ fn resolve_nonneg_border_opt(len: Option<AbsoluteLength>, rem_size: Pixels) -> O
 }
 
 #[inline]
-fn resolve_compact_nonneg_abs(len: CompactLen, rem_size: Pixels) -> Option<f32> {
+fn resolve_compact_nonneg_abs(len: CompactLen, text_ctx: TextContainmentCtx) -> Option<f32> {
     match len {
         CompactLen::Auto => Some(0.0),
         CompactLen::Px(v) => {
             if v.is_finite() && v >= 0.0 {
-                Some(v)
+                Some(text_ctx.snap_px(v))
             } else {
                 None
             }
         }
         CompactLen::Rem(r) => {
-            let v = r * rem_size.0;
+            let v = r * text_ctx.rem_size.0;
             if v.is_finite() && v >= 0.0 {
-                Some(v)
+                Some(text_ctx.snap_px(v))
             } else {
                 None
             }
@@ -788,11 +821,62 @@ fn resolve_compact_nonneg_abs(len: CompactLen, rem_size: Pixels) -> Option<f32> 
     }
 }
 
+fn conservative_char_width_px(ch: char, font_px: f32) -> f32 {
+    if ch.is_ascii() {
+        font_px * 1.05
+    } else {
+        font_px * 1.5
+    }
+}
+
+fn wrap_lines_upper_bound(text: &str, font_px: f32, max_width_px: f32) -> Option<usize> {
+    if !font_px.is_finite() || font_px <= 0.0 || !max_width_px.is_finite() || max_width_px <= 0.0 {
+        return None;
+    }
+    let space_w = font_px * 1.05;
+    let mut total_lines = 0usize;
+    for hard_line in text.split('\n') {
+        total_lines += 1;
+        let mut cur_w = 0.0f32;
+        let mut first_word = true;
+        for word in hard_line.split_whitespace() {
+            let word_w: f32 = word
+                .chars()
+                .map(|c| conservative_char_width_px(c, font_px))
+                .sum();
+            if first_word {
+                first_word = false;
+                if word_w <= max_width_px {
+                    cur_w = word_w;
+                } else {
+                    let extra = (word_w / max_width_px).ceil() as usize;
+                    total_lines += extra.saturating_sub(1);
+                    cur_w = word_w - (extra.saturating_sub(1) as f32) * max_width_px;
+                }
+            } else if cur_w + space_w + word_w <= max_width_px {
+                cur_w += space_w + word_w;
+            } else {
+                total_lines += 1;
+                if word_w <= max_width_px {
+                    cur_w = word_w;
+                } else {
+                    let extra = (word_w / max_width_px).ceil() as usize;
+                    total_lines += extra.saturating_sub(1);
+                    cur_w = word_w - (extra.saturating_sub(1) as f32) * max_width_px;
+                }
+            }
+        }
+    }
+    Some(total_lines)
+}
+
 fn text_extent_px(
     text: &str,
     axis: ScrollAxis,
-    avail_px: f32,
+    budget_px: f32,
     text_ctx: TextContainmentCtx,
+    cross_avail_px: Option<f32>,
+    used_cross_bound: &mut bool,
 ) -> Option<f32> {
     match axis {
         ScrollAxis::Vertical => {
@@ -800,25 +884,45 @@ fn text_extent_px(
             if !line_h.is_finite() || line_h < 0.0 {
                 return None;
             }
-            let hard_lines = 1 + text.as_bytes().iter().filter(|&&b| b == b'\n').count();
-            let ext = hard_lines as f32 * line_h;
-            if ext <= avail_px { Some(ext) } else { None }
+            let lines = if text_ctx.white_space == WhiteSpace::Nowrap {
+                1 + text.as_bytes().iter().filter(|&&b| b == b'\n').count()
+            } else if let Some(clamp) = text_ctx.line_clamp {
+                clamp.max(1)
+            } else {
+                let avail_w = cross_avail_px?;
+                *used_cross_bound = true;
+                wrap_lines_upper_bound(text, text_ctx.font_px(), avail_w)?
+            };
+            let ext = lines as f32 * line_h;
+            if ext <= budget_px { Some(ext) } else { None }
         }
         ScrollAxis::Horizontal => {
             let font_px = text_ctx.font_px();
             if !font_px.is_finite() || font_px < 0.0 {
                 return None;
             }
-            let chars = if text_ctx.white_space == WhiteSpace::Nowrap {
-                text.chars().count()
+            let max_w: f32 = if text_ctx.white_space == WhiteSpace::Nowrap {
+                text.split('\n')
+                    .map(|line| {
+                        line.chars()
+                            .map(|c| conservative_char_width_px(c, font_px))
+                            .sum::<f32>()
+                    })
+                    .fold(0.0f32, f32::max)
             } else {
                 text.split_whitespace()
-                    .map(|w| w.chars().count())
-                    .max()
-                    .unwrap_or(0)
+                    .map(|word| {
+                        word.chars()
+                            .map(|c| conservative_char_width_px(c, font_px))
+                            .sum::<f32>()
+                    })
+                    .fold(0.0f32, f32::max)
             };
-            let ext = chars as f32 * font_px;
-            if ext <= avail_px { Some(ext) } else { None }
+            if max_w <= budget_px {
+                Some(max_w)
+            } else {
+                None
+            }
         }
     }
 }
@@ -826,8 +930,9 @@ fn text_extent_px(
 fn leaf_styled_extent(
     s: &crate::StyleRefinement,
     axis: ScrollAxis,
-    avail_px: f32,
-    rem_size: Pixels,
+    basis_px: Option<f32>,
+    budget_px: f32,
+    text_ctx: TextContainmentCtx,
 ) -> Option<f32> {
     let (sz, min_sz, m_start, m_end) = match axis {
         ScrollAxis::Vertical => (
@@ -843,19 +948,161 @@ fn leaf_styled_extent(
             s.margin.right,
         ),
     };
-    let margin_sum = resolve_nonneg_abs_len_opt(m_start, rem_size)?
-        + resolve_nonneg_abs_len_opt(m_end, rem_size)?;
-    let size_px = resolve_len_opt_px(sz, avail_px, rem_size)??;
-    let min_px = resolve_len_opt_px(min_sz, avail_px, rem_size)?.unwrap_or(0.0);
+    let margin_sum = resolve_nonneg_abs_len_opt(m_start, text_ctx)?
+        + resolve_nonneg_abs_len_opt(m_end, text_ctx)?;
+    let size_px = resolve_len_opt_px(sz, basis_px, text_ctx)??;
+    let min_px = resolve_len_opt_px(min_sz, basis_px, text_ctx)?.unwrap_or(0.0);
     let total = size_px.max(min_px) + margin_sum;
-    if total <= avail_px { Some(total) } else { None }
+    if total <= budget_px {
+        Some(total)
+    } else {
+        None
+    }
+}
+
+fn definite_horizontal_outer_px(
+    elem: &mut AnyElement,
+    parent_width: Option<f32>,
+    text_ctx: TextContainmentCtx,
+) -> Option<f32> {
+    let inner = elem.0.inner_element();
+    let tid = (*inner).type_id();
+    if tid == std::any::TypeId::of::<Div>() {
+        return definite_div_horizontal_outer_px(
+            inner.downcast_mut::<Div>().unwrap(),
+            parent_width,
+            text_ctx,
+        );
+    }
+    if tid == std::any::TypeId::of::<Stateful<Div>>() {
+        return definite_div_horizontal_outer_px(
+            &mut inner.downcast_mut::<Stateful<Div>>().unwrap().element,
+            parent_width,
+            text_ctx,
+        );
+    }
+    if tid == std::any::TypeId::of::<crate::Img>() {
+        let s = &inner
+            .downcast_mut::<crate::Img>()
+            .unwrap()
+            .interactivity()
+            .base_style;
+        let w = resolve_len_opt_px(s.size.width, parent_width, text_ctx)??;
+        let m = resolve_nonneg_abs_len_opt(s.margin.left, text_ctx)?
+            + resolve_nonneg_abs_len_opt(s.margin.right, text_ctx)?;
+        return Some(w + m);
+    }
+    if tid == std::any::TypeId::of::<crate::Svg>() {
+        let s = &inner
+            .downcast_mut::<crate::Svg>()
+            .unwrap()
+            .interactivity()
+            .base_style;
+        let w = resolve_len_opt_px(s.size.width, parent_width, text_ctx)??;
+        let m = resolve_nonneg_abs_len_opt(s.margin.left, text_ctx)?
+            + resolve_nonneg_abs_len_opt(s.margin.right, text_ctx)?;
+        return Some(w + m);
+    }
+    if tid == std::any::TypeId::of::<crate::Empty>() {
+        return Some(0.0);
+    }
+    None
+}
+
+fn definite_div_horizontal_outer_px(
+    div: &Div,
+    parent_width: Option<f32>,
+    text_ctx: TextContainmentCtx,
+) -> Option<f32> {
+    if let Some(interactivity) = div
+        .extra
+        .0
+        .as_deref()
+        .and_then(|e| e.interactivity.as_deref())
+    {
+        let s = &interactivity.base_style;
+        let w = resolve_len_opt_px(s.size.width, parent_width, text_ctx)??;
+        let m = resolve_nonneg_abs_len_opt(s.margin.left, text_ctx)?
+            + resolve_nonneg_abs_len_opt(s.margin.right, text_ctx)?;
+        Some(w + m)
+    } else {
+        let layout = &div.fast.layout;
+        if layout.bits & FAST_BIT_WIDTH == 0 {
+            return None;
+        }
+        resolve_compact_len_px(layout.width_len(), parent_width, text_ctx)?
+    }
+}
+
+fn div_inner_width_px(
+    div: &Div,
+    parent_width: Option<f32>,
+    text_ctx: TextContainmentCtx,
+) -> Option<f32> {
+    if let Some(interactivity) = div
+        .extra
+        .0
+        .as_deref()
+        .and_then(|e| e.interactivity.as_deref())
+    {
+        let s = &interactivity.base_style;
+        let m = resolve_nonneg_abs_len_opt(s.margin.left, text_ctx)?
+            + resolve_nonneg_abs_len_opt(s.margin.right, text_ctx)?;
+        let pb = resolve_nonneg_def_len_opt(s.padding.left, text_ctx)?
+            + resolve_nonneg_def_len_opt(s.padding.right, text_ctx)?
+            + resolve_nonneg_border_opt(s.border_widths.left, text_ctx)?
+            + resolve_nonneg_border_opt(s.border_widths.right, text_ctx)?;
+        let outer = match resolve_len_opt_px(s.size.width, parent_width, text_ctx)? {
+            Some(w) => w,
+            None => (parent_width? - m).max(0.0),
+        };
+        Some((outer - pb).max(0.0))
+    } else {
+        let layout = &div.fast.layout;
+        let border_sides = inline_border_1_sides(div).unwrap_or(0);
+        let pad_sum = if layout.bits & FAST_BIT_PAD_X != 0 {
+            resolve_compact_nonneg_abs(layout.pad_x_len(), text_ctx)? * 2.0
+        } else {
+            0.0
+        };
+        let border_count = ((border_sides & BORDER_LEFT_1 != 0) as u8)
+            + ((border_sides & BORDER_RIGHT_1 != 0) as u8);
+        let pb = pad_sum + text_ctx.snap_stroke_px(1.0) * border_count as f32;
+        let outer = if layout.bits & FAST_BIT_WIDTH != 0 {
+            match resolve_compact_len_px(layout.width_len(), parent_width, text_ctx)? {
+                Some(w) => w,
+                None => parent_width?,
+            }
+        } else {
+            parent_width?
+        };
+        Some((outer - pb).max(0.0))
+    }
+}
+
+fn div_horizontal_gap_px(div: &Div, text_ctx: TextContainmentCtx) -> Option<f32> {
+    if let Some(interactivity) = div
+        .extra
+        .0
+        .as_deref()
+        .and_then(|e| e.interactivity.as_deref())
+    {
+        resolve_nonneg_def_len_opt(interactivity.base_style.gap.width, text_ctx)
+    } else if div.fast.layout.bits & FAST_BIT_GAP != 0 {
+        resolve_compact_nonneg_abs(div.fast.layout.gap_len(), text_ctx)
+    } else {
+        Some(0.0)
+    }
 }
 
 fn any_element_extent(
     elem: &mut AnyElement,
     axis: ScrollAxis,
-    avail_px: f32,
+    basis_px: Option<f32>,
+    budget_px: f32,
     text_ctx: TextContainmentCtx,
+    cross_avail_px: Option<f32>,
+    used_cross_bound: &mut bool,
 ) -> Option<f32> {
     let inner = elem.0.inner_element();
     let tid = (*inner).type_id();
@@ -863,8 +1110,11 @@ fn any_element_extent(
         return div_subtree_extent(
             inner.downcast_mut::<Div>().unwrap(),
             axis,
-            avail_px,
+            basis_px,
+            budget_px,
             text_ctx,
+            cross_avail_px,
+            used_cross_bound,
             false,
         );
     }
@@ -872,8 +1122,11 @@ fn any_element_extent(
         return div_subtree_extent(
             &mut inner.downcast_mut::<Stateful<Div>>().unwrap().element,
             axis,
-            avail_px,
+            basis_px,
+            budget_px,
             text_ctx,
+            cross_avail_px,
+            used_cross_bound,
             false,
         );
     }
@@ -883,7 +1136,7 @@ fn any_element_extent(
             .unwrap()
             .interactivity()
             .base_style;
-        return leaf_styled_extent(s, axis, avail_px, text_ctx.rem_size);
+        return leaf_styled_extent(s, axis, basis_px, budget_px, text_ctx);
     }
     if tid == std::any::TypeId::of::<crate::Svg>() {
         let s = &inner
@@ -891,15 +1144,29 @@ fn any_element_extent(
             .unwrap()
             .interactivity()
             .base_style;
-        return leaf_styled_extent(s, axis, avail_px, text_ctx.rem_size);
+        return leaf_styled_extent(s, axis, basis_px, budget_px, text_ctx);
     }
     if tid == std::any::TypeId::of::<SharedString>() {
         let s = inner.downcast_ref::<SharedString>().unwrap();
-        return text_extent_px(s.as_ref(), axis, avail_px, text_ctx);
+        return text_extent_px(
+            s.as_ref(),
+            axis,
+            budget_px,
+            text_ctx,
+            cross_avail_px,
+            used_cross_bound,
+        );
     }
     if tid == std::any::TypeId::of::<&'static str>() {
         let s = inner.downcast_ref::<&'static str>().unwrap();
-        return text_extent_px(s, axis, avail_px, text_ctx);
+        return text_extent_px(
+            s,
+            axis,
+            budget_px,
+            text_ctx,
+            cross_avail_px,
+            used_cross_bound,
+        );
     }
     if tid == std::any::TypeId::of::<crate::Empty>() {
         return Some(0.0);
@@ -907,22 +1174,25 @@ fn any_element_extent(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn div_subtree_extent(
     div: &mut Div,
     axis: ScrollAxis,
-    avail_px: f32,
+    basis_px: Option<f32>,
+    budget_px: f32,
     parent_text: TextContainmentCtx,
+    cross_avail_px: Option<f32>,
+    used_cross_bound: &mut bool,
     is_root: bool,
 ) -> Option<f32> {
-    if !avail_px.is_finite() || avail_px < 0.0 {
+    if !budget_px.is_finite() || budget_px < 0.0 {
         return None;
     }
     let text_ctx = parent_text.refine_from_div(div);
-    let rem_size = text_ctx.rem_size;
     let clips = div_clips_axis(div, axis);
 
     if is_root && clips {
-        return Some(avail_px);
+        return Some(budget_px);
     }
 
     let (margin_sum, pb_sum, size_px, min_px, stacks, gap_px) = if let Some(interactivity) = div
@@ -964,22 +1234,22 @@ fn div_subtree_extent(
         let margin_sum = if is_root {
             0.0
         } else {
-            resolve_nonneg_abs_len_opt(m_start, rem_size)?
-                + resolve_nonneg_abs_len_opt(m_end, rem_size)?
+            resolve_nonneg_abs_len_opt(m_start, text_ctx)?
+                + resolve_nonneg_abs_len_opt(m_end, text_ctx)?
         };
-        let pb_sum = resolve_nonneg_def_len_opt(p_start, rem_size)?
-            + resolve_nonneg_def_len_opt(p_end, rem_size)?
-            + resolve_nonneg_border_opt(b_start, rem_size)?
-            + resolve_nonneg_border_opt(b_end, rem_size)?;
+        let pb_sum = resolve_nonneg_def_len_opt(p_start, text_ctx)?
+            + resolve_nonneg_def_len_opt(p_end, text_ctx)?
+            + resolve_nonneg_border_opt(b_start, text_ctx)?
+            + resolve_nonneg_border_opt(b_end, text_ctx)?;
         let size_px = if is_root {
-            Some(avail_px)
+            Some(budget_px)
         } else {
-            resolve_len_opt_px(sz, avail_px, rem_size)?
+            resolve_len_opt_px(sz, basis_px, text_ctx)?
         };
         let min_px = if is_root {
             0.0
         } else {
-            resolve_len_opt_px(min_sz, avail_px, rem_size)?.unwrap_or(0.0)
+            resolve_len_opt_px(min_sz, basis_px, text_ctx)?.unwrap_or(0.0)
         };
         let stacks = match s.display.unwrap_or(Display::Block) {
             Display::Block => axis == ScrollAxis::Vertical,
@@ -993,7 +1263,7 @@ fn div_subtree_extent(
             Display::Grid => return None,
         };
         let gap_px = if stacks {
-            resolve_nonneg_def_len_opt(gap_len, rem_size)?
+            resolve_nonneg_def_len_opt(gap_len, text_ctx)?
         } else {
             0.0
         };
@@ -1031,15 +1301,15 @@ fn div_subtree_extent(
             ),
         };
         let pad_sum = if layout.bits & pad_bit != 0 {
-            resolve_compact_nonneg_abs(pad_len, rem_size)? * 2.0
+            resolve_compact_nonneg_abs(pad_len, text_ctx)? * 2.0
         } else {
             0.0
         };
-        let pb_sum = pad_sum + border_count as f32;
+        let pb_sum = pad_sum + text_ctx.snap_stroke_px(1.0) * border_count as f32;
         let size_px = if is_root {
-            Some(avail_px)
+            Some(budget_px)
         } else if layout.bits & size_bit != 0 {
-            resolve_compact_len_px(size_len, avail_px, rem_size)?
+            resolve_compact_len_px(size_len, basis_px, text_ctx)?
         } else {
             None
         };
@@ -1065,7 +1335,7 @@ fn div_subtree_extent(
             Display::Grid => return None,
         };
         let gap_px = if stacks && layout.bits & FAST_BIT_GAP != 0 {
-            resolve_compact_nonneg_abs(layout.gap_len(), rem_size)?
+            resolve_compact_nonneg_abs(layout.gap_len(), text_ctx)?
         } else {
             0.0
         };
@@ -1073,34 +1343,65 @@ fn div_subtree_extent(
     };
 
     let own_min = size_px.unwrap_or(0.0).max(min_px);
-    if !is_root && own_min + margin_sum > avail_px {
+    if !is_root && own_min + margin_sum > budget_px {
         return None;
     }
     if clips && size_px.is_some() {
         return Some(if is_root {
-            avail_px
+            budget_px
         } else {
             own_min + margin_sum
         });
     }
 
     let box_limit = if is_root {
-        avail_px
+        budget_px
     } else {
-        size_px.unwrap_or(avail_px - margin_sum).max(own_min)
+        size_px.unwrap_or(budget_px - margin_sum).max(own_min)
     };
-    if !is_root && box_limit + margin_sum > avail_px {
+    if !is_root && box_limit + margin_sum > budget_px {
         return None;
     }
     let inner_avail = box_limit - pb_sum;
     if inner_avail < 0.0 {
         return None;
     }
+    let child_basis = if is_root {
+        Some(inner_avail)
+    } else {
+        size_px.map(|s| (s.max(min_px) - pb_sum).max(0.0))
+    };
+
+    let inner_width = if axis == ScrollAxis::Vertical {
+        div_inner_width_px(div, cross_avail_px, text_ctx)
+    } else {
+        None
+    };
+    let h_gap_px = if axis == ScrollAxis::Vertical && !stacks {
+        div_horizontal_gap_px(div, text_ctx).unwrap_or(0.0)
+    } else {
+        0.0
+    };
 
     let children_extent = match &mut div.children {
         DivChildren::Empty => 0.0,
-        DivChildren::Text(text) => text_extent_px(text.text.as_ref(), axis, inner_avail, text_ctx)?,
-        DivChildren::One(child) => any_element_extent(child, axis, inner_avail, text_ctx)?,
+        DivChildren::Text(text) => text_extent_px(
+            text.text.as_ref(),
+            axis,
+            inner_avail,
+            text_ctx,
+            inner_width,
+            used_cross_bound,
+        )?,
+        DivChildren::One(child) => any_element_extent(
+            child,
+            axis,
+            child_basis,
+            inner_avail,
+            text_ctx,
+            inner_width,
+            used_cross_bound,
+        )?,
         DivChildren::Many(children) => {
             if stacks {
                 let count = children.0.len();
@@ -1114,16 +1415,65 @@ fn div_subtree_extent(
                 }
                 for child in &mut children.0 {
                     let rem = inner_avail - sum;
-                    sum += any_element_extent(child, axis, rem, text_ctx)?;
+                    sum += any_element_extent(
+                        child,
+                        axis,
+                        child_basis,
+                        rem,
+                        text_ctx,
+                        inner_width,
+                        used_cross_bound,
+                    )?;
                     if sum > inner_avail {
                         return None;
                     }
                 }
                 sum
             } else {
+                let auto_child_width = if axis == ScrollAxis::Vertical {
+                    inner_width.and_then(|total_w| {
+                        let count = children.0.len();
+                        let mut fixed_sum = if count > 1 {
+                            h_gap_px * (count - 1) as f32
+                        } else {
+                            0.0
+                        };
+                        let mut auto_count = 0usize;
+                        for child in &mut children.0 {
+                            if let Some(w) =
+                                definite_horizontal_outer_px(child, Some(total_w), text_ctx)
+                            {
+                                fixed_sum += w;
+                            } else {
+                                auto_count += 1;
+                            }
+                        }
+                        if auto_count <= 1 {
+                            Some((total_w - fixed_sum).max(0.0))
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    None
+                };
                 let mut max_ext = 0.0f32;
                 for child in &mut children.0 {
-                    let ext = any_element_extent(child, axis, inner_avail, text_ctx)?;
+                    let child_w = if axis == ScrollAxis::Vertical {
+                        definite_horizontal_outer_px(child, inner_width, text_ctx)
+                            .or(auto_child_width)
+                    } else {
+                        None
+                    };
+                    let ext = any_element_extent(
+                        child,
+                        axis,
+                        child_basis,
+                        inner_avail,
+                        text_ctx,
+                        child_w,
+                        used_cross_bound,
+                    )?;
                     if ext > inner_avail {
                         return None;
                     }
@@ -1145,17 +1495,69 @@ fn div_subtree_extent(
                 }
                 for child in &mut divs.0 {
                     let rem = inner_avail - sum;
-                    sum += div_subtree_extent(&mut child.div, axis, rem, text_ctx, false)?;
+                    sum += div_subtree_extent(
+                        &mut child.div,
+                        axis,
+                        child_basis,
+                        rem,
+                        text_ctx,
+                        inner_width,
+                        used_cross_bound,
+                        false,
+                    )?;
                     if sum > inner_avail {
                         return None;
                     }
                 }
                 sum
             } else {
+                let auto_child_width = if axis == ScrollAxis::Vertical {
+                    inner_width.and_then(|total_w| {
+                        let count = divs.0.len();
+                        let mut fixed_sum = if count > 1 {
+                            h_gap_px * (count - 1) as f32
+                        } else {
+                            0.0
+                        };
+                        let mut auto_count = 0usize;
+                        for child in &divs.0 {
+                            if let Some(w) = definite_div_horizontal_outer_px(
+                                &child.div,
+                                Some(total_w),
+                                text_ctx,
+                            ) {
+                                fixed_sum += w;
+                            } else {
+                                auto_count += 1;
+                            }
+                        }
+                        if auto_count <= 1 {
+                            Some((total_w - fixed_sum).max(0.0))
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    None
+                };
                 let mut max_ext = 0.0f32;
                 for child in &mut divs.0 {
-                    let ext =
-                        div_subtree_extent(&mut child.div, axis, inner_avail, text_ctx, false)?;
+                    let child_w = if axis == ScrollAxis::Vertical {
+                        definite_div_horizontal_outer_px(&child.div, inner_width, text_ctx)
+                            .or(auto_child_width)
+                    } else {
+                        None
+                    };
+                    let ext = div_subtree_extent(
+                        &mut child.div,
+                        axis,
+                        child_basis,
+                        inner_avail,
+                        text_ctx,
+                        child_w,
+                        used_cross_bound,
+                        false,
+                    )?;
                     if ext > inner_avail {
                         return None;
                     }
@@ -1171,13 +1573,13 @@ fn div_subtree_extent(
     }
     let total_box = own_min.max(children_extent + pb_sum);
     if is_root {
-        if total_box > avail_px {
+        if total_box > budget_px {
             return None;
         }
-        Some(avail_px)
+        Some(budget_px)
     } else {
         let total = total_box + margin_sum;
-        if total > avail_px { None } else { Some(total) }
+        if total > budget_px { None } else { Some(total) }
     }
 }
 
@@ -1186,8 +1588,20 @@ fn div_descendants_contained(
     axis: ScrollAxis,
     max_px: f32,
     text_ctx: TextContainmentCtx,
+    cross_avail_px: Option<f32>,
+    used_cross_bound: &mut bool,
 ) -> bool {
-    div_subtree_extent(div, axis, max_px, text_ctx, true).is_some()
+    div_subtree_extent(
+        div,
+        axis,
+        Some(max_px),
+        max_px,
+        text_ctx,
+        cross_avail_px,
+        used_cross_bound,
+        true,
+    )
+    .is_some()
 }
 
 fn child_contained_for_cull(
@@ -1199,14 +1613,24 @@ fn child_contained_for_cull(
     text_ctx: TextContainmentCtx,
 ) -> bool {
     let check_div = |div: &mut Div| {
+        let mut ignored = false;
         (!check_y
-            || div_descendants_contained(div, ScrollAxis::Vertical, bounds.size.height.0, text_ctx))
+            || div_descendants_contained(
+                div,
+                ScrollAxis::Vertical,
+                bounds.size.height.0,
+                text_ctx,
+                Some(bounds.size.width.0),
+                &mut ignored,
+            ))
             && (!check_x
                 || div_descendants_contained(
                     div,
                     ScrollAxis::Horizontal,
                     bounds.size.width.0,
                     text_ctx,
+                    Some(bounds.size.height.0),
+                    &mut ignored,
                 ))
     };
     match children {
@@ -1276,7 +1700,11 @@ fn is_pure_any_element(elem: &mut AnyElement) -> bool {
         return is_pure_div_subtree(&mut inner.downcast_mut::<Stateful<Div>>().unwrap().element);
     }
     if tid == std::any::TypeId::of::<crate::Svg>() {
-        return is_pure_interactivity(inner.downcast_mut::<crate::Svg>().unwrap().interactivity());
+        let svg = inner.downcast_mut::<crate::Svg>().unwrap();
+        if !svg.is_pure_inline_svg() {
+            return false;
+        }
+        return is_pure_interactivity(svg.interactivity());
     }
     false
 }
@@ -1433,6 +1861,17 @@ fn analyze_container(
         _ => None,
     };
 
+    let definite_cross_px = match cross_size {
+        Length::Definite(DefiniteLength::Absolute(a)) => {
+            if matches!(a, AbsoluteLength::Rems(_)) {
+                uses_rems = true;
+            }
+            let v = a.to_pixels(rem_size).0;
+            (v.is_finite() && v > 0.0).then_some(v)
+        }
+        _ => None,
+    };
+
     let container_cross_constrained = !matches!(cross_size, Length::Auto);
 
     Some(ContainerAxisLayout {
@@ -1449,6 +1888,7 @@ fn analyze_container(
         cross_border_end_dp,
         align_items: style.align_items,
         definite_main_px,
+        definite_cross_px,
         container_cross_constrained,
         uses_rems,
     })
@@ -1497,6 +1937,8 @@ fn extract_div_metrics(
     container: &ContainerAxisLayout,
     has_scroll_handle: bool,
     text_ctx: TextContainmentCtx,
+    cross_avail_px: Option<f32>,
+    used_cross_bound: &mut bool,
     scale_factor: f32,
 ) -> Option<ChildMainMetrics> {
     let rem_size = text_ctx.rem_size;
@@ -1635,7 +2077,14 @@ fn extract_div_metrics(
             }
         };
 
-        if !div_descendants_contained(div, container.axis, main_dp / scale_factor, text_ctx) {
+        if !div_descendants_contained(
+            div,
+            container.axis,
+            main_dp / scale_factor,
+            text_ctx,
+            cross_avail_px,
+            used_cross_bound,
+        ) {
             return None;
         }
 
@@ -1648,7 +2097,15 @@ fn extract_div_metrics(
         });
     }
 
-    extract_div_metrics_extra(div, container, has_scroll_handle, text_ctx, scale_factor)
+    extract_div_metrics_extra(
+        div,
+        container,
+        has_scroll_handle,
+        text_ctx,
+        cross_avail_px,
+        used_cross_bound,
+        scale_factor,
+    )
 }
 
 fn extract_div_metrics_extra(
@@ -1656,6 +2113,8 @@ fn extract_div_metrics_extra(
     container: &ContainerAxisLayout,
     has_scroll_handle: bool,
     text_ctx: TextContainmentCtx,
+    cross_avail_px: Option<f32>,
+    used_cross_bound: &mut bool,
     scale_factor: f32,
 ) -> Option<ChildMainMetrics> {
     let rem_size = text_ctx.rem_size;
@@ -1872,7 +2331,14 @@ fn extract_div_metrics_extra(
         _ => return None,
     };
 
-    if !div_descendants_contained(div, container.axis, main_dp / scale_factor, text_ctx) {
+    if !div_descendants_contained(
+        div,
+        container.axis,
+        main_dp / scale_factor,
+        text_ctx,
+        cross_avail_px,
+        used_cross_bound,
+    ) {
         return None;
     }
 
@@ -1924,6 +2390,8 @@ fn scan_children(
     container: &ContainerAxisLayout,
     has_scroll_handle: bool,
     text_ctx: TextContainmentCtx,
+    cross_avail_px: Option<f32>,
+    used_cross_bound: &mut bool,
     scale_factor: f32,
 ) -> Option<(ChildPositions, CrossSummary, bool)> {
     let n = children.len();
@@ -2060,6 +2528,8 @@ fn scan_children(
                     container,
                     has_scroll_handle,
                     text_ctx,
+                    cross_avail_px,
+                    used_cross_bound,
                     scale_factor,
                 )?;
                 let first_clips = div_clips_axis(&divs.0[0].div, container.axis);
@@ -2087,6 +2557,8 @@ fn scan_children(
                                     container.axis,
                                     first_main_px,
                                     text_ctx,
+                                    cross_avail_px,
+                                    used_cross_bound,
                                 ))
                         {
                             matched += 1;
@@ -2106,6 +2578,8 @@ fn scan_children(
                                     container.axis,
                                     first_main_px,
                                     text_ctx,
+                                    cross_avail_px,
+                                    used_cross_bound,
                                 ))
                         {
                             matched += 1;
@@ -2149,6 +2623,8 @@ fn scan_children(
                                 container.axis,
                                 prev_metrics.main_dp / scale_factor,
                                 text_ctx,
+                                cross_avail_px,
+                                used_cross_bound,
                             )
                         {
                             prev_metrics
@@ -2158,6 +2634,8 @@ fn scan_children(
                                 container,
                                 has_scroll_handle,
                                 text_ctx,
+                                cross_avail_px,
+                                used_cross_bound,
                                 scale_factor,
                             )?;
                             cached_fast = Some((key, extracted));
@@ -2169,6 +2647,8 @@ fn scan_children(
                             container,
                             has_scroll_handle,
                             text_ctx,
+                            cross_avail_px,
+                            used_cross_bound,
                             scale_factor,
                         )?
                     };
@@ -2190,6 +2670,8 @@ fn scan_children(
                                 container.axis,
                                 prev_metrics.main_dp / scale_factor,
                                 text_ctx,
+                                cross_avail_px,
+                                used_cross_bound,
                             )
                         {
                             prev_metrics
@@ -2199,6 +2681,8 @@ fn scan_children(
                                 container,
                                 has_scroll_handle,
                                 text_ctx,
+                                cross_avail_px,
+                                used_cross_bound,
                                 scale_factor,
                             )?;
                             cached_fast = Some((key, extracted));
@@ -2210,6 +2694,8 @@ fn scan_children(
                             container,
                             has_scroll_handle,
                             text_ctx,
+                            cross_avail_px,
+                            used_cross_bound,
                             scale_factor,
                         )?
                     };
@@ -2227,8 +2713,15 @@ fn scan_children(
                 } else {
                     &mut inner.downcast_mut::<Stateful<Div>>()?.element
                 };
-                let m =
-                    extract_div_metrics(div, container, has_scroll_handle, text_ctx, scale_factor)?;
+                let m = extract_div_metrics(
+                    div,
+                    container,
+                    has_scroll_handle,
+                    text_ctx,
+                    cross_avail_px,
+                    used_cross_bound,
+                    scale_factor,
+                )?;
                 if !push_metric(i, m) {
                     return None;
                 }
@@ -2421,12 +2914,34 @@ pub(crate) fn try_request_lazy_layout(
     let scale_factor = window.scale_factor();
     let text_ctx = TextContainmentCtx::from_window_and_style(window, style);
     let container = analyze_container(style, rem_size, scale_factor)?;
+    let window_vp = window.viewport_size();
+    let cross_bp_px = (container.cross_border_start_dp
+        + container.cross_border_end_dp
+        + container.cross_pad_start_dp
+        + container.cross_pad_end_dp)
+        / scale_factor;
+    let fallback_cross_outer_px = container.definite_cross_px.unwrap_or(match container.axis {
+        ScrollAxis::Vertical => window_vp.width.0,
+        ScrollAxis::Horizontal => window_vp.height.0,
+    });
+    let estimated_cross_outer_px = match last_scroll_viewport {
+        Some(sz) => match container.axis {
+            ScrollAxis::Vertical if sz.width.0 > 0.0 => sz.width.0,
+            ScrollAxis::Horizontal if sz.height.0 > 0.0 => sz.height.0,
+            _ => fallback_cross_outer_px,
+        },
+        None => fallback_cross_outer_px,
+    };
+    let estimated_inner_cross_px = (estimated_cross_outer_px - cross_bp_px).max(0.0);
+    let mut used_cross_bound = false;
     let has_scroll_handle = tracked_scroll_handle.is_some();
     let (positions, cross, any_rems) = scan_children(
         children,
         &container,
         has_scroll_handle,
         text_ctx,
+        Some(estimated_inner_cross_px),
+        &mut used_cross_bound,
         scale_factor,
     )?;
     if any_rems {
@@ -2434,7 +2949,6 @@ pub(crate) fn try_request_lazy_layout(
     }
 
     let n = positions.len();
-    let window_vp = window.viewport_size();
     let fallback_vp_main_px = container.definite_main_px.unwrap_or(match container.axis {
         ScrollAxis::Vertical => window_vp.height.0,
         ScrollAxis::Horizontal => window_vp.width.0,
@@ -2562,6 +3076,7 @@ pub(crate) fn try_request_lazy_layout(
         laid_out_range,
         has_leading_spacer: leading.is_some(),
         prepainted_range: 0..0,
+        verified_cross_px: used_cross_bound.then_some(estimated_inner_cross_px),
     };
 
     Some((
@@ -2718,6 +3233,31 @@ impl LazyLayoutPlan {
         if mask.size.width <= Pixels::ZERO || mask.size.height <= Pixels::ZERO {
             self.prepainted_range = 0..0;
             return;
+        }
+        if let Some(verified_cross_px) = self.verified_cross_px {
+            let cross_bp_px = (self.cross_border_start_dp
+                + self.cross_border_end_dp
+                + self.cross_pad_start_dp
+                + self.cross_pad_end_dp)
+                / self.scale_factor;
+            let actual_outer_cross_px = match self.axis {
+                ScrollAxis::Vertical => bounds.size.width.0,
+                ScrollAxis::Horizontal => bounds.size.height.0,
+            };
+            let actual_inner_cross_px = (actual_outer_cross_px - cross_bp_px).max(0.0);
+            if actual_inner_cross_px < verified_cross_px {
+                let full_range = 0..self.positions.len();
+                self.prepaint_with_relayout_missing(
+                    children,
+                    style,
+                    bounds,
+                    taffy_origin,
+                    full_range,
+                    window,
+                    cx,
+                );
+                return;
+            }
         }
         let scale = self.scale_factor;
         let scrolled_origin = taffy_origin + window.pixel_snap_point(window.element_offset());
@@ -4733,5 +5273,205 @@ mod tests {
         let (d2, _) = draw_scene(&mut cx_base, win_base.into(), false);
         assert_eq!(d1, d2);
         assert_eq!(scroll_fast.max_offset(), scroll_base.max_offset());
+    }
+
+    #[test]
+    fn subpixel_stacked_children_snapping_overflow_still_paints() {
+        struct SubpixelStackView {
+            scroll: ScrollHandle,
+        }
+        impl Render for SubpixelStackView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl crate::IntoElement {
+                div()
+                    .id("subpixel-stack")
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children((0..30).map(|i| {
+                        let mut row = div().h(px(12.0)).w_full().flex_shrink_0().flex().flex_col();
+                        if i == 0 {
+                            for j in 0..20 {
+                                row = row.child(
+                                    div()
+                                        .h(px(0.6))
+                                        .w_full()
+                                        .flex_shrink_0()
+                                        .bg(rgb(if j == 19 { 0xff0000 } else { 0x333333 })),
+                                );
+                            }
+                        } else {
+                            row = row
+                                .child(div().h(px(6.0)).w_full().flex_shrink_0().bg(rgb(0x222222)));
+                        }
+                        row
+                    }))
+            }
+        }
+        let mut cx_fast = new_test_context();
+        let mut cx_base = new_test_context();
+        let scroll_fast = ScrollHandle::new();
+        let scroll_base = ScrollHandle::new();
+        let win_fast = open_sized_window(&mut cx_fast, 200.0, 200.0, true, {
+            let scroll = scroll_fast.clone();
+            move |w, _| {
+                w.set_scroll_layers(false);
+                SubpixelStackView { scroll }
+            }
+        });
+        let win_base = open_sized_window(&mut cx_base, 200.0, 200.0, false, {
+            let scroll = scroll_base.clone();
+            move |w, _| {
+                w.set_scroll_layers(false);
+                SubpixelStackView { scroll }
+            }
+        });
+        scroll_fast.set_offset(point(px(0.0), px(-18.0)));
+        scroll_base.set_offset(point(px(0.0), px(-18.0)));
+        let (d1, _) = draw_scene(&mut cx_fast, win_fast.into(), true);
+        let (d2, _) = draw_scene(&mut cx_base, win_base.into(), false);
+        assert_eq!(d1, d2);
+    }
+
+    #[test]
+    fn percent_sized_stacked_children_overflow_still_paints() {
+        struct PercentStackView {
+            scroll: ScrollHandle,
+        }
+        impl Render for PercentStackView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl crate::IntoElement {
+                div()
+                    .id("percent-stack")
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children((0..24).map(|i| {
+                        let mut row = div()
+                            .h(px(100.0))
+                            .w_full()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col();
+                        if i == 0 {
+                            row = row
+                                .child(
+                                    div()
+                                        .h(crate::relative(0.6))
+                                        .w_full()
+                                        .flex_shrink_0()
+                                        .bg(rgb(0x111111)),
+                                )
+                                .child(
+                                    div()
+                                        .h(crate::relative(0.6))
+                                        .w_full()
+                                        .flex_shrink_0()
+                                        .bg(rgb(0xff0000)),
+                                );
+                        } else {
+                            row = row.child(
+                                div().h(px(20.0)).w_full().flex_shrink_0().bg(rgb(0x222222)),
+                            );
+                        }
+                        row
+                    }))
+            }
+        }
+        let mut cx_fast = new_test_context();
+        let mut cx_base = new_test_context();
+        let scroll_fast = ScrollHandle::new();
+        let scroll_base = ScrollHandle::new();
+        let win_fast = open_sized_window(&mut cx_fast, 200.0, 200.0, true, {
+            let scroll = scroll_fast.clone();
+            move |w, _| {
+                w.set_scroll_layers(false);
+                PercentStackView { scroll }
+            }
+        });
+        let win_base = open_sized_window(&mut cx_base, 200.0, 200.0, false, {
+            let scroll = scroll_base.clone();
+            move |w, _| {
+                w.set_scroll_layers(false);
+                PercentStackView { scroll }
+            }
+        });
+        scroll_fast.set_offset(point(px(0.0), px(-110.0)));
+        scroll_base.set_offset(point(px(0.0), px(-110.0)));
+        let (d1, _) = draw_scene(&mut cx_fast, win_fast.into(), true);
+        let (d2, _) = draw_scene(&mut cx_base, win_base.into(), false);
+        assert_eq!(d1, d2);
+    }
+
+    #[test]
+    fn soft_wrapped_text_overflowing_unclipped_row_still_paints() {
+        struct WrappedTextOverflowView {
+            scroll: ScrollHandle,
+        }
+        impl Render for WrappedTextOverflowView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl crate::IntoElement {
+                div().w(px(1000.0)).h(px(200.0)).flex().child(
+                    div()
+                        .id("wrapped-text-overflow")
+                        .w(px(80.0))
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .children((0..24).map(|i| {
+                            let label = if i == 0 {
+                                "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda"
+                                    .to_string()
+                            } else {
+                                format!("R{i}")
+                            };
+                            div()
+                                .h(px(40.0))
+                                .w_full()
+                                .flex_shrink_0()
+                                .text_size(px(14.0))
+                                .child(label)
+                        })),
+                )
+            }
+        }
+        let mut cx_fast = new_test_context();
+        let mut cx_base = new_test_context();
+        let scroll_fast = ScrollHandle::new();
+        let scroll_base = ScrollHandle::new();
+        let win_fast = open_sized_window(&mut cx_fast, 1000.0, 200.0, true, {
+            let scroll = scroll_fast.clone();
+            move |w, _| {
+                w.set_scroll_layers(false);
+                WrappedTextOverflowView { scroll }
+            }
+        });
+        let win_base = open_sized_window(&mut cx_base, 1000.0, 200.0, false, {
+            let scroll = scroll_base.clone();
+            move |w, _| {
+                w.set_scroll_layers(false);
+                WrappedTextOverflowView { scroll }
+            }
+        });
+        scroll_fast.set_offset(point(px(0.0), px(-50.0)));
+        scroll_base.set_offset(point(px(0.0), px(-50.0)));
+        let (d1, _) = draw_scene(&mut cx_fast, win_fast.into(), true);
+        let (d2, _) = draw_scene(&mut cx_base, win_base.into(), false);
+        assert_eq!(d1, d2);
     }
 }

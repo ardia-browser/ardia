@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashSet};
 use ardia_state::model::PageEngine;
 
 use super::{
-    Base, PageCookie, StorageItems, bare_domain, cookie_fingerprint, cookie_map, covered_by,
-    storage_fingerprint, storage_map,
+    Base, PageCookie, StorageItems, bare_domain, cookie_expiry_minute, cookie_fingerprint,
+    cookie_map, covered_by, storage_fingerprint, storage_map,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -73,18 +73,21 @@ fn cookie_base_expired(fingerprint: &str, now_seconds: f64) -> bool {
         .is_some_and(|minute| minute as f64 * 60.0 <= now_seconds)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn merge_site_cookies(
     source: &[PageCookie],
     dest: &[PageCookie],
     base: &Base,
+    webkit_expiries: &mut BTreeMap<String, i64>,
     now_seconds: f64,
     source_wins: SourceWins,
     to: PageEngine,
     webkit_drops_count: impl Fn(&str) -> bool,
 ) -> Merged<PageCookie> {
+    let source = cookie_map(source, now_seconds);
     let dest = cookie_map(dest, now_seconds);
     let mut merged = merge_into(
-        &cookie_map(source, now_seconds),
+        &source,
         &dest,
         base,
         cookie_fingerprint,
@@ -95,12 +98,37 @@ pub fn merge_site_cookies(
         |key| {
             to == PageEngine::Webkit
                 || (webkit_drops_count(key)
+                    && !webkit_expiries
+                        .get(key)
+                        .is_some_and(|minute| *minute as f64 * 60.0 <= now_seconds)
                     && !base
                         .get(key)
                         .is_some_and(|fp| cookie_base_expired(fp, now_seconds)))
         },
         |key| to == PageEngine::Chromium || webkit_drops_count(key),
     );
+    merged.divergent.retain(|key| {
+        source
+            .get(key)
+            .zip(dest.get(key))
+            .is_some_and(|(s, d)| s.value != d.value)
+    });
+    let (webkit, chromium) = if to == PageEngine::Chromium {
+        (&source, &dest)
+    } else {
+        (&dest, &source)
+    };
+    for (key, cookie) in webkit {
+        if let Some(other) = chromium.get(key)
+            && cookie.value == other.value
+            && cookie.expires < other.expires
+            && let Some(minute) = cookie_expiry_minute(cookie)
+        {
+            webkit_expiries.insert(key.clone(), minute);
+        } else {
+            webkit_expiries.remove(key);
+        }
+    }
     if to == PageEngine::Chromium {
         merged.put.retain(|(key, source)| {
             let Some(dest) = dest.get(key) else {

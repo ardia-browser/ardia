@@ -122,12 +122,13 @@ pub fn domain_of_key(key: &str) -> &str {
     key.split('\u{1}').nth(1).unwrap_or("")
 }
 
+fn cookie_expiry_minute(cookie: &PageCookie) -> Option<i64> {
+    (!cookie.session && cookie.expires > 0.0 && cookie.expires.is_finite())
+        .then(|| (cookie.expires / 60.0).floor() as i64)
+}
+
 pub fn cookie_fingerprint(cookie: &PageCookie) -> String {
-    let expiry = if cookie.session || cookie.expires <= 0.0 || !cookie.expires.is_finite() {
-        "s".to_owned()
-    } else {
-        format!("{}", (cookie.expires / 60.0).floor() as i64)
-    };
+    let expiry = cookie_expiry_minute(cookie).map_or_else(|| "s".to_owned(), |m| m.to_string());
     format!("{}|{expiry}", fingerprint_of(&cookie.value))
 }
 
@@ -194,13 +195,6 @@ pub fn settled_base(before: &Base, merged: &Base, moved: &[String], landed: bool
         }
     }
     next
-}
-
-pub fn scoped_base(base: &Base, domains: &[String]) -> Base {
-    base.iter()
-        .filter(|(key, _)| covered_by(domain_of_key(key), domains))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect()
 }
 
 pub fn chromium_cookie(cookie: &PageCookie) -> Value {
@@ -371,8 +365,36 @@ pub struct ProfileLedger {
     pub sites: BTreeMap<String, SiteEntry>,
     #[serde(default)]
     pub cookies: Base,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub webkit_cookie_expiries: BTreeMap<String, i64>,
     #[serde(default)]
     pub storage: BTreeMap<String, Base>,
+}
+
+impl ProfileLedger {
+    pub fn scoped_base(
+        &self,
+        domains: &[String],
+        blocked_hosts: &[String],
+    ) -> (Base, BTreeMap<String, i64>) {
+        let mut base = Base::new();
+        let mut expiries = BTreeMap::new();
+        for (key, fingerprint) in &self.cookies {
+            let domain = domain_of_key(key);
+            if covered_by(domain, domains) && !covered_by(domain, blocked_hosts) {
+                base.insert(key.clone(), fingerprint.clone());
+                if let Some(minute) = self.webkit_cookie_expiries.get(key) {
+                    expiries.insert(key.clone(), *minute);
+                }
+            }
+        }
+        (base, expiries)
+    }
+
+    fn prune_cookie_expiries(&mut self) {
+        self.webkit_cookie_expiries
+            .retain(|key, _| self.cookies.contains_key(key));
+    }
 }
 
 pub type Ledger = BTreeMap<String, ProfileLedger>;
@@ -587,6 +609,7 @@ pub fn cap_bases(profile: &mut ProfileLedger) {
         if let Some((cookies, origins, _)) = groups.get(domain) {
             for key in cookies {
                 profile.cookies.remove(key);
+                profile.webkit_cookie_expiries.remove(key);
             }
             for origin in origins {
                 profile.storage.remove(origin);
@@ -622,6 +645,7 @@ pub fn forget_session_cookies(ledger: &mut Ledger) {
         profile
             .cookies
             .retain(|_, fingerprint| !fingerprint.ends_with("|s"));
+        profile.prune_cookie_expiries();
     }
 }
 
@@ -863,6 +887,7 @@ pub fn forget_site_bases(
         if cookies {
             p.cookies
                 .retain(|key, _| !same_registrable_site_in(domain_of_key(key), &target, resolved));
+            p.prune_cookie_expiries();
         }
         if storage {
             p.storage.retain(|origin, _| {
@@ -987,6 +1012,7 @@ pub fn end_site_data_clear(data_dir: Option<&Path>, profile: &str, site_data: bo
         if let Some(p) = ledger.get_mut(profile) {
             if site_data {
                 p.cookies.clear();
+                p.webkit_cookie_expiries.clear();
                 p.storage.clear();
             }
             if history {

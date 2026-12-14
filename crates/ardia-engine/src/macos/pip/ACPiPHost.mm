@@ -124,6 +124,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   __weak NSWindow *_keyBeforeHide;
   BOOL _reported;
   BOOL _mountWaitOver;
+  BOOL _openedByUser;
   NSUInteger _sightTurn;
   NSUInteger _mountTurn;
   NSMutableOrderedSet<NSString *> *_mediaFrames;
@@ -227,6 +228,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 
 - (void)setInPictureInPicture:(BOOL)active {
   if (active != _inPictureInPicture) _pictureInPictureSession++;
+  if (active && !_inPictureInPicture) _openedByUser = self.seenNow || _requestStamp != nil;
   if (!active || _requestStamp) _keyBeforeHide = nil;
   _inPictureInPicture = active;
 }
@@ -276,7 +278,9 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   const NSUInteger turn = ++_sightTurn;
   if (seen) {
     [tab noteShownByHost:YES];
-    if (_inPictureInPicture) {
+    if (_inPictureInPicture && _openedByUser) {
+      ardia_pip::NoteGesture(@"pip kept open: the user opened it");
+    } else if (_inPictureInPicture) {
       ardia_pip::NoteGesture(@"pip exit requested: the user sees the tab again");
       [tab exitPictureInPicture];
     }

@@ -1408,7 +1408,7 @@ impl AppCoordinator {
             }
         }
         let commit_lane = LaneKey::commit(profile, site, &domains, &origins);
-        let (turn, restore_revision, chromium, webkit, mut webkit_origins) = loop {
+        let (turn, mut restore_revision, chromium, webkit, mut webkit_origins) = loop {
             let restore_revision = self.webkit_restore_revision(profile);
             let seen = commit_count(profile);
             let chromium = self
@@ -1595,7 +1595,9 @@ impl AppCoordinator {
                     .iter()
                     .any(|key| cookie_reaches_host(domain_of_key(key), &host))
                 {
-                    self.revoke_webkit_restore(profile, o);
+                    if self.revoke_webkit_restore(profile, o) == restore_revision + 1 {
+                        restore_revision += 1;
+                    }
                 } else if storage_readable || !has_storage_base {
                     checked_origins.push(o.clone());
                 }
@@ -3021,6 +3023,23 @@ mod tests {
         h.commit(&second, origin);
         assert!(h.grant(origin).is_none());
         assert_eq!(h.grant(peer), Some(peer_grant));
+    }
+
+    #[test]
+    fn revoked_restore_invalidates_stale_observations_until_rechecked() {
+        let h = Harness::new("revoked-restore-revision");
+        let origin = "https://app.test";
+        h.commit(&h.tab, origin);
+        let stale_revision = h.app.webkit_restore_revision(&h.profile);
+        h.app.revoke_webkit_restore(&h.profile, origin);
+        h.app
+            .note_webkit_restored(&h.profile, vec![origin.into()], stale_revision);
+        assert!(h.grant(origin).is_none());
+        let fresh_revision = h.app.webkit_restore_revision(&h.profile);
+        assert!(fresh_revision > stale_revision);
+        h.app
+            .note_webkit_restored(&h.profile, vec![origin.into()], fresh_revision);
+        assert!(h.grant(origin).is_some());
     }
 
     #[test]

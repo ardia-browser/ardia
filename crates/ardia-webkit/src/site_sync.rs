@@ -242,20 +242,23 @@ impl WebKitVisits {
         }
     }
 
-    pub fn revoke_checked(&mut self, profile: &str, origin: &str) {
+    pub fn revoke_checked(&mut self, profile: &str, origin: &str) -> u64 {
         let visit = (profile.to_owned(), origin.to_owned());
+        let revision = self.revisions.entry(profile.to_owned()).or_default();
+        *revision += 1;
+        let next = *revision;
         self.checked.remove(&visit);
         for load in self.provisional_visits.values_mut() {
             if load.visit == visit {
                 load.reconciled = false;
             }
         }
+        next
     }
 
     pub fn begin_load(&mut self, tab: Option<&TabId>, profile: &str, origin: &str, now: Instant) {
         let visit = (profile.to_owned(), origin.to_owned());
         if !self.current.values().any(|current| current == &visit) {
-            *self.revisions.entry(profile.to_owned()).or_default() += 1;
             self.revoke_checked(profile, origin);
             self.recent.remove(&visit);
         }

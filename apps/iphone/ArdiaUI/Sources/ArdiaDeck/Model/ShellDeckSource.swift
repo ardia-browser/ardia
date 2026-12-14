@@ -56,8 +56,6 @@ public final class ShellDeckSource: DeckSource {
     )
   }
 
-  public func lastClosedCount() -> Int { closedGroups.last?.count ?? 0 }
-
   public func currentID(for id: String) -> String {
     var current = id
     var hops = 0
@@ -82,11 +80,6 @@ public final class ShellDeckSource: DeckSource {
 
   public func setPinned(_ tabID: String, _ isPinned: Bool) {
     if isPinned { pinned.insert(tabID) } else { pinned.remove(tabID) }
-  }
-
-  public func replaceSpaces(_ spaces: [DeckSpace], current: String?) {
-    self.spaces = spaces
-    currentSpaceId = current ?? spaces.first?.id
   }
 
   private func deckTab(_ tab: CoreTab) -> DeckTab {

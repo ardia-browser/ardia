@@ -25,6 +25,7 @@
 uniffi::setup_scaffolding!("ardia_mobile");
 
 mod appearance;
+mod browsing;
 mod cancel;
 mod content_rules;
 mod core;
@@ -35,6 +36,7 @@ mod library;
 mod logging;
 mod omnibox;
 mod remote;
+mod site_searches;
 mod sync;
 mod sync_remote;
 mod ux;
@@ -53,6 +55,10 @@ pub use crate::appearance::{
     StoredStop, StoredTheme, ThemeDrawing, ThemeEdit, edit_theme, own_theme, preset_theme,
     read_theme, space_theme, starting_theme, theme_texture_tile, with_preset_theme,
 };
+pub use crate::browsing::{
+    AdaptiveDarkChoice, AdaptiveDarkSite, HiddenElements, LinkRule, LinkRuleCondition, ReadingList,
+    link_rule_problem, match_air_traffic_rule,
+};
 pub use crate::cancel::CancelToken;
 pub use crate::content_rules::{
     ContentRuleChunk, ContentRules, FilterListInput, FilterListProblem, FilterListSource,
@@ -70,6 +76,7 @@ pub use crate::omnibox::{
     CustomEngine, EngineInfo, InputKind, Omnibox, RemoteSite, RemoteSuggestions, SearchConfig,
     SuggestOptions, SuggestResult, Suggestion,
 };
+pub use crate::site_searches::{SearchScopeInfo, SearchScopeKind, SiteSearchInfo, SiteSearchSave};
 pub use crate::sync::{
     CachedSyncView, LocalStore, LocalStoreError, SyncAttention, SyncCycle, SyncFolder,
     SyncFolderError, SyncSearch, SyncSession, SyncSnapshot, SyncStart, SyncStarted, SyncView,
@@ -78,12 +85,14 @@ pub use crate::sync::{
 };
 pub use crate::ux::{
     BarFoldInput, BarFoldPolicy, BarGestureKind, BarPresentation, BarSurfaceState, DeckPullSample,
-    PagerConfig, PagerLanding, PagerSample, ScrollDirection, ScrollOfferInput, ScrollOfferResult,
-    ScrollTrackerState, bar_gesture_intent, bar_presentation, deck_pull_lands, deck_pull_speed,
-    deck_pull_travel_for_shrink, deck_pull_update, pager_default_config, pager_drag, pager_end,
-    pager_rubber_band, pager_sample, scroll_tracker_drag, scroll_tracker_initial,
-    scroll_tracker_move_anchor, scroll_tracker_offer, scroll_tracker_release, scroll_tracker_reset,
-    scroll_tracker_resized, scroll_tracker_snap_to, scroll_tracker_touch,
+    DeckTuckPose, PagerConfig, PagerLanding, PagerSample, ScrollDirection, ScrollOfferInput,
+    ScrollOfferResult, ScrollTrackerState, bar_gesture_intent, bar_presentation,
+    deck_pull_bar_ghosts, deck_pull_bar_glyphs, deck_pull_bar_shift, deck_pull_clears_bar,
+    deck_pull_lands, deck_pull_speed, deck_pull_travel_for_shrink, deck_pull_tuck,
+    deck_pull_update, pager_default_config, pager_drag, pager_end, pager_rubber_band, pager_sample,
+    scroll_tracker_drag, scroll_tracker_initial, scroll_tracker_move_anchor, scroll_tracker_offer,
+    scroll_tracker_release, scroll_tracker_reset, scroll_tracker_resized, scroll_tracker_snap_to,
+    scroll_tracker_touch,
 };
 
 pub(crate) const MOST_PHRASE_INPUT: usize = 4096;
@@ -170,6 +179,8 @@ pub fn phrase_check(words: Vec<String>) -> PhraseCheck {
 
 #[cfg(test)]
 mod bench_tests;
+#[cfg(test)]
+mod browsing_tests;
 #[cfg(test)]
 mod delivery_tests;
 #[cfg(test)]

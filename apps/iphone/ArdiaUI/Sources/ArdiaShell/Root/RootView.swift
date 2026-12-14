@@ -29,6 +29,10 @@ public struct RootView: View {
         surface
           .zIndex(0)
       }
+      if !model.shell.isOnboarding {
+        features.miniPlayer()
+          .zIndex(0.5)
+      }
       if model.shell.search != nil && !model.shell.isOnboarding {
         features.search()
           .transition(.identity)
@@ -91,13 +95,13 @@ public struct RootView: View {
       model.protectedDataWillBecomeUnavailable()
     }
     #endif
-    .task {
-      if !restored {
-        model.restore(ShellRestoration.decode(storedShell))
-        restored = true
-      }
-      await model.listen()
+    .onAppear {
+      guard !restored else { return }
+      model.restore(ShellRestoration.decode(storedShell))
+      restored = true
+      model.handle(.resync)
     }
+    .task { await model.listen() }
   }
 
   private var isDeckMoving: Bool {

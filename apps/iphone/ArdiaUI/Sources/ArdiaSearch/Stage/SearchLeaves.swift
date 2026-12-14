@@ -3,7 +3,7 @@ import ArdiaShell
 import SwiftUI
 
 struct SearchPinActions {
-  var open: (String) -> Void
+  var open: (PinnedLink) -> Void
   var copyLink: (String) -> Void
   var share: (String) -> Void
 }
@@ -14,6 +14,7 @@ struct SearchCompanion: View {
   let menusLive: Bool
   let width: CGFloat
   let fontScale: CGFloat
+  var opensDownward = false
   let rowActions: SearchRowActions
   let pinActions: SearchPinActions
   let close: () -> Void
@@ -23,7 +24,7 @@ struct SearchCompanion: View {
       if query.showsIncognitoCaption {
         Text("You’re browsing Incognito")
           .font(.system(size: 16, weight: .medium))
-          .foregroundStyle(Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.5))
+          .foregroundStyle(IncognitoColors.caption.color)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .transition(.opacity)
       }
@@ -44,9 +45,9 @@ struct SearchCompanion: View {
           rows
         }
       }
-      .defaultScrollAnchor(.bottom, for: .alignment)
-      .defaultScrollAnchor(.bottom, for: .initialOffset)
-      .defaultScrollAnchor(.bottom, for: .sizeChanges)
+      .defaultScrollAnchor(opensDownward ? .top : .bottom, for: .alignment)
+      .defaultScrollAnchor(opensDownward ? .top : .bottom, for: .initialOffset)
+      .defaultScrollAnchor(opensDownward ? .top : .bottom, for: .sizeChanges)
       .scrollBounceBehavior(.basedOnSize)
       .scrollDismissesKeyboard(.never)
       .scrollIndicators(.hidden)
@@ -62,7 +63,8 @@ struct SearchCompanion: View {
     let highlighted = query.highlighted
     let incognito = query.incognito
     let wraps = fontScale > LargeTextThreshold.wrapsSearchRows
-    let ordered = Array(query.rows.enumerated()).reversed()
+    let enumerated = Array(query.rows.enumerated())
+    let ordered = opensDownward ? enumerated : enumerated.reversed()
     return VStack(spacing: 0) {
       ForEach(Array(ordered), id: \.element.id) { index, row in
         SearchRowView(
@@ -145,7 +147,7 @@ struct SearchFieldContent: View {
         }
       }
       .labelStyle(.iconOnly)
-      .buttonStyle(.plain)
+      .buttonStyle(.ardiaGlyphOnGlass)
       IncognitoToggle(isOn: query.incognito, showsWord: fontScale <= LargeTextThreshold.hidesVoiceButton, toggle: controls.toggleIncognito)
     }
     .animation(Motion.fade, value: query.text.isEmpty)

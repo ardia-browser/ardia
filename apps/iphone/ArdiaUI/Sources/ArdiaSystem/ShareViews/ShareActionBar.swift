@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
 
   struct ShareActionBar: View {
@@ -69,14 +70,17 @@
       }
     }
 
-    private var tint: Color? {
+    private var ink: SpaceSwatch.Ink? {
       guard model.status != .notPaired, let space = model.space else { return nil }
-      return SpaceSwatch.color(for: space.color)
+      return SpaceSwatch.ink(for: space.color)
+    }
+
+    private var tint: Color? {
+      ink.map { RGBA($0.fill).color }
     }
 
     private var labelColor: Color {
-      guard model.status != .notPaired, let space = model.space else { return .white }
-      return SpaceSwatch.label(for: space.color)
+      ink.map { RGBA($0.label).color } ?? .white
     }
 
     private func act() async {

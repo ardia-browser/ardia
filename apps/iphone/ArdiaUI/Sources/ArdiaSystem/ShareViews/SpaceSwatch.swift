@@ -17,11 +17,24 @@ public nonisolated enum SpaceSwatch {
     Color(systemHex: hex(for: name))
   }
 
-  public static func labelIsDark(for name: String?) -> Bool {
-    RGB(hex: hex(for: name)).contrast(with: RGB(hex: 0xFFFFFF)) < 3
+  public struct Ink: Equatable, Sendable {
+    public let fill: RGB
+    public let label: RGB
   }
 
+  public static let darkLabel = RGB(hex: 0x1C1C1E)
+  public static let minimumContrast = 4.5
+
   public static func label(for name: String?) -> Color {
-    labelIsDark(for: name) ? Color(systemHex: 0x1C1C1E) : .white
+    RGBA(ink(for: name).label).color
+  }
+
+  public static func ink(for name: String?) -> Ink {
+    let swatch = RGB(hex: hex(for: name))
+    for step in 0...5 {
+      let fill = swatch.mixed(with: .black, amount: Double(step) * 0.05)
+      if fill.contrast(with: .white) >= minimumContrast { return Ink(fill: fill, label: .white) }
+    }
+    return Ink(fill: swatch, label: darkLabel)
   }
 }

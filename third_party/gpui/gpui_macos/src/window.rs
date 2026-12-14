@@ -1715,9 +1715,7 @@ impl MacWindow {
                     .as_ref()
                     .map(|frames| frames.demand.clone())
                     .unwrap_or_else(|| {
-                        Rc::new(crate::display_link::FrameDemand::for_capture(
-                            films_while_hidden,
-                        ))
+                        Rc::new(crate::display_link::FrameDemand::for_capture(true))
                     }),
                 frame_source: match &metal_frames {
                     Some(metal_frames) => FrameSource::Metal(metal_frames.clone()),

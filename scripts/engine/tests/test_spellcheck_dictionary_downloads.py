@@ -17,13 +17,19 @@ spec.loader.exec_module(checker)
 
 HARNESS = pathlib.Path(__file__).resolve().parent / "spellcheck_dictionary"
 HELPER = "components/helium_services/helium_services_helpers.cc"
+SERVICE = "chrome/browser/spellchecker/spellcheck_service.cc"
 SPELLCHECK_PATCH = "chromium-spellcheck-dictionary-downloads.patch"
-FUNCTIONS = (
+HELPER_FUNCTIONS = (
     "GURL GetDummyURL(",
     "bool ShouldAccessServices(",
     "bool ShouldAccessDictionaryService(",
     "GURL GetSpellcheckURL(",
 )
+SERVICE_FUNCTIONS = (
+    "SpellcheckService::~SpellcheckService(",
+    "void SpellcheckService::LoadDictionaries(",
+)
+DEFERRED_HELPER_HEADER = "absl::flat_hash_set<const SpellcheckService*>&"
 WARNINGS = ["-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-unused-parameter"]
 SANITIZERS = ["-g", "-O2", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
 
@@ -32,23 +38,57 @@ def compiler():
     return shutil.which("clang++") or shutil.which("g++")
 
 
-def extract_functions(source):
+def extract_functions(source, signatures, label, optional_prefix=None):
     functions, found, body = [], set(), None
-    for line in source.splitlines():
+    lines = source.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
         if body is None:
-            signature = next((name for name in FUNCTIONS if line.startswith(name)), None)
+            if optional_prefix and line == optional_prefix:
+                body = [line]
+                index += 1
+                continue
+            signature = next((name for name in signatures if line.startswith(name)), None)
             if signature:
                 found.add(signature)
                 body = [line]
+            index += 1
             continue
         body.append(line)
         if line == "}":
             functions.append("\n".join(body))
             body = None
-    missing = [name for name in FUNCTIONS if name not in found]
+        index += 1
+    missing = [name for name in signatures if name not in found]
     if missing or body is not None:
-        raise AssertionError(f"{HELPER}: can't find whole functions {missing or [body[0]]}")
+        raise AssertionError(f"{label}: can't find whole functions {missing or [body[0]]}")
     return "\n\n".join(functions) + "\n"
+
+
+def extract_enable_observer(source):
+    lines = source.splitlines()
+    for index in range(len(lines) - 1):
+        if lines[index] == "  pref_change_registrar_.Add(" and lines[index + 1].strip() == "spellcheck::prefs::kSpellCheckEnable,":
+            block = [lines[index]]
+            depth = lines[index].count("(") - lines[index].count(")")
+            cursor = index + 1
+            while cursor < len(lines) and depth > 0:
+                block.append(lines[cursor])
+                depth += lines[cursor].count("(") - lines[cursor].count(")")
+                cursor += 1
+            if depth != 0:
+                raise AssertionError(f"{SERVICE}: unbalanced pref_change_registrar_.Add for kSpellCheckEnable")
+            return "void SpellcheckService::RegisterEnableObserverForTest() {\n" + "\n".join(block) + "\n}\n"
+    raise AssertionError(f"{SERVICE}: can't find kSpellCheckEnable pref_change_registrar_.Add")
+
+
+def extract_service_units(source):
+    return (
+        extract_functions(source, SERVICE_FUNCTIONS, SERVICE, optional_prefix=DEFERRED_HELPER_HEADER)
+        + "\n"
+        + extract_enable_observer(source)
+    )
 
 
 def read_member(tarball, path):
@@ -78,35 +118,37 @@ def patch_for_file(patch_path, rel_path, scratch, index):
     return out
 
 
-def helper_versions(platform, scratch):
+def patched_file_versions(platform, rel_path, scratch):
     ident = series_base.identity(platform)
     row = series_base.find_row(ident)
     if row is None:
         raise AssertionError(checker.stale_message(ident))
     tarball = checker.fetch(row, series_base.default_cache(), checker.DEFAULT_REPO)
-    tree = scratch / platform
-    (tree / HELPER).parent.mkdir(parents=True)
-    (tree / HELPER).write_bytes(read_member(tarball, HELPER))
+    tree = scratch / f"{platform}-{rel_path.replace('/', '_')}"
+    (tree / rel_path).parent.mkdir(parents=True)
+    (tree / rel_path).write_bytes(read_member(tarball, rel_path))
     steps = series_base.load_series().read_series(platform)
-    touching = [step for step in steps if HELPER in (path for path, _ in step.paths())]
+    touching = [step for step in steps if rel_path in (path for path, _ in step.paths())]
     before = None
     for index, step in enumerate(touching):
         if step.kind != "chromium":
-            raise AssertionError(f"{step.name} writes {HELPER} as a layer; this test reads only patches")
+            raise AssertionError(f"{step.name} writes {rel_path} as a layer; this test reads only patches")
         if step.name == SPELLCHECK_PATCH:
-            before = (tree / HELPER).read_text()
-        scoped = patch_for_file(step.patch, HELPER, scratch, index)
+            before = (tree / rel_path).read_text()
+        scoped = patch_for_file(step.patch, rel_path, scratch, index)
         problems, offsets = checker.apply_strict(str(scoped), str(tree))
         if problems or (step.name == SPELLCHECK_PATCH and offsets):
             raise AssertionError(f"{step.name} doesn't apply cleanly to {platform}'s base: {problems or offsets}")
-    return before, (tree / HELPER).read_text(), [step.name for step in touching]
+    return before, (tree / rel_path).read_text(), [step.name for step in touching]
 
 
-def build_and_run(test, before, after, directory):
+def build_and_run(test, before_helper, after_helper, before_service, after_service, directory):
     generated = directory / "generated"
     generated.mkdir()
-    (generated / "before.inc").write_text(extract_functions(before))
-    (generated / "after.inc").write_text(extract_functions(after))
+    (generated / "before.inc").write_text(extract_functions(before_helper, HELPER_FUNCTIONS, HELPER))
+    (generated / "after.inc").write_text(extract_functions(after_helper, HELPER_FUNCTIONS, HELPER))
+    (generated / "service_before.inc").write_text(extract_service_units(before_service))
+    (generated / "service_after.inc").write_text(extract_service_units(after_service))
     executable = directory / "spellcheck_dictionary"
     compiled = subprocess.run(
         [compiler(), "-std=c++20", *WARNINGS, *SANITIZERS, "-I", str(HARNESS), "-I", str(generated),
@@ -129,18 +171,22 @@ class SpellcheckDictionaryDownloadTests(unittest.TestCase):
         self.assertIn(SPELLCHECK_PATCH, win_steps)
         self.assertNotIn(SPELLCHECK_PATCH, mac_steps)
 
-    def test_spellcheck_url_resolves_only_when_enabled_and_fails_on_revert(self):
+    def test_spellcheck_url_and_reenable_reload_fail_on_revert(self):
         if compiler() is None:
             self.fail("clang++ or g++ is required to build the spellcheck dictionary harness")
         with tempfile.TemporaryDirectory(prefix="ardia-spellcheck-dict-") as scratch:
             scratch = pathlib.Path(scratch)
-            before, after, touching = helper_versions("linux", scratch)
-            self.assertIn(SPELLCHECK_PATCH, touching)
-            self.assertIsNotNone(before)
-            self.assertNotEqual(before, after)
+            before_helper, after_helper, helper_touching = patched_file_versions("linux", HELPER, scratch)
+            before_service, after_service, service_touching = patched_file_versions("linux", SERVICE, scratch)
+            self.assertIn(SPELLCHECK_PATCH, helper_touching)
+            self.assertIn(SPELLCHECK_PATCH, service_touching)
+            self.assertIsNotNone(before_helper)
+            self.assertIsNotNone(before_service)
+            self.assertNotEqual(before_helper, after_helper)
+            self.assertNotEqual(before_service, after_service)
             build_dir = scratch / "build"
             build_dir.mkdir()
-            build_and_run(self, before, after, build_dir)
+            build_and_run(self, before_helper, after_helper, before_service, after_service, build_dir)
 
 
 if __name__ == "__main__":

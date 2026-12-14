@@ -5,7 +5,10 @@ Helium routes Hunspell .bdic dictionary downloads through helium::GetSpellcheckU
 Ardia keeps Helium services disabled for good (chromium-helium-branding.patch), so every dictionary URL became the
 unresolvable services-disabled.qjz9zk placeholder and spell check downloads always failed on Linux and for
 non-OS-dictionary languages on Windows. Gate dictionary downloads on Chromium's browser.enable_spellchecking pref
-instead and fetch dictionaries from Chromium's own redirector.gvt1.com/edgedl/chrome/dict/ server. Linux and
+instead and fetch dictionaries from Chromium's own redirector.gvt1.com/edgedl/chrome/dict/ server. Defer Hunspell
+dictionary loading while browser.enable_spellchecking is false and load or retry missing dictionaries when
+browser.enable_spellchecking is enabled so re-enabling spell check with an unchanged language list downloads
+dictionaries cleanly instead of exhausting Chromium's single download attempt against the dummy URL. Linux and
 Windows only (macOS uses AppKit).
 
 --- a/components/helium_services/helium_services_helpers.cc
@@ -32,3 +35,83 @@ Windows only (macOS uses AppKit).
  }
  
  GURL GetBrowserUpdateURL(const PrefService& prefs) {
+--- a/chrome/browser/spellchecker/spellcheck_service.cc
++++ b/chrome/browser/spellchecker/spellcheck_service.cc
+@@ -78,6 +78,13 @@
+   return profiles::IsRegularUserProfile(Profile::FromBrowserContext(context));
+ }
+ 
++absl::flat_hash_set<const SpellcheckService*>&
++DeferredDictionaryLoadServices() {
++  static base::NoDestructor<absl::flat_hash_set<const SpellcheckService*>>
++      services;
++  return *services;
++}
++
+ }  // namespace
+ 
+ // TODO(rlp): I do not like globals, but keeping these for now during
+@@ -189,8 +196,27 @@
+                           base::Unretained(this)));
+   pref_change_registrar_.Add(
+       spellcheck::prefs::kSpellCheckEnable,
+-      base::BindRepeating(&SpellcheckService::InitForAllRenderers,
+-                          base::Unretained(this)));
++      base::BindRepeating(
++          [](SpellcheckService* service) {
++            if (service->pref_change_registrar_.prefs()->GetBoolean(
++                    spellcheck::prefs::kSpellCheckEnable)) {
++              const bool deferred_load =
++                  DeferredDictionaryLoadServices().erase(service) > 0;
++              for (const auto& dictionary : service->hunspell_dictionaries_) {
++                if (dictionary->IsReady() ||
++                    dictionary->IsDownloadInProgress()) {
++                  continue;
++                }
++                if (dictionary->IsDownloadFailure()) {
++                  dictionary->RetryDownloadDictionary(service->context_.get());
++                } else if (deferred_load) {
++                  dictionary->Load();
++                }
++              }
++            }
++            service->InitForAllRenderers();
++          },
++          base::Unretained(this)));
+ 
+   custom_dictionary_ =
+       std::make_unique<SpellcheckCustomDictionary>(context_->GetPath());
+@@ -238,6 +264,7 @@
+ }
+ 
+ SpellcheckService::~SpellcheckService() {
++  DeferredDictionaryLoadServices().erase(this);
+   // Remove pref observers
+   pref_change_registrar_.RemoveAll();
+ }
+@@ -579,6 +606,8 @@
+     dictionaries.insert(dictionary_value.GetString());
+   }
+ 
++  const bool spellcheck_enabled =
++      prefs->GetBoolean(spellcheck::prefs::kSpellCheckEnable);
+   for (const std::string& dictionary : dictionaries) {
+     // The spellcheck language passed to platform APIs may differ from the
+     // accept language.
+@@ -599,8 +628,15 @@
+         std::make_unique<SpellcheckHunspellDictionary>(
+             dictionary, platform_spellcheck_language, context_, this));
+     hunspell_dictionaries_.back()->AddObserver(this);
+-    hunspell_dictionaries_.back()->Load();
++    if (spellcheck_enabled) {
++      hunspell_dictionaries_.back()->Load();
++    }
+   }
++  if (spellcheck_enabled || hunspell_dictionaries_.empty()) {
++    DeferredDictionaryLoadServices().erase(this);
++  } else {
++    DeferredDictionaryLoadServices().insert(this);
++  }
+ 
+ #if BUILDFLAG(IS_WIN)
+   if (RecordSpellingConfigurationMetrics(context_)) {

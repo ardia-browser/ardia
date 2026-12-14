@@ -2,13 +2,64 @@
 #define ARDIA_SPELLCHECK_DICTIONARY_PRELUDE_H_
 
 #include <cstdlib>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
 #include <variant>
+#include <vector>
+
+#define BUILDFLAG(flag) 0
+#define CHECK(cond, ...) \
+  do {                   \
+    if (!(cond)) {       \
+      std::abort();      \
+    }                    \
+  } while (0)
+
+namespace absl {
+template <typename T>
+using flat_hash_set = std::unordered_set<T>;
+}
+
+template <typename T>
+class raw_ptr {
+ public:
+  raw_ptr() = default;
+  raw_ptr(T* ptr) : ptr_(ptr) {}
+  T* get() const { return ptr_; }
+  operator T*() const { return ptr_; }
+  T* operator->() const { return ptr_; }
+  raw_ptr& operator=(T* ptr) {
+    ptr_ = ptr;
+    return *this;
+  }
+
+ private:
+  T* ptr_ = nullptr;
+};
 
 namespace base {
+
+enum class NotFatalUntil { M163 };
+
+template <typename T>
+class NoDestructor {
+ public:
+  template <typename... Args>
+  explicit NoDestructor(Args&&... args) : value_(std::forward<Args>(args)...) {}
+  T& operator*() { return value_; }
+  T* operator->() { return &value_; }
+
+ private:
+  T value_;
+};
 
 class Value {
  public:
@@ -41,6 +92,18 @@ class Value {
  private:
   std::variant<std::monostate, bool, int, std::string> data_;
 };
+
+using ListValue = std::vector<Value>;
+
+template <typename T>
+T* Unretained(T* ptr) {
+  return ptr;
+}
+
+template <typename F, typename T>
+std::function<void()> BindRepeating(F fn, T* obj) {
+  return [fn, obj]() { std::invoke(fn, obj); };
+}
 
 }
 
@@ -94,7 +157,13 @@ class PrefService {
   };
 
   void SetBoolean(std::string path, bool value) {
-    prefs_.insert_or_assign(std::move(path), Preference(base::Value(value)));
+    const auto existing = prefs_.find(path);
+    const bool changed = existing == prefs_.end() ||
+                         existing->second.GetValue()->GetIfBool() != value;
+    prefs_.insert_or_assign(path, Preference(base::Value(value)));
+    if (changed) {
+      Notify(path);
+    }
   }
 
   void SetInt(std::string path, int value) {
@@ -104,6 +173,16 @@ class PrefService {
   void SetString(std::string path, std::string value) {
     prefs_.insert_or_assign(std::move(path),
                             Preference(base::Value(std::move(value))));
+  }
+
+  void SetList(std::string path, std::vector<std::string> items) {
+    base::ListValue list;
+    list.reserve(items.size());
+    for (std::string& item : items) {
+      list.emplace_back(std::move(item));
+    }
+    lists_.insert_or_assign(path, std::move(list));
+    Notify(path);
   }
 
   const Preference* FindPreference(std::string_view path) const {
@@ -121,9 +200,103 @@ class PrefService {
     return pref ? pref->GetValue()->GetString() : std::string();
   }
 
+  const base::ListValue& GetList(std::string_view path) const {
+    static const base::ListValue empty;
+    const auto it = lists_.find(std::string(path));
+    return it == lists_.end() ? empty : it->second;
+  }
+
+  void AddObserver(const std::string& path,
+                   const void* owner,
+                   std::function<void()> callback) {
+    observers_[path].push_back({owner, std::move(callback)});
+  }
+
+  void RemoveObserversFor(const void* owner) {
+    for (auto& [path, entries] : observers_) {
+      std::erase_if(entries,
+                    [owner](const ObserverEntry& entry) {
+                      return entry.owner == owner;
+                    });
+    }
+  }
+
  private:
+  struct ObserverEntry {
+    const void* owner;
+    std::function<void()> callback;
+  };
+
+  void Notify(const std::string& path) {
+    const auto it = observers_.find(path);
+    if (it == observers_.end()) {
+      return;
+    }
+    std::vector<std::function<void()>> callbacks;
+    callbacks.reserve(it->second.size());
+    for (const ObserverEntry& entry : it->second) {
+      callbacks.push_back(entry.callback);
+    }
+    for (const auto& callback : callbacks) {
+      callback();
+    }
+  }
+
   std::map<std::string, Preference> prefs_;
+  std::map<std::string, base::ListValue> lists_;
+  std::map<std::string, std::vector<ObserverEntry>> observers_;
 };
+
+class PrefChangeRegistrar {
+ public:
+  void Init(PrefService* prefs) { prefs_ = prefs; }
+
+  void Add(std::string_view path, std::function<void()> callback) {
+    prefs_->AddObserver(std::string(path), this, std::move(callback));
+  }
+
+  void RemoveAll() {
+    if (prefs_) {
+      prefs_->RemoveObserversFor(this);
+    }
+  }
+
+  PrefService* prefs() const { return prefs_; }
+
+ private:
+  PrefService* prefs_ = nullptr;
+};
+
+namespace content {
+
+struct BrowserContext {
+  PrefService* prefs = nullptr;
+  bool online = true;
+  bool defer_disk_check = false;
+  std::set<std::string> disk_files;
+  std::vector<std::string> downloads;
+};
+
+}
+
+namespace user_prefs {
+
+struct UserPrefs {
+  static PrefService* Get(content::BrowserContext* context) {
+    return context ? context->prefs : nullptr;
+  }
+};
+
+}
+
+namespace spellcheck::prefs {
+inline constexpr char kSpellCheckEnable[] = "browser.enable_spellchecking";
+inline constexpr char kSpellCheckDictionaries[] = "spellcheck.dictionaries";
+inline constexpr char kSpellCheckForcedDictionaries[] =
+    "spellcheck.forced_dictionaries";
+inline constexpr char kSpellCheckBlocklistedDictionaries[] =
+    "spellcheck.blocklisted_dictionaries";
+}
 
 namespace prefs {
 inline constexpr char kHeliumServicesEnabled[] = "helium.services.enabled";

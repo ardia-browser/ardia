@@ -16,9 +16,12 @@ use futures::future::{LocalBoxFuture, Shared, WeakShared};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+mod chromium_proof;
+
 use super::site_sync::WebKitStoreBinding;
 use super::telemetry::{self, SiteDataCarry, SiteDataChromiumWrites, SiteDataSkip};
 use crate::coordinator::AppCoordinator;
+use chromium_proof::{ChromiumDeletionProof, filter_chromium_cookie_writes, restore_base_key};
 
 type ChromiumWritten = (u64, u64, u64, HashSet<String>, u64, u64);
 
@@ -569,19 +572,6 @@ thread_local! {
     static WEBKIT_READ_FIXTURE: std::cell::RefCell<Option<WebKitReadFixture>> = const { std::cell::RefCell::new(None) };
 }
 
-struct ChromiumDeletionProof {
-    read: WebKitReadGrants,
-    observed: HashMap<String, Arc<HashMap<String, u64>>>,
-}
-
-fn restore_base_key(before: &Base, merged: &mut Base, key: &str) {
-    if let Some(value) = before.get(key) {
-        merged.insert(key.to_owned(), value.clone());
-    } else {
-        merged.remove(key);
-    }
-}
-
 struct CarryWrite {
     webkit_restore: Option<(u64, Vec<String>)>,
     chromium_deletions: Option<ChromiumDeletionProof>,
@@ -1064,54 +1054,17 @@ impl AppCoordinator {
         if let Some(proof) = chromium_deletions
             && (!remove.is_empty() || !set.is_empty())
         {
-            let current = self.webkit_origins_with_checked_data(profile);
-            let observed = self.observed_cookie_deletions(profile, epoch, cookie_base, &current);
-            let hosts: Vec<_> = proof
-                .read
-                .cookies
-                .iter()
-                .filter(|(origin, grant)| current.get(*origin) == Some(*grant))
-                .map(|(origin, _)| host_of_origin(origin))
-                .collect();
-            let authorized = |key: &str| {
-                hosts
-                    .iter()
-                    .any(|host| cookie_reaches_host(domain_of_key(key), host))
-            };
-            let mut rejected = HashSet::new();
-            cookie_merge.put.retain(|(key, cookie)| {
-                if present
-                    .get(key)
-                    .is_some_and(|old| old.value != cookie.value)
-                    && !authorized(key)
-                {
-                    restore_base_key(cookie_base, &mut cookie_merge.base, key);
-                    rejected.insert(key.clone());
-                    return false;
-                }
-                true
-            });
-            set.retain(|cookie| !rejected.contains(&cookie_key(cookie)));
-            cookie_merge.drop.retain(|(key, _)| {
-                let observed_authorized = proof
-                    .observed
-                    .get(key)
-                    .zip(observed.get(key))
-                    .is_some_and(|(captured, live)| {
-                        captured.iter().any(|(origin, grant)| {
-                            live.get(origin) == Some(grant)
-                                && current.get(origin) == Some(grant)
-                                && cookie_reaches_host(domain_of_key(key), &host_of_origin(origin))
-                        })
-                    });
-                if !authorized(key) && !observed_authorized {
-                    restore_base_key(cookie_base, &mut cookie_merge.base, key);
-                    rejected.insert(key.clone());
-                    return false;
-                }
-                true
-            });
-            remove.retain(|cookie| !rejected.contains(&cookie_key(cookie)));
+            filter_chromium_cookie_writes(
+                self,
+                profile,
+                epoch,
+                proof,
+                cookie_base,
+                &present,
+                cookie_merge,
+                set,
+                remove,
+            );
         }
         if !set.is_empty() || !remove.is_empty() {
             if !allowed() {

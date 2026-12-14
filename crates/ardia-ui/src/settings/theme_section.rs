@@ -590,7 +590,7 @@ mod tests {
     fn preview_reuses_only_the_same_look_and_appearance() {
         let mut theme = shared::preset_starting_theme(ProfileColor::Green.spec().swatch);
         let light = backdrop_image(&theme, false);
-        assert!(Arc::ptr_eq(&light, &backdrop_image(&theme.clone(), false)));
+        assert!(Arc::ptr_eq(&light, &backdrop_image(&theme, false)));
         let dark = backdrop_image(&theme, true);
         assert!(!Arc::ptr_eq(&light, &dark));
         theme.look.intensity += 0.01;

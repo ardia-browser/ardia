@@ -70,6 +70,8 @@ struct SiteSettingsRootPage: View {
       }
     }
     .settingsChrome(SettingsPage.siteSettings.title)
+    .onChange(of: pageMenu?.facts?.blockersOn) { _, _ in heldBlockers = nil }
+    .onChange(of: services.trustedHosts) { _, _ in heldBlockers = nil }
     .confirmationDialog(revoking?.host ?? "", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), titleVisibility: .visible, presenting: revoking) { row in
       ForEach(row.kinds, id: \.self) { kind in
         Button(String(localized: "Revoke \(SettingsCopy.permissionSummary([kind]))"), role: .destructive) { actions.run(.revoke(host: row.host, kind: kind)) }

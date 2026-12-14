@@ -1339,7 +1339,7 @@ impl ActiveDrag {
     fn place_grid(&mut self, paint: GridPaint, target: &GridTarget, growth: f32) {
         self.aim.tiles = TileGeometry::Grid {
             paint,
-            floor: f32::from(px(target.place.floor())),
+            floor: f32::from(px(sidebar::pinned_to_list())),
             growth,
             target: Rc::new(target.clone()),
         };
@@ -3634,11 +3634,6 @@ pub enum GridPlace {
 }
 
 impl GridPlace {
-    pub fn floor(self) -> f32 {
-        let _ = self;
-        sidebar::pinned_to_list()
-    }
-
     pub fn scrolls(self) -> bool {
         self == GridPlace::Scrolling
     }
@@ -5837,7 +5832,7 @@ pub(super) mod tests {
             );
             s.aim.over_tiles = true;
         });
-        let floor = GridPlace::Scrolling.floor();
+        let floor = sidebar::pinned_to_list();
         let in_gap = at(100., bottom + PIN_ZONE_HYSTERESIS + floor / 2.0);
         assert_eq!(
             grid_hits(window, in_gap, cx),

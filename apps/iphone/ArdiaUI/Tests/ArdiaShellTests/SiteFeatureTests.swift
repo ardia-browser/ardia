@@ -74,6 +74,56 @@ struct PageTranslationTests {
   }
 }
 
+@Suite("Address intake")
+@MainActor
+struct AddressIntakeTests {
+  let core = PreviewCoreServices.demo()
+
+  func route(_ text: String) -> AddressIntake.Route {
+    AddressIntake.route(UntrustedText(text), core: core)
+  }
+
+  @Test(arguments: [
+    "data:text/html,<script>alert(1)</script>",
+    "javascript:alert(document.cookie)",
+    " JavaScript:alert(1)",
+    "blob:https://example.com/0a1b",
+    "file:///etc/passwd",
+    "view-source:https://example.com",
+    "java\u{200B}script:alert(1)",
+    "mailto:someone@example.com",
+    "ardia://settings",
+  ])
+  func `dropped or pasted script, local and app schemes never open`(text: String) {
+    #expect(route(text) == .refused)
+  }
+
+  @Test func `a dropped link opens in place and a wrapped one joins back together`() throws {
+    guard case .load(let url) = route("  https://example.com/a/very/\nlong/path \n") else {
+      Issue.record("expected the link to load")
+      return
+    }
+    #expect(url.url == "https://example.com/a/very/long/path")
+    guard case .load(let bare) = route("apple.com") else {
+      Issue.record("expected a bare domain to load")
+      return
+    }
+    #expect(bare.url == "https://apple.com")
+  }
+
+  @Test func `dropped words become a search that is capped and never empty`() {
+    #expect(route("pasteis de nata\nrecipe") == .search("pasteis de nata recipe"))
+    #expect(route("java\nscript:alert(1)") == .search("java script:alert(1)"))
+    #expect(route(" \n\t ") == .ignored)
+    guard case .search(let query) = route(String(repeating: "word ", count: 20_000)) else {
+      Issue.record("expected a search")
+      return
+    }
+    #expect(query.utf8.count <= AddressIntake.longestQuery)
+    #expect(UntrustedText(String(repeating: "é", count: 40_000)).text.utf8.count <= UntrustedText.longest)
+  }
+}
+
 @Suite("Site store")
 struct SiteStoreTests {
   let defaults: UserDefaults

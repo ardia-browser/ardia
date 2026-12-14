@@ -214,15 +214,18 @@ public final class SearchQuery {
     case .calculator(_, let value):
       return .copy(value)
     case .paste:
-      guard let raw = pasteboard.read() else { return .nothing }
-      let pasted = SearchInput.pasted(raw)
-      guard !pasted.isEmpty else { return .nothing }
-      return open(text: pasted, source: .pasted)
+      return .nothing
     case .browseForMe(let query):
       return .browseForMe(query)
     case .currentPage(let url, _):
       return .fillField(url)
     }
+  }
+
+  public func commitPasted(_ raw: String) -> SearchOutcome {
+    let pasted = SearchInput.pasted(raw)
+    guard !pasted.isEmpty else { return .nothing }
+    return open(text: pasted, source: .pasted)
   }
 
   public func searchURL(for query: String) -> ValidatedUrl? {

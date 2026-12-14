@@ -370,7 +370,7 @@ public struct BrowsingRoot: View {
         guard let url = tab.state.shareableURL else { return }
         model.send(.present(.share(url: url.absoluteString)))
       },
-      pasteAndGo: { pasteAndGo(into: tab) },
+      pasteAndGo: { text in pasteAndGo(text, into: tab) },
       reload: { tab.reload() },
       selectTab: { id in model.selectTab(id: id) },
       closeTab: { model.closeTab(id: core.id) },
@@ -385,18 +385,22 @@ public struct BrowsingRoot: View {
     )
   }
 
-  private func pasteAndGo(into tab: WebTab) {
-    let pasteboard = UIPasteboard.general
-    let text = pasteboard.url?.absoluteString ?? pasteboard.string ?? ""
-    guard !text.isEmpty else { return }
-    do {
-      let validated = try model.core.validateExternalUrl(text, source: .pasted)
-      if let url = NavigationPolicy.pageLink(validated.url) {
-        tab.load(url)
-      }
-    } catch {
-      model.send(.openSearch(SearchSession(anchor: .address, query: String(text.prefix(2048)), incognito: tab.isPrivate)))
+  private func pasteAndGo(_ text: UntrustedText, into tab: WebTab) {
+    switch AddressIntake.route(text, core: model.core) {
+    case .load(let validated):
+      guard let url = NavigationPolicy.pageLink(validated.url) else { return refused() }
+      tab.load(url)
+    case .search(let query):
+      model.send(.openSearch(SearchSession(anchor: .address, query: query, incognito: tab.isPrivate)))
+    case .refused:
+      refused()
+    case .ignored:
+      break
     }
+  }
+
+  private func refused() {
+    model.toasts.show(.refusedAddress())
   }
 
   private func runLaunchScript() async {

@@ -10,7 +10,7 @@ struct SearchQueryTests {
   func makeQuery(
     omnibox: FakeOmnibox = FakeOmnibox(),
     fetcher: FakeFetcher = FakeFetcher(),
-    pasteboard: FakePasteboard = FakePasteboard(offer: nil, content: nil),
+    pasteboard: FakePasteboard = FakePasteboard(offer: nil),
     context: SearchContext = SearchContext(),
     incognito: Bool = false
   ) -> SearchQuery {
@@ -271,7 +271,7 @@ struct SearchQueryTests {
     let idle = OmniboxIdle(recentSearches: (1...8).map { "search \($0)" })
     let query = makeQuery(
       omnibox: FakeOmnibox(idle: idle),
-      pasteboard: FakePasteboard(offer: .link, content: "https://example.com"),
+      pasteboard: FakePasteboard(offer: .link),
       context: SearchContext(currentPage: .init(url: "https://ardia.dev/", title: "Ardia", tabID: "t1"))
     )
     await query.start()
@@ -282,28 +282,27 @@ struct SearchQueryTests {
   }
 
   @Test func `opening search detects a copied link without reading it`() async {
-    let pasteboard = FakePasteboard(offer: .link, content: "https://example.com/page")
+    let pasteboard = FakePasteboard(offer: .link)
     let query = makeQuery(pasteboard: pasteboard)
     await query.start()
     #expect(pasteboard.detections == 1)
-    #expect(pasteboard.reads == 0)
     #expect(query.rows.first?.kind == .paste(.link))
     query.update("a")
     #expect(!query.rows.contains { $0.kind == .paste(.link) })
   }
 
-  @Test func `tapping Paste and Go reads once and opens the link`() async throws {
-    let pasteboard = FakePasteboard(offer: .link, content: "  https://example.com/page \n")
+  @Test func `the copied row never reads the pasteboard and pasted text opens through the gate`() async throws {
+    let pasteboard = FakePasteboard(offer: .link)
     let query = makeQuery(pasteboard: pasteboard)
     await query.start()
     let row = try #require(query.rows.first)
-    guard case .open(let url, let incognito) = query.commit(row) else {
+    #expect(query.commit(row) == .nothing)
+    guard case .open(let url, let incognito) = query.commitPasted("  https://example.com/page \n") else {
       Issue.record("expected the pasted link to open")
       return
     }
     #expect(url.url == "https://example.com/page")
     #expect(!incognito)
-    #expect(pasteboard.reads == 1)
   }
 
   @Test(arguments: [
@@ -315,12 +314,8 @@ struct SearchQueryTests {
     "view-source:https://example.com",
     "java\u{200B}script:alert(1)",
   ])
-  func `pasted script and local schemes never open`(text: String) async throws {
-    let pasteboard = FakePasteboard(offer: .text, content: text)
-    let query = makeQuery(pasteboard: pasteboard)
-    await query.start()
-    let row = try #require(query.rows.first)
-    #expect(query.commit(row) == .refused)
+  func `pasted script and local schemes never open`(text: String) {
+    #expect(makeQuery().commitPasted(text) == .refused)
   }
 
   @Test(arguments: [
@@ -335,13 +330,9 @@ struct SearchQueryTests {
     #expect(query.commitTyped() == .refused)
   }
 
-  @Test func `pasted text is capped before it becomes a search`() async throws {
+  @Test func `pasted text is capped before it becomes a search`() {
     let huge = String(repeating: "a", count: 200_000)
-    let pasteboard = FakePasteboard(offer: .text, content: huge)
-    let query = makeQuery(pasteboard: pasteboard)
-    await query.start()
-    let row = try #require(query.rows.first)
-    guard case .open(let url, _) = query.commit(row) else {
+    guard case .open(let url, _) = makeQuery().commitPasted(huge) else {
       Issue.record("expected a search to open")
       return
     }
@@ -526,8 +517,8 @@ struct SearchRowTests {
   }
 
   @Test func `rows carry the spec copy`() {
-    #expect(SearchRow(id: "p", kind: .paste(.link)).detail == "Link You Copied")
-    #expect(SearchRow(id: "p", kind: .paste(.text)).detail == "Text You Copied")
+    #expect(SearchRow(id: "p", kind: .paste(.link)).title == "Link You Copied")
+    #expect(SearchRow(id: "p", kind: .paste(.text)).title == "Text You Copied")
     #expect(SearchRow(id: "t", kind: .page(url: "https://a.example", title: "A", tabID: "1")).detail == "Switch to Tab")
     #expect(SearchRow(id: "b", kind: .query(text: "!w cats", url: "", bangEngine: "Wikipedia", remembered: false)).detail == "Search Wikipedia")
     #expect(SearchRow(id: "c", kind: .calculator(expression: "2*3", value: "6")).title == "= 6")

@@ -188,23 +188,15 @@ nonisolated final class FakeFetcher: SuggestionFetching {
 
 @MainActor final class FakePasteboard: PasteboardReading {
   let offer: PasteOffer?
-  let content: String?
-  private(set) var reads = 0
   private(set) var detections = 0
 
-  init(offer: PasteOffer?, content: String?) {
+  init(offer: PasteOffer?) {
     self.offer = offer
-    self.content = content
   }
 
   func detect() async -> PasteOffer? {
     detections += 1
     return offer
-  }
-
-  func read() -> String? {
-    reads += 1
-    return content
   }
 }
 

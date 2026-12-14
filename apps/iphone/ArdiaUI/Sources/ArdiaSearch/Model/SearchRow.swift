@@ -30,7 +30,8 @@ nonisolated public struct SearchRow: Hashable, Sendable, Identifiable {
     case .page(let url, let title, _), .macTab(let url, let title, _), .currentPage(let url, let title):
       title.isEmpty ? Self.host(of: url) : title
     case .calculator(_, let value): "= " + value
-    case .paste: "Paste and Go"
+    case .paste(.link): "Link You Copied"
+    case .paste(.text): "Text You Copied"
     case .browseForMe: "Browse for Me"
     }
   }
@@ -40,9 +41,8 @@ nonisolated public struct SearchRow: Hashable, Sendable, Identifiable {
     case .query(_, _, let engine, _): engine.map { "Search " + $0 }
     case .page(_, _, let tabID): tabID == nil ? nil : "Switch to Tab"
     case .calculator(let expression, _): expression
-    case .paste(.link): "Link You Copied"
-    case .paste(.text): "Text You Copied"
     case .browseForMe(let text): text
+    case .paste: nil
     case .macTab, .currentPage: nil
     }
   }

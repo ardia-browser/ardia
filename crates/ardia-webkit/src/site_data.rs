@@ -185,6 +185,13 @@ pub enum SiteReach {
     EveryContainer,
 }
 
+fn cookie_base_expired(fingerprint: &str, now_seconds: f64) -> bool {
+    fingerprint
+        .rsplit_once('|')
+        .and_then(|(_, minute)| minute.parse::<i64>().ok())
+        .is_some_and(|minute| minute as f64 * 60.0 <= now_seconds)
+}
+
 pub fn merge_site_cookies(
     source: &[PageCookie],
     dest: &[PageCookie],
@@ -200,19 +207,35 @@ pub fn merge_site_cookies(
         &dest,
         base,
         cookie_fingerprint,
-        |source, dest| source_wins.decides(source, dest),
+        |source, dest| {
+            (to == PageEngine::Webkit || source.is_some()) && source_wins.decides(source, dest)
+        },
         |source| source_wins.overrides(source),
-        |key| to == PageEngine::Webkit || webkit_drops_count(key),
+        |key| {
+            to == PageEngine::Webkit
+                || (webkit_drops_count(key)
+                    && !base
+                        .get(key)
+                        .is_some_and(|fp| cookie_base_expired(fp, now_seconds)))
+        },
         |key| to == PageEngine::Chromium || webkit_drops_count(key),
     );
     if to == PageEngine::Chromium {
         merged.put.retain(|(key, source)| {
-            dest.get(key).is_none_or(|dest| {
-                source.value != dest.value
-                    || (!source.session
-                        && source.expires > 0.0
-                        && (dest.session || source.expires > dest.expires))
-            })
+            let Some(dest) = dest.get(key) else {
+                return true;
+            };
+            let replace = if source.value != dest.value {
+                webkit_drops_count(key)
+            } else {
+                !source.session
+                    && source.expires > 0.0
+                    && (dest.session || source.expires > dest.expires)
+            };
+            if !replace {
+                merged.base.insert(key.clone(), cookie_fingerprint(dest));
+            }
+            replace
         });
     }
     merged
@@ -269,6 +292,7 @@ pub fn covered_by(domain: &str, domains: &[String]) -> bool {
 pub struct Merged<T> {
     pub put: Vec<(String, T)>,
     pub drop: Vec<(String, T)>,
+    pub divergent: Vec<String>,
     pub base: Base,
     pub conflicts: u64,
     pub held: u64,
@@ -288,6 +312,7 @@ pub fn merge_into<T: Clone>(
     let mut merged = Merged {
         put: Vec::new(),
         drop: Vec::new(),
+        divergent: Vec::new(),
         base: base.clone(),
         conflicts: 0,
         held: 0,
@@ -319,6 +344,9 @@ pub fn merge_into<T: Clone>(
         let restore_dest = s.is_some() && d.is_none() && bf.is_some() && !dest_drops_count(key);
         let overridden = matches!((s, d), (Some(s), Some(_)) if source_overrides(s));
         if !restore_dest && !overridden && sf == bf {
+            if s.is_some() && d.is_some() {
+                merged.divergent.push(key.clone());
+            }
             continue;
         }
         if s.is_none() && !source_drops_count(key) {
@@ -330,6 +358,9 @@ pub fn merge_into<T: Clone>(
         } else if df != bf && sf != bf {
             merged.conflicts += 1;
             if !source_wins(s, d) {
+                if s.is_some() && d.is_some() {
+                    merged.divergent.push(key.clone());
+                }
                 continue;
             }
         }

@@ -61,7 +61,7 @@ struct NavCapsule: View {
         } else {
           titleText
             .font(.subheadline)
-            .lineLimit(1)
+            .lineLimit(titleBelow ? 3 : 1)
             .truncationMode(.tail)
             .transition(.opacity)
         }
@@ -70,7 +70,7 @@ struct NavCapsule: View {
       .padding(.horizontal, Spacing.hairline)
       .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaFilled)
     .foregroundStyle(.primary)
     .accessibilityHint(Text("Edits the search"))
   }

@@ -8,7 +8,6 @@ nonisolated public enum PageMenuLayout {
   public static let spacing: CGFloat = Spacing.small
   public static let sheetCorner: CGFloat = Radius.sheet
   public static let groupCorner: CGFloat = Radius.card
-  public static let tileCorner: CGFloat = Radius.card
   public static let capsuleTopCorner: CGFloat = Radius.concentric(outer: Radius.sheet, inset: Spacing.small)
   static let captionPointSize: CGFloat = 12
   static let characterWidth: CGFloat = 0.55

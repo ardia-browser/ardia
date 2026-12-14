@@ -363,12 +363,13 @@ public final class WebSession {
     }
   }
 
-  func admitsPopup() -> Bool {
-    popupGate.admit(at: ProcessInfo.processInfo.systemUptime)
+  func admitsPopup(from opener: WebTab) -> Bool {
+    guard opener.id == liveTabID else { return false }
+    return popupGate.admit(at: ProcessInfo.processInfo.systemUptime)
   }
 
   func openWindow(from opener: WebTab, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView? {
-    guard let model, opener.id == liveTabID, admitsPopup() else { return nil }
+    guard let model, admitsPopup(from: opener) else { return nil }
     var validated: ValidatedUrl?
     if let url, NavigationPolicy.isWebPage(url) {
       guard let checked = try? model.core.validateExternalUrl(url.absoluteString, source: .page) else { return nil }

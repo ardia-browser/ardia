@@ -906,7 +906,7 @@ extension WebTab: WKUIDelegate {
     case .ignore:
       break
     case .open(let url):
-      guard session?.admitsPopup() == true else { return }
+      guard session?.admitsPopup(from: self) == true else { return }
       session?.openInNewTab(url, from: self, background: false)
     case .ask(let url):
       let document = loginArmed.document
@@ -920,7 +920,7 @@ extension WebTab: WKUIDelegate {
         self.blockedPopups.answered(allowed: true)
         self.session?.allowPopups(from: origin, host: host, isPrivate: self.isPrivate)
         self.webView?.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        if self.session?.admitsPopup() == true { self.session?.openInNewTab(url, from: self, background: false) }
+        if self.session?.admitsPopup(from: self) == true { self.session?.openInNewTab(url, from: self, background: false) }
       })
     }
   }

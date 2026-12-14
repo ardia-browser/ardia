@@ -97,10 +97,16 @@ pub fn add(
         params![element.host],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    if for_host >= MOST_SELECTORS_PER_HOST || total >= MOST_HIDDEN_ELEMENTS {
+    if for_host >= MOST_SELECTORS_PER_HOST {
         return Err(StoreError::TooLarge {
             field: "hidden elements",
             limit: u64::from(MOST_SELECTORS_PER_HOST),
+        });
+    }
+    if total >= MOST_HIDDEN_ELEMENTS {
+        return Err(StoreError::TooLarge {
+            field: "hidden elements",
+            limit: u64::from(MOST_HIDDEN_ELEMENTS),
         });
     }
     tx.prepare_cached(

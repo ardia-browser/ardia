@@ -549,11 +549,13 @@ impl LinkCondition {
             LinkCondition::Equals(text) => {
                 web_address(href).is_some_and(|u| Some(page_of(&u)) == exact_address(text))
             }
-            LinkCondition::Pattern(pattern) if is_wildcard_pattern(pattern) => {
-                wildcard_matches(pattern, href)
-            }
             LinkCondition::Pattern(pattern) => {
-                parse_match_pattern(pattern).is_ok_and(|spec| matches_url(&spec, href))
+                let pattern = pattern.trim();
+                if is_wildcard_pattern(pattern) {
+                    wildcard_matches(pattern, href)
+                } else {
+                    parse_match_pattern(pattern).is_ok_and(|spec| matches_url(&spec, href))
+                }
             }
             LinkCondition::Site(host) => parse_match_pattern(&format!("*://*.{host}/*"))
                 .is_ok_and(|spec| matches_url(&spec, href)),

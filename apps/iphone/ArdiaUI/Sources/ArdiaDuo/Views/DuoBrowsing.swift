@@ -114,23 +114,30 @@ struct DuoBrowsing: View {
   @ViewBuilder
   private func overlay(frame: CGRect, screen: CGSize) -> some View {
     let shown = sidebar.isShown
-    DuoInk.pageDim
-      .frame(width: screen.width, height: screen.height)
-      .contentShape(.rect)
-      .onTapGesture { show(false) }
-      .opacity(shown ? 1 : 0)
-      .allowsHitTesting(shown)
-      .accessibilityElement()
-      .accessibilityLabel("Hide Sidebar")
-      .accessibilityAddTraits(.isButton)
-      .accessibilityAction { show(false) }
-      .accessibilityHidden(!shown)
+    Button {
+      show(false)
+    } label: {
+      DuoInk.pageDim
+        .frame(width: screen.width, height: screen.height)
+        .contentShape(.rect)
+    }
+    .buttonStyle(ScrimDismissStyle())
+    .opacity(shown ? 1 : 0)
+    .allowsHitTesting(shown)
+    .accessibilityLabel("Hide Sidebar")
+    .accessibilityHidden(!shown)
     DuoSidebar(variant: .overlay, close: { show(false) })
       .placed(frame)
       .offset(x: shown || reduceMotion ? 0 : -frame.maxX)
       .opacity(shown ? 1 : 0)
       .allowsHitTesting(shown)
       .accessibilityHidden(!shown)
+  }
+}
+
+private struct ScrimDismissStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
   }
 }
 

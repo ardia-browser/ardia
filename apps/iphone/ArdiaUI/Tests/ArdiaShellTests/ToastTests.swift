@@ -77,10 +77,23 @@ struct ToastTests {
     #expect(Toast(key: "w", title: "W", systemImage: "link", tone: .warning).systemImage == "exclamationmark.triangle.fill")
   }
 
-  @Test func `drag dismisses past 24 pt or a projected 40 pt`() {
-    #expect(ToastCard.dismisses(translation: 25, projected: 0))
-    #expect(ToastCard.dismisses(translation: 0, projected: 41))
-    #expect(!ToastCard.dismisses(translation: 20, projected: 30))
+  @Test func `a bottom toast dismisses downward past 24 pt or a projected 40 pt`() {
+    #expect(ToastCard.dismisses(translation: 25, projected: 0, edge: .bottom))
+    #expect(ToastCard.dismisses(translation: 0, projected: 41, edge: .bottom))
+    #expect(!ToastCard.dismisses(translation: 20, projected: 30, edge: .bottom))
+    #expect(!ToastCard.dismisses(translation: -60, projected: -200, edge: .bottom))
+  }
+
+  @Test func `a top toast dismisses upward and ignores a downward fling`() {
+    #expect(ToastCard.dismisses(translation: -25, projected: 0, edge: .top))
+    #expect(ToastCard.dismisses(translation: 0, projected: -41, edge: .top))
+    #expect(!ToastCard.dismisses(translation: 60, projected: 200, edge: .top))
+  }
+
+  @Test(arguments: [(VerticalEdge.bottom, CGFloat(40)), (.top, -40)])
+  func `the card follows the finger away from its edge and rubber-bands toward it`(edge: VerticalEdge, away: CGFloat) {
+    #expect(ToastCard.follow(translation: away, edge: edge) == away)
+    #expect(ToastCard.follow(translation: -away, edge: edge) == -away * ToastTokens.towardResistance)
   }
 
   let screen = CGSize(width: 402, height: 874)
@@ -90,7 +103,6 @@ struct ToastTests {
     let placement = ToastPlacement.resolve(screen: screen, safeArea: safe, anchor: .barTop(fromBottom: 68), miniPlayerShowing: false, keyboardHeight: 0, keyboardWasUpOnArrival: false)
     #expect(placement.edge == .bottom(76))
     #expect(placement.side == 20)
-    #expect(placement.corner == 26)
   }
 
   @Test func `toast without a bar sits above the safe area and lifts over the mini player`() {

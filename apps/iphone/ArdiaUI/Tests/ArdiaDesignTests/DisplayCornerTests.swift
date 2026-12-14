@@ -81,12 +81,9 @@ struct DisplayCornerTests {
     #expect(Radius.concentric(outer: Radius.sheet, inset: Spacing.page) == 22)
   }
 
-  @Test func `toast corner clamps between 16 and 26 and nests by 12`() {
-    #expect(ToastTokens.corner(displayCorner: 62, sideInset: 38) == 24)
-    #expect(ToastTokens.corner(displayCorner: 0, sideInset: 16) == 16)
-    #expect(ToastTokens.corner(displayCorner: 80, sideInset: 16) == 26)
-    #expect(ToastTokens.innerCorner(24) == 12)
-    #expect(ToastTokens.tileSide == 28)
+  @Test func `a one-line toast is a capsule that still clears the hit target`() {
+    #expect(ToastTokens.corner * 2 == ToastTokens.minHeight)
+    #expect(ToastTokens.minHeight >= HitTarget.minimum)
   }
 
   @Test func `hit targets extend small visuals to 44`() {

@@ -84,26 +84,21 @@ struct GalleryPatterns: View {
 
   private var toast: some View {
     GalleryCard("Toast") {
-      HStack(spacing: ToastTokens.spacing) {
-        Image(systemName: "checkmark")
-          .textRole(.label)
-          .frame(width: ToastTokens.tileSide, height: ToastTokens.tileSide)
-          .background(ToastTokens.neutralTile.style, in: .rect(cornerRadius: ToastTokens.innerCorner(ToastTokens.minimumCorner), style: .continuous))
-        VStack(alignment: .leading, spacing: ToastTokens.textSpacing) {
+      HStack(spacing: ToastTokens.actionSpacing) {
+        HStack(alignment: .firstTextBaseline, spacing: ToastTokens.spacing) {
+          Image(systemName: "checkmark").textRole(.label)
           Text("Sent to MacBook Pro").textRole(.label)
-          Text("Lisbon - Wikipedia").textRole(.caption).foregroundStyle(SemanticColor.supporting.scheme.style)
         }
-        Spacer(minLength: 0)
         Button("Undo") {}
           .buttonStyle(.ardia(.borderless))
+          .padding(.horizontal, ToastTokens.actionPadding)
+          .frame(minHeight: HitTarget.minimum)
       }
-      .padding(ToastTokens.padding)
+      .padding(.leading, ToastTokens.leadingPadding)
+      .padding(.trailing, ToastTokens.actionTrailingPadding)
       .frame(minHeight: ToastTokens.minHeight)
-      .background(ToastTokens.plate.style, in: .rect(cornerRadius: ToastTokens.minimumCorner, style: .continuous))
-      .overlay {
-        RoundedRectangle(cornerRadius: ToastTokens.minimumCorner, style: .continuous)
-          .strokeBorder(ToastTokens.border.style, lineWidth: 1)
-      }
+      .background(ToastTokens.plate.style, in: .capsule)
+      .overlay { Capsule().strokeBorder(ToastTokens.border.style, lineWidth: 1) }
       .shadow(color: ToastTokens.shadow.color, radius: ToastTokens.shadowRadius, y: ToastTokens.shadowY)
     }
   }

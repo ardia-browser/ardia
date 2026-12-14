@@ -10,7 +10,7 @@ use gpui::{
     WindowDecorations, WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError,
     px,
 };
-use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig};
+use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
 use collections::FxHashSet;
 use gpui_util::{ResultExt, maybe};
@@ -21,6 +21,7 @@ use x11rb::{
     errors::ConnectionError,
     properties::{WmHints, WmSizeHints},
     protocol::{
+        randr::ConnectionExt as _,
         sync,
         xinput::{self, ConnectionExt as _},
         xproto::{self, ClientMessageEvent, ConnectionExt, TranslateCoordinatesReply},
@@ -96,6 +97,17 @@ fn query_render_extent(
         width: DevicePixels(reply.width as i32),
         height: DevicePixels(reply.height as i32),
     })
+}
+
+pub(crate) fn present_mode_without_active_monitor(
+    xcb: &XCBConnection,
+    x_window: xproto::Window,
+) -> Option<wgpu::PresentMode> {
+    let monitors = xcb.randr_get_monitors(x_window, true).ok()?.reply().ok()?;
+    monitors
+        .monitors
+        .is_empty()
+        .then_some(wgpu::PresentMode::Immediate)
 }
 
 fn resize_edge_to_moveresize(edge: ResizeEdge) -> u32 {
@@ -809,7 +821,7 @@ impl X11WindowState {
                     // If the window appearance changes, then the renderer will get updated
                     // too
                     transparent: false,
-                    preferred_present_mode: None,
+                    preferred_present_mode: present_mode_without_active_monitor(xcb, x_window),
                 };
                 WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
             };

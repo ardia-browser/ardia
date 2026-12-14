@@ -54,7 +54,8 @@ use x11rb::{
 };
 
 use crate::linux::{
-    X11Window, X11WindowStatePtr, XINPUT_ALL_DEVICE_GROUPS, check_reply, get_reply, xcb_flush,
+    X11Window, X11WindowStatePtr, XINPUT_ALL_DEVICE_GROUPS, check_reply, get_reply,
+    present_mode_without_active_monitor, xcb_flush,
 };
 
 /// An X11 window's composition state, held by `X11WindowState`.
@@ -983,7 +984,8 @@ impl OverlayWindow {
         let config = WgpuSurfaceConfig {
             size,
             transparent: true,
-            preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
+            preferred_present_mode: present_mode_without_active_monitor(xcb, x_window)
+                .or(Some(wgpu::PresentMode::Mailbox)),
         };
         match spare_renderer {
             Some(mut renderer) => {

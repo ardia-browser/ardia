@@ -3522,7 +3522,6 @@ impl Render for TextInput {
         } else {
             (self.style.font_size * 1.3).round()
         };
-        let capturing_selection = self.pointer.drag.selecting();
         let displayed = if self.text.is_empty() {
             placeholder.clone()
         } else {
@@ -3568,8 +3567,8 @@ impl Render for TextInput {
         .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
         .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
         .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-        .on_mouse_move(cx.listener(move |input, event, window, cx| {
-            if !capturing_selection || !input.pointer.drag.selecting() {
+        .on_mouse_move(cx.listener(|input, event, window, cx| {
+            if !input.pointer.drag.selecting() {
                 input.on_mouse_move(event, window, cx);
             }
         }))
@@ -4050,20 +4049,18 @@ impl Element for InputLine {
     ) {
         let field = self.input.read(cx);
         let focused = field.focus.is_focused(window);
-        if field.pointer.drag.selecting() {
-            let input = self.input.clone();
-            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
-                if phase.capture() && input.read(cx).pointer.drag.selecting() {
-                    input.update(cx, |input, _| input.end_selection_drag());
-                }
-            });
-            let input = self.input.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture() && input.read(cx).pointer.drag.selecting() {
-                    input.update(cx, |input, cx| input.on_mouse_move(event, window, cx));
-                }
-            });
-        }
+        let input = self.input.clone();
+        window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+            if phase.capture() && input.read(cx).pointer.drag.selecting() {
+                input.update(cx, |input, _| input.end_selection_drag());
+            }
+        });
+        let input = self.input.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase.capture() && input.read(cx).pointer.drag.selecting() {
+                input.update(cx, |input, cx| input.on_mouse_move(event, window, cx));
+            }
+        });
         if !field.wraps()
             && (focused
                 || field.viewport.swipe != SwipeClaim::Unseen

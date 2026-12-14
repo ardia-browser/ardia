@@ -1375,7 +1375,7 @@ fn clear_dialog(
             .into_any_element()
     };
     let range_rows = dialog.range_open.then(|| {
-        div().absolute().top(px(28.)).left_0().child(
+        let menu = div().absolute().top(px(28.)).left_0().child(
             popover("clear-range-menu", p.glass, RANGE_MIN_WIDTH + 20., &p)
                 .occlude()
                 .children(ClearRange::ALL.iter().map(|range| {
@@ -1397,7 +1397,8 @@ fn clear_dialog(
                         })
                     })
                 })),
-        )
+        );
+        deferred(menu).with_priority(2)
     });
     let card = panel_surface(&p, radius::sheet(), shadow::DIALOG)
         .id("clear-data-dialog")
@@ -1502,8 +1503,10 @@ fn clear_dialog(
         .child(
             dialog_actions(None, None, Vec::<AnyElement>::new(), &p)
                 .child(
-                    PushButton::new("clear-data-cancel", "Cancel", &p)
-                        .on_click(move |_, _, cx| close_clear(&cancel, cx)),
+                    div().debug_selector(|| "clear-data-cancel".into()).child(
+                        PushButton::new("clear-data-cancel", "Cancel", &p)
+                            .on_click(move |_, _, cx| close_clear(&cancel, cx)),
+                    ),
                 )
                 .child(
                     div().debug_selector(|| "clear-data-confirm".into()).child(

@@ -47,7 +47,7 @@
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(.primary)
           .lineLimit(3)
-        if let host = tab.host {
+        if let host = tab.subtitle {
           Text(verbatim: host)
             .font(.caption)
             .foregroundStyle(.secondary)

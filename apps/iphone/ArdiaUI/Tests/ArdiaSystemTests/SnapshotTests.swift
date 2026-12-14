@@ -107,4 +107,23 @@ struct SnapshotTests {
     let older = SnapshotStore.decode(Data(#"{"version":1,"isSyncEnabled":true,"macTabs":[]}"#.utf8))
     #expect(older.recentTabs.isEmpty && older.pinnedSites.isEmpty)
   }
+
+  @Test(arguments: [
+    (SystemTab(title: "Lisbon - Wikipedia", url: "https://en.wikipedia.org/wiki/Lisbon"), "en.wikipedia.org"),
+    (SystemTab(title: "", url: "https://news.ycombinator.com/"), nil),
+    (SystemTab(title: "news.ycombinator.com", url: "https://news.ycombinator.com/"), nil),
+    (SystemTab(title: "Swift.org", url: "https://www.swift.org/"), nil),
+    (SystemTab(title: "Blog - Swift.org", url: "https://www.swift.org/blog/"), "swift.org"),
+  ])
+  func widgetRowsShowTheHostOnlyWhenTheTitleIsNotAlreadyTheHost(tab: SystemTab, subtitle: String?) {
+    #expect(tab.subtitle == subtitle)
+  }
+
+  @Test func tabTilesUseTheSiteLetterAndPinnedSitesUseTheirName() {
+    let wiki = SystemTab(title: "Lisbon - Wikipedia", url: "https://en.wikipedia.org/wiki/Lisbon")
+    #expect(wiki.siteLetter == "W")
+    let mail = SystemTab(title: "Mail", url: "https://mail.example.com/")
+    #expect(mail.nameLetter == "M")
+    #expect(SystemTab(title: "", url: "http://192.168.1.4/").siteLetter.isEmpty)
+  }
 }

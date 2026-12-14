@@ -38,7 +38,7 @@
 
     private func cell(_ site: SystemTab) -> some View {
       VStack(spacing: 4) {
-        SiteTile(tab: site, side: 40)
+        SiteTile(tab: site, side: 40, letter: site.nameLetter)
         Text(verbatim: site.displayTitle)
           .font(.caption2)
           .foregroundStyle(.secondary)

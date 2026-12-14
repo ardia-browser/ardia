@@ -8,15 +8,20 @@
         VStack(spacing: Spacing.medium) {
           HStack(spacing: Spacing.medium) {
             tile(width: 158, height: 158) {
-              SearchWidgetContent(size: .small, showsBackground: true, key: nil)
-            } background: {
-              WidgetBackdrop(color: "plum")
-            }
-            tile(width: 158, height: 158) {
               SearchWidgetContent(size: .small, showsBackground: false, key: nil)
             } background: {
               WidgetPalette.plainBackground
             }
+            tile(width: 158, height: 158) {
+              RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .small, key: nil)
+            } background: {
+              WidgetPalette.plainBackground
+            }
+          }
+          tile(width: 338, height: 158) {
+            SearchWidgetContent(size: .medium, showsBackground: false, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
           }
           tile(width: 338, height: 158) {
             SearchWidgetContent(size: .medium, showsBackground: true, key: nil)
@@ -38,17 +43,10 @@
           } background: {
             WidgetPalette.plainBackground
           }
-          HStack(spacing: Spacing.medium) {
-            tile(width: 158, height: 158) {
-              RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .small, key: nil)
-            } background: {
-              WidgetPalette.plainBackground
-            }
-            tile(width: 158, height: 158) {
-              RecentTabsWidgetContent(snapshot: .empty, size: .small, key: nil)
-            } background: {
-              WidgetPalette.plainBackground
-            }
+          tile(width: 158, height: 158) {
+            RecentTabsWidgetContent(snapshot: .empty, size: .small, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
           }
           tile(width: 338, height: 158) {
             RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .medium, key: nil)

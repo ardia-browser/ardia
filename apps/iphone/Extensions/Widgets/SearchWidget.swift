@@ -12,7 +12,7 @@ nonisolated struct SearchEntry: TimelineEntry {
 
 nonisolated struct SearchProvider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> SearchEntry {
-    SearchEntry(date: .now, showsBackground: true, color: nil, key: nil)
+    SearchEntry(date: .now, showsBackground: false, color: nil, key: nil)
   }
 
   func snapshot(for configuration: SearchWidgetConfiguration, in context: Context) async -> SearchEntry {

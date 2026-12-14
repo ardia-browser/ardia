@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
 
   struct MacTabRow: View {
@@ -7,10 +8,10 @@
     var body: some View {
       HStack(spacing: 10) {
         ZStack {
-          RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.fill.secondary)
-          Text(verbatim: tab.host?.first.map { String($0).uppercased() } ?? "")
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
-            .foregroundStyle(.secondary)
+          RoundedRectangle(cornerRadius: 22 * FaviconSize.cornerShare, style: .continuous).fill(SiteTile.fill(for: tab))
+          Text(verbatim: tab.siteLetter)
+            .font(.system(size: 22 * FaviconSize.letterShare, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
         }
         .frame(width: 22, height: 22)
         .accessibilityHidden(true)
@@ -19,7 +20,7 @@
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.primary)
             .lineLimit(1)
-          if let host = tab.host {
+          if let host = tab.subtitle {
             Text(verbatim: host)
               .font(.caption2)
               .foregroundStyle(.secondary)

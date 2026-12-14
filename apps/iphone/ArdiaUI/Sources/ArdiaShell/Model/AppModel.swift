@@ -48,7 +48,7 @@ public final class AppModel {
   @ObservationIgnored public var pageCommands: (any PageCommands)?
   @ObservationIgnored public var isSyncEnabled: () -> Bool = { false }
   @ObservationIgnored public var canSearchByVoice: () -> Bool = { true }
-  @ObservationIgnored public var restoreArchivedTab: (String) -> Bool = { _ in false }
+  @ObservationIgnored public var restoreArchivedTab: (String) async -> Bool = { _ in false }
   @ObservationIgnored public var airTraffic: AirTrafficStore?
   @ObservationIgnored public var moveTabToSpace: (_ tabID: String, _ spaceID: String) -> Bool = { _, _ in false }
 
@@ -295,11 +295,14 @@ public final class AppModel {
       selectTab(id: id)
       return
     }
-    guard restoreArchivedTab(id) else { return }
-    isIncognito = false
-    send(.dismissAll)
-    refreshTabs()
-    send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
+    let epoch = linkEpoch
+    background.run(named: "ardia.restore") { [weak self] in
+      guard let self, await self.restoreArchivedTab(id), epoch == self.linkEpoch else { return }
+      self.isIncognito = false
+      self.send(.dismissAll)
+      self.refreshTabs()
+      self.send(.showSelectedTab(hasPage: self.tabs.selected?.hasPage == true))
+    }
   }
 
   public func ingestOutbox(then finished: @escaping (OutboxReport) -> Void = { _ in }) {

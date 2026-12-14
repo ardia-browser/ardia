@@ -45,6 +45,27 @@ struct CoreRecoveryTests {
     await runtime.close()
   }
 
+  @Test("A caller that stops waiting for a locked store gets nothing, and the store still opens")
+  func cancelledWaiterLetsGo() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let attempts = Attempts([.protectedDataUnavailable])
+    let (unlock, unlocking) = AsyncStream.makeStream(of: Void.self)
+    let runtime = CoreRuntime(
+      flushDelay: .milliseconds(5), rulesCacheFile: scratch.rulesCache, opener: attempts.opener(), recover: nil,
+      unlocked: { for await _ in unlock { return } })
+    var events = runtime.events().makeAsyncIterator()
+    let opening = Task { await runtime.open(paths: scratch.paths) }
+    #expect(await events.next() == .storageProblem(code: .protectedDataUnavailable))
+    let waiter = Task { await runtime.openedClient() }
+    waiter.cancel()
+    #expect(await waiter.value == nil)
+    unlocking.yield()
+    #expect(await opening.value.phase == .open)
+    #expect(await runtime.openedClient() != nil)
+    await runtime.close()
+  }
+
   @Test("A store from a newer Ardia fails once and tells late listeners why")
   func newerSchemaIsReported() async throws {
     let scratch = try Scratch()

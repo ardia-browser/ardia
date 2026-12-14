@@ -24,7 +24,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   struct State {
     var phase = CorePhase.opening
     var client: CoreClient?
-    var waiters: [CheckedContinuation<CoreClient?, Never>] = []
+    var waiters: [UUID: CheckedContinuation<CoreClient?, Never>] = [:]
     var listeners: [UUID: AsyncStream<ArdiaShell.CoreEvent>.Continuation] = [:]
     var mobileListeners: [UUID: AsyncStream<MobileEvent>.Continuation] = [:]
     var coalescer = EventCoalescer()
@@ -80,17 +80,23 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   public func openedClient() async -> CoreClient? {
     enum Answer { case now(CoreClient?), wait }
-    return await withCheckedContinuation { continuation in
-      let answer = state.withLock { state -> Answer in
-        switch state.phase {
-        case .open: return .now(state.client)
-        case .failed, .closed: return .now(nil)
-        case .opening:
-          state.waiters.append(continuation)
-          return .wait
+    let key = UUID()
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        let answer = state.withLock { state -> Answer in
+          switch state.phase {
+          case .open: return .now(state.client)
+          case .failed, .closed: return .now(nil)
+          case .opening:
+            guard !Task.isCancelled else { return .now(nil) }
+            state.waiters[key] = continuation
+            return .wait
+          }
         }
+        if case .now(let client) = answer { continuation.resume(returning: client) }
       }
-      if case .now(let client) = answer { continuation.resume(returning: client) }
+    } onCancel: {
+      state.withLock { $0.waiters.removeValue(forKey: key) }?.resume(returning: nil)
     }
   }
 
@@ -183,7 +189,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       defer { state.waiters.removeAll() }
       return state.waiters
     }
-    for waiter in waiters { waiter.resume(returning: nil) }
+    for waiter in waiters.values { waiter.resume(returning: nil) }
     if case .storage(let code) = error {
       report(code)
     } else {
@@ -200,7 +206,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
         self.receive(event)
       }
     }
-    let installed = state.withLock { state -> (waiters: [CheckedContinuation<CoreClient?, Never>], listeners: [AsyncStream<ArdiaShell.CoreEvent>.Continuation])? in
+    let installed = state.withLock { state -> (waiters: [UUID: CheckedContinuation<CoreClient?, Never>], listeners: [AsyncStream<ArdiaShell.CoreEvent>.Continuation])? in
       guard state.phase != .closed else { return nil }
       state.client = client
       state.phase = .open
@@ -212,7 +218,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       pump.cancel()
       return false
     }
-    for waiter in installed.waiters { waiter.resume(returning: client) }
+    for waiter in installed.waiters.values { waiter.resume(returning: client) }
     for listener in installed.listeners { listener.yield(.resync) }
     return true
   }
@@ -256,6 +262,9 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   public func events() -> AsyncStream<ArdiaShell.CoreEvent> {
     let (stream, continuation) = AsyncStream.makeStream(of: ArdiaShell.CoreEvent.self, bufferingPolicy: .bufferingNewest(64))
     let key = UUID()
+    continuation.onTermination = { [weak self] _ in
+      self?.state.withLock { _ = $0.listeners.removeValue(forKey: key) }
+    }
     let phase = state.withLock { state -> CorePhase in
       if state.phase != .closed { state.listeners[key] = continuation }
       return state.phase
@@ -263,9 +272,6 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     guard phase != .closed else {
       continuation.finish()
       return stream
-    }
-    continuation.onTermination = { [weak self] _ in
-      self?.state.withLock { _ = $0.listeners.removeValue(forKey: key) }
     }
     if phase == .open { continuation.yield(.resync) }
     if let problem = state.withLock({ $0.problem }) { continuation.yield(.storageProblem(code: problem)) }
@@ -275,17 +281,14 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   func mobileEvents() -> AsyncStream<MobileEvent> {
     let (stream, continuation) = AsyncStream.makeStream(of: MobileEvent.self, bufferingPolicy: .bufferingNewest(64))
     let key = UUID()
+    continuation.onTermination = { [weak self] _ in
+      self?.state.withLock { _ = $0.mobileListeners.removeValue(forKey: key) }
+    }
     let closed = state.withLock { state -> Bool in
       if state.phase != .closed { state.mobileListeners[key] = continuation }
       return state.phase == .closed
     }
-    if closed {
-      continuation.finish()
-    } else {
-      continuation.onTermination = { [weak self] _ in
-        self?.state.withLock { _ = $0.mobileListeners.removeValue(forKey: key) }
-      }
-    }
+    if closed { continuation.finish() }
     return stream
   }
 
@@ -500,10 +503,18 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     list.insert(tab, at: index)
   }
 
+  @discardableResult
+  @concurrent
+  func applyMobileInBackground(_ action: TabAction, nowMs: Int64 = Date().unixMilliseconds) async throws(ArdiaShell.CoreError) -> TabsChange {
+    try applyMobile(action, nowMs: nowMs)
+  }
+
+  @concurrent
   public func ingestOutbox() async throws(ArdiaShell.CoreError) -> UInt32 {
     try await ingestOutboxReport().applied
   }
 
+  @concurrent
   public func ingestOutboxReport() async throws(ArdiaShell.CoreError) -> ArdiaShell.OutboxReport {
     guard let client = await openedClient() else { throw .closed }
     if let shares = state.withLock({ $0.legacySettled ? $0.legacyShares : nil }) {
@@ -553,7 +564,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       }
       return (state.client, state.pump, Array(state.listeners.values), Array(state.mobileListeners.values), state.waiters)
     }
-    for waiter in waiters { waiter.resume(returning: nil) }
+    for waiter in waiters.values { waiter.resume(returning: nil) }
     try? await client?.close()
     pump?.cancel()
     for listener in listeners { listener.finish() }

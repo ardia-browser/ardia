@@ -32,7 +32,7 @@ public nonisolated enum SystemDemo {
 
   public static let snapshot = SystemSnapshot(isSyncEnabled: true, macs: [macBook], spaces: threeSpaces)
   public static let manySnapshot = SystemSnapshot(isSyncEnabled: true, macs: [macBook, studio], spaces: threeSpaces + moreSpaces)
-  public static let spacelessSnapshot = SystemSnapshot(isSyncEnabled: true, macs: [SystemMac(id: "mac-3", name: "Luke’s iMac")])
+  public static let spacelessSnapshot = SystemSnapshot(isSyncEnabled: true, macs: [SystemMac(id: "mac-3", name: "iMac")])
 
   public static let macTabs = SystemSnapshot(
     isSyncEnabled: true,

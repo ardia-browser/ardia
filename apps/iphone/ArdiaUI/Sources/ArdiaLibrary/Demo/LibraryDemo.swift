@@ -96,9 +96,9 @@ public enum LibraryDemo {
           ]),
           SpaceNode(link: links[1]),
         ],
-        devices: [SpaceDevice(id: "mac", name: "Luke’s MacBook Pro", kind: .laptop, links: links + links.prefix(2).map { SpaceLink(id: $0.id + "-b", url: $0.url, title: $0.title, host: $0.host) })]
+        devices: [SpaceDevice(id: "mac", name: "MacBook Pro", kind: .laptop, links: links + links.prefix(2).map { SpaceLink(id: $0.id + "-b", url: $0.url, title: $0.title, host: $0.host) })]
       ),
-      SpacePage(id: "work", name: "Work", symbol: "briefcase", look: SpaceLook(preset: .orange), pinned: [links[4]], devices: [SpaceDevice(id: "mac-w", name: "Luke’s MacBook Pro", kind: .laptop, links: [links[0], links[6]])]),
+      SpacePage(id: "work", name: "Work", symbol: "briefcase", look: SpaceLook(preset: .orange), pinned: [links[4]], devices: [SpaceDevice(id: "mac-w", name: "MacBook Pro", kind: .laptop, links: [links[0], links[6]])]),
       SpacePage(id: "reading", name: "Reading", symbol: "book", look: SpaceLook(preset: .green)),
     ]
     return PreviewLibrarySource(

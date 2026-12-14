@@ -108,8 +108,8 @@ public nonisolated final class PreviewOmnibox: OmniboxServices {
     return OmniboxIdle(
       recentSearches: Array(searches.prefix(limit)),
       macTabs: [
-        OmniboxMacTab(url: "https://www.swift.org/blog/", title: "Blog | Swift.org", device: "Luke’s MacBook Pro"),
-        OmniboxMacTab(url: "https://developer.apple.com/documentation/swiftui", title: "SwiftUI | Apple Developer Documentation", device: "Luke’s MacBook Pro"),
+        OmniboxMacTab(url: "https://www.swift.org/blog/", title: "Blog | Swift.org", device: "MacBook Pro"),
+        OmniboxMacTab(url: "https://developer.apple.com/documentation/swiftui", title: "SwiftUI | Apple Developer Documentation", device: "MacBook Pro"),
       ],
       pins: [
         OmniboxPin(id: "mail", title: "Mail", kind: .link(url: "https://www.icloud.com/mail")),

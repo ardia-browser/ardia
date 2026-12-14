@@ -445,6 +445,7 @@ impl WheelBurst {
             self.last = Some(now);
         } else {
             self.held = false;
+            self.trigger = None;
         }
         streaming
     }

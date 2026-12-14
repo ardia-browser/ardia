@@ -54,6 +54,9 @@ pub struct Pager {
     pages: Option<Pages>,
     index: usize,
     wheel: WheelBurst,
+    wheel_along: f32,
+    wheel_across: f32,
+    wheel_at: Option<Instant>,
     own_switch: Option<ProfileId>,
 }
 
@@ -65,6 +68,9 @@ impl Default for Pager {
             pages: None,
             index: 0,
             wheel: profile_wheel(),
+            wheel_along: 0.0,
+            wheel_across: 0.0,
+            wheel_at: None,
             own_switch: None,
         }
     }
@@ -250,6 +256,20 @@ impl Pager {
         self.own_switch = Some(profile.clone());
     }
 
+    fn sideways(&mut self, dx: f32, dy: f32, now: Instant) -> bool {
+        if self
+            .wheel_at
+            .is_none_or(|at| now.saturating_duration_since(at) > WHEEL_BURST)
+        {
+            self.wheel_along = 0.0;
+            self.wheel_across = 0.0;
+        }
+        self.wheel_at = Some(now);
+        self.wheel_along += dx.abs();
+        self.wheel_across += dy.abs();
+        self.wheel_along > self.wheel_across
+    }
+
     pub fn wheel(
         &mut self,
         dx: f32,
@@ -258,7 +278,7 @@ impl Pager {
         now: Instant,
         accept: impl FnOnce(i32) -> bool,
     ) -> Option<i32> {
-        if dx.abs() <= dy.abs() {
+        if !self.sideways(dx, dy, now) {
             self.wheel.keep_holding(now);
             None
         } else if lines {
@@ -709,6 +729,43 @@ mod tests {
             vec![-1],
             "a Wayland finger swipe arrives as phaseless Pixels events and must page once"
         );
+    }
+
+    #[test]
+    fn vertical_wayland_scrolling_with_a_sideways_drift_does_not_page_profiles() {
+        let now = crate::sidebar::motion_clock::now();
+        let ms = Duration::from_millis;
+        let mut pager = linux_pager();
+        let mut pages = Vec::new();
+        for i in 0..60 {
+            let (dx, dy) = if i % 6 == 0 && i > 0 { (1.4, 0.9) } else { (0.4, 8.0) };
+            pages.extend(pager.wheel(dx, dy, false, now + ms(8 * i), any));
+        }
+        assert_eq!(pages, Vec::<i32>::new());
+    }
+
+    #[test]
+    fn a_sideways_wayland_swipe_with_a_vertical_drift_pages_once() {
+        let now = crate::sidebar::motion_clock::now();
+        let ms = Duration::from_millis;
+        let mut pager = linux_pager();
+        let mut pages = Vec::new();
+        for i in 0..60 {
+            let (dx, dy) = if i % 6 == 0 { (-0.9, 1.4) } else { (-8.0, 0.4) };
+            pages.extend(pager.wheel(dx, dy, false, now + ms(8 * i), any));
+        }
+        assert_eq!(pages, vec![1]);
+    }
+
+    #[test]
+    fn a_linux_swipe_after_the_quiet_window_pages_without_the_cooldown() {
+        let now = crate::sidebar::motion_clock::now();
+        let ms = Duration::from_millis;
+        let mut pager = linux_pager();
+        let first = unphased_swipe(&mut pager, now, stream(40, 8, -6.0, false));
+        let again = now + ms(40) + WHEEL_QUIET + ms(10);
+        let second = unphased_swipe(&mut pager, again, stream(40, 8, -6.0, false));
+        assert_eq!((first, second), (vec![1], vec![1]));
     }
 
     #[test]

@@ -18,8 +18,11 @@ nonisolated public enum PageScripts {
     const floating = (element) => {
       try { return element.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === element; } catch (error) { return false; }
     };
-    const report = (element, state, force) => {
-      if (!element.muted && element.volume > 0) { heard.add(element); }
+    const report = (target, given, force) => {
+      if (!target.muted && target.volume > 0) { heard.add(target); }
+      const floater = floating(target) ? null : Array.from(document.querySelectorAll('video')).find((one) => heard.has(one) && floating(one));
+      const element = floater || target;
+      const state = floater ? (floater.paused ? 'paused' : 'playing') : given;
       if (!heard.has(element)) { return; }
       const now = Date.now();
       if (!force && now - last < 1000) { return; }
@@ -60,12 +63,13 @@ nonisolated public enum PageScripts {
     case .skipBack: "element.currentTime = Math.max(0, element.currentTime - \(skip));"
     case .skipForward: "element.currentTime = Math.min(element.duration || Infinity, element.currentTime + \(skip));"
     case .pictureInPicture: "if (floating(element)) { leave(); } else { enter(); }"
+    case .pauseUnlessFloating: "elements.filter((one) => !one.paused && !floating(one)).forEach((one) => one.pause());"
     }
     return """
     const floating = (one) => one.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === one;
     const elements = Array.from(document.querySelectorAll('video, audio'));
     const pool = \(command.needsVideo) ? elements.filter((one) => one instanceof HTMLVideoElement) : elements;
-    const element = pool.find(floating) || pool.find((one) => !one.paused) || pool[0];
+    const element = \(command.needsVideo) ? (pool.find(floating) || pool.find((one) => !one.paused) || pool[0]) : (pool.find((one) => !one.paused) || pool.find(floating) || pool[0]);
     if (!element) { return false; }
     const enter = () => {
       if (typeof element.webkitSupportsPresentationMode === 'function' && element.webkitSupportsPresentationMode('picture-in-picture')) {

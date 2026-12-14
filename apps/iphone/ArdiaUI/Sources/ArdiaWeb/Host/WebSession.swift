@@ -44,6 +44,7 @@ public final class WebSession {
     didSet { if mediaPreferences != oldValue { nowPlaying?.update() } }
   }
   @ObservationIgnored private var pictureInPictureReturn = PictureInPictureReturn()
+  @ObservationIgnored private var appObservers: [any NSObjectProtocol] = []
   #if canImport(ActivityKit)
   @ObservationIgnored private let liveActivities = DownloadLiveActivities()
   #endif
@@ -64,6 +65,18 @@ public final class WebSession {
     #if canImport(ActivityKit)
     downloads.observer = liveActivities
     #endif
+    let center = NotificationCenter.default
+    appObservers = [
+      center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.appWillResignActive() }
+      },
+      center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.appDidBecomeActive() }
+      },
+      center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.appDidEnterBackground() }
+      },
+    ]
   }
 
   public func attach(_ model: AppModel) {
@@ -152,11 +165,18 @@ public final class WebSession {
     snapshots.trimMemory(keeping: Set([liveTabID].compactMap(\.self)))
   }
 
-  public func sceneWillResignActive() {
+  private func appWillResignActive() {
     pictureInPictureReturn.resignedActive()
   }
 
-  public func sceneDidBecomeActive() {
+  private func appDidEnterBackground() {
+    guard !mediaPreferences.keepsPlaying else { return }
+    for tab in tabs.values where tab.state.media != nil {
+      tab.send(.pauseUnlessFloating)
+    }
+  }
+
+  private func appDidBecomeActive() {
     guard let id = pictureInPictureReturn.becameActive(at: ProcessInfo.processInfo.systemUptime) else { return }
     returnToTab(id)
   }
@@ -172,11 +192,6 @@ public final class WebSession {
   }
 
   public func sceneDidEnterBackground() {
-    if !mediaPreferences.keepsPlaying {
-      for tab in tabs.values where tab.state.media?.state == .playing && tab.state.media?.inPictureInPicture != true {
-        tab.send(.pause)
-      }
-    }
     for tab in tabs.values { tab.saveState() }
     liveTab?.captureSnapshot()
     let sessions = sessions

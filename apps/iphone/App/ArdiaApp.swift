@@ -137,6 +137,7 @@ struct ArdiaApp: App {
         DispatchQueue.main.async { LaunchTrace.mark("first-frame", printing: tracing) }
       }
       .onChange(of: scenePhase, initial: true) { _, phase in live?.scenePhaseChanged(phase) }
+      .onChange(of: mediaPreferences, initial: true) { _, preferences in WebSession.shared.mediaPreferences = preferences }
     }
     .commands { BrowserCommands(keys: BrowserKeyCommands(controller: deck)) }
   }

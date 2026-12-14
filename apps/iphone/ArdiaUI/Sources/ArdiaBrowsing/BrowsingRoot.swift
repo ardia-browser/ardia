@@ -57,16 +57,8 @@ public struct BrowsingRoot: View {
       pager.reduceMotion = reduced
       deckTransition?.reduceMotion = reduced
     }
-    .onChange(of: scenePhase) { previous, phase in
-      switch phase {
-      case .background: session.sceneDidEnterBackground()
-      case .inactive where previous == .active: session.sceneWillResignActive()
-      case .active: session.sceneDidBecomeActive()
-      default: break
-      }
-    }
-    .onChange(of: mediaPreferences, initial: true) { _, preferences in
-      session.mediaPreferences = preferences
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .background { session.sceneDidEnterBackground() }
     }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
       session.didReceiveMemoryWarning()

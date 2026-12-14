@@ -68,6 +68,23 @@ import Testing
     #expect(context.evaluateScript("idle.modes.length").toInt32() == 0)
   }
 
+  @Test func `pause stops what is playing even while another video floats`() throws {
+    let context = try run(.pause, on: Self.page + "song.paused = true; idle.webkitPresentationMode = 'picture-in-picture'; playing.pause = function () { this.paused = true; };")
+    #expect(context.evaluateScript("playing.paused").toBool())
+  }
+
+  @Test func `leaving the screen pauses every playing element except the floating one`() throws {
+    let setup = Self.page + "var other = video(false); elements.push(other); song.paused = false; playing.webkitPresentationMode = 'picture-in-picture'; [song, other, playing].forEach(function (one) { one.pause = function () { this.paused = true; }; });"
+    let context = try run(.pauseUnlessFloating, on: setup)
+    #expect(context.evaluateScript("song.paused + ',' + other.paused + ',' + playing.paused").toString() == "true,true,false")
+  }
+
+  @Test func `another element's events never clear a floating video's report`() throws {
+    let context = try context()
+    context.evaluateScript("var clip = new HTMLVideoElement(); elements = [clip]; fire('play', clip); clip.webkitPresentationMode = 'picture-in-picture'; fire('webkitpresentationmodechanged', clip); var song = new HTMLMediaElement(); fire('ended', song);")
+    #expect(context.evaluateScript("bodies[bodies.length - 1].pip + ',' + bodies[bodies.length - 1].state").toString() == "true,playing")
+  }
+
   @Test func `the Picture in Picture button brings a floating video back inline`() throws {
     let context = try run(.pictureInPicture, on: Self.page + "idle.webkitPresentationMode = 'picture-in-picture';")
     #expect(context.evaluateScript("idle.modes.join(',')").toString() == "inline")

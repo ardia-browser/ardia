@@ -530,6 +530,7 @@ namespace base {
 struct Time { static Time Now() { return {}; } };
 struct TimeTicks { static TimeTicks Now() { return {}; } };
 struct TimeDelta { double s = 0; };
+inline TimeDelta Seconds(double s) { return TimeDelta{s}; }
 }
 #endif
 ''',
@@ -579,6 +580,7 @@ class DictValue {
   DictValue* FindDict(std::string_view key);
   const DictValue* FindDict(std::string_view key) const;
   const ListValue* FindList(std::string_view key) const;
+  DictValue Clone() const { return DictValue(); }
   std::map<std::string, Value, std::less<>> entries_;
 };
 class Value {
@@ -719,6 +721,25 @@ inline scoped_refptr<content::SiteInstance> ContainerSiteInstance(Profile*, cons
 inline bool IsInRequestedPartition(Profile*, const std::string& container, content::WebContents*) {
   g_last_container_requested = container;
   return g_in_requested_partition;
+}
+}
+#endif
+''',
+    'chrome/browser/ardia/ac_devtools_call_shared.h': r'''
+#ifndef CHROME_BROWSER_ARDIA_AC_DEVTOOLS_CALL_SHARED_H_
+#define CHROME_BROWSER_ARDIA_AC_DEVTOOLS_CALL_SHARED_H_
+#include <optional>
+#include <string>
+#include <string_view>
+#include "base/functional/callback.h"
+#include "base/time/time.h"
+#include "base/values.h"
+namespace content { class WebContents; }
+namespace ardia {
+using DevToolsReply = base::OnceCallback<void(std::optional<base::DictValue>, std::optional<std::string>)>;
+using DevToolsPreCall = base::RepeatingCallback<std::optional<std::string>(content::WebContents*, std::string_view)>;
+inline void CallDevTools(content::WebContents*, const std::string&, base::DictValue, std::optional<base::TimeDelta>, DevToolsReply reply, DevToolsPreCall = {}) {
+  std::move(reply).Run(base::DictValue(), std::nullopt);
 }
 }
 #endif

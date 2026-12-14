@@ -63,6 +63,14 @@ nonisolated public struct BarGeometry: Hashable, Sendable {
 
   public var address: CGRect { address(forward: false) }
 
+  public func trailing(_ buttons: BarButtons, forward: Bool) -> CGRect {
+    navButton(forward: buttons == .backForward && forward)
+  }
+
+  public func address(_ buttons: BarButtons, forward: Bool) -> CGRect {
+    address(forward: buttons == .backForward && forward)
+  }
+
   public func pill(width contentWidth: CGFloat, shift: CGFloat = 0) -> CGRect {
     let width = min(max(contentWidth, Self.pillHeight), Self.pillMaxWidth)
     return CGRect(x: (screen.width - width) / 2 + shift, y: screen.height - insets.bottom - Self.pillHeight, width: width, height: Self.pillHeight)

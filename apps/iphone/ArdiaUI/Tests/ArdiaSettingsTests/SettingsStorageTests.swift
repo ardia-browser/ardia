@@ -12,12 +12,14 @@ import Testing
     #expect(storage.bool(.searchSuggestions))
     #expect(!storage.bool(.deckGrid))
     #expect(storage.number(.mediaSkipSeconds) == 15)
+    #expect(storage.choice(.barButtons, as: BarButtons.self) == .newTab)
   }
 
   @Test func unknownStoredChoiceFallsBackToTheDefault() {
     let storage = InMemorySettingsStorage([.barTint: .text("rainbow"), .swipeNavigation: .number(3)])
     #expect(storage.choice(.barTint, as: BarTint.self) == BarTint.none)
     #expect(storage.choice(.swipeNavigation, as: SwipeNavigation.self) == .screenEdges)
+    #expect(InMemorySettingsStorage([.barButtons: .text("arrows")]).choice(.barButtons, as: BarButtons.self) == .newTab)
   }
 
   @Test func writesUseTheCoreKeyNames() {
@@ -28,6 +30,9 @@ import Testing
     #expect(storage.values[.clearDataOnExit] == .bool(true))
     #expect(SettingsKey.interfaceStyle.rawValue == "settings.interfaceStyle")
     #expect(SettingsKey.autoArchiveInterval.rawValue == "tabs.autoArchiveInterval")
+    storage.setChoice(.barButtons, BarButtons.backForward)
+    #expect(storage.values[.barButtons] == .text("backForward"))
+    #expect(SettingsKey.barButtons.rawValue == "settings.barButtons")
   }
 
   @Test(arguments: [(0.0, "Frosted"), (0.37, "37%"), (0.5, "Standard"), (0.51, "51%"), (1.0, "Clear")])

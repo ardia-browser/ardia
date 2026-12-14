@@ -139,6 +139,7 @@ struct ArdiaApp: App {
             .environment(library)
             .environment(\.searchGlassClarity, live?.settings.number(.glassClarity) ?? 0.5)
             .chromeGlassClarity(live?.settings.number(.glassClarity) ?? 0.5)
+            .environment(\.barButtons, launch.barButtons ?? live?.settings.barButtons)
             .environment(\.deckTransition, deck.transition)
             .environment(\.settingsServices, settings)
             .environment(\.mediaPreferences, mediaPreferences)

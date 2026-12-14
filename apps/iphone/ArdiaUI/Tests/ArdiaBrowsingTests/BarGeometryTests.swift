@@ -28,6 +28,14 @@ import Testing
     #expect(largest.navButton(forward: true).maxX == largest.row.maxX)
   }
 
+  @Test func `the + sits in one circle whatever the page history, and Back and Forward widen only with forward history`() {
+    #expect(geometry.trailing(.newTab, forward: true) == CGRect(x: 334, y: 811, width: 48, height: 48))
+    #expect(geometry.address(.newTab, forward: true) == geometry.address)
+    #expect(geometry.trailing(.backForward, forward: false) == geometry.trailing(.newTab, forward: false))
+    #expect(geometry.trailing(.backForward, forward: true) == geometry.navButton(forward: true))
+    #expect(geometry.address(.backForward, forward: true) == geometry.address(forward: true))
+  }
+
   @Test func `accessibility text grows the bar by part of the text growth and stops at the chrome cap`() {
     #expect(BarGeometry.control(fontScale: 1) == 48)
     #expect(BarGeometry.control(fontScale: 0.8) == 48)

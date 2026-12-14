@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 nonisolated public enum SettingsValue: Hashable, Sendable {
@@ -24,6 +25,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
   case barMatchesPage = "settings.barMatchesPage"
   case barTint = "settings.barTint"
   case tintNewTabMenu = "settings.tintNewTabMenu"
+  case barButtons = "settings.barButtons"
   case interfaceStyle = "settings.interfaceStyle"
   case schemeChoice = "settings.schemeChoice"
   case glassClarity = "settings.glassClarity"
@@ -55,6 +57,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .barMatchesPage: .bool(true)
     case .barTint: .text(BarTint.none.rawValue)
     case .tintNewTabMenu: .bool(false)
+    case .barButtons: .text(BarButtons.newTab.rawValue)
     case .interfaceStyle: .text(InterfaceStyle.glass.rawValue)
     case .schemeChoice: .text(SchemeChoice.matchMac.rawValue)
     case .glassClarity: .number(0.5)

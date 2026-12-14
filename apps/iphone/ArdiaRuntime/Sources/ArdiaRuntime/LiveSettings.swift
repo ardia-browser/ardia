@@ -1,4 +1,5 @@
 import ArdiaCoreKit
+import ArdiaDesign
 import ArdiaSettings
 import ArdiaShell
 import Foundation
@@ -88,6 +89,10 @@ public final class LiveSettings: SettingsServices {
     var next: [SettingsKey: SettingsValue] = [:]
     for (key, core) in keys { next[key] = SettingsBridge.appValue(settings.get(key: core), for: key) }
     if next != values { values = next }
+  }
+
+  public var barButtons: BarButtons? {
+    values.isEmpty ? nil : choice(.barButtons, as: BarButtons.self)
   }
 
   public func value(_ key: SettingsKey) -> SettingsValue {

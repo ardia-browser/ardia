@@ -55,6 +55,15 @@ struct AppearancePage: View {
         }
       }
       Section {
+        Picker(String(localized: "Bar Buttons"), selection: services.choiceBinding(.barButtons, as: BarButtons.self)) {
+          ForEach(BarButtons.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
+      } header: {
+        Text("Bar Buttons")
+      }
+      Section {
         Toggle(String(localized: "Match Bar to Page"), isOn: services.binding(.barMatchesPage))
         Picker(String(localized: "Bar Tint"), selection: services.choiceBinding(.barTint, as: BarTint.self)) {
           ForEach(BarTint.allCases) { Text($0.title).tag($0) }

@@ -10,6 +10,7 @@ import Testing
     #expect(storage.choice(.nightShade, as: NightShadeMode.self) == .disabled)
     #expect(storage.choice(.schemeChoice, as: SchemeChoice.self) == .matchMac)
     #expect(storage.bool(.searchSuggestions))
+    #expect(storage.bool(.holdPlusToSpeak))
     #expect(!storage.bool(.deckGrid))
     #expect(storage.number(.mediaSkipSeconds) == 15)
     #expect(storage.choice(.barButtons, as: BarButtons.self) == .newTab)
@@ -33,6 +34,7 @@ import Testing
     storage.setChoice(.barButtons, BarButtons.backForward)
     #expect(storage.values[.barButtons] == .text("backForward"))
     #expect(SettingsKey.barButtons.rawValue == "settings.barButtons")
+    #expect(SettingsKey.holdPlusToSpeak.rawValue == "browsing.holdPlusToSpeak")
   }
 
   @Test(arguments: [(0.0, "Frosted"), (0.37, "37%"), (0.5, "Standard"), (0.51, "51%"), (1.0, "Clear")])

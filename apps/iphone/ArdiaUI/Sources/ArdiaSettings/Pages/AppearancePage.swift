@@ -64,6 +64,9 @@ struct AppearancePage: View {
         Text("Bar Buttons")
       }
       Section {
+        Toggle(String(localized: "Hold + to Speak"), isOn: services.binding(.holdPlusToSpeak))
+      }
+      Section {
         Toggle(String(localized: "Match Bar to Page"), isOn: services.binding(.barMatchesPage))
         Picker(String(localized: "Bar Tint"), selection: services.choiceBinding(.barTint, as: BarTint.self)) {
           ForEach(BarTint.allCases) { Text($0.title).tag($0) }

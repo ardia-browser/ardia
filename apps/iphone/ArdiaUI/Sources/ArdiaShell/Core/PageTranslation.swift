@@ -1,6 +1,49 @@
 import Foundation
 
+public nonisolated enum TranslationAvailability: Hashable, Sendable {
+  case installed
+  case needsDownload
+  case unsupported
+}
+
+public nonisolated enum TranslationRoute: Hashable, Sendable {
+  case hidden
+  case onDevice
+  case web
+}
+
 public nonisolated enum PageTranslation {
+  static let confidentDetection = 0.6
+  static let shortestSample = 80
+
+  public static func route(pageLanguage: String?, target: String, availability: TranslationAvailability?, isPrivate: Bool) -> TranslationRoute {
+    guard let pageLanguage, !sameLanguage(pageLanguage, target), let availability else { return .hidden }
+    switch availability {
+    case .installed, .needsDownload: return .onDevice
+    case .unsupported: return isPrivate ? .hidden : .web
+    }
+  }
+
+  public static func pageLanguage(declared: String, detected: String?, confidence: Double, sampleLength: Int) -> String? {
+    let declaredCode = isLanguageCode(declared) ? declared : nil
+    if let detected, isLanguageCode(detected), confidence >= confidentDetection, sampleLength >= shortestSample { return detected }
+    return declaredCode ?? (detected.flatMap { isLanguageCode($0) && sampleLength >= shortestSample ? $0 : nil })
+  }
+
+  public static func sameLanguage(_ first: String, _ second: String) -> Bool {
+    let a = Locale.Language(identifier: first)
+    let b = Locale.Language(identifier: second)
+    guard let codeA = a.languageCode?.identifier.lowercased(), let codeB = b.languageCode?.identifier.lowercased() else { return false }
+    guard codeA == codeB else { return false }
+    guard codeA == "zh" else { return true }
+    return isTraditionalChinese(a) == isTraditionalChinese(b)
+  }
+
+  static func isTraditionalChinese(_ language: Locale.Language) -> Bool {
+    if let script = language.script?.identifier { return script == "Hant" }
+    return ["TW", "HK", "MO"].contains(language.region?.identifier ?? "")
+  }
+
   static let proxyHostSuffix = ".translate.goog"
   static let startHost = "translate.google.com"
 
@@ -58,6 +101,6 @@ public nonisolated enum PageTranslation {
 
   public static func isLanguageCode(_ value: String) -> Bool {
     guard (2...12).contains(value.count), value != "auto" else { return false }
-    return value.allSatisfy { $0.isASCII && ($0.isLetter || $0 == "-") }
+    return value.allSatisfy { $0.isASCII && ($0.isLetter || $0 == "-" || $0 == "_") } && value.first?.isLetter == true
   }
 }

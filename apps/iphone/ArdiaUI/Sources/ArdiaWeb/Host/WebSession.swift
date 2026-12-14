@@ -35,6 +35,7 @@ public final class WebSession {
   @ObservationIgnored public var summarizer: (any PageSummarizing)?
   @ObservationIgnored public var sites: SiteStore?
   @ObservationIgnored public var opensAppLinks: () -> Bool = { false }
+  @ObservationIgnored public var translationTarget: () -> String = { PageTranslation.systemLanguage() }
   @ObservationIgnored public internal(set) var neverSave = NeverSaveList()
   @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
   @ObservationIgnored public var background: any BackgroundWork = ImmediateBackgroundWork()

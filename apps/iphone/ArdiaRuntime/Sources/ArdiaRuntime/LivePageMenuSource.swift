@@ -38,6 +38,7 @@ public final class LivePageMenuSource: PageMenuSource {
     self.translation = translation
     self.canAddToHomeScreen = canAddToHomeScreen
     self.copyLink = copyLink
+    web.translationTarget = { [translation] in translation.target }
   }
 
   private var exemptHosts: [String] {
@@ -80,6 +81,9 @@ public final class LivePageMenuSource: PageMenuSource {
     let pageURL = info?.url ?? URL(string: tab.url)
     if !tab.isPrivate, let pageURL, let chosen = PageTranslation.chosenLanguage(in: pageURL) { translation.remember(chosen) }
     let language = translation.target
+    let page = web.existingTab(tab.id)?.state
+    let route = PageTranslation.route(
+      pageLanguage: page?.language, target: language, availability: page?.translationAvailability, isPrivate: tab.isPrivate)
     var facts = PageMenuFacts(
       url: info?.url?.absoluteString ?? tab.url,
       title: info?.title ?? tab.title,
@@ -93,8 +97,8 @@ public final class LivePageMenuSource: PageMenuSource {
       canPrint: info?.canPrint ?? false,
       canAddToHomeScreen: canAddToHomeScreen,
       translateLanguage: PageTranslation.displayName(of: language),
-      translateOffered: isWeb && tab.hasPage,
-      translateAsks: PageTranslation.asks(isPrivate: tab.isPrivate, confirmed: translation.confirmed),
+      translateOffered: isWeb && tab.hasPage && route != .hidden,
+      translateAsks: route == .web && PageTranslation.asks(isPrivate: tab.isPrivate, confirmed: translation.confirmed),
       offersPasswords: false,
       sync: tab.isPrivate ? .notOffered : pageSync(url: tab.url),
       site: SiteFacts(
@@ -109,6 +113,7 @@ public final class LivePageMenuSource: PageMenuSource {
     facts.canHideItems = isWeb && (info?.canHideItems ?? false)
     facts.hiddenItemCount = isWeb ? info?.hiddenItemCount ?? 0 : 0
     facts.readingList = isWeb && !tab.isPrivate ? readingList.offer(for: readingKey(facts.url)) : .notOffered
+    facts.isTranslated = page.map { $0.translation != .original } ?? false
     return facts
   }
 
@@ -156,6 +161,9 @@ public final class LivePageMenuSource: PageMenuSource {
       model.send(.present(.passwordsPicker))
     case .translate:
       translate()
+    case .showOriginal:
+      guard let tab = model.selectedTab else { return }
+      web.existingTab(tab.id)?.showOriginal()
     case .addToHomeScreen:
       guard let tab = model.selectedTab, !tab.isPrivate else { return }
       commands?.share()
@@ -235,8 +243,15 @@ public final class LivePageMenuSource: PageMenuSource {
   private func translate() {
     guard let model, let tab = model.selectedTab else { return }
     let current = model.pageCommands?.pageInfo?.url ?? URL(string: tab.url)
-    guard let page = current, let target = PageTranslation.url(translating: page, into: translation.target) else { return }
-    if !tab.isPrivate { translation.confirm() }
+    let state = web.existingTab(tab.id)?.state
+    let route = PageTranslation.route(
+      pageLanguage: state?.language, target: translation.target, availability: state?.translationAvailability, isPrivate: tab.isPrivate)
+    if route == .onDevice, let webTab = web.existingTab(tab.id) {
+      webTab.requestTranslation(into: translation.target)
+      return
+    }
+    guard route == .web, !tab.isPrivate, let page = current, let target = PageTranslation.url(translating: page, into: translation.target) else { return }
+    translation.confirm()
     let id = tab.id
     guard let webTab = web.existingTab(id) else {
       if let validated = try? runtime.validateExternalUrl(target.absoluteString, source: .page) { model.openPage(validated) }

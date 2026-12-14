@@ -51,6 +51,7 @@
       case .ready:
         if model.hasPage {
           ready
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
             .safeAreaBar(edge: .bottom) { ShareActionBar(model: model) }
         } else {
           unavailable

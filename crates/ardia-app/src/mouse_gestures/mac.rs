@@ -9,7 +9,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
-use objc2_app_kit::{NSEvent, NSEventType, NSWindow};
+use objc2_app_kit::{NSEvent, NSEventType, NSView, NSWindow};
 use objc2_foundation::NSPoint;
 use serde_json::Value;
 
@@ -157,6 +157,25 @@ fn within(hit: *mut AnyObject, view: usize) -> bool {
 fn site_at(me: &AppCoordinator, window: &AnyObject, at: NSPoint) -> Option<Site> {
     let window_id = me.window_of_native(window as *const AnyObject as usize)?;
     let hit = hit_view(window, at);
+    let view = unsafe { hit.cast::<NSView>().as_ref() }?;
+    let gpui: Bool = unsafe { msg_send![view, isKindOfClass: class!(GPUIView)] };
+    if gpui.as_bool() {
+        let local = view.convertPoint_fromView(at, None);
+        let y = if view.isFlipped() {
+            local.y
+        } else {
+            view.bounds().size.height - local.y
+        };
+        let position = gpui::point(gpui::px(local.x as f32), gpui::px(y as f32));
+        let tab = ardia_ui::window::page_gestures::tab_at(&window_id, position)?;
+        let kind = super::page_kind(&me.store().snapshot(), &window_id, &tab)?;
+        return matches!(kind, super::PageKind::Drawn(_)).then_some(Site {
+            window: window_id,
+            tab,
+            page: hit as usize,
+            kind,
+        });
+    }
     let handle = window as *const AnyObject as *mut std::ffi::c_void;
     let tab = unsafe { ardia_engine::macos::tab_at(handle, at.x, at.y) }
         .and_then(|engine_tab| me.state_tab(engine_tab))

@@ -471,6 +471,51 @@ fn gestures_require_the_target_window_and_a_visible_page() {
     assert_eq!(route(&state, &peek, "closeTab"), Route::Drop);
 }
 
+#[test]
+fn a_drawn_page_must_still_be_the_same_visible_pane_on_release() {
+    let store = store();
+    let (window, web) = open_window(&store, WindowKind::Main);
+    let tab = new_tab(&store, &window, "ardia://history");
+    let pressed = Site {
+        window: window.clone(),
+        tab: tab.clone(),
+        page: 1,
+        kind: PageKind::Drawn(ardia_ui::pages::PageKind::History),
+    };
+    assert_eq!(
+        page_kind(&store.snapshot(), &window, &tab),
+        Some(pressed.kind)
+    );
+    store
+        .dispatch(Action::ActivateTab { tab: web.clone() })
+        .unwrap();
+    assert_eq!(route(&store.snapshot(), &pressed, "closeTab"), Route::Drop);
+    store
+        .dispatch(Action::SplitTabs {
+            tabs: vec![web.clone(), tab.clone()],
+            orientation: Orientation::Horizontal,
+        })
+        .unwrap();
+    store.dispatch(Action::ActivateTab { tab: web }).unwrap();
+    assert_eq!(
+        route(&store.snapshot(), &pressed, "closeTab"),
+        Route::Regular {
+            activate: true,
+            targeted: true,
+        }
+    );
+    store
+        .dispatch(Action::UpdatePage {
+            tab,
+            update: PageUpdate {
+                url: Some("ardia://downloads".into()),
+                ..PageUpdate::default()
+            },
+        })
+        .unwrap();
+    assert_eq!(route(&store.snapshot(), &pressed, "closeTab"), Route::Drop);
+}
+
 fn open_peek(store: &ardia_state::BrowserStore, window: &WindowId, source: &TabId) -> Site {
     let tab = store
         .dispatch(Action::OpenPeek {

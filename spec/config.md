@@ -81,7 +81,8 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   12 points to open the menu where you pressed. At 58% of the menu radius, it highlights the action in that direction
   (↑ New Tab, ↗ Next Tab, → Forward, ↘ Reload, ↓ Close Tab, ↙ Reopen Tab, ← Back, ↖ Previous Tab).
   Release to run the highlighted action or move back to the center and release to cancel. A right-click
-  without a drag still opens the page's context menu. In Peek, navigation and reload apply to the
+  without a drag keeps its usual behavior. Gestures also work on New Tab, History, Bookmarks, Downloads,
+  plugin pages and extension pages opened as tabs. In Peek, navigation and reload apply to the
   preview. Close Tab dismisses the preview and leaves the source tab open.
 - `mouseGestureRadius` (`100`) sets the outer radius of the radial menu in whole points from 64 to 160. This
   setting stays on this device. When Mouse gestures is on, the slider appears below it in Settings › Shortcuts › Clicks.

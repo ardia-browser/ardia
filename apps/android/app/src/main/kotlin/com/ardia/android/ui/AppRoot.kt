@@ -130,7 +130,8 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val values by browser.store.settingValues.collectAsState()
     val onboarded = (values[SettingKey.FINISHED_ONBOARDING] as? SettingValue.Bool)?.v1 ?: false
     val request = page?.request?.collectAsState()?.value
-    val pageTone = page?.state?.collectAsState()?.value?.let { it.themeColor ?: it.backgroundColor }
+    val pageState = page?.state?.collectAsState()?.value
+    val pageTone = pageState?.let { it.themeColor ?: it.backgroundColor }
     val fullscreen = page?.fullscreen?.collectAsState()?.value
     val privateContext = when (surface) {
         Surface.Browsing -> selected?.isPrivate == true
@@ -157,7 +158,11 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             surface == Surface.Browsing -> pageTone?.let { Color(it) } ?: scheme.surface
             else -> scheme.surface
         }
-        SystemBarInk(lightIcons = under?.let { it.luminance() < 0.5f } ?: dark)
+        val lightIcons = under?.let { it.luminance() < 0.5f } ?: dark
+        val docked = browsing && pageState?.hasBottomBar == true
+        val trayColor = (pageState?.trayBackground() ?: pageTone)?.let { Color(it) }
+        val showTray = docked && !covered && !pageCovers && !readingCovers && search == null && linkMenu == null
+        SystemBarInk(lightIcons, if (showTray && trayColor != null) trayColor.luminance() < 0.5f else lightIcons)
         Box(Modifier.fillMaxSize().background(scheme.surface).then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
             AnimatedContent(
                 targetState = surface,
@@ -166,7 +171,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                 label = "surface",
             ) { shown ->
                 when (shown) {
-                    Surface.Browsing -> BrowsingSurface(browser, page, miniPlayer)
+                    Surface.Browsing -> BrowsingSurface(browser, page, miniPlayer, trayColor = trayColor)
                     Surface.Deck -> TabDeck(browser)
                     Surface.Start -> StartScreen(browser, searchProgress.asState())
                 }
@@ -231,12 +236,12 @@ internal fun BrowserOverlay(visible: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SystemBarInk(lightIcons: Boolean) {
+private fun SystemBarInk(lightIcons: Boolean, lightNavigationIcons: Boolean) {
     val view = LocalView.current
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
         controller.isAppearanceLightStatusBars = !lightIcons
-        controller.isAppearanceLightNavigationBars = !lightIcons
+        controller.isAppearanceLightNavigationBars = !lightNavigationIcons
     }
 }

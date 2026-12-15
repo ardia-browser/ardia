@@ -180,6 +180,7 @@ internal class WebViewPage(
     private val pageTouched = MutableStateFlow(false)
     private var touchReleasedAt = Long.MIN_VALUE
     private var lastScrolledAt = 0L
+    private var bottomCheckPending = false
     private val mutableScrollRevision = MutableStateFlow(0L)
     override val scrollRevision: StateFlow<Long> = mutableScrollRevision
     private var toneCopies = 0
@@ -760,6 +761,16 @@ internal class WebViewPage(
                 when {
                     blobs.heard(data, origin.toString(), isMainFrame, reply) { reply.postMessage(it) } -> Unit
                     documents?.heard(reply, isMainFrame, data) == true -> Unit
+                    data == "bottomControlsChanged" -> {
+                        if (isMainFrame && web === webView && !bottomCheckPending) {
+                            val generation = mutableState.value.navigationGeneration
+                            bottomCheckPending = true
+                            mainHandler.postDelayed({
+                                bottomCheckPending = false
+                                if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web)
+                            }, 100L)
+                        }
+                    }
                     data == PageScripts.NIGHT_SHADE_MESSAGE -> {
                         val host = BrowserUrl.host(origin.toString())
                         val sites = engine.sitePreferences
@@ -1036,6 +1047,8 @@ internal class WebViewPage(
                 favicon = null,
                 themeColor = null,
                 backgroundColor = null,
+                hasBottomBar = false,
+                bottomBarColor = null,
                 scrollDirection = ScrollDirection.Up,
                 isScrolledToTop = true,
                 blockedRequests = blockedCount.get(),
@@ -1063,7 +1076,12 @@ internal class WebViewPage(
                 security = securityOf(web.url ?: url),
             )
         }
-        if (ErrorPages.takesFromPage(failedUrl)) readPageLook(web)
+        if (ErrorPages.takesFromPage(failedUrl)) {
+            readPageLook(web)
+            val generation = mutableState.value.navigationGeneration
+            web.postDelayed({ if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 500L)
+            web.postDelayed({ if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 1500L)
+        }
         if (failedUrl == null) logins.finished(web)
         if (desktopSite) {
             val load = desktopLoad
@@ -1102,6 +1120,11 @@ internal class WebViewPage(
         val sinceLastCommit = now - lastCommitAt
         lastCommitAt = now
         update { it.copy(url = url, canGoBack = web.canGoBack(), canGoForward = web.canGoForward()) }
+        if (ErrorPages.takesFromPage(failedUrl)) {
+            val committed = url
+            web.postDelayed({ if (web === webView && web.url == committed && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 300L)
+            web.postDelayed({ if (web === webView && web.url == committed && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 1000L)
+        }
         if (!ErrorPages.takesFromPage(failedUrl)) {
             val reloaded = previous != null && BrowserUrl.withoutFragment(previous) == BrowserUrl.withoutFragment(url)
             val held = unvisited
@@ -1193,6 +1216,8 @@ internal class WebViewPage(
                 title = ErrorPages.titleOnFailure(it.title, titledUrl, url),
                 themeColor = null,
                 backgroundColor = null,
+                hasBottomBar = false,
+                bottomBarColor = null,
             )
         }
     }
@@ -1452,15 +1477,18 @@ internal class WebViewPage(
     private fun readPageLook(web: WebView) {
         val url = web.url ?: return
         if (!BrowserUrl.isWeb(url)) return
+        val generation = mutableState.value.navigationGeneration
         web.evaluateJavascript(engine.scripts.pageLook) { raw ->
-            if (web !== webView || web.url != url) return@evaluateJavascript
+            if (web !== webView || web.url != url || mutableState.value.navigationGeneration != generation) return@evaluateJavascript
             val look = PageScripts.decodeEvaluationResult(raw)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@evaluateJavascript
             fun text(key: String): String? = if (look.isNull(key)) null else look.optString(key).ifEmpty { null }
             val favicon = text("icon") ?: Uri.parse(url).buildUpon().encodedPath("/favicon.ico").encodedQuery(null).fragment(null).build().toString()
             val theme = PageColors.parseCss(text("theme"))
             val background = PageColors.parseCss(text("background"))
+            val hasBottomBar = look.optBoolean("bottomBar", false)
+            val bottomBarColor = PageColors.parseCss(text("bottomBarColor"))
             reportsContent = look.optBoolean("content", false)
-            update { it.copy(faviconUrl = favicon, themeColor = theme, backgroundColor = background) }
+            update { it.copy(faviconUrl = favicon, themeColor = theme, backgroundColor = background, hasBottomBar = hasBottomBar, bottomBarColor = bottomBarColor) }
         }
     }
 

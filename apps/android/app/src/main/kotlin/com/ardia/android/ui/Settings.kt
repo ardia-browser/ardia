@@ -112,6 +112,7 @@ fun SettingsScreen(browser: Browser) {
     val selectedCategory = if (split) visibleStack.getOrNull(1) else null
     val currentSplit by rememberUpdatedState(split)
     val currentSelectedCategory by rememberUpdatedState(selectedCategory)
+    val currentSync by rememberUpdatedState(sync)
     BackHandler(enabled = stack.size == 1) { browser.closeSettings() }
     NavDisplay(
         modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer),
@@ -135,7 +136,7 @@ fun SettingsScreen(browser: Browser) {
                 }
                 val hideBack = pane == SettingsPane.Root || (currentSplit && isTopLevelCategory)
                 CompositionLocalProvider(LocalSettingsPaneSide provides side) {
-                    SettingsDestination(pane, browser, sync, pop, push, hideBack, currentSelectedCategory) { category ->
+                    SettingsDestination(pane, browser, currentSync, pop, push, hideBack, currentSelectedCategory) { category ->
                         stack.selectCategory(category)
                         NativeTelemetry.countPublic(Counted.SettingsPanesOpened, browser.incognito.value)
                     }

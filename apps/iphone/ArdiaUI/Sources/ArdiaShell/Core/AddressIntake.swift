@@ -20,7 +20,7 @@ public enum AddressIntake {
       guard case .web = validated.kind, let scheme = scheme(of: validated.url), !blockedSchemes.contains(scheme) else { return .refused }
       return .load(validated)
     }
-    if text.contains("://") || scheme(of: text).map({ !$0.isEmpty && !text.contains(" ") }) == true { return .refused }
+    if text.contains("://") { return .refused }
     return .search(UntrustedText.clamp(text, toUTF8: longestQuery))
   }
 

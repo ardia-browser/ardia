@@ -114,6 +114,7 @@ struct AddressIntakeTests {
   @Test func `dropped words become a search that is capped and never empty`() {
     #expect(route("pasteis de nata\nrecipe") == .search("pasteis de nata recipe"))
     #expect(route("java\nscript:alert(1)") == .search("java script:alert(1)"))
+    #expect(route("site:example.com") == .search("site:example.com"))
     #expect(route(" \n\t ") == .ignored)
     guard case .search(let query) = route(String(repeating: "word ", count: 20_000)) else {
       Issue.record("expected a search")

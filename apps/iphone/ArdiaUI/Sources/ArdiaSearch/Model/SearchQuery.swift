@@ -182,14 +182,17 @@ public final class SearchQuery {
   }
 
   public func moveHighlight(up: Bool, rowsBelowField: Bool = false) {
-    guard !rows.isEmpty else { return }
+    let reachable = rows.indices.filter { index in
+      if case .paste = rows[index].kind { false } else { true }
+    }
+    guard !reachable.isEmpty else { return }
     let away = rowsBelowField ? !up : up
-    switch (highlighted, away) {
-    case (nil, true): highlighted = 0
+    switch (highlighted.flatMap { reachable.firstIndex(of: $0) }, away) {
+    case (nil, true): highlighted = reachable[0]
     case (nil, false): break
-    case (let index?, true): highlighted = min(index + 1, rows.count - 1)
+    case (let position?, true): highlighted = reachable[min(position + 1, reachable.count - 1)]
     case (0, false): highlighted = nil
-    case (let index?, false): highlighted = index - 1
+    case (let position?, false): highlighted = reachable[position - 1]
     }
   }
 
@@ -223,9 +226,12 @@ public final class SearchQuery {
   }
 
   public func commitPasted(_ raw: String) -> SearchOutcome {
-    let pasted = SearchInput.pasted(raw)
-    guard !pasted.isEmpty else { return .nothing }
-    return open(text: pasted, source: .pasted)
+    switch AddressIntake.route(UntrustedText(raw), core: core) {
+    case .load(let validated): .open(validated, incognito: incognito)
+    case .search(let query): validate(omnibox.resolve(query), source: .pasted).map { .open($0, incognito: incognito) } ?? .refused
+    case .refused: .refused
+    case .ignored: .nothing
+    }
   }
 
   public func searchURL(for query: String) -> ValidatedUrl? {

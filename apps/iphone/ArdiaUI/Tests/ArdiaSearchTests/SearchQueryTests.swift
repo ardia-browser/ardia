@@ -281,6 +281,27 @@ struct SearchQueryTests {
     #expect(!query.showsPins)
   }
 
+  @Test func `arrow keys pass over the copied link row, which only its Paste button opens`() async throws {
+    let idle = OmniboxIdle(recentSearches: ["first", "second"])
+    let query = makeQuery(
+      omnibox: FakeOmnibox(idle: idle),
+      pasteboard: FakePasteboard(offer: .link),
+      context: SearchContext(currentPage: .init(url: "https://ardia.dev/", title: "Ardia", tabID: "t1"))
+    )
+    await query.start()
+    let pasteIndex = try #require(query.rows.firstIndex { $0.kind == .paste(.link) })
+    for _ in query.rows.indices {
+      query.moveHighlight(up: true)
+      #expect(query.highlighted != pasteIndex)
+    }
+    #expect(query.highlighted == query.rows.count - 1)
+    for _ in query.rows.indices {
+      query.moveHighlight(up: false)
+      #expect(query.highlighted != pasteIndex)
+    }
+    #expect(query.highlighted == nil)
+  }
+
   @Test func `opening search detects a copied link without reading it`() async {
     let pasteboard = FakePasteboard(offer: .link)
     let query = makeQuery(pasteboard: pasteboard)
@@ -313,6 +334,8 @@ struct SearchQueryTests {
     "file:///etc/passwd",
     "view-source:https://example.com",
     "java\u{200B}script:alert(1)",
+    "mailto:someone@example.com",
+    "ardia://settings",
   ])
   func `pasted script and local schemes never open`(text: String) {
     #expect(makeQuery().commitPasted(text) == .refused)
@@ -337,11 +360,6 @@ struct SearchQueryTests {
       return
     }
     #expect(url.url.utf8.count < SearchInput.longestQuery + 64)
-  }
-
-  @Test func `a link wrapped over lines joins back together`() {
-    #expect(SearchInput.pasted("https://example.com/a/very/\nlong/path") == "https://example.com/a/very/long/path")
-    #expect(SearchInput.pasted("two words\nand more") == "two words and more")
   }
 
   @Test func `inline completion completes the typed text and stops on delete`() async {

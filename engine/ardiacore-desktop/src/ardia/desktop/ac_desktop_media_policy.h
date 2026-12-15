@@ -17,12 +17,17 @@ inline constexpr double kMaxPlaybackRate = 16.0;
 inline constexpr size_t kMaxTextCodePoints = 1024;
 inline constexpr size_t kMaxArtworkBytes = 1u << 20;
 inline constexpr size_t kMaxActions = 32;
+inline constexpr double kMinSeekDeltaSeconds = 1e-6;
 inline constexpr double kMaxSeekSeconds = 366.0 * 24.0 * 60.0 * 60.0;
 inline constexpr double kPositionDriftThresholdSeconds = 0.5;
 
 inline bool IsValidPlaybackRate(double rate) {
   return std::isfinite(rate) && rate >= kMinPlaybackRate &&
          rate <= kMaxPlaybackRate;
+}
+
+inline bool IsValidVolume(double level) {
+  return std::isfinite(level) && level >= 0.0 && level <= 1.0;
 }
 
 inline std::string TruncateUtf8CodePoints(
@@ -258,6 +263,7 @@ enum class DesktopMediaCommandOp {
   kSeek,
   kSeekTo,
   kRate,
+  kVolume,
 };
 
 struct DesktopMediaCommandPlan {
@@ -277,8 +283,15 @@ inline std::optional<DesktopMediaCommandPlan> ResolveDesktopMediaCommand(
     }
     return DesktopMediaCommandPlan{DesktopMediaCommandOp::kRate, *seconds};
   }
+  if (action == "volume") {
+    if (!seconds || !IsValidVolume(*seconds)) {
+      return std::nullopt;
+    }
+    return DesktopMediaCommandPlan{DesktopMediaCommandOp::kVolume, *seconds};
+  }
   if (action == "seekBy") {
     if (!seconds || !std::isfinite(*seconds) ||
+        std::abs(*seconds) < kMinSeekDeltaSeconds ||
         std::abs(*seconds) > kMaxSeekSeconds) {
       return std::nullopt;
     }
@@ -351,6 +364,12 @@ inline constexpr char kMediaCommandScriptStart[] =
     "Number.isFinite(command.seconds) && "
     "command.seconds >= 0.0625 && command.seconds <= 16)"
     " el.playbackRate = command.seconds;"
+    "break;"
+    "case 'volume':"
+    "if (typeof command.seconds === 'number' && "
+    "Number.isFinite(command.seconds) && "
+    "command.seconds >= 0 && command.seconds <= 1)"
+    " el.volume = command.seconds;"
     "break;"
     "}"
     "})(";

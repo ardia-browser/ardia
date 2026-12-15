@@ -608,15 +608,11 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
   return false;
 }
 
-void RunDesktopMediaCommand(content::WebContents* contents,
-                            std::string_view action,
-                            std::optional<double> seconds) {
+bool TryHandleDesktopMediaCommand(content::WebContents* contents,
+                                  std::string_view action,
+                                  std::optional<double> seconds) {
   if (!contents || action.empty()) {
-    return;
-  }
-  if (action == "rate" &&
-      (!seconds || !desktop_media::IsValidPlaybackRate(*seconds))) {
-    return;
+    return true;
   }
   DesktopTabObserver* observer = DesktopTabObserver::FromWebContents(contents);
   const bool session_active = observer && observer->media_session_active();
@@ -625,44 +621,57 @@ void RunDesktopMediaCommand(content::WebContents* contents,
       desktop_media::ResolveDesktopMediaCommand(action, seconds,
                                                 session_playing);
   if (!plan) {
-    return;
+    return true;
   }
-  if (plan->operation != desktop_media::DesktopMediaCommandOp::kRate) {
-    content::MediaSession* session =
-        session_active ? content::MediaSession::GetIfExists(contents) : nullptr;
-    if (session) {
-      using SuspendType = media_session::mojom::MediaSession::SuspendType;
-      switch (plan->operation) {
-        case desktop_media::DesktopMediaCommandOp::kResume:
-          session->Resume(SuspendType::kUI);
-          return;
-        case desktop_media::DesktopMediaCommandOp::kSuspend:
-          session->Suspend(SuspendType::kUI);
-          return;
-        case desktop_media::DesktopMediaCommandOp::kStop:
-          session->Stop(SuspendType::kUI);
-          return;
-        case desktop_media::DesktopMediaCommandOp::kNextTrack:
-          session->NextTrack();
-          return;
-        case desktop_media::DesktopMediaCommandOp::kPreviousTrack:
-          session->PreviousTrack();
-          return;
-        case desktop_media::DesktopMediaCommandOp::kSeek:
-          session->Seek(base::Seconds(plan->seconds));
-          return;
-        case desktop_media::DesktopMediaCommandOp::kSeekTo:
-          session->SeekTo(base::Seconds(plan->seconds));
-          return;
-        case desktop_media::DesktopMediaCommandOp::kRate:
-          break;
+  if (plan->operation == desktop_media::DesktopMediaCommandOp::kRate ||
+      plan->operation == desktop_media::DesktopMediaCommandOp::kVolume) {
+    return false;
+  }
+  content::MediaSession* session =
+      session_active ? content::MediaSession::GetIfExists(contents) : nullptr;
+  if (session) {
+    using SuspendType = media_session::mojom::MediaSession::SuspendType;
+    switch (plan->operation) {
+      case desktop_media::DesktopMediaCommandOp::kResume:
+        session->Resume(SuspendType::kUI);
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kSuspend:
+        session->Suspend(SuspendType::kUI);
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kStop:
+        session->Stop(SuspendType::kUI);
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kNextTrack:
+        session->NextTrack();
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kPreviousTrack:
+        session->PreviousTrack();
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kSeek: {
+        const base::TimeDelta delta = base::Seconds(plan->seconds);
+        if (!delta.is_zero()) {
+          session->Seek(delta);
+        }
+        return true;
       }
+      case desktop_media::DesktopMediaCommandOp::kSeekTo:
+        session->SeekTo(base::Seconds(plan->seconds));
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kRate:
+      case desktop_media::DesktopMediaCommandOp::kVolume:
+        break;
     }
-    if (plan->operation == desktop_media::DesktopMediaCommandOp::kNextTrack ||
-        plan->operation ==
-            desktop_media::DesktopMediaCommandOp::kPreviousTrack) {
-      return;
-    }
+  }
+  return plan->operation == desktop_media::DesktopMediaCommandOp::kNextTrack ||
+         plan->operation ==
+             desktop_media::DesktopMediaCommandOp::kPreviousTrack;
+}
+
+void RunDesktopMediaCommand(content::WebContents* contents,
+                            std::string_view action,
+                            std::optional<double> seconds) {
+  if (TryHandleDesktopMediaCommand(contents, action, seconds)) {
+    return;
   }
   base::DictValue command;
   command.Set("action", action);

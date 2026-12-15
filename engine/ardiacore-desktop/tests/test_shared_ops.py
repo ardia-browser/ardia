@@ -2851,8 +2851,20 @@ void TestDesktopMediaPolicy() {
   assert(ResolveDesktopMediaCommand("seekTo", 0.0, false)->seconds == 0.0);
   auto rate_cmd = ResolveDesktopMediaCommand("rate", 1.5, true);
   assert(rate_cmd && rate_cmd->operation == DesktopMediaCommandOp::kRate && rate_cmd->seconds == 1.5);
+  auto vol_cmd = ResolveDesktopMediaCommand("volume", 0.5, true);
+  assert(vol_cmd && vol_cmd->operation == DesktopMediaCommandOp::kVolume && vol_cmd->seconds == 0.5);
+  assert(ResolveDesktopMediaCommand("volume", 0.0, true)->seconds == 0.0);
+  assert(ResolveDesktopMediaCommand("volume", 1.0, true)->seconds == 1.0);
+  assert(!ResolveDesktopMediaCommand("volume", -0.01, true));
+  assert(!ResolveDesktopMediaCommand("volume", 1.01, true));
+  assert(!ResolveDesktopMediaCommand("volume", std::nullopt, true));
+  assert(!ResolveDesktopMediaCommand("volume", std::numeric_limits<double>::quiet_NaN(), true));
+  assert(!ResolveDesktopMediaCommand("volume", std::numeric_limits<double>::infinity(), true));
   assert(!ResolveDesktopMediaCommand("seekTo", -1.0, true));
   assert(!ResolveDesktopMediaCommand("seekTo", std::nullopt, true));
+  assert(!ResolveDesktopMediaCommand("seekBy", 0.0, true));
+  assert(!ResolveDesktopMediaCommand("seekBy", 1e-9, true));
+  assert(!ResolveDesktopMediaCommand("seekBy", -1e-9, true));
   assert(!ResolveDesktopMediaCommand("seekBy", std::nullopt, true));
   assert(!ResolveDesktopMediaCommand("seekBy", std::numeric_limits<double>::quiet_NaN(), true));
   assert(!ResolveDesktopMediaCommand("seekBy", std::numeric_limits<double>::infinity(), true));
@@ -2941,6 +2953,8 @@ void TestEnterPipAndMediaCommands() {
     RunDesktopMediaCommand(&tab, "seekTo", 30.5);
     RunDesktopMediaCommand(&tab, "stop", 0.0);
     RunDesktopMediaCommand(&tab, "seekTo", -5.0);
+    RunDesktopMediaCommand(&tab, "seekBy", 0.0);
+    RunDesktopMediaCommand(&tab, "seekBy", 1e-9);
     RunDesktopMediaCommand(&tab, "seekBy", std::numeric_limits<double>::quiet_NaN());
 
     assert(tab.main_frame_.executed_scripts_.empty());
@@ -2961,6 +2975,14 @@ void TestEnterPipAndMediaCommands() {
 
     RunDesktopMediaCommand(&tab, "rate", 0.0);
     assert(tab.main_frame_.executed_scripts_.size() == 1);
+
+    assert(!TryHandleDesktopMediaCommand(&tab, "volume", 0.4));
+    assert(TryHandleDesktopMediaCommand(&tab, "volume", 1.5));
+    RunDesktopMediaCommand(&tab, "volume", 0.4);
+    assert(tab.main_frame_.executed_scripts_.size() == 2);
+    assert(session.calls_.size() == 9);
+    RunDesktopMediaCommand(&tab, "volume", -0.1);
+    assert(tab.main_frame_.executed_scripts_.size() == 2);
 
     obs.media_active_ = false;
     session.calls_.clear();

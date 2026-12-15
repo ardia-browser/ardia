@@ -40,7 +40,7 @@ nonisolated public enum SettingsCopy {
     return ""
   }
 
-  public static let passwordsFillFooter = String(localized: "Asks for Face ID or your passcode. Off in private tabs.")
+  public static let passwordsFillFooter = String(localized: "Asks for Face ID or your passcode. Off in Incognito.")
   public static let offerToSaveFooter = String(localized: "Saved passwords sync to your Mac.")
 
   public static func filterListValue(_ list: FilterListRow) -> StatusLine {

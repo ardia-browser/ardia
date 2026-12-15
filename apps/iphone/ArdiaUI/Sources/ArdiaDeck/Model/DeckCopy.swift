@@ -1,7 +1,6 @@
 nonisolated public enum DeckCopy {
   public static let undo = "Undo"
   public static let noOpenTabs = "No Open Tabs"
-  public static let newTab = "New Tab"
   public static let noIncognitoTabs = "No Incognito Tabs"
   public static let incognitoEmptyMessage = "Incognito tabs aren’t saved to your history or the Archive."
   public static let noResults = "No Results"

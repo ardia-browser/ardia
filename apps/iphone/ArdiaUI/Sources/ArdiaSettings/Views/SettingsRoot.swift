@@ -47,7 +47,6 @@ public struct SettingsRoot: View {
           SettingsPageView(page: page, services: services, path: $path)
         }
       }
-      .presentationDetents([.large])
       .environment(\.settingsActions, SettingsActions(services: services, model: model))
     }
   }

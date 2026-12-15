@@ -59,7 +59,7 @@ import Testing
   }
 
   @Test func passwordsFootersAreBrief() {
-    #expect(SettingsCopy.passwordsFillFooter == "Asks for Face ID or your passcode. Off in private tabs.")
+    #expect(SettingsCopy.passwordsFillFooter == "Asks for Face ID or your passcode. Off in Incognito.")
     #expect(SettingsCopy.offerToSaveFooter == "Saved passwords sync to your Mac.")
   }
 

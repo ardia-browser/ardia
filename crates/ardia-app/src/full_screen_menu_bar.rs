@@ -38,6 +38,7 @@ struct MenuBarSample {
     menu_bar_visible: bool,
     always_visible_in_full_screen: bool,
     screen_has_menu_bar: bool,
+    menu_bar_height: f64,
     pointer: ScreenPoint,
 }
 
@@ -49,7 +50,8 @@ fn menu_bar_shown_over_window(sample: MenuBarSample) -> bool {
     let screen_top = sample.screen_frame.top();
     let window_top = sample.window_frame.top();
     let spans_screen = sample.window_frame.width >= sample.screen_frame.width - 0.5;
-    if spans_screen && window_top < screen_top - sample.safe_area_top - 0.5 {
+    let pushed_below_safe_area = screen_top - sample.safe_area_top - window_top;
+    if spans_screen && pushed_below_safe_area > sample.menu_bar_height / 2.0 {
         return true;
     }
     if !sample.screen_has_menu_bar || !sample.menu_bar_visible {
@@ -178,6 +180,14 @@ mod platform {
         }
     }
 
+    fn menu_bar_thickness() -> f64 {
+        let status_bar: *mut AnyObject = unsafe { msg_send![class!(NSStatusBar), systemStatusBar] };
+        if status_bar.is_null() {
+            return 0.0;
+        }
+        unsafe { msg_send![status_bar, thickness] }
+    }
+
     fn rect(rect: NSRect) -> ScreenRect {
         ScreenRect {
             x: rect.origin.x,
@@ -227,6 +237,7 @@ mod platform {
             menu_bar_visible: visible.as_bool(),
             always_visible_in_full_screen: safe_area.top > 0.0 && always_visible_in_full_screen(),
             screen_has_menu_bar: separate_spaces.as_bool() || is_primary_screen,
+            menu_bar_height: menu_bar_thickness(),
             pointer: ScreenPoint {
                 x: pointer.x,
                 y: pointer.y,
@@ -262,6 +273,8 @@ mod tests {
 
     const MACBOOK_NOTCH_TOP: f64 = 32.0;
 
+    const MENU_BAR_HEIGHT: f64 = 22.0;
+
     const MACBOOK_FULL_WINDOW: ScreenRect = ScreenRect {
         x: 0.0,
         y: 0.0,
@@ -292,6 +305,7 @@ mod tests {
             menu_bar_visible: true,
             always_visible_in_full_screen: false,
             screen_has_menu_bar: true,
+            menu_bar_height: MENU_BAR_HEIGHT,
             pointer,
         }
     }
@@ -305,6 +319,7 @@ mod tests {
             menu_bar_visible: true,
             always_visible_in_full_screen: false,
             screen_has_menu_bar: true,
+            menu_bar_height: MENU_BAR_HEIGHT,
             pointer,
         }
     }
@@ -407,6 +422,7 @@ mod tests {
             menu_bar_visible: false,
             always_visible_in_full_screen: false,
             screen_has_menu_bar: true,
+            menu_bar_height: MENU_BAR_HEIGHT,
             pointer: on_single_external,
         };
         assert!(!menu_bar_shown_over_window(base_non_notched));
@@ -429,6 +445,46 @@ mod tests {
                 height: 800.0,
             },
             ..base_non_notched
+        }));
+    }
+
+    #[test]
+    fn a_full_screen_window_one_point_below_the_notch_keeps_the_menu_bar_hidden() {
+        let screen = ScreenRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1728.0,
+            height: 1117.0,
+        };
+        let hidden = MenuBarSample {
+            on_active_space: true,
+            screen_frame: screen,
+            window_frame: ScreenRect {
+                height: 1084.0,
+                ..screen
+            },
+            safe_area_top: 32.0,
+            menu_bar_visible: false,
+            always_visible_in_full_screen: false,
+            screen_has_menu_bar: true,
+            menu_bar_height: MENU_BAR_HEIGHT,
+            pointer: ScreenPoint { x: 864.0, y: 547.0 },
+        };
+        assert!(!menu_bar_shown_over_window(hidden));
+        assert!(menu_bar_shown_over_window(MenuBarSample {
+            menu_bar_visible: true,
+            pointer: ScreenPoint {
+                x: 864.0,
+                y: 1117.0,
+            },
+            ..hidden
+        }));
+        assert!(menu_bar_shown_over_window(MenuBarSample {
+            window_frame: ScreenRect {
+                height: 1084.0 - MENU_BAR_HEIGHT,
+                ..screen
+            },
+            ..hidden
         }));
     }
 }

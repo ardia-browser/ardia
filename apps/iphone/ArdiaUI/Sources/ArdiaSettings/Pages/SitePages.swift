@@ -233,7 +233,7 @@ struct FilterListToggleRow: View {
   var body: some View {
     let status = SettingsCopy.filterListStatus(list)
     HStack(spacing: Spacing.small) {
-      Toggle(isOn: Binding(get: { list.isOn }, set: set)) {
+      Toggle(isOn: Binding(get: { list.isOn }, set: { set($0) })) {
         VStack(alignment: .leading, spacing: 2) {
           Text(list.title)
           if let status {

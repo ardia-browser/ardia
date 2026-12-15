@@ -96,7 +96,7 @@ struct SystemLinkTests {
   @Test func widgetSectionsFitTheRowBudget() {
     let medium = MacTabsLayout.sections(SystemDemo.macTabs, size: .medium, roomyType: true)
     #expect(medium.count == 1)
-    #expect(medium[0].tabs.count == 3)
+    #expect(medium[0].tabs.count == 2)
     let large = MacTabsLayout.sections(SystemDemo.macTabs, size: .large, roomyType: true)
     #expect(large.map(\.tabs.count) == [5, 1])
     let largeType = MacTabsLayout.sections(SystemDemo.macTabs, size: .large, roomyType: false)

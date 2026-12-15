@@ -4,7 +4,7 @@ public nonisolated enum MacTabsLayout {
   public static func rowLimit(size: SystemWidgetSize, roomyType: Bool) -> Int {
     switch size {
     case .large: roomyType ? 7 : 6
-    case .medium, .small: roomyType ? 3 : 2
+    case .medium, .small: 2
     }
   }
 

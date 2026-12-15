@@ -53,6 +53,26 @@ fn only_the_two_text_panel_items_ask_whether_a_panel_shows() {
 }
 
 #[test]
+fn follows_default_zoom_when_a_page_sits_at_the_old_default_on_any_host() {
+    assert!(super::follows_default_zoom(1.0, 1.0, 1.25));
+    assert!(super::follows_default_zoom(1.0004, 1.0, 1.25));
+    assert!(super::follows_default_zoom(1.25, 1.25, 1.5));
+}
+
+#[test]
+fn follows_default_zoom_leaves_a_page_with_a_zoom_of_its_own() {
+    assert!(!super::follows_default_zoom(1.5, 1.0, 1.25));
+    assert!(!super::follows_default_zoom(0.9, 1.0, 1.25));
+    assert!(!super::follows_default_zoom(1.0, 1.25, 1.5));
+}
+
+#[test]
+fn follows_default_zoom_leaves_a_page_already_at_the_new_default() {
+    assert!(!super::follows_default_zoom(1.25, 1.0, 1.25));
+    assert!(!super::follows_default_zoom(1.0, 1.0, 1.0004));
+}
+
+#[test]
 fn paused_video_click_filter_matches_only_subject_highlight_overlay() {
     assert!(swallows_paused_video_click("VKCImageSubjectHighlightView"));
     assert!(!swallows_paused_video_click("VKCImageAnalysisOverlayView"));

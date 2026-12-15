@@ -2473,5 +2473,9 @@
  "Removes it and the access you gave it. Its data stays.": "移除它以及你授予它的访问权限。其数据会保留。",
  "It's deleted from Ardia's plugins folder along with the access you gave it. Its data stays.": "它将从 Ardia 的插件文件夹中删除，你授予它的访问权限也会一并移除。其数据会保留。",
  "Needs attention": "需要处理",
- "No special access: it only keeps its own data": "无特殊访问权限：它只保存自己的数据"
+ "No special access: it only keeps its own data": "无特殊访问权限：它只保存自己的数据",
+ "Transparent window": "透明窗口",
+ "Lets the desktop show through the window chrome, following the theme's translucency. Web pages stay opaque.": "让桌面透过窗口外观显示，透明度跟随主题的半透明设置。网页内容保持不透明。",
+ "Window transparency": "窗口透明度",
+ "How much more the desktop shows through the window. 0% follows the theme's own translucency.": "让桌面更多地透过窗口显示。0% 时跟随主题自身的半透明设置。"
 }

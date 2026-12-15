@@ -48,8 +48,9 @@ use std::collections::HashMap;
 
 use ardia_state::WindowId;
 use ardia_state::model::Frame;
+use ardia_state::settings::Settings;
 use gpui::{
-    App, Bounds, ExternalWindowHandle, Global, Pixels, Point, Size, TitlebarOptions,
+    App, Bounds, ExternalWindowHandle, Global, Pixels, Point, Size, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
 
@@ -205,11 +206,44 @@ pub fn looks_active_in(window: &gpui::Window, cx: &App) -> bool {
     looks_active(window) || holding_theme_key_look(cx)
 }
 
-pub const fn chrome_background() -> WindowBackgroundAppearance {
+pub const fn transparent_window_supported() -> bool {
+    cfg!(target_os = "linux")
+}
+
+pub const fn chrome_background_for(transparent_window: bool) -> WindowBackgroundAppearance {
     if cfg!(target_os = "macos") {
         WindowBackgroundAppearance::LiquidGlass
+    } else if cfg!(target_os = "linux") && transparent_window {
+        WindowBackgroundAppearance::Blurred
     } else {
         WindowBackgroundAppearance::Opaque
+    }
+}
+
+pub const fn chrome_background() -> WindowBackgroundAppearance {
+    chrome_background_for(false)
+}
+
+pub fn transparent_window_transparency(settings: &Settings) -> Option<f32> {
+    (transparent_window_supported() && settings.transparent_window).then(|| {
+        if settings.window_transparency.is_finite() {
+            settings.window_transparency.clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    })
+}
+
+pub fn transparent_window_enabled(settings: &Settings) -> bool {
+    transparent_window_transparency(settings).is_some()
+}
+
+pub fn apply_chrome_background(window: &Window, transparent_window: bool) {
+    if cfg!(target_os = "linux") {
+        let wanted = chrome_background_for(transparent_window);
+        if window.background_appearance() != wanted {
+            window.set_background_appearance(wanted);
+        }
     }
 }
 
@@ -287,6 +321,15 @@ pub fn window_options(spec: WindowSpec) -> WindowOptions {
         host_window: spec.host_window,
         ..WindowOptions::default()
     }
+}
+
+pub fn window_options_for_transparent_chrome(
+    spec: WindowSpec,
+    transparent_window: bool,
+) -> WindowOptions {
+    let mut options = window_options(spec);
+    options.window_background = chrome_background_for(transparent_window);
+    options
 }
 
 #[cfg(test)]
@@ -376,6 +419,26 @@ mod tests {
         assert!(
             !offers_keep_on_top_button_on(Mac, false),
             "the Mac keeps Keep Window on Top in its Window menu"
+        );
+    }
+
+    #[test]
+    fn transparent_chrome_is_alpha_capable_only_on_linux() {
+        let expected = if cfg!(target_os = "macos") {
+            WindowBackgroundAppearance::LiquidGlass
+        } else if cfg!(target_os = "linux") {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        };
+        assert_eq!(chrome_background_for(true), expected);
+        assert_eq!(
+            chrome_background_for(false),
+            if cfg!(target_os = "macos") {
+                WindowBackgroundAppearance::LiquidGlass
+            } else {
+                WindowBackgroundAppearance::Opaque
+            }
         );
     }
 

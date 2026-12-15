@@ -1387,6 +1387,35 @@ longer reached from the GPUI app.
   high-accuracy requests and city level otherwise. Without GeoClue or a fix within 10 s a page gets "position
   unavailable". `ArdiaLocation.locationPermission` answers `servicesOff` when the desktop refuses Ardia.
 
+## The GPUI app's desktop integration
+
+The GPUI app replaces the shell as the desktop surface, so the integration points the shell used to reach through
+`ArdiaHost` now live in `crates/`. Each one is a module, and the Mac-only ones are where Linux still has nothing.
+
+- **Window chrome and decorations.** `crates/ardia-ui/src/window/caption_buttons.rs` draws the window buttons
+  (`WindowButtonLayout`, `Decorations`, `wanted_decorations` in `client_frame.rs`) and follows the desktop's GTK
+  layout or the Appearance setting. Platform notes covers the details.
+- **Wording and copy.** `crates/ardia-state/src/platform_copy.rs` answers the platform nouns (`Finder` / `File
+  Explorer` / `Files`, `your Keychain` / `your keyring`, `macOS` / `Linux`), and `crates/ardia-ui/src/settings/platform_rows.rs` picks rows and their explanations per target (`AUTO_UPDATE_TITLE` reads "Download updates
+  automatically" on Linux, middle-click autoscroll is `When::Unavailable` off macOS).
+- **Keyboard shortcuts.** `crates/ardia-state/src/shortcuts.rs` names the platform (`Platform::current()`), and
+  `DESKTOP_KEYS` in `crates/ardia-state/src/commands.rs` maps each desktop key to its commands, so a chord is
+  resolved from the same table on every target.
+- **Link hand-off.** `crates/ardia-state/src/link_routing.rs` decides where a link opens from the Air Traffic
+  rules: a new tab, a new window or Little Ardia, chosen by condition and by the `open_links_in_little_ardia`
+  setting. `crates/ardia-app/src/links.rs` turns the decision into a `LinkPlan`: a new tab in a window and
+  group, or a new window of a kind. `COMMON_APPS` in the same file names Mac applications by bundle identifier, so
+  the source-app rows never match off macOS.
+- **Theme fonts.** `crates/ardia-ui/src/look.rs` takes the UI and mono families from the theme
+  (`theme_look::ui_family`, `mono_family`), falling back to the built-in family, and
+  `crates/ardia-app/src/config_theme.rs` publishes the look's font weights to GPUI with `set_font_weight_map`.
+- **Accessibility settings.** `crates/ardia-app/src/system_contrast.rs` reads the system's increase contrast and
+  reduce motion and hands them to the shell (`ShellEffect::SystemContrast`, `cx.set_reduce_motion`). Both reads and
+  the change observer are `#[cfg(target_os = "macos")]` over `NSWorkspace`; off macOS they return `false` and the
+  observer is empty.
+- **The application menu.** `crates/ardia-engine/src/macos/menu.rs` builds the AppKit menu with its roles and
+  command items. It is macOS engine code; the GPUI app has no menu module off macOS.
+
 ## Platform notes
 
 ### Windows, focus and input
@@ -3089,6 +3118,19 @@ Newest first. Each entry names the upstream commit `linux-support` was rebased o
 ## Known gaps
 
 These were open at the time of the PR.
+
+### GPUI desktop integration
+
+- **No application menu.** The menu is AppKit code in the macOS engine (`crates/ardia-engine/src/macos/menu.rs`),
+  and nothing off macOS builds one.
+- **The system accessibility reads are macOS only.** `increase_contrast`, `reduce_motion` and their observer return
+  `false` and do nothing elsewhere (`crates/ardia-app/src/system_contrast.rs`), so Linux neither follows a desktop's
+  contrast preference nor its reduce motion setting.
+- **Air Traffic's common apps are Mac bundle identifiers.** `COMMON_APPS` in
+  `crates/ardia-state/src/link_routing.rs` lists Slack, Mail and their neighbours by bundle id, so the common
+  source-app rows have no Linux application behind them; a rule can still name an app by name.
+- **Some Mac wording still reaches Linux rows.** `platform_copy.rs` carries the platform nouns, but settings hints
+  and the onboarding preview still show Mac copy and traffic lights (#10224).
 
 - **Shared calls Linux doesn't route yet:**
   - bookmarks HTML export (`bookmarks.exportHtml`). Until an engine advertises it, the shell serves the call itself

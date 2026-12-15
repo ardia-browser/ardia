@@ -97,9 +97,10 @@ impl From<StoreError> for CoreError {
             StoreError::Corrupt => storage(StorageCode::Corrupt),
             StoreError::NewerSchema { .. } => storage(StorageCode::NewerSchema),
             StoreError::ProtectedDataUnavailable => storage(StorageCode::ProtectedDataUnavailable),
-            StoreError::Io(_) | StoreError::Sqlite(_) | StoreError::Panicked => {
-                storage(StorageCode::Io)
-            }
+            StoreError::Io(_)
+            | StoreError::Sqlite(_)
+            | StoreError::Decode
+            | StoreError::Panicked => storage(StorageCode::Io),
             StoreError::Invalid(field) => Self::invalid(field, InvalidReason::NotAllowed),
             StoreError::TooLarge { field, limit } => Self::TooLarge {
                 field: field.to_owned(),

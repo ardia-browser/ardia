@@ -10,6 +10,8 @@ pub enum StoreError {
     Full,
     #[error("the database is damaged")]
     Corrupt,
+    #[error("a saved row has an unexpected value")]
+    Decode,
     #[error("the database was written by a newer version ({found} > {supported})")]
     NewerSchema { found: i64, supported: i64 },
     #[error("protected data is unavailable while the device is locked")]
@@ -49,7 +51,7 @@ impl From<rusqlite::Error> for StoreError {
             rusqlite::Error::QueryReturnedNoRows => Self::Invalid("row"),
             rusqlite::Error::FromSqlConversionFailure(..)
             | rusqlite::Error::InvalidColumnType(..)
-            | rusqlite::Error::IntegralValueOutOfRange(..) => Self::Corrupt,
+            | rusqlite::Error::IntegralValueOutOfRange(..) => Self::Decode,
             _ => Self::Sqlite(-1),
         }
     }

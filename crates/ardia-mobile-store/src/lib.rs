@@ -215,16 +215,22 @@ impl Store {
                 });
             });
         let db = Database::open(&path, quick_check, on_error)?;
-        let groups = db.read(tab_groups::load)?;
-        let (open, archived, received, max_visit_id, loaded) = db.read(|conn| {
-            Ok((
-                rows::open_tabs(conn)?,
-                rows::archived_count(conn)?,
-                rows::received_receipts(conn)?,
-                history::max_id(conn)?,
-                settings::Settings::load(conn)?,
-            ))
-        })?;
+        let at_launch = |error| match error {
+            StoreError::Decode => StoreError::Corrupt,
+            error => error,
+        };
+        let groups = db.read(tab_groups::load).map_err(at_launch)?;
+        let (open, archived, received, max_visit_id, loaded) = db
+            .read(|conn| {
+                Ok((
+                    rows::open_tabs(conn)?,
+                    rows::archived_count(conn)?,
+                    rows::received_receipts(conn)?,
+                    history::max_id(conn)?,
+                    settings::Settings::load(conn)?,
+                ))
+            })
+            .map_err(at_launch)?;
         let now = now_ms();
         db.writer().enqueue(move |tx| {
             downloads::interrupt_running(tx, now)?;

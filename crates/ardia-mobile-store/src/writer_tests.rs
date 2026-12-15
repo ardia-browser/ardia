@@ -137,6 +137,39 @@ fn a_long_outage_keeps_the_newest_writes_up_to_the_cap() {
 }
 
 #[test]
+fn a_row_that_does_not_decode_drops_only_its_step_and_keeps_the_file_trusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w.sqlite");
+    let (on_error, seen) = recorder();
+    let db = Database::open(&path, false, on_error).unwrap();
+    db.write(|tx| {
+        tx.execute_batch(
+            "CREATE TABLE t (v INTEGER NOT NULL); CREATE TABLE odd (v); INSERT INTO odd VALUES ('text')",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let writer = db.writer();
+    insert(writer, 1);
+    writer
+        .enqueue(|tx| {
+            let odd: i64 = tx.query_row("SELECT v FROM odd", [], |row| row.get(0))?;
+            tx.execute("INSERT INTO t (v) VALUES (?1)", [odd])?;
+            Ok(())
+        })
+        .unwrap();
+    insert(writer, 2);
+    assert_eq!(writer.flush(), Err(StoreError::Decode));
+    insert(writer, 3);
+    writer.flush().unwrap();
+    assert!(!writer.is_closed());
+    assert!(!needs_check(&path));
+    assert!(seen.lock().contains(&StoreError::Decode));
+    db.close().unwrap();
+    assert_eq!(values(&path), [1, 2, 3]);
+}
+
+#[test]
 fn corruption_found_while_running_stops_writes_and_marks_the_file_for_a_check() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("w.sqlite");

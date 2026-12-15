@@ -85,6 +85,11 @@ struct ToastTests {
     #expect(Toast(key: "w", title: "W", systemImage: "link", tone: .warning).systemImage == "exclamationmark.triangle.fill")
   }
 
+  @Test(arguments: [("Check your connection and try again.", "report.pdf · Check your connection and try again."), ("", "report.pdf")])
+  func `a failed download names the file in its detail line`(reason: String, detail: String) {
+    #expect(Toast.downloadFailed(file: "report.pdf", detail: reason).detail == detail)
+  }
+
   @Test func `a bottom toast dismisses downward past 24 pt or a projected 40 pt`() {
     #expect(ToastCard.dismisses(translation: 25, projected: 0, edge: .bottom))
     #expect(ToastCard.dismisses(translation: 0, projected: 41, edge: .bottom))

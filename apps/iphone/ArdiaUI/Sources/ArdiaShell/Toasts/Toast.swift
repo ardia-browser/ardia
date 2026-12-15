@@ -89,6 +89,6 @@ extension Toast {
   }
 
   public static func downloadFailed(file: String, detail: String) -> Toast {
-    Toast(key: "download-failed:" + file, title: "Download Failed", detail: detail.isEmpty ? nil : detail, tone: .warning, length: .long, outcome: .error)
+    Toast(key: "download-failed:" + file, title: "Download Failed", detail: detail.isEmpty ? file : file + " · " + detail, tone: .warning, length: .long, outcome: .error)
   }
 }

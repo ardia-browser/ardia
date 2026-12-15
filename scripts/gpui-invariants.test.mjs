@@ -61,11 +61,19 @@ const production = (text) => {
   return kept + code.slice(from);
 };
 
-test("macOS frames leave the display cycle to AppKit and use guarded subtree layout", () => {
+test("only a guarded native page wake can flush outside AppKit's display cycle", () => {
   const dir = "third_party/gpui/gpui_macos/src";
   for (const path of rust(dir)) {
     const code = maskLiterals(production(read(path)));
-    assert.doesNotMatch(code, /\bCATransaction\s*(?:::\s*|\)\s*,\s*)flush\b/, path);
+    const flushes = [...code.matchAll(/\bCATransaction\s*(?:::\s*|\)\s*,\s*)flush\b/g)];
+    if (path === `${dir}/window/native_views.rs`) {
+      const wake = block(code, /fn wake_behind\(([\s\S]*?)\n\}/, "native page wake");
+      assert.match(wake, /if id == behind \|\| layout_writes::in_layout_or_display_callback\(\) \{\s*return false;\s*\}/);
+      assert.match(wake, /container\.setHidden\(false\);\s*objc2_quartz_core::CATransaction::flush\(\);\s*true\s*$/);
+      assert.equal(flushes.length, 1, path);
+    } else {
+      assert.equal(flushes.length, 0, path);
+    }
     if (path.startsWith(`${dir}/window`)) {
       assert.doesNotMatch(code, /\bCATransaction\s*(?:::\s*|\)\s*,\s*)commit\b/, path);
     }

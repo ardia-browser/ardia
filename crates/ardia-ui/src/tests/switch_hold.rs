@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ardia_engine::PageFrame;
 use ardia_state::{Action, TabId};
 use gpui::{AppContext as _, NativeViewId, TestAppContext};
@@ -65,6 +67,97 @@ fn two_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     browser.act(cx, Action::ActivateTab { tab: first.clone() });
     browser.redraw(cx);
     (browser, first, second)
+}
+
+fn start_watched_switch(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
+    let (browser, first, second) = two_pages(cx);
+    browser.host.set_page_frame(second.clone(), cold(7));
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    cx.skip_drawing();
+    browser.host.take_finished_tab_switches();
+    browser.host.take_frame_probes();
+    cx.take_commit_draw_requests(browser.handle.into());
+    (browser, first, second)
+}
+
+fn advance_hold(cx: &mut TestAppContext, by: Duration) {
+    crate::sidebar::motion_clock::advance(by);
+    cx.executor().advance_clock(by);
+    cx.run_until_parked();
+}
+
+fn assert_watcher_stopped(browser: &Browser, cx: &mut TestAppContext) {
+    browser.host.take_frame_probes();
+    cx.take_commit_draw_requests(browser.handle.into());
+    advance_hold(cx, SWITCH_HOLD_MAX);
+    assert_eq!(browser.host.take_frame_probes(), 0);
+    assert_eq!(cx.take_commit_draw_requests(browser.handle.into()), 0);
+    assert!(browser.host.take_finished_tab_switches().is_empty());
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn the_first_visible_new_mark_requests_a_commit_without_a_display_frame(cx: &mut TestAppContext) {
+    let (browser, _, second) = start_watched_switch(cx);
+    for frame in [drawn(7), cold(8)] {
+        browser.host.set_page_frame(second.clone(), frame);
+        advance_hold(cx, Duration::from_millis(2));
+        assert_eq!(browser.host.take_frame_probes(), 1);
+        assert_eq!(cx.take_commit_draw_requests(browser.handle.into()), 0);
+        assert!(browser.host.take_finished_tab_switches().is_empty());
+    }
+    browser.host.set_page_frame(second.clone(), drawn(8));
+    advance_hold(cx, Duration::from_millis(2));
+    assert_eq!(cx.take_commit_draw_requests(browser.handle.into()), 1);
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        [(browser.window.clone(), second)]
+    );
+    assert_watcher_stopped(&browser, cx);
+}
+
+#[gpui::test]
+fn a_missing_page_ends_the_watch_without_a_display_frame(cx: &mut TestAppContext) {
+    let (browser, _, second) = start_watched_switch(cx);
+    browser.host.set_page_frame(second.clone(), None);
+    advance_hold(cx, Duration::from_millis(2));
+    assert_eq!(cx.take_commit_draw_requests(browser.handle.into()), 1);
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        [(browser.window.clone(), second)]
+    );
+    assert_watcher_stopped(&browser, cx);
+}
+
+#[gpui::test]
+fn the_watch_releases_once_at_the_deadline_and_stops_at_timeout(cx: &mut TestAppContext) {
+    let (browser, _, second) = start_watched_switch(cx);
+    advance_hold(cx, SWITCH_ACTIVATE_AFTER);
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        [(browser.window.clone(), second)]
+    );
+    assert_eq!(cx.take_commit_draw_requests(browser.handle.into()), 0);
+    advance_hold(cx, SWITCH_HOLD_MAX - SWITCH_ACTIVATE_AFTER);
+    assert_eq!(cx.take_commit_draw_requests(browser.handle.into()), 1);
+    assert_watcher_stopped(&browser, cx);
+}
+
+#[gpui::test]
+fn returning_to_the_outgoing_page_cancels_the_watch(cx: &mut TestAppContext) {
+    let (browser, first, second) = start_watched_switch(cx);
+    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        [(browser.window.clone(), first)]
+    );
+    browser.host.set_page_frame(second, drawn(8));
+    assert_watcher_stopped(&browser, cx);
 }
 
 #[gpui::test]

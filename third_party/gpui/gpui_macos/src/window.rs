@@ -3290,14 +3290,7 @@ impl PlatformWindow for MacWindow {
     }
 
     fn wake_native_view_behind(&self, id: gpui::NativeViewId, behind: gpui::NativeViewId) -> bool {
-        let woken = native_views::wake_behind(&self.0, id, behind);
-        if woken {
-            self.0
-                .lock()
-                .commit_request
-                .yield_until(std::time::Instant::now() + WAKE_COMMIT_YIELD);
-        }
-        woken
+        native_views::wake_behind(&self.0, id, behind)
     }
 
     fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
@@ -5617,7 +5610,6 @@ extern "C" fn deliver_input_latency(context: *mut c_void) {
 }
 
 const BEFORE_CA_COMMIT_ORDER: CFIndex = 1_000_000;
-const WAKE_COMMIT_YIELD: std::time::Duration = std::time::Duration::from_millis(7);
 
 extern "C" fn release_weak_window_state(info: *const c_void) {
     if !info.is_null() {
@@ -5644,22 +5636,17 @@ extern "C" fn commit_display_before_waiting(
     let action = {
         let mut lock = state.lock();
         let closed = lock.closed.load(Ordering::Acquire);
-        lock.commit_request
-            .before_waiting(closed, std::time::Instant::now())
+        lock.commit_request.before_waiting(closed)
     };
     use commit_request::BeforeWaiting;
     match action {
         BeforeWaiting::Idle => {}
         BeforeWaiting::Commit => present_commit_frame(&state),
-        BeforeWaiting::AfterCallback | BeforeWaiting::YieldFor(_) => {
+        BeforeWaiting::AfterCallback => {
             let lock = state.lock();
-            let background = lock.background_executor.clone();
             let weak = Rc::downgrade(&state);
             lock.foreground_executor
                 .spawn(async move {
-                    if let BeforeWaiting::YieldFor(remaining) = action {
-                        background.timer(remaining).await;
-                    }
                     layout_writes::after_callbacks().await;
                     if let Some(state) = weak.upgrade() {
                         schedule_commit_display(&state);

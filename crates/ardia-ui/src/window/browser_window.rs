@@ -60,6 +60,7 @@ use crate::window::page_overlays::{OverlayInput, PaneOverlayMsg, PaneOverlays, s
 use crate::window::panes::{CardSpec, PaneSlot, SidebarSpec, TabStripSpec};
 use crate::window::profile_pager::{PagerOutcome, ProfilePager, neighbour_backdrop};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
+use crate::window::switch_hold::{Settled, SwitchHold};
 
 mod menu_focus;
 
@@ -194,7 +195,7 @@ pub struct BrowserWindowView {
     focused_viewport: Option<(TabId, Option<TabId>)>,
     stock_mounted: Rc<std::cell::Cell<bool>>,
     chrome_recoverable: bool,
-    switch_hold: Option<crate::window::switch_hold::SwitchHold>,
+    switch_hold: Option<(SwitchHold, Task<()>)>,
     warmed_pages: HashMap<TabId, u64>,
     last_bar: Option<CommandBarState>,
     fresh_tab: Option<crate::window::fresh_tab::FreshTab>,
@@ -1043,12 +1044,14 @@ impl BrowserWindowView {
             if before != shown_now {
                 ardia_telemetry::counts::count("window_pages_shown_this_turn");
                 window.draw_this_turn();
-                self.switch_hold = self.begin_switch_hold(before, &shown_now, cx);
+                self.switch_hold = self
+                    .begin_switch_hold(before, &shown_now, cx)
+                    .map(|hold| (hold, Self::watch_switch_hold(window, cx)));
                 let woken = self.wake_switch_hold_page(window, cx);
                 let keeps_a_page = self
                     .switch_hold
                     .as_ref()
-                    .map(|hold| hold.outgoing.is_some());
+                    .map(|(hold, _)| hold.outgoing.is_some());
                 match keeps_a_page {
                     None => self.finish_active_tab_switch(),
                     Some(true) if !woken => {
@@ -1305,6 +1308,7 @@ impl BrowserWindowView {
             return;
         }
         self.removed = true;
+        self.switch_hold = None;
         ardia_telemetry::counts::add(
             "page_focus_after_commit_left_to_chrome",
             (self.commit_refocus_after_menu.len() + self.commit_refocus_in_flight.len()) as u64,
@@ -4493,9 +4497,9 @@ impl BrowserWindowView {
         before: Vec<TabId>,
         shown_now: &[TabId],
         cx: &App,
-    ) -> Option<crate::window::switch_hold::SwitchHold> {
+    ) -> Option<SwitchHold> {
         let before = match &self.switch_hold {
-            Some(hold) if before.as_slice() == [hold.incoming.clone()] => {
+            Some((hold, _)) if before.as_slice() == [hold.incoming.clone()] => {
                 hold.outgoing.iter().cloned().collect()
             }
             _ => before,
@@ -4558,7 +4562,7 @@ impl BrowserWindowView {
         let Some(outgoing) = self
             .switch_hold
             .as_ref()
-            .and_then(|hold| hold.outgoing.clone())
+            .and_then(|(hold, _)| hold.outgoing.clone())
         else {
             return;
         };
@@ -4579,7 +4583,7 @@ impl BrowserWindowView {
     }
 
     fn release_tab_switch(&mut self) {
-        let Some(hold) = self.switch_hold.as_mut() else {
+        let Some((hold, _)) = self.switch_hold.as_mut() else {
             return;
         };
         if hold.release() {
@@ -4594,7 +4598,7 @@ impl BrowserWindowView {
         let Some((outgoing, incoming)) = self
             .switch_hold
             .as_ref()
-            .and_then(|hold| Some((hold.outgoing.clone()?, hold.incoming.clone())))
+            .and_then(|(hold, _)| Some((hold.outgoing.clone()?, hold.incoming.clone())))
         else {
             return false;
         };
@@ -4615,21 +4619,49 @@ impl BrowserWindowView {
         let woken = incoming_view.is_some_and(|incoming_view| {
             window.wake_native_view_behind(&incoming_view, &outgoing_view)
         });
-        if let Some(hold) = self.switch_hold.as_ref().filter(|_| woken) {
+        if let Some((hold, _)) = self.switch_hold.as_ref().filter(|_| woken) {
             self.warmed_pages.insert(hold.incoming.clone(), hold.mark());
         }
         woken
     }
 
-    fn settle_switch_hold(&mut self, window: &mut Window) -> Option<(Option<TabId>, TabId)> {
-        use crate::window::switch_hold::Settled;
-        let hold = self.switch_hold.as_ref()?;
-        if self.shown_page_ids().as_slice() != [hold.incoming.clone()] {
+    fn watch_switch_hold(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(2))
+                    .await;
+                let waiting = view.update_in(cx, |this, window, cx| {
+                    if this.settle_switch_hold() {
+                        cx.notify();
+                        window.draw_this_turn();
+                    }
+                    this.switch_hold.is_some()
+                });
+                if !waiting.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn held_pages(&mut self) -> Option<(Option<TabId>, TabId)> {
+        let (hold, _) = self.switch_hold.as_ref()?;
+        if self.shown_page_ids().as_slice() != std::slice::from_ref(&hold.incoming) {
             self.switch_hold = None;
             self.finish_active_tab_switch();
             return None;
         }
-        let now = crate::sidebar::motion_clock::now();
+        self.settle_switch_hold();
+        let (hold, _) = self.switch_hold.as_ref()?;
+        Some((hold.outgoing.clone(), hold.incoming.clone()))
+    }
+
+    fn settle_switch_hold(&mut self) -> bool {
+        let Some((hold, _)) = &self.switch_hold else {
+            return false;
+        };
+        let now = motion_clock::now();
         let settled = hold.settle(self.host.page_frame(&hold.incoming), now);
         if settled != Settled::Holding {
             log::debug!(
@@ -4639,13 +4671,11 @@ impl BrowserWindowView {
         }
         match settled {
             Settled::Holding => {
-                let held = (hold.outgoing.clone(), hold.incoming.clone());
                 if hold.due_for_release(now) {
                     ardia_telemetry::counts::count("tab_switch_engine_released_at_deadline");
                     self.release_tab_switch();
                 }
-                window.request_animation_frame();
-                return Some(held);
+                return false;
             }
             Settled::Drawn => {
                 ardia_telemetry::counts::count("tab_switch_pages_held_until_drawn");
@@ -4659,14 +4689,10 @@ impl BrowserWindowView {
             }
             Settled::Gone => {}
         }
-        let unreleased = (!hold.released()).then(|| (hold.incoming.clone(), hold.ticket()));
         self.warmed_pages.remove(&hold.incoming);
+        self.release_tab_switch();
         self.switch_hold = None;
-        if let Some((incoming, ticket)) = unreleased {
-            self.host
-                .finish_tab_switch(&self.window_id, &incoming, ticket);
-        }
-        None
+        true
     }
 
     fn shown_page_ids(&self) -> Vec<TabId> {
@@ -4889,7 +4915,7 @@ impl BrowserWindowView {
         self.natives.release_retired(self.gpui_window, cx);
         self.forget_page_watches_without_a_view();
         self.drop_switch_hold_that_lost_its_outgoing(cx);
-        let held = self.settle_switch_hold(window);
+        let held = self.held_pages();
         let mut out = HashMap::new();
         let background = self.look.p.card;
         let radius = layout.frame.radius;
@@ -5423,7 +5449,7 @@ impl BrowserWindowView {
         if self
             .switch_hold
             .as_ref()
-            .is_some_and(|hold| hold.outgoing.is_some())
+            .is_some_and(|(hold, _)| hold.outgoing.is_some())
         {
             return;
         }

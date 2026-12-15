@@ -1605,6 +1605,7 @@ pub(super) fn wake_behind(
     }
     set_accessibility_hidden(&container, true);
     container.setHidden(false);
+    objc2_quartz_core::CATransaction::flush();
     true
 }
 

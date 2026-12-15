@@ -533,13 +533,16 @@ class Instance {
     writeSwitches(this.dataDir, switches);
     const dyld = [markerLibrary(), ...(this.frames ? [framesLibrary(toolDir, here)] : []), ...libraries].join(":");
     this.t0 = Date.now();
+    const debugSwitches = process.env.BENCH_DEBUG && this.gpui && /^(quick|session)-/.test(basename(this.dataDir));
     const env = appEnv(this.app, mergeLaunchEnv({
+      ...(debugSwitches ? { ARDIA_LOG: "warn,ardia_ui::window::browser_window=debug" } : {}),
       ...(this.visible ? {} : { ARDIA_BACKGROUND: "1" }), ARDIA_DATA_DIR: this.dataDir, ARDIA_REMOTE_DEBUGGING_PORT: String(this.port),
       ...launchVariables({ instance: { updateFeed: this.feed } }), DYLD_INSERT_LIBRARIES: dyld,
       ...(this.gpui ? { AC_MARK_METAL: "1", ARDIA_TEST_INPUT: "1" } : {}),
       ...(this.turns ? { AC_BENCH_TURNS: "1" } : {}),
     }, ...extra.map((e) => ({ [e.slice(0, e.indexOf("="))]: e.slice(e.indexOf("=") + 1) }))));
-    execFileSync("open", ["-g", "-n", ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), this.app,
+    execFileSync("open", ["-g", "-n", ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
+      ...(debugSwitches ? ["--stderr", join(this.dataDir, "switch.log")] : []), this.app,
       "--args", "--mute-audio", ...(process.env.BENCH_ALLOW_APP_NAP ? [] : ["-NSAppSleepDisabled", "YES"])]);
     for (let i = 0; i < 400 && !this.pid; i++) {
       const r = spawnSync("pgrep", ["-f", main], { encoding: "utf8" });
@@ -1306,6 +1309,7 @@ async function quickRun(side, i) {
       const at = await ops.switchTo(app, id);
       const shown = (await app.pageState(`id=${marker}`, 5000, (st) => (st.shown?.length ?? 0) > before))?.shown.at(-1);
       r.tabSwitch.push(shown ? shown[1] - at : NaN);
+      if (process.env.BENCH_DEBUG && shown) log(`${side.tag}switch`, marker, "visible", shown[0] - at, "next frame", shown[1] - shown[0]);
       await sleep(300);
     }
     r.swipe = await profileSwipes(app, QUICK.swipes);

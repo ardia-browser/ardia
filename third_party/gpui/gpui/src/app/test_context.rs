@@ -725,6 +725,11 @@ impl TestAppContext {
     }
 
     #[allow(missing_docs)]
+    pub fn take_commit_draw_requests(&self, window: AnyWindowHandle) -> usize {
+        self.test_window(window).take_commit_draw_requests()
+    }
+
+    #[allow(missing_docs)]
     pub fn take_woken_native_views(
         &self,
         window: AnyWindowHandle,

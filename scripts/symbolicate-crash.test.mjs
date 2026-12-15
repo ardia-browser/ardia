@@ -507,9 +507,9 @@ test("the Release workflow carries the app's dSYM from the build job's archive t
   const jobs = workflowJobs(workflow);
   assert.match(jobs.build, /--phase build/);
   assert.match(jobs.build, /tar --no-mac-metadata -cf "\$RUNNER_TEMP\/build-download\/build\.tar" -C "\$DIST" Ardia\.xcarchive provenance\.txt/);
-  assert.match(jobs.build, /unpack-build\.py "\$RUNNER_TEMP\/build-download\/build\.tar" "\$RUNNER_TEMP\/build-in"/);
-  assert.match(jobs.build, /RELEASE_BUILD_INPUT="\$RUNNER_TEMP\/build-in"\n\s+args=\("\$VERSION" --phase codesign\)/);
-  assert.match(jobs.build, /name: signed-\$\{\{ env\.ARDIA_ARCH \}\}[\s\S]*\/\*-symbols\.tar\.xz[\s\S]*\/\*-uuids\.txt/);
+  assert.match(jobs["port-sign"], /unpack-build\.py "\$RUNNER_TEMP\/build-download\/build\.tar" "\$RUNNER_TEMP\/build-in"/);
+  assert.match(jobs["port-sign"], /RELEASE_BUILD_INPUT="\$RUNNER_TEMP\/build-in"\n\s+args=\("\$VERSION" --phase codesign\)/);
+  assert.match(jobs["port-sign"], /name: signed-\$\{\{ env\.ARDIA_ARCH \}\}[\s\S]*\/\*-symbols\.tar\.xz[\s\S]*\/\*-uuids\.txt/);
   assert.match(jobs.sign, /actions\/download-artifact@.*\n\s+with:\n\s+name: signed-\$\{\{ env\.ARDIA_ARCH \}\}/);
   assert.match(jobs.sign, /args=\("\$VERSION" --phase package\)/);
   const release = artifactPaths(jobs.sign, "upload", "release");

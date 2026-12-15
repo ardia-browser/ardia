@@ -61,7 +61,7 @@ jobs:
       checks: read
       actions: read
     outputs:
-      local_sign: ${{ github.ref == 'refs/heads/main' && steps.plan.outputs.port_sha == github.sha }}
+      cache_scope: ${{ github.ref == 'refs/heads/main' && steps.plan.outputs.port_sha == github.sha }}
       tree: ${{ steps.plan.outputs.tree }}
       linux_tree: ${{ steps.plan.outputs.linux_tree }}
       port_sha: ${{ steps.plan.outputs.port_sha }}
@@ -410,10 +410,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .gpui-target
-          key: gpui-release-target-arm64-v3-${{ needs.preflight.outputs.local_sign }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
+          key: gpui-release-target-arm64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
           restore-keys: |
-            gpui-release-target-arm64-v3-${{ needs.preflight.outputs.local_sign }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-
-            gpui-release-target-arm64-v3-${{ needs.preflight.outputs.local_sign }}-${{ steps.xcode.outputs.build }}-
+            gpui-release-target-arm64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-
+            gpui-release-target-arm64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-
       - name: Reuse Cargo artifacts for unchanged sources
         env:
           PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
@@ -465,7 +465,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .gpui-target
-          key: gpui-release-target-arm64-v3-${{ needs.preflight.outputs.local_sign }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
+          key: gpui-release-target-arm64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
       - name: Pack the build
         if: steps.paths.outcome == 'success'
         env:
@@ -473,7 +473,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/build-download"
           COPYFILE_DISABLE=1 tar --no-mac-metadata -cf "$RUNNER_TEMP/build-download/build.tar" -C "$DIST" Ardia.xcarchive provenance.txt
-      - if: steps.paths.outcome == 'success' && needs.preflight.outputs.local_sign != 'true'
+      - if: steps.paths.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: build-${{ env.ARDIA_ARCH }}
@@ -481,12 +481,40 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
-      - id: archive
-        if: steps.paths.outcome == 'success' && needs.preflight.outputs.local_sign == 'true'
-        run: test -s "$RUNNER_TEMP/build-download/build.tar"
-      - &validate-archive
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: build-logs
+          path: ${{ steps.paths.outputs.dist }}/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  port-sign:
+    needs: [preflight, build]
+    runs-on: blacksmith-6vcpu-macos-27
+    timeout-minutes: 45
+    env:
+      ARDIA_ARCH: arm64
+    steps: &sign-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: paths
+        run: |
+          . scripts/lib/releases.sh
+          dir="dist/$VERSION"
+          if [ "$DRY_RUN" = true ]; then dir="$dir-rc"; fi
+          echo "dist=$dir$(mac_arch_suffix)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: build-${{ env.ARDIA_ARCH }}
+          path: ${{ runner.temp }}/build-download
+      - id: validate
         name: Verify archive and port before importing the identity
-        if: steps.archive.outcome == 'success'
         env:
           PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
         run: |
@@ -503,19 +531,17 @@ jobs:
           git cat-file -e "$PORT_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth 1 origin "$PORT_SHA"
           git cat-file -e "$PORT_SHA^{commit}"
           git diff --exit-code "$GITHUB_SHA" --
-          [ -z "$(git ls-files --others --exclude-standard -- . ':!dist' ':!.gpui-target')" ]
-      - &developer-id
-        id: signing
+          [ -z "$(git ls-files --others --exclude-standard -- . ':!dist')" ]
+      - id: signing
         name: Import Developer ID
-        if: steps.archive.outcome == 'success'
+        if: steps.validate.outcome == 'success'
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
         run: .github/release/signing.sh codesign
-      - &codesign
-        name: Sign and verify the app
-        if: steps.archive.outcome == 'success'
+      - name: Sign and verify the app
+        if: steps.signing.outcome == 'success'
         env:
           GPUI_PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
           RELEASE_PREFLIGHT_MODE: dry-run
@@ -543,11 +569,9 @@ jobs:
         name: Checkout untouched
         if: steps.signing.outcome == 'success'
         run: |
-          changed=$(git status --porcelain --untracked-files=all -- . ':!dist' ':!.gpui-target')
+          changed=$(git status --porcelain --untracked-files=all -- . ':!dist')
           [ -z "$changed" ] || { echo "::error::release changed files in the checkout:"; echo "$changed"; exit 1; }
-      - &signed-app
-        if: steps.archive.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: signed-${{ env.ARDIA_ARCH }}
           path: |
@@ -558,50 +582,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: build-logs
-          path: ${{ steps.paths.outputs.dist }}/*.log
-          if-no-files-found: ignore
-          retention-days: 14
-
-  port-sign:
-    needs: [preflight, build]
-    if: ${{ needs.preflight.outputs.local_sign != 'true' }}
-    runs-on: blacksmith-6vcpu-macos-27
-    timeout-minutes: 45
-    env:
-      ARDIA_ARCH: arm64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - id: paths
-        run: |
-          . scripts/lib/releases.sh
-          dir="dist/$VERSION"
-          if [ "$DRY_RUN" = true ]; then dir="$dir-rc"; fi
-          echo "dist=$dir$(mac_arch_suffix)" >> "$GITHUB_OUTPUT"
-      - id: archive
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: build-${{ env.ARDIA_ARCH }}
-          path: ${{ runner.temp }}/build-download
-      - *validate-archive
-      - *developer-id
-      - *codesign
-      - *remove-signing
-      - *clean-checkout
-      - *signed-app
 
   sign:
-    needs: [preflight, build, port-sign]
-    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.preflight.outputs.local_sign == 'true' || needs.port-sign.result == 'success') }}
+    needs: [preflight, port-sign]
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 150
     env:
@@ -729,8 +712,7 @@ jobs:
   gpui-smoke:
     env:
       GPUI_SMOKE_SCOPE: carryover
-    needs: [preflight, build, port-sign]
-    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.preflight.outputs.local_sign == 'true' || needs.port-sign.result == 'success') }}
+    needs: [preflight, port-sign]
     runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 45
     defaults:
@@ -913,10 +895,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .gpui-target
-          key: gpui-release-target-x86_64-v2-${{ needs.preflight.outputs.local_sign }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
+          key: gpui-release-target-x86_64-v2-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
           restore-keys: |
-            gpui-release-target-x86_64-v2-${{ needs.preflight.outputs.local_sign }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-
-            gpui-release-target-x86_64-v2-${{ needs.preflight.outputs.local_sign }}-${{ steps.xcode.outputs.build }}-
+            gpui-release-target-x86_64-v2-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-
+            gpui-release-target-x86_64-v2-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-
       - name: Reuse Cargo artifacts for unchanged sources
         if: steps.engine.outputs.available == 'true'
         env:
@@ -976,7 +958,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .gpui-target
-          key: gpui-release-target-x86_64-v2-${{ needs.preflight.outputs.local_sign }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
+          key: gpui-release-target-x86_64-v2-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
       - name: Pack the build
         if: steps.paths.outcome == 'success'
         env:
@@ -984,7 +966,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/build-download"
           COPYFILE_DISABLE=1 tar --no-mac-metadata -cf "$RUNNER_TEMP/build-download/build.tar" -C "$DIST" Ardia.xcarchive provenance.txt
-      - if: steps.paths.outcome == 'success' && needs.preflight.outputs.local_sign != 'true'
+      - if: steps.paths.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: build-${{ env.ARDIA_ARCH }}
@@ -992,15 +974,6 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
-      - id: archive
-        if: steps.paths.outcome == 'success' && needs.preflight.outputs.local_sign == 'true'
-        run: test -s "$RUNNER_TEMP/build-download/build.tar"
-      - *validate-archive
-      - *developer-id
-      - *codesign
-      - *remove-signing
-      - *clean-checkout
-      - *signed-app
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -1011,40 +984,15 @@ jobs:
 
   intel-port-sign:
     needs: [preflight, intel-build]
-    if: ${{ needs.preflight.outputs.local_sign != 'true' && needs.intel-build.outputs.engine == 'true' }}
+    if: ${{ needs.intel-build.outputs.engine == 'true' }}
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 45
     env:
       ARDIA_ARCH: x86_64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - id: paths
-        run: |
-          . scripts/lib/releases.sh
-          dir="dist/$VERSION"
-          if [ "$DRY_RUN" = true ]; then dir="$dir-rc"; fi
-          echo "dist=$dir$(mac_arch_suffix)" >> "$GITHUB_OUTPUT"
-      - id: archive
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: build-${{ env.ARDIA_ARCH }}
-          path: ${{ runner.temp }}/build-download
-      - *validate-archive
-      - *developer-id
-      - *codesign
-      - *remove-signing
-      - *clean-checkout
-      - *signed-app
+    steps: *sign-steps
 
   intel-sign:
-    needs: [preflight, intel-build, intel-port-sign]
-    if: ${{ !cancelled() && needs.intel-build.result == 'success' && needs.intel-build.outputs.engine == 'true' && (needs.preflight.outputs.local_sign == 'true' || needs.intel-port-sign.result == 'success') }}
+    needs: [preflight, intel-port-sign]
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 150
     env:
@@ -1113,8 +1061,7 @@ jobs:
           retention-days: 14
 
   intel-launch:
-    needs: [preflight, intel-build, intel-port-sign]
-    if: ${{ !cancelled() && needs.intel-build.result == 'success' && needs.intel-build.outputs.engine == 'true' && (needs.preflight.outputs.local_sign == 'true' || needs.intel-port-sign.result == 'success') }}
+    needs: [preflight, intel-port-sign]
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 45
     env:
@@ -1704,7 +1651,9 @@ jobs:
           else
             .claude/skills/release/scripts/publish.sh "$VERSION"
           fi
-          echo "- Intel Mac: Ardia-$VERSION-x86_64.dmg, appcast-x86_64.xml$(case "$VERSION" in *-nightly.*) echo " and Ardia-Nightly-x86_64.dmg (ardia.dev/nightly-intel)" ;; esac) $([ "$DRY_RUN" = true ] && echo "checked, not published" || echo "published")" >> "$GITHUB_STEP_SUMMARY"
+          assets="Ardia-$VERSION-x86_64.dmg, appcast-x86_64.xml"
+          if [[ "$VERSION" == *-nightly.* ]]; then assets+=" and Ardia-Nightly-x86_64.dmg (ardia.dev/nightly-intel)"; fi
+          echo "- Intel Mac: $assets $([ "$DRY_RUN" = true ] && echo "checked, not published" || echo "published")" >> "$GITHUB_STEP_SUMMARY"
       - name: Report missing Intel assets
         if: steps.publish.outputs.intel == 'failed' || steps.intel-check.outcome == 'failure' || steps.publish-intel.outcome == 'failure' || needs.intel-build.result == 'failure' || needs.intel-port-sign.result == 'failure' || needs.intel-sign.result == 'failure' || needs.intel-launch.result == 'failure'
         env:

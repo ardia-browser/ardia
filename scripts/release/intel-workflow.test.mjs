@@ -34,28 +34,43 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   assert.doesNotMatch(fetch, /"\$GPUI_TREE\/scripts\/build-gpui-macos\.sh"/);
 });
 
-const { jobs } = YAML.parse(workflow);
+const { env, jobs } = YAML.parse(workflow);
 const runStep = (job, name) => jobs[job].steps.find((step) => step.name === name);
 
-test("only the main checkout can sign locally, with the validated port archive on a fresh runner otherwise", () => {
-  assert.match(jobs.preflight.outputs.local_sign, /github.ref == 'refs\/heads\/main' && steps.plan.outputs.port_sha == github.sha/);
+test("both Mac builds always hand off to isolated Developer ID runners before packaging and launch", () => {
+  const identity = /MACOS_CERTIFICATE_P12|MACOS_CERTIFICATE_PASSWORD|MACOS_PROVISIONING_PROFILE/;
+  assert.doesNotMatch(JSON.stringify(env), identity);
+  const holders = Object.keys(jobs).filter((name) => identity.test(JSON.stringify(jobs[name])));
+  assert.deepEqual(holders.sort(), ["intel-port-sign", "intel-sign", "port-sign", "sign"]);
+  for (const name of holders) {
+    const { steps } = jobs[name];
+    assert.doesNotMatch(JSON.stringify(steps), /actions\/cache|rustup|cargo build|--phase build|pnpm install|npm ci/);
+    for (const step of steps.filter((s) => s.uses?.startsWith("actions/setup-node@"))) {
+      assert.equal(step.with["package-manager-cache"], false);
+    }
+  }
   for (const prefix of ["", "intel-"]) {
     const build = jobs[prefix + "build"];
-    const fallback = jobs[prefix + "port-sign"];
-    assert.match(fallback.if, /local_sign != 'true'/);
-    assert.match(build.steps.find((s) => s.id === "archive").if, /local_sign == 'true'/);
-    assert.match(build.steps.find((s) => s.with?.name?.startsWith("build-$")).if, /local_sign != 'true'/);
-    assert.match(fallback.steps.find((s) => s.id === "archive").uses, /download-artifact/);
-    for (const job of [build, fallback]) {
-      const validate = job.steps.findIndex((s) => s.run?.includes("unpack-build.py"));
-      const keys = job.steps.findIndex((s) => s.run === ".github/release/signing.sh codesign");
-      assert.ok(validate >= 0 && keys > validate);
-      assert.equal(job.steps[keys].if, "steps.archive.outcome == 'success'");
-      assert.doesNotMatch(JSON.stringify(job), /SPARKLE_ED_PRIVATE_KEY|NOTARY_KEY_P8/);
-    }
+    const signer = jobs[prefix + "port-sign"];
+    assert.doesNotMatch(JSON.stringify(build), /signing\.sh|--phase codesign|SPARKLE_ED_PRIVATE_KEY|NOTARY_KEY_P8/);
+    const upload = build.steps.find((s) => s.with?.name?.startsWith("build-$"));
+    assert.equal(upload.if, "steps.paths.outcome == 'success'");
+    assert.equal(upload.with["compression-level"], 0);
+    assert.deepEqual(signer.needs, ["preflight", prefix + "build"]);
+    assert.equal(signer.if, prefix ? "${{ needs.intel-build.outputs.engine == 'true' }}" : undefined);
+    const download = signer.steps.findIndex((s) => s.uses?.includes("download-artifact") && s.with.name === upload.with.name);
+    const validate = signer.steps.findIndex((s) => s.run?.includes("unpack-build.py"));
+    const keys = signer.steps.findIndex((s) => s.run === ".github/release/signing.sh codesign");
+    const sign = signer.steps.findIndex((s) => s.run?.includes("--phase codesign"));
+    assert.ok(download >= 0 && validate > download && keys > validate && sign > keys);
+    assert.equal(signer.steps[keys].if, `steps.${signer.steps[validate].id}.outcome == 'success'`);
+    assert.doesNotMatch(JSON.stringify(signer), /SPARKLE_ED_PRIVATE_KEY|NOTARY_KEY_P8/);
     const pack = jobs[prefix + "sign"];
-    assert.deepEqual(pack.needs, ["preflight", prefix + "build", prefix + "port-sign"]);
-    assert.deepEqual(pack.needs, jobs[prefix ? "intel-launch" : "gpui-smoke"].needs);
+    const launch = jobs[prefix ? "intel-launch" : "gpui-smoke"];
+    for (const next of [pack, launch]) {
+      assert.deepEqual(next.needs, ["preflight", prefix + "port-sign"]);
+      assert.equal(next.if, undefined);
+    }
     assert.match(JSON.stringify(pack), /check-sparkle\.sh/);
     assert.ok(pack.steps.some((s) => s.run?.includes("check-packages.sh") && s.env.REQUIRE_STAPLE));
   }
@@ -63,7 +78,7 @@ test("only the main checkout can sign locally, with the validated port archive o
 
 test("each identity is removed even on failure before any signed artifact upload", () => {
   const imports = Object.values(jobs).filter((job) => job.steps?.some((s) => s.run?.includes(".github/release/signing.sh ")));
-  assert.equal(imports.length, 8);
+  assert.equal(imports.length, 6);
   for (const { steps } of imports) {
     const setup = steps.findIndex((s) => s.run?.includes(".github/release/signing.sh "));
     const cleanup = steps.findIndex((s) => s.run?.includes("security delete-keychain"));

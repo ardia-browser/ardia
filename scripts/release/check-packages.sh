@@ -7,6 +7,7 @@ mode="${3:-all}"
 case "$mode" in all | --zip-only) ;; *) echo "error: unknown mode $mode ($usage)" >&2; exit 1 ;; esac
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 . "$root/scripts/lib/releases.sh"
+. "$root/scripts/lib/launchservices.sh"
 stem="$(mac_asset_stem "$version")"
 zip="$dist/$stem.zip"
 dmg="$dist/$stem.dmg"
@@ -23,6 +24,7 @@ rm -f "$plist"
 if [ "${REQUIRE_STAPLE:-0}" = 1 ]; then
   unpacked="$(mktemp -d)"
   ditto -x -k "$zip" "$unpacked" && xcrun stapler validate "$unpacked/$app_name" || fail "$zip lacks a stapled app"
+  ardia_ls_forget "$unpacked"
   rm -rf "$unpacked"
 fi
 if [ "$mode" = --zip-only ]; then

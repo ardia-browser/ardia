@@ -390,21 +390,21 @@ the engine if `engine/` changed (below).
 - **checks** reuses the Ubuntu checks only when a successful main push of the exact dispatched commit ran
   typecheck and all three repository shards successfully. Missing coverage or an API error runs the full suite.
   **checks-macos** still runs sync and root tests in parallel. The GPUI workflow alone doesn't prove those ran.
-- **build** and **intel-build** compile in parallel without credentials. For a main dispatch building its own SHA,
-  the runner also signs after saving the Cargo cache and validating the archive. This trusts that main build's
-  toolchain and dependencies for Developer ID signing. Separate cache keys keep alternate builds out of that path.
-  Another ref or a different `gpui_ref` keeps the full archive handoff to **port-sign** or **intel-port-sign**
-  on a fresh runner. Neither signing path executes a separate port checkout with the identity present.
-- Both paths pass the tar through `.github/release/unpack-build.py` outside the checkout. It checks member types,
-  paths and symlinks, the bundle ID, executable and version. The workflow checks the port stamp, provenance,
+- **build** and **intel-build** compile in parallel without signing credentials. Both upload the ad hoc
+  archive and provenance with compression disabled. Main and alternate builds use separate Cargo caches.
+- **port-sign** and **intel-port-sign** always sign on fresh runners, including for the dispatched main commit.
+  These jobs never restore build caches, run Cargo or install project dependencies. They read the GPUI port
+  commit as data. Each unpacks its archive outside the checkout with `.github/release/unpack-build.py`, which
+  checks member types, paths, symlinks, bundle ID, executable and version. The workflow checks the port stamp, provenance,
   architecture and checkout before importing the certificate and profile with `signing.sh codesign`.
   `release.sh --phase codesign` verifies the engine against the published archive, signs, verifies the export and
   packs its dSYMs and UUIDs. The signed app in `notarize.zip` and the sidecars travel together in
   `signed-arm64` or `signed-x86_64`. Every identity import has an inline `always()` cleanup of the temporary
   keychain and files. The release identity is gone before upload. The smoke runners never receive it.
 - **sign** and **intel-sign** check the signed bundle on fresh runners. Only these jobs receive the notary and
-  Sparkle keys. They use the SHA-256 pinned Sparkle SDK and `release.sh --phase package`. Both signing phases
-  use dry-run preflight for candidates and allow a missing feed only on HTTP 404. Missing notary credentials are
+  Sparkle keys. They also import Developer ID to sign the DMG. They use the SHA-256 pinned Sparkle SDK and
+  `release.sh --phase package`. Both signing phases use dry-run preflight for candidates and allow a missing
+  feed only on HTTP 404. Missing notary credentials are
   allowed only for dry runs, which then cannot be promoted.
   Apple [issues nested tickets](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
   Stapling a finished disk image cannot add a ticket to the app already inside it. First notarize and staple the

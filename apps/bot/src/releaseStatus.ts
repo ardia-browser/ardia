@@ -86,7 +86,7 @@ export const RELEASE_KINDS: readonly ReleaseKind[] = [
     title: "Android Release",
     success: "Draft ready",
     stages: [
-      ["Preflight", ["release", "Commit, version and tag (above every published android-v tag)"]],
+      ["Preflight", ["release", "Commit, version and tag"]],
       ["Build", ["release", "Build the release APK (lab off, sync not offered)"]],
       ["Signing", ["release", "Sign with the release key"]],
       ["Verification", ["release", "Check the signed APK"]],

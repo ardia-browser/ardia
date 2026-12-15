@@ -1565,11 +1565,22 @@ function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)", scriptPath } = {})
     y = next;
     return resample();
   };
+  const settle = () => {
+    env.flushTimers();
+    env.runFrames();
+    env.flushTimers();
+    return themes().at(-1);
+  };
+  const scroll = (next) => {
+    y = next;
+    env.sandbox.dispatchEvent(new env.sandbox.Event("scroll", { target: env.document }));
+    return settle();
+  };
   const fresh = () => {
     env.sandbox.dispatchEvent(new env.sandbox.PageTransitionEvent("pageshow", { persisted: true }));
     return themes().at(-1);
   };
-  return { env, band, themes, resample, scrollTo, fresh };
+  return { env, band, themes, resample, scrollTo, fresh, settle, scroll };
 }
 
 test("the toolbar takes the header painted under it and ignores the page's theme-color, as Dia 1.60 does", () => {
@@ -1716,6 +1727,32 @@ test("a picture under two of the four probes, or under a painted band, asks for 
   painted.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
   painted.band({ height: 64, background: "rgba(0, 0, 0, 0.5)", front: true });
   assert.deepEqual(painted.fresh(), { color: "#0D1041", source: "header" });
+});
+
+test("the same picture cropped differently is reported again, so the app reads its pixels again", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
+  hero._style = { ...hero._style, backgroundPosition: "0% 0%" };
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  page.settle();
+  const sent = page.themes().length;
+  hero._style = { ...hero._style, backgroundPosition: "0% 100%" };
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent + 1);
+  page.resample();
+  assert.equal(page.themes().length, sent + 1, "an unchanged crop isn't reported twice");
+});
+
+test("a band that grows to full width in a transition colours the toolbar once the transition ends", () => {
+  const page = bandPage();
+  let width = 256;
+  const bar = page.band({ height: 64, background: "rgb(220, 38, 38)", position: "fixed" });
+  bar.getBoundingClientRect = () => ({ left: 0, right: width, top: 0, bottom: 64, width, height: 64 });
+  assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background" });
+  assert.deepEqual(page.settle(), { color: "#FFFFFF", source: "background" });
+  width = 1280;
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: bar, propertyName: "width" }));
+  assert.deepEqual(page.settle(), { color: "#DC2626", source: "header" });
 });
 
 test("a gradient on a transparent body asks for its pixels like one on a child, and a painted body doesn't", () => {
@@ -2606,7 +2643,8 @@ test("the Linux page script colours the toolbar from the band at the top and ign
   page.env.document.querySelectorAll = (selector) => (String(selector).includes("theme-color") ? [meta] : []);
   page.band({ height: 64, background: "rgb(1, 4, 9)" });
   assert.deepEqual(page.resample(), { color: "#010409", source: "header" });
-  assert.deepEqual(page.scrollTo(300), { color: "#0D1117", source: "background" });
+  page.settle();
+  assert.deepEqual(page.scroll(300), { color: "#0D1117", source: "background" }, "a scroll alone, without a resize, resamples");
   const sticky = bandPage({ scrollY: 1450, scriptPath: linuxScriptPath });
   sticky.band({ height: 700, background: "rgb(26, 35, 126)" });
   assert.deepEqual(sticky.resample(), { color: "#FFFFFF", source: "background" });

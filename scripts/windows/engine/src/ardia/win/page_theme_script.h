@@ -134,6 +134,7 @@ inline constexpr char kThemeScript[] = R"JS((() => {
     "translate",
     "top",
     "height",
+    "width",
   ]);
   const bandWidth = () => (document.documentElement && document.documentElement.clientWidth) || innerWidth;
   const isBand = (el, width) => {
@@ -171,7 +172,7 @@ inline constexpr char kThemeScript[] = R"JS((() => {
           const rc = parse(rs.backgroundColor);
           if (rc && rc.a > 0) break;
           if (rs.backgroundImage && rs.backgroundImage !== "none") {
-            underPicture = rs.backgroundImage;
+            underPicture = [rs.backgroundImage, rs.backgroundPosition, rs.backgroundSize].join("|");
             break;
           }
         }
@@ -187,7 +188,10 @@ inline constexpr char kThemeScript[] = R"JS((() => {
       const picture = !painted && (replaced || (!!cs.backgroundImage && cs.backgroundImage !== "none"));
       if (!painted && !picture) continue;
       if (picture) {
-        if (!layers.length) underPicture = (replaced && (el.currentSrc || el.src)) || (cs.backgroundImage !== "none" && cs.backgroundImage) || el.localName;
+        if (!layers.length) {
+          const source = (replaced && (el.currentSrc || el.src)) || (cs.backgroundImage !== "none" && cs.backgroundImage) || el.localName;
+          underPicture = [source, cs.backgroundPosition, cs.backgroundSize, cs.objectPosition, cs.objectFit].join("|");
+        }
         sampled.add(el);
         break;
       }

@@ -15,6 +15,27 @@ const ALLOWED_SCHEMA_PLATFORM_STATUSES = new Set(["supported", "tracked", "macOS
 const ENVELOPE_KEYS = new Set(["op", "key"]);
 const ALLOWED_DESKTOP_VERBS = new Set(["tab.op", "tab.call", "tab.close", "tab.show"]);
 const ALLOWED_MACOS_DISPATCHES = new Set(["TabOps", "tabAsync", "ffi", "alias"]);
+const OUT_OF_SCOPE_TAB_HANDLERS = {
+  macTabOps: new Set(["info", "pageWindowDragDocumentCurrent", "popupFeatures"]),
+  macTabAsync: new Set(["captureFrame", "pageWindowDragHit"]),
+  sharedTabCalls: new Set(["setFrozen"]),
+  winMethods: new Set([
+    "clearSiteData",
+    "clickForTest",
+    "discardEligibilityForTest",
+    "externalAppAlive",
+    "externalAppForget",
+    "insertText",
+    "mediaSessionActionForTest",
+    "pageCookies",
+    "print",
+    "reattachLinksForTest",
+    "runPageCommand",
+    "testClient",
+    "touchForTest",
+  ]),
+  winCallTab: new Set(["moveWindowForTest"]),
+};
 
 const stripComments = (text) =>
   text.replace(
@@ -912,12 +933,59 @@ const extractFirstJsonObjectAfter = (text, startIdx) => {
   };
 };
 
+const extractRustSendVerb = (body, label) => {
+  const m = body.match(
+    /\bself\.(?:now|sync|fire|later_answer)\s*\(\s*"([^"]+)"|\bself\.transport\.host_call\s*\(\s*"([^"]+)"/,
+  );
+  assert.ok(m, `cannot derive desktop verb from Rust send site in ${label}`);
+  return m[1] ?? m[2];
+};
+
+const replaceRustFnBody = (code, fnHeaderRegex, newBody) => {
+  const match = fnHeaderRegex.exec(code);
+  assert.ok(match, `cannot find function matching ${fnHeaderRegex}`);
+  const openBrace = code.indexOf("{", match.index + match[0].length - 1);
+  assert.ok(openBrace >= 0, `cannot find opening brace for ${fnHeaderRegex}`);
+  const closeBrace = balanced(code, openBrace, "{", "}");
+  assert.ok(closeBrace > openBrace, `unclosed block for ${fnHeaderRegex}`);
+  return `${code.slice(0, openBrace + 1)}\n${newBody}\n${code.slice(closeBrace)}`;
+};
+
 export function extractRustTabOps(sources) {
   const commandsCode = production(sources.commands);
   const desktopCode = production(sources.desktop);
   const desktopOpsCode = production(sources.desktopOps);
   const wireEngineCode = production(sources.wireEngine);
   const macModCode = production(sources.macMod);
+
+  const tabOpCommandBody = braceBlock(desktopOpsCode, /fn tab_op_command\b[^{]*\{/, "tab_op_command");
+  const tabOpCommandVerb = extractRustSendVerb(tabOpCommandBody, "desktop_ops.rs:tab_op_command");
+  const tabActionOpBody = braceBlock(desktopOpsCode, /fn tab_action_op\b[^{]*\{/, "tab_action_op");
+  const tabActionOpVerb = extractRustSendVerb(tabActionOpBody, "desktop_ops.rs:tab_action_op");
+  const tabQueryBody = braceBlock(desktopOpsCode, /fn tab_query\b[^{]*\{/, "tab_query");
+  const tabQueryVerb = extractRustSendVerb(tabQueryBody, "desktop_ops.rs:tab_query");
+  const promptOpBody = braceBlock(desktopOpsCode, /fn prompt_op\b[^{]*\{/, "prompt_op");
+  const promptOpVerb = /\bself\.tab_query\s*\(/.test(promptOpBody)
+    ? tabQueryVerb
+    : extractRustSendVerb(promptOpBody, "desktop_ops.rs:prompt_op");
+
+  const extensionQueryBody = braceBlock(desktopOpsCode, /fn extension_tab_query\b[^{]*\{/, "extension_tab_query");
+  const v2Match = /if\s+self\.transport\.speaks_v2\(\)\s*\{/.exec(extensionQueryBody);
+  assert.ok(v2Match, "cannot find speaks_v2 branch in extension_tab_query");
+  const v2Open = extensionQueryBody.indexOf("{", v2Match.index + v2Match[0].length - 1);
+  const v2Close = balanced(extensionQueryBody, v2Open, "{", "}");
+  assert.ok(v2Close > v2Open, "unclosed speaks_v2 branch in extension_tab_query");
+  const v2Branch = extensionQueryBody.slice(v2Open + 1, v2Close);
+  const legacyBranch = extensionQueryBody.slice(v2Close + 1);
+  const extensionPrimaryVerb = /\bself\.tab_query\s*\(/.test(v2Branch)
+    ? tabQueryVerb
+    : extractRustSendVerb(v2Branch, "desktop_ops.rs:extension_tab_query v2");
+  const extensionFallbackVerb = extractRustSendVerb(legacyBranch, "desktop_ops.rs:extension_tab_query legacy");
+
+  const wireTargetBody = braceBlock(desktopOpsCode, /fn wire_target\b[^{]*\{/, "wire_target");
+  const wireTabVerbMatch = wireTargetBody.match(/WireTarget::Tab\([^)]*\)\s*=>\s*\(\s*"([^"]+)"/);
+  assert.ok(wireTabVerbMatch, "cannot derive WireTarget::Tab verb in desktop_ops.rs:wire_target");
+  const wireTabVerb = wireTabVerbMatch[1];
 
   const { schemas: enumSchemas, enumVariants } = extractRustEnumSchemas(commandsCode);
   const desktop = new Map();
@@ -926,7 +994,7 @@ export function extractRustTabOps(sources) {
   for (const [opId, info] of enumSchemas) {
     desktop.set(opId, {
       rustSource: info.rustSource,
-      verb: "tab.op",
+      verb: info.enumName === "TabAction" ? tabActionOpVerb : tabOpCommandVerb,
       wireOp: info.wireOp,
       payloadKeys: [...info.fields],
       optionalPayloadKeys: [],
@@ -937,6 +1005,14 @@ export function extractRustTabOps(sources) {
       payloadKeys: [...info.fields],
     });
   }
+
+  const tabCommandBody = braceBlock(desktopCode, /fn tab_command\([^)]*\)[^{]*\{/, "DesktopEngine::tab_command");
+  const tabMethodSendBlock = braceBlock(
+    tabCommandBody,
+    /Some\(\s*\(\s*method\s*,\s*args\s*\)\s*\)\s*=>\s*\{/,
+    "DesktopEngine::tab_command tab_method send",
+  );
+  const tabMethodVerb = extractRustSendVerb(tabMethodSendBlock, "desktop.rs:tab_command tab_method");
 
   const tabMethodBody = braceBlock(desktopCode, /fn tab_method\([^)]*\)[^{]*\{/, "tab_method");
   const armRe = /TabCommand::([A-Z][A-Za-z0-9_]*)\s*(?:\{([^}]*)\})?((?:(?!=>)[^|])*)=>\s*(?:\{\s*)?\(/g;
@@ -955,7 +1031,7 @@ export function extractRustTabOps(sources) {
       const media = extractMediaCommandKeys(desktopCode);
       desktop.set("mediaCommand", {
         rustSource: "crates/ardia-engine/src/desktop.rs:tab_method",
-        verb: "tab.call",
+        verb: tabMethodVerb,
         wireOp: "mediaCommand",
         payloadKeys: media.payloadKeys,
         optionalPayloadKeys: media.optionalPayloadKeys,
@@ -974,7 +1050,7 @@ export function extractRustTabOps(sources) {
       const fullExec = enumSchemas.get("executeJavaScript");
       desktop.set("executeJavaScriptInFrame", {
         rustSource: fullExec.rustSource,
-        verb: "tab.op",
+        verb: tabOpCommandVerb,
         wireOp: fullExec.wireOp,
         payloadKeys: [...fullExec.fields],
         optionalPayloadKeys: [],
@@ -987,44 +1063,66 @@ export function extractRustTabOps(sources) {
     }
     desktop.set(opId, {
       rustSource: `TabCommand::${variant}`,
-      verb: "tab.call",
+      verb: tabMethodVerb,
       wireOp: wireMethod,
       payloadKeys: parsedJson.payloadKeys,
       optionalPayloadKeys: [],
     });
   }
 
-  const tabCommandBody = braceBlock(desktopCode, /fn tab_command\([^)]*\)[^{]*\{/, "DesktopEngine::tab_command");
-  if (/TabCommand::Close\s*\|\s*TabCommand::CloseNow[\s\S]*?"tab\.close"/.test(tabCommandBody)) {
-    for (const opId of ["close", "closeNow"]) {
-      desktop.set(opId, {
-        rustSource: desktop.get(opId).rustSource,
-        verb: "tab.close",
-        wireOp: null,
-        payloadKeys: [],
-        optionalPayloadKeys: [],
-      });
-    }
-  }
-  if (/TabCommand::NoteShown[\s\S]*?"tab\.show"/.test(tabCommandBody)) {
-    desktop.set("noteShown", {
-      rustSource: desktop.get("noteShown").rustSource,
-      verb: "tab.show",
+  const closeBlock = braceBlock(
+    tabCommandBody,
+    /TabCommand::Close\s*\|\s*TabCommand::CloseNow\s*=>\s*\{/,
+    "DesktopEngine::tab_command Close",
+  );
+  const closeVerb = extractRustSendVerb(closeBlock, "desktop.rs:tab_command Close");
+  const closePayload = extractFirstJsonObjectAfter(closeBlock, closeBlock.indexOf(`"${closeVerb}"`));
+  assert.ok(closePayload, "expected json!({...}) in TabCommand::Close");
+  for (const opId of ["close", "closeNow"]) {
+    desktop.set(opId, {
+      rustSource: desktop.get(opId).rustSource,
+      verb: closeVerb,
       wireOp: null,
-      payloadKeys: [],
+      payloadKeys: closePayload.payloadKeys,
       optionalPayloadKeys: [],
     });
   }
 
+  const noteShownBlock = braceBlock(
+    tabCommandBody,
+    /TabCommand::NoteShown\s*\{[^}]*\}\s*=>\s*\{/,
+    "DesktopEngine::tab_command NoteShown",
+  );
+  const noteShownVerb = extractRustSendVerb(noteShownBlock, "desktop.rs:tab_command NoteShown");
+  let noteShownKeys;
+  if (/\bshow_args\s*\(/.test(noteShownBlock)) {
+    const showArgsBody = braceBlock(desktopCode, /fn show_args\([^)]*\)[^{]*\{/, "show_args");
+    const parsedShow = extractFirstJsonObjectAfter(showArgsBody, 0);
+    assert.ok(parsedShow, "expected json!({...}) in show_args");
+    noteShownKeys = parsedShow.payloadKeys;
+  } else {
+    const parsedShow = extractFirstJsonObjectAfter(noteShownBlock, noteShownBlock.indexOf(`"${noteShownVerb}"`));
+    assert.ok(parsedShow, "expected json!({...}) in TabCommand::NoteShown");
+    noteShownKeys = parsedShow.payloadKeys;
+  }
+  desktop.set("noteShown", {
+    rustSource: desktop.get("noteShown").rustSource,
+    verb: noteShownVerb,
+    wireOp: null,
+    payloadKeys: noteShownKeys,
+    optionalPayloadKeys: [],
+  });
+
   const tabActionBody = braceBlock(desktopCode, /fn tab_action\([^)]*\)[^{]*\{/, "DesktopEngine::tab_action");
   const discardCall = tabActionBody.match(/self\.tab_call\([^,]+,\s*"discard"\s*,/);
   if (discardCall) {
+    const discardVerb = extractRustSendVerb(tabActionBody, "desktop.rs:tab_action discard");
     const parsed = extractFirstJsonObjectAfter(tabActionBody, discardCall.index + discardCall[0].length);
     assert.ok(parsed, "expected json!({...}) for discard tab_call");
     for (const opId of ["discard", "unloadKeepingHistory"]) {
       desktop.set(opId, {
         rustSource: desktop.get(opId).rustSource,
-        verb: "tab.call",
+        verb: discardVerb,
         wireOp: "discard",
         payloadKeys: parsed.payloadKeys,
         optionalPayloadKeys: [],
@@ -1032,7 +1130,7 @@ export function extractRustTabOps(sources) {
     }
   }
 
-  const applyCustomOpOverrides = (fnName, enumName) => {
+  const applyCustomOpOverrides = (fnName, enumName, sendVerb) => {
     const fnBody = braceBlock(desktopOpsCode, new RegExp(`fn ${fnName}\\([^)]*\\)[^{]*\\{`), fnName);
     const customOpArmRe = new RegExp(
       `${enumName}::([A-Z][A-Za-z0-9_]*)\\s*(?:\\{[^}]*\\})?\\s*(?:if\\b(?:(?!=>)[^;{}])*)?=>\\s*(?:serde_json::)?json!\\s*\\(\\s*\\{`,
@@ -1047,37 +1145,41 @@ export function extractRustTabOps(sources) {
       const opId = camel(variant);
       desktop.set(opId, {
         rustSource: `${enumName}::${variant}`,
-        verb: "tab.op",
+        verb: sendVerb,
         wireOp: parsed.opName ?? opId,
         payloadKeys: parsed.payloadKeys,
         optionalPayloadKeys: [],
       });
     }
   };
-  applyCustomOpOverrides("tab_op_command", "TabCommand");
-  applyCustomOpOverrides("tab_action_op", "TabAction");
+  applyCustomOpOverrides("tab_op_command", "TabCommand", tabOpCommandVerb);
+  applyCustomOpOverrides("tab_action_op", "TabAction", tabActionOpVerb);
 
+  const desktopTabCallByFnName = new Map();
   for (const fn of extractFnBlocks(desktopCode)) {
     for (const m of fn.body.matchAll(/\bself\.tab_call\([^,]+,\s*"([A-Za-z0-9_]+)"\s*,/g)) {
       const method = m[1];
       if (method === "discard") continue;
       const parsed = extractFirstJsonObjectAfter(fn.body, m.index + m[0].length);
       assert.ok(parsed, `expected json!({...}) in desktop.rs:${fn.name} for tab_call ${method}`);
+      const verb = extractRustSendVerb(fn.body, `desktop.rs:${fn.name}`);
       const opId = method === "getSecurityInfo" ? "securityInfo" : method;
-      desktop.set(opId, {
+      const route = {
         rustSource: `crates/ardia-engine/src/desktop.rs:${fn.name}`,
-        verb: "tab.call",
+        verb,
         wireOp: method,
         payloadKeys: parsed.payloadKeys,
         optionalPayloadKeys: [],
-      });
+      };
+      desktop.set(opId, route);
+      desktopTabCallByFnName.set(fn.name, route);
     }
     for (const m of fn.body.matchAll(/\bself\.tab_query\([^,]+,\s*/g)) {
       const parsed = extractFirstJsonObjectAfter(fn.body, m.index + m[0].length);
       if (!parsed || !parsed.opName) continue;
       desktop.set(parsed.opName, {
         rustSource: `crates/ardia-engine/src/desktop.rs:${fn.name}`,
-        verb: "tab.op",
+        verb: tabQueryVerb,
         wireOp: parsed.opName,
         payloadKeys: parsed.payloadKeys,
         optionalPayloadKeys: [],
@@ -1086,7 +1188,7 @@ export function extractRustTabOps(sources) {
     for (const m of fn.body.matchAll(/\bself\.prompt_op\([^,]+,\s*"([A-Za-z0-9_]+)"\)/g)) {
       desktop.set(m[1], {
         rustSource: `crates/ardia-engine/src/desktop.rs:${fn.name}`,
-        verb: "tab.op",
+        verb: promptOpVerb,
         wireOp: m[1],
         payloadKeys: [],
         optionalPayloadKeys: [],
@@ -1097,8 +1199,8 @@ export function extractRustTabOps(sources) {
       assert.ok(parsed, `expected json!({...}) in desktop.rs:${fn.name} for extension_tab_query ${m[1]}`);
       desktop.set(m[1], {
         rustSource: `crates/ardia-engine/src/desktop.rs:${fn.name}`,
-        verb: "tab.op",
-        fallbackVerb: "tab.call",
+        verb: extensionPrimaryVerb,
+        fallbackVerb: extensionFallbackVerb,
         wireOp: m[1],
         payloadKeys: parsed.payloadKeys,
         optionalPayloadKeys: [],
@@ -1107,19 +1209,36 @@ export function extractRustTabOps(sources) {
   }
 
   for (const fn of extractFnBlocks(desktopOpsCode)) {
-    if (!fn.body.includes("\"tab.op\"")) continue;
-    for (const m of fn.body.matchAll(/\bop\("([A-Za-z0-9_]+)"\)/g)) {
+    if (!fn.body.includes("self.tab_target(")) continue;
+    const opMatches = [...fn.body.matchAll(/\bop\("([A-Za-z0-9_]+)"\)/g)];
+    if (!opMatches.length) continue;
+    const verb = extractRustSendVerb(fn.body, `desktop_ops.rs:${fn.name}`);
+    for (const m of opMatches) {
       const opName = m[1];
       const assigned = [...fn.body.matchAll(/\bpayload\["([A-Za-z0-9_]+)"\]\s*=/g)]
         .map((x) => x[1])
         .filter((k) => !ENVELOPE_KEYS.has(k));
-      desktop.set(opName, {
+      const entry = {
         rustSource: `crates/ardia-engine/src/desktop_ops.rs:${fn.name}`,
-        verb: "tab.op",
+        verb,
         wireOp: opName,
         payloadKeys: sortedUnique(assigned),
         optionalPayloadKeys: [],
-      });
+      };
+      const unsupportedFallback = fn.body.match(
+        /Err\(EngineError::Unsupported\([^)]*\)\)\s*=>\s*self\.([a-z0-9_]+)\s*\(/,
+      );
+      if (unsupportedFallback) {
+        const fallbackTarget = desktopTabCallByFnName.get(unsupportedFallback[1]);
+        assert.ok(
+          fallbackTarget,
+          `cannot resolve Unsupported fallback self.${unsupportedFallback[1]} in desktop_ops.rs:${fn.name}`,
+        );
+        entry.fallbackVerb = fallbackTarget.verb;
+        entry.fallbackWireOp = fallbackTarget.wireOp;
+        entry.fallbackPayloadKeys = fallbackTarget.payloadKeys;
+      }
+      desktop.set(opName, entry);
     }
   }
 
@@ -1129,7 +1248,7 @@ export function extractRustTabOps(sources) {
     if (!parsed || !parsed.opName) continue;
     desktop.set(parsed.opName, {
       rustSource: `crates/ardia-engine/src/wire_engine.rs:${fn.name}`,
-      verb: "tab.op",
+      verb: wireTabVerb,
       wireOp: parsed.opName,
       payloadKeys: parsed.payloadKeys,
       optionalPayloadKeys: [],
@@ -1287,7 +1406,7 @@ const extractCppArgsKeys = (block, helpers, visited = new Set()) => {
 
 const parseCppOpBlocks = (body, varName, helpers) => {
   const out = new Map();
-  const opRe = new RegExp(`(?:\\*|\\b)${varName}\\s*==\\s*"([A-Za-z0-9_]+)"`, "g");
+  const opRe = new RegExp(`(?:\\*|\\b)${varName}\\s*==\\s*"([A-Za-z0-9_.]+)"`, "g");
   for (const match of body.matchAll(/\bif\s*\(/g)) {
     const openParen = match.index + match[0].length - 1;
     const closeParen = balanced(body, openParen, "(", ")");
@@ -1381,14 +1500,23 @@ export function extractDesktopCppTabKeys(sources) {
     "op",
     linuxHelpers,
   );
+  const linuxHostVerbs = parseCppOpBlocks(
+    braceBlock(linuxHost, /void DispatchHostCall\([^)]*\)\s*\{/, "Linux DispatchHostCall"),
+    "verb",
+    linuxHelpers,
+  );
 
   const winTabCalls = stripComments(sources.winTabCalls);
   const winTabHelpers = extractCppHelperBodies(winTabCalls);
-  const winHooks = extractHookBindings(
-    braceBlock(winTabCalls, /bool CallTabMethod\([^)]*\)\s*\{/, "Windows CallTabMethod"),
-    winTabCalls,
-    winTabHelpers,
-  );
+  const winCallTabMethodBody = braceBlock(winTabCalls, /bool CallTabMethod\([^)]*\)\s*\{/, "Windows CallTabMethod");
+  const winHooks = extractHookBindings(winCallTabMethodBody, winTabCalls, winTabHelpers);
+  const winTabCallForwardedOps = new Set();
+  const isTabOpMatch = winCallTabMethodBody.match(/\bis_tab_op\s*=\s*([^;]+);/);
+  if (isTabOpMatch) {
+    for (const m of isTabOpMatch[1].matchAll(/\bmethod\s*==\s*"([A-Za-z0-9_]+)"/g)) {
+      winTabCallForwardedOps.add(m[1]);
+    }
+  }
   const winMethods = new Map();
   const kMethodsBlock = braceBlock(winTabCalls, /constexpr NamedMethod kMethods\[\]\s*=\s*\{/, "Windows kMethods");
   for (const m of kMethodsBlock.matchAll(/\{"([A-Za-z0-9_]+)"\s*,\s*&([A-Za-z0-9_]+)\}/g)) {
@@ -1403,15 +1531,23 @@ export function extractDesktopCppTabKeys(sources) {
     "method",
     winHostHelpers,
   );
+  const winHostVerbs = parseCppOpBlocks(
+    braceBlock(winHost, /Host::Call\([^)]*\)\s*\{/, "Windows Host::Call"),
+    "verb",
+    winHostHelpers,
+  );
 
   return {
     sharedTabCalls,
     sharedTabOps,
     linuxHooks,
     linuxExtensionViewOps,
+    linuxHostVerbs,
     winHooks,
+    winTabCallForwardedOps,
     winMethods,
     winCallTab,
+    winHostVerbs,
   };
 }
 
@@ -1500,6 +1636,22 @@ export function validateDesktopTabOpSchema({
     }
     assert.ok(typeof entry.wireOp === "string" && entry.wireOp.length > 0, `${opId}: missing wireOp`);
     assert.ok(ALLOWED_DESKTOP_VERBS.has(entry.desktop?.verb), `${opId}: invalid desktop.verb ${entry.desktop?.verb}`);
+    if (entry.desktop.fallbackVerb !== undefined) {
+      assert.ok(
+        ALLOWED_DESKTOP_VERBS.has(entry.desktop.fallbackVerb),
+        `${opId}: invalid desktop.fallbackVerb ${entry.desktop.fallbackVerb}`,
+      );
+    }
+    if (entry.desktop.fallbackWireOp !== undefined) {
+      assert.ok(
+        entry.desktop.fallbackVerb !== undefined,
+        `${opId}: desktop.fallbackWireOp requires desktop.fallbackVerb`,
+      );
+      assert.ok(
+        typeof entry.desktop.fallbackWireOp === "string" && entry.desktop.fallbackWireOp.length > 0,
+        `${opId}: desktop.fallbackWireOp must be a non-empty string`,
+      );
+    }
     assert.ok(Array.isArray(entry.desktop?.payloadKeys), `${opId}: desktop.payloadKeys must be an array`);
     assert.deepEqual(
       entry.desktop.payloadKeys,
@@ -1560,6 +1712,24 @@ export function validateDesktopTabOpSchema({
       entry.desktop.fallbackVerb ?? null,
       `${opId}: Rust desktop fallbackVerb (${rustDesktop.fallbackVerb ?? null}) != schema (${entry.desktop.fallbackVerb ?? null})`,
     );
+    const rustFallbackWireOp = rustDesktop.fallbackVerb
+      ? (rustDesktop.fallbackWireOp ?? rustDesktop.wireOp)
+      : null;
+    const schemaFallbackWireOp = entry.desktop.fallbackVerb
+      ? (entry.desktop.fallbackWireOp ?? entry.desktop.wireOp)
+      : null;
+    assert.equal(
+      rustFallbackWireOp,
+      schemaFallbackWireOp,
+      `${opId}: Rust desktop fallbackWireOp (${rustFallbackWireOp}) != schema (${schemaFallbackWireOp})`,
+    );
+    if (rustDesktop.fallbackPayloadKeys !== undefined) {
+      assert.deepEqual(
+        rustDesktop.fallbackPayloadKeys,
+        entry.desktop.payloadKeys,
+        `${opId}: Rust desktop fallback payload keys [${rustDesktop.fallbackPayloadKeys.join(", ")}] != schema [${entry.desktop.payloadKeys.join(", ")}]`,
+      );
+    }
     assert.equal(
       rustDesktop.wireOp,
       entry.desktop.wireOp,
@@ -1627,6 +1797,39 @@ export function validateDesktopTabOpSchema({
     }
   }
 
+  const schemaMacTabOps = new Set();
+  const schemaMacTabAsync = new Set();
+  for (const entry of Object.values(schema.ops)) {
+    if (entry.macos.dispatch === "TabOps") schemaMacTabOps.add(entry.macos.wireOp);
+    else if (entry.macos.dispatch === "tabAsync") schemaMacTabAsync.add(entry.macos.wireOp);
+  }
+  for (const opName of macBridge.tabOps.keys()) {
+    if (schemaMacTabOps.has(opName)) {
+      assert.ok(
+        !OUT_OF_SCOPE_TAB_HANDLERS.macTabOps.has(opName),
+        `OUT_OF_SCOPE_TAB_HANDLERS.macTabOps contains "${opName}" which is declared in spec/engine/desktop-tab-ops.json`,
+      );
+      continue;
+    }
+    assert.ok(
+      OUT_OF_SCOPE_TAB_HANDLERS.macTabOps.has(opName),
+      `macOS bridge.mm TabOps() handles "${opName}" which is not declared in spec/engine/desktop-tab-ops.json`,
+    );
+  }
+  for (const opName of macBridge.tabAsync.keys()) {
+    if (schemaMacTabAsync.has(opName)) {
+      assert.ok(
+        !OUT_OF_SCOPE_TAB_HANDLERS.macTabAsync.has(opName),
+        `OUT_OF_SCOPE_TAB_HANDLERS.macTabAsync contains "${opName}" which is declared in spec/engine/desktop-tab-ops.json`,
+      );
+      continue;
+    }
+    assert.ok(
+      OUT_OF_SCOPE_TAB_HANDLERS.macTabAsync.has(opName),
+      `macOS bridge.mm ardia_bridge_tab_async handles "${opName}" which is not declared in spec/engine/desktop-tab-ops.json`,
+    );
+  }
+
   for (const [opId, ratchet] of Object.entries(knownMismatches)) {
     assert.ok(schemaTabSet.has(opId), `knownWireMismatches names unknown op "${opId}"`);
     assert.ok(
@@ -1644,8 +1847,13 @@ export function validateDesktopTabOpSchema({
   }
 
   const byDesktopRoute = new Map();
+  const byDesktopVerb = new Map();
   const addRoute = (verb, wireOp, opId, entry) => {
-    if (!wireOp) return;
+    if (!wireOp) {
+      if (!byDesktopVerb.has(verb)) byDesktopVerb.set(verb, []);
+      byDesktopVerb.get(verb).push({ opId, entry });
+      return;
+    }
     const routeKey = `${verb}:${wireOp}`;
     if (!byDesktopRoute.has(routeKey)) byDesktopRoute.set(routeKey, []);
     byDesktopRoute.get(routeKey).push({ opId, entry });
@@ -1653,7 +1861,17 @@ export function validateDesktopTabOpSchema({
   for (const [opId, entry] of Object.entries(schema.ops)) {
     addRoute(entry.desktop.verb, entry.desktop.wireOp, opId, entry);
     if (entry.desktop.fallbackVerb) {
-      addRoute(entry.desktop.fallbackVerb, entry.desktop.wireOp, opId, entry);
+      const fallbackWireOp = entry.desktop.fallbackWireOp ?? entry.desktop.wireOp;
+      addRoute(entry.desktop.fallbackVerb, fallbackWireOp, opId, entry);
+      if (entry.desktop.fallbackVerb === "tab.call") {
+        assert.ok(
+          cppTabKeys.sharedTabCalls.has(fallbackWireOp) ||
+            cppTabKeys.winMethods.has(fallbackWireOp) ||
+            cppTabKeys.winCallTab.has(fallbackWireOp) ||
+            (cppTabKeys.winTabCallForwardedOps.has(fallbackWireOp) && cppTabKeys.sharedTabOps.has(fallbackWireOp)),
+          `${opId}: fallback route tab.call:${fallbackWireOp} has no C++ handler`,
+        );
+      }
     }
   }
 
@@ -1727,7 +1945,17 @@ export function validateDesktopTabOpSchema({
 
   for (const [wireMethod, cppMeta] of cppTabKeys.sharedTabCalls) {
     const items = byDesktopRoute.get(`tab.call:${wireMethod}`);
-    if (!items) continue;
+    if (!items) {
+      assert.ok(
+        OUT_OF_SCOPE_TAB_HANDLERS.sharedTabCalls.has(wireMethod),
+        `DispatchDesktopTabCall handles "${wireMethod}" which is not declared in spec/engine/desktop-tab-ops.json`,
+      );
+      continue;
+    }
+    assert.ok(
+      !OUT_OF_SCOPE_TAB_HANDLERS.sharedTabCalls.has(wireMethod),
+      `OUT_OF_SCOPE_TAB_HANDLERS.sharedTabCalls contains "${wireMethod}" which is declared in spec/engine/desktop-tab-ops.json`,
+    );
     const { allowed, requiredStrict, requiredForShared } = routeKeySets(items);
     assertCppKeysMatch(`DispatchDesktopTabCall("${wireMethod}")`, cppMeta.keys, allowed, requiredForShared);
     for (const hookName of cppMeta.argsHooks) {
@@ -1739,18 +1967,69 @@ export function validateDesktopTabOpSchema({
     }
   }
 
+  for (const wireOp of cppTabKeys.winTabCallForwardedOps) {
+    assert.ok(
+      byDesktopRoute.has(`tab.call:${wireOp}`),
+      `Windows CallTabMethod is_tab_op forwards "${wireOp}" which is not declared as a tab.call route in spec/engine/desktop-tab-ops.json`,
+    );
+  }
+
   for (const [wireMethod, readKeys] of cppTabKeys.winMethods) {
     const items = byDesktopRoute.get(`tab.call:${wireMethod}`);
-    if (!items) continue;
+    if (!items) {
+      assert.ok(
+        OUT_OF_SCOPE_TAB_HANDLERS.winMethods.has(wireMethod),
+        `Windows kMethods handles "${wireMethod}" which is not declared in spec/engine/desktop-tab-ops.json`,
+      );
+      continue;
+    }
+    assert.ok(
+      !OUT_OF_SCOPE_TAB_HANDLERS.winMethods.has(wireMethod),
+      `OUT_OF_SCOPE_TAB_HANDLERS.winMethods contains "${wireMethod}" which is declared in spec/engine/desktop-tab-ops.json`,
+    );
     const { allowed, requiredForShared } = routeKeySets(items);
     assertCppKeysMatch(`Windows kMethods("${wireMethod}")`, readKeys, allowed, requiredForShared);
   }
 
   for (const [wireMethod, cppMeta] of cppTabKeys.winCallTab) {
     const items = byDesktopRoute.get(`tab.call:${wireMethod}`);
-    if (!items) continue;
+    if (!items) {
+      assert.ok(
+        OUT_OF_SCOPE_TAB_HANDLERS.winCallTab.has(wireMethod),
+        `Windows Host::CallTab handles "${wireMethod}" which is not declared in spec/engine/desktop-tab-ops.json`,
+      );
+      continue;
+    }
+    assert.ok(
+      !OUT_OF_SCOPE_TAB_HANDLERS.winCallTab.has(wireMethod),
+      `OUT_OF_SCOPE_TAB_HANDLERS.winCallTab contains "${wireMethod}" which is declared in spec/engine/desktop-tab-ops.json`,
+    );
     const { allowed, requiredForShared } = routeKeySets(items);
     assertCppKeysMatch(`Windows Host::CallTab("${wireMethod}")`, cppMeta.keys, allowed, requiredForShared);
+  }
+
+  for (const [verb, items] of byDesktopVerb) {
+    const { allowed, requiredForShared } = routeKeySets(items);
+    assert.ok(
+      cppTabKeys.linuxHostVerbs.has(verb),
+      `Linux DispatchHostCall is missing handler for verb "${verb}"`,
+    );
+    assertCppKeysMatch(
+      `Linux DispatchHostCall("${verb}")`,
+      cppTabKeys.linuxHostVerbs.get(verb).keys,
+      allowed,
+      requiredForShared,
+    );
+    assert.ok(
+      cppTabKeys.winHostVerbs.has(verb),
+      `Windows Host::Call is missing handler for verb "${verb}"`,
+    );
+    assertCppKeysMatch(
+      `Windows Host::Call("${verb}")`,
+      cppTabKeys.winHostVerbs.get(verb).keys,
+      allowed,
+      requiredForShared,
+    );
   }
 }
 
@@ -1805,56 +2084,102 @@ const buildValidationContext = (sourceOverrides = {}, schemaOverride = null) => 
   };
 };
 
+const syntheticSetZoomRatchet = {
+  platform: "desktop",
+  issue: 9781,
+  pr: 9835,
+  rustPayloadKeys: ["factor"],
+  cppPayloadKeys: ["zoom"],
+  reason: "synthetic fixture ratchet for setZoom factor vs zoom wire key mismatch",
+};
+
+const schemaWithSetZoomRatchet = () => {
+  const schema = JSON.parse(getBaseline().schemaJson);
+  schema.knownWireMismatches = {
+    ...(schema.knownWireMismatches ?? {}),
+    setZoom: { ...syntheticSetZoomRatchet },
+  };
+  return schema;
+};
+
+const schemaWithoutSetZoomRatchet = () => {
+  const schema = JSON.parse(getBaseline().schemaJson);
+  if (schema.knownWireMismatches) delete schema.knownWireMismatches.setZoom;
+  return schema;
+};
+
 test("spec/engine/desktop-tab-ops.json enforces Rust and C++ op names and payload keys across macOS, Linux, and Windows", () => {
   validateDesktopTabOpSchema(buildValidationContext());
 });
 
-test("desktop-tab-ops schema checker catches the #9835 setZoom wire key mismatch when unratcheted", () => {
-  const schema = JSON.parse(getBaseline().schemaJson);
-  delete schema.knownWireMismatches.setZoom;
+test("desktop-tab-ops schema checker catches the setZoom wire key mismatch when unratcheted using fixed fixtures", () => {
+  const sources = getBaseline().sources;
+  const mismatchedDesktopOps = replaceRustFnBody(
+    sources.desktopOps,
+    /fn tab_op_command\b[^{]*\{/,
+    `let payload = match command {
+            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "factor": factor }),
+            command => payload_of(&command)?,
+        };
+        self.now("tab.op", self.tab_target(tab, payload)).map(|_| ())`,
+  );
+
+  validateDesktopTabOpSchema(buildValidationContext({ desktopOps: mismatchedDesktopOps }, schemaWithSetZoomRatchet()));
+
   assert.throws(
-    () => validateDesktopTabOpSchema(buildValidationContext({}, schema)),
+    () =>
+      validateDesktopTabOpSchema(
+        buildValidationContext({ desktopOps: mismatchedDesktopOps }, schemaWithoutSetZoomRatchet()),
+      ),
     /setZoom: Rust desktop payload keys \[factor\] do not match canonical schema \[zoom\]/,
   );
 });
 
-test("desktop-tab-ops schema checker passes cleanly once #9835 aligns Rust setZoom to zoom and enforces removing the stale ratchet", () => {
+test("desktop-tab-ops schema checker passes cleanly when Rust setZoom emits zoom and enforces removing the stale ratchet", () => {
   const sources = getBaseline().sources;
-  const pr9835Snippet = `let payload = match command {
+  const alignedDesktopOps = replaceRustFnBody(
+    sources.desktopOps,
+    /fn tab_op_command\b[^{]*\{/,
+    `let payload = match command {
             TabCommand::SetZoom { factor } if !self.transport.speaks_v2() => {
                 return self.set_zoom_by_tab_call(tab, factor);
             }
             TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "zoom": factor }),
             command => payload_of(&command)?,
         };
-        self.now("tab.op", self.tab_target(tab, payload))`;
-  const patchedDesktopOps = sources.desktopOps.replace(
-    'self.now("tab.op", self.tab_target(tab, payload_of(&command)?))',
-    pr9835Snippet,
+        self.now("tab.op", self.tab_target(tab, payload)).map(|_| ())`,
   );
-  assert.notEqual(patchedDesktopOps, sources.desktopOps, "test patch must apply to desktop_ops.rs");
 
   assert.throws(
-    () => validateDesktopTabOpSchema(buildValidationContext({ desktopOps: patchedDesktopOps })),
+    () => validateDesktopTabOpSchema(buildValidationContext({ desktopOps: alignedDesktopOps }, schemaWithSetZoomRatchet())),
     /knownWireMismatches\.setZoom is now resolved; remove it from spec\/engine\/desktop-tab-ops\.json/,
   );
 
-  const cleanSchema = JSON.parse(getBaseline().schemaJson);
-  delete cleanSchema.knownWireMismatches.setZoom;
-  validateDesktopTabOpSchema(buildValidationContext({ desktopOps: patchedDesktopOps }, cleanSchema));
+  const cleanSchema = schemaWithoutSetZoomRatchet();
+  validateDesktopTabOpSchema(buildValidationContext({ desktopOps: alignedDesktopOps }, cleanSchema));
 
-  const wrongRustKey = sources.desktopOps.replace(
-    'self.now("tab.op", self.tab_target(tab, payload_of(&command)?))',
-    'let payload = match command { TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "level": factor }), command => payload_of(&command)? }; self.now("tab.op", self.tab_target(tab, payload))',
+  const wrongRustKey = replaceRustFnBody(
+    sources.desktopOps,
+    /fn tab_op_command\b[^{]*\{/,
+    `let payload = match command {
+            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "level": factor }),
+            command => payload_of(&command)?,
+        };
+        self.now("tab.op", self.tab_target(tab, payload)).map(|_| ())`,
   );
   assert.throws(
     () => validateDesktopTabOpSchema(buildValidationContext({ desktopOps: wrongRustKey }, cleanSchema)),
     /setZoom: Rust desktop payload keys \[level\] do not match canonical schema \[zoom\]/,
   );
 
-  const wrongRustOpName = sources.desktopOps.replace(
-    'self.now("tab.op", self.tab_target(tab, payload_of(&command)?))',
-    'let payload = match command { TabCommand::SetZoom { factor } => json!({ "op": "setZoomLevel", "zoom": factor }), command => payload_of(&command)? }; self.now("tab.op", self.tab_target(tab, payload))',
+  const wrongRustOpName = replaceRustFnBody(
+    sources.desktopOps,
+    /fn tab_op_command\b[^{]*\{/,
+    `let payload = match command {
+            TabCommand::SetZoom { factor } => json!({ "op": "setZoomLevel", "zoom": factor }),
+            command => payload_of(&command)?,
+        };
+        self.now("tab.op", self.tab_target(tab, payload)).map(|_| ())`,
   );
   assert.throws(
     () => validateDesktopTabOpSchema(buildValidationContext({ desktopOps: wrongRustOpName }, cleanSchema)),
@@ -1866,6 +2191,79 @@ test("desktop-tab-ops schema checker passes cleanly once #9835 aligns Rust setZo
   assert.throws(
     () => validateDesktopTabOpSchema(buildValidationContext({ commands: wrongCommandField })),
     /showAutofillSuggestions: Rust desktop payload keys \[includePasswords\] do not match canonical schema \[passwords\]/,
+  );
+});
+
+test("desktop-tab-ops schema checker catches Rust verb typos, fallback drift, and verb-only tab.show payload drift", () => {
+  const sources = getBaseline().sources;
+
+  const wrongActionVerb = replaceRustFnBody(
+    sources.desktopOps,
+    /fn tab_action_op\b[^{]*\{/,
+    `let answer = self.now("tab.ops", self.tab_target(tab, payload_of(&action)?))?;
+        answer.as_bool().ok_or_else(|| EngineError::BadReply(format!("a tab action answered {answer}")))`,
+  );
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ desktopOps: wrongActionVerb })),
+    /Rust desktop verb \(tab\.ops\) != schema \(tab\.op\)/,
+  );
+
+  const wrongLegacyExtensionVerb = replaceRustFnBody(
+    sources.desktopOps,
+    /fn extension_tab_query\b[^{]*\{/,
+    `if self.transport.speaks_v2() {
+            args["op"] = json!(method);
+            return self.tab_query(tab, args);
+        }
+        self.require_host("run an extension's toolbar action")?;
+        let (args, native) = self.tab_call(tab, method, args)?;
+        field(method, &self.sync("tab.callx", args, native)?, "result")`,
+  );
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ desktopOps: wrongLegacyExtensionVerb })),
+    /actionStates: Rust desktop fallbackVerb \(tab\.callx\) != schema \(tab\.call\)/,
+  );
+
+  const mutatedShowArgs = sources.desktop.replace(
+    'json!({ "key": key, "visible": frame.is_some() })',
+    'json!({ "key": key, "shown": frame.is_some() })',
+  );
+  assert.notEqual(mutatedShowArgs, sources.desktop);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ desktop: mutatedShowArgs })),
+    /noteShown: Rust desktop payload keys \[shown\] do not match canonical schema \[visible\]/,
+  );
+
+  const mutatedLinuxShowTab = sources.linuxHost.replace('args.FindBool("visible")', 'args.FindBool("shown")');
+  assert.notEqual(mutatedLinuxShowTab, sources.linuxHost);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ linuxHost: mutatedLinuxShowTab })),
+    /Linux DispatchHostCall\("tab\.show"\) reads payload keys not declared in spec\/engine\/desktop-tab-ops\.json: shown/,
+  );
+
+  const mutatedWinShowTab = sources.winHost.replace(
+    'args.FindBool("visible").value_or(true)',
+    "true",
+  );
+  assert.notEqual(mutatedWinShowTab, sources.winHost);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ winHost: mutatedWinShowTab })),
+    /Windows Host::Call\("tab\.show"\) does not read required payload keys declared in spec\/engine\/desktop-tab-ops\.json: visible/,
+  );
+
+  const schemaBadSleepFallback = JSON.parse(getBaseline().schemaJson);
+  schemaBadSleepFallback.ops.sleepIfUnused.desktop.fallbackWireOp = "sleepIfIdle";
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({}, schemaBadSleepFallback)),
+    /sleepIfUnused: Rust desktop fallbackWireOp \(sleepIfHidden\) != schema \(sleepIfIdle\)/,
+  );
+
+  const schemaMissingSleepFallback = JSON.parse(getBaseline().schemaJson);
+  delete schemaMissingSleepFallback.ops.sleepIfUnused.desktop.fallbackVerb;
+  delete schemaMissingSleepFallback.ops.sleepIfUnused.desktop.fallbackWireOp;
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({}, schemaMissingSleepFallback)),
+    /sleepIfUnused: Rust desktop fallbackVerb \(tab\.call\) != schema \(null\)/,
   );
 });
 
@@ -1957,5 +2355,55 @@ test("desktop-tab-ops schema checker catches C++, Linux, Windows, and macOS brid
   assert.throws(
     () => validateDesktopTabOpSchema(buildValidationContext({ sharedTabCalls: mutatedCppOrphan })),
     /DispatchDesktopTabOp handles "ghostCppOp" which is not declared in spec\/engine\/desktop-tab-ops\.json/,
+  );
+
+  const mutatedCppCallOrphan = sources.sharedTabCalls.replace(
+    'if (method == "sleepIfHidden") {',
+    'if (method == "ghostCppOp") { ReplyOk(reply); return true; }\n  if (method == "sleepIfHidden") {',
+  );
+  assert.notEqual(mutatedCppCallOrphan, sources.sharedTabCalls);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ sharedTabCalls: mutatedCppCallOrphan })),
+    /DispatchDesktopTabCall handles "ghostCppOp" which is not declared in spec\/engine\/desktop-tab-ops\.json/,
+  );
+
+  const mutatedMacTabOpOrphan = sources.macBridge.replace(
+    '@"reload" :',
+    '@"ghostMacOp" : ^id(ArdiaCoreTab *, NSDictionary *) { return @YES; },\n      @"reload" :',
+  );
+  assert.notEqual(mutatedMacTabOpOrphan, sources.macBridge);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ macBridge: mutatedMacTabOpOrphan })),
+    /macOS bridge\.mm TabOps\(\) handles "ghostMacOp" which is not declared in spec\/engine\/desktop-tab-ops\.json/,
+  );
+
+  const mutatedMacAsyncOrphan = sources.macBridge.replace(
+    'if ([op isEqualToString:@"evaluate"]) {',
+    'if ([op isEqualToString:@"ghostMacAsync"]) { return; } else if ([op isEqualToString:@"evaluate"]) {',
+  );
+  assert.notEqual(mutatedMacAsyncOrphan, sources.macBridge);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ macBridge: mutatedMacAsyncOrphan })),
+    /macOS bridge\.mm ardia_bridge_tab_async handles "ghostMacAsync" which is not declared in spec\/engine\/desktop-tab-ops\.json/,
+  );
+
+  const mutatedWinMethodOrphan = sources.winTabCalls.replace(
+    '{"resolveUnresponsive", &ResolveUnresponsive},',
+    '{"ghostWinMethod", &Print},\n    {"resolveUnresponsive", &ResolveUnresponsive},',
+  );
+  assert.notEqual(mutatedWinMethodOrphan, sources.winTabCalls);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ winTabCalls: mutatedWinMethodOrphan })),
+    /Windows kMethods handles "ghostWinMethod" which is not declared in spec\/engine\/desktop-tab-ops\.json/,
+  );
+
+  const mutatedWinCallTabOrphan = sources.winHost.replace(
+    'if (method == "focus") {',
+    'if (method == "ghostWinHostOp") { return Ok(); }\n  if (method == "focus") {',
+  );
+  assert.notEqual(mutatedWinCallTabOrphan, sources.winHost);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ winHost: mutatedWinCallTabOrphan })),
+    /Windows Host::CallTab handles "ghostWinHostOp" which is not declared in spec\/engine\/desktop-tab-ops\.json/,
   );
 });

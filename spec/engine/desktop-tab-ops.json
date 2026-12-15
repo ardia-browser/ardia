@@ -800,7 +800,18 @@
       "desktop": {
         "verb": "tab.show",
         "wireOp": null,
-        "payloadKeys": []
+        "payloadKeys": [
+          "visible"
+        ],
+        "optionalPayloadKeys": [
+          "height",
+          "holes",
+          "radius",
+          "unit",
+          "width",
+          "x",
+          "y"
+        ]
       },
       "macos": {
         "dispatch": "TabOps",
@@ -1308,6 +1319,8 @@
       "wireOp": "sleepIfUnused",
       "desktop": {
         "verb": "tab.op",
+        "fallbackVerb": "tab.call",
+        "fallbackWireOp": "sleepIfHidden",
         "wireOp": "sleepIfUnused",
         "payloadKeys": [
           "seconds"

@@ -1,0 +1,75 @@
+diff --git a/services/media_session/audio_focus_manager.cc b/services/media_session/audio_focus_manager.cc
+--- a/services/media_session/audio_focus_manager.cc
++++ b/services/media_session/audio_focus_manager.cc
+@@ -402,6 +402,8 @@ void AudioFocusManager::EnforceAudioFocus() {
+ 
+ void AudioFocusManager::MaybeUpdateActiveSession() {
+   AudioFocusRequest* active = nullptr;
++  AudioFocusRequest* newest_controllable = nullptr;
++  AudioFocusRequest* followed = nullptr;
+ 
+   for (auto& row : std::views::reverse(audio_focus_stack_)) {
+     if (!row->info()->is_controllable ||
+@@ -409,13 +411,28 @@ void AudioFocusManager::MaybeUpdateActiveSession() {
+       continue;
+     }
+ 
+-    active = row.get();
+-    break;
++    if (row->info()->playback_state == mojom::MediaPlaybackState::kPlaying) {
++      active = row.get();
++      break;
++    }
++
++    if (!newest_controllable) {
++      newest_controllable = row.get();
++    }
++    if (row->id() == active_session_id_) {
++      followed = row.get();
++    }
++  }
++
++  if (!active) {
++    active = followed ? followed : newest_controllable;
+   }
+ 
+   if (active) {
++    active_session_id_ = active->id();
+     active_media_controller_.SetMediaSession(active);
+   } else {
++    active_session_id_.reset();
+     active_media_controller_.ClearMediaSession();
+   }
+ }
+diff --git a/services/media_session/audio_focus_manager.h b/services/media_session/audio_focus_manager.h
+--- a/services/media_session/audio_focus_manager.h
++++ b/services/media_session/audio_focus_manager.h
+@@ -191,6 +191,8 @@ class AudioFocusManager : public mojom::AudioFocusManager,
+ 
+   mojom::EnforcementMode enforcement_mode_;
+ 
++  std::optional<base::UnguessableToken> active_session_id_;
++
+   bool ducking_all_audio_ = false;
+ 
+   std::optional<base::UnguessableToken> ducking_exempted_request_id_;
+diff --git a/services/media_session/audio_focus_request.cc b/services/media_session/audio_focus_request.cc
+--- a/services/media_session/audio_focus_request.cc
++++ b/services/media_session/audio_focus_request.cc
+@@ -181,12 +181,13 @@ void AudioFocusRequest::FlushForTesting() {
+ 
+ void AudioFocusRequest::SetSessionInfo(
+     mojom::MediaSessionInfoPtr session_info) {
+-  bool is_controllable_changed =
+-      session_info_->is_controllable != session_info->is_controllable;
++  bool active_session_inputs_changed =
++      session_info_->is_controllable != session_info->is_controllable ||
++      session_info_->playback_state != session_info->playback_state;
+ 
+   session_info_ = std::move(session_info);
+ 
+-  if (is_controllable_changed) {
++  if (active_session_inputs_changed) {
+     owner_->MaybeUpdateActiveSession();
+   }
+ }

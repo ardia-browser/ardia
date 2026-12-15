@@ -253,8 +253,8 @@ remade Windows patch, a line newly naming `win` that moves the ones after it) is
 `series_win.py rewind` reverses the recorded copies back to that entry, and apply goes on from there. A ledger from
 before the copies (names only) is kept when it is a prefix of the plan the tree still carries, and otherwise needs
 the files the series touches restored from a fresh `03-helium.py` run. `03-helium.py` doesn't touch the ledger, so
-remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 109 shared lines (81 for every platform, 24 `linux,win`, 4
-`mac,win`) and the 20 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 129, the
+remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 120 shared lines (91 for every platform, 25 `linux,win`, 4
+`mac,win`) and the 20 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 140, the
 list `accepted-patches.txt` keeps.
 A shared `chromium` line names the platforms it is for when it isn't for all of them: `mac`, `linux` and `win` joined by
 commas (`linux,win`, `mac,win`, `mac,linux`). Windows applies a line for every platform or one naming `win`; a line
@@ -424,6 +424,7 @@ a Windows build needs.
 | `chromium-linux-private-links.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_off_the_record_navigation`, widened to `IS_LINUX \|\| IS_WIN`; null until the host sets it |
 | `chromium-linux-devtools-open-tab.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_devtools_opened_tab`/`-open_url`, widened; with both null the open-in-tab path is stock |
 | `chromium-media-session-main-frame-handler.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-audio-focus-active-prefers-playing.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-pip-user-agent-ignores-page-opt-out.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-widevine-without-cdm.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-angle-metal-shader-cache.patch` | left out (`mac`) | Mac only | Adds ANGLE Metal shader data to the macOS framework bundle |
@@ -478,8 +479,8 @@ a Windows build needs.
 | `chromium-extension-tab-opener.patch` | applies | OS-neutral | Windows reads the opener from the same strip at insertion. |
 | `chromium-hidden-window-navigate.patch` | applies | OS-neutral | Shared; keeps external navigations out of hidden internal windows when `g_ardia_hidden_from_extensions` is set (#8906), and stays a no-op while both hooks are null on Windows. |
 
-The plan (`series_win.py`) is the 116 shared lines above marked "applies", in the series' order, then the 20
-Windows-only patches (`series-win`, [below](#windows-only-patches)): 136 in all. `test_patch_docs.py` fails when a
+The plan (`series_win.py`) is the 120 shared lines above marked "applies", in the series' order, then the 20
+Windows-only patches (`series-win`, [below](#windows-only-patches)): 140 in all. `test_patch_docs.py` fails when a
 shared line has no row here or its row says otherwise than its platforms. The file classes come from paths, so a shared
 file can still call into code Windows doesn't build: `chromium-pip-overlay-window.patch` keeps Chrome's own window
 behind `#if BUILDFLAG(IS_WIN)`, and `chromium-extension-management-policy-hook.patch`'s call links against the Windows

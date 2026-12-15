@@ -53,6 +53,13 @@ inline std::vector<std::string_view> Entries(std::string_view list) {
   return entries;
 }
 
+inline std::string_view TrimmedEnd(std::string_view entry) {
+  constexpr std::string_view kSpace = " \t\r\n\v\f";
+  const size_t last = entry.find_last_not_of(kSpace);
+  return last == std::string_view::npos ? std::string_view()
+                                        : entry.substr(0, last + 1);
+}
+
 inline std::string_view FeatureName(std::string_view switch_name,
                                     std::string_view entry) {
   const std::string_view delimiters =
@@ -68,7 +75,9 @@ inline std::string_view FeatureName(std::string_view switch_name,
     entry.remove_prefix(1);
   }
   const size_t cut = entry.find_first_of(delimiters);
-  return cut == std::string_view::npos ? entry : entry.substr(0, cut);
+  const std::string_view name =
+      cut == std::string_view::npos ? entry : entry.substr(0, cut);
+  return switch_name == kEnableFeatures ? TrimmedEnd(name) : name;
 }
 
 inline std::string ToUtf8(std::string_view value) {

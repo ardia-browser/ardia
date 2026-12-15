@@ -606,6 +606,7 @@ class LaunchSwitchTests(unittest.TestCase):
             'MemoryMeasurementInFreezingPolicy',
             'MemoryMeasurementInFreezingPolicy:p/1',
             'MemoryMeasurementInFreezingPolicy<Trial',
+            'MemoryMeasurementInFreezingPolicy <Trial',
             'MemoryMeasurementInFreezingPolicy.Group:p/1',
             '*MemoryMeasurementInFreezingPolicy',
         ):

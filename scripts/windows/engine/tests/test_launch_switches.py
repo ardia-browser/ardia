@@ -174,6 +174,7 @@ int main() {
            std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy"),
            std::string_view("--enable-features=Example,MemoryMeasurementInFreezingPolicy:p/1"),
            std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy<Trial"),
+           std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy <Trial"),
            std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy.Group:p/1"),
            std::string_view("--enable-features=*MemoryMeasurementInFreezingPolicy"),
        }) {

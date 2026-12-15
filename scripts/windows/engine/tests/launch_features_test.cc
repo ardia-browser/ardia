@@ -73,6 +73,10 @@ void TestFrozenTabMemoryPollRespectsExplicitEnableOverrides() {
          "CalculateNativeWinOcclusion");
   assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
                 kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy <Trial") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
                 "MemoryMeasurementInFreezingPolicy.Group:p/1") ==
          "CalculateNativeWinOcclusion");
   assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",

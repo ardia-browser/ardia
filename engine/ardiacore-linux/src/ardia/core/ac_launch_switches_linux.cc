@@ -311,6 +311,12 @@ void CaptureLinuxLaunchArgs() {
 
 namespace {
 
+std::string_view TrimTrailingASCII(std::string_view entry) {
+  const size_t last = entry.find_last_not_of(" \t\r\n\v\f");
+  return last == std::string_view::npos ? std::string_view()
+                                        : entry.substr(0, last + 1);
+}
+
 std::string_view FeatureName(std::string_view list, std::string_view entry) {
   const std::string_view delimiters = list == kEnableFeaturesSwitch
                                           ? ":<."
@@ -323,7 +329,9 @@ std::string_view FeatureName(std::string_view list, std::string_view entry) {
     entry.remove_prefix(1);
   }
   const size_t cut = entry.find_first_of(delimiters);
-  return cut == std::string_view::npos ? entry : entry.substr(0, cut);
+  const std::string_view name =
+      cut == std::string_view::npos ? entry : entry.substr(0, cut);
+  return list == kEnableFeaturesSwitch ? TrimTrailingASCII(name) : name;
 }
 
 std::vector<std::string> AllLinuxFeatureEntries(

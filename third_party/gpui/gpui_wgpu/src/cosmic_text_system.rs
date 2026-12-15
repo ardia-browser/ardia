@@ -94,6 +94,61 @@ impl FontMatchProperties {
     }
 }
 
+pub fn generic_family(name: &str) -> Option<Family<'static>> {
+    match name.to_ascii_lowercase().as_str() {
+        "sans-serif" | "system-ui" | "ui-sans-serif" => Some(Family::SansSerif),
+        "serif" | "ui-serif" => Some(Family::Serif),
+        "monospace" | "ui-monospace" => Some(Family::Monospace),
+        "cursive" => Some(Family::Cursive),
+        "fantasy" => Some(Family::Fantasy),
+        _ => None,
+    }
+}
+
+pub const LAST_RESORT_UI_FAMILY: &str = "IBM Plex Sans";
+
+impl CosmicTextSystemState {
+    fn has_family(&self, family: &str) -> bool {
+        self.font_system
+            .db()
+            .faces()
+            .any(|face| face.families.iter().any(|(name, _)| name == family))
+    }
+
+    fn concrete_family(&self, name: &str) -> String {
+        generic_family(name).map_or_else(
+            || name.to_owned(),
+            |generic| self.font_system.db().family_name(&generic).to_owned(),
+        )
+    }
+
+    fn installed_family_name(&self, requested: &str) -> String {
+        let system = requested == ".SystemUIFont";
+        let candidates: &[&str] = if system {
+            &[
+                self.system_font_fallback.as_str(),
+                "system-ui",
+                LAST_RESORT_UI_FAMILY,
+            ]
+        } else {
+            &[gpui::font_name_with_fallbacks(
+                requested,
+                &self.system_font_fallback,
+            )]
+        };
+        let concrete: Vec<String> = candidates
+            .iter()
+            .map(|name| self.concrete_family(name))
+            .collect();
+        concrete
+            .iter()
+            .find(|family| self.has_family(family))
+            .or(concrete.first())
+            .cloned()
+            .unwrap_or_else(|| requested.to_owned())
+    }
+}
+
 impl CosmicTextSystem {
     /// Returns the selected face's weight and style, which may differ from the request.
     pub fn font_weight_and_style(
@@ -412,7 +467,8 @@ impl CosmicTextSystemState {
             _ => Arc::from(Vec::new()),
         };
 
-        let name = gpui::font_name_with_fallbacks(name, &self.system_font_fallback);
+        let name = self.installed_family_name(name);
+        let name = name.as_str();
 
         let families = self
             .font_system

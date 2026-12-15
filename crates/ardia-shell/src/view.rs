@@ -3,13 +3,12 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use gpui::{
-    AnyElement, Context, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px,
+    AnyElement, Context, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
-use serde_json::json;
 
 use crate::engine::{ErrorKind, ViewId};
-use crate::materialize::{MaterializeStats, Materializer, modifiers_payload};
+use crate::materialize::{MaterializeStats, Materializer};
 use crate::runtime::{Mailbox, MountSpec, ShellRuntime, ViewFailure, ViewUpdate};
 use crate::snapshot::Snapshot;
 
@@ -143,25 +142,6 @@ impl ShellView {
         cx.notify();
     }
 
-    fn dispatch_key(&self, event: &KeyDownEvent) {
-        let ViewState::Live(snapshot) = &self.state else {
-            return;
-        };
-        if snapshot.key_handlers.is_empty() {
-            return;
-        }
-        let sink = self.runtime.event_sink(self.view);
-        let payload = json!({
-            "key": event.keystroke.key,
-            "keyChar": event.keystroke.key_char,
-            "held": event.is_held,
-            "modifiers": modifiers_payload(event.keystroke.modifiers),
-        });
-        for handler in &snapshot.key_handlers {
-            sink.send(snapshot.generation, *handler, &payload);
-        }
-    }
-
     fn render_live(
         &mut self,
         snapshot: &Arc<Snapshot>,
@@ -184,12 +164,7 @@ impl ShellView {
             .diagnostics()
             .record_render(&self.spec.specifier, self.metrics.last_materialize);
         self.metrics.last_materialize_stats = stats;
-        div()
-            .size_full()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, _| this.dispatch_key(event)))
-            .child(element)
-            .into_any_element()
+        div().size_full().child(element).into_any_element()
     }
 
     fn render_failure(&self, failure: &ViewFailure, cx: &mut Context<Self>) -> AnyElement {

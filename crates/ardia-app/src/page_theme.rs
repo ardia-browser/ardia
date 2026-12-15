@@ -5,6 +5,13 @@ use ardia_theme::RgbaColor;
 
 use crate::coordinator::AppCoordinator;
 
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct PageTheme {
+    pub stale: bool,
+    pub picture: u64,
+    pub picture_shown: bool,
+}
+
 const PROBE_Y_POINTS: f64 = 1.0;
 const UNIFORM_SPREAD: u8 = 8;
 
@@ -36,35 +43,70 @@ pub(crate) fn top_band_picture_color(frame: &CaptureFrame) -> Option<RgbaColor> 
 }
 
 impl AppCoordinator {
-    pub(crate) fn note_picture_theme(&self, tab: &TabId, engine_tab: EngineTabId, picture: bool) {
+    pub(crate) fn note_page_theme(&self, tab: EngineTabId, json: &str) {
+        let Some(state_tab) = self.state_tab(tab) else {
+            return;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            return;
+        };
+        self.bridge.lock().take_theme_stale(&state_tab);
+        let color = value
+            .get("color")
+            .and_then(serde_json::Value::as_str)
+            .and_then(RgbaColor::parse);
+        let picture = value
+            .get("picture")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        self.dispatch_quietly(Action::UpdatePage {
+            tab: state_tab.clone(),
+            update: PageUpdate {
+                theme_color: Some(color),
+                ..PageUpdate::default()
+            },
+        });
         let generation = {
             let mut bridge = self.bridge.lock();
-            let page = &mut bridge.runtime_mut(tab).engine;
-            page.picture_theme = page.picture_theme.wrapping_add(1);
-            page.picture_shown = picture;
-            page.picture_theme
+            let theme = &mut bridge.runtime_mut(&state_tab).engine.theme;
+            theme.picture = theme.picture.wrapping_add(1);
+            theme.picture_shown = picture;
+            theme.picture
         };
         if picture {
-            self.read_picture_theme(tab.clone(), engine_tab, generation);
+            self.read_picture_theme(state_tab, tab, generation);
         }
     }
 
-    pub(crate) fn forget_picture_theme(&self, tab: &TabId) {
-        let mut bridge = self.bridge.lock();
-        if let Some(runtime) = bridge.tab_runtime.get_mut(tab) {
-            runtime.engine.picture_theme = runtime.engine.picture_theme.wrapping_add(1);
-            runtime.engine.picture_shown = false;
+    pub(crate) fn mark_page_theme_stale(&self, tab: &TabId) {
+        if let Some(runtime) = self.bridge.lock().tab_runtime.get_mut(tab) {
+            runtime.engine.theme.picture = runtime.engine.theme.picture.wrapping_add(1);
+            runtime.engine.theme.picture_shown = false;
+        }
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let had_theme = self
+            .store
+            .snapshot()
+            .tab(tab.as_str())
+            .is_some_and(|listed| listed.live.theme_color.is_some());
+        if had_theme {
+            self.bridge.lock().runtime_mut(tab).engine.theme.stale = true;
         }
     }
 
-    pub(crate) fn reread_picture_theme(&self, tab: &TabId, engine_tab: EngineTabId) {
+    pub(crate) fn reread_picture_theme(&self, tab: &TabId, engine_tab: Option<EngineTabId>) {
+        let Some(engine_tab) = engine_tab else {
+            return;
+        };
         let shown = self
             .bridge
             .lock()
             .tab_runtime
             .get(tab)
-            .filter(|runtime| runtime.engine.picture_shown)
-            .map(|runtime| runtime.engine.picture_theme);
+            .filter(|runtime| runtime.engine.theme.picture_shown)
+            .map(|runtime| runtime.engine.theme.picture);
         if let Some(generation) = shown {
             self.read_picture_theme(tab.clone(), engine_tab, generation);
         }
@@ -101,7 +143,7 @@ impl AppCoordinator {
             .tab_runtime
             .get(tab)
             .is_some_and(|runtime| {
-                runtime.engine.picture_shown && runtime.engine.picture_theme == generation
+                runtime.engine.theme.picture_shown && runtime.engine.theme.picture == generation
             });
         let Some(color) = color.filter(|_| current) else {
             return;

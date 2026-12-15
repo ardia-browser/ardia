@@ -7695,7 +7695,10 @@ mod tests {
                     "a".into(),
                 ))),
                 new_tab: true,
-                theme_stale: true,
+                theme: crate::page_theme::PageTheme {
+                    stale: true,
+                    ..Default::default()
+                },
             };
             runtime.media_access = Some(ardia_engine::MediaAccess {
                 camera: true,
@@ -7767,7 +7770,7 @@ mod tests {
                 },
             );
             let runtime = bridge.runtime_mut(tab);
-            runtime.engine.theme_stale = true;
+            runtime.engine.theme.stale = true;
             runtime.launch_card = true;
             runtime.closing = true;
             bridge.set_link_peek(tab, Instant::now());
@@ -7776,7 +7779,7 @@ mod tests {
         assert!(bridge.tab_icons.contains_key(&open_tab));
         assert!(!bridge.tab_icons.contains_key(&closed_tab));
         let kept = &bridge.tab_runtime[&open_tab];
-        assert!(kept.engine.theme_stale);
+        assert!(kept.engine.theme.stale);
         assert!(kept.launch_card);
         assert!(kept.has_link_peek());
         assert_eq!(bridge.link_peek_count, 1);

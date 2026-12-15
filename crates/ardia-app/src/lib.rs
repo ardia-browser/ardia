@@ -151,12 +151,12 @@ pub mod page_scroll_direction;
 pub mod page_swipe;
 mod page_window_drag;
 pub mod page_zoom;
+mod page_theme;
 pub mod password_app_pairing;
 #[cfg(test)]
 mod password_saving_tests;
 pub mod path_picker;
 pub mod peek_links;
-mod picture_theme;
 pub mod pin_handoff;
 pub mod pip_activation;
 pub mod pip_telemetry;

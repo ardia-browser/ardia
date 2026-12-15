@@ -13,6 +13,7 @@ pub enum Locale {
     #[default]
     English,
     SimplifiedChinese,
+    BrazilianPortuguese,
 }
 
 impl Locale {
@@ -20,6 +21,7 @@ impl Locale {
         match self {
             Locale::English => "en",
             Locale::SimplifiedChinese => "zh-Hans",
+            Locale::BrazilianPortuguese => "pt-BR",
         }
     }
 
@@ -27,6 +29,7 @@ impl Locale {
         match self {
             Locale::English => 0,
             Locale::SimplifiedChinese => 1,
+            Locale::BrazilianPortuguese => 2,
         }
     }
 }
@@ -40,6 +43,11 @@ static ZH_HANS_SOURCE: &str = include_str!("zh_hans.json");
 static ZH_HANS: LazyLock<HashMap<String, String>> =
     LazyLock::new(|| serde_json::from_str(ZH_HANS_SOURCE).unwrap_or_default());
 
+static PT_BR_SOURCE: &str = include_str!("pt_br.json");
+
+static PT_BR: LazyLock<HashMap<String, String>> =
+    LazyLock::new(|| serde_json::from_str(PT_BR_SOURCE).unwrap_or_default());
+
 const TRADITIONAL_REGIONS: [&str; 3] = ["tw", "hk", "mo"];
 
 pub fn locale_for_tag(tag: &str) -> Locale {
@@ -51,8 +59,10 @@ pub fn locale_for_tag(tag: &str) -> Locale {
         .replace('_', "-")
         .to_ascii_lowercase();
     let mut parts = tag.split('-');
-    if parts.next() != Some("zh") {
-        return Locale::English;
+    match parts.next() {
+        Some("zh") => {}
+        Some("pt") => return Locale::BrazilianPortuguese,
+        _ => return Locale::English,
     }
     let rest: Vec<&str> = parts.collect();
     if rest.contains(&"hans") {
@@ -81,6 +91,7 @@ pub fn resolve(language: Language, system: impl FnOnce() -> Locale) -> Locale {
         Language::System => system(),
         Language::English => Locale::English,
         Language::SimplifiedChinese => Locale::SimplifiedChinese,
+        Language::BrazilianPortuguese => Locale::BrazilianPortuguese,
     }
 }
 
@@ -112,6 +123,7 @@ pub fn lookup(locale: Locale, english: &str) -> Option<&'static str> {
     match locale {
         Locale::English => None,
         Locale::SimplifiedChinese => ZH_HANS.get(english).map(String::as_str),
+        Locale::BrazilianPortuguese => PT_BR.get(english).map(String::as_str),
     }
 }
 
@@ -191,6 +203,10 @@ pub fn entries(locale: Locale) -> Vec<(&'static str, &'static str)> {
         Locale::SimplifiedChinese => ZH_HANS
             .iter()
             .map(|(english, chinese)| (english.as_str(), chinese.as_str()))
+            .collect(),
+        Locale::BrazilianPortuguese => PT_BR
+            .iter()
+            .map(|(english, portuguese)| (english.as_str(), portuguese.as_str()))
             .collect(),
     }
 }

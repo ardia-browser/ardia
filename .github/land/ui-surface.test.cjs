@@ -1,0 +1,252 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const uiSurface = require("./ui-surface.cjs");
+
+const CLI = path.join(__dirname, "ui-surface.cjs");
+
+test("isDesktopUiSurfaceFile matches non-test desktop UI and theme Rust files only", () => {
+  const included = [
+    "crates/ardia-ui/src/omnibox/view.rs",
+    "crates/ardia-ui/src/settings/rows.rs",
+    "crates/ardia-theme/src/profile_theme.rs",
+    "crates/ardia-theme/src/tokens.rs",
+  ];
+  for (const file of included) assert.equal(uiSurface.isDesktopUiSurfaceFile(file), true, file);
+
+  const excluded = [
+    "crates/ardia-ui/src/tests/command_bar_theme.rs",
+    "crates/ardia-ui/src/test/foo.rs",
+    "crates/ardia-ui/src/onboarding/tests.rs",
+    "crates/ardia-ui/src/sidebar/row_test.rs",
+    "crates/ardia-theme/src/command_bar_theme_tests.rs",
+    "crates/ardia-ui/src/i18n/mod.rs",
+    "crates/ardia-ui/src/i18n/zh_hans.json",
+    "crates/ardia-ui/src/settings/whats_sent.json",
+    "crates/ardia-state/src/tabs.rs",
+    "apps/phone/src/components/Button.tsx",
+    "apps/site/src/components/Hero.astro",
+    null,
+    "",
+  ];
+  for (const file of excluded) assert.equal(uiSurface.isDesktopUiSurfaceFile(file), false, String(file));
+});
+
+test("PR #9499 fixture: adding suggestion-selection vertical pill triggers new_element and new_chrome_shape", () => {
+  const omniboxPatch = [
+    "@@ -582,7 +580,23 @@ fn suggestion_row(",
+    "         .flex()",
+    "         .items_center()",
+    "-        .when(selected, |this| this.bg(selected_fill(c)))",
+    "+        .when(selected, |this| {",
+    "+            let fill = theme.command_bar_selected();",
+    "+            this.bg(hsla(fill)).child(",
+    "+                div()",
+    "+                    .debug_selector(|| \"suggestion-selection\".into())",
+    "+                    .w(px(3.0))",
+    "+                    .h(px(18.0))",
+    "+                    .rounded_full()",
+    "+                    .bg(hsla(ink)),",
+    "+            )",
+    "+        })",
+  ].join("\n");
+  const themePatch = [
+    "@@ -42,4 +42,4 @@ fn derive_selection(",
+    "-    let lightness = base.l.max(0.12);",
+    "+    let lightness = base.l.max(0.18);",
+  ].join("\n");
+  const testPatch = [
+    "@@ -1,3 +1,5 @@",
+    "+    let _ = div().rounded_full();",
+  ].join("\n");
+  const result = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/omnibox/view.rs", patch: omniboxPatch, changes: 15, additions: 14, deletions: 1 },
+    { filename: "crates/ardia-theme/src/profile_theme.rs", patch: themePatch, changes: 2, additions: 1, deletions: 1 },
+    { filename: "crates/ardia-ui/src/tests/command_bar_theme.rs", patch: testPatch, changes: 1, additions: 1, deletions: 0 },
+  ]);
+  assert.equal(result.state, "needs_approval");
+  assert.deepEqual(result.files, ["crates/ardia-ui/src/omnibox/view.rs"]);
+  assert.deepEqual(result.signals, ["new_element", "new_chrome_shape"]);
+});
+
+test("PR #9913 fixture: adding a new Settings toggle triggers new_settings_control and settings_row_changed", () => {
+  const patch = [
+    "@@ -1198,6 +1184,10 @@ pub const ROWS: &[Row] = &[",
+    "     row(\"shortcuts.mouseGestures\", Shortcuts, \"Clicks\", \"Mouse gestures\", Toggle(\"mouseGestures\"))",
+    "+    row(\"shortcuts.middleClickAutoscroll\", Shortcuts, \"Clicks\", \"Middle-click autoscroll\", Toggle(\"middleClickAutoscroll\"))",
+    "+        .explains(\"Press the middle button on a page, then move the pointer to scroll.\")",
+    "+        .keys(\"autoscroll middle click\")",
+  ].join("\n");
+  const result = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/settings/rows.rs", patch, changes: 3, additions: 3, deletions: 0 },
+  ]);
+  assert.equal(result.state, "needs_approval");
+  assert.deepEqual(result.files, ["crates/ardia-ui/src/settings/rows.rs"]);
+  assert.deepEqual(result.signals, ["new_settings_control", "settings_row_changed"]);
+});
+
+test("PR #9819 fixture: moving Settings rows between panes triggers settings_row_changed even with net zero rows", () => {
+  const patch = [
+    "@@ -900,3 +900,6 @@ pub const ROWS: &[Row] = &[",
+    "+    row(\"tabs.ctrlTab\", Tabs, \"Switching tabs\", \"Ctrl+Tab goes to\", CardChoice(\"tabSwitcherOrder\", SWITCHER_ORDERS))",
+    "+    row(\"tabs.afterClosingTab\", Tabs, \"Switching tabs\", \"After closing a tab\", Control::Custom(C::AfterClosing))",
+    "@@ -1054,6 +1057,3 @@ pub const ROWS: &[Row] = &[",
+    "-    row(\"appearance.ctrlTab\", Appearance, \"Switching tabs\", \"Ctrl+Tab goes to\", CardChoice(\"tabSwitcherOrder\", SWITCHER_ORDERS))",
+    "-    row(\"appearance.afterClosingTab\", Appearance, \"Switching tabs\", \"After closing a tab\", Control::Custom(C::AfterClosing))",
+  ].join("\n");
+  const result = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/settings/rows.rs", patch, changes: 4, additions: 2, deletions: 2 },
+  ]);
+  assert.equal(result.state, "needs_approval");
+  assert.deepEqual(result.files, ["crates/ardia-ui/src/settings/rows.rs"]);
+  assert.deepEqual(result.signals, ["settings_row_changed"]);
+});
+
+test("adding an icon, shadow, border or explicit Control variant triggers its signal", () => {
+  const icon = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/toolbar/view.rs", patch: "@@ -1,1 +1,2 @@\n+    icon(Icon::Sparkles)" },
+  ]);
+  assert.equal(icon.state, "needs_approval");
+  assert.deepEqual(icon.signals, ["new_icon"]);
+
+  const shadow = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/primitives/glass.rs", patch: "@@ -1,1 +1,2 @@\n+    el.shadow_outside_only().border_1()" },
+  ]);
+  assert.equal(shadow.state, "needs_approval");
+  assert.deepEqual(shadow.signals, ["new_chrome_shape"]);
+
+  const control = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/settings/view.rs", patch: "@@ -1,1 +1,2 @@\n+    let c = Control::Segmented(\"mode\", OPTIONS);" },
+  ]);
+  assert.equal(control.state, "needs_approval");
+  assert.deepEqual(control.signals, ["new_settings_control"]);
+});
+
+test("pure removals and reverts pass cleanly", () => {
+  const revertPill = [
+    "@@ -580,15 +580,3 @@ fn suggestion_row(",
+    "-                div()",
+    "-                    .debug_selector(|| \"suggestion-selection\".into())",
+    "-                    .rounded_full()",
+    "-                    .bg(hsla(ink)),",
+    "+                this.bg(selected_fill(c))",
+  ].join("\n");
+  assert.equal(uiSurface.analyzeFiles([{ filename: "crates/ardia-ui/src/omnibox/view.rs", patch: revertPill }]).state, "clean");
+
+  const revertRow = [
+    "@@ -1184,4 +1184,1 @@ pub const ROWS: &[Row] = &[",
+    "-    row(\"shortcuts.middleClickAutoscroll\", Shortcuts, \"Clicks\", \"Middle-click autoscroll\", Toggle(\"middleClickAutoscroll\"))",
+  ].join("\n");
+  assert.equal(uiSurface.analyzeFiles([{ filename: "crates/ardia-ui/src/settings/rows.rs", patch: revertRow }]).state, "clean");
+});
+
+test("moving helper div and chrome shape across two UI files is net zero and passes cleanly", () => {
+  const fromPatch = [
+    "@@ -10,5 +10,1 @@",
+    "-    div().rounded_full().child(svg())",
+  ].join("\n");
+  const toPatch = [
+    "@@ -1,1 +1,5 @@",
+    "+    div()",
+    "+        .rounded_full()",
+    "+        .child(svg())",
+  ].join("\n");
+  const result = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/sidebar/row.rs", patch: fromPatch },
+    { filename: "crates/ardia-ui/src/sidebar/badge.rs", patch: toPatch },
+  ]);
+  assert.equal(result.state, "clean");
+});
+
+test("pure color, math, layout and copy bug fixes pass cleanly", () => {
+  const colorAndMath = [
+    "@@ -40,6 +40,6 @@",
+    "-    .border_color(hsla(theme.border()))",
+    "-    .px(px(8.0))",
+    "+    .border_color(hsla(theme.border_strong()))",
+    "+    .px(px(10.0))",
+  ].join("\n");
+  const copyFix = [
+    "@@ -1198,2 +1198,2 @@",
+    "-    row(\"tabs.foo\", Tabs, \"General\", \"Old label\", Toggle(\"foo\"))",
+    "+    row(\"tabs.foo\", Tabs, \"General\", \"New label\", Toggle(\"foo\"))",
+  ].join("\n");
+  const wrapFix = [
+    "@@ -10,1 +10,2 @@",
+    "-    div().child(div())",
+    "+    div()",
+    "+        .child(div())",
+  ].join("\n");
+  const result = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/omnibox/view.rs", patch: colorAndMath },
+    { filename: "crates/ardia-ui/src/settings/rows.rs", patch: copyFix },
+    { filename: "crates/ardia-ui/src/sidebar/row.rs", patch: wrapFix },
+  ]);
+  assert.equal(result.state, "clean");
+});
+
+test("test-only and non-desktop changes are unneeded", () => {
+  const result = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/tests/a11y.rs", patch: "@@ -1,1 +1,2 @@\n+    div().rounded_full()" },
+    { filename: "crates/ardia-theme/src/tokens_tests.rs", patch: "@@ -1,1 +1,2 @@\n+    Icon::Gear" },
+    { filename: "crates/ardia-ui/src/i18n/mod.rs", patch: "@@ -1,1 +1,2 @@\n+    div()" },
+    { filename: "crates/ardia-state/src/tabs.rs", patch: "@@ -1,1 +1,2 @@\n+    div()" },
+  ]);
+  assert.equal(result.state, "unneeded");
+});
+
+test("truncated or missing patches on modified qualifying UI files fail closed as unknown", () => {
+  const truncated = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/omnibox/view.rs", status: "modified", changes: 500, additions: 400, deletions: 100 },
+  ]);
+  assert.equal(truncated.state, "unknown");
+  assert.match(truncated.detail, /GitHub omitted the patch for crates\/ardia-ui\/src\/omnibox\/view\.rs/);
+
+  const noAdditions = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/omnibox/old.rs", status: "removed", changes: 200, additions: 0, deletions: 200 },
+  ]);
+  assert.equal(noAdditions.state, "clean");
+
+  const pureRename = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/omnibox/renamed.rs", status: "renamed", changes: 0, additions: 0, deletions: 0 },
+  ]);
+  assert.equal(pureRename.state, "clean");
+});
+
+test("CLI checks --diff ranges cleanly in a git repository", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ui-surface-test-"));
+  const git = (...args) => spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    const uiFile = path.join(dir, "crates/ardia-ui/src/omnibox/view.rs");
+    fs.mkdirSync(path.dirname(uiFile), { recursive: true });
+    fs.writeFileSync(uiFile, "fn render() { div().px(px(8.0)) }\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+
+    fs.writeFileSync(uiFile, "fn render() { div().px(px(10.0)) }\n");
+    git("commit", "-q", "-am", "layout tweak");
+    const clean = spawnSync(process.execPath, [CLI, "--diff", "HEAD~1..HEAD", "--json"], { cwd: dir, encoding: "utf8" });
+    assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+    assert.equal(JSON.parse(clean.stdout).state, "clean");
+
+    fs.writeFileSync(uiFile, "fn render() { div().px(px(10.0)).child(div().rounded_full()) }\n");
+    git("commit", "-q", "-am", "add pill");
+    const flagged = spawnSync(process.execPath, [CLI, "--diff", "HEAD~1..HEAD", "--json"], { cwd: dir, encoding: "utf8" });
+    assert.equal(flagged.status, 1, flagged.stdout + flagged.stderr);
+    const parsed = JSON.parse(flagged.stdout);
+    assert.equal(parsed.state, "needs_approval");
+    assert.deepEqual(parsed.signals, ["new_element", "new_chrome_shape"]);
+    assert.deepEqual(parsed.files, ["crates/ardia-ui/src/omnibox/view.rs"]);
+
+    const bad = spawnSync(process.execPath, [CLI, "--diff", "--output=/tmp/x"], { cwd: dir, encoding: "utf8" });
+    assert.equal(bad.status, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

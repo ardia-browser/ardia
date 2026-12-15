@@ -205,7 +205,7 @@ function node({ number = 1, updatedAt = ago(45), mergeable = "MERGEABLE", base =
   };
 }
 
-function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {} }) {
+function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {} }) {
   const queries = [];
   const refShas = { "pr-board": boardBranch ? "board1" : null, ...Object.fromEntries(Object.keys(landed).map((name) => [name, "tip"])), ...refs };
   const calls = [];
@@ -232,6 +232,7 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
     pulls: {
       get: async ({ pull_number }) => ({ data: pulls[pull_number] || { state: "open", draft: false, base: { ref: "stack/a" }, head: { sha: "" }, labels: [] } }),
       update: async (params) => (calls.push({ kind: "retarget", params }), { data: {} }),
+      listFiles: async (params) => (calls.push({ kind: "listFiles", params }), { data: prFiles[params.pull_number] || [] }),
     },
     actions: {
       getWorkflowRun: async ({ run_id }) => ({ data: runs[run_id] }),
@@ -761,4 +762,31 @@ test("a green head whose sibling read GitHub nulled stays pending on the board i
   }
   const clean = await shepherd.run({ github: fakeGithub({ pages: [[node({ number: 1 })]] }), context, core, now: NOW, appToken: "", dryRun: true });
   assert.equal(clean.prs[0].gate, "success");
+});
+
+test("the board judges UI surface sign-off as the gate does, caches it per head+base, and clears once ui-approved is added", async () => {
+  const ui = ["crates/ardia-ui/src/omnibox/view.rs"];
+  const video = "<p>Closes #12</p><p><a href=\"https://github.com/user-attachments/assets/1f0c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f\">video</a></p>";
+  const pill = [{ filename: ui[0], patch: "@@ -1,1 +1,2 @@\n+div().rounded_full()", changes: 1, additions: 1, deletions: 0 }];
+  const pull1 = node({ number: 1, files: ui, bodyHTML: video });
+  const pull2 = node({ number: 2, files: ui, bodyHTML: video, labels: ["vouch:trusted", "land", gate.UI_APPROVED] });
+  const firstGithub = fakeGithub({ pages: [[pull1, pull2]], prFiles: { 1: pill, 2: pill } });
+  const board1 = await shepherd.run({ github: firstGithub, context, core, now: NOW, appToken: "", dryRun: true });
+  assert.equal(board1.prs.find((entry) => entry.number === 1).gate, "failure");
+  assert.match(board1.prs.find((entry) => entry.number === 1).gateReasons.join("\n"), /Needs owner UI sign-off \(`ui-approved` label\)/);
+  assert.equal(board1.prs.find((entry) => entry.number === 2).gate, "success");
+  assert.deepEqual(firstGithub.calls.filter((call) => call.kind === "listFiles").map((call) => call.params.pull_number), [1]);
+  const cacheKey = `1:${pull1.headRefOid}:${pull1.baseRefOid}`;
+  assert.equal(board1.state.uiSurfaceByHead[cacheKey].state, "needs_approval");
+
+  const secondGithub = fakeGithub({ pages: [[pull1]], state: boardState(board1.state) });
+  const board2 = await shepherd.run({ github: secondGithub, context, core, now: NOW, appToken: "", dryRun: true });
+  assert.equal(board2.prs[0].gate, "failure");
+  assert.equal(secondGithub.calls.filter((call) => call.kind === "listFiles").length, 0);
+
+  const shown = node({ number: 3 });
+  const outside = { ...node({ number: 79, files: ui, bodyHTML: video }), headRefOid: shown.headRefOid };
+  const shared = await shepherd.run({ github: fakeGithub({ pages: [[shown]], siblings: { [shown.headRefOid]: [outside] }, prFiles: { 79: pill } }), context, core, now: NOW, appToken: "", dryRun: true });
+  assert.equal(shared.prs.find((entry) => entry.number === 3).gate, "failure");
+  assert.match(shared.prs.find((entry) => entry.number === 3).gateReasons.join("\n"), /#79: Needs owner UI sign-off/);
 });

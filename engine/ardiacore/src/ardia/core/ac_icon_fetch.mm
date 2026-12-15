@@ -70,15 +70,103 @@ bool IsSvgSpace(char c) {
   return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f';
 }
 
-bool IsSvgNameStart(char c) {
-  const unsigned char u = static_cast<unsigned char>(c);
-  return (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u == '_' ||
-         u >= 0x80;
+bool DecodeUtf8CodePoint(std::string_view text, size_t* index, uint32_t* cp) {
+  if (*index >= text.size()) {
+    return false;
+  }
+  const unsigned char b0 = static_cast<unsigned char>(text[*index]);
+  if (b0 < 0x80) {
+    *cp = b0;
+    ++(*index);
+    return true;
+  }
+  if ((b0 & 0xE0) == 0xC0) {
+    if (*index + 1 >= text.size()) {
+      return false;
+    }
+    const unsigned char b1 = static_cast<unsigned char>(text[*index + 1]);
+    if ((b1 & 0xC0) != 0x80) {
+      return false;
+    }
+    const uint32_t value = ((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu);
+    if (value < 0x80) {
+      return false;
+    }
+    *cp = value;
+    *index += 2;
+    return true;
+  }
+  if ((b0 & 0xF0) == 0xE0) {
+    if (*index + 2 >= text.size()) {
+      return false;
+    }
+    const unsigned char b1 = static_cast<unsigned char>(text[*index + 1]);
+    const unsigned char b2 = static_cast<unsigned char>(text[*index + 2]);
+    if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) {
+      return false;
+    }
+    const uint32_t value =
+        ((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+    if (value < 0x800 || (value >= 0xD800 && value <= 0xDFFF)) {
+      return false;
+    }
+    *cp = value;
+    *index += 3;
+    return true;
+  }
+  if ((b0 & 0xF8) == 0xF0) {
+    if (*index + 3 >= text.size()) {
+      return false;
+    }
+    const unsigned char b1 = static_cast<unsigned char>(text[*index + 1]);
+    const unsigned char b2 = static_cast<unsigned char>(text[*index + 2]);
+    const unsigned char b3 = static_cast<unsigned char>(text[*index + 3]);
+    if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80) {
+      return false;
+    }
+    const uint32_t value = ((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) |
+                           ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
+    if (value < 0x10000 || value > 0x10FFFF) {
+      return false;
+    }
+    *cp = value;
+    *index += 4;
+    return true;
+  }
+  return false;
 }
 
-bool IsSvgNameChar(char c) {
-  const unsigned char u = static_cast<unsigned char>(c);
-  return IsSvgNameStart(c) || (u >= '0' && u <= '9') || u == '-' || u == '.';
+bool IsXmlNcNameStartChar(uint32_t cp) {
+  return (cp >= 'A' && cp <= 'Z') || cp == '_' || (cp >= 'a' && cp <= 'z') ||
+         (cp >= 0xC0 && cp <= 0xD6) || (cp >= 0xD8 && cp <= 0xF6) ||
+         (cp >= 0xF8 && cp <= 0x2FF) || (cp >= 0x370 && cp <= 0x37D) ||
+         (cp >= 0x37F && cp <= 0x1FFF) || (cp >= 0x200C && cp <= 0x200D) ||
+         (cp >= 0x2070 && cp <= 0x218F) || (cp >= 0x2C00 && cp <= 0x2FEF) ||
+         (cp >= 0x3001 && cp <= 0xD7FF) || (cp >= 0xF900 && cp <= 0xFDCF) ||
+         (cp >= 0xFDF0 && cp <= 0xFFFD) || (cp >= 0x10000 && cp <= 0xEFFFF);
+}
+
+bool IsXmlNcNameChar(uint32_t cp) {
+  return IsXmlNcNameStartChar(cp) || cp == '-' || cp == '.' ||
+         (cp >= '0' && cp <= '9') || cp == 0xB7 ||
+         (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x203F && cp <= 0x2040);
+}
+
+bool IsXmlNcName(std::string_view text) {
+  if (text.empty()) {
+    return false;
+  }
+  size_t index = 0;
+  uint32_t cp = 0;
+  if (!DecodeUtf8CodePoint(text, &index, &cp) || !IsXmlNcNameStartChar(cp)) {
+    return false;
+  }
+  while (index < text.size()) {
+    if (!DecodeUtf8CodePoint(text, &index, &cp) || !IsXmlNcNameChar(cp)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 char AsciiLower(char c) {
@@ -95,6 +183,11 @@ bool StartsWithAsciiIgnoreCase(std::string_view text, std::string_view prefix) {
     }
   }
   return true;
+}
+
+bool EqualsAsciiIgnoreCase(std::string_view text, std::string_view expected) {
+  return text.size() == expected.size() &&
+         StartsWithAsciiIgnoreCase(text, expected);
 }
 
 bool SkipSvgDoctype(std::string_view body, size_t* pos) {
@@ -215,25 +308,25 @@ bool IsSvg(std::string_view body) {
   if (rest.size() < 5 || rest[0] != '<') {
     return false;
   }
-  size_t local_start = 1;
-  if (!StartsWithAsciiIgnoreCase(rest.substr(1), "svg") ||
-      (rest.size() > 4 && rest[4] == ':')) {
-    if (!IsSvgNameStart(rest[1])) {
+  size_t name_end = 1;
+  while (name_end < rest.size() && !IsSvgSpace(rest[name_end]) &&
+         rest[name_end] != '>' && rest[name_end] != '/') {
+    ++name_end;
+  }
+  const std::string_view tag_name = rest.substr(1, name_end - 1);
+  const size_t colon = tag_name.find(':');
+  if (colon == std::string_view::npos) {
+    if (!EqualsAsciiIgnoreCase(tag_name, "svg")) {
       return false;
     }
-    size_t colon = 2;
-    while (colon < rest.size() && IsSvgNameChar(rest[colon])) {
-      ++colon;
-    }
-    if (colon >= rest.size() || rest[colon] != ':') {
+  } else {
+    const std::string_view prefix = tag_name.substr(0, colon);
+    const std::string_view local = tag_name.substr(colon + 1);
+    if (!IsXmlNcName(prefix) || !EqualsAsciiIgnoreCase(local, "svg")) {
       return false;
     }
-    local_start = colon + 1;
   }
-  if (!StartsWithAsciiIgnoreCase(rest.substr(local_start), "svg")) {
-    return false;
-  }
-  return HasClosedSvgStartTag(rest, local_start + 3);
+  return HasClosedSvgStartTag(rest, name_end);
 }
 
 bool IsIconBody(std::string_view body, const std::string& mime_type) {

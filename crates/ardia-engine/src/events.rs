@@ -716,16 +716,16 @@ impl OpenPrompts {
         use EngineEvent::*;
         match event {
             PermissionDismissed { request_id } => {
-                self.settle(&PromptKey::Permission(request_id.clone()))
+                drop(self.settle(&PromptKey::Permission(request_id.clone())))
             }
             ExtensionInstallDismissed { request_id } => {
-                self.settle(&PromptKey::ExtensionInstall(request_id.clone()))
+                drop(self.settle(&PromptKey::ExtensionInstall(request_id.clone())))
             }
             DeviceChooser { chooser, .. } if !chooser.open => {
-                self.settle(&PromptKey::DeviceChooser(chooser.id))
+                drop(self.settle(&PromptKey::DeviceChooser(chooser.id)))
             }
             CastDialog { dialog, .. } if !dialog.open => {
-                self.settle(&PromptKey::CastDialog(dialog.id))
+                drop(self.settle(&PromptKey::CastDialog(dialog.id)))
             }
             DocumentCommitted { tab } => self.retain(|open| {
                 !(open.tab() == Some(*tab) && matches!(open, ExternalAppRequest { .. }))
@@ -749,7 +749,7 @@ impl OpenPrompts {
                     self.settle(&key);
                     if self.open.len() >= OPEN_PROMPT_LIMIT {
                         match self.open.iter().position(|e| e.0.evictable()) {
-                            Some(oldest) => self.remove(oldest),
+                            Some(oldest) => drop(self.remove(oldest)),
                             None if key != PromptKey::Terminate => {
                                 log::warn!(
                                     "the open prompt ledger is full of unanswered confirmations; {key:?} isn't held for a resync"

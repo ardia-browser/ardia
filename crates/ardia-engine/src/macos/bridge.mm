@@ -2562,6 +2562,10 @@ NSDictionary<NSString *, WindowOp> *WindowOps() {
       @"close" : WINDOW_VOID([window close]),
       @"openTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
         NSString *container = ContainerOf(a);
+        ArdiaCoreTab *source = TabFor(Ident(a, @"source"));
+        if (source && [window respondsToSelector:@selector(openTab:profile:foreground:container:source:sourceFrame:)]) {
+          return @(TabIdent([window openTab:Str(a, @"url") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground") container:container source:source sourceFrame:OptStr(a, @"sourceFrame")]));
+        }
         if (!container) {
           return @(TabIdent([window openTab:Str(a, @"url") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")]));
         }

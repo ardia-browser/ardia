@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ardia_engine::{BrowserEngine, EngineError, EngineTabId, PageMessage};
+use ardia_engine::{BrowserEngine, EngineError, EngineTabId, LinkSource, PageMessage};
 use ardia_state::settings::{PeekModifier, SplitLinkModifier};
 use ardia_state::splits::SplitSide;
 use ardia_state::windows::WindowKind;
@@ -29,6 +29,9 @@ pub struct MouseUp {
 }
 
 static MOUSE: crate::control_scope::PerScope<MouseUp> = crate::control_scope::PerScope::new();
+
+static PEEK_FRAME: crate::control_scope::PerScope<Option<(TabId, String)>> =
+    crate::control_scope::PerScope::new();
 
 pub fn note_mouse_down() {
     crate::link_clicks::note_input(Instant::now());
@@ -389,7 +392,22 @@ impl AppCoordinator {
         if data.get("key").and_then(Value::as_str) != Some("site") {
             MOUSE.with(|held| held.used = held.seq);
         }
+        let clicked_frame = (!message.main_frame)
+            .then(|| (tab.clone(), message.frame_id.clone()))
+            .filter(|(_, frame)| !frame.is_empty());
+        PEEK_FRAME.with(|held| *held = clicked_frame);
         self.open_link(tab, action, url, click_px(&data, message.main_frame));
+        PEEK_FRAME.with(|held| *held = None);
+    }
+
+    pub(crate) fn peek_link_source(&self, opener: &TabId) -> Option<LinkSource> {
+        let tab = self.engine_tab(opener)?;
+        let frame = PEEK_FRAME.with(|held| {
+            held.as_ref()
+                .filter(|(clicked, _)| clicked == opener)
+                .map(|(_, frame)| frame.clone())
+        });
+        Some(LinkSource { tab, frame })
     }
 
     pub(crate) fn apply_link_keys(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {

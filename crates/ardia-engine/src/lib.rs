@@ -32,7 +32,8 @@ use zeroize::Zeroizing;
 
 pub use capture::{CaptureArea, CaptureFrame, CapturedImage};
 pub use commands::{
-    EngineQuery, GlobalCommand, ProfileCommand, TabAction, TabCommand, WindowCommand,
+    EngineQuery, GlobalCommand, LinkSource, LinkTab, ProfileCommand, TabAction, TabCommand,
+    WindowCommand,
 };
 pub use error::{EngineError, EngineResult};
 pub use events::{
@@ -171,6 +172,9 @@ pub trait BrowserEngine {
     fn window_host_view(&self, window: EngineWindowId) -> EngineResult<NativeView>;
     fn window_command(&self, window: EngineWindowId, command: WindowCommand) -> EngineResult<()>;
     fn open_tab(&self, window: EngineWindowId, request: OpenTab) -> EngineResult<EngineTabId>;
+    fn open_link_tab(&self, window: EngineWindowId, link: LinkTab) -> EngineResult<EngineTabId> {
+        self.open_tab(window, link.request)
+    }
     fn open_extension_view(
         &self,
         window: EngineWindowId,

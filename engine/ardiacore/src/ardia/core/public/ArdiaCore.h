@@ -217,6 +217,12 @@ ARDIACORE_EXPORT
                        profile:(ArdiaCoreProfile*)profile
                     foreground:(BOOL)foreground
                      container:(NSString*)container;
+- (nullable ArdiaCoreTab*)openTab:(NSString*)url
+                       profile:(ArdiaCoreProfile*)profile
+                    foreground:(BOOL)foreground
+                     container:(nullable NSString*)container
+                        source:(nullable ArdiaCoreTab*)source
+                   sourceFrame:(nullable NSString*)sourceFrame;
 - (nullable ArdiaCoreTab*)openExtensionView:(NSString*)url
                                  profile:(ArdiaCoreProfile*)profile
                                     kind:(NSString*)kind;

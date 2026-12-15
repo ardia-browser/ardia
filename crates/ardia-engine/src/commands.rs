@@ -374,6 +374,18 @@ pub enum EngineQuery {
     TestChooserEvents,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkSource {
+    pub tab: EngineTabId,
+    pub frame: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkTab {
+    pub request: OpenTab,
+    pub source: LinkSource,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

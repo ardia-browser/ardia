@@ -39,7 +39,7 @@ function braceDelta(line) {
 }
 
 function createTestState() {
-  return { pending: false, inBlock: false, isMod: false, depth: 0, inHeaderTest: false };
+  return { pending: false, inBlock: false, depth: 0, inHeaderTest: false };
 }
 
 function advanceTestState(state, line) {
@@ -51,7 +51,6 @@ function advanceTestState(state, line) {
     state.depth += braceDelta(line);
     if (state.depth <= 0) {
       state.inBlock = false;
-      state.isMod = false;
       state.depth = 0;
     }
     return true;
@@ -72,7 +71,6 @@ function advanceTestState(state, line) {
     const delta = braceDelta(code);
     if (delta > 0) {
       state.inBlock = true;
-      state.isMod = /\bmod\s+\w+\s*\{/.test(clean);
       state.depth = delta;
     }
     state.pending = false;
@@ -93,8 +91,8 @@ function inlineTestLines(source) {
   return excluded;
 }
 
-function resetNonModTestState(state, headerContext) {
-  if (!state.isMod) {
+function resetHunkTestState(state, headerContext, contiguous) {
+  if (!contiguous) {
     state.inBlock = false;
     state.depth = 0;
     state.pending = false;
@@ -102,10 +100,12 @@ function resetNonModTestState(state, headerContext) {
   state.inHeaderTest = !state.inBlock && HUNK_TEST_HEADER_RE.test(headerContext);
 }
 
-function isRemovedLineInTest(oldLine, newLine, excludedOldLines, excludedNewLines) {
+function isRemovedLineInTest(oldLine, newLine, excludedOldLines, excludedNewLines, patchTest) {
   if (excludedOldLines && oldLine > 0) return excludedOldLines.has(oldLine);
-  if (excludedNewLines && newLine > 1) return excludedNewLines.has(newLine) && excludedNewLines.has(newLine - 1);
-  return false;
+  if (excludedNewLines && newLine > 1 && excludedNewLines.has(newLine) && excludedNewLines.has(newLine - 1)) {
+    return true;
+  }
+  return patchTest;
 }
 
 function parsePatchLines(patch, options = {}) {
@@ -126,11 +126,15 @@ function parsePatchLines(patch, options = {}) {
   for (const line of lines) {
     if (line.startsWith("@@ ")) {
       const header = HUNK_HEADER_RE.exec(line);
-      oldLine = header ? Number(header[1]) : 0;
-      newLine = header ? Number(header[2]) : 0;
+      const nextOldLine = header ? Number(header[1]) : 0;
+      const nextNewLine = header ? Number(header[2]) : 0;
       const headerContext = header ? header[3] : "";
-      resetNonModTestState(beforeState, headerContext);
-      resetNonModTestState(afterState, headerContext);
+      const oldContiguous = Boolean(current && oldLine > 0 && nextOldLine === oldLine);
+      const newContiguous = Boolean(current && newLine > 0 && nextNewLine === newLine);
+      oldLine = nextOldLine;
+      newLine = nextNewLine;
+      resetHunkTestState(beforeState, headerContext, oldContiguous);
+      resetHunkTestState(afterState, headerContext, newContiguous);
       current = { before: [], after: [], added: [], removed: [] };
       hunks.push(current);
       continue;
@@ -141,8 +145,8 @@ function parsePatchLines(patch, options = {}) {
       if (!hasHunk && line.startsWith("+++ ")) continue;
       const text = line.slice(1);
       const patchTest = advanceTestState(afterState, text);
-      const sourceTest = Boolean(excludedNewLines && newLine > 0 && excludedNewLines.has(newLine));
-      if (!patchTest && !sourceTest) {
+      const inTest = excludedNewLines && newLine > 0 ? excludedNewLines.has(newLine) : patchTest;
+      if (!inTest) {
         added.push(text);
         current.added.push(text);
         current.after.push(text);
@@ -152,8 +156,8 @@ function parsePatchLines(patch, options = {}) {
       if (!hasHunk && line.startsWith("--- ")) continue;
       const text = line.slice(1);
       const patchTest = advanceTestState(beforeState, text);
-      const sourceTest = isRemovedLineInTest(oldLine, newLine, excludedOldLines, excludedNewLines);
-      if (!patchTest && !sourceTest) {
+      const inTest = isRemovedLineInTest(oldLine, newLine, excludedOldLines, excludedNewLines, patchTest);
+      if (!inTest) {
         removed.push(text);
         current.removed.push(text);
         current.before.push(text);
@@ -163,12 +167,16 @@ function parsePatchLines(patch, options = {}) {
       const text = line.slice(1);
       const beforePatchTest = advanceTestState(beforeState, text);
       const afterPatchTest = advanceTestState(afterState, text);
-      const beforeSourceTest = Boolean(excludedOldLines && oldLine > 0 && excludedOldLines.has(oldLine));
-      const afterSourceTest = Boolean(excludedNewLines && newLine > 0 && excludedNewLines.has(newLine));
-      if (!beforePatchTest && !beforeSourceTest && !(!excludedOldLines && afterSourceTest)) {
+      const beforeInTest = excludedOldLines && oldLine > 0
+        ? excludedOldLines.has(oldLine)
+        : beforePatchTest || Boolean(excludedNewLines && newLine > 0 && excludedNewLines.has(newLine));
+      const afterInTest = excludedNewLines && newLine > 0
+        ? excludedNewLines.has(newLine)
+        : afterPatchTest;
+      if (!beforeInTest) {
         current.before.push(text);
       }
-      if (!afterPatchTest && !afterSourceTest) {
+      if (!afterInTest) {
         current.after.push(text);
       }
       if (oldLine > 0) oldLine += 1;

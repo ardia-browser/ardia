@@ -401,6 +401,137 @@ test("inline #[cfg(test)] modules are excluded without hiding production additio
   ]);
   assert.equal(mixResult.state, "needs_approval");
   assert.deepEqual(mixResult.signals, ["new_element"]);
+
+  const beforeTestThenProd = [
+    "#[cfg(test)]",
+    "mod tests {",
+    "    fn a() {}",
+    "    fn b() {}",
+    "    fn c() {}",
+    "    fn d() {}",
+    "}",
+    "",
+    "fn helper_1() {}",
+    "fn helper_2() {}",
+    "fn helper_3() {}",
+    "",
+    "fn render() {",
+    "    div()",
+    "}",
+  ].join("\n");
+  const afterTestThenProd = [
+    "#[cfg(test)]",
+    "mod tests {",
+    "    fn a() { let _ = div(); }",
+    "    fn b() {}",
+    "    fn c() {}",
+    "    fn d() {}",
+    "}",
+    "",
+    "fn helper_1() {}",
+    "fn helper_2() {}",
+    "fn helper_3() {}",
+    "",
+    "fn render() {",
+    "    div()",
+    "        .child(div().rounded_full())",
+    "}",
+  ].join("\n");
+  const testHunkThenProdHunk = [
+    "@@ -1,4 +1,4 @@",
+    " #[cfg(test)]",
+    " mod tests {",
+    "-    fn a() {}",
+    "+    fn a() { let _ = div(); }",
+    "     fn b() {}",
+    "@@ -13,3 +13,4 @@ fn render() {",
+    " fn render() {",
+    "     div()",
+    "+        .child(div().rounded_full())",
+    " }",
+  ].join("\n");
+
+  const patchOnlyGap = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/omnibox/view.rs", patch: testHunkThenProdHunk },
+  ]);
+  assert.equal(patchOnlyGap.state, "needs_approval");
+  assert.deepEqual(patchOnlyGap.signals, ["new_element", "new_chrome_shape"]);
+
+  const withFullSourceGap = uiSurface.analyzeFiles([
+    {
+      filename: "crates/ardia-ui/src/omnibox/view.rs",
+      patch: testHunkThenProdHunk,
+      beforeContent: beforeTestThenProd,
+      content: afterTestThenProd,
+    },
+  ]);
+  assert.equal(withFullSourceGap.state, "needs_approval");
+  assert.deepEqual(withFullSourceGap.signals, ["new_element", "new_chrome_shape"]);
+
+  const misleadingHeaderWithFullSource = [
+    "@@ -13,3 +13,4 @@ mod tests {",
+    " fn render() {",
+    "     div()",
+    "+        .child(div().rounded_full())",
+    " }",
+  ].join("\n");
+  const authoritativeSource = uiSurface.analyzeFiles([
+    {
+      filename: "crates/ardia-ui/src/omnibox/view.rs",
+      patch: misleadingHeaderWithFullSource,
+      beforeContent: beforeTestThenProd,
+      content: afterTestThenProd,
+    },
+  ]);
+  assert.equal(authoritativeSource.state, "needs_approval");
+  assert.deepEqual(authoritativeSource.signals, ["new_element", "new_chrome_shape"]);
+
+  const genuineTestAdditionAfterSource = [
+    "#[cfg(test)]",
+    "mod tests {",
+    "    fn a() { let _ = div().rounded_full(); }",
+    "    fn b() {}",
+    "    fn c() {}",
+    "    fn d() { let _ = div().border_1(); }",
+    "}",
+    "",
+    "fn helper_1() {}",
+    "fn helper_2() {}",
+    "fn helper_3() {}",
+    "",
+    "fn render() {",
+    "    div()",
+    "}",
+  ].join("\n");
+  const genuineTestAdditionPatch = [
+    "@@ -1,4 +1,4 @@",
+    " #[cfg(test)]",
+    " mod tests {",
+    "-    fn a() {}",
+    "+    fn a() { let _ = div().rounded_full(); }",
+    "     fn b() {}",
+    "@@ -6,2 +6,2 @@ mod tests {",
+    "-    fn d() {}",
+    "+    fn d() { let _ = div().border_1(); }",
+    " }",
+  ].join("\n");
+  assert.equal(
+    uiSurface.analyzeFiles([
+      { filename: "crates/ardia-ui/src/omnibox/view.rs", patch: genuineTestAdditionPatch },
+    ]).state,
+    "clean",
+  );
+  assert.equal(
+    uiSurface.analyzeFiles([
+      {
+        filename: "crates/ardia-ui/src/omnibox/view.rs",
+        patch: genuineTestAdditionPatch,
+        beforeContent: beforeTestThenProd,
+        content: genuineTestAdditionAfterSource,
+      },
+    ]).state,
+    "clean",
+  );
 });
 
 test("CLI checks --diff ranges cleanly in a git repository, including custom diff prefixes and out-of-context inline tests", () => {

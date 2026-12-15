@@ -28,11 +28,13 @@ inline std::string_view Trimmed(std::string_view entry) {
   return entry.substr(first, last - first + 1);
 }
 
-inline std::string_view TrimmedEnd(std::string_view entry) {
-  constexpr std::string_view kSpace = " \t\r\n\v\f";
-  const size_t last = entry.find_last_not_of(kSpace);
-  return last == std::string_view::npos ? std::string_view()
-                                        : entry.substr(0, last + 1);
+inline bool IsAscii(std::string_view text) {
+  for (unsigned char ch : text) {
+    if (ch > 0x7F) {
+      return false;
+    }
+  }
+  return true;
 }
 
 inline std::vector<std::string_view> Entries(std::string_view list) {
@@ -66,7 +68,7 @@ inline std::string_view FeatureName(std::string_view switch_name,
     entry.remove_prefix(1);
   }
   const size_t cut = entry.find_first_of(delimiters);
-  return TrimmedEnd(cut == std::string_view::npos ? entry : entry.substr(0, cut));
+  return cut == std::string_view::npos ? entry : entry.substr(0, cut);
 }
 
 inline std::string ToUtf8(std::string_view value) {
@@ -156,7 +158,11 @@ inline std::string AllSwitchValues(const std::vector<StringType>& argv,
     if (eq == std::string_view::npos) {
       continue;
     }
-    for (const std::string_view entry : Entries(arg.substr(eq + 1))) {
+    const std::string_view raw_value = arg.substr(eq + 1);
+    if (!IsAscii(raw_value)) {
+      continue;
+    }
+    for (const std::string_view entry : Entries(raw_value)) {
       entries.emplace_back(entry);
     }
   }

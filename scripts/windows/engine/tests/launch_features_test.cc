@@ -87,6 +87,10 @@ void TestFrozenTabMemoryPollRespectsExplicitEnableOverrides() {
                 "DevToolsAcceptDebuggingConnections") ==
          "* DevToolsAcceptDebuggingConnections,"
          "DevToolsAcceptDebuggingConnections");
+  assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy <Trial",
+                kFrozenTabMemoryPoll, kEnableFeatures, "") ==
+         "MemoryMeasurementInFreezingPolicy <Trial,"
+         "MemoryMeasurementInFreezingPolicy");
   assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
                 kFrozenTabMemoryPoll, kEnableFeatures,
                 "MemoryMeasurementInFreezingPolicyExtra") ==
@@ -102,6 +106,13 @@ void TestFrozenTabMemoryPollRespectsExplicitEnableOverrides() {
   assert(AllSwitchValues(wide_argv, kEnableFeatures, "", &count) ==
          "MemoryMeasurementInFreezingPolicy,Example");
   assert(count == 2);
+  const std::vector<std::wstring> non_ascii_argv = {
+      L"ardia.exe",
+      L"--disable-features=\u00C9xample",
+  };
+  assert(AllSwitchValues(non_ascii_argv, kDisableFeatures, "Fallback", &count)
+             .empty());
+  assert(count == 1);
   assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy<Trial",
                 kFrozenTabMemoryPoll, kEnableFeatures, "") ==
          "MemoryMeasurementInFreezingPolicy<Trial");

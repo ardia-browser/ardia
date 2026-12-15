@@ -232,6 +232,18 @@ int main() {
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
   assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
          "MemoryMeasurementInFreezingPolicy");
+
+  command_line.InitFromArguments({"--disable-features=MemoryMeasurementInFreezingPolicy <Trial"});
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "MemoryMeasurementInFreezingPolicy <Trial,MemoryMeasurementInFreezingPolicy");
+
+  command_line.InitFromArguments({"--disable-features=\xC3\x89xample"});
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "MemoryMeasurementInFreezingPolicy");
 }
 """
 

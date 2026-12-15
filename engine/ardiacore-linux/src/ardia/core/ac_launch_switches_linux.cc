@@ -311,12 +311,6 @@ void CaptureLinuxLaunchArgs() {
 
 namespace {
 
-std::string_view TrimTrailingASCII(std::string_view entry) {
-  const size_t last = entry.find_last_not_of(" \t\r\n\v\f");
-  return last == std::string_view::npos ? std::string_view()
-                                        : entry.substr(0, last + 1);
-}
-
 std::string_view FeatureName(std::string_view list, std::string_view entry) {
   const std::string_view delimiters = list == kEnableFeaturesSwitch
                                           ? ":<."
@@ -329,28 +323,7 @@ std::string_view FeatureName(std::string_view list, std::string_view entry) {
     entry.remove_prefix(1);
   }
   const size_t cut = entry.find_first_of(delimiters);
-  return TrimTrailingASCII(
-      cut == std::string_view::npos ? entry : entry.substr(0, cut));
-}
-
-bool EqualsIgnoreAsciiCase(std::string_view a, std::string_view b) {
-  if (a.size() != b.size()) {
-    return false;
-  }
-  for (size_t i = 0; i < a.size(); ++i) {
-    unsigned char ca = static_cast<unsigned char>(a[i]);
-    unsigned char cb = static_cast<unsigned char>(b[i]);
-    if (ca >= 'A' && ca <= 'Z') {
-      ca += 'a' - 'A';
-    }
-    if (cb >= 'A' && cb <= 'Z') {
-      cb += 'a' - 'A';
-    }
-    if (ca != cb) {
-      return false;
-    }
-  }
-  return true;
+  return cut == std::string_view::npos ? entry : entry.substr(0, cut);
 }
 
 std::vector<std::string> AllLinuxFeatureEntries(
@@ -375,15 +348,19 @@ std::vector<std::string> AllLinuxFeatureEntries(
     const size_t eq = arg.find('=');
     const std::string_view name =
         eq == std::string_view::npos ? arg : arg.substr(0, eq);
-    if (!EqualsIgnoreAsciiCase(name, list)) {
+    if (name != list) {
       continue;
     }
     ++count;
     if (eq == std::string_view::npos) {
       continue;
     }
+    const std::string_view raw_value = arg.substr(eq + 1);
+    if (!base::IsStringASCII(raw_value)) {
+      continue;
+    }
     for (std::string& part : base::SplitString(
-             arg.substr(eq + 1), ",", base::TRIM_WHITESPACE,
+             raw_value, ",", base::TRIM_WHITESPACE,
              base::SPLIT_WANT_NONEMPTY)) {
       entries.push_back(std::move(part));
     }

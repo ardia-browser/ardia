@@ -4,16 +4,17 @@
 
   struct MacTabRow: View {
     let tab: SystemTab
+    private let tile: CGFloat = 22
 
     var body: some View {
       HStack(spacing: 10) {
         ZStack {
-          RoundedRectangle(cornerRadius: 22 * FaviconSize.cornerShare, style: .continuous).fill(SiteTile.fill(for: tab))
+          RoundedRectangle(cornerRadius: tile * FaviconSize.cornerShare, style: .continuous).fill(SiteTile.fill(for: tab))
           Text(verbatim: tab.siteLetter)
-            .font(.system(size: 22 * FaviconSize.letterShare, weight: .semibold, design: .rounded))
+            .font(.system(size: tile * FaviconSize.letterShare, weight: .semibold, design: .rounded))
             .foregroundStyle(.white)
         }
-        .frame(width: 22, height: 22)
+        .frame(width: tile, height: tile)
         .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 0) {
           Text(verbatim: tab.displayTitle)

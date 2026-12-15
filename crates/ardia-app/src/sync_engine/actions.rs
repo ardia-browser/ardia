@@ -571,7 +571,11 @@ pub mod platform {
         }
     }
 
-    pub fn open_url(_url: &str) {}
+    pub fn open_url(url: &str) {
+        if !crate::native_ui::shell::open_link(url) {
+            log::info!("the desktop couldn't open a sync link");
+        }
+    }
 
     pub fn backing_scale() -> f64 {
         2.0

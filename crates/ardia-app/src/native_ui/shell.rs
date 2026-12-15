@@ -35,6 +35,20 @@ pub fn reveal_path(path: &str) -> bool {
     path.is_absolute() && os::reveal(path)
 }
 
+const HANDED_OFF_SCHEMES: [&str; 3] = ["mailto", "https", "http"];
+
+pub fn external_link(link: &str) -> Option<url::Url> {
+    let parsed = url::Url::parse(link.trim()).ok()?;
+    let handed_off = HANDED_OFF_SCHEMES.contains(&parsed.scheme());
+    let addressed = parsed.scheme() == "mailto" || parsed.host_str().is_some_and(|h| !h.is_empty());
+    (handed_off && addressed).then_some(parsed)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open_link(link: &str) -> bool {
+    external_link(link).is_some_and(|parsed| os::open_link(parsed.as_str()))
+}
+
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]
 pub(crate) mod freedesktop {
     use std::path::PathBuf;
@@ -670,13 +684,13 @@ mod os {
         }
     }
 
-    fn xdg_open(path: &Path) -> bool {
+    fn xdg_open(target: &std::ffi::OsStr) -> bool {
         let Some(opener) = tool("xdg-open") else {
-            log::info!("xdg-open isn't installed, so a file couldn't be opened");
+            log::info!("xdg-open isn't installed, so a file or link couldn't be opened");
             return false;
         };
         let mut command = quiet(&opener);
-        command.arg(path);
+        command.arg(target);
         match crate::spawn::spawn(&mut command) {
             Ok(child) => {
                 super::reap_later("open-file", child);
@@ -690,7 +704,11 @@ mod os {
     }
 
     pub fn open(path: &Path) -> bool {
-        xdg_open(path)
+        xdg_open(path.as_os_str())
+    }
+
+    pub fn open_link(link: &str) -> bool {
+        xdg_open(std::ffi::OsStr::new(link))
     }
 
     fn show_items(path: &Path) -> bool {
@@ -725,7 +743,9 @@ mod os {
             return false;
         }
         if std::fs::symlink_metadata(path).is_err() {
-            return path.parent().is_some_and(xdg_open);
+            return path
+                .parent()
+                .is_some_and(|folder| xdg_open(folder.as_os_str()));
         }
         let path = path.to_path_buf();
         let started =
@@ -733,7 +753,7 @@ mod os {
                 if !show_items(&path)
                     && let Some(folder) = path.parent()
                 {
-                    xdg_open(folder);
+                    xdg_open(folder.as_os_str());
                 }
             });
         started.is_ok()
@@ -791,6 +811,10 @@ mod os {
             )
         };
         opened as isize > 32
+    }
+
+    pub fn open_link(link: &str) -> bool {
+        open(Path::new(link))
     }
 
     fn explorer() -> PathBuf {
@@ -1053,6 +1077,38 @@ mod tests {
     use super::freedesktop::{
         deletion_date, file_uri, home_trash, percent_encoded, trash_info, trash_name,
     };
+
+    #[test]
+    fn hands_web_and_mail_links_to_the_desktop() {
+        for link in [
+            "mailto:?subject=Ardia&body=https%3A%2F%2Fardia.dev",
+            "https://ardia.dev/download",
+            " http://example.com/ ",
+        ] {
+            assert!(super::external_link(link).is_some(), "{link}");
+        }
+    }
+
+    #[test]
+    fn refuses_links_a_desktop_opener_would_run_or_read_locally() {
+        for link in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane",
+            "--help",
+            "https://",
+            "data:text/html,hi",
+            "",
+        ] {
+            assert!(super::external_link(link).is_none(), "{link}");
+        }
+    }
+
+    #[test]
+    fn hands_off_the_normalized_link_so_spaces_never_reach_the_opener() {
+        let parsed = super::external_link("  https://ardia.dev/a b ").map(|u| u.to_string());
+        assert_eq!(parsed.as_deref(), Some("https://ardia.dev/a%20b"));
+    }
 
     #[test]
     fn a_trash_path_keeps_slashes_and_plain_letters_and_escapes_the_rest() {

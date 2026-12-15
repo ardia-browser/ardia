@@ -808,8 +808,13 @@ fn open_external(url: &str, background: bool) {
 
 #[cfg(not(target_os = "macos"))]
 fn open_external(url: &str, background: bool) {
-    let _ = (url, background);
-    log::info!("external links open only on macOS here");
+    if background {
+        log::info!("an external link wasn't opened in background mode");
+        return;
+    }
+    if !crate::native_ui::shell::open_link(url) {
+        log::info!("the desktop couldn't open an external link");
+    }
 }
 
 pub fn arrange_in_front(cx: &mut gpui::App) {

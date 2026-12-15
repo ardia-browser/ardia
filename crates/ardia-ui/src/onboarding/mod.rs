@@ -643,7 +643,7 @@ impl OnboardingWindowView {
         let flow_cx = self.context();
         let before = self.flow.section_index(&flow_cx);
         if index == before + 1 {
-            if self.flow.step == Step::Source {
+            if matches!(self.flow.step, Step::Source | Step::Plugins) {
                 self.key_forward(window, cx);
             } else {
                 self.forward(window, cx);

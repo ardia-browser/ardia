@@ -7,7 +7,9 @@ use gpui::{
     WindowHandle, point, px,
 };
 
+use crate::host::{OfficialPlugin, OfficialPluginState};
 use crate::mock::MockUiHost;
+use crate::onboarding::plugins_step::Phase;
 use crate::onboarding::{OnboardingWindowView, Step};
 use crate::{UiHost, bind_global_keybindings, open_onboarding_window};
 
@@ -15,6 +17,7 @@ const GAP: f32 = crate::onboarding::parts::SECTION_GAP;
 const PROFILE_RATE: f32 = crate::sidebar::pager::TRACKING_SCALE;
 
 struct Onboarding {
+    host: Arc<MockUiHost>,
     handle: WindowHandle<OnboardingWindowView>,
     visual: VisualTestContext,
     stamp: Duration,
@@ -32,12 +35,37 @@ impl Onboarding {
     }
 
     fn sized(cx: &mut TestAppContext, size: Option<(f32, f32)>) -> Self {
+        Self::opened(cx, size, |_| {})
+    }
+
+    fn offering_command_line(cx: &mut TestAppContext) -> Self {
+        Self::opened(cx, None, |host| {
+            let cli = OfficialPlugin {
+                name: "cli".into(),
+                title: "Command Line".into(),
+                blurb: "Drive Ardia from your terminal or an agent.".into(),
+                icon: "terminal.fill".into(),
+                state: OfficialPluginState::Available,
+                version: Some("0.7.0".into()),
+                update: None,
+                example: None,
+            };
+            host.set_official_plugins(Some(vec![cli]), None);
+        })
+    }
+
+    fn opened(
+        cx: &mut TestAppContext,
+        size: Option<(f32, f32)>,
+        prepare: impl FnOnce(&MockUiHost),
+    ) -> Self {
         crate::sidebar::motion_clock::step_by_hand();
         cx.update(bind_global_keybindings);
         let host = MockUiHost::fresh();
         host.open_window(WindowKind::Main, Some("https://example.com"))
             .expect("a main window");
-        let shared: Arc<dyn UiHost> = host;
+        prepare(&host);
+        let shared: Arc<dyn UiHost> = host.clone();
         let handle = cx
             .update(|cx| open_onboarding_window(shared, cx))
             .expect("onboarding opens")
@@ -51,6 +79,7 @@ impl Onboarding {
             })
             .expect("open");
         let mut onboarding = Onboarding {
+            host,
             handle,
             visual: VisualTestContext::from_window(handle.into(), cx),
             stamp: Duration::from_secs(1),
@@ -507,4 +536,80 @@ fn the_pin_button_pins_the_chosen_apps_in_the_open_window(cx: &mut TestAppContex
         })
         .unwrap();
     assert_eq!(pinned.len(), 1);
+}
+
+impl Onboarding {
+    fn wheel_notch(&mut self) {
+        self.stamp += Duration::from_millis(8);
+        let at = self.bounds("onboarding-active").center();
+        let event = ScrollEvent {
+            position: point(at.x, px(300.)),
+            delta: ScrollDelta::Lines(point(0.0, -1.0)),
+            timestamp: Some(self.stamp),
+            ..ScrollEvent::default()
+        };
+        self.visual.simulate_event(event);
+        self.visual.run_until_parked();
+    }
+
+    fn open_plugins_step(&mut self) {
+        self.handle
+            .update(&mut self.visual, |view, _, cx| {
+                view.flow.go_to(Step::Plugins, 0);
+                cx.notify();
+            })
+            .expect("open");
+        self.settle();
+    }
+
+    fn plugins_offer(&mut self) -> (Step, Phase, OfficialPluginState) {
+        let state = self
+            .host
+            .official_plugins()
+            .and_then(|plugins| plugins.into_iter().find(|p| p.name == "cli"))
+            .map(|cli| cli.state)
+            .expect("the Command Line plugin is offered");
+        let (step, phase) = self
+            .handle
+            .update(&mut self.visual, |view, _, _| {
+                (view.flow.step, view.plugins_step.phase)
+            })
+            .expect("open");
+        (step, phase, state)
+    }
+}
+
+type Gesture = fn(&mut Onboarding);
+
+#[gpui::test]
+fn scrolling_past_the_plugins_step_leaves_command_line_uninstalled(cx: &mut TestAppContext) {
+    let mut onboarding = Onboarding::offering_command_line(cx);
+    let gestures: [(&str, Gesture); 4] = [
+        ("a trackpad swipe", |o| {
+            o.swipe(&[-3., -8., -16., -24., -28.]);
+            o.scroll(0., 0., ScrollPhase::Ended);
+        }),
+        ("a wheel notch", Onboarding::wheel_notch),
+        ("the down key", |o| o.visual.simulate_keystrokes("down")),
+        ("a click on the next question", |o| {
+            let at = o.bounds("onboarding-peek-after").center();
+            o.visual.simulate_click(at, gpui::Modifiers::none());
+            o.visual.run_until_parked();
+        }),
+    ];
+    for (name, gesture) in gestures {
+        onboarding.open_plugins_step();
+        assert_eq!(
+            onboarding.plugins_offer(),
+            (Step::Plugins, Phase::Offer, OfficialPluginState::Available),
+            "{name}: the offer starts untouched"
+        );
+        gesture(&mut onboarding);
+        onboarding.settle();
+        assert_eq!(
+            onboarding.plugins_offer(),
+            (Step::Outro, Phase::Offer, OfficialPluginState::Available),
+            "{name} moves on without installing Command Line"
+        );
+    }
 }

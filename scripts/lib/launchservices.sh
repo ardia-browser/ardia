@@ -55,12 +55,22 @@ ardia_ls_protected() {
 }
 
 ardia_ls_bundles() {
-  local path="$1"
-  [ -d "$path" ] && [ ! -L "$path" ] || return 0
-  case "$path" in
-    *.app | *.app/) printf '%s\0' "${path%/}" ;;
-    *) find "$path" -type d -name '*.app' -prune -print0 2>/dev/null || true ;;
+  local target="$1"
+  [ -d "$target" ] && [ ! -L "$target" ] || return 0
+  case "$target" in
+    *.app | *.app/) printf '%s\0' "${target%/}" ;;
+    *) find "$target" -type d -name '*.app' -prune -print0 2>/dev/null || true ;;
   esac
+}
+
+ardia_ls_require() {
+  local need missing=""
+  for need in "$@"; do
+    command -v "$need" >/dev/null 2>&1 || missing="$missing $need"
+  done
+  [ -z "$missing" ] && return 0
+  printf 'launchservices.sh: cannot find%s on PATH (%s); scratch apps stay registered\n' "$missing" "${PATH:-empty}" >&2
+  return 1
 }
 
 ardia_ls_reclaim() {
@@ -72,16 +82,17 @@ ardia_ls_reclaim() {
 }
 
 ardia_ls_forget() {
-  local tool path app
+  local tool target app
   tool="$(ardia_ls_tool)"
   [ -x "$tool" ] || return 0
-  for path in "$@"; do
-    [ -n "$path" ] || continue
+  ardia_ls_require tr find || return 1
+  for target in "$@"; do
+    [ -n "$target" ] || continue
     while IFS= read -r -d '' app; do
       [ -n "$app" ] || continue
       ardia_ls_protected "$app" && continue
       "$tool" -u "$app" >/dev/null 2>&1 || true
-    done < <(ardia_ls_bundles "$path")
+    done < <(ardia_ls_bundles "$target")
   done
   ardia_ls_reclaim || true
 }
@@ -106,7 +117,7 @@ ardia_ls_registered_ardia() {
 }
 
 ardia_ls_sweep() {
-  local dry=0 tool app found=0 status=0
+  local dry=0 tool app found=0 result=0
   case "${1:-}" in
     "") ;;
     --dry-run) dry=1 ;;
@@ -117,6 +128,7 @@ ardia_ls_sweep() {
     echo "no lsregister at $tool; nothing to sweep"
     return 0
   fi
+  ardia_ls_require tr awk sort || return 1
   while IFS= read -r app; do
     [ -n "$app" ] || continue
     ardia_ls_scratch_path "$app" || continue
@@ -130,7 +142,7 @@ ardia_ls_sweep() {
       printf '%-17s %s\n' unregistered "$app"
     else
       printf '%-17s %s\n' failed "$app"
-      status=1
+      result=1
     fi
   done < <(ardia_ls_registered_ardia)
   [ "$found" -gt 0 ] || echo "no scratch com.ardia.browser bundles registered"
@@ -141,10 +153,10 @@ ardia_ls_sweep() {
       printf '%-17s %s\n' registered "$(ardia_ls_installed)"
     else
       printf '%-17s %s\n' register-failed "$(ardia_ls_installed)"
-      status=1
+      result=1
     fi
   fi
-  return "$status"
+  return "$result"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

@@ -378,6 +378,9 @@ private fun DeckCards(
             val tab = tabs[index]
             key(tab.id) {
                 val liftOffset = remember { Animatable(0f) }
+                LaunchedEffect(exiting) {
+                    if (exiting) liftOffset.snapTo(0f)
+                }
                 DisposableEffect(tab.id) {
                     lifts[tab.id] = liftOffset.asState()
                     onDispose { lifts.remove(tab.id) }
@@ -564,6 +567,9 @@ private fun GridTile(
     var menu by remember(tab.id) { mutableStateOf(false) }
     val swipe = remember(tab.id) { Animatable(0f) }
     val reduceMotion = LocalReduceMotion.current
+    LaunchedEffect(exiting, swipe) {
+        if (exiting) swipe.snapTo(0f)
+    }
     var tileBounds by remember(tab.id) { mutableStateOf<DeckRect?>(null) }
     var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
     LaunchedEffect(tab.snapshotFile, pictureRevision) {
@@ -579,7 +585,8 @@ private fun GridTile(
                 translationX = swipe.value
                 alpha = if (hidden) 0f else TabGridGeometry.swipeFade(swipe.value / density, g.columnWidth)
             }
-            .pointerInput(tab.id, g, reduceMotion) {
+            .pointerInput(tab.id, g, reduceMotion, exiting) {
+                if (exiting) return@pointerInput
                 val tracker = VelocityTracker()
                 var travelled = 0f
                 detectHorizontalDragGestures(
@@ -794,7 +801,8 @@ private fun DeckCard(
                             },
                         )
                     }
-                    .pointerInput(tab.id, g, reduceMotion) {
+                    .pointerInput(tab.id, g, reduceMotion, exiting) {
+                        if (exiting) return@pointerInput
                         val threshold = g.cardHeight * 0.22f
                         detectVerticalDragGestures(
                             onDragEnd = {

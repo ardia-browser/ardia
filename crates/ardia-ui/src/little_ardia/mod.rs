@@ -117,6 +117,8 @@ pub struct LittleArdiaWindowView {
     history_swipe: crate::window::swipe_overlay::SwipeOverlay,
     history_menu: PaneOverlays,
     downloads_motion: crate::popovers::downloads::Motion,
+    initial_downloads: std::collections::HashSet<ardia_state::DownloadId>,
+    downloads_started: bool,
     native_popovers: crate::native_popover::NativePopovers,
     swipe_closing: bool,
     leaving: bool,
@@ -210,6 +212,12 @@ impl LittleArdiaWindowView {
             close_host.request_window_close(close_id.clone());
             false
         });
+        let initial_downloads = state
+            .downloads
+            .items()
+            .iter()
+            .map(|d| d.id.clone())
+            .collect();
         let mut view = LittleArdiaWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
             asked_decorations: crate::window::client_frame::wanted_decorations(
@@ -239,6 +247,8 @@ impl LittleArdiaWindowView {
             history_swipe: Default::default(),
             history_menu: Default::default(),
             downloads_motion: crate::popovers::downloads::Motion::default(),
+            initial_downloads,
+            downloads_started: false,
             native_popovers: crate::native_popover::NativePopovers::default(),
             swipe_closing: false,
             leaving: false,
@@ -306,6 +316,7 @@ impl LittleArdiaWindowView {
             return;
         };
         self.sync_find(&little, cx);
+        self.track_downloads();
         if let Some((crate::msg::MenuTarget::UrlBar(tab, _), _)) = &self.menu
             && self
                 .state
@@ -382,6 +393,22 @@ impl LittleArdiaWindowView {
             self.page_focus_parked = true;
         }
         cx.notify();
+    }
+
+    fn track_downloads(&mut self) {
+        let shown = crate::pages::downloads::shown_downloads(&self.state, &self.window_id);
+        if shown.items.is_empty() {
+            self.downloads_started = false;
+            self.initial_downloads.clear();
+            return;
+        }
+        if shown
+            .items
+            .iter()
+            .any(|d| !self.initial_downloads.contains(&d.id))
+        {
+            self.downloads_started = true;
+        }
     }
 
     fn release(&mut self, cx: &mut App) {
@@ -1533,6 +1560,7 @@ impl LittleArdiaWindowView {
             menu: self.menu.clone(),
             toast_hold: self.toast_hold,
             address_press: self.address_press.clone(),
+            little_downloads_shown: self.downloads_started,
             ..ChromeUi::default().with_scale(window)
         };
         let native_menu = if self.host.native_menus() {
@@ -1881,7 +1909,8 @@ fn bar_profile(c: &Chrome) -> Option<Arc<ardia_state::profiles::Profile>> {
 }
 
 pub fn downloads_button_shown(c: &Chrome) -> bool {
-    !ardia_theme::theme_look::hides("downloads")
+    c.ui.little_downloads_shown
+        && !ardia_theme::theme_look::hides("downloads")
         && !crate::pages::downloads::shown_downloads(c.state, &c.window.id)
             .items
             .is_empty()

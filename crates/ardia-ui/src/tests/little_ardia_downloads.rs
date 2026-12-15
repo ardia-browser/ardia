@@ -34,6 +34,57 @@ fn sample_download(id: &str, filename: &str, state: DownloadState) -> Download {
 }
 
 #[gpui::test]
+fn existing_downloads_before_little_ardia_opens_do_not_show_the_button_until_a_new_download_starts(
+    cx: &mut TestAppContext,
+) {
+    let host = MockUiHost::fresh();
+    host.dispatch(Action::UpsertDownload {
+        download: Box::new(sample_download(
+            "old",
+            "earlier.pdf",
+            DownloadState::Finished,
+        )),
+    });
+    let (handle, _) = little_ardia(cx, &host, false);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("downloads-button").is_none(),
+        "Little Ardia stays uncluttered when downloads already existed before it opened"
+    );
+
+    host.dispatch(Action::UpsertDownload {
+        download: Box::new(sample_download(
+            "fresh",
+            "invoice.pdf",
+            DownloadState::Downloading,
+        )),
+    });
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("downloads-button").is_some(),
+        "starting a new download reveals Little Ardia's downloads button"
+    );
+    assert!(
+        vcx.debug_bounds("download-flight").is_some(),
+        "starting a new download plays the flight animation"
+    );
+
+    host.dispatch(Action::UpsertDownload {
+        download: Box::new(sample_download(
+            "fresh",
+            "invoice.pdf",
+            DownloadState::Finished,
+        )),
+    });
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("downloads-button").is_some(),
+        "the downloads button remains visible once the started download finishes"
+    );
+}
+
+#[gpui::test]
 fn a_download_in_little_ardia_shows_the_downloads_button_and_flight_animation(
     cx: &mut TestAppContext,
 ) {

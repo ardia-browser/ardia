@@ -950,14 +950,46 @@ class MediaSession {
   void AddObserver(mojo::PendingRemote<media_session::mojom::MediaSessionObserver> obs) {
     observers_.push_back(obs.impl());
   }
-  void Resume(SuspendType) { calls_.emplace_back("resume", 0.0); }
-  void Suspend(SuspendType) { calls_.emplace_back("suspend", 0.0); }
-  void Stop(SuspendType) { calls_.emplace_back("stop", 0.0); }
+  media_session::mojom::MediaSessionInfoPtr GetMediaSessionInfoSync() {
+    auto out = std::make_unique<media_session::mojom::MediaSessionInfo>();
+    out->state = sync_state_;
+    out->playback_state = sync_playback_;
+    out->is_controllable = sync_controllable_;
+    out->audio_video_states = sync_av_states_;
+    return out;
+  }
+  void Resume(SuspendType) {
+    sync_playback_ = media_session::mojom::MediaPlaybackState::kPlaying;
+    calls_.emplace_back("resume", 0.0);
+  }
+  void Suspend(SuspendType) {
+    sync_playback_ = media_session::mojom::MediaPlaybackState::kPaused;
+    calls_.emplace_back("suspend", 0.0);
+  }
+  void Stop(SuspendType) {
+    if (sync_state_ == media_session::mojom::MediaSessionInfo::SessionState::kInactive) {
+      std::abort();
+    }
+    sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kInactive;
+    sync_playback_ = media_session::mojom::MediaPlaybackState::kPaused;
+    calls_.emplace_back("stop", 0.0);
+  }
   void NextTrack() { calls_.emplace_back("next", 0.0); }
   void PreviousTrack() { calls_.emplace_back("previous", 0.0); }
-  void Seek(base::TimeDelta d) { calls_.emplace_back("seek", d.InSecondsF()); }
+  void Seek(base::TimeDelta d) {
+    if (d.is_zero()) {
+      std::abort();
+    }
+    calls_.emplace_back("seek", d.InSecondsF());
+  }
   void SeekTo(base::TimeDelta d) { calls_.emplace_back("seekTo", d.InSecondsF()); }
   void EnterPictureInPicture() { ++enter_pip_calls_; }
+  media_session::mojom::MediaSessionInfo::SessionState sync_state_ =
+      media_session::mojom::MediaSessionInfo::SessionState::kInactive;
+  media_session::mojom::MediaPlaybackState sync_playback_ =
+      media_session::mojom::MediaPlaybackState::kPaused;
+  bool sync_controllable_ = true;
+  std::optional<std::vector<media_session::mojom::MediaAudioVideoState>> sync_av_states_;
   std::vector<media_session::mojom::MediaSessionObserver*> observers_;
   std::vector<std::pair<std::string, double>> calls_;
   int enter_pip_calls_ = 0;
@@ -2913,22 +2945,22 @@ void TestEnterPipAndMediaCommands() {
     assert(out.GetDict().FindBool("opened") == true);
     PictureInPictureWindowManager::GetInstance()->active_ = nullptr;
 
-    obs.media_active_ = true;
-    obs.media_has_video_ = false;
+    session.sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kActive;
+    session.sync_av_states_ = {media_session::mojom::MediaAudioVideoState::kAudioOnly};
     DesktopTabCallReply r_audio = base::BindOnce([&](base::Value v) { out = std::move(v); });
     assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), r_audio, hooks));
     assert(*out.GetDict().FindString("route") == "none");
     assert(out.GetDict().FindBool("opened") == false);
     assert(session.enter_pip_calls_ == 0);
 
-    obs.media_has_video_ = true;
+    session.sync_av_states_ = {media_session::mojom::MediaAudioVideoState::kAudioVideo};
     DesktopTabCallReply r_video = base::BindOnce([&](base::Value v) { out = std::move(v); });
     assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), r_video, hooks));
     assert(*out.GetDict().FindString("route") == "session");
     assert(out.GetDict().FindBool("opened") == false);
     assert(session.enter_pip_calls_ == 1);
 
-    obs.media_active_ = false;
+    session.sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kInactive;
     DesktopTabCallReply r_inactive = base::BindOnce([&](base::Value v) { out = std::move(v); });
     assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), r_inactive, hooks));
     assert(*out.GetDict().FindString("route") == "none");
@@ -2939,11 +2971,12 @@ void TestEnterPipAndMediaCommands() {
   {
     obs.media_active_ = true;
     obs.media_playing_ = true;
+    session.sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kActive;
+    session.sync_playback_ = media_session::mojom::MediaPlaybackState::kPlaying;
     session.calls_.clear();
     tab.main_frame_.executed_scripts_.clear();
 
     RunDesktopMediaCommand(&tab, "toggle", 0.0);
-    obs.media_playing_ = false;
     RunDesktopMediaCommand(&tab, "toggle", 0.0);
     RunDesktopMediaCommand(&tab, "play", 0.0);
     RunDesktopMediaCommand(&tab, "pause", 0.0);
@@ -2951,14 +2984,13 @@ void TestEnterPipAndMediaCommands() {
     RunDesktopMediaCommand(&tab, "previous", 0.0);
     RunDesktopMediaCommand(&tab, "seekBy", -15.0);
     RunDesktopMediaCommand(&tab, "seekTo", 30.5);
-    RunDesktopMediaCommand(&tab, "stop", 0.0);
     RunDesktopMediaCommand(&tab, "seekTo", -5.0);
     RunDesktopMediaCommand(&tab, "seekBy", 0.0);
     RunDesktopMediaCommand(&tab, "seekBy", 1e-9);
     RunDesktopMediaCommand(&tab, "seekBy", std::numeric_limits<double>::quiet_NaN());
 
     assert(tab.main_frame_.executed_scripts_.empty());
-    assert(session.calls_.size() == 9);
+    assert(session.calls_.size() == 8);
     assert(session.calls_[0].first == "suspend");
     assert(session.calls_[1].first == "resume");
     assert(session.calls_[2].first == "resume");
@@ -2967,11 +2999,10 @@ void TestEnterPipAndMediaCommands() {
     assert(session.calls_[5].first == "previous");
     assert(session.calls_[6].first == "seek" && session.calls_[6].second == -15.0);
     assert(session.calls_[7].first == "seekTo" && session.calls_[7].second == 30.5);
-    assert(session.calls_[8].first == "stop");
 
     RunDesktopMediaCommand(&tab, "rate", 1.5);
     assert(tab.main_frame_.executed_scripts_.size() == 1);
-    assert(session.calls_.size() == 9);
+    assert(session.calls_.size() == 8);
 
     RunDesktopMediaCommand(&tab, "rate", 0.0);
     assert(tab.main_frame_.executed_scripts_.size() == 1);
@@ -2980,11 +3011,19 @@ void TestEnterPipAndMediaCommands() {
     assert(TryHandleDesktopMediaCommand(&tab, "volume", 1.5));
     RunDesktopMediaCommand(&tab, "volume", 0.4);
     assert(tab.main_frame_.executed_scripts_.size() == 2);
-    assert(session.calls_.size() == 9);
+    assert(session.calls_.size() == 8);
     RunDesktopMediaCommand(&tab, "volume", -0.1);
     assert(tab.main_frame_.executed_scripts_.size() == 2);
 
-    obs.media_active_ = false;
+    RunDesktopMediaCommand(&tab, "stop", 0.0);
+    assert(session.calls_.size() == 9 && session.calls_[8].first == "stop");
+    assert(obs.media_active_ == true);
+    tab.main_frame_.executed_scripts_.clear();
+    RunDesktopMediaCommand(&tab, "stop", 0.0);
+    assert(session.calls_.size() == 9);
+    assert(tab.main_frame_.executed_scripts_.size() == 1);
+
+    session.sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kInactive;
     session.calls_.clear();
     tab.main_frame_.executed_scripts_.clear();
     RunDesktopMediaCommand(&tab, "play", 0.0);

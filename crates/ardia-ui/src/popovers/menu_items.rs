@@ -951,9 +951,28 @@ fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntr
     MenuEntry::submenu("customize", "Customize", Some(Icon::Sliders), names)
 }
 
+fn close_tab_item(state: &BrowserState, tab: &Tab, f: &Facts) -> MenuEntry {
+    MenuItem::new("close", "Close Tab")
+        .icon(Icon::XMark)
+        .shortcut(hint_when(f.active, state, "closeTab"))
+        .msg(store(Action::CloseTabs {
+            tabs: vec![tab.id.clone()],
+            last_closes_window: false,
+        }))
+        .entry()
+}
+
+fn pinned_tab_closes(state: &BrowserState, tab: &Tab, f: &Facts) -> bool {
+    !f.tile && !ardia_state::pin_share::open_pages(state, &tab.id).is_empty()
+}
+
 fn close_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
     if f.housed {
-        return Vec::new();
+        return if pinned_tab_closes(state, tab, f) {
+            vec![close_tab_item(state, tab, f)]
+        } else {
+            Vec::new()
+        };
     }
     let close = |key: &'static str, title: &str, tabs: &[TabId]| {
         MenuItem::new(key, title)
@@ -983,14 +1002,7 @@ fn close_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
         })
         .unwrap_or_default();
     vec![
-        MenuItem::new("close", "Close Tab")
-            .icon(Icon::XMark)
-            .shortcut(hint_when(f.active, state, "closeTab"))
-            .msg(store(Action::CloseTabs {
-                tabs: vec![tab.id.clone()],
-                last_closes_window: false,
-            }))
-            .entry(),
+        close_tab_item(state, tab, f),
         MenuEntry::submenu(
             "closeTabs",
             "Close Tabs",

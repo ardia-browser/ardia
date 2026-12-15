@@ -1,12 +1,12 @@
 import { execFile, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
-import { INJECTION_ENTITLEMENTS, prepareApp } from "../lib/app-copy.mjs";
+import { INJECTION_ENTITLEMENTS, markAppCopyForgotten, prepareApp } from "../lib/app-copy.mjs";
 import { installedCopy } from "../lib/launchservices.mjs";
 
 export const DEFAULT_FPS = 60;
@@ -230,22 +230,37 @@ export function formatScenarioList() {
 }
 
 export function getScenario(name) {
-  const scenario = SCENARIOS[name];
-  if (!scenario) {
+  if (typeof name !== "string" || !Object.hasOwn(SCENARIOS, name)) {
     throw new UsageError(`unknown scenario "${name}"; choose one of: ${Object.keys(SCENARIOS).join(", ")}`);
   }
-  return scenario;
+  return SCENARIOS[name];
 }
 
-const realOrResolved = (path) => {
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
+export function realizePath(targetPath) {
+  const absolute = resolve(targetPath);
+  const missing = [];
+  let current = absolute;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) return absolute;
+    missing.push(basename(current));
+    current = parent;
   }
-};
+  let base;
+  try {
+    base = realpathSync(current);
+  } catch {
+    base = current;
+  }
+  return missing.length ? join(base, ...missing.reverse()) : base;
+}
 
-export function checkAppPath(appPath, { real = realOrResolved, home = homedir(), requireExists = false } = {}) {
+export function isPathInsideOrEqual(candidatePath, containerDir) {
+  const rel = relative(realizePath(containerDir), realizePath(candidatePath));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+export function checkAppPath(appPath, { real = realizePath, home = homedir(), requireExists = false } = {}) {
   if (!appPath) throw new UsageError("app path must not be empty");
   const resolved = real(resolve(appPath));
   for (const candidate of [resolve(appPath), resolved]) {
@@ -263,9 +278,9 @@ export function checkAppPath(appPath, { real = realOrResolved, home = homedir(),
 }
 
 export function checkDataDir(dataDir, home = homedir()) {
-  const realHome = realOrResolved(home);
-  const resolved = resolve(dataDir);
-  if (!resolved.startsWith(`${realHome}/`) && !resolved.startsWith(`${resolve(home)}/`)) {
+  const realHome = realizePath(home);
+  const resolved = realizePath(dataDir);
+  if (!isPathInsideOrEqual(resolved, realHome) || resolved === realHome) {
     throw new Error(`scratch ARDIA_DATA_DIR must sit under ${realHome}: ${resolved}`);
   }
   if (Buffer.byteLength(resolved) > MAX_DATA_DIR_BYTES) {
@@ -333,18 +348,78 @@ export function resolveModes(mode) {
   return mode === "both" ? ["dark", "light"] : [mode];
 }
 
-export function pickScratchBase({ scratchRoot, home = homedir(), runId }) {
-  const realHome = realOrResolved(home);
+export function pickScratchSpec({ scratchRoot, home = homedir(), runId }) {
+  const realHome = realizePath(home);
   const candidates = scratchRoot
-    ? [resolve(scratchRoot)]
-    : [join(realHome, "ardia-scratch", `ff-${runId}`), join(realHome, `.ff-${runId}`)];
+    ? [{ parent: realizePath(scratchRoot), prefix: "ff-" }]
+    : [
+        { parent: join(realHome, "ardia-scratch"), prefix: "ff-" },
+        { parent: realHome, prefix: ".ff-" },
+      ];
+  const suffixLen = Math.max(6, String(runId ?? "").length);
+  const probeSuffix = "x".repeat(suffixLen);
   for (const candidate of candidates) {
-    const sample = join(candidate, "d-a");
-    if (Buffer.byteLength(sample) <= MAX_DATA_DIR_BYTES && (candidate.startsWith(`${realHome}/`) || candidate.startsWith(`${resolve(home)}/`))) {
-      return candidate;
+    const sample = join(candidate.parent, `${candidate.prefix}${probeSuffix}`, "d-a");
+    if (Buffer.byteLength(sample) <= MAX_DATA_DIR_BYTES && isPathInsideOrEqual(candidate.parent, realHome)) {
+      return {
+        scratchParent: candidate.parent,
+        scratchPrefix: candidate.prefix,
+        runScratch: join(candidate.parent, `${candidate.prefix}${runId}`),
+      };
     }
   }
   throw new Error(`cannot allocate a private scratch directory <= ${MAX_DATA_DIR_BYTES} bytes under ${realHome}`);
+}
+
+export function pickScratchBase({ scratchRoot, home = homedir(), runId }) {
+  return pickScratchSpec({ scratchRoot, home, runId }).runScratch;
+}
+
+export function assertOutputsOutsideDir(outputPaths, containerDir, label = "scratch run directory") {
+  for (const outputPath of outputPaths) {
+    if (isPathInsideOrEqual(outputPath, containerDir)) {
+      throw new UsageError(`output path ${outputPath} must not be inside ${label} ${containerDir}`);
+    }
+  }
+}
+
+export function findSyncAnchor(actions) {
+  for (let i = 1; i < actions.length; i += 1) {
+    if (actions[i].type === "rpc" && actions[i - 1].type === "wait") {
+      return {
+        index: i,
+        label: actions[i].label,
+        leadInSec: Math.round((Number(actions[i - 1].ms) / 1000) * 1000) / 1000,
+      };
+    }
+  }
+  const firstRpc = actions.findIndex((action) => action.type === "rpc");
+  if (firstRpc >= 0) {
+    return { index: firstRpc, label: actions[firstRpc].label, leadInSec: 0 };
+  }
+  return { index: 0, label: actions[0]?.label ?? "start", leadInSec: 0 };
+}
+
+export function parseLastFrameTimestampMs(framesText) {
+  const lines = String(framesText ?? "").split("\n");
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const match = /^(\d+(?:\.\d+)?)\s+slot\s+\d+/.exec(lines[i].trim());
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+export function computeSyncOffsets({ beforeAnchorSec = 0, afterAnchorSec = 0, leadInSec = 0 } = {}) {
+  const bAnchor = Math.max(0, Number(beforeAnchorSec) || 0);
+  const aAnchor = Math.max(0, Number(afterAnchorSec) || 0);
+  const lead = Math.max(0, Number(leadInSec) || 0);
+  const sharedLead = Math.min(lead, bAnchor, aAnchor);
+  const roundMs = (sec) => Math.round(Math.max(0, sec) * 1000) / 1000;
+  return {
+    beforeTrimSec: roundMs(bAnchor - sharedLead),
+    afterTrimSec: roundMs(aAnchor - sharedLead),
+    anchorOutputSec: roundMs(sharedLead),
+  };
 }
 
 export function buildLaunchEnv({ dataDir, frameTapDir, extraEnv = {} }) {
@@ -425,19 +500,30 @@ export function buildSessionSeed({ scenario, mode }) {
   };
 }
 
-export function buildSideBySideFilterGraph({ fps = DEFAULT_FPS, dividerWidth = 4 } = {}) {
+export function buildSideBySideFilterGraph({ fps = DEFAULT_FPS, dividerWidth = 4, beforeTrimSec = 0, afterTrimSec = 0 } = {}) {
+  const trimExpr = (sec) => (sec > 0 ? `trim=start=${sec},setpts=PTS-STARTPTS,` : "setpts=PTS-STARTPTS,");
   return [
-    "[1:v][0:v]scale2ref=w=trunc(oh*mdar/2)*2:h=ih[right_s][left_s]",
-    `[left_s]fps=${fps},setsar=1,pad=iw+${dividerWidth}:ih:0:0:color=0x2a2a2e[left]`,
-    `[right_s]fps=${fps},setsar=1[right]`,
+    `[0:v]${trimExpr(beforeTrimSec)}fps=${fps},setsar=1[left_t]`,
+    `[1:v]${trimExpr(afterTrimSec)}fps=${fps},setsar=1[right_t]`,
+    "[right_t][left_t]scale2ref=w=trunc(oh*mdar/2)*2:h=ih[right][left_s]",
+    `[left_s]pad=iw+${dividerWidth}:ih:0:0:color=0x2a2a2e[left]`,
     "[left][right]hstack=inputs=2:shortest=1[stacked]",
     "[stacked][2:v]overlay=16:16[labeled]",
     `[labeled][3:v]overlay=W/2+${16 + dividerWidth}:16,format=yuv420p[out]`,
   ].join(";");
 }
 
-export function buildSideBySideArgs({ beforeVideo, afterVideo, beforeBadge, afterBadge, outPath, fps = DEFAULT_FPS }) {
-  const filterGraph = buildSideBySideFilterGraph({ fps });
+export function buildSideBySideArgs({
+  beforeVideo,
+  afterVideo,
+  beforeBadge,
+  afterBadge,
+  outPath,
+  fps = DEFAULT_FPS,
+  beforeTrimSec = 0,
+  afterTrimSec = 0,
+}) {
+  const filterGraph = buildSideBySideFilterGraph({ fps, beforeTrimSec, afterTrimSec });
   return {
     filterGraph,
     args: [
@@ -482,7 +568,9 @@ export function buildConcatArgs({ listFile, outPath }) {
 export function buildLaunchServicesCleanup(paths, helperPath = LAUNCHSERVICES_HELPER) {
   return {
     command: "bash",
-    args: [helperPath, "forget", ...paths],
+    args: [helperPath, "forget", "--strict", ...paths],
+    helperPath,
+    targets: [...paths],
   };
 }
 
@@ -495,44 +583,55 @@ function outStem(outPath) {
   };
 }
 
+function buildSidePlan({ runScratch, mode, sideKey, sourceApp, scenario, home }) {
+  const modeTag = mode[0];
+  const sideTag = sideKey[0];
+  const dataDir = checkDataDir(join(runScratch, `${modeTag}-${sideTag}`), home);
+  const frameTapDir = join(dataDir, "tap");
+  const appCopyDir = join(dataDir, "app");
+  const appCopy = join(appCopyDir, "Ardia.app");
+  const logPath = join(dataDir, "app.log");
+  const env = buildLaunchEnv({ dataDir, frameTapDir, extraEnv: scenario.seed?.env ?? {} });
+  const openArgs = buildOpenArgs({ appCopy, env, logPath });
+  return {
+    side: sideKey,
+    sourceApp,
+    dataDir,
+    frameTapDir,
+    appCopyDir,
+    appCopy,
+    logPath,
+    socketPath: join(dataDir, SOCKET_NAME),
+    env,
+    openCommand: ["open", ...openArgs],
+    openArgs,
+    sessionSeed: buildSessionSeed({ scenario, mode }),
+  };
+}
+
+function collectPlanOutputPaths(plan) {
+  const paths = [plan.out];
+  for (const pass of plan.passes) {
+    paths.push(pass.sideBySide.outPath);
+    for (const kf of pass.keyframes) paths.push(kf.outPath);
+  }
+  return [...new Set(paths)];
+}
+
 export function buildPlan(options, { runId = randomBytes(3).toString("hex"), home = homedir(), helperPath = LAUNCHSERVICES_HELPER } = {}) {
   const scenario = getScenario(options.scenario);
   const modes = resolveModes(options.mode);
-  const runScratch = pickScratchBase({ scratchRoot: options.scratchRoot, home, runId });
+  const realHome = realizePath(home);
+  const { scratchParent, scratchPrefix, runScratch } = pickScratchSpec({ scratchRoot: options.scratchRoot, home: realHome, runId });
   const { dir: outDir, stem, ext } = outStem(options.out);
   const allAppCopies = [];
+  const syncAnchor = findSyncAnchor(scenario.actions);
 
   const passes = modes.map((mode) => {
-    const modeTag = mode[0];
     const passOut = modes.length === 1 ? options.out : join(outDir, `${stem}-${mode}${ext}`);
-    const buildSide = (sideKey, sourceApp) => {
-      const sideTag = sideKey[0];
-      const dataDir = checkDataDir(join(runScratch, `${modeTag}-${sideTag}`), home);
-      const frameTapDir = join(dataDir, "tap");
-      const appCopyDir = join(dataDir, "app");
-      const appCopy = join(appCopyDir, "Ardia.app");
-      const logPath = join(dataDir, "app.log");
-      const env = buildLaunchEnv({ dataDir, frameTapDir, extraEnv: scenario.seed?.env ?? {} });
-      const openArgs = buildOpenArgs({ appCopy, env, logPath });
-      allAppCopies.push(appCopy);
-      return {
-        side: sideKey,
-        sourceApp,
-        dataDir,
-        frameTapDir,
-        appCopyDir,
-        appCopy,
-        logPath,
-        socketPath: join(dataDir, SOCKET_NAME),
-        env,
-        openCommand: ["open", ...openArgs],
-        openArgs,
-        sessionSeed: buildSessionSeed({ scenario, mode }),
-      };
-    };
-
-    const before = buildSide("before", options.before);
-    const after = buildSide("after", options.after);
+    const before = buildSidePlan({ runScratch, mode, sideKey: "before", sourceApp: options.before, scenario, home: realHome });
+    const after = buildSidePlan({ runScratch, mode, sideKey: "after", sourceApp: options.after, scenario, home: realHome });
+    allAppCopies.push(before.appCopy, after.appCopy);
     const beforeBadge = join(runScratch, `badge-${mode}-before.png`);
     const afterBadge = join(runScratch, `badge-${mode}-after.png`);
     const beforeVideoPlaceholder = join(before.frameTapDir, scenario.window === "settings" ? "window-1-0.mp4" : "window-0-0.mp4");
@@ -562,6 +661,7 @@ export function buildPlan(options, { runId = randomBytes(3).toString("hex"), hom
       before,
       after,
       actions: scenario.actions,
+      syncAnchor,
       sideBySide: {
         outPath: passOut,
         fps: scenario.fps,
@@ -588,7 +688,7 @@ export function buildPlan(options, { runId = randomBytes(3).toString("hex"), hom
       }
     : null;
 
-  return {
+  const plan = {
     scenario: {
       name: scenario.name,
       description: scenario.description,
@@ -599,6 +699,9 @@ export function buildPlan(options, { runId = randomBytes(3).toString("hex"), hom
     modes,
     out: options.out,
     timeoutSeconds: options.timeoutSeconds,
+    home: realHome,
+    scratchParent,
+    scratchPrefix,
     scratchRoot: runScratch,
     passes,
     concat,
@@ -607,6 +710,15 @@ export function buildPlan(options, { runId = randomBytes(3).toString("hex"), hom
       removeDirs: [runScratch],
     },
   };
+
+  const plannedOutputs = collectPlanOutputPaths(plan);
+  assertOutputsOutsideDir(plannedOutputs, runScratch, "scratch run directory");
+  for (const outputPath of plannedOutputs) {
+    if (realizePath(outputPath) === realizePath(scratchParent)) {
+      throw new UsageError(`output path ${outputPath} must not collide with scratch parent ${scratchParent}`);
+    }
+  }
+  return plan;
 }
 
 export function formatDryRun(plan) {
@@ -915,14 +1027,20 @@ export function defaultDeps() {
     },
     forgetLaunchServices: (paths, helperPath = LAUNCHSERVICES_HELPER) => {
       if (!paths.length) return { status: 0 };
-      const result = spawnSync("bash", [helperPath, "forget", ...paths], { encoding: "utf8", timeout: 30_000 });
-      return result;
+      return spawnSync("bash", [helperPath, "forget", "--strict", ...paths], { encoding: "utf8", timeout: 30_000 });
+    },
+    markAppCopyForgotten,
+    reportCleanupError: (error) => {
+      console.error(`film-flow: ${error?.message ?? error}`);
     },
     writeFile: (path, content) => {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, content);
     },
+    readFile: (path) => readFileSync(path, "utf8"),
+    statMtimeMs: (path) => statSync(path).mtimeMs,
     mkdir: (path, opts) => mkdirSync(path, opts),
+    mkdtemp: (prefix) => realpathSync(mkdtempSync(prefix)),
     removeDir: (path) => rmSync(path, { recursive: true, force: true }),
     pathExists: (path) => {
       try {
@@ -933,6 +1051,50 @@ export function defaultDeps() {
       }
     },
     pickTapVideo,
+  };
+}
+
+function describeLaunchServicesFailure(result) {
+  if (!result || typeof result !== "object") return "helper returned no status";
+  if (result.error) return result.error.message || String(result.error);
+  if (result.signal) return `terminated by ${result.signal}`;
+  if (result.status !== 0) {
+    const stderr = String(result.stderr ?? "").trim();
+    return stderr ? `exited ${result.status}: ${stderr}` : `exited ${result.status}`;
+  }
+  return null;
+}
+
+function measureAnchorOffsetSec({ videoPath, launchMs, anchorWallMs, deps }) {
+  const framesLogPath = videoPath.replace(/\.mp4$/, ".frames.txt");
+  if (deps.pathExists(framesLogPath)) {
+    try {
+      const lastSinceStartMs = parseLastFrameTimestampMs(deps.readFile(framesLogPath));
+      const mtimeMs = deps.statMtimeMs(framesLogPath);
+      if (lastSinceStartMs !== null && Number.isFinite(mtimeMs)) {
+        const videoStartWallMs = mtimeMs - lastSinceStartMs;
+        const clampedMs = Math.min(lastSinceStartMs, Math.max(0, anchorWallMs - videoStartWallMs));
+        return Math.round(clampedMs) / 1000;
+      }
+    } catch {}
+  }
+  return Math.round(Math.max(0, anchorWallMs - launchMs)) / 1000;
+}
+
+function bindPassToRunDir(pass, runDir, scenario, home) {
+  const before = buildSidePlan({ runScratch: runDir, mode: pass.mode, sideKey: "before", sourceApp: pass.before.sourceApp, scenario, home });
+  const after = buildSidePlan({ runScratch: runDir, mode: pass.mode, sideKey: "after", sourceApp: pass.after.sourceApp, scenario, home });
+  return {
+    ...pass,
+    before,
+    after,
+    sideBySide: {
+      ...pass.sideBySide,
+      badges: {
+        before: { ...pass.sideBySide.badges.before, path: join(runDir, `badge-${pass.mode}-before.png`) },
+        after: { ...pass.sideBySide.badges.after, path: join(runDir, `badge-${pass.mode}-after.png`) },
+      },
+    },
   };
 }
 
@@ -972,7 +1134,7 @@ async function waitForExit(pids, timeoutMs, deps) {
   for (const pid of pids.filter((item) => deps.isAlive(item))) deps.killPid(pid, "SIGKILL");
 }
 
-async function runSide({ side, actions, windowKind, timeoutSeconds, createdCopies, deps }) {
+async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, createdCopies, deps }) {
   seedDataDir(side, deps);
   const copy = deps.prepareAppCopy(side.sourceApp, side.appCopyDir);
   createdCopies.add(copy);
@@ -981,6 +1143,7 @@ async function runSide({ side, actions, windowKind, timeoutSeconds, createdCopie
   let launchedPids = [];
   let seq = 1;
   try {
+    const launchMs = deps.now();
     await deps.launchApp({ appCopy: copy, env: side.env, logPath: side.logPath });
     const deadline = deps.now() + timeoutSeconds * 1000;
     client = await waitForSocket(side.socketPath, deadline, deps);
@@ -998,7 +1161,10 @@ async function runSide({ side, actions, windowKind, timeoutSeconds, createdCopie
     if (!started) throw new Error(`Ardia did not report a started window on ${side.socketPath}`);
     launchedPids = deps.listPids(copy).filter((pid) => !beforePids.has(pid));
     const saved = {};
-    for (const action of actions) {
+    let anchorWallMs = deps.now();
+    for (let index = 0; index < actions.length; index += 1) {
+      const action = actions[index];
+      if (index === syncAnchor.index) anchorWallMs = deps.now();
       if (action.type === "wait") {
         await deps.waitMs(action.ms);
       } else if (action.type === "rpc") {
@@ -1012,7 +1178,9 @@ async function runSide({ side, actions, windowKind, timeoutSeconds, createdCopie
     client = null;
     await waitForExit(launchedPids, 15_000, deps);
     launchedPids = [];
-    return deps.pickTapVideo(side.frameTapDir, windowKind);
+    const videoPath = deps.pickTapVideo(side.frameTapDir, windowKind);
+    const anchorSec = measureAnchorOffsetSec({ videoPath, launchMs, anchorWallMs, deps });
+    return { videoPath, anchorSec };
   } finally {
     if (client) {
       try {
@@ -1029,7 +1197,19 @@ async function runSide({ side, actions, windowKind, timeoutSeconds, createdCopie
 
 export async function executePlan(plan, customDeps = {}) {
   const deps = { ...defaultDeps(), ...customDeps };
+  const scenario = getScenario(plan.scenario.name);
+  const home = plan.home ?? realizePath(homedir());
+  const scratchParent = plan.scratchParent ?? dirname(plan.scratchRoot);
+  const scratchPrefix = plan.scratchPrefix ?? "ff-";
+  const helperPath = plan.cleanup?.launchServices?.helperPath ?? plan.cleanup?.launchServices?.args?.[0] ?? LAUNCHSERVICES_HELPER;
+  const plannedOutputs = collectPlanOutputPaths(plan);
+  assertOutputsOutsideDir(plannedOutputs, plan.scratchRoot, "scratch run directory");
+
   const createdCopies = new Set();
+  const runtimeAppCopies = [];
+  let ownedRunDir = null;
+  let captureError = null;
+  let cleanupError = null;
   const outputs = {
     scenario: plan.scenario.name,
     modes: plan.modes,
@@ -1037,58 +1217,117 @@ export async function executePlan(plan, customDeps = {}) {
     videos: [],
     keyframes: [],
   };
+
   try {
-    deps.mkdir(plan.scratchRoot, { recursive: true, mode: 0o700 });
+    deps.mkdir(scratchParent, { recursive: true, mode: 0o700 });
+    ownedRunDir = deps.mkdtemp(join(scratchParent, scratchPrefix));
+    assertOutputsOutsideDir(plannedOutputs, ownedRunDir, "scratch run directory");
     deps.mkdir(dirname(plan.out), { recursive: true });
-    for (const pass of plan.passes) {
-      const beforeVideo = await runSide({
+
+    const runtimePasses = plan.passes.map((pass) => bindPassToRunDir(pass, ownedRunDir, scenario, home));
+    for (const pass of runtimePasses) {
+      runtimeAppCopies.push(pass.before.appCopy, pass.after.appCopy);
+    }
+
+    for (const pass of runtimePasses) {
+      const syncAnchor = pass.syncAnchor ?? findSyncAnchor(pass.actions);
+      const beforeRun = await runSide({
         side: pass.before,
         actions: pass.actions,
+        syncAnchor,
         windowKind: plan.scenario.window,
         timeoutSeconds: plan.timeoutSeconds,
         createdCopies,
         deps,
       });
-      const afterVideo = await runSide({
+      const afterRun = await runSide({
         side: pass.after,
         actions: pass.actions,
+        syncAnchor,
         windowKind: plan.scenario.window,
         timeoutSeconds: plan.timeoutSeconds,
         createdCopies,
         deps,
+      });
+      const sync = computeSyncOffsets({
+        beforeAnchorSec: beforeRun.anchorSec,
+        afterAnchorSec: afterRun.anchorSec,
+        leadInSec: syncAnchor.leadInSec,
       });
       deps.writeFile(pass.sideBySide.badges.before.path, makeBadgePng(pass.sideBySide.badges.before.text));
       deps.writeFile(pass.sideBySide.badges.after.path, makeBadgePng(pass.sideBySide.badges.after.text));
       const { args } = buildSideBySideArgs({
-        beforeVideo,
-        afterVideo,
+        beforeVideo: beforeRun.videoPath,
+        afterVideo: afterRun.videoPath,
         beforeBadge: pass.sideBySide.badges.before.path,
         afterBadge: pass.sideBySide.badges.after.path,
         outPath: pass.sideBySide.outPath,
         fps: pass.sideBySide.fps,
+        beforeTrimSec: sync.beforeTrimSec,
+        afterTrimSec: sync.afterTrimSec,
       });
       deps.runFfmpeg(args);
-      outputs.videos.push({ mode: pass.mode, path: pass.sideBySide.outPath, beforeVideo, afterVideo });
+      outputs.videos.push({
+        mode: pass.mode,
+        path: pass.sideBySide.outPath,
+        sync: { anchorAction: syncAnchor.label, ...sync },
+      });
+      const leadShiftSec = Math.max(0, syncAnchor.leadInSec - sync.anchorOutputSec);
       for (const kf of pass.keyframes) {
-        deps.runFfmpeg(buildKeyframeArgs({ videoPath: pass.sideBySide.outPath, atSec: kf.atSec, outPath: kf.outPath }));
-        outputs.keyframes.push({ mode: pass.mode, label: kf.label, atSec: kf.atSec, path: kf.outPath });
+        const atSec = Math.round(Math.max(0, kf.atSec - leadShiftSec) * 1000) / 1000;
+        deps.runFfmpeg(buildKeyframeArgs({ videoPath: pass.sideBySide.outPath, atSec, outPath: kf.outPath }));
+        outputs.keyframes.push({ mode: pass.mode, label: kf.label, atSec, path: kf.outPath });
       }
     }
     if (plan.concat) {
+      const concatListFile = join(ownedRunDir, "concat.txt");
       const listContent = plan.concat.inputs.map((file) => `file '${file.replace(/'/g, "'\\''")}'`).join("\n") + "\n";
-      deps.writeFile(plan.concat.listFile, listContent);
-      deps.runFfmpeg(plan.concat.args);
+      deps.writeFile(concatListFile, listContent);
+      deps.runFfmpeg(buildConcatArgs({ listFile: concatListFile, outPath: plan.concat.outPath }));
     }
-    return outputs;
+  } catch (error) {
+    captureError = error;
   } finally {
-    const forgetTargets = [...new Set([...createdCopies, ...plan.cleanup.launchServices.args.slice(2).filter((p) => deps.pathExists(p))])];
-    try {
-      deps.forgetLaunchServices(forgetTargets, plan.cleanup.launchServices.args[0]);
-    } catch {}
-    for (const dir of plan.cleanup.removeDirs) {
+    const forgetTargets = [...new Set([...createdCopies, ...runtimeAppCopies.filter((p) => deps.pathExists(p))])];
+    let lsOk = true;
+    if (forgetTargets.length) {
       try {
-        deps.removeDir(dir);
-      } catch {}
+        const lsResult = deps.forgetLaunchServices(forgetTargets, helperPath);
+        const failure = describeLaunchServicesFailure(lsResult);
+        if (failure) {
+          lsOk = false;
+          cleanupError = new Error(
+            ownedRunDir
+              ? `LaunchServices cleanup failed (${failure}); retained ${ownedRunDir} so bundles stay on disk for unregister`
+              : `LaunchServices cleanup failed (${failure})`,
+          );
+        } else {
+          for (const copy of forgetTargets) deps.markAppCopyForgotten?.(copy);
+        }
+      } catch (error) {
+        lsOk = false;
+        cleanupError = new Error(
+          ownedRunDir
+            ? `LaunchServices cleanup failed (${error?.message ?? error}); retained ${ownedRunDir} so bundles stay on disk for unregister`
+            : `LaunchServices cleanup failed (${error?.message ?? error})`,
+        );
+      }
+    }
+    if (ownedRunDir && lsOk) {
+      try {
+        deps.removeDir(ownedRunDir);
+      } catch (error) {
+        if (!cleanupError) cleanupError = new Error(`scratch cleanup failed for ${ownedRunDir}: ${error?.message ?? error}`);
+      }
     }
   }
+
+  if (captureError && cleanupError) {
+    deps.reportCleanupError?.(cleanupError);
+    captureError.cleanupError = cleanupError;
+    throw captureError;
+  }
+  if (captureError) throw captureError;
+  if (cleanupError) throw cleanupError;
+  return outputs;
 }

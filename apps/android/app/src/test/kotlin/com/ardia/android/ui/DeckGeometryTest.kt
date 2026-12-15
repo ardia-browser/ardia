@@ -1,5 +1,6 @@
 package com.ardia.android.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
 import com.ardia.android.theme.SeededSchemes
 import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.appliedDark
@@ -31,12 +32,18 @@ class DeckGeometryTest {
 
     @Test
     fun backUsesTheScrolledCardAndSkipsFilteredOrOffscreenTabs() {
-        val frame = requireNotNull(phone.backFrame(2, 12, 1.5f, -12f))
+        val lift = mutableFloatStateOf(-12f)
+        fun currentFrame() = requireNotNull(phone.backFrame(2, 12, 1.5f, lift))
+        val frame = currentFrame()
         assertEquals(phone.leading(0.5f), frame.left, 0.01f)
         assertEquals(phone.cardTop - 12f, frame.top, 0.01f)
-        assertEquals(null, phone.backFrame(-1, 12, 0f, 0f))
-        assertEquals(null, phone.backFrame(11, 12, 0f, 0f))
-        assertEquals(null, phone.backFrame(0, 12, 11f, 0f))
+        lift.floatValue = -4f
+        assertEquals(phone.cardTop - 4f, currentFrame().top, 0.01f)
+        lift.floatValue = 0f
+        assertEquals(phone.cardTop, currentFrame().top, 0.01f)
+        assertEquals(null, phone.backFrame(-1, 12, 0f, null))
+        assertEquals(null, phone.backFrame(11, 12, 0f, null))
+        assertEquals(null, phone.backFrame(0, 12, 11f, null))
     }
 
     @Test

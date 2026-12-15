@@ -44,7 +44,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -126,12 +127,12 @@ data class DeckGeometry(
     val leftReach: Float,
     val cardTop: Float,
 ) {
-    fun backFrame(index: Int, count: Int, scroll: Float, lift: Float): DeckRect? {
+    fun backFrame(index: Int, count: Int, scroll: Float, lift: State<Float>?): DeckRect? {
         if (index !in 0 until count) return null
         val relative = index - scroll
         val left = leading(relative)
         if (!DeckPhysics.mounted(relative, left, width) || visible(relative, index == count - 1) < 1f) return null
-        return DeckRect(left, cardTop + lift, cardWidth, cardHeight)
+        return DeckRect(left, cardTop + (lift?.value ?: 0f), cardWidth, cardHeight)
     }
 
     fun leading(relative: Float): Float =
@@ -357,11 +358,11 @@ private fun DeckCards(
     val count = tabs.size
     val last = (count - 1).coerceAtLeast(0).toFloat()
     val scroll = remember { Animatable(tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 }?.toFloat() ?: last) }
-    val lifts = remember { mutableStateMapOf<String, Float>() }
+    val lifts = remember { mutableMapOf<String, State<Float>>() }
     BackHandler(enabled = !exiting) {
         browser.back { tab ->
             val index = tabs.indexOfFirst { it.id == tab.id }
-            val frame = g.backFrame(index, count, scroll.value, lifts[tab.id] ?: 0f)
+            val frame = g.backFrame(index, count, scroll.value, lifts[tab.id])
             if (frame == null) browser.showTab(tab.id) else onOpenTab(tab, frame, Radius.field.value, 10f)
         }
     }
@@ -375,6 +376,11 @@ private fun DeckCards(
         mounted.forEach { index ->
             val tab = tabs[index]
             key(tab.id) {
+                val liftOffset = remember { Animatable(0f) }
+                DisposableEffect(tab.id) {
+                    lifts[tab.id] = liftOffset.asState()
+                    onDispose { lifts.remove(tab.id) }
+                }
                 DeckCard(
                     browser = browser,
                     tab = tab,
@@ -383,8 +389,7 @@ private fun DeckCards(
                     isLast = index == count - 1,
                     z = index.toFloat(),
                     pictureRevision = pictureRevision,
-                    lift = lifts[tab.id] ?: 0f,
-                    onLift = { lifts[tab.id] = it },
+                    liftOffset = liftOffset,
                     exiting = exiting,
                     hidden = tab.id == hiddenTabId,
                     groupName = groupNames[tab.id],
@@ -398,7 +403,6 @@ private fun DeckCards(
                     },
                     onClose = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        lifts.remove(tab.id)
                         browser.closeTab(tab.id)
                     },
                 )
@@ -717,8 +721,7 @@ private fun DeckCard(
     isLast: Boolean,
     z: Float,
     pictureRevision: Long,
-    lift: Float,
-    onLift: (Float) -> Unit,
+    liftOffset: Animatable<Float, *>,
     exiting: Boolean,
     hidden: Boolean,
     groupName: String?,
@@ -732,7 +735,6 @@ private fun DeckCard(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var menu by remember(tab.id) { mutableStateOf(false) }
-    val liftOffset = remember(tab.id) { Animatable(lift) }
     val edge = with(density) { 16.dp.toPx() }
     val visible = { relative().let { r -> min(g.visible(r, isLast), max(0f, g.width - g.leading(r) - edge)) } }
     val reduceMotion = LocalReduceMotion.current
@@ -798,7 +800,6 @@ private fun DeckCard(
                                         onClose()
                                     } else {
                                         liftOffset.animateTo(0f, BrowserMotion.returnSpec(reduceMotion))
-                                        onLift(0f)
                                     }
                                 }
                             },

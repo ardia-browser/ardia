@@ -275,6 +275,22 @@ pub fn titlebar_press(event: &gpui::MouseDownEvent, window: &mut gpui::Window) {
     }
 }
 
+pub fn desktop_owns_titlebar_menu(
+    platform: ardia_state::shortcuts::Platform,
+    titled_by_desktop: bool,
+    full_screen: bool,
+) -> bool {
+    platform == ardia_state::shortcuts::Platform::Linux && !titled_by_desktop && !full_screen
+}
+
+fn opens_desktop_window_menu(window: &gpui::Window) -> bool {
+    desktop_owns_titlebar_menu(
+        ardia_state::shortcuts::Platform::current(),
+        crate::window::caption_buttons::titled_by_desktop(window),
+        window.is_fullscreen(),
+    )
+}
+
 pub fn window_drag(this: gpui::Div) -> gpui::Div {
     this.on_mouse_down(MouseButton::Left, |event, window, _| {
         titlebar_press(event, window)
@@ -880,6 +896,11 @@ pub fn header(c: &Chrome) -> AnyElement {
         .on_mouse_down(MouseButton::Right, {
             let emit = c.emit.clone();
             move |event, window, cx| {
+                if opens_desktop_window_menu(window) {
+                    cx.stop_propagation();
+                    window.show_window_menu(event.position);
+                    return;
+                }
                 emit.send(
                     Msg::Menu(Some((MenuTarget::NewTab, event.position))),
                     window,

@@ -8,7 +8,7 @@ public final class SpotlightBookmarkIndexer {
 
   private let defaults: UserDefaults
   private let bookmarks: () async -> [IntentBookmark]
-  private let entity: (IntentBookmark) -> BookmarkEntity?
+  private let entity: (IntentBookmark, Data?) -> BookmarkEntity?
   private let icons: SiteIcons?
   private let didIndex: () -> Void
   private var pending: Task<Void, Never>?
@@ -16,7 +16,7 @@ public final class SpotlightBookmarkIndexer {
   public init(
     defaults: UserDefaults = .standard,
     bookmarks: @escaping () async -> [IntentBookmark],
-    entity: @escaping (IntentBookmark) -> BookmarkEntity?,
+    entity: @escaping (IntentBookmark, Data?) -> BookmarkEntity?,
     icons: SiteIcons? = nil,
     indexed: @escaping () -> Void
   ) {
@@ -45,7 +45,8 @@ public final class SpotlightBookmarkIndexer {
     let change = SpotlightFingerprints.change(from: SpotlightFingerprints.load(from: defaults, key: key), to: fingerprints)
     guard !change.isEmpty else { return }
     let indexed = Set(change.indexed)
-    await icons?.prepare(current.filter { indexed.contains($0.id) }.map(\.url))
+    let changed = current.filter { indexed.contains($0.id) }
+    let rendered = await icons?.prepare(changed.map(\.url))
     guard !Task.isCancelled else { return }
     let index = CSSearchableIndex.default()
     do {
@@ -54,7 +55,7 @@ public final class SpotlightBookmarkIndexer {
       } else if !change.removed.isEmpty {
         try await index.deleteAppEntities(identifiedBy: change.removed, ofType: BookmarkEntity.self)
       }
-      let entities = current.filter { indexed.contains($0.id) }.compactMap(entity)
+      let entities = changed.compactMap { entity($0, rendered?.icon(for: $0.url)) }
       guard !Task.isCancelled else { return }
       if !entities.isEmpty { try await index.indexAppEntities(entities) }
     } catch {

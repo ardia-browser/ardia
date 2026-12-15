@@ -16,32 +16,47 @@ public nonisolated final class SiteIcons: Sendable {
     var order: [String] = []
   }
 
-  private let cache = Mutex(Cache())
+  public struct Rendered: Sendable {
+    let data: [String: Data]
 
-  public init() {}
-
-  public var count: Int { cache.withLock { $0.data.count } }
-
-  public func icon(for pageURL: String) -> Data? {
-    let key = Self.key(pageURL)
-    if let cached = cache.withLock({ $0.data[key] }) { return cached }
-    guard let data = Self.render(pageURL: pageURL) else { return nil }
-    store(data, for: key)
-    return data
-  }
-
-  @concurrent
-  public func prepare(_ pageURLs: [String]) async {
-    var seen = Set<String>()
-    for url in pageURLs {
-      guard !Task.isCancelled else { return }
-      let key = Self.key(url)
-      guard seen.insert(key).inserted, cache.withLock({ $0.data[key] == nil }), let data = Self.render(pageURL: url) else { continue }
-      store(data, for: key)
+    public func icon(for pageURL: String) -> Data? {
+      data[SiteIcons.key(pageURL)]
     }
   }
 
-  private static func key(_ pageURL: String) -> String {
+  private let cache = Mutex(Cache())
+  private let renderer: @Sendable (String) -> Data?
+
+  public init(renderer: @escaping @Sendable (String) -> Data? = SiteIcons.render(pageURL:)) {
+    self.renderer = renderer
+  }
+
+  public var count: Int { cache.withLock { $0.data.count } }
+
+  public func cachedIcon(for pageURL: String) -> Data? {
+    let key = Self.key(pageURL)
+    return cache.withLock { $0.data[key] }
+  }
+
+  @concurrent
+  public func prepare(_ pageURLs: [String]) async -> Rendered {
+    var rendered: [String: Data] = [:]
+    var seen = Set<String>()
+    for url in pageURLs {
+      guard !Task.isCancelled else { break }
+      let key = Self.key(url)
+      guard seen.insert(key).inserted else { continue }
+      if let cached = cache.withLock({ $0.data[key] }) {
+        rendered[key] = cached
+      } else if let data = renderer(url) {
+        store(data, for: key)
+        rendered[key] = data
+      }
+    }
+    return Rendered(data: rendered)
+  }
+
+  fileprivate static func key(_ pageURL: String) -> String {
     Monogram.host(of: pageURL) ?? ""
   }
 
@@ -55,7 +70,7 @@ public nonisolated final class SiteIcons: Sendable {
     }
   }
 
-  static func render(pageURL: String) -> Data? {
+  public static func render(pageURL: String) -> Data? {
     #if canImport(UIKit)
     let monogram = Monogram(pageURL: pageURL)
     let format = UIGraphicsImageRendererFormat()

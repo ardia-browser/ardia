@@ -1387,13 +1387,8 @@ impl AppCoordinator {
                     .emit(ardia_ui::host_data::HostTopics::EXTENSIONS);
             }
             EngineEvent::ExtensionInstallDismissed { request_id } => {
-                if self
-                    .bridge
-                    .lock()
-                    .prompts
-                    .release(&PromptKey::ExtensionInstall(request_id))
-                    .is_some()
-                {
+                let key = PromptKey::ExtensionInstall(request_id);
+                if self.bridge.lock().prompts.release(&key).is_some() {
                     self.signal
                         .emit(ardia_ui::host_data::HostTopics::EXTENSIONS);
                 }

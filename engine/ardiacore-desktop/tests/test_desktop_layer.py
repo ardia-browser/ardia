@@ -1851,6 +1851,18 @@ int main() {
     assert(IsIconBody("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "image/svg+xml"));
     assert(IsIconBody("\xEF\xBB\xBF <!-- icon --><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\"><SVG viewBox=\"0 0 16 16\"/>", "image/svg+xml"));
     assert(IsIconBody("<!DOCTYPE svg [<!ENTITY a \">\">]><svg/>", "image/svg+xml"));
+    assert(IsIconBody("<!DOCTYPE svg [<!-- artist's logo -->]><svg/>", "image/svg+xml"));
+    assert(IsIconBody("<!DOCTYPE svg [<!-- ]> --><!ENTITY a \">\">]><svg/>", "image/svg+xml"));
+    assert(IsIconBody("<svg:svg xmlns:svg=\"http://www.w3.org/2000/svg\"></svg:svg>", "image/svg+xml"));
+    assert(IsIconBody("<ns1:svg/>", "image/svg+xml"));
+    assert(IsIconBody("<svg title=\"1 > 0\"></svg>", "image/svg+xml"));
+    assert(!IsIconBody("<!DOCTYPE foo [<!-- ]> <svg> -->]><html></html>", "image/svg+xml"));
+    assert(!IsIconBody("<!DOCTYPE svg [<!-- unterminated ]><svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<svg title=\"1 > 0", "image/svg+xml"));
+    assert(!IsIconBody("<svg title='1 > 0", "image/svg+xml"));
+    assert(!IsIconBody("<svg <other/>", "image/svg+xml"));
+    assert(!IsIconBody("<:svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<1ns:svg/>", "image/svg+xml"));
     assert(!IsIconBody("<html>nope</html>", "image/svg+xml"));
     assert(!IsIconBody("<html><svg/></html>", "image/svg+xml"));
     assert(!IsIconBody("plain text", "image/svg+xml"));

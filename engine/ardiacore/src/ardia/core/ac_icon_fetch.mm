@@ -70,6 +70,17 @@ bool IsSvgSpace(char c) {
   return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f';
 }
 
+bool IsSvgNameStart(char c) {
+  const unsigned char u = static_cast<unsigned char>(c);
+  return (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u == '_' ||
+         u >= 0x80;
+}
+
+bool IsSvgNameChar(char c) {
+  const unsigned char u = static_cast<unsigned char>(c);
+  return IsSvgNameStart(c) || (u >= '0' && u <= '9') || u == '-' || u == '.';
+}
+
 char AsciiLower(char c) {
   return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
 }
@@ -98,6 +109,25 @@ bool SkipSvgDoctype(std::string_view body, size_t* pos) {
       }
       continue;
     }
+    if (brackets > 0) {
+      const std::string_view sub = body.substr(i);
+      if (sub.starts_with("<!--")) {
+        const size_t end = body.find("-->", i + 4);
+        if (end == std::string_view::npos) {
+          return false;
+        }
+        i = end + 2;
+        continue;
+      }
+      if (sub.starts_with("<?")) {
+        const size_t end = body.find("?>", i + 2);
+        if (end == std::string_view::npos) {
+          return false;
+        }
+        i = end + 1;
+        continue;
+      }
+    }
     if (c == '\'' || c == '"') {
       quote = c;
     } else if (c == '[') {
@@ -107,6 +137,40 @@ bool SkipSvgDoctype(std::string_view body, size_t* pos) {
     } else if (c == '>' && brackets == 0) {
       *pos = i + 1;
       return true;
+    }
+  }
+  return false;
+}
+
+bool HasClosedSvgStartTag(std::string_view rest, size_t after_name) {
+  if (after_name >= rest.size()) {
+    return false;
+  }
+  const char boundary = rest[after_name];
+  if (boundary == '>') {
+    return true;
+  }
+  if (boundary == '/') {
+    return after_name + 1 < rest.size() && rest[after_name + 1] == '>';
+  }
+  if (!IsSvgSpace(boundary)) {
+    return false;
+  }
+  char quote = '\0';
+  for (size_t i = after_name + 1; i < rest.size(); ++i) {
+    const char c = rest[i];
+    if (quote != '\0') {
+      if (c == quote) {
+        quote = '\0';
+      }
+      continue;
+    }
+    if (c == '\'' || c == '"') {
+      quote = c;
+    } else if (c == '>') {
+      return true;
+    } else if (c == '<') {
+      return false;
     }
   }
   return false;
@@ -148,17 +212,28 @@ bool IsSvg(std::string_view body) {
     break;
   }
   const std::string_view rest = body.substr(pos);
-  if (!StartsWithAsciiIgnoreCase(rest, "<svg") || rest.size() < 5) {
+  if (rest.size() < 5 || rest[0] != '<') {
     return false;
   }
-  const char boundary = rest[4];
-  if (boundary == '>') {
-    return true;
+  size_t local_start = 1;
+  if (!StartsWithAsciiIgnoreCase(rest.substr(1), "svg") ||
+      (rest.size() > 4 && rest[4] == ':')) {
+    if (!IsSvgNameStart(rest[1])) {
+      return false;
+    }
+    size_t colon = 2;
+    while (colon < rest.size() && IsSvgNameChar(rest[colon])) {
+      ++colon;
+    }
+    if (colon >= rest.size() || rest[colon] != ':') {
+      return false;
+    }
+    local_start = colon + 1;
   }
-  if (boundary == '/') {
-    return rest.size() >= 6 && rest[5] == '>';
+  if (!StartsWithAsciiIgnoreCase(rest.substr(local_start), "svg")) {
+    return false;
   }
-  return IsSvgSpace(boundary) && rest.find('>', 5) != std::string_view::npos;
+  return HasClosedSvgStartTag(rest, local_start + 3);
 }
 
 bool IsIconBody(std::string_view body, const std::string& mime_type) {

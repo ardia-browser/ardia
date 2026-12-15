@@ -79,6 +79,19 @@ std::optional<std::string> CanonicalProfileNameFromPath(
   return decoded;
 }
 
+std::optional<std::string> ResolveEngineCallProfile(
+    std::string_view profile_name) {
+  if (profile_name.find('\\') == std::string_view::npos &&
+      profile_name.find('/') == std::string_view::npos) {
+    return std::string(profile_name);
+  }
+  const base::FilePath as_path = base::FilePath::FromUTF8Unsafe(profile_name);
+  if (!as_path.IsAbsolute()) {
+    return std::string(profile_name);
+  }
+  return CanonicalProfileNameFromPath(as_path);
+}
+
 void EngineCall(const char* name,
                 const char* profile_name,
                 const char* args_json,
@@ -91,14 +104,13 @@ void EngineCall(const char* name,
     Deliver(reply, reply_context, Error("unknown call"));
     return;
   }
-  std::string profile = profile_name ? profile_name : "";
-  if (profile.find('\\') != std::string::npos ||
-      profile.find('/') != std::string::npos) {
-    if (std::optional<std::string> normalized = CanonicalProfileNameFromPath(
-            base::FilePath::FromUTF8Unsafe(profile))) {
-      profile = std::move(*normalized);
-    }
+  std::optional<std::string> resolved =
+      ResolveEngineCallProfile(profile_name ? profile_name : "");
+  if (!resolved) {
+    Deliver(reply, reply_context, Error("unknown profile"));
+    return;
   }
+  std::string profile = std::move(*resolved);
   WithProfile(
       profile,
       base::BindOnce(

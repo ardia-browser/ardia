@@ -211,14 +211,11 @@ impl AppCoordinator {
     ) -> Result<CommandOutcome, String> {
         let state = self.store().snapshot();
         let window = window.ok_or("there's no window")?;
-        let profile = state
-            .window(window.as_str())
-            .map(|w| w.profile_id.clone())
-            .ok_or("there's no window")?;
+        let win = state.window(window.as_str()).ok_or("there's no window")?;
         let (Some(engine), Some(engine_window), Some(engine_profile)) = (
             self.engine(),
             self.engine_window(&window),
-            self.engine_profile(&profile),
+            self.engine_profile(&win.profile_id),
         ) else {
             return Err("the page isn't open in the engine".into());
         };

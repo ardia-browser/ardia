@@ -89,6 +89,7 @@ SCENARIOS = r"""
 
 int main() {
   using ardia_win::CanonicalProfileNameFromPath;
+  using ardia_win::ResolveEngineCallProfile;
   using base::FilePath;
 
   const auto check = [](const char* path) {
@@ -111,6 +112,16 @@ int main() {
   assert(!check("C:\\Data\\Ardia _zz").has_value());
   assert(!check("C:\\Data\\Profile Work").has_value());
   assert(!check("relative\\Ardia a").has_value());
+
+  assert(ResolveEngineCallProfile("") == std::optional<std::string>(""));
+  assert(ResolveEngineCallProfile("Work") == std::optional<std::string>("Work"));
+  assert(ResolveEngineCallProfile("Work/Home") == std::optional<std::string>("Work/Home"));
+  assert(ResolveEngineCallProfile("C:\\Data\\Default") == std::optional<std::string>(""));
+  assert(ResolveEngineCallProfile("C:\\Data\\Ardia _57ork") == std::optional<std::string>("Work"));
+  assert(!ResolveEngineCallProfile("C:\\Data\\Ardia _61").has_value());
+  assert(!ResolveEngineCallProfile("C:\\Data\\Ardia Work").has_value());
+  assert(!ResolveEngineCallProfile("C:\\Data\\Profile Work").has_value());
+  assert(!ResolveEngineCallProfile("\\\\server\\share\\Ardia _61").has_value());
   return 0;
 }
 """
@@ -141,7 +152,11 @@ class WindowsProfilePathNormalization(unittest.TestCase):
             function(profiles, 'std::string DecodedProfileDirectory('),
             BRIDGE,
             function(api, 'std::optional<std::string> CanonicalProfileNameFromPath('),
+            function(api, 'std::optional<std::string> ResolveEngineCallProfile('),
         ])
+        engine_call = function(api, 'void EngineCall(')
+        self.assertIn('ResolveEngineCallProfile(', engine_call)
+        self.assertIn('Error("unknown profile")', engine_call)
 
         with tempfile.TemporaryDirectory(prefix='ardia-windows-profile-path-') as directory:
             cpp = Path(directory) / 'fixture.cc'

@@ -1831,7 +1831,7 @@ mod tests {
         let place = |id: &str| ROWS.iter().position(|row| row.id == id);
         assert_eq!(
             place(r.id),
-            place("shortcuts.mouseGestures").map(|at| at + 1)
+            place("shortcuts.mouseGestureRadius").map(|at| at + 1)
         );
         let settings = Settings::default();
         let offered = cfg!(target_os = "macos");

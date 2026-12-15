@@ -89,6 +89,15 @@ const REVIEWED: &[(&str, &str)] = &[
     ("menu_tracking.rs observe block", "per-event"),
     ("mouse_gestures/mac.rs install block", "per-event"),
     ("mouse_gestures/mac.rs observe block", "per-event"),
+    (
+        "mouse_gestures/mac/menu.rs label_shadow block",
+        "no-telemetry",
+    ),
+    ("mouse_gestures/mac/menu.rs new block", "no-telemetry"),
+    (
+        "mouse_gestures/mac/menu.rs transition block",
+        "no-telemetry",
+    ),
     ("mouse_shortcuts.rs install block", "per-event"),
     ("native_messaging.rs observe_activation block", "per-event"),
     ("notifications.rs post block", "no-telemetry"),

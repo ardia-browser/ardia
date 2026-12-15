@@ -385,6 +385,20 @@ impl Bench {
             window: windows[0].clone(),
             profile: profiles[0].clone(),
         });
+        for profile in &profiles {
+            let owned = world
+                .state
+                .tabs
+                .values()
+                .filter(|tab| tab.profile_id == *profile)
+                .count();
+            assert!(
+                owned >= scale.tabs,
+                "profile {} holds {owned} tabs, fewer than the {} it was filled with",
+                profile.as_str(),
+                scale.tabs
+            );
+        }
         let target = if scale.owned {
             Target::Owned(world)
         } else {
@@ -627,9 +641,14 @@ store_scale_benches! {
 
 #[test]
 fn every_store_scale_phase_runs_on_the_store_and_owned_paths() {
+    let mut progress_bytes = Vec::new();
     for scale in [
         Scale::small(1, false, false),
         Scale::small(2, false, false),
+        Scale {
+            profiles: 3,
+            ..Scale::small(2, false, false)
+        },
         Scale::small(1, true, false),
         Scale::small(1, false, true),
     ] {
@@ -638,6 +657,9 @@ fn every_store_scale_phase_runs_on_the_store_and_owned_paths() {
             for samples in bench.run(phase, scale.iters) {
                 if phase == "title" {
                     assert!(samples.allocations > 0 && samples.bytes > 0);
+                }
+                if phase == "progress-tick" && scale.windows == 1 && scale.profiles == 2 {
+                    progress_bytes.push((scale.path(), samples.bytes / scale.iters as u64));
                 }
                 assert_eq!(
                     samples.times.len(),
@@ -649,4 +671,16 @@ fn every_store_scale_phase_runs_on_the_store_and_owned_paths() {
             }
         }
     }
+    let bytes_on = |path: &str| {
+        progress_bytes
+            .iter()
+            .find(|(measured, _)| *measured == path)
+            .map(|(_, bytes)| *bytes)
+            .unwrap_or_else(|| panic!("a progress tick was measured on the {path} path"))
+    };
+    let (store, owned) = (bytes_on("store"), bytes_on("owned"));
+    assert!(
+        store > owned * 4,
+        "a progress tick through the store allocates {store} B per op, not more than four times the owned path's {owned} B per op"
+    );
 }

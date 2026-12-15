@@ -33,8 +33,12 @@ nonisolated public enum ResearchAnswer {
   }
 
   public static func citations(in text: String) -> [Int] {
+    citations(in: text, matching: citationPattern)
+  }
+
+  static func citations(in text: String, matching pattern: Regex<(Substring, Substring)>) -> [Int] {
     var found: [Int] = []
-    for match in text.matches(of: citationPattern) {
+    for match in text.matches(of: pattern) {
       for number in match.output.1.split(separator: ",").compactMap({ Int($0.trimmingCharacters(in: .whitespaces)) })
       where !found.contains(number) {
         found.append(number)
@@ -60,8 +64,9 @@ nonisolated public enum ResearchAnswer {
   static let bulletPrefixes = ["- ", "* ", "• ", "– "]
 
   public static func citationRuns(in text: String) -> [(range: Range<String.Index>, numbers: [Int])] {
-    text.matches(of: citationRunPattern).map { match in
-      (match.range, citations(in: String(match.output.1)))
+    let pattern = citationPattern
+    return text.matches(of: citationRunPattern).map { match in
+      (match.range, citations(in: String(match.output.1), matching: pattern))
     }
   }
 

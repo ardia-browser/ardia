@@ -283,14 +283,14 @@ impl Target {
     }
 
     fn mixed_round(&mut self, window: &WindowId, tabs: &[TabId], round: usize) {
-        let tab = &tabs[(round * 37) % tabs.len()];
+        let tab = &tabs[spread(round, 37, tabs.len())];
         self.dispatch(Action::ActivateTab { tab: tab.clone() });
         for tick in 0..TICKS_PER_LOAD {
             self.dispatch(page(tab, |update| {
                 update.progress = Some(tick as f32 / TICKS_PER_LOAD as f32)
             }));
         }
-        self.dispatch(page(&tabs[(round * 13) % tabs.len()], |update| {
+        self.dispatch(page(&tabs[spread(round, 13, tabs.len())], |update| {
             update.title = Some(format!("Inbox ({round})"))
         }));
         self.dispatch(page(tab, |update| {
@@ -317,6 +317,16 @@ impl Target {
         .tab
         .expect("Cmd-T opens a tab")
     }
+}
+
+fn spread(index: usize, stride: usize, len: usize) -> usize {
+    fn gcd(a: usize, b: usize) -> usize {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    let step = (stride..)
+        .find(|step| gcd(*step, len) == 1)
+        .expect("some stride is coprime with the tab count");
+    (index * step) % len
 }
 
 fn page(tab: &TabId, change: impl FnOnce(&mut PageUpdate)) -> Action {
@@ -467,7 +477,7 @@ impl Bench {
         });
         assert!(tabs.len() >= 2, "window 0 needs unpinned tabs to measure");
         let revision_before = self.target.revision();
-        let pick = |index: usize, stride: usize| &tabs[(index * stride) % tabs.len()];
+        let pick = |index: usize, stride: usize| &tabs[spread(index, stride, tabs.len())];
         let rows = match phase {
             "progress-tick" => vec![self.timed(phase, iters, |index| {
                 page(&active, |update| {
@@ -683,4 +693,21 @@ fn every_store_scale_phase_runs_on_the_store_and_owned_paths() {
         store > owned * 4,
         "a progress tick through the store allocates {store} B per op, not more than four times the owned path's {owned} B per op"
     );
+}
+
+#[test]
+fn tab_picks_visit_every_tab_before_repeating_at_any_tab_count() {
+    for len in 2..=400 {
+        for stride in [13, 37] {
+            let mut seen = vec![false; len];
+            for index in 0..len {
+                let pick = spread(index, stride, len);
+                assert!(
+                    !seen[pick],
+                    "with {len} tabs the stride-{stride} picker repeats tab {pick} after {index} picks"
+                );
+                seen[pick] = true;
+            }
+        }
+    }
 }

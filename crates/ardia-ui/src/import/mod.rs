@@ -2011,7 +2011,7 @@ impl Render for ImportWindowView {
             }
         };
         let background = if self.look.window_translucent() {
-            p.card
+            self.look.content_fill
         } else {
             window_fill(self.look.dark)
         };

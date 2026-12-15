@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use ardia_state::settings::WindowButtons;
 use ardia_state::shortcuts::Platform;
 use gpui::{
@@ -10,6 +12,18 @@ use crate::window::caption_buttons::platform;
 pub const EDGE: f32 = 5.0;
 pub const CORNER: f32 = 10.0;
 
+thread_local! {
+    static OWN_CHROME_ON_SERVER: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_own_chrome_on_server(on: bool) -> bool {
+    OWN_CHROME_ON_SERVER.with(|cell| cell.replace(on) != on)
+}
+
+fn own_chrome_on_server() -> bool {
+    OWN_CHROME_ON_SERVER.with(Cell::get)
+}
+
 pub fn wanted_decorations(style: WindowButtons) -> WindowDecorations {
     match style {
         WindowButtons::Hidden => WindowDecorations::Server,
@@ -17,11 +31,47 @@ pub fn wanted_decorations(style: WindowButtons) -> WindowDecorations {
     }
 }
 
-pub fn follow_decorations(style: WindowButtons, asked: &mut WindowDecorations, window: &Window) {
-    let wanted = wanted_decorations(style);
+fn wanted_decorations_with(
+    style: WindowButtons,
+    transparent_window: bool,
+    border_background: bool,
+) -> WindowDecorations {
+    if transparent_window && border_background {
+        WindowDecorations::Server
+    } else {
+        wanted_decorations(style)
+    }
+}
+
+pub fn wanted_decorations_for(style: WindowButtons, transparent_window: bool) -> WindowDecorations {
+    wanted_decorations_with(
+        style,
+        transparent_window,
+        crate::window::compositor_paints_border_background(),
+    )
+}
+
+pub fn follow_decorations(
+    style: WindowButtons,
+    transparent_window: bool,
+    asked: &mut WindowDecorations,
+    window: &Window,
+) {
+    let wanted = wanted_decorations_for(style, transparent_window);
     if wanted != *asked {
         *asked = wanted;
         window.request_decorations(wanted);
+    }
+}
+
+pub fn owns_frame(window: &Window) -> bool {
+    owns_frame_with(window.window_decorations(), own_chrome_on_server())
+}
+
+fn owns_frame_with(decorations: Decorations, own_chrome_on_server: bool) -> bool {
+    match decorations {
+        Decorations::Client { .. } => true,
+        Decorations::Server => own_chrome_on_server,
     }
 }
 
@@ -35,6 +85,7 @@ fn open_edges(window: &Window) -> Option<Tiling> {
     }
     match window.window_decorations() {
         Decorations::Client { tiling } => Some(tiling),
+        Decorations::Server if own_chrome_on_server() => Some(Tiling::default()),
         Decorations::Server => None,
     }
 }
@@ -169,4 +220,42 @@ fn edge_grip(edge: ResizeEdge, tiling: Tiling) -> AnyElement {
             cx.stop_propagation();
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn niri_transparent_windows_request_server_decorations() {
+        for style in [
+            WindowButtons::Native,
+            WindowButtons::TrafficLights,
+            WindowButtons::Hidden,
+        ] {
+            assert_eq!(
+                wanted_decorations_with(style, true, true),
+                WindowDecorations::Server
+            );
+        }
+        assert_eq!(
+            wanted_decorations_with(WindowButtons::Native, false, true),
+            WindowDecorations::Client
+        );
+        assert_eq!(
+            wanted_decorations_with(WindowButtons::TrafficLights, true, false),
+            WindowDecorations::Client
+        );
+    }
+
+    #[test]
+    fn server_decorations_keep_the_own_frame_only_when_requested() {
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        assert!(owns_frame_with(client, false));
+        assert!(owns_frame_with(client, true));
+        assert!(!owns_frame_with(Decorations::Server, false));
+        assert!(owns_frame_with(Decorations::Server, true));
+    }
 }

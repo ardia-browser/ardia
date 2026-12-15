@@ -111,8 +111,9 @@ pub fn open_browser_window(
         },
         window::transparent_window_enabled(&state.settings),
     );
-    options.window_decorations = Some(window::client_frame::wanted_decorations(
+    options.window_decorations = Some(window::client_frame::wanted_decorations_for(
         state.settings.window_buttons,
+        window::transparent_window_enabled(&state.settings),
     ));
     if window::saved_frame::APP_SAVES_FRAMES {
         window::saved_frame::restore(&mut options, &browser, cx);
@@ -183,8 +184,9 @@ pub fn open_little_ardia_window(
         window::transparent_window_enabled(&state.settings),
     );
     options.kind = window::little_ardia_kind(host.opens_as_child_popup(&target.window_id), cx);
-    options.window_decorations = Some(window::client_frame::wanted_decorations(
+    options.window_decorations = Some(window::client_frame::wanted_decorations_for(
         state.settings.window_buttons,
+        window::transparent_window_enabled(&state.settings),
     ));
     let id = target.window_id.clone();
     let view_host = Arc::clone(&host);
@@ -277,8 +279,10 @@ fn open_settings(
     ));
     options.show = show;
     options.kind = window::floating_kind();
-    options.window_decorations = Some(window::client_frame::wanted_decorations(
-        host.store().snapshot().settings.window_buttons,
+    let settings_state = host.store().snapshot();
+    options.window_decorations = Some(window::client_frame::wanted_decorations_for(
+        settings_state.settings.window_buttons,
+        window::transparent_window_enabled(&settings_state.settings),
     ));
     settings::section_telemetry::note_open_asked();
     let handle = cx.open_window(options, move |window, cx| {

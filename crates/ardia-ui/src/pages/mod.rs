@@ -75,7 +75,10 @@ fn clean(text: String, limit: usize) -> String {
 
 impl InternalPage {
     pub fn of(url: &str) -> Option<Self> {
-        let url = ardia_state::tabs::app_new_tab_address(url.trim().to_owned());
+        let url = url.trim();
+        if ardia_state::tabs::is_new_tab_address(url) {
+            return Some(Self::NewTab);
+        }
         let rest = url.get(SCHEME.len()..).filter(|_| {
             url.get(..SCHEME.len())
                 .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
@@ -139,6 +142,14 @@ impl InternalPage {
 }
 
 impl PageKind {
+    pub fn of_tab(tab: &ardia_state::tabs::Tab) -> Option<Self> {
+        if tab.shows_new_tab() {
+            Some(Self::NewTab)
+        } else {
+            InternalPage::of(&tab.url).map(|page| page.kind())
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             PageKind::NewTab => "New Tab",

@@ -106,6 +106,9 @@ impl UnloadProfilesAfter {
 pub const INTERFACE_SCALE_MIN: f64 = 0.8;
 pub const INTERFACE_SCALE_MAX: f64 = 1.5;
 pub const TAB_CORNERS_MAX: f64 = 20.0;
+pub const MOUSE_GESTURE_RADIUS_MIN: f64 = 64.0;
+pub const MOUSE_GESTURE_RADIUS_MAX: f64 = 160.0;
+pub const MOUSE_GESTURE_RADIUS_DEFAULT: f64 = 100.0;
 pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
     (50, 0.5),
     (67, 2.0 / 3.0),
@@ -239,6 +242,14 @@ pub fn valid_default_page_zoom(v: &f64) -> bool {
 )]
 fn page_frame(v: &f64) -> bool {
     v.fract() == 0.0 && (f64::from(PAGE_FRAME_MIN)..=f64::from(PAGE_FRAME_MAX)).contains(v)
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "settings validators share the fn(&T) -> bool shape of the settings table"
+)]
+fn mouse_gesture_radius(v: &f64) -> bool {
+    v.fract() == 0.0 && (MOUSE_GESTURE_RADIUS_MIN..=MOUSE_GESTURE_RADIUS_MAX).contains(v)
 }
 
 fn tab_corners(v: &Option<f64>) -> bool {
@@ -495,6 +506,7 @@ settings! {
     shortcuts: "shortcuts" => IndexMap<String, Vec<String>> = IndexMap::new(), any, true;
     mouse_shortcuts: "mouseShortcuts" => IndexMap<String, Vec<String>> = IndexMap::new(), any, true;
     mouse_gestures: "mouseGestures" => bool = false, any, true;
+    mouse_gesture_radius: "mouseGestureRadius" => f64 = MOUSE_GESTURE_RADIUS_DEFAULT, mouse_gesture_radius, false;
     open_links_in_little_ardia: "openLinksInLittleArdia" => bool = true, any, false;
     little_ardia_opens_new_tab_links: "littleArdiaOpensNewTabLinks" => bool = true, any, true;
     little_ardia_shortcut_from_any_app: "littleArdiaShortcutFromAnyApp" => bool = false, any, false;
@@ -921,7 +933,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 146);
+        assert_eq!(SETTINGS.len(), 147);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 

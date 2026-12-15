@@ -4,7 +4,7 @@ use std::time::Instant;
 use ardia_state::{TabId, WindowId};
 use gpui::{AnyElement, ScrollDelta, ScrollEvent, ScrollPhase, div, prelude::*};
 
-use crate::host::UiHost;
+use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::HistoryDirection;
 use crate::window::swipe_overlay::{PageSwipe, SwipePhase};
@@ -57,25 +57,20 @@ pub fn pane_at(panes: &[(TabId, Rect)], x: f32, y: f32) -> Option<&TabId> {
         .map(|(tab, _)| tab)
 }
 
-pub fn swipe_area(
-    host: Arc<dyn UiHost>,
-    window: WindowId,
-    panes: Vec<(TabId, Rect)>,
-    content: AnyElement,
-) -> AnyElement {
-    div()
-        .id("page-swipes")
-        .absolute()
-        .inset_0()
-        .child(content)
-        .on_scroll(move |event, _, cx| {
-            let (x, y) = crate::scale::logical_point(event.position);
-            let input = ScrollInput::of(event, input_seconds());
-            if host.page_scroll(&window, pane_at(&panes, x, y), input) {
-                cx.stop_propagation();
-            }
-        })
-        .into_any_element()
+pub fn swipe_area(chrome: &Chrome, panes: Vec<(TabId, Rect)>, content: AnyElement) -> AnyElement {
+    let host = Arc::clone(chrome.host);
+    let window = chrome.window.id.clone();
+    let area = div().id("page-swipes").absolute().inset_0().child(content);
+    #[cfg(target_os = "macos")]
+    let area = area.children(super::page_gestures::marker(chrome.state, &window, &panes));
+    area.on_scroll(move |event, _, cx| {
+        let (x, y) = crate::scale::logical_point(event.position);
+        let input = ScrollInput::of(event, input_seconds());
+        if host.page_scroll(&window, pane_at(&panes, x, y), input) {
+            cx.stop_propagation();
+        }
+    })
+    .into_any_element()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

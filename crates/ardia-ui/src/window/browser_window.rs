@@ -6221,8 +6221,7 @@ impl BrowserWindowView {
                     .child(card_view)
                     .children(dock_elements)
                     .child(crate::window::swipe_tracker::swipe_area(
-                        Arc::clone(&self.host),
-                        self.window_id.clone(),
+                        &chrome,
                         self.swipe_panes(page),
                         self.page_content(
                             &chrome,

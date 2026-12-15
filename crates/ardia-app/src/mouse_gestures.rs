@@ -1,4 +1,4 @@
-pub mod strokes;
+pub mod radial;
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -19,7 +19,7 @@ use crate::control_scope::PerScope;
 use crate::coordinator::AppCoordinator;
 #[cfg(any(test, target_os = "macos"))]
 use crate::coordinator::ShellEffect;
-pub use strokes::{GestureAction, Point, Strokes};
+pub use radial::{GestureAction, Point, RadialMenu};
 
 pub const LOST_RELEASE_SECONDS: f64 = 0.5;
 pub const STALE_REPLAY_SECONDS: f64 = 1.0;
@@ -53,6 +53,15 @@ pub struct Site {
     pub window: WindowId,
     pub tab: TabId,
     pub page: usize,
+    pub kind: PageKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageKind {
+    Regular,
+    Drawn(ardia_ui::pages::PageKind),
+    Little,
+    Peek,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,7 +73,6 @@ pub enum Outcome {
     Menu,
     Cancelled,
     PageGone,
-    Unrecognized,
     Abandoned,
     Dropped(&'static str),
     Ran(&'static str),
@@ -79,7 +87,6 @@ impl Outcome {
             Outcome::Menu => "menu".into(),
             Outcome::Cancelled => "cancelled".into(),
             Outcome::PageGone => "pageGone".into(),
-            Outcome::Unrecognized => "unrecognized".into(),
             Outcome::Abandoned => "abandoned".into(),
             Outcome::Dropped(command) => format!("dropped:{command}"),
             Outcome::Ran(command) => (*command).into(),
@@ -91,10 +98,7 @@ impl Outcome {
 pub enum Verdict {
     Pass,
     Swallow,
-    Draw {
-        points: Vec<Point>,
-        title: Option<&'static str>,
-    },
+    Show(RadialMenu),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -103,7 +107,6 @@ pub enum Release {
     Cancelled,
     PageGone,
     Replay,
-    Unrecognized,
     Run { site: Site, action: GestureAction },
 }
 
@@ -112,7 +115,7 @@ struct Tracking {
     site: Site,
     at: Point,
     timestamp: f64,
-    strokes: Strokes,
+    menu: RadialMenu,
     cancelled: bool,
     driven: bool,
     released_since: Option<f64>,
@@ -169,6 +172,7 @@ impl Tracker {
         site: Option<Site>,
         at: Point,
         screen: Point,
+        radius: f64,
         driven: bool,
     ) -> Verdict {
         self.tracking = None;
@@ -179,10 +183,10 @@ impl Tracker {
             return Verdict::Pass;
         };
         self.tracking = Some(Tracking {
+            menu: RadialMenu::new(screen, radius, site.kind == PageKind::Little),
             site,
             at,
             timestamp,
-            strokes: Strokes::new(screen),
             cancelled: false,
             driven,
             released_since: None,
@@ -195,13 +199,10 @@ impl Tracker {
         let Some(tracking) = self.tracking.as_mut() else {
             return Verdict::Pass;
         };
-        if tracking.cancelled || !tracking.strokes.add(screen) || !tracking.strokes.is_gesture() {
+        if tracking.cancelled || !tracking.menu.update(screen) {
             return Verdict::Swallow;
         }
-        Verdict::Draw {
-            points: tracking.strokes.points().to_vec(),
-            title: tracking.strokes.action().map(|action| action.title),
-        }
+        Verdict::Show(tracking.menu)
     }
 
     pub fn release(
@@ -214,8 +215,7 @@ impl Tracker {
         let Some(mut tracking) = self.tracking.take() else {
             return Release::Pass;
         };
-        tracking.strokes.add(screen);
-        if tracking.cancelled || !enabled {
+        if tracking.cancelled || !enabled || !screen.x.is_finite() || !screen.y.is_finite() {
             self.outcome = Outcome::Cancelled;
             return Release::Cancelled;
         }
@@ -223,19 +223,20 @@ impl Tracker {
             self.outcome = Outcome::PageGone;
             return Release::PageGone;
         }
-        if !tracking.strokes.is_gesture() {
+        tracking.menu.update(screen);
+        if !tracking.menu.visible {
             self.outcome = Outcome::Menu;
             self.replays = vec![(Kind::Down, tracking.timestamp), (Kind::Up, timestamp)];
             return Release::Replay;
         }
-        match tracking.strokes.action() {
+        match tracking.menu.action() {
             Some(action) => Release::Run {
                 site: tracking.site,
                 action,
             },
             None => {
-                self.outcome = Outcome::Unrecognized;
-                Release::Unrecognized
+                self.outcome = Outcome::Cancelled;
+                Release::Cancelled
             }
         }
     }
@@ -289,39 +290,57 @@ pub enum Route {
     Regular { activate: bool, targeted: bool },
 }
 
-pub fn admits(state: &BrowserState, window: &WindowId, tab: &TabId) -> bool {
-    let Some(shown) = state.window(window.as_str()) else {
-        return false;
-    };
-    shown.kind.has_tabs()
-        && state.shown_peek(window.as_str()).is_none()
-        && state
-            .tab(tab.as_str())
-            .is_some_and(|t| t.window_id == *window && !t.live.peek)
+pub fn page_kind(state: &BrowserState, window: &WindowId, tab: &TabId) -> Option<PageKind> {
+    let shown = state.window(window.as_str())?;
+    let page = state.tab(tab.as_str())?;
+    if !shown.kind.has_tabs() || page.window_id != *window {
+        return None;
+    }
+    if let Some(peek) = state.shown_peek(window.as_str()) {
+        return (peek.tab_id == *tab).then_some(PageKind::Peek);
+    }
+    if page.live.peek {
+        return None;
+    }
+    Some(if shown.kind == WindowKind::LittleArdia {
+        PageKind::Little
+    } else if let Some(kind) = ardia_ui::pages::PageKind::of_tab(page) {
+        let active = state.active_tab(window.as_str())?;
+        if active.id != *tab
+            && !state
+                .split_of(active.id.as_str())
+                .is_some_and(|split| split.contains(tab.as_str()))
+        {
+            return None;
+        }
+        PageKind::Drawn(kind)
+    } else {
+        PageKind::Regular
+    })
 }
 
-pub fn route(state: &BrowserState, window: &WindowId, tab: &TabId, command: &str) -> Route {
-    let Some(shown) = state.window(window.as_str()) else {
-        return Route::Drop;
-    };
-    if !shown.kind.has_tabs()
-        || state
-            .tab(tab.as_str())
-            .is_none_or(|t| t.window_id != *window)
-    {
+fn allowed_in_little(command: &str) -> bool {
+    !LITTLE_ARDIA_IGNORES.contains(&command)
+        && Command::parse_id(command).is_some_and(|(command, _)| command.allowed_in_little_ardia())
+}
+
+pub fn route(state: &BrowserState, site: &Site, command: &str) -> Route {
+    if page_kind(state, &site.window, &site.tab) != Some(site.kind) {
         return Route::Drop;
     }
-    if shown.kind == WindowKind::LittleArdia {
-        let allowed = !LITTLE_ARDIA_IGNORES.contains(&command)
-            && Command::parse_id(command)
-                .is_some_and(|(command, _)| command.allowed_in_little_ardia());
-        return if allowed { Route::Little } else { Route::Drop };
+    if site.kind == PageKind::Little {
+        return if allowed_in_little(command) {
+            Route::Little
+        } else {
+            Route::Drop
+        };
     }
-    let active = state.active_tab(window.as_str()).map(|t| t.id.clone());
-    let activate = active.as_ref() != Some(tab)
+    let active = state.active_tab(site.window.as_str());
+    let activate = site.kind != PageKind::Peek
+        && active.map(|t| &t.id) != Some(&site.tab)
         && active
-            .and_then(|active| state.split_of(active.as_str()))
-            .is_some_and(|split| split.contains(tab.as_str()));
+            .and_then(|active| state.split_of(active.id.as_str()))
+            .is_some_and(|split| split.contains(site.tab.as_str()));
     Route::Regular {
         activate,
         targeted: TAB_COMMANDS.contains(&command),
@@ -405,16 +424,16 @@ pub fn test_report() -> Value {
         )
     });
     #[cfg(target_os = "macos")]
-    let trail = mac::trail_report();
+    let menu = mac::menu_report();
     #[cfg(not(target_os = "macos"))]
-    let trail = Value::Null;
+    let menu = Value::Null;
     json!({
         "enabled": enabled(),
         "outcome": outcome,
         "tracking": tracking,
         "replays": replays,
         "site": site,
-        "trail": trail,
+        "menu": menu,
     })
 }
 
@@ -432,7 +451,7 @@ impl AppCoordinator {
     #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn run_mouse_gesture(&self, site: &Site, action: GestureAction) -> bool {
         let state = self.store().snapshot();
-        let route = route(&state, &site.window, &site.tab, action.command);
+        let route = route(&state, site, action.command);
         match route {
             Route::Drop => return false,
             Route::Little => {
@@ -450,7 +469,21 @@ impl AppCoordinator {
                 {
                     log::debug!("a mouse gesture couldn't select its pane: {problem}");
                 }
-                if action.command != "newTab" {
+                let dismiss_peek = site.kind == PageKind::Peek
+                    && (action.command == "closeTab"
+                        || (action.command == "back"
+                            && state.tab(site.tab.as_str()).is_some_and(|page| {
+                                ardia_ui::content::nav_buttons::history_of(&state, page, self)
+                                    .back_closes
+                            })));
+                if dismiss_peek {
+                    if let Err(problem) = self.dispatch_action(Action::ClosePeek {
+                        window: site.window.clone(),
+                    }) {
+                        log::debug!("a mouse gesture couldn't close Peek: {problem}");
+                        return false;
+                    }
+                } else if action.command != "newTab" {
                     if let Err(problem) = self.run_command_at(
                         action.command,
                         None,

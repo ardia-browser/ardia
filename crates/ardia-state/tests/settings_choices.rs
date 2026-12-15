@@ -53,7 +53,25 @@ fn the_three_new_settings_take_mains_defaults_values_and_sync_rules() {
     assert_eq!(odd.sleep_unused_tabs_after, SleepUnusedTabsAfter::Never);
     assert_eq!(odd.page_scroll_bars, PageScrollBars::System);
     assert!(odd.pinned_tabs_reopen_at_pinned_url);
-    assert_eq!(SETTINGS.len(), 146);
+    assert_eq!(SETTINGS.len(), 147);
+}
+
+#[test]
+fn the_mouse_gesture_radius_is_a_local_choice_in_whole_points() {
+    let key = "mouseGestureRadius";
+    let info = Settings::info(key).unwrap();
+    assert!(!info.synced && info.config_file);
+    let mut settings = Settings::default();
+    assert_eq!(settings.mouse_gesture_radius, 100.0);
+    for radius in [64, 95, 160] {
+        settings.set(key, &json!(radius)).unwrap();
+        assert_eq!(settings.mouse_gesture_radius, f64::from(radius));
+    }
+    for radius in [63.0, 160.5, 161.0, 80.1] {
+        assert!(settings.set(key, &json!(radius)).is_err());
+        let loaded = Settings::from_value(Some(&json!({(key): radius})));
+        assert_eq!(loaded.mouse_gesture_radius, 100.0);
+    }
 }
 
 #[test]

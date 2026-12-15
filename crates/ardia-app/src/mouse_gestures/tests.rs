@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use ardia_engine::mock::MockCall;
 use ardia_engine::{BrowserEngine, MockBrowserEngine, TabCommand};
-use ardia_state::actions::{Action, NewTab};
+use ardia_state::actions::{Action, NewTab, PageUpdate};
 use ardia_state::model::Orientation;
+use ardia_state::settings::MOUSE_GESTURE_RADIUS_DEFAULT;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, TabId, WindowId};
 
@@ -20,6 +21,7 @@ fn site(tab: &str) -> Site {
         window: WindowId::new("w"),
         tab: TabId::new(tab),
         page: 0xbeef,
+        kind: PageKind::Regular,
     }
 }
 
@@ -28,26 +30,14 @@ fn origin() -> Point {
 }
 
 fn pressed(tracker: &mut Tracker, timestamp: f64) -> Verdict {
-    tracker.press(timestamp, Some(site("t")), origin(), origin(), false)
-}
-
-fn drawn(tracker: &mut Tracker, moves: &[(f64, f64)]) -> Vec<Verdict> {
-    let mut at = origin();
-    let mut out = Vec::new();
-    for (dx, dy) in moves {
-        for _ in 0..10 {
-            at = Point::new(at.x + dx / 10.0, at.y + dy / 10.0);
-            out.push(tracker.drag(at));
-        }
-    }
-    out
-}
-
-fn last_point(moves: &[(f64, f64)]) -> Point {
-    let (dx, dy) = moves
-        .iter()
-        .fold((0.0, 0.0), |(x, y), (dx, dy)| (x + dx, y + dy));
-    Point::new(origin().x + dx, origin().y + dy)
+    tracker.press(
+        timestamp,
+        Some(site("t")),
+        origin(),
+        origin(),
+        MOUSE_GESTURE_RADIUS_DEFAULT,
+        false,
+    )
 }
 
 #[test]
@@ -68,7 +58,14 @@ fn only_a_bare_right_button_starts_a_gesture_while_lock_keys_and_fn_are_ignored(
 fn a_press_off_a_page_passes_and_so_do_its_drag_and_release() {
     let mut tracker = Tracker::default();
     assert_eq!(
-        tracker.press(1.0, None, origin(), origin(), false),
+        tracker.press(
+            1.0,
+            None,
+            origin(),
+            origin(),
+            MOUSE_GESTURE_RADIUS_DEFAULT,
+            false
+        ),
         Verdict::Pass
     );
     assert_eq!(tracker.outcome(), &Outcome::Passed);
@@ -80,29 +77,72 @@ fn a_press_off_a_page_passes_and_so_do_its_drag_and_release() {
 }
 
 #[test]
-fn the_press_and_drags_are_swallowed_and_the_trail_shows_only_once_it_is_a_gesture() {
+fn the_menu_opens_at_the_screen_press_and_only_redraws_when_the_slice_changes() {
     let mut tracker = Tracker::default();
-    assert_eq!(pressed(&mut tracker, 1.0), Verdict::Swallow);
-    assert!(tracker.is_tracking());
+    let screen = Point::new(-100.0, 120.0);
     assert_eq!(
-        tracker.drag(Point::new(410.0, 404.0)),
-        Verdict::Swallow,
-        "a jitter shows nothing"
+        tracker.press(
+            1.0,
+            Some(site("t")),
+            origin(),
+            screen,
+            MOUSE_GESTURE_RADIUS_DEFAULT,
+            false
+        ),
+        Verdict::Swallow
     );
-    let verdicts = drawn(&mut tracker, &[(-120.0, 0.0)]);
-    assert!(verdicts.iter().all(|v| *v != Verdict::Pass));
-    match verdicts.last() {
-        Some(Verdict::Draw { points, title }) => {
-            assert_eq!(*title, Some("Back"));
-            assert_eq!(points.first(), Some(&origin()));
-            assert!(points.len() > 2);
-        }
-        other => panic!("expected the trail, got {other:?}"),
+    assert_eq!(tracker.drag(Point::new(-90.0, 124.0)), Verdict::Swallow);
+    let Verdict::Show(menu) = tracker.drag(Point::new(-88.0, 120.0)) else {
+        panic!("a 12 point drag should show the menu");
+    };
+    assert_eq!(menu.center, screen);
+    assert_eq!(menu.action(), None);
+    assert_eq!(tracker.drag(Point::new(-157.9, 120.0)), Verdict::Swallow);
+    let Verdict::Show(menu) = tracker.drag(Point::new(-158.0, 120.0)) else {
+        panic!("the left slice should light up");
+    };
+    assert_eq!(menu.center, screen);
+    assert_eq!(menu.action(), Some(action("back")));
+    assert_eq!(tracker.drag(Point::new(-300.0, 130.0)), Verdict::Swallow);
+    let Verdict::Show(menu) = tracker.drag(Point::new(-100.0, 220.0)) else {
+        panic!("the top slice should light up");
+    };
+    assert_eq!(menu.center, screen);
+    assert_eq!(menu.action(), Some(action("newTab")));
+    assert_eq!(tracker.pressed(), Some((site("t"), origin())));
+}
+
+#[test]
+fn every_slice_previews_and_runs_the_same_command_even_beyond_the_ring() {
+    for (dx, dy, command) in [
+        (0.0, 1.0, "newTab"),
+        (1.0, 1.0, "nextTab"),
+        (1.0, 0.0, "forward"),
+        (1.0, -1.0, "reload"),
+        (0.0, -1.0, "closeTab"),
+        (-1.0, -1.0, "reopenClosedTab"),
+        (-1.0, 0.0, "back"),
+        (-1.0, 1.0, "previousTab"),
+    ] {
+        let mut tracker = Tracker::default();
+        pressed(&mut tracker, 1.0);
+        let at = |distance| Point::new(origin().x + dx * distance, origin().y + dy * distance);
+        let Verdict::Show(menu) = tracker.drag(at(60.0)) else {
+            panic!("expected {command}");
+        };
+        assert_eq!(menu.action(), Some(action(command)));
+        assert_eq!(
+            tracker.release(1.2, at(250.0), true, |_, _| true),
+            Release::Run {
+                site: site("t"),
+                action: action(command)
+            }
+        );
     }
 }
 
 #[test]
-fn a_right_click_without_a_stroke_is_handed_back_as_its_press_then_release() {
+fn a_short_right_click_is_handed_back_as_its_press_then_release() {
     let mut tracker = Tracker::default();
     pressed(&mut tracker, 10.0);
     tracker.drag(Point::new(403.0, 398.0));
@@ -135,20 +175,33 @@ fn replays_never_handed_back_are_dropped_by_the_next_press_once_stale() {
     pressed(&mut tracker, 10.0);
     tracker.release(10.1, origin(), true, |_, _| true);
     assert_eq!(tracker.queued_replays(), 2);
-    tracker.press(10.5, None, origin(), origin(), false);
+    tracker.press(
+        10.5,
+        None,
+        origin(),
+        origin(),
+        MOUSE_GESTURE_RADIUS_DEFAULT,
+        false,
+    );
     assert_eq!(tracker.queued_replays(), 2, "still fresh");
-    tracker.press(11.2, None, origin(), origin(), false);
+    tracker.press(
+        11.2,
+        None,
+        origin(),
+        origin(),
+        MOUSE_GESTURE_RADIUS_DEFAULT,
+        false,
+    );
     assert_eq!(tracker.queued_replays(), 0);
 }
 
 #[test]
-fn a_drawn_gesture_runs_its_action_on_the_page_it_was_drawn_on() {
+fn the_release_position_decides_the_action_on_the_original_page() {
     let mut tracker = Tracker::default();
     pressed(&mut tracker, 1.0);
-    let moves = [(0.0, -100.0), (100.0, 0.0)];
-    drawn(&mut tracker, &moves);
+    tracker.drag(Point::new(300.0, 400.0));
     let mut asked = None;
-    let release = tracker.release(1.5, last_point(&moves), true, |site, at| {
+    let release = tracker.release(1.5, Point::new(400.0, 300.0), true, |site, at| {
         asked = Some((site.clone(), at));
         true
     });
@@ -182,7 +235,7 @@ fn a_drawn_gesture_runs_its_action_on_the_page_it_was_drawn_on() {
 fn a_release_over_a_page_that_changed_runs_nothing() {
     let mut tracker = Tracker::default();
     pressed(&mut tracker, 1.0);
-    drawn(&mut tracker, &[(-100.0, 0.0)]);
+    tracker.drag(Point::new(300.0, 400.0));
     assert_eq!(
         tracker.release(1.5, Point::new(300.0, 400.0), true, |_, _| false),
         Release::PageGone
@@ -198,16 +251,16 @@ fn a_release_over_a_page_that_changed_runs_nothing() {
 }
 
 #[test]
-fn a_cancelled_gesture_hides_its_trail_and_its_release_runs_nothing() {
+fn a_cancelled_gesture_hides_its_menu_and_its_release_runs_nothing() {
     let mut tracker = Tracker::default();
     pressed(&mut tracker, 1.0);
-    drawn(&mut tracker, &[(-100.0, 0.0)]);
-    assert!(tracker.cancel(), "the trail closes");
+    tracker.drag(Point::new(300.0, 400.0));
+    assert!(tracker.cancel(), "the menu closes");
     assert!(!tracker.cancel(), "once");
     assert_eq!(
         tracker.drag(Point::new(200.0, 400.0)),
         Verdict::Swallow,
-        "no trail comes back"
+        "no menu comes back"
     );
     assert_eq!(
         tracker.release(1.5, Point::new(200.0, 400.0), true, |_, _| true),
@@ -215,7 +268,7 @@ fn a_cancelled_gesture_hides_its_trail_and_its_release_runs_nothing() {
     );
     assert_eq!(tracker.outcome().label(), "cancelled");
     pressed(&mut tracker, 2.0);
-    drawn(&mut tracker, &[(-100.0, 0.0)]);
+    tracker.drag(Point::new(300.0, 400.0));
     assert_eq!(
         tracker.release(2.5, Point::new(300.0, 400.0), false, |_, _| true),
         Release::Cancelled,
@@ -231,16 +284,71 @@ fn a_cancelled_gesture_hides_its_trail_and_its_release_runs_nothing() {
 }
 
 #[test]
-fn a_shape_with_no_action_is_swallowed_and_runs_nothing() {
+fn returning_to_the_center_cancels_without_replaying_the_click() {
+    for distance in [12.0, 57.9, 58.0, 150.0] {
+        let mut tracker = Tracker::default();
+        pressed(&mut tracker, 1.0);
+        tracker.drag(Point::new(400.0, 400.0 + distance));
+        let verdict = tracker.drag(origin());
+        if distance >= 58.0 {
+            assert!(
+                matches!(verdict, Verdict::Show(menu) if menu.visible && menu.action().is_none())
+            );
+        }
+        assert_eq!(
+            tracker.release(1.5, origin(), true, |_, _| true),
+            Release::Cancelled
+        );
+        assert_eq!(tracker.outcome(), &Outcome::Cancelled);
+        assert_eq!(tracker.queued_replays(), 0);
+    }
+}
+
+#[test]
+fn the_final_sample_can_cancel_or_select_after_reentering_the_center() {
     let mut tracker = Tracker::default();
     pressed(&mut tracker, 1.0);
-    let moves = [(0.0, -100.0), (0.0, 100.0)];
-    drawn(&mut tracker, &moves);
+    tracker.drag(Point::new(400.0, 320.0));
     assert_eq!(
-        tracker.release(1.5, last_point(&moves), true, |_, _| true),
-        Release::Unrecognized
+        tracker.release(1.5, origin(), true, |_, _| true),
+        Release::Cancelled
     );
-    assert_eq!(tracker.queued_replays(), 0);
+    pressed(&mut tracker, 2.0);
+    tracker.drag(Point::new(400.0, 320.0));
+    tracker.drag(origin());
+    assert_eq!(
+        tracker.release(2.5, Point::new(480.0, 400.0), true, |_, _| true),
+        Release::Run {
+            site: site("t"),
+            action: action("forward")
+        }
+    );
+}
+
+#[test]
+fn a_little_window_never_highlights_unsupported_tab_commands() {
+    let mut tracker = Tracker::default();
+    let little = Site {
+        kind: PageKind::Little,
+        ..site("t")
+    };
+    tracker.press(
+        1.0,
+        Some(little),
+        origin(),
+        origin(),
+        MOUSE_GESTURE_RADIUS_DEFAULT,
+        false,
+    );
+    for x in [300.0, 400.0, 500.0] {
+        tracker.drag(Point::new(300.0, 400.0));
+        let verdict = tracker.drag(Point::new(x, 500.0));
+        assert!(matches!(verdict, Verdict::Show(menu) if menu.action().is_none()));
+    }
+    assert_eq!(
+        tracker.release(1.5, Point::new(400.0, 500.0), true, |_, _| true),
+        Release::Cancelled
+    );
 }
 
 #[test]
@@ -260,7 +368,14 @@ fn a_release_that_never_arrives_is_dropped_once_the_button_is_up_half_a_second()
         Release::Pass,
         "the late release is left alone"
     );
-    tracker.press(5.0, Some(site("t")), origin(), origin(), true);
+    tracker.press(
+        5.0,
+        Some(site("t")),
+        origin(),
+        origin(),
+        MOUSE_GESTURE_RADIUS_DEFAULT,
+        true,
+    );
     assert!(!tracker.watch(5.25, false));
     assert!(
         !tracker.watch(9.0, false),
@@ -313,37 +428,110 @@ fn new_tab(store: &ardia_state::BrowserStore, window: &WindowId, url: &str) -> T
 }
 
 #[test]
-fn gestures_start_only_on_a_tab_of_a_browser_or_little_ardia_window_with_no_peek() {
+fn gestures_require_the_target_window_and_a_visible_page() {
     let store = store();
     let (main, tab) = open_window(&store, WindowKind::Main);
     let (little, little_tab) = open_window(&store, WindowKind::LittleArdia);
     let state = store.snapshot();
-    assert!(admits(&state, &main, &tab));
-    assert!(admits(&state, &little, &little_tab));
-    assert!(
-        !admits(&state, &main, &little_tab),
-        "a tab of another window"
+    assert_eq!(page_kind(&state, &main, &tab), Some(PageKind::Regular));
+    assert_eq!(
+        page_kind(&state, &little, &little_tab),
+        Some(PageKind::Little)
     );
-    assert!(!admits(&state, &main, &TabId::new("gone")));
-    assert!(!admits(&state, &WindowId::new("gone"), &tab));
-    store
-        .dispatch(Action::OpenPeek {
-            window: main.clone(),
-            url: "https://peek.example/".into(),
-            source: Some(tab.clone()),
-        })
-        .expect("a peek");
+    assert_eq!(page_kind(&state, &main, &little_tab), None);
+    assert_eq!(page_kind(&state, &main, &TabId::new("gone")), None);
+    assert_eq!(page_kind(&state, &WindowId::new("gone"), &tab), None);
+
+    let peek = open_peek(&store, &main, &tab);
     let state = store.snapshot();
-    let peek = state
-        .window(main.as_str())
-        .and_then(|w| w.chrome.peek.as_ref())
-        .map(|p| p.tab_id.clone())
-        .expect("the peek's tab");
-    assert!(!admits(&state, &main, &peek), "never over a Peek card");
-    assert!(
-        !admits(&state, &main, &tab),
-        "nor over the page a Peek card covers"
+    assert_eq!(page_kind(&state, &main, &peek.tab), Some(PageKind::Peek));
+    assert_eq!(page_kind(&state, &little, &peek.tab), None);
+    assert_eq!(page_kind(&state, &main, &tab), None);
+    let covered = Site {
+        window: main.clone(),
+        tab: tab.clone(),
+        kind: PageKind::Regular,
+        page: 1,
+    };
+    assert_eq!(route(&state, &covered, "closeTab"), Route::Drop);
+
+    let next = new_tab(&store, &main, "https://next.example/");
+    let state = store.snapshot();
+    assert_eq!(page_kind(&state, &main, &next), Some(PageKind::Regular));
+    assert_eq!(page_kind(&state, &main, &peek.tab), None);
+    assert_eq!(route(&state, &peek, "newTab"), Route::Drop);
+    store.dispatch(Action::ActivateTab { tab }).unwrap();
+    store
+        .dispatch(Action::PromotePeek {
+            window: main.clone(),
+        })
+        .unwrap();
+    let state = store.snapshot();
+    assert_eq!(page_kind(&state, &main, &peek.tab), Some(PageKind::Regular));
+    assert_eq!(route(&state, &peek, "closeTab"), Route::Drop);
+}
+
+#[test]
+fn a_drawn_page_must_still_be_the_same_visible_pane_on_release() {
+    let store = store();
+    let (window, web) = open_window(&store, WindowKind::Main);
+    let tab = new_tab(&store, &window, "ardia://history");
+    let pressed = Site {
+        window: window.clone(),
+        tab: tab.clone(),
+        page: 1,
+        kind: PageKind::Drawn(ardia_ui::pages::PageKind::History),
+    };
+    assert_eq!(
+        page_kind(&store.snapshot(), &window, &tab),
+        Some(pressed.kind)
     );
+    store
+        .dispatch(Action::ActivateTab { tab: web.clone() })
+        .unwrap();
+    assert_eq!(route(&store.snapshot(), &pressed, "closeTab"), Route::Drop);
+    store
+        .dispatch(Action::SplitTabs {
+            tabs: vec![web.clone(), tab.clone()],
+            orientation: Orientation::Horizontal,
+        })
+        .unwrap();
+    store.dispatch(Action::ActivateTab { tab: web }).unwrap();
+    assert_eq!(
+        route(&store.snapshot(), &pressed, "closeTab"),
+        Route::Regular {
+            activate: true,
+            targeted: true,
+        }
+    );
+    store
+        .dispatch(Action::UpdatePage {
+            tab,
+            update: PageUpdate {
+                url: Some("ardia://downloads".into()),
+                ..PageUpdate::default()
+            },
+        })
+        .unwrap();
+    assert_eq!(route(&store.snapshot(), &pressed, "closeTab"), Route::Drop);
+}
+
+fn open_peek(store: &ardia_state::BrowserStore, window: &WindowId, source: &TabId) -> Site {
+    let tab = store
+        .dispatch(Action::OpenPeek {
+            window: window.clone(),
+            url: "https://peek.example/".into(),
+            source: Some(source.clone()),
+        })
+        .expect("a peek")
+        .tab
+        .expect("the peek's tab");
+    Site {
+        window: window.clone(),
+        tab,
+        kind: PageKind::Peek,
+        page: 2,
+    }
 }
 
 #[test]
@@ -351,24 +539,22 @@ fn little_ardia_keeps_its_own_routing_and_turns_off_tab_switching() {
     let store = store();
     let (little, tab) = open_window(&store, WindowKind::LittleArdia);
     let state = store.snapshot();
+    let pressed = Site {
+        window: little,
+        tab,
+        page: 1,
+        kind: PageKind::Little,
+    };
     for command in ["back", "forward", "reload", "closeTab", "reopenClosedTab"] {
-        assert_eq!(
-            route(&state, &little, &tab, command),
-            Route::Little,
-            "{command}"
-        );
+        assert_eq!(route(&state, &pressed, command), Route::Little, "{command}");
     }
     for command in ["nextTab", "previousTab", "newTab"] {
-        assert_eq!(
-            route(&state, &little, &tab, command),
-            Route::Drop,
-            "{command}"
-        );
+        assert_eq!(route(&state, &pressed, command), Route::Drop, "{command}");
     }
 }
 
 #[test]
-fn a_regular_window_selects_the_pane_drawn_on_and_aims_tab_commands_at_its_tab() {
+fn a_regular_window_selects_the_pane_pressed_on_and_aims_tab_commands_at_its_tab() {
     let store = store();
     let (window, left) = open_window(&store, WindowKind::Main);
     let right = new_tab(&store, &window, "https://right.example/");
@@ -383,29 +569,35 @@ fn a_regular_window_selects_the_pane_drawn_on_and_aims_tab_commands_at_its_tab()
         .dispatch(Action::ActivateTab { tab: left.clone() })
         .expect("left active");
     let state = store.snapshot();
+    let at = |tab: &TabId| Site {
+        window: window.clone(),
+        tab: tab.clone(),
+        page: 1,
+        kind: PageKind::Regular,
+    };
     assert_eq!(
-        route(&state, &window, &right, "closeTab"),
+        route(&state, &at(&right), "closeTab"),
         Route::Regular {
             activate: true,
             targeted: true
         }
     );
     assert_eq!(
-        route(&state, &window, &left, "back"),
+        route(&state, &at(&left), "back"),
         Route::Regular {
             activate: false,
             targeted: true
         }
     );
     assert_eq!(
-        route(&state, &window, &right, "newTab"),
+        route(&state, &at(&right), "newTab"),
         Route::Regular {
             activate: true,
             targeted: false
         }
     );
     assert_eq!(
-        route(&state, &window, &lone, "reload"),
+        route(&state, &at(&lone), "reload"),
         Route::Regular {
             activate: false,
             targeted: true
@@ -422,16 +614,23 @@ fn a_regular_window_selects_the_pane_drawn_on_and_aims_tab_commands_at_its_tab()
         .expect("moved");
     let state = store.snapshot();
     assert_eq!(
-        route(&state, &window, &lone, "reload"),
+        route(&state, &at(&lone), "reload"),
         Route::Drop,
         "the tab moved to another window"
     );
     assert_eq!(
-        route(&state, &window, &TabId::new("closed"), "back"),
+        route(&state, &at(&TabId::new("closed")), "back"),
         Route::Drop
     );
     assert_eq!(
-        route(&state, &WindowId::new("gone"), &left, "back"),
+        route(
+            &state,
+            &Site {
+                window: WindowId::new("gone"),
+                ..at(&left)
+            },
+            "back"
+        ),
         Route::Drop
     );
 }
@@ -439,16 +638,25 @@ fn a_regular_window_selects_the_pane_drawn_on_and_aims_tab_commands_at_its_tab()
 struct App {
     app: Arc<AppCoordinator>,
     engine: Arc<MockBrowserEngine>,
+    _scope: crate::control_scope::Entered,
+    _quiet: Option<ardia_telemetry::counts::CountingNothing>,
 }
 
 impl App {
     fn new() -> App {
+        let scope = crate::control_scope::ControlScope::isolated();
+        let quiet = crate::telemetry::test_client::quiet_unless_counting();
         let engine = Arc::new(MockBrowserEngine::started());
         let shared: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(store(), shared, crate::CoordinatorConfig::default());
         app.set_waker(|| {});
         app.start();
-        let made = App { app, engine };
+        let made = App {
+            app,
+            engine,
+            _scope: scope,
+            _quiet: quiet,
+        };
         made.pump();
         made
     }
@@ -470,15 +678,96 @@ impl App {
 }
 
 fn action(command: &str) -> GestureAction {
-    strokes::ACTIONS
-        .iter()
-        .map(|(_, action)| *action)
+    radial::ACTIONS
+        .into_iter()
         .find(|action| action.command == command)
         .expect("a gesture action")
 }
 
 #[test]
-fn close_tab_closes_only_the_pane_drawn_on_never_the_sidebar_selection_and_counts_once() {
+fn peek_gestures_navigate_the_card_and_close_it_without_changing_its_owner() {
+    let app = App::new();
+    let window = app.app.store().snapshot().window_order[0].clone();
+    let owner = app.open(&window, "https://owner.example/");
+    let peek = open_peek(app.app.store(), &window, &owner);
+    app.pump();
+    let engine_tab = app.app.engine_tab(&peek.tab).expect("the card's page");
+    app.app
+        .dispatch_action(Action::UpdatePage {
+            tab: peek.tab.clone(),
+            update: PageUpdate {
+                can_go_back: Some(true),
+                can_go_forward: Some(true),
+                ..PageUpdate::default()
+            },
+        })
+        .unwrap();
+    app.engine.take_calls();
+    for command in ["back", "forward", "reload"] {
+        assert!(app.app.run_mouse_gesture(&peek, action(command)));
+    }
+    let navigation: Vec<_> = app
+        .engine
+        .take_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::Tab(
+                tab,
+                command @ (TabCommand::GoBack | TabCommand::GoForward | TabCommand::Reload),
+            ) => Some((tab, command)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        navigation,
+        [
+            (engine_tab, TabCommand::GoBack),
+            (engine_tab, TabCommand::GoForward),
+            (engine_tab, TabCommand::Reload),
+        ]
+    );
+    assert!(app.app.run_mouse_gesture(&peek, action("closeTab")));
+    app.pump();
+    let state = app.app.store().snapshot();
+    assert!(state.shown_peek(window.as_str()).is_none());
+    assert!(state.tab(peek.tab.as_str()).is_none());
+    assert_eq!(
+        state.active_tab(window.as_str()).map(|t| &t.id),
+        Some(&owner)
+    );
+    assert!(!app.app.run_mouse_gesture(&peek, action("closeTab")));
+}
+
+#[test]
+fn peek_gestures_stay_in_the_pressed_window_and_back_at_the_start_dismisses_the_card() {
+    let app = App::new();
+    let window = app.app.store().snapshot().window_order[0].clone();
+    let owner = app.open(&window, "https://owner.example/");
+    let peek = open_peek(app.app.store(), &window, &owner);
+    let (other, other_tab) = open_window(app.app.store(), WindowKind::Main);
+    app.pump();
+    app.app.take_effects();
+    assert!(app.app.run_mouse_gesture(&peek, action("newTab")));
+    assert!(app.app.take_effects().iter().any(|effect| matches!(effect,
+        ShellEffect::RunCommand { window: target, command, .. }
+        if target == &window && command == "newTab"
+    )));
+    assert!(app.app.run_mouse_gesture(&peek, action("back")));
+    app.pump();
+    let state = app.app.store().snapshot();
+    assert!(state.tab(peek.tab.as_str()).is_none());
+    assert_eq!(
+        state.active_tab(window.as_str()).map(|t| &t.id),
+        Some(&owner)
+    );
+    assert_eq!(
+        state.active_tab(other.as_str()).map(|t| &t.id),
+        Some(&other_tab)
+    );
+}
+
+#[test]
+fn close_tab_closes_only_the_pane_pressed_on_never_the_sidebar_selection_and_counts_once() {
     let started = crate::telemetry::test_client::start_isolated(true);
     let app = App::new();
     let window = app.app.store().snapshot().window_order[0].clone();
@@ -501,17 +790,18 @@ fn close_tab_closes_only_the_pane_drawn_on_never_the_sidebar_selection_and_count
         })
         .unwrap();
     app.pump();
-    let drawn_on = Site {
+    let pressed_on = Site {
         window,
         tab: right.clone(),
         page: 1,
+        kind: PageKind::Regular,
     };
-    assert!(app.app.run_mouse_gesture(&drawn_on, action("closeTab")));
+    assert!(app.app.run_mouse_gesture(&pressed_on, action("closeTab")));
     app.pump();
     let state = app.app.store().snapshot();
     assert!(
         state.tab(right.as_str()).is_none(),
-        "the pane drawn on closed"
+        "the pane pressed on closed"
     );
     assert!(state.tab(left.as_str()).is_some(), "the selection stayed");
     assert!(state.tab(picked.as_str()).is_some(), "the selection stayed");
@@ -524,7 +814,7 @@ fn close_tab_closes_only_the_pane_drawn_on_never_the_sidebar_selection_and_count
         Some(1)
     );
     assert!(
-        !app.app.run_mouse_gesture(&drawn_on, action("closeTab")),
+        !app.app.run_mouse_gesture(&pressed_on, action("closeTab")),
         "a gesture whose tab closed is dropped"
     );
     let counts = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
@@ -556,18 +846,19 @@ fn reload_selects_the_inactive_pane_and_reloads_that_page() {
     app.pump();
     let right_engine = app.app.engine_tab(&right).expect("right is live");
     app.engine.take_calls();
-    let drawn_on = Site {
+    let pressed_on = Site {
         window: window.clone(),
         tab: right.clone(),
         page: 1,
+        kind: PageKind::Regular,
     };
-    assert!(app.app.run_mouse_gesture(&drawn_on, action("reload")));
+    assert!(app.app.run_mouse_gesture(&pressed_on, action("reload")));
     app.pump();
     let state = app.app.store().snapshot();
     assert_eq!(
         state.active_tab(window.as_str()).map(|t| t.id.clone()),
         Some(right),
-        "the pane drawn on is selected first, as a left press does"
+        "the pane pressed on is selected first, as a left press does"
     );
     let reloads: Vec<_> = app
         .engine
@@ -608,7 +899,14 @@ fn the_setting_is_off_by_default_synced_and_a_config_file_key() {
 #[test]
 fn turning_the_setting_off_mid_gesture_cancels_it_even_if_it_comes_back_on() {
     let mut held = Tracker::default();
-    held.press(1.0, Some(site("t")), origin(), origin(), true);
+    held.press(
+        1.0,
+        Some(site("t")),
+        origin(),
+        origin(),
+        MOUSE_GESTURE_RADIUS_DEFAULT,
+        true,
+    );
     assert!(
         held.cancel(),
         "turning the setting off cancels the held gesture"
@@ -625,7 +923,14 @@ fn turning_the_setting_off_mid_gesture_cancels_it_even_if_it_comes_back_on() {
 #[test]
 fn shutting_down_drops_a_gesture_still_held_and_any_replay_waiting() {
     let mut held = Tracker::default();
-    held.press(1.0, Some(site("t")), origin(), origin(), false);
+    held.press(
+        1.0,
+        Some(site("t")),
+        origin(),
+        origin(),
+        MOUSE_GESTURE_RADIUS_DEFAULT,
+        false,
+    );
     assert_eq!(
         held.release(1.1, origin(), true, |_, _| true),
         Release::Replay
@@ -635,7 +940,14 @@ fn shutting_down_drops_a_gesture_still_held_and_any_replay_waiting() {
         2,
         "a plain right-click waits to be handed back"
     );
-    held.press(1.2, Some(site("t")), origin(), origin(), false);
+    held.press(
+        1.2,
+        Some(site("t")),
+        origin(),
+        origin(),
+        MOUSE_GESTURE_RADIUS_DEFAULT,
+        false,
+    );
     assert!(held.is_tracking());
     held.clear();
     assert!(!held.is_tracking());
@@ -650,7 +962,14 @@ fn shutting_down_drops_a_gesture_still_held_and_any_replay_waiting() {
 #[test]
 fn a_replay_older_than_a_second_never_slips_through() {
     let mut tracker = Tracker::default();
-    tracker.press(1.0, Some(site("t")), origin(), origin(), false);
+    tracker.press(
+        1.0,
+        Some(site("t")),
+        origin(),
+        origin(),
+        MOUSE_GESTURE_RADIUS_DEFAULT,
+        false,
+    );
     assert_eq!(
         tracker.release(1.1, origin(), true, |_, _| true),
         Release::Replay
@@ -670,17 +989,18 @@ fn little_ardia(app: &App) -> (WindowId, TabId) {
 }
 
 #[test]
-fn new_tab_drawn_in_little_ardia_runs_nothing_as_its_key_does() {
+fn new_tab_in_little_ardia_runs_nothing_as_its_key_does() {
     let app = App::new();
     let main = app.app.store().snapshot().window_order[0].clone();
     let before = app.app.store().snapshot().tabs.len();
     let (little, tab) = little_ardia(&app);
-    let drawn_on = Site {
+    let pressed_on = Site {
         window: little.clone(),
         tab,
         page: 1,
+        kind: PageKind::Little,
     };
-    assert!(!app.app.run_mouse_gesture(&drawn_on, action("newTab")));
+    assert!(!app.app.run_mouse_gesture(&pressed_on, action("newTab")));
     app.pump();
     let state = app.app.store().snapshot();
     assert_eq!(
@@ -700,19 +1020,20 @@ fn reopen_closed_tab_with_nothing_closed_is_not_counted_as_run() {
     let app = App::new();
     let window = app.app.store().snapshot().window_order[0].clone();
     let tab = app.open(&window, "https://only.example/");
-    let drawn_on = Site {
+    let pressed_on = Site {
         window,
         tab,
         page: 1,
+        kind: PageKind::Regular,
     };
     assert!(
         !app.app
-            .run_mouse_gesture(&drawn_on, action("reopenClosedTab"))
+            .run_mouse_gesture(&pressed_on, action("reopenClosedTab"))
     );
 }
 
 #[test]
-fn reopen_closed_tab_drawn_in_little_ardia_reopens_the_last_closed_tab() {
+fn reopen_closed_tab_in_little_ardia_reopens_the_last_closed_tab() {
     let app = App::new();
     let main = app.app.store().snapshot().window_order[0].clone();
     let gone = app.open(&main, "https://gone.example/");
@@ -725,14 +1046,15 @@ fn reopen_closed_tab_drawn_in_little_ardia_reopens_the_last_closed_tab() {
     app.pump();
     let open_before = app.app.store().snapshot().tabs.len();
     let (little, tab) = little_ardia(&app);
-    let drawn_on = Site {
+    let pressed_on = Site {
         window: little,
         tab,
         page: 1,
+        kind: PageKind::Little,
     };
     assert!(
         app.app
-            .run_mouse_gesture(&drawn_on, action("reopenClosedTab"))
+            .run_mouse_gesture(&pressed_on, action("reopenClosedTab"))
     );
     app.pump();
     let state = app.app.store().snapshot();
@@ -751,7 +1073,7 @@ fn reopen_closed_tab_drawn_in_little_ardia_reopens_the_last_closed_tab() {
 }
 
 #[test]
-fn back_drawn_in_little_ardia_goes_back_on_the_page_drawn_on() {
+fn back_in_little_ardia_goes_back_on_the_page_pressed_on() {
     let app = App::new();
     let (little, tab) = little_ardia(&app);
     let engine_tab = app
@@ -759,12 +1081,13 @@ fn back_drawn_in_little_ardia_goes_back_on_the_page_drawn_on() {
         .engine_tab(&tab)
         .expect("Little Ardia's page is live");
     app.engine.take_calls();
-    let drawn_on = Site {
+    let pressed_on = Site {
         window: little,
         tab,
         page: 1,
+        kind: PageKind::Little,
     };
-    assert!(app.app.run_mouse_gesture(&drawn_on, action("back")));
+    assert!(app.app.run_mouse_gesture(&pressed_on, action("back")));
     app.pump();
     let backs: Vec<_> = app
         .engine
@@ -788,10 +1111,11 @@ fn a_little_ardia_gesture_whose_window_closed_runs_nothing() {
         })
         .unwrap();
     app.pump();
-    let drawn_on = Site {
+    let pressed_on = Site {
         window: little,
         tab,
         page: 1,
+        kind: PageKind::Little,
     };
-    assert!(!app.app.run_mouse_gesture(&drawn_on, action("back")));
+    assert!(!app.app.run_mouse_gesture(&pressed_on, action("back")));
 }

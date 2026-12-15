@@ -1839,6 +1839,65 @@ fn amount_slider(
         .into_any_element()
 }
 
+fn mouse_gesture_radius(view: &SettingsWindowView, row: &Row) -> AnyElement {
+    use ardia_state::settings::{
+        MOUSE_GESTURE_RADIUS_DEFAULT, MOUSE_GESTURE_RADIUS_MAX, MOUSE_GESTURE_RADIUS_MIN,
+    };
+    let p = view.look.p;
+    let emit = view.emit.clone();
+    let radius = view.state.settings.mouse_gesture_radius;
+    let span = MOUSE_GESTURE_RADIUS_MAX - MOUSE_GESTURE_RADIUS_MIN;
+    let fraction = ((radius - MOUSE_GESTURE_RADIUS_MIN) / span) as f32;
+    let label = format!("{radius:.0} pt");
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .when(radius != MOUSE_GESTURE_RADIUS_DEFAULT, |this| {
+            this.child(
+                div()
+                    .debug_selector(|| "reset:mouseGestureRadius".into())
+                    .child(
+                        IconButton::new("reset:mouseGestureRadius", Icon::Undo, &p)
+                            .square(22., 5.)
+                            .glyph(12.)
+                            .tooltip("Back to Default", &p)
+                            .on_click(
+                                view.emit
+                                    .click(set("mouseGestureRadius", MOUSE_GESTURE_RADIUS_DEFAULT)),
+                            ),
+                    ),
+            )
+        })
+        .child(
+            div()
+                .debug_selector(|| "slider:mouseGestureRadius".into())
+                .w(px(160.))
+                .px(px(7.))
+                .child(
+                    Slider::new("slider:mouseGestureRadius", fraction, &p)
+                        .steps(span as u32)
+                        .keyboard(crate::i18n::t(row.title), label.clone())
+                        .on_change(move |fraction, window, cx| {
+                            let next =
+                                MOUSE_GESTURE_RADIUS_MIN + (f64::from(fraction) * span).round();
+                            if next != radius {
+                                emit.send(set("mouseGestureRadius", next), window, cx);
+                            }
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .w(px(42.))
+                .text_right()
+                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_color(p.text_secondary)
+                .child(label),
+        )
+        .into_any_element()
+}
+
 fn page_frame(view: &SettingsWindowView) -> AnyElement {
     use ardia_theme::layout::PAGE_FRAME_MAX;
     let settings = &view.state.settings;
@@ -3187,6 +3246,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
             |value| vec![patch(full_screen_patch(value))],
         ),
         Custom::TabCorners => tab_corners(view),
+        Custom::MouseGestureRadius => mouse_gesture_radius(view, row),
         Custom::CtrlTab => PushButton::new("ctrl-tab-choose", "Choose…", &view.look.p)
             .on_click(view.emit.click(Msg::Command(SharedString::new_static(
                 "settings:reveal:tabs.ctrlTab",

@@ -77,9 +77,15 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   `["mouse:5"]`, optionally followed by `"control"`, `"option"`, `"shift"`, `"command"`. It sits beside the command's
   key shortcut (setting one never takes the other), runs only on the Mac for now, and is what Settings › Shortcuts
   records when you press the middle or a side button over a shortcut field.
-- `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
-  (← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← Previous Tab, ↑→ Next Tab). A
-  right-click that doesn't draw still opens the page's menu, on release.
+- `mouseGestures` (`false`) enables the radial menu on macOS. Hold the right mouse button over a page and drag
+  12 points to open the menu where you pressed. At 58% of the menu radius, it highlights the action in that direction
+  (↑ New Tab, ↗ Next Tab, → Forward, ↘ Reload, ↓ Close Tab, ↙ Reopen Tab, ← Back, ↖ Previous Tab).
+  Release to run the highlighted action or move back to the center and release to cancel. A right-click
+  without a drag keeps its usual behavior. Gestures also work on New Tab, History, Bookmarks, Downloads,
+  plugin pages and extension pages opened as tabs. In Peek, navigation and reload apply to the
+  preview. Close Tab dismisses the preview and leaves the source tab open.
+- `mouseGestureRadius` (`100`) sets the outer radius of the radial menu in whole points from 64 to 160. This
+  setting stays on this device. When Mouse gestures is on, the slider appears below it in Settings › Shortcuts › Clicks.
 - `launchActions` is a list of up to 20 Ardia command ids (`"newTab"`, or `"selectTab:2"` for a variant) that the app
   runs itself, once per launch, after the session is restored and the first window is up, in the focused window: no
   CLI control and no LaunchAgent needed. `"launchActions": ["newTab"]` keeps your tabs and lands on a new tab.

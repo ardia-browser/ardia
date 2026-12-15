@@ -3610,7 +3610,7 @@ impl AppCoordinator {
             }
         }
         self.apply_counted_events(held);
-        if cleared.dropped_installs {
+        if cleared.dropped_installs && !self.bridge.lock().prompts.has_extension_installs() {
             self.signal.emit(HostTopics::EXTENSIONS);
         }
         self.mark_dirty();

@@ -3244,6 +3244,18 @@ fn resync_emits_extensions_signal_only_when_dropping_held_install_prompt() {
         count: 40,
         resync: true,
     });
+    h.pump();
+    assert_eq!(
+        h.app.extension_install(&window).map(|view| view.request_id),
+        Some("install-resync-tabless".into())
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    hits.store(0, Ordering::SeqCst);
+
+    h.engine.emit(EngineEvent::EventsDropped {
+        count: 40,
+        resync: true,
+    });
     h.engine.emit(EngineEvent::ExtensionInstallDismissed {
         request_id: "install-resync-tabless".into(),
     });

@@ -442,6 +442,12 @@ impl PromptBook {
             .collect()
     }
 
+    pub fn has_extension_installs(&self) -> bool {
+        self.others
+            .iter()
+            .any(|(key, _)| matches!(key, PromptKey::ExtensionInstall(_)))
+    }
+
     pub fn clear_requests(
         &mut self,
         open_asks: &HashSet<String>,

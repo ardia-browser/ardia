@@ -7,7 +7,7 @@ const stable = /^\d+\.\d+\.\d+$/.test(version ?? "");
 const nightly = /^\d+\.\d+\.\d+-nightly\.\d+$/.test(version ?? "");
 if (!stable && !nightly) {
   console.error(
-    "usage: site-version.mjs <version>: points the site's downloads at that published release (a stable moves the Mac and README downloads, and the Intel Mac one when it has Ardia-<version>-x86_64.dmg; any release with a Linux tarball moves the Linux one)",
+    "usage: site-version.mjs <version>: points the site's downloads at that published release (a stable moves the Mac and README downloads, and the Intel Mac one when it has Ardia-<version>-x86_64.dmg; any release with a Linux tarball moves the Linux one, and any with both Windows installers moves the Windows one)",
   );
   process.exit(64);
 }
@@ -21,9 +21,13 @@ const linuxName = `Ardia-${version}-linux-x64.tar.xz`;
 if (assets.some((asset) => asset.name === linuxName)) release.linux = version;
 else console.log(`note: v${version} has no ${linuxName}, so the Linux download stays on ${release.linux}`);
 
+const windowsNames = ["x64", "arm64"].map((cpu) => `Ardia-${version}-windows-${cpu}-setup.exe`);
+if (windowsNames.every((name) => assets.some((asset) => asset.name === name))) release.windows = version;
+else console.log(`note: v${version} lacks ${windowsNames.join(" or ")}, so the Windows download stays on ${release.windows}`);
+
 if (nightly) {
   writeFileSync(releasePath, `${JSON.stringify(release)}\n`);
-  console.log(`site: Linux ${release.linux}; the Mac download stays on ${release.version}`);
+  console.log(`site: Linux ${release.linux}; Windows ${release.windows}; the Mac download stays on ${release.version}`);
   process.exit(0);
 }
 
@@ -49,4 +53,4 @@ const updated = readme
   .replace(/\d+ MB DMG/g, `${megabytes} MB DMG`)
   .replace(/It’s \d+ MB/g, `It’s ${megabytes} MB`);
 writeFileSync(readmePath, updated);
-console.log(`site and README: Ardia ${version}, ${megabytes} MB (${dmg.size} bytes); Intel Mac ${release.intel ?? "nightly only"}; Linux ${release.linux}`);
+console.log(`site and README: Ardia ${version}, ${megabytes} MB (${dmg.size} bytes); Intel Mac ${release.intel ?? "nightly only"}; Linux ${release.linux}; Windows ${release.windows}`);

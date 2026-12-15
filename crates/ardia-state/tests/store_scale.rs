@@ -660,6 +660,28 @@ store_scale_benches! {
     store_scale_mixed_round => "mixed-round",
 }
 
+fn bytes_per_store_op(tabs: usize, phase: &'static str) -> u64 {
+    let scale = Scale {
+        tabs,
+        iters: 16,
+        ..Scale::small(1, false, false)
+    };
+    let samples = Bench::build(scale).run(phase, scale.iters).remove(0);
+    samples.bytes / samples.times.len() as u64
+}
+
+#[test]
+fn a_page_update_through_the_store_allocates_the_same_at_any_tab_count() {
+    for phase in ["progress-tick", "title", "loading", "navigation"] {
+        let few = bytes_per_store_op(12, phase);
+        let many = bytes_per_store_op(100, phase);
+        assert!(
+            many <= few + 512,
+            "{phase} allocates {many} bytes per update at 202 tabs against {few} at 26: one tab's update copies the whole tab map again"
+        );
+    }
+}
+
 #[test]
 fn every_store_scale_phase_runs_on_the_store_and_owned_paths() {
     let mut progress_bytes = Vec::new();

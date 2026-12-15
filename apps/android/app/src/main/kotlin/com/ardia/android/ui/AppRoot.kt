@@ -181,7 +181,10 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             pageUnderStatus -> pageTone?.let { Color(it) } ?: scheme.surface
             else -> scheme.surface
         }
-        SystemBarInk(lightIcons = under?.let { it.luminance() < 0.5f } ?: dark)
+        val readerVisible = browsing && reader != null && reader?.pageId == page?.id
+        if (!readerVisible) {
+            SystemBarInk(lightIcons = under?.let { it.luminance() < 0.5f } ?: dark)
+        }
         Box(
             Modifier
                 .fillMaxSize()

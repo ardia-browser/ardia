@@ -317,7 +317,7 @@ fun DeckTransitionBar(
                         PageBar(
                             model = model,
                             recentTabs = emptyList(),
-                            onTabs = {},
+                            onTabs = browser::showDeck,
                             onPickTab = {},
                             onNewTab = {},
                             onCloseTab = {},
@@ -326,7 +326,7 @@ fun DeckTransitionBar(
                             onBack = {},
                             onForward = {},
                             onStep = {},
-                            onSwipeUp = {},
+                            onSwipeUp = browser::showDeck,
                         )
                     }
                 }

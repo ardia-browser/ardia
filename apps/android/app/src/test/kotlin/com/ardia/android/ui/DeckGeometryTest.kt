@@ -30,6 +30,16 @@ class DeckGeometryTest {
     }
 
     @Test
+    fun backUsesTheScrolledCardAndSkipsFilteredOrOffscreenTabs() {
+        val frame = requireNotNull(phone.backFrame(2, 12, 1.5f, -12f))
+        assertEquals(phone.leading(0.5f), frame.left, 0.01f)
+        assertEquals(phone.cardTop - 12f, frame.top, 0.01f)
+        assertEquals(null, phone.backFrame(-1, 12, 0f, 0f))
+        assertEquals(null, phone.backFrame(11, 12, 0f, 0f))
+        assertEquals(null, phone.backFrame(0, 12, 11f, 0f))
+    }
+
+    @Test
     fun focusedCardSitsAtTheLeadingEdgeAndTheNextOneOverlapsIt() {
         assertEquals(1080f * 66f / 440f, phone.leading(0f), 0.01f)
         assertEquals(phone.focusLeading + phone.spacing, phone.leading(1f), 0.01f)

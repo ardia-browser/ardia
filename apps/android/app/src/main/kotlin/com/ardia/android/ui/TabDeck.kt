@@ -1,5 +1,6 @@
 package com.ardia.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -66,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -124,6 +126,14 @@ data class DeckGeometry(
     val leftReach: Float,
     val cardTop: Float,
 ) {
+    fun backFrame(index: Int, count: Int, scroll: Float, lift: Float): DeckRect? {
+        if (index !in 0 until count) return null
+        val relative = index - scroll
+        val left = leading(relative)
+        if (!DeckPhysics.mounted(relative, left, width) || visible(relative, index == count - 1) < 1f) return null
+        return DeckRect(left, cardTop + lift, cardWidth, cardHeight)
+    }
+
     fun leading(relative: Float): Float =
         if (relative < 0f) focusLeading - leftReach * (1f - exp(relative * spacing / leftReach)) else focusLeading + spacing * relative
 
@@ -348,6 +358,13 @@ private fun DeckCards(
     val last = (count - 1).coerceAtLeast(0).toFloat()
     val scroll = remember { Animatable(tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 }?.toFloat() ?: last) }
     val lifts = remember { mutableStateMapOf<String, Float>() }
+    BackHandler(enabled = !exiting) {
+        browser.back { tab ->
+            val index = tabs.indexOfFirst { it.id == tab.id }
+            val frame = g.backFrame(index, count, scroll.value, lifts[tab.id] ?: 0f)
+            if (frame == null) browser.showTab(tab.id) else onOpenTab(tab, frame, Radius.field.value, 10f)
+        }
+    }
     LaunchedEffect(count) {
         if (scroll.value > last) scroll.snapTo(last)
     }
@@ -447,6 +464,18 @@ private fun TabGrid(
     val density = LocalDensity.current
     val focus = tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: tabs.lastIndex
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = g.rowStart(focus))
+    var selectedFrame by remember(selectedId, g) { mutableStateOf<DeckRect?>(null) }
+    BackHandler(enabled = !exiting) {
+        browser.back { tab ->
+            val frame = selectedFrame
+            val visible = state.layoutInfo.visibleItemsInfo.any { it.key == tab.id }
+            if (tab.id == selectedId && visible && frame != null) {
+                onOpenTab(tab, frame, g.corner, 6f)
+            } else {
+                browser.showTab(tab.id)
+            }
+        }
+    }
     LaunchedEffect(state) {
         val viewport = snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
         val placed = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focus } ?: return@LaunchedEffect
@@ -474,6 +503,7 @@ private fun TabGrid(
                 tab = tab,
                 g = g,
                 selected = tab.id == selectedId,
+                onSelectedFrame = { selectedFrame = it },
                 hidden = tab.id == hiddenTabId,
                 exiting = exiting,
                 transition = transition,
@@ -508,6 +538,7 @@ private fun GridTile(
     tab: Tab,
     g: TabGridGeometry,
     selected: Boolean,
+    onSelectedFrame: (DeckRect?) -> Unit,
     hidden: Boolean,
     exiting: Boolean,
     transition: DeckTransitionController,
@@ -593,6 +624,7 @@ private fun GridTile(
                         val pos = coords.positionInRoot()
                         val rect = DeckRect(pos.x, pos.y, coords.size.width.toFloat(), coords.size.height.toFloat())
                         tileBounds = rect
+                        if (selected) onSelectedFrame(rect.takeUnless { coords.boundsInRoot().isEmpty })
                         transition.retargetCard(tab.id, rect, g.corner)
                     }
                     .graphicsLayer {

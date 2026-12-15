@@ -353,6 +353,7 @@ private fun DeckCards(
     groupNames: Map<String, String>,
     onNewGroup: (Tab) -> Unit,
 ) {
+    val canClose by rememberUpdatedState(!exiting)
     val haptics = LocalHapticFeedback.current
     val reduceMotion = LocalReduceMotion.current
     val count = tabs.size
@@ -402,8 +403,10 @@ private fun DeckCards(
                         }
                     },
                     onClose = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        browser.closeTab(tab.id)
+                        if (canClose) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            browser.closeTab(tab.id)
+                        }
                     },
                 )
             }
@@ -464,6 +467,7 @@ private fun TabGrid(
     groupNames: Map<String, String>,
     onNewGroup: (Tab) -> Unit,
 ) {
+    val canClose by rememberUpdatedState(!exiting)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val focus = tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: tabs.lastIndex
@@ -518,7 +522,7 @@ private fun TabGrid(
                 onNewGroup = onNewGroup,
                 modifier = Modifier.animateItem(),
             ) {
-                if (!exiting) {
+                if (canClose) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     browser.closeTab(tab.id)
                 }

@@ -208,7 +208,7 @@ contribution, muting the slot or entering Safe Mode restores the underlying view
 | Slots | Key | Placement |
 | --- | --- | --- |
 | `window.root` | — | Whole window. A replacement can still embed `sidebar.root` and `tabStrip.root` by name. |
-| `sidebar.root`, `sidebar.header`, `sidebar.footer` | — | Vertical sidebar, top section or footer. Footer contributions share a clipped 41 pt band. |
+| `sidebar.root`, `sidebar.header`, `sidebar.footer` | — | Vertical sidebar, top section or footer. Each shown footer contribution adds a clipped 41 pt band (capped to the sidebar's remaining height). |
 | `sidebar.pinned`, `sidebar.tabs` | Profile ID | Pinned tile grid or scrollable rows. |
 | `sidebar.tabRow`, `sidebar.groupRow` | Tab ID or group ID | Tab row or group header. Replacing a header preserves its member tabs. |
 | `tabStrip.root`, `tabStrip.leading`, `tabStrip.trailing` | — | Horizontal strip or one button-sized area at either end. System caption controls remain separate. |

@@ -3428,3 +3428,439 @@ fn a_footer_view_cannot_paint_outside_the_footer_while_the_profile_name_still_ca
 
 #[path = "chrome_extensibility/customization.rs"]
 mod customization;
+
+struct FooterButton {
+    selector: &'static str,
+    height: f32,
+    painted: Painted,
+}
+
+impl Render for FooterButton {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let selector = self.selector;
+        let painted = self.painted.clone();
+        div()
+            .debug_selector(move || selector.to_owned())
+            .flex_none()
+            .w_full()
+            .h(px(self.height))
+            .child(
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        painted.set(Some((bounds, window.content_mask().bounds)));
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
+fn mount_footer_button(
+    cx: &mut TestAppContext,
+    owner: &'static str,
+    mode: Composition,
+    selector: &'static str,
+    height: f32,
+) -> (chrome_slots::SlotHandle, Painted) {
+    let painted: Painted = std::rc::Rc::default();
+    let handle = cx.update(|cx| {
+        let view = cx.new(|_| FooterButton {
+            selector,
+            height,
+            painted: painted.clone(),
+        });
+        chrome_slots::register(
+            view_contribution(owner, SlotId::SidebarFooter, mode, view.into()),
+            cx,
+        )
+    });
+    (handle, painted)
+}
+
+fn assert_unclipped(painted: &Painted, expected_height: f32, label: &str) {
+    let (bounds, clip) = painted
+        .get()
+        .unwrap_or_else(|| panic!("{label} must paint"));
+    let visible = clip.intersect(&bounds);
+    assert!(
+        (bounds.size.height - px(expected_height)).abs() <= px(0.5),
+        "{label} height {bounds:?} != {expected_height}"
+    );
+    assert!(
+        (visible.size.height - bounds.size.height).abs() <= px(0.5),
+        "{label} was clipped vertically: bounds={bounds:?} clip={clip:?} visible={visible:?}"
+    );
+}
+
+#[gpui::test]
+fn two_or_more_sidebar_footer_views_stack_inside_the_footer_without_clipping(
+    cx: &mut TestAppContext,
+) {
+    let band = ardia_ui::sidebar::footer::PLUGIN_FOOTER_BAND;
+    let opened = Opened::open(cx, |host| {
+        host.dispatch(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        });
+    });
+    opened.settle(cx);
+    let stock_footer = opened
+        .bounds(cx, "sidebar-footer")
+        .expect("two profiles show the switcher");
+
+    let (first_handle, first_painted) = mount_footer_button(
+        cx,
+        "agent-chat",
+        Composition::Append,
+        "plugin-footer-first",
+        32.0,
+    );
+    let (second_handle, second_painted) = mount_footer_button(
+        cx,
+        "icloud-passwords",
+        Composition::Append,
+        "plugin-footer-second",
+        32.0,
+    );
+    opened.settle(cx);
+
+    let sidebar = sidebar_rect(&opened, cx);
+    let slot = opened
+        .bounds(cx, "sidebar-footer-slot")
+        .expect("the sidebar footer composes its slot");
+    let switcher = opened
+        .bounds(cx, "sidebar-footer")
+        .expect("the switcher stays");
+    let first = opened
+        .bounds(cx, "plugin-footer-first")
+        .expect("first footer button renders");
+    let second = opened
+        .bounds(cx, "plugin-footer-second")
+        .expect("second footer button renders");
+
+    assert_eq!(
+        slot.size.height,
+        stock_footer.size.height + px(2.0 * band),
+        "two appended views reserve two plugin bands"
+    );
+    assert!(first.top() >= switcher.bottom());
+    assert!(second.top() >= first.bottom());
+    assert!(
+        second.bottom() <= slot.bottom() + px(0.5),
+        "second button {second:?} must stay inside slot {slot:?}"
+    );
+    assert!(
+        slot.bottom() <= px(sidebar.y + sidebar.h) + px(0.5),
+        "slot {slot:?} must end inside sidebar {sidebar:?}"
+    );
+    assert_unclipped(&first_painted, 32.0, "first footer button");
+    assert_unclipped(&second_painted, 32.0, "second footer button");
+
+    let (third_handle, third_painted) = mount_footer_button(
+        cx,
+        "prepend-plugin",
+        Composition::Prepend,
+        "plugin-footer-third",
+        32.0,
+    );
+    opened.settle(cx);
+
+    let slot = opened
+        .bounds(cx, "sidebar-footer-slot")
+        .expect("the sidebar footer composes three views");
+    let switcher = opened
+        .bounds(cx, "sidebar-footer")
+        .expect("the switcher stays");
+    let third = opened
+        .bounds(cx, "plugin-footer-third")
+        .expect("prepended footer button renders");
+    let first = opened
+        .bounds(cx, "plugin-footer-first")
+        .expect("first footer button renders");
+    let second = opened
+        .bounds(cx, "plugin-footer-second")
+        .expect("second footer button renders");
+
+    assert_eq!(
+        slot.size.height,
+        stock_footer.size.height + px(3.0 * band),
+        "three shown views reserve three plugin bands"
+    );
+    assert!(third.bottom() <= switcher.top() + px(0.5));
+    assert!(first.top() >= switcher.bottom());
+    assert!(second.top() >= first.bottom());
+    assert!(second.bottom() <= slot.bottom() + px(0.5));
+    assert_unclipped(&third_painted, 32.0, "prepended footer button");
+    assert_unclipped(&first_painted, 32.0, "first footer button with prepend");
+    assert_unclipped(&second_painted, 32.0, "second footer button with prepend");
+
+    cx.update(|cx| {
+        assert!(chrome_slots::set_contribution_muted(
+            second_handle.id(),
+            true,
+            cx
+        ));
+    });
+    opened.settle(cx);
+    assert_eq!(
+        opened
+            .bounds(cx, "sidebar-footer-slot")
+            .map(|b| b.size.height),
+        Some(stock_footer.size.height + px(2.0 * band)),
+        "silencing one contribution releases its band"
+    );
+    assert!(opened.bounds(cx, "plugin-footer-second").is_none());
+
+    cx.update(|cx| {
+        assert!(chrome_slots::set_contribution_muted(
+            second_handle.id(),
+            false,
+            cx
+        ));
+        assert!(third_handle.dispose(cx));
+        assert!(second_handle.dispose(cx));
+        assert!(first_handle.dispose(cx));
+    });
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "sidebar-footer-slot").is_none());
+    assert_eq!(opened.bounds(cx, "sidebar-footer"), Some(stock_footer));
+}
+
+#[gpui::test]
+fn sidebar_footer_bands_count_only_shown_contributions_across_modes_and_private_windows(
+    cx: &mut TestAppContext,
+) {
+    let band = ardia_ui::sidebar::footer::PLUGIN_FOOTER_BAND;
+    let opened = Opened::open(cx, |_| {});
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "sidebar-footer").is_none());
+
+    let (rep_a, _) = mount_footer_button(
+        cx,
+        "replace-a",
+        Composition::Replace,
+        "plugin-footer-rep-a",
+        30.0,
+    );
+    let (rep_b, _) = mount_footer_button(
+        cx,
+        "replace-b",
+        Composition::Replace,
+        "plugin-footer-rep-b",
+        30.0,
+    );
+    opened.settle(cx);
+    assert_eq!(
+        opened
+            .bounds(cx, "sidebar-footer-slot")
+            .map(|b| b.size.height),
+        Some(px(band)),
+        "a shadowed replace does not reserve a second band"
+    );
+
+    let (app_a, app_a_painted) = mount_footer_button(
+        cx,
+        "append-a",
+        Composition::Append,
+        "plugin-footer-app-a",
+        32.0,
+    );
+    opened.settle(cx);
+    assert_eq!(
+        opened
+            .bounds(cx, "sidebar-footer-slot")
+            .map(|b| b.size.height),
+        Some(px(2.0 * band)),
+        "winning replace plus append reserves two bands"
+    );
+    assert_unclipped(&app_a_painted, 32.0, "append below winning replace");
+
+    cx.update(|cx| {
+        assert!(rep_a.dispose(cx));
+        assert!(rep_b.dispose(cx));
+        assert!(app_a.dispose(cx));
+    });
+    opened.settle(cx);
+
+    let incognito = Opened::open_kind(cx, WindowKind::Incognito, |_| {});
+    incognito.settle(cx);
+    let (priv_a, priv_a_painted) = mount_footer_button(
+        cx,
+        "priv-a",
+        Composition::Append,
+        "plugin-footer-priv-a",
+        32.0,
+    );
+    let (priv_b, priv_b_painted) = mount_footer_button(
+        cx,
+        "priv-b",
+        Composition::Append,
+        "plugin-footer-priv-b",
+        32.0,
+    );
+    incognito.settle(cx);
+    assert!(incognito.bounds(cx, "sidebar-footer-slot").is_none());
+
+    cx.update(|cx| assert!(chrome_slots::allow_private_windows("priv-a", true, cx)));
+    incognito.settle(cx);
+    assert_eq!(
+        incognito
+            .bounds(cx, "sidebar-footer-slot")
+            .map(|b| b.size.height),
+        Some(px(band)),
+        "only the private-allowed owner reserves a band"
+    );
+    assert_unclipped(&priv_a_painted, 32.0, "private allowed button a");
+    assert!(incognito.bounds(cx, "plugin-footer-priv-b").is_none());
+
+    cx.update(|cx| assert!(chrome_slots::allow_private_windows("priv-b", true, cx)));
+    incognito.settle(cx);
+    assert_eq!(
+        incognito
+            .bounds(cx, "sidebar-footer-slot")
+            .map(|b| b.size.height),
+        Some(px(2.0 * band)),
+        "two private-allowed owners reserve two bands"
+    );
+    assert_unclipped(&priv_a_painted, 32.0, "private allowed button a with b");
+    assert_unclipped(&priv_b_painted, 32.0, "private allowed button b");
+
+    cx.update(|cx| {
+        assert!(chrome_slots::allow_private_windows("priv-a", false, cx));
+        assert!(chrome_slots::allow_private_windows("priv-b", false, cx));
+        assert!(priv_a.dispose(cx));
+        assert!(priv_b.dispose(cx));
+    });
+    incognito.settle(cx);
+    assert!(incognito.bounds(cx, "sidebar-footer-slot").is_none());
+}
+
+#[gpui::test]
+fn two_sidebar_footer_views_fit_across_sidebar_layouts(cx: &mut TestAppContext) {
+    struct ResetLook;
+    impl Drop for ResetLook {
+        fn drop(&mut self) {
+            ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        }
+    }
+
+    let band = ardia_ui::sidebar::footer::PLUGIN_FOOTER_BAND;
+    let opened = Opened::open(cx, |_| {});
+    let (first_handle, first_painted) = mount_footer_button(
+        cx,
+        "layout-a",
+        Composition::Append,
+        "plugin-footer-layout-a",
+        32.0,
+    );
+    let (second_handle, second_painted) = mount_footer_button(
+        cx,
+        "layout-b",
+        Composition::Append,
+        "plugin-footer-layout-b",
+        32.0,
+    );
+
+    opened.settle(cx);
+    let slot = opened
+        .bounds(cx, "sidebar-footer-slot")
+        .expect("single-profile toolbar layout composes slot");
+    assert_eq!(slot.size.height, px(2.0 * band));
+    assert_unclipped(&first_painted, 32.0, "toolbar layout button a");
+    assert_unclipped(&second_painted, 32.0, "toolbar layout button b");
+
+    opened.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("addressBar", "sidebar"),
+            from_sync: false,
+        },
+    );
+    opened.settle(cx);
+    let sidebar = sidebar_rect(&opened, cx);
+    let slot = opened
+        .bounds(cx, "sidebar-footer-slot")
+        .expect("arc top-field layout composes slot");
+    assert_eq!(slot.size.height, px(2.0 * band));
+    assert!(slot.bottom() <= px(sidebar.y + sidebar.h) + px(0.5));
+    assert_unclipped(&first_painted, 32.0, "arc top-field button a");
+    assert_unclipped(&second_painted, 32.0, "arc top-field button b");
+
+    {
+        let mut problems = Vec::new();
+        let doc = json!({"layout": {"addressField": "bottom"}});
+        let look = ardia_theme::theme_look::parse_look(
+            "bottom.json",
+            doc.as_object().expect("object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+        let _reset = ResetLook;
+        opened.settle(cx);
+        let sidebar = sidebar_rect(&opened, cx);
+        let stock = opened
+            .bounds(cx, "sidebar-footer")
+            .expect("bottom address field renders in stock footer");
+        let slot = opened
+            .bounds(cx, "sidebar-footer-slot")
+            .expect("arc bottom-field layout composes slot");
+        assert_eq!(slot.size.height, stock.size.height + px(2.0 * band));
+        assert!(slot.bottom() <= px(sidebar.y + sidebar.h) + px(0.5));
+        assert_unclipped(&first_painted, 32.0, "arc bottom-field button a");
+        assert_unclipped(&second_painted, 32.0, "arc bottom-field button b");
+    }
+
+    opened.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("minimalismMode", true),
+            from_sync: false,
+        },
+    );
+    opened.settle(cx);
+    let slot = opened
+        .bounds(cx, "sidebar-footer-slot")
+        .expect("minimalism layout composes slot");
+    assert_eq!(slot.size.height, px(2.0 * band));
+    assert_unclipped(&first_painted, 32.0, "minimalism button a");
+    assert_unclipped(&second_painted, 32.0, "minimalism button b");
+
+    let mut extra_handles = Vec::new();
+    for i in 0..25 {
+        let (handle, _) = mount_footer_button(
+            cx,
+            "flood",
+            Composition::Append,
+            if i == 0 {
+                "plugin-footer-flood-0"
+            } else {
+                "plugin-footer-flood"
+            },
+            32.0,
+        );
+        extra_handles.push(handle);
+    }
+    opened.settle(cx);
+    let sidebar = sidebar_rect(&opened, cx);
+    let slot = opened
+        .bounds(cx, "sidebar-footer-slot")
+        .expect("capped slot still renders");
+    assert!(
+        slot.bottom() <= px(sidebar.y + sidebar.h) + px(0.5),
+        "many contributions must stay inside sidebar: slot={slot:?} sidebar={sidebar:?}"
+    );
+
+    cx.update(|cx| {
+        for handle in extra_handles {
+            assert!(handle.dispose(cx));
+        }
+        assert!(second_handle.dispose(cx));
+        assert!(first_handle.dispose(cx));
+    });
+    opened.settle(cx);
+}

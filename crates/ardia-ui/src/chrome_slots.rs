@@ -952,25 +952,43 @@ pub fn contributed_in(slot: SlotId, private: bool) -> bool {
         .unwrap_or(false)
 }
 
+pub fn shown_count_in(slot: SlotId, window: &str) -> usize {
+    visible_count(slot, window, |_| true)
+}
+
 pub fn shown_in(slot: SlotId, window: &str) -> bool {
-    visible(slot, window, |_| true)
+    shown_count_in(slot, window) > 0
 }
 
 pub fn shown_for(slot: SlotId, window: &str, key: Option<&str>) -> bool {
-    visible(slot, window, |entry| entry.contribution.matches(key))
+    visible_count(slot, window, |entry| entry.contribution.matches(key)) > 0
 }
 
-fn visible(slot: SlotId, window: &str, matches: impl Fn(&Entry) -> bool) -> bool {
+fn visible_count(slot: SlotId, window: &str, matches: impl Fn(&Entry) -> bool) -> usize {
     let private = private_window(window);
     with_table(|table| {
-        table.active(slot)
-            && table.entries[slot.index()].iter().any(|entry| {
+        if !table.active(slot) || (private && slot == SlotId::WindowRoot) {
+            return 0;
+        }
+        let mut replaced = false;
+        table.entries[slot.index()]
+            .iter()
+            .filter(|entry| {
                 table.heard(entry.id)
                     && matches(entry)
                     && (!private || table.allows_private(&entry.contribution.owner))
             })
+            .filter(|entry| match entry.contribution.mode {
+                Composition::Replace => {
+                    let first = !replaced;
+                    replaced = true;
+                    first
+                }
+                Composition::Prepend | Composition::Append | Composition::Wrap => true,
+            })
+            .count()
     })
-    .unwrap_or(false)
+    .unwrap_or(0)
 }
 
 pub fn private_allowed(owner: &str) -> bool {
@@ -2010,6 +2028,82 @@ mod tests {
                 div().into_any_element()
             });
             assert!(handle.dispose(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn shown_count_in_counts_rendered_contributions_and_excludes_filtered_or_shadowed_ones(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            sync_thread(cx);
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "normal"), 0);
+            assert!(!shown_in(SlotId::SidebarFooter, "normal"));
+
+            let append_a = register(
+                Contribution::new("a", SlotId::SidebarFooter, Composition::Append, label("a")),
+                cx,
+            );
+            let append_b = register(
+                Contribution::new("b", SlotId::SidebarFooter, Composition::Append, label("b")),
+                cx,
+            );
+            let prepend_c = register(
+                Contribution::new("c", SlotId::SidebarFooter, Composition::Prepend, label("c")),
+                cx,
+            );
+            let wrap_d = register(
+                Contribution::new("d", SlotId::SidebarFooter, Composition::Wrap, label("d")),
+                cx,
+            );
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "normal"), 4);
+
+            let replace_e = register(
+                Contribution::new("e", SlotId::SidebarFooter, Composition::Replace, label("e")),
+                cx,
+            );
+            let replace_f = register(
+                Contribution::new("f", SlotId::SidebarFooter, Composition::Replace, label("f")),
+                cx,
+            );
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "normal"), 5);
+
+            assert!(set_contribution_muted(append_b.id(), true, cx));
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "normal"), 4);
+            assert!(set_contribution_muted(append_b.id(), false, cx));
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "normal"), 5);
+
+            note_private_window("priv", true);
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "priv"), 0);
+            assert!(allow_private_windows("a", true, cx));
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "priv"), 1);
+            assert!(allow_private_windows("e", true, cx));
+            assert!(allow_private_windows("f", true, cx));
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "priv"), 2);
+
+            let root_rep = register(
+                Contribution::new("a", SlotId::WindowRoot, Composition::Replace, label("r")),
+                cx,
+            );
+            assert_eq!(shown_count_in(SlotId::WindowRoot, "normal"), 1);
+            assert_eq!(shown_count_in(SlotId::WindowRoot, "priv"), 0);
+            assert!(!shown_in(SlotId::WindowRoot, "priv"));
+
+            assert!(set_muted(SlotId::SidebarFooter, true, cx));
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "normal"), 0);
+            assert!(set_muted(SlotId::SidebarFooter, false, cx));
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "normal"), 5);
+
+            note_private_window("priv", false);
+            assert!(allow_private_windows("a", false, cx));
+            assert!(allow_private_windows("e", false, cx));
+            assert!(allow_private_windows("f", false, cx));
+            for handle in [
+                root_rep, replace_f, replace_e, wrap_d, prepend_c, append_b, append_a,
+            ] {
+                assert!(handle.dispose(cx));
+            }
+            assert_eq!(shown_count_in(SlotId::SidebarFooter, "normal"), 0);
         });
     }
 }

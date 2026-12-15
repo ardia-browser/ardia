@@ -736,12 +736,31 @@ fn dots_band(c: &Chrome) -> f32 {
 
 pub const PLUGIN_FOOTER_BAND: f32 = sidebar::FOOTER_HEIGHT;
 
-fn plugin_band(c: &Chrome) -> f32 {
-    if crate::chrome_slots::shown_in(SlotId::SidebarFooter, c.window.id.as_str()) {
-        PLUGIN_FOOTER_BAND
+fn max_plugin_band(c: &Chrome) -> f32 {
+    let sidebar_height = c
+        .layout
+        .shown_sidebar()
+        .map_or(c.layout.height, |rect| rect.h);
+    let field = if c.layout.sidebar_field {
+        crate::window::layout::ARC_FIELD_ROW + crate::window::layout::ARC_FIELD_GAP
     } else {
         0.0
+    };
+    (sidebar_height - c.layout.header - field - stock_height(c)).max(0.0)
+}
+
+fn plugin_band_for(c: &Chrome, count: usize) -> f32 {
+    if count == 0 {
+        return 0.0;
     }
+    (count as f32 * PLUGIN_FOOTER_BAND).min(max_plugin_band(c))
+}
+
+fn plugin_band(c: &Chrome) -> f32 {
+    plugin_band_for(
+        c,
+        crate::chrome_slots::shown_count_in(SlotId::SidebarFooter, c.window.id.as_str()),
+    )
 }
 
 fn stock_height(c: &Chrome) -> f32 {
@@ -753,10 +772,11 @@ pub fn footer_height(c: &Chrome) -> f32 {
 }
 
 pub fn footer(c: &Chrome, position: f32) -> Option<AnyElement> {
-    let band = plugin_band(c);
-    if band <= 0.0 {
+    let count = crate::chrome_slots::shown_count_in(SlotId::SidebarFooter, c.window.id.as_str());
+    if count == 0 {
         return stock_footer(c, position);
     }
+    let band = plugin_band_for(c, count);
     let stock = stock_footer(c, position);
     Some(
         div()

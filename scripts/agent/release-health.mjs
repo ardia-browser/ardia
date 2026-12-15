@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -433,16 +433,7 @@ export async function runCli(argv, { runner = runTelemetrySql, stdout = (text) =
   }
 }
 
-function isMainModule() {
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-  }
-}
-
-if (isMainModule()) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const exitCode = await runCli(process.argv.slice(2));
   process.exit(exitCode);
 }

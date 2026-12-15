@@ -217,31 +217,6 @@ std::string RequestedFrameId(const base::DictValue& args) {
 
 }
 
-void TrackDesktopAutofillFocus(content::WebContents* contents) {
-  auto* client =
-      contents ? autofill::ContentAutofillClient::FromWebContents(contents)
-               : nullptr;
-  if (client && !DesktopFocusedField::FromWebContents(contents)) {
-    DesktopFocusedField::CreateForWebContents(contents, client);
-  }
-}
-
-bool ShowDesktopAutofillSuggestions(content::WebContents* contents,
-                                    bool passwords) {
-  if (!contents) {
-    return false;
-  }
-  TrackDesktopAutofillFocus(contents);
-  auto* focused = DesktopFocusedField::FromWebContents(contents);
-  return focused &&
-         focused->Trigger(
-             passwords
-                 ? autofill::AutofillSuggestionTriggerSource::
-                       kManualFallbackPasswords
-                 : autofill::AutofillSuggestionTriggerSource::
-                       kFormControlElementClicked);
-}
-
 bool HasLiveDesktopFrame(content::WebContents* contents,
                          const base::DictValue& args) {
   content::RenderFrameHost* main =
@@ -269,6 +244,31 @@ bool WakeDesktopTabIfSleeping(content::WebContents* contents) {
   }
   contents->GetController().LoadIfNecessary();
   return true;
+}
+
+void TrackDesktopAutofillFocus(content::WebContents* contents) {
+  auto* client =
+      contents ? autofill::ContentAutofillClient::FromWebContents(contents)
+               : nullptr;
+  if (client && !DesktopFocusedField::FromWebContents(contents)) {
+    DesktopFocusedField::CreateForWebContents(contents, client);
+  }
+}
+
+bool ShowDesktopAutofillSuggestions(content::WebContents* contents,
+                                    bool passwords) {
+  if (!contents) {
+    return false;
+  }
+  TrackDesktopAutofillFocus(contents);
+  auto* focused = DesktopFocusedField::FromWebContents(contents);
+  return focused &&
+         focused->Trigger(
+             passwords
+                 ? autofill::AutofillSuggestionTriggerSource::
+                       kManualFallbackPasswords
+                 : autofill::AutofillSuggestionTriggerSource::
+                       kFormControlElementClicked);
 }
 
 void EvaluateDesktopTabScript(

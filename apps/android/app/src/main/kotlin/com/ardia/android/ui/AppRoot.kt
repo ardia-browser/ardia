@@ -4,6 +4,8 @@ import android.app.Activity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,7 +165,20 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         val docked = browsing && pageState?.hasBottomBar == true
         val trayColor = (pageState?.trayBackground() ?: pageTone)?.let { Color(it) }
         val showTray = docked && !covered && !pageCovers && !readingCovers && search == null && linkMenu == null
-        SystemBarInk(lightIcons, if (showTray && trayColor != null) trayColor.luminance() < 0.5f else lightIcons)
+        var lastTrayColor by remember { mutableStateOf(trayColor) }
+        if (showTray) lastTrayColor = trayColor
+        val reduceMotion = LocalReduceMotion.current
+        val trayAlpha by animateFloatAsState(
+            targetValue = if (showTray) 1f else 0f,
+            animationSpec = when {
+                reduceMotion -> tween(0)
+                showTray -> tween(240, easing = Emphasized)
+                else -> tween(420, easing = FastOutSlowInEasing)
+            },
+            label = "trayInk",
+        )
+        val activeTrayColor = if (showTray) trayColor else lastTrayColor
+        SystemBarInk(lightIcons, if (trayAlpha > 0.5f && activeTrayColor != null) activeTrayColor.luminance() < 0.5f else lightIcons)
         Box(Modifier.fillMaxSize().background(scheme.surface).then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
             AnimatedContent(
                 targetState = surface,

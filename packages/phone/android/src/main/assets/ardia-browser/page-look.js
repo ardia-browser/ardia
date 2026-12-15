@@ -122,14 +122,15 @@
   const current = detectBottom();
   const bottomBar = !!current.element;
   const bottomBarColor = current.color;
-  const viewportLocked = scrollRoot.scrollHeight <= window.innerHeight + 12;
+  const isViewportLocked = () => !!scrollRoot && scrollRoot.scrollHeight <= window.innerHeight + 12;
+  const viewportLocked = isViewportLocked();
   if (window.ardiaPage?.postMessage && window.MutationObserver) {
     if (typeof window.__ardiaStopBottomWatch === 'function') window.__ardiaStopBottomWatch();
     let timer = 0;
     const check = () => {
       timer = 0;
       const next = detectBottom();
-      if (next.element !== current.element || next.color !== current.color) {
+      if (next.element !== current.element || next.color !== current.color || isViewportLocked() !== viewportLocked) {
         window.ardiaPage.postMessage('bottomControlsChanged');
       }
     };
@@ -150,6 +151,11 @@
     }
     let settled = 0;
     let late = 0;
+    let viewport = 0;
+    const onViewport = () => {
+      window.clearTimeout(viewport);
+      viewport = window.setTimeout(check, 150);
+    };
     const onInteract = () => {
       schedule();
       window.clearTimeout(settled);
@@ -159,6 +165,7 @@
     };
     document.addEventListener('click', onInteract, true);
     document.addEventListener('pointerup', onInteract, true);
+    window.addEventListener('resize', onViewport);
     const events = ['close', 'toggle'];
     for (const event of events) document.addEventListener(event, schedule, true);
     document.addEventListener('transitionend', schedule, { capture: true });
@@ -168,8 +175,10 @@
       window.clearTimeout(timer);
       window.clearTimeout(settled);
       window.clearTimeout(late);
+      window.clearTimeout(viewport);
       document.removeEventListener('click', onInteract, { capture: true });
       document.removeEventListener('pointerup', onInteract, { capture: true });
+      window.removeEventListener('resize', onViewport);
       for (const event of events) document.removeEventListener(event, schedule, { capture: true });
       document.removeEventListener('transitionend', schedule, { capture: true });
       document.removeEventListener('animationend', schedule, { capture: true });
@@ -185,7 +194,8 @@
     const existing = parseFloat(getComputedStyle(body).paddingBottom || '0') || 0;
     const base = Number(body.dataset.ardiaBasePad ?? existing);
     body.dataset.ardiaBasePad = String(base);
-    const clearance = 96;
+    const scale = window.visualViewport?.scale;
+    const clearance = Math.round(96 / (scale > 0 && scale < 1 ? scale : 1));
     const total = Math.round(base + clearance);
     const rule = `body{height:auto !important;min-height:100% !important;padding-bottom:${total}px !important;}`;
     if (!padStyle) {

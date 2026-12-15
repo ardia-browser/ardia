@@ -166,3 +166,49 @@ test("shadow-DOM bottom sheet and flex-end modal backdrop sheets are both detect
   assert.equal(flexResult.bottomBar, true);
   assert.equal(flexResult.bottomBarColor, flexSheet.backgroundColor);
 });
+
+test("watcher rechecks on page growth and resize, and clearance scales for desktop zoom", () => {
+  const messages = [];
+  let changed = null;
+  let scheduled = null;
+  let style = null;
+  class MutationObserver {
+    constructor(callback) { changed = callback; }
+    observe() {}
+    disconnect() {}
+  }
+  const body = { innerText: "Short", dataset: {}, paddingBottom: "0px", boxShadow: "none", getBoundingClientRect: () => ({ bottom: 2000 }) };
+  const docEl = { scrollHeight: 800, clientWidth: 980, scrollTop: 0 };
+  const document = Object.assign(new EventTarget(), {
+    body,
+    documentElement: docEl,
+    head: { appendChild: node => { style = node; node.isConnected = true; } },
+    querySelectorAll: () => [],
+    getElementById: id => (style?.id === id ? style : null),
+    createElement: () => ({ textContent: "", remove: () => { style = null; } }),
+    elementsFromPoint: () => [body],
+  });
+  const window = Object.assign(new EventTarget(), {
+    innerWidth: 980,
+    innerHeight: 800,
+    visualViewport: { scale: 0.4 },
+    MutationObserver,
+    ardiaPage: { postMessage: message => messages.push(message) },
+    setTimeout: callback => { scheduled = callback; return 1; },
+    clearTimeout: () => { scheduled = null; },
+  });
+  const inspect = () => JSON.parse(vm.runInNewContext(script, { window, document, MutationObserver, getComputedStyle: node => node }));
+  inspect();
+  assert.equal(style, null);
+  docEl.scrollHeight = 2000;
+  changed();
+  scheduled();
+  assert.equal(messages.pop(), "bottomControlsChanged");
+  inspect();
+  assert.equal(style.textContent, "body{height:auto !important;min-height:100% !important;padding-bottom:240px !important;}");
+  docEl.scrollHeight = 800;
+  window.dispatchEvent(new Event("resize"));
+  scheduled();
+  assert.equal(messages.pop(), "bottomControlsChanged");
+  assert.equal(getEventListeners(window, "resize").length, 2);
+});

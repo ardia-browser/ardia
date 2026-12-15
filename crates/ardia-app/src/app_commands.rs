@@ -2410,6 +2410,7 @@ mod tests {
             use ardia_engine::{BrowserEngine, TabCommand, mock::MockCall};
             use ardia_ui::DevToolsTool::{Console, Network};
 
+            let _scope = crate::control_scope::ControlScope::isolated();
             let (app, window, engine) = opened_with_engine(cx);
             app.dispatch_action(Action::NewTab {
                 window: window.clone(),

@@ -239,6 +239,33 @@ mod tests {
     }
 
     #[test]
+    fn webp_artwork_decodes_resizes_and_refuses_corrupt_or_oversized_inputs() {
+        let wide = decode_artwork(&encoded(1280, 720, image::ImageFormat::WebP)).expect("webp art");
+        let (width, height) = side_of(&wide);
+        assert_eq!(width, ARTWORK_SIDE);
+        assert!(
+            height >= 140,
+            "a 16:9 webp thumbnail keeps its shape: {height}"
+        );
+        let small = decode_artwork(&encoded(96, 96, image::ImageFormat::WebP)).expect("small webp");
+        assert_eq!(
+            side_of(&small),
+            (96, 96),
+            "small webp art is never upscaled"
+        );
+        let huge = encoded(
+            ardia_ui::primitives::web_image::MAX_SOURCE_SIDE + 1,
+            1,
+            image::ImageFormat::WebP,
+        );
+        assert!(decode_artwork(&huge).is_none());
+        let mut truncated = encoded(64, 64, image::ImageFormat::WebP);
+        truncated.truncate(20);
+        assert!(decode_artwork(&truncated).is_none());
+        assert!(decode_artwork(b"RIFF\x10\x00\x00\x00WEBPVP8 \x00\x00\x00\x00").is_none());
+    }
+
+    #[test]
     fn hostile_artwork_bytes_are_refused() {
         assert!(decode_artwork(&[]).is_none());
         assert!(decode_artwork(b"not an image at all").is_none());

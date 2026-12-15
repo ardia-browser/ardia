@@ -265,10 +265,11 @@ mod platform {
 mod platform {
     use image::RgbaImage;
 
-    const DECODED: [image::ImageFormat; 3] = [
+    const DECODED: [image::ImageFormat; 4] = [
         image::ImageFormat::Png,
         image::ImageFormat::Jpeg,
         image::ImageFormat::Gif,
+        image::ImageFormat::WebP,
     ];
 
     pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {
@@ -306,6 +307,38 @@ mod tests {
         assert_eq!(jpeg.dimensions(), (32, 32));
         let bmp = thumbnail(&encoded(100, 50, image::ImageFormat::Bmp), 20).expect("decoded");
         assert_eq!(bmp.dimensions(), (20, 10));
+        let webp = thumbnail(&encoded(1000, 250, image::ImageFormat::WebP), 64).expect("decoded");
+        assert_eq!(webp.width().max(webp.height()), 64);
+        let small_webp =
+            thumbnail(&encoded(24, 12, image::ImageFormat::WebP), 64).expect("decoded");
+        assert_eq!(small_webp.dimensions(), (24, 12));
+        assert_eq!(small_webp.get_pixel(3, 3).0[3], 255);
+    }
+
+    #[test]
+    fn webp_decodes_and_enforces_limits_through_image_crate() {
+        let allowed = [image::ImageFormat::WebP];
+        let small = through_crate(&encoded(24, 12, image::ImageFormat::WebP), 64, &allowed)
+            .expect("small webp decoded");
+        assert_eq!(small.dimensions(), (24, 12));
+        assert_eq!(small.get_pixel(3, 3).0[3], 255);
+        let wide = through_crate(&encoded(1000, 250, image::ImageFormat::WebP), 64, &allowed)
+            .expect("wide webp resized");
+        assert_eq!(wide.dimensions(), (64, 16));
+        let huge = encoded(MAX_SOURCE_SIDE + 1, 1, image::ImageFormat::WebP);
+        assert!(through_crate(&huge, 64, &allowed).is_none());
+        assert!(thumbnail(&huge, 64).is_none());
+        let valid = encoded(64, 64, image::ImageFormat::WebP);
+        assert!(through_crate(&valid[..valid.len().min(20)], 64, &allowed).is_none());
+        assert!(
+            through_crate(
+                b"RIFF\x10\x00\x00\x00WEBPVP8 \x00\x00\x00\x00",
+                64,
+                &allowed
+            )
+            .is_none()
+        );
+        assert!(thumbnail(b"RIFF\x10\x00\x00\x00WEBPVP8 \x00\x00\x00\x00", 64).is_none());
     }
 
     #[test]

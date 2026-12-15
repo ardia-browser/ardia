@@ -28,6 +28,7 @@
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/component_loader.h"
+#include "chrome/browser/image_fetcher/image_decoder_impl.h"
 #include "chrome/browser/preloading/preloading_prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -52,6 +53,10 @@
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "third_party/blink/public/common/mime_util/mime_util.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/gfx/image/image.h"
 #include "url/gurl.h"
 
 namespace ardia::desktop {
@@ -580,6 +585,7 @@ void FinishDesktopProfileLoad(
 
 constexpr base::TimeDelta kIconFetchTimeout = base::Seconds(30);
 constexpr uint64_t kMaxIconBytesArg = 1ULL << 40;
+constexpr int kMaxDecodedIconSide = 4096;
 
 constexpr net::NetworkTrafficAnnotationTag kIconFetchTrafficAnnotation =
     net::DefineNetworkTrafficAnnotation("ardia_icon_fetch", R"(
@@ -930,22 +936,29 @@ class DesktopIconFetch : public ProfileObserver {
   static void Start(Profile* profile,
                     const GURL& url,
                     size_t max_bytes,
-                    DesktopProfileOpReply done) {
-    (new DesktopIconFetch(profile, std::move(done)))
-        ->Load(profile, url, max_bytes);
+                    DesktopProfileOpReply done,
+                    base::RepeatingCallback<bool()> is_shutting_down) {
+    (new DesktopIconFetch(profile, max_bytes, std::move(done),
+                          std::move(is_shutting_down)))
+        ->Load(profile, url);
   }
 
   DesktopIconFetch(const DesktopIconFetch&) = delete;
   DesktopIconFetch& operator=(const DesktopIconFetch&) = delete;
-
- private:
-  DesktopIconFetch(Profile* profile, DesktopProfileOpReply done)
-      : done_(std::move(done)) {
-    observation_.Observe(profile);
-  }
   ~DesktopIconFetch() override = default;
 
-  void Load(Profile* profile, const GURL& url, size_t max_bytes) {
+ private:
+  DesktopIconFetch(Profile* profile,
+                   size_t max_bytes,
+                   DesktopProfileOpReply done,
+                   base::RepeatingCallback<bool()> is_shutting_down)
+      : max_bytes_(max_bytes),
+        done_(std::move(done)),
+        is_shutting_down_(std::move(is_shutting_down)) {
+    observation_.Observe(profile);
+  }
+
+  void Load(Profile* profile, const GURL& url) {
     content::StoragePartition* partition = profile->GetDefaultStoragePartition();
     scoped_refptr<network::SharedURLLoaderFactory> factory =
         partition ? partition->GetURLLoaderFactoryForBrowserProcess() : nullptr;
@@ -964,16 +977,25 @@ class DesktopIconFetch : public ProfileObserver {
     loader_->DownloadToString(
         factory.get(),
         base::BindOnce(&DesktopIconFetch::OnLoaded, base::Unretained(this)),
-        max_bytes);
+        max_bytes_);
   }
 
   void OnLoaded(std::optional<std::string> body) {
-    const network::mojom::URLResponseHead* head = loader_->ResponseInfo();
-    const bool ok = loader_->NetError() == net::OK && body && head &&
+    const network::mojom::URLResponseHead* head =
+        loader_ ? loader_->ResponseInfo() : nullptr;
+    const bool ok = !(is_shutting_down_ && is_shutting_down_.Run()) &&
+                    loader_ && loader_->NetError() == net::OK && body && head &&
                     head->headers && head->headers->response_code() == 200 &&
                     IsIconBody(*body, head->mime_type);
+    loader_.reset();
     if (!ok) {
       Finish(NoIconDict());
+      return;
+    }
+    if (IsAvif(*body)) {
+      decoder_.DecodeImage(
+          *body, gfx::Size(), nullptr,
+          base::BindOnce(&DesktopIconFetch::OnDecoded, base::Unretained(this)));
       return;
     }
     base::DictValue result;
@@ -982,11 +1004,45 @@ class DesktopIconFetch : public ProfileObserver {
     Finish(std::move(result));
   }
 
-  void OnProfileWillBeDestroyed(Profile* profile) override {
+  base::DictValue EncodeDecodedAvif(const gfx::Image& image) const {
+    if ((is_shutting_down_ && is_shutting_down_.Run()) || image.IsEmpty()) {
+      return NoIconDict();
+    }
+    const SkBitmap bitmap = image.AsBitmap();
+    if (bitmap.isNull() || bitmap.empty() || bitmap.drawsNothing() ||
+        bitmap.width() <= 0 || bitmap.height() <= 0 ||
+        bitmap.width() > kMaxDecodedIconSide ||
+        bitmap.height() > kMaxDecodedIconSide) {
+      return NoIconDict();
+    }
+    const std::optional<std::vector<uint8_t>> png =
+        gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, false);
+    if (!png || png->empty() || png->size() > max_bytes_) {
+      return NoIconDict();
+    }
+    base::DictValue result;
+    result.Set("bytes", true);
+    result.Set("data", base::Base64Encode(*png));
+    return result;
+  }
+
+  void OnDecoded(const gfx::Image& image) {
+    observation_.Reset();
+    base::DictValue result = EncodeDecodedAvif(image);
+    DesktopProfileOpReply done = std::move(done_);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE,
+                                                                  this);
+    if (done) {
+      std::move(done).Run(std::move(result));
+    }
+  }
+
+  void OnProfileWillBeDestroyed(Profile*) override {
     Finish(NoIconDict());
   }
 
   void Finish(base::DictValue result) {
+    observation_.Reset();
     DesktopProfileOpReply done = std::move(done_);
     delete this;
     if (done) {
@@ -994,8 +1050,11 @@ class DesktopIconFetch : public ProfileObserver {
     }
   }
 
+  const size_t max_bytes_;
   DesktopProfileOpReply done_;
+  base::RepeatingCallback<bool()> is_shutting_down_;
   std::unique_ptr<network::SimpleURLLoader> loader_;
+  ImageDecoderImpl decoder_;
   base::ScopedObservation<Profile, ProfileObserver> observation_{this};
 };
 
@@ -1009,7 +1068,8 @@ void StartDesktopIconFetch(GURL target,
     std::move(done).Run(NoIconDict());
     return;
   }
-  DesktopIconFetch::Start(profile, target, max_bytes, std::move(done));
+  DesktopIconFetch::Start(profile, target, max_bytes, std::move(done),
+                          std::move(is_shutting_down));
 }
 
 }

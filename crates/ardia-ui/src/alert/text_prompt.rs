@@ -171,18 +171,27 @@ pub fn prompt_text(
     cx: &mut App,
     prompt: &TextPrompt,
 ) -> oneshot::Receiver<Option<String>> {
-    let p = super::window_palette(window, cx);
-    let typed = Rc::new(RefCell::new(None));
-    let view = cx.new(|cx| TextPromptView::new(prompt, p, typed.clone(), cx));
-    let chosen = window.prompt_with_view(view, cx);
     let (answer, reply) = oneshot::channel();
-    cx.foreground_executor()
-        .spawn(async move {
-            let confirmed = chosen.await == Ok(CONFIRMED);
-            let _ = answer.send(confirmed.then(|| typed.take()).flatten());
-        })
-        .detach();
+    let prompt = prompt.clone();
+    window.defer(cx, move |window, cx| {
+        let p = super::window_palette(window, cx);
+        let typed = Rc::new(RefCell::new(None));
+        let view = cx.new(|cx| TextPromptView::new(&prompt, p, typed.clone(), cx));
+        let chosen = window.prompt_with_view(view, cx);
+        cx.foreground_executor()
+            .spawn(async move {
+                let confirmed = chosen.await == Ok(CONFIRMED);
+                let _ = answer.send(confirmed.then(|| entered(typed.take())).flatten());
+            })
+            .detach();
+    });
     reply
+}
+
+fn entered(typed: Option<String>) -> Option<String> {
+    typed
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
 }
 
 #[cfg(test)]
@@ -266,5 +275,18 @@ mod tests {
             .expect("confirm button painted");
         cx.simulate_click(confirm.center(), gpui::Modifiers::none());
         assert_eq!(answered(cx, reply), Some(Some("Work".into())));
+    }
+
+    #[gpui::test]
+    fn a_blank_answer_is_no_answer_and_spaces_around_one_are_dropped(cx: &mut TestAppContext) {
+        let (cx, reply) = shown(cx, rename("Work"));
+        cx.simulate_keystrokes("backspace space enter");
+        assert_eq!(answered(cx, reply), Some(None));
+
+        let reply = cx.update(|window, cx| prompt_text(window, cx, &rename("Work")));
+        cx.run_until_parked();
+        cx.simulate_input("  Projects  ");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(answered(cx, reply), Some(Some("Projects".into())));
     }
 }

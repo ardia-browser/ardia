@@ -11,10 +11,15 @@ const SIDEBARS: &[&str] = &["docked", "floating", "hidden"];
 const ADDRESS_BARS: &[&str] = &["toolbar", "sidebar"];
 
 fn ready() -> Option<PendingUpdate> {
-    Some(PendingUpdate {
-        version: "0.2.51 Nightly 2".into(),
-        downloaded: true,
-    })
+    Some(PendingUpdate::ready("0.2.51 Nightly 2"))
+}
+
+fn downloading() -> Option<PendingUpdate> {
+    Some(PendingUpdate::downloading(
+        "0.2.53",
+        38_400_000,
+        Some(91_200_000),
+    ))
 }
 
 fn with_download(browser: &Browser, cx: &mut TestAppContext) {
@@ -181,6 +186,41 @@ fn the_update_button_shows_only_while_an_update_waits(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn clicking_the_update_button_while_downloading_opens_settings_without_installing(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    browser.host.set_pending_update(downloading());
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "update-button").is_some());
+    assert!(browser.bounds(cx, "update-button-progress").is_some());
+    browser.host.take_calls();
+    browser.click(cx, "update-button");
+    let calls = browser.host.calls();
+    assert!(
+        calls.contains(&HostCall::Utility(crate::host::UtilityWindowKind::Settings)),
+        "{calls:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|call| matches!(call, HostCall::Update(crate::host::UpdateCommand::Install))),
+        "{calls:?}"
+    );
+    browser.host.set_pending_update(ready());
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "update-button-progress").is_none());
+    browser.host.take_calls();
+    browser.click(cx, "update-button");
+    assert!(
+        browser
+            .host
+            .calls()
+            .contains(&HostCall::Update(crate::host::UpdateCommand::Install))
+    );
+}
+
+#[gpui::test]
 fn the_update_button_fits_every_layout(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.host.set_pending_update(ready());
@@ -252,36 +292,45 @@ fn the_update_button_shares_a_narrow_sidebar_with_downloads(cx: &mut TestAppCont
             },
         );
     }
-    for address in ADDRESS_BARS {
-        for width in [160.0, 190.0, 240.0] {
-            settings(
-                &browser,
-                cx,
-                SettingsPatch::new()
-                    .set("sidebarWidth", width)
-                    .set("addressBar", *address),
-            );
-            let label = format!("sidebar width={width} address={address}");
-            check(&browser, cx, &label);
-            let button = browser.bounds(cx, "update-button").expect("shown");
-            let sidebar = browser
-                .bounds(cx, "sidebar")
-                .expect("the sidebar is docked");
-            assert!(
-                button.origin.x >= sidebar.origin.x
-                    && button.origin.x + button.size.width <= sidebar.origin.x + sidebar.size.width,
-                "{label}: {button:?} leaves the sidebar {sidebar:?}"
-            );
-            for id in browser.state().profile_order.iter() {
-                let dot = browser
-                    .bounds(cx, Box::leak(format!("profile-dot:{id}").into_boxed_str()))
-                    .expect("every profile shows its dot");
-                assert!(
-                    !overlaps(dot, button)
-                        && dot.origin.x + dot.size.width
-                            <= sidebar.origin.x + sidebar.size.width + px(0.5),
-                    "{label}: the dot {dot:?} runs under {button:?} or out of {sidebar:?}"
+    for update in [
+        downloading(),
+        Some(PendingUpdate::downloading("0.2.53", 0, None)),
+        Some(PendingUpdate::extracting("0.2.53", Some(0.65))),
+        ready(),
+    ] {
+        browser.host.set_pending_update(update.clone());
+        for address in ADDRESS_BARS {
+            for width in [160.0, 190.0, 240.0] {
+                settings(
+                    &browser,
+                    cx,
+                    SettingsPatch::new()
+                        .set("sidebarWidth", width)
+                        .set("addressBar", *address),
                 );
+                let label = format!("sidebar width={width} address={address} update={update:?}");
+                check(&browser, cx, &label);
+                let button = browser.bounds(cx, "update-button").expect("shown");
+                let sidebar = browser
+                    .bounds(cx, "sidebar")
+                    .expect("the sidebar is docked");
+                assert!(
+                    button.origin.x >= sidebar.origin.x
+                        && button.origin.x + button.size.width
+                            <= sidebar.origin.x + sidebar.size.width,
+                    "{label}: {button:?} leaves the sidebar {sidebar:?}"
+                );
+                for id in browser.state().profile_order.iter() {
+                    let dot = browser
+                        .bounds(cx, Box::leak(format!("profile-dot:{id}").into_boxed_str()))
+                        .expect("every profile shows its dot");
+                    assert!(
+                        !overlaps(dot, button)
+                            && dot.origin.x + dot.size.width
+                                <= sidebar.origin.x + sidebar.size.width + px(0.5),
+                        "{label}: the dot {dot:?} runs under {button:?} or out of {sidebar:?}"
+                    );
+                }
             }
         }
     }

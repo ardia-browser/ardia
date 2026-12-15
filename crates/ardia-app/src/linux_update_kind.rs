@@ -442,10 +442,9 @@ pub(crate) fn finish_install(
                     background: attached.background,
                 })
             });
-            crate::updater::set_pending(Some(PendingUpdate {
-                version: crate::updater::display_version(&version),
-                downloaded: true,
-            }));
+            crate::updater::set_pending(Some(PendingUpdate::ready(
+                crate::updater::display_version(&version),
+            )));
             log::info!("[updater] Ardia {version} is installed; relaunching into it");
             quit_to_relaunch();
         }
@@ -463,10 +462,9 @@ pub(crate) fn finish_install(
             if crate::linux_updates::discards_download(&installed) || reason == "missing" {
                 backend.forget_ready();
                 if channel == crate::updater::current_channel() {
-                    crate::updater::set_pending(Some(PendingUpdate {
-                        version: crate::updater::display_version(&version),
-                        downloaded: false,
-                    }));
+                    crate::updater::set_pending(Some(PendingUpdate::available(
+                        crate::updater::display_version(&version),
+                    )));
                 }
             }
             show(install_failed(

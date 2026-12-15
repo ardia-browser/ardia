@@ -755,6 +755,16 @@ pub fn download(
     offer: &Offer,
     folder: &Path,
 ) -> Result<Ready, Failure> {
+    download_with_progress(transport, feed, offer, folder, &mut |_, _| {})
+}
+
+pub fn download_with_progress(
+    transport: &dyn Transport,
+    feed: &Feed,
+    offer: &Offer,
+    folder: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Ready, Failure> {
     let io = |error: std::io::Error| Failure::Download(error.to_string());
     std::fs::create_dir_all(folder).map_err(io)?;
     let path = installer_path(folder, offer);
@@ -781,6 +791,7 @@ pub fn download(
         &offer.sha256,
         &partial,
         &path,
+        progress,
     )?;
     prune_installers(folder, &path);
     Ok(Ready {
@@ -796,6 +807,7 @@ pub fn fetch_signed_file(
     bytes: u64,
     sha256: &[u8; SHA256_BYTES],
     file: &mut File,
+    progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), Failure> {
     let mut hasher = Sha256::new();
     let mut written: u64 = 0;
@@ -812,7 +824,9 @@ pub fn fetch_signed_file(
                 return Err(std::io::Error::other("larger than the signed size"));
             }
             hasher.update(chunk);
-            file.write_all(chunk)
+            file.write_all(chunk)?;
+            progress(written, bytes);
+            Ok(())
         },
     );
     match status {
@@ -883,14 +897,43 @@ pub fn run_session(
     channel: UpdateChannel,
     fetch_installer: bool,
 ) -> Session {
+    run_session_with_progress(
+        transport,
+        feed,
+        install,
+        downloads,
+        channel,
+        fetch_installer,
+        &mut |_, _, _| {},
+    )
+}
+
+pub fn run_session_with_progress(
+    transport: &dyn Transport,
+    feed: &Feed,
+    install: &Install,
+    downloads: &Path,
+    channel: UpdateChannel,
+    fetch_installer: bool,
+    progress: &mut dyn FnMut(&Offer, u64, u64),
+) -> Session {
     match check(transport, feed, install, channel) {
         Err(failure) => Session::Failed(failure),
         Ok(Checked::UpToDate) => Session::UpToDate,
         Ok(Checked::Offer(offer)) if !fetch_installer => Session::Found(offer),
-        Ok(Checked::Offer(offer)) => match download(transport, feed, &offer, downloads) {
-            Ok(ready) => Session::Ready(ready),
-            Err(failure) => Session::Failed(failure),
-        },
+        Ok(Checked::Offer(offer)) => {
+            progress(&offer, 0, offer.bytes);
+            match download_with_progress(
+                transport,
+                feed,
+                &offer,
+                downloads,
+                &mut |received, total| progress(&offer, received, total),
+            ) {
+                Ok(ready) => Session::Ready(ready),
+                Err(failure) => Session::Failed(failure),
+            }
+        }
     }
 }
 
@@ -942,18 +985,29 @@ impl Backend {
         fetch_installer: bool,
         finish: impl FnOnce(Session) + Send + 'static,
     ) -> bool {
+        self.begin_with_progress(channel, fetch_installer, |_, _, _| {}, finish)
+    }
+
+    pub fn begin_with_progress(
+        &self,
+        channel: UpdateChannel,
+        fetch_installer: bool,
+        mut progress: impl FnMut(&Offer, u64, u64) + Send + 'static,
+        finish: impl FnOnce(Session) + Send + 'static,
+    ) -> bool {
         let me = self.clone();
         self.worker.begin(
             "windows-update",
             "couldn't start the Windows update check",
             move || {
-                run_session(
+                run_session_with_progress(
                     &*me.transport,
                     &me.feed,
                     &me.install,
                     &me.downloads,
                     channel,
                     fetch_installer,
+                    &mut progress,
                 )
             },
             move |session, slot| match session {

@@ -323,6 +323,16 @@ pub fn download(
     offer: &Offer,
     root: &Path,
 ) -> Result<Ready, Failure> {
+    download_with_progress(transport, feed, offer, root, &mut |_, _| {})
+}
+
+pub fn download_with_progress(
+    transport: &dyn Transport,
+    feed: &Feed,
+    offer: &Offer,
+    root: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Ready, Failure> {
     let io = |error: std::io::Error| Failure::Download(error.to_string());
     let package = offer.package.ok_or(Failure::Refused(UpdateError::Kind))?;
     let folder = version_folder(root, &offer.version).map_err(io)?;
@@ -343,6 +353,7 @@ pub fn download(
             &package.sha256,
             &partial,
             &path,
+            progress,
         )?;
     }
     prune_entries(root, Some(&folder), true, |name| {
@@ -626,16 +637,49 @@ pub fn run_session(
     channel: UpdateChannel,
     fetch_package: bool,
 ) -> Session {
+    run_session_with_progress(
+        transport,
+        feed,
+        install,
+        installed,
+        downloads,
+        channel,
+        fetch_package,
+        &mut |_, _, _| {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_session_with_progress(
+    transport: &dyn Transport,
+    feed: &Feed,
+    install: &Install,
+    installed: &str,
+    downloads: &Path,
+    channel: UpdateChannel,
+    fetch_package: bool,
+    progress: &mut dyn FnMut(&Offer, u64, u64),
+) -> Session {
     match check(transport, feed, installed, channel, install.package_kind()) {
         Err(failure) => Session::Failed(failure),
         Ok(Checked::UpToDate { newer_than_latest }) => Session::UpToDate { newer_than_latest },
         Ok(Checked::Offer(offer)) if !fetch_package || offer.package.is_none() => {
             Session::Found(offer)
         }
-        Ok(Checked::Offer(offer)) => match download(transport, feed, &offer, downloads) {
-            Ok(ready) => Session::Ready(ready),
-            Err(failure) => Session::Failed(failure),
-        },
+        Ok(Checked::Offer(offer)) => {
+            let total = offer.package.map_or(0, |package| package.size);
+            progress(&offer, 0, total);
+            match download_with_progress(
+                transport,
+                feed,
+                &offer,
+                downloads,
+                &mut |received, total| progress(&offer, received, total),
+            ) {
+                Ok(ready) => Session::Ready(ready),
+                Err(failure) => Session::Failed(failure),
+            }
+        }
     }
 }
 
@@ -705,13 +749,24 @@ impl Backend {
         fetch_package: bool,
         finish: impl FnOnce(Install, Session) + Send + 'static,
     ) -> bool {
+        self.begin_with_progress(channel, installed, fetch_package, |_, _, _| {}, finish)
+    }
+
+    pub fn begin_with_progress(
+        &self,
+        channel: UpdateChannel,
+        installed: String,
+        fetch_package: bool,
+        mut progress: impl FnMut(&Offer, u64, u64) + Send + 'static,
+        finish: impl FnOnce(Install, Session) + Send + 'static,
+    ) -> bool {
         let me = self.clone();
         self.worker.begin(
             "linux-update",
             "couldn't start the Linux update check",
             move || {
                 let install = me.install();
-                let session = run_session(
+                let session = run_session_with_progress(
                     &*me.transport,
                     &me.feed,
                     &install,
@@ -719,6 +774,7 @@ impl Backend {
                     &me.downloads,
                     channel,
                     fetch_package,
+                    &mut progress,
                 );
                 (install, session)
             },

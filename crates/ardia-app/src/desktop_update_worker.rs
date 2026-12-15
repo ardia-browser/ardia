@@ -38,6 +38,7 @@ pub(crate) fn prune_entries(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn download_signed(
     transport: &dyn Transport,
     follows_redirects: bool,
@@ -46,6 +47,7 @@ pub(crate) fn download_signed(
     sha256: &[u8; SHA256_BYTES],
     partial: &Path,
     destination: &Path,
+    progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), Failure> {
     let io = |error: std::io::Error| Failure::Download(error.to_string());
     let mut options = OpenOptions::new();
@@ -56,7 +58,15 @@ pub(crate) fn download_signed(
         options.mode(0o600);
     }
     let mut file = options.open(partial).map_err(io)?;
-    let finished = fetch_signed_file(transport, follows_redirects, url, bytes, sha256, &mut file);
+    let finished = fetch_signed_file(
+        transport,
+        follows_redirects,
+        url,
+        bytes,
+        sha256,
+        &mut file,
+        progress,
+    );
     drop(file);
     if let Err(failure) = finished.and_then(|()| std::fs::rename(partial, destination).map_err(io))
     {

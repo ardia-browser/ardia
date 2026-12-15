@@ -11,7 +11,7 @@ use base64::Engine as _;
 use serde_json::Value;
 
 use super::{
-    PendingUpdate, SwitchEvent, current_channel, display_version, note_later, set_pending,
+    SwitchEvent, current_channel, display_version, note_later, notify_updates, set_pending,
     settle_now,
 };
 use crate::coordinator::AppCoordinator;
@@ -19,6 +19,10 @@ use crate::coordinator::AppCoordinator;
 use crate::linux_update_kind as kind;
 #[cfg(target_os = "linux")]
 use crate::linux_updates as updates;
+pub(crate) use crate::updater_progress::later_on;
+use crate::updater_progress::{
+    desktop_progress_reporter, note_desktop_failed, note_desktop_ready, note_desktop_up_to_date,
+};
 #[cfg(windows)]
 use crate::windows_updates as updates;
 use crate::windows_updates::Prefs;
@@ -255,45 +259,17 @@ pub fn set_default_integer(key: &str, value: i64) {
 }
 
 pub fn show_not_set_up() {}
-
 pub fn retry_after(after: Duration) {
     later(after, super::retry_switch);
 }
-
 pub fn later(after: Duration, job: impl FnOnce() + Send + 'static) {
     later_on(&attached_coordinator(), after, job);
 }
-
-pub(crate) fn later_on(
-    coordinator: &Weak<AppCoordinator>,
-    after: Duration,
-    job: impl FnOnce() + Send + 'static,
-) -> bool {
-    match coordinator.upgrade() {
-        Some(coordinator) => {
-            coordinator.later_under("updater", crate::counted::token(), after, move |_| job())
-        }
-        None => {
-            log::debug!("[updater] no app to run an update step on");
-            false
-        }
-    }
-}
-
 pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
+    crate::updater_progress::now_secs()
 }
-
-pub fn read_feed(
-    build: String,
-    channel: UpdateChannel,
-    generation: u64,
-    _feed: String,
-    _allowed: Vec<String>,
-) {
-    super::staged_checked(build, channel, generation, Ok(None))
+pub fn read_feed(b: String, c: UpdateChannel, g: u64, _f: String, _a: Vec<String>) {
+    super::staged_checked(b, c, g, Ok(None))
 }
 
 fn drop_offer() {
@@ -334,10 +310,10 @@ fn remember_offer(
     kind::set_found(channel, install, offer.clone());
     #[cfg(windows)]
     OFFERED.with(|offered| offered.set(Some((channel, offer.build))));
-    set_pending(Some(PendingUpdate {
-        version: shown.clone(),
+    set_pending(Some(crate::updater_progress::pending_offer(
+        shown.clone(),
         downloaded,
-    }));
+    )));
     note_later(SwitchEvent::Found(shown));
 }
 
@@ -363,16 +339,12 @@ pub(crate) fn deliver(
         #[cfg(target_os = "linux")]
         Session::UpToDate { newer_than_latest } => {
             drop_offer();
-            note_later(SwitchEvent::NotFound { newer_than_latest });
-            note_later(SwitchEvent::Finished { failed: false });
+            note_desktop_up_to_date(newer_than_latest);
         }
         #[cfg(windows)]
         Session::UpToDate => {
             drop_offer();
-            note_later(SwitchEvent::NotFound {
-                newer_than_latest: false,
-            });
-            note_later(SwitchEvent::Finished { failed: false });
+            note_desktop_up_to_date(false);
         }
         Session::Found(offer) => {
             #[cfg(target_os = "linux")]
@@ -407,26 +379,21 @@ pub(crate) fn deliver(
             remember_offer(channel, install, &ready.offer, true);
             #[cfg(windows)]
             remember_offer(channel, &ready.offer, true);
-            note_later(SwitchEvent::Finished { failed: false });
+            note_desktop_ready(channel, &ready.offer.version);
             if install_after {
                 install_ready(backend, ready, channel);
             }
         }
-        Session::Failed(failure) => {
-            ardia_telemetry::counts::count(if failure.downloading() {
-                LABELS.2
-            } else {
-                LABELS.3
-            });
-            log::warn!(
-                "[updater] the {} update check failed: {}",
-                LABELS.0,
-                failure.describe()
-            );
-            note_later(SwitchEvent::Finished { failed: true });
-        }
+        Session::Failed(failure) => note_desktop_failed(
+            LABELS.0,
+            LABELS.2,
+            LABELS.3,
+            failure.downloading(),
+            failure.describe(),
+        ),
     }
     settle_now();
+    notify_updates();
 }
 
 fn install_ready(backend: &Backend, ready: Ready, channel: UpdateChannel) {
@@ -575,8 +542,7 @@ impl Sparkle {
 
     pub fn check(&self) {
         drop_offer_from_another_channel(current_channel());
-        note_later(SwitchEvent::Switched(current_channel()));
-        note_later(SwitchEvent::Started);
+        note_later(SwitchEvent::ManualStarted(current_channel()));
         self.begin(true, false);
     }
 
@@ -593,6 +559,12 @@ impl Sparkle {
     pub fn feed_url(&self) -> Option<String> {
         Some(self.backend.feed_url(current_channel()))
     }
+
+    pub fn has_ready_reply(&self) -> bool {
+        false
+    }
+
+    pub fn dismiss_ready_for_channel_switch(&self, _channel: UpdateChannel) {}
 
     pub fn install(&self) -> bool {
         #[cfg(target_os = "linux")]
@@ -626,14 +598,20 @@ impl Sparkle {
             note_later(SwitchEvent::Finished { failed: false });
             return;
         }
-        let backend = self.backend.clone();
+        let (backend, probe) = (self.backend.clone(), self.backend.clone());
         let coordinator = attached_coordinator();
         let channel = current_channel();
+        let mut report =
+            desktop_progress_reporter(coordinator.clone(), channel, move || probe.busy());
+        let on_progress = move |offer: &updates::Offer, got, total| {
+            report(&offer.version, got, total);
+        };
         #[cfg(target_os = "linux")]
-        let started = self.backend.begin(
+        let started = self.backend.begin_with_progress(
             channel,
             crate::cli::current_app_version(),
             fetch_package,
+            on_progress,
             move |install, session| {
                 finish_check(
                     &coordinator,
@@ -646,9 +624,11 @@ impl Sparkle {
             },
         );
         #[cfg(windows)]
-        let started = self.backend.begin(channel, fetch_package, move |session| {
-            finish_check(&coordinator, backend, channel, session, install_after)
-        });
+        let started =
+            self.backend
+                .begin_with_progress(channel, fetch_package, on_progress, move |session| {
+                    finish_check(&coordinator, backend, channel, session, install_after)
+                });
         if started {
             ardia_telemetry::counts::count(LABELS.4);
         } else if self.backend.busy() {

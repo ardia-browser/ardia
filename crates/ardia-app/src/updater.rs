@@ -1,11 +1,18 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
-use ardia_ui::host::{PendingUpdate, SwitchPhase, UpdateChannel, UpdaterReport, UpdaterState};
+use ardia_ui::host::{PendingUpdate, UpdateChannel, UpdateStage, UpdaterState};
 
 use crate::update_cadence::{
     self, Cadence, InstallStamp, LaunchCheck, Plan, Schedule, StagedVerdict,
 };
+#[cfg(test)]
+use crate::updater_progress::{DownloadThrottle, ExtractThrottle, PROGRESS_MIN_BYTES};
+pub use crate::updater_progress::{
+    SWITCH_RETRY_EVERY, SWITCH_RETRY_LIMIT, SwitchCheck, SwitchEvent, SwitchRetry, SwitchStep,
+};
+#[cfg(test)]
+use ardia_ui::host::SwitchPhase;
 
 pub const CHANNEL_DEFAULTS_KEY: &str = "ACUpdateChannel";
 pub const INSTALLED_DEFAULTS_KEY: &str = "ACUpdateInstalledAt";
@@ -18,15 +25,6 @@ pub const FIRST_TICK_AFTER: Duration = Duration::from_secs(10);
 pub const SPARKLE_START_DELAY: Duration = Duration::from_secs(3);
 pub const BUSY_RETRY_AFTER: Duration = Duration::from_secs(60);
 pub const NOT_SET_UP_TITLE: &str = "Updates aren't set up for this build";
-pub const SWITCH_RETRY_EVERY: Duration = Duration::from_secs(1);
-pub const SWITCH_RETRY_LIMIT: u32 = 1800;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwitchStep {
-    Start,
-    Waiting,
-    Idle,
-}
 
 static RETRIES_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -38,144 +36,6 @@ pub fn stop_retries() {
 
 pub fn retries_stopped() -> bool {
     RETRIES_STOPPED.load(std::sync::atomic::Ordering::Acquire)
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SwitchRetry {
-    scheduled: bool,
-    retries: u32,
-}
-
-impl SwitchRetry {
-    pub fn next(&mut self, step: SwitchStep, stopped: bool) -> Option<Duration> {
-        if step != SwitchStep::Waiting {
-            self.retries = 0;
-            return None;
-        }
-        if stopped || self.scheduled || self.retries >= SWITCH_RETRY_LIMIT {
-            return None;
-        }
-        self.retries += 1;
-        self.scheduled = true;
-        Some(SWITCH_RETRY_EVERY)
-    }
-
-    pub fn fired(&mut self) {
-        self.scheduled = false;
-    }
-
-    pub fn gave_up(&self) -> bool {
-        self.retries >= SWITCH_RETRY_LIMIT
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SwitchCheck {
-    phase: Option<SwitchPhase>,
-    channel: Option<UpdateChannel>,
-    version: Option<String>,
-    user_asked: bool,
-    resume: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SwitchEvent {
-    Switched(UpdateChannel),
-    Started,
-    Found(String),
-    NotFound { newer_than_latest: bool },
-    Finished { failed: bool },
-    ManualCheck,
-}
-
-impl SwitchCheck {
-    pub fn pending(&self) -> bool {
-        matches!(
-            self.phase,
-            Some(SwitchPhase::Waiting | SwitchPhase::Checking)
-        )
-    }
-
-    pub fn user_asked(&self) -> bool {
-        self.user_asked
-    }
-
-    pub fn take_resume(&mut self) -> bool {
-        std::mem::take(&mut self.resume) && self.phase == Some(SwitchPhase::Waiting)
-    }
-
-    pub fn waiting(&self) -> bool {
-        self.phase == Some(SwitchPhase::Waiting)
-    }
-
-    pub fn starts_now(&mut self, sparkle_busy: bool) -> bool {
-        let resumed = self.take_resume();
-        (resumed || self.waiting()) && !sparkle_busy
-    }
-
-    pub fn step(&mut self, sparkle_busy: bool) -> SwitchStep {
-        if self.starts_now(sparkle_busy) {
-            SwitchStep::Start
-        } else if self.waiting() {
-            SwitchStep::Waiting
-        } else {
-            SwitchStep::Idle
-        }
-    }
-
-    pub fn handle(&mut self, event: SwitchEvent) {
-        match event {
-            SwitchEvent::Switched(channel) => {
-                *self = SwitchCheck {
-                    phase: Some(SwitchPhase::Waiting),
-                    channel: Some(channel),
-                    ..SwitchCheck::default()
-                };
-            }
-            SwitchEvent::Started => {
-                if self.phase == Some(SwitchPhase::Waiting) {
-                    self.phase = Some(SwitchPhase::Checking);
-                }
-            }
-            SwitchEvent::Found(version) => {
-                if self.phase == Some(SwitchPhase::Checking) {
-                    self.phase = Some(SwitchPhase::Found);
-                    self.version = Some(version);
-                }
-            }
-            SwitchEvent::NotFound { newer_than_latest } => {
-                if self.phase == Some(SwitchPhase::Checking) {
-                    self.phase = Some(if newer_than_latest {
-                        SwitchPhase::NewerThanLatest
-                    } else {
-                        SwitchPhase::UpToDate
-                    });
-                }
-            }
-            SwitchEvent::Finished { failed } => {
-                if self.phase == Some(SwitchPhase::Checking) {
-                    self.phase = failed.then_some(SwitchPhase::Failed);
-                } else if self.phase == Some(SwitchPhase::Waiting) {
-                    self.resume = true;
-                }
-            }
-            SwitchEvent::ManualCheck => {
-                if self.pending() {
-                    self.user_asked = true;
-                } else {
-                    *self = SwitchCheck::default();
-                }
-            }
-        }
-    }
-
-    pub fn report(&self) -> Option<UpdaterReport> {
-        Some(UpdaterReport {
-            phase: self.phase?,
-            channel: self.channel?,
-            version: self.version.clone(),
-        })
-    }
 }
 
 pub fn display_version(version: &str) -> String {
@@ -971,10 +831,9 @@ pub fn staged_checked(
             .map(|(_, latest, _)| latest.clone())
     });
     match update_cadence::staged_verdict(&build, latest.as_deref(), dropped_for.as_deref()) {
-        StagedVerdict::Fresh | StagedVerdict::Unknown => set_pending(Some(PendingUpdate {
-            version: staged.shown,
-            downloaded: true,
-        })),
+        StagedVerdict::Fresh | StagedVerdict::Unknown => {
+            set_pending(Some(PendingUpdate::ready(staged.shown)))
+        }
         StagedVerdict::Stale { latest } => drop_staged(&staged, Some(latest)),
     }
 }
@@ -1005,6 +864,36 @@ fn drop_staged(staged: &Staged, latest: Option<String>) {
         .with(|action| *action.borrow_mut() = Some((staged.build.clone(), StagedAction::Drop)));
     set_pending(None);
     answer_soon();
+}
+
+pub fn record_staged_ready(build: &str, shown: &str, channel: Option<&str>) {
+    clear_skip_sent(Some(build));
+    DROP_FAILURES.with(|failures| failures.set(0));
+    if !build.is_empty() {
+        STAGED.with(|slot| {
+            *slot.borrow_mut() = Some(Staged {
+                build: build.to_owned(),
+                shown: shown.to_owned(),
+                channel: channel.map(str::to_owned),
+            })
+        });
+    }
+    set_pending(Some(PendingUpdate::ready(shown)));
+}
+
+#[cfg(target_os = "macos")]
+fn clear_staged_for_skip(build: String) {
+    STAGED.with(|staged| *staged.borrow_mut() = None);
+    STAGED_ACTION.with(|action| *action.borrow_mut() = None);
+    if !build.is_empty() {
+        mark_skip_sent(build);
+    }
+    set_pending(None);
+}
+
+#[cfg(target_os = "macos")]
+fn note_installing_build(build: String) {
+    INSTALLING.with(|installing| *installing.borrow_mut() = Some(build));
 }
 
 pub fn staged_skipped_by_user(build: Option<String>) {
@@ -1053,10 +942,7 @@ fn apply_test_pending_update(isolated: bool) {
             .ok()
             .filter(|version| !version.is_empty())
     {
-        set_pending(Some(PendingUpdate {
-            version: display_version(&version),
-            downloaded: true,
-        }));
+        set_pending(Some(PendingUpdate::ready(display_version(&version))));
     }
 }
 
@@ -1131,29 +1017,46 @@ fn count_shown(next: Option<&PendingUpdate>) {
     }
 }
 
+pub fn notify_updates() {
+    ON_PENDING.with(|slot| {
+        if let Some(listener) = slot.borrow().as_ref() {
+            listener();
+        }
+    });
+}
+
+fn same_stage_kind(a: &UpdateStage, b: &UpdateStage) -> bool {
+    std::mem::discriminant(a) == std::mem::discriminant(b)
+}
+
 pub fn set_pending(next: Option<PendingUpdate>) {
     let before = PENDING.with(|pending| pending.replace(next.clone()));
     if before == next {
         return;
     }
     count_shown(next.as_ref());
-    match &next {
-        Some(update) => log::info!(
-            "[updater] update {} is {}",
-            update.version,
-            if update.downloaded {
-                "ready to install"
-            } else {
-                "available"
-            }
-        ),
-        None => log::info!("[updater] no update is waiting"),
-    }
-    ON_PENDING.with(|slot| {
-        if let Some(listener) = slot.borrow().as_ref() {
-            listener();
+    let log_change = match (&before, &next) {
+        (Some(prev), Some(curr)) => {
+            prev.version != curr.version || !same_stage_kind(&prev.stage, &curr.stage)
         }
-    });
+        _ => true,
+    };
+    if log_change {
+        match &next {
+            Some(update) => log::info!(
+                "[updater] update {} is {}",
+                update.version,
+                match update.stage {
+                    UpdateStage::Available => "available",
+                    UpdateStage::Downloading { .. } => "downloading",
+                    UpdateStage::Extracting { .. } => "extracting",
+                    UpdateStage::Ready => "ready to install",
+                }
+            ),
+            None => log::info!("[updater] no update is waiting"),
+        }
+    }
+    notify_updates();
 }
 
 fn arm_tick(after: Duration) {
@@ -1502,6 +1405,9 @@ impl Updater {
         let Some(pending) = pending_update() else {
             return;
         };
+        if pending.in_progress() {
+            return;
+        }
         ardia_telemetry::counts::count("update_button_clicks");
         if self.sparkle.is_none() {
             return log::info!(
@@ -1528,6 +1434,11 @@ impl Updater {
             }
             None => {
                 if let Some(sparkle) = &self.sparkle {
+                    if sparkle.can_check() {
+                        self.switch
+                            .handle(SwitchEvent::ManualStarted(self.channel()));
+                        notify_updates();
+                    }
                     sparkle.check();
                 }
             }
@@ -1571,6 +1482,7 @@ impl Updater {
     pub fn state(&self) -> UpdaterState {
         let version = platform::short_version().unwrap_or_default();
         let sparkle = self.sparkle.as_ref();
+        let ready_held = sparkle.is_some_and(platform::Sparkle::has_ready_reply);
         UpdaterState {
             configured: self.configured(),
             automatic_checks: sparkle.map_or_else(
@@ -1581,8 +1493,9 @@ impl Updater {
                 || platform::default_bool("SUAutomaticallyUpdate"),
                 platform::Sparkle::automatic_downloads,
             ),
-            can_check: sparkle.is_none_or(platform::Sparkle::can_check),
-            session_in_progress: sparkle.is_some_and(platform::Sparkle::session_in_progress),
+            can_check: sparkle.is_none_or(|sparkle| sparkle.can_check() || ready_held),
+            session_in_progress: sparkle
+                .is_some_and(|sparkle| sparkle.session_in_progress() && !ready_held),
             last_check_ms: sparkle.and_then(platform::Sparkle::last_check_ms),
             display_version: display_version(&version),
             version,
@@ -1612,6 +1525,9 @@ impl Updater {
         }
         CHANNEL.with(|current| current.set(channel));
         platform::channel_switched(channel);
+        if let Some(sparkle) = &self.sparkle {
+            sparkle.dismiss_ready_for_channel_switch(channel);
+        }
         if let Some(staged) = staged() {
             set_pending(None);
             read_feed_for(staged);
@@ -1620,6 +1536,7 @@ impl Updater {
             return;
         };
         self.switch.handle(SwitchEvent::Switched(channel));
+        notify_updates();
         if sparkle.session_in_progress() {
             return;
         }
@@ -1681,11 +1598,44 @@ impl Updater {
         let pending = self.switch.pending();
         self.switch.handle(SwitchEvent::ManualCheck);
         if pending {
+            notify_updates();
             return;
         }
         if let Some(sparkle) = &self.sparkle {
+            if sparkle.has_ready_reply() {
+                if let Some(update) = pending_update() {
+                    self.switch.handle(SwitchEvent::Ready {
+                        channel: self.channel(),
+                        version: Some(update.version),
+                    });
+                }
+                notify_updates();
+                return;
+            }
+            if sparkle.can_check() {
+                self.switch
+                    .handle(SwitchEvent::ManualStarted(self.channel()));
+                notify_updates();
+            }
             sparkle.check();
         }
+    }
+}
+
+pub fn check_for_updates_from_menu(coordinator: &crate::coordinator::AppCoordinator) {
+    let (scratch, background) = (
+        coordinator.config().scratch,
+        coordinator.config().background,
+    );
+    let configured = with(scratch, background, |updater| {
+        let configured = updater.configured();
+        updater.check_now();
+        configured
+    });
+    if configured && !background {
+        coordinator.effect(crate::coordinator::ShellEffect::OpenSettings(Some(
+            ardia_ui::settings::SettingsDestination::pane(ardia_ui::settings::rows::Pane::General),
+        )));
     }
 }
 
@@ -1697,646 +1647,12 @@ pub fn allowed_channels(channel: UpdateChannel) -> &'static [&'static str] {
 }
 
 #[cfg(target_os = "macos")]
-mod platform {
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, Sel};
-    use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
-    use objc2_foundation::{NSError, NSSet, NSString};
+#[path = "updater_mac.rs"]
+pub(crate) mod platform;
 
-    use super::{
-        PendingUpdate, StagedAnswer, SwitchEvent, allowed_channels, answer_for_staged,
-        current_channel, display_version, note_later, pending_update, set_pending,
-    };
-
-    pub const STAGE_INSTALLING: isize = 2;
-    pub const CHOICE_SKIP: isize = 0;
-    pub const CHOICE_INSTALL: isize = 1;
-    pub const CHOICE_DISMISS: isize = 2;
-
-    pub fn attach(_coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>) {}
-    pub fn held_update_dropped() {}
-    pub fn remember_install_failure(_build: u64) {}
-    pub fn after_launch(_coordinator: &crate::coordinator::AppCoordinator) {}
-    pub fn flush_settings(_wait_at_most: std::time::Duration) {}
-    pub fn channel_switched(_channel: super::UpdateChannel) {}
-
-    pub fn retry_after(after: std::time::Duration) {
-        crate::counted::main_queue::later_under(
-            crate::counted::token(),
-            after,
-            super::retry_switch,
-        );
-    }
-
-    pub fn later(after: std::time::Duration, job: impl FnOnce() + Send + 'static) {
-        crate::counted::main_queue::later_under(crate::counted::token(), after, job);
-    }
-
-    pub fn now_secs() -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs() as i64)
-    }
-
-    pub fn read_feed(
-        build: String,
-        channel: super::UpdateChannel,
-        generation: u64,
-        feed: String,
-        allowed: Vec<String>,
-    ) {
-        let os = crate::telemetry::os_version().unwrap_or_default();
-        let current = info_string("CFBundleVersion").unwrap_or_default();
-        let failed = build.clone();
-        let started =
-            crate::counted::thread_under("update-feed", crate::counted::token(), move || {
-                let names: Vec<&str> = allowed.iter().map(String::as_str).collect();
-                let outcome = crate::net::shared()
-                    .and_then(|transport| transport.send("GET", &feed, &[], None).ok())
-                    .filter(|reply| reply.ok())
-                    .ok_or(())
-                    .and_then(|reply| {
-                        crate::update_cadence::feed_read(&reply.text(), &names, &os, &current)
-                            .map_err(drop)
-                    });
-                later(std::time::Duration::ZERO, move || {
-                    super::staged_checked(build, channel, generation, outcome)
-                });
-            });
-        if let Err(problem) = started {
-            log::warn!("[updater] couldn't read the update feed: {problem}");
-            super::staged_checked(failed, channel, generation, Err(()));
-        }
-    }
-
-    pub const SKIP_KEYS: [&str; 3] = [
-        "SUSkippedVersion",
-        "SUSkippedMajorVersion",
-        "SUSkippedMajorSubreleaseVersion",
-    ];
-
-    fn default_object(key: &str) -> Option<Retained<AnyObject>> {
-        let defaults = defaults()?;
-        let key = NSString::from_str(key);
-        unsafe { msg_send![&*defaults, objectForKey: &*key] }
-    }
-
-    fn set_default_object(key: &str, value: Option<&AnyObject>) {
-        let Some(defaults) = defaults() else {
-            return;
-        };
-        let key = NSString::from_str(key);
-        match value {
-            Some(value) => {
-                let _: () = unsafe { msg_send![&*defaults, setObject: value, forKey: &*key] };
-            }
-            None => {
-                let _: () = unsafe { msg_send![&*defaults, removeObjectForKey: &*key] };
-            }
-        }
-    }
-
-    fn skip_keeping_skips(reply: &block2::Block<dyn Fn(isize)>) {
-        let saved: Vec<Option<Retained<AnyObject>>> =
-            SKIP_KEYS.iter().map(|key| default_object(key)).collect();
-        reply.call((CHOICE_SKIP,));
-        let restore = RestoreSkips(saved);
-        later(std::time::Duration::ZERO, move || restore.apply());
-    }
-
-    struct RestoreSkips(Vec<Option<Retained<AnyObject>>>);
-
-    unsafe impl Send for RestoreSkips {}
-
-    impl RestoreSkips {
-        fn apply(self) {
-            for (key, value) in SKIP_KEYS.iter().zip(self.0) {
-                set_default_object(key, value.as_deref());
-            }
-        }
-    }
-
-    fn item_channel(item: &AnyObject) -> Option<String> {
-        let channel: Option<Retained<NSString>> = unsafe { msg_send![item, channel] };
-        channel
-            .map(|channel| channel.to_string())
-            .filter(|channel| !channel.is_empty())
-    }
-
-    fn item_build(item: &AnyObject) -> String {
-        let build: Option<Retained<NSString>> = unsafe { msg_send![item, versionString] };
-        build.map(|build| build.to_string()).unwrap_or_default()
-    }
-
-    fn item_version(item: &AnyObject) -> String {
-        let shown: Option<Retained<NSString>> = unsafe { msg_send![item, displayVersionString] };
-        shown
-            .map(|version| display_version(&version.to_string()))
-            .unwrap_or_default()
-    }
-
-    pub fn set_default_integer(key: &str, value: i64) {
-        let Some(defaults) = defaults() else {
-            return;
-        };
-        let key = NSString::from_str(key);
-        let _: () = unsafe { msg_send![&*defaults, setInteger: value as isize, forKey: &*key] };
-    }
-
-    fn defaults() -> Option<Retained<AnyObject>> {
-        unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
-    }
-
-    pub fn short_version() -> Option<String> {
-        info_string("CFBundleShortVersionString")
-    }
-
-    pub fn build_channel() -> super::UpdateChannel {
-        match info_string(super::CHANNEL_DEFAULTS_KEY).as_deref() {
-            Some("nightly") => super::UpdateChannel::Nightly,
-            _ => super::UpdateChannel::Stable,
-        }
-    }
-
-    pub fn info_string_peek(key: &str) -> Option<String> {
-        info_string(key)
-    }
-
-    pub fn info_string(key: &str) -> Option<String> {
-        let bundle: Option<Retained<AnyObject>> =
-            unsafe { msg_send![class!(NSBundle), mainBundle] };
-        let bundle = bundle?;
-        let key = NSString::from_str(key);
-        let value: Option<Retained<AnyObject>> =
-            unsafe { msg_send![&*bundle, objectForInfoDictionaryKey: &*key] };
-        let value = value?;
-        let is_string: bool = unsafe { msg_send![&*value, isKindOfClass: class!(NSString)] };
-        if !is_string {
-            return None;
-        }
-        let text: Retained<NSString> = unsafe { Retained::cast_unchecked(value) };
-        Some(text.to_string()).filter(|text| !text.is_empty())
-    }
-
-    pub fn default_string(key: &str) -> Option<String> {
-        let defaults = defaults()?;
-        let key = NSString::from_str(key);
-        let value: Option<Retained<NSString>> =
-            unsafe { msg_send![&*defaults, stringForKey: &*key] };
-        value.map(|value| value.to_string())
-    }
-
-    pub fn set_default_string(key: &str, value: &str) {
-        let Some(defaults) = defaults() else {
-            return;
-        };
-        let key = NSString::from_str(key);
-        let value = NSString::from_str(value);
-        let _: () = unsafe { msg_send![&*defaults, setObject: &*value, forKey: &*key] };
-    }
-
-    pub fn default_bool(key: &str) -> bool {
-        let Some(defaults) = defaults() else {
-            return false;
-        };
-        let key = NSString::from_str(key);
-        let on: Bool = unsafe { msg_send![&*defaults, boolForKey: &*key] };
-        on.as_bool()
-    }
-
-    pub fn set_default_bool(key: &str, on: bool) {
-        let Some(defaults) = defaults() else {
-            return;
-        };
-        let key = NSString::from_str(key);
-        let _: () = unsafe { msg_send![&*defaults, setBool: Bool::new(on), forKey: &*key] };
-    }
-
-    pub fn show_not_set_up() {
-        let alert: Option<Retained<AnyObject>> = unsafe { msg_send![class!(NSAlert), new] };
-        let Some(alert) = alert else {
-            return;
-        };
-        let name: Retained<NSString> = unsafe {
-            let info: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
-            msg_send![&*info, processName]
-        };
-        let title = NSString::from_str(super::NOT_SET_UP_TITLE);
-        let detail = NSString::from_str(&format!(
-            "This copy of {name} doesn't have an update feed, so it can't check for new versions. Get newer versions from wherever you got this one."
-        ));
-        let ok = NSString::from_str("OK");
-        unsafe {
-            let _: () = msg_send![&*alert, setMessageText: &*title];
-            let _: () = msg_send![&*alert, setInformativeText: &*detail];
-            let _: Option<Retained<AnyObject>> = msg_send![&*alert, addButtonWithTitle: &*ok];
-            let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
-            let key: Option<Retained<AnyObject>> = msg_send![&*app, keyWindow];
-            let sheet: Option<Retained<AnyObject>> = match &key {
-                Some(window) => msg_send![&**window, attachedSheet],
-                None => None,
-            };
-            match (key, sheet) {
-                (Some(window), None) => {
-                    let _: () = msg_send![&*alert, beginSheetModalForWindow: &*window, completionHandler: std::ptr::null::<AnyObject>()];
-                }
-                _ => {
-                    let _: isize = msg_send![&*alert, runModal];
-                }
-            }
-        }
-    }
-
-    define_class!(
-        #[unsafe(super(NSObject))]
-        #[name = "ArdiaGpuiUpdaterDelegate"]
-        struct UpdaterDelegate;
-
-        impl UpdaterDelegate {
-            #[unsafe(method_id(allowedChannelsForUpdater:))]
-            fn allowed(&self, _updater: &AnyObject) -> Retained<NSSet<NSString>> {
-                let channel = current_channel();
-                let names: Vec<Retained<NSString>> = allowed_channels(channel)
-                    .iter()
-                    .map(|name| NSString::from_str(name))
-                    .collect();
-                NSSet::from_retained_slice(&names)
-            }
-
-            #[unsafe(method_id(feedURLStringForUpdater:))]
-            fn feed_override(&self, _updater: &AnyObject) -> Option<Retained<NSString>> {
-                super::Updater::feed_override().map(|feed| NSString::from_str(&feed))
-            }
-
-            #[unsafe(method(updater:didFindValidUpdate:))]
-            fn found(&self, _updater: &AnyObject, item: &AnyObject) {
-                if !super::on_channel(item_channel(item).as_deref(), current_channel()) {
-                    return;
-                }
-                let shown: Option<Retained<NSString>> = unsafe { msg_send![item, displayVersionString] };
-                let version = shown.map(|v| display_version(&v.to_string())).unwrap_or_default();
-                note_later(SwitchEvent::Found(version));
-            }
-
-            #[unsafe(method(updaterDidNotFindUpdate:error:))]
-            fn not_found(&self, _updater: &AnyObject, error: &NSError) {
-                if pending_update().is_some_and(|pending| !pending.downloaded) {
-                    set_pending(None);
-                }
-                let reason_key = NSString::from_str("SPUNoUpdateFoundReason");
-                let info = error.userInfo();
-                let reason: Option<Retained<AnyObject>> = info.objectForKey(&reason_key);
-                let code: i32 = reason
-                    .map(|number| unsafe { msg_send![&*number, intValue] })
-                    .unwrap_or(0);
-                note_later(SwitchEvent::NotFound { newer_than_latest: code == 2 });
-            }
-
-            #[unsafe(method(updater:willInstallUpdateOnQuit:immediateInstallationBlock:))]
-            fn install_on_quit(
-                &self,
-                _updater: &AnyObject,
-                item: &AnyObject,
-                _install: &block2::Block<dyn Fn()>,
-            ) -> Bool {
-                let build = item_build(item);
-                crate::update_prewarm::start(&build);
-                super::on_staged(&build, &item_version(item), item_channel(item).as_deref());
-                Bool::NO
-            }
-
-            #[unsafe(method(updater:didFinishUpdateCycleForUpdateCheck:error:))]
-            fn finished(&self, _updater: &AnyObject, _check: isize, error: Option<&NSError>) {
-                let failed = error.is_some_and(|error| {
-                    !(error.domain().to_string() == "SUSparkleErrorDomain" && error.code() == 1001)
-                });
-                note_later(SwitchEvent::Finished { failed });
-                super::settle_now();
-            }
-        }
-    );
-
-    struct SendChoiceReply(block2::RcBlock<dyn Fn(isize)>);
-
-    unsafe impl Send for SendChoiceReply {}
-
-    impl SendChoiceReply {
-        fn call(&self, choice: isize) {
-            self.0.call((choice,));
-        }
-
-        fn skip_keeping_skips(&self) {
-            skip_keeping_skips(&self.0);
-        }
-
-        fn answer_install(&self, outcome: crate::update_prewarm::InstallOutcome) {
-            match outcome {
-                crate::update_prewarm::InstallOutcome::Proceed => self.call(CHOICE_INSTALL),
-                crate::update_prewarm::InstallOutcome::Reject => self.skip_keeping_skips(),
-            }
-        }
-    }
-
-    pub struct DriverIvars {
-        standard: Retained<AnyObject>,
-        shown_build: std::cell::RefCell<Option<String>>,
-        pending_install: crate::update_prewarm::PendingInstall,
-    }
-
-    define_class!(
-        #[unsafe(super(NSObject))]
-        #[name = "ArdiaGpuiUserDriver"]
-        #[ivars = DriverIvars]
-        struct QuietDriver;
-
-        impl QuietDriver {
-            #[unsafe(method(respondsToSelector:))]
-            fn responds(&self, selector: Sel) -> Bool {
-                let own: Bool = unsafe { msg_send![super(self), respondsToSelector: selector] };
-                let standard: Bool =
-                    unsafe { msg_send![&*self.ivars().standard, respondsToSelector: selector] };
-                Bool::new(own.as_bool() || standard.as_bool())
-            }
-
-            #[unsafe(method_id(forwardingTargetForSelector:))]
-            fn forward(&self, selector: Sel) -> Option<Retained<AnyObject>> {
-                let standard: Bool =
-                    unsafe { msg_send![&*self.ivars().standard, respondsToSelector: selector] };
-                standard.as_bool().then(|| self.ivars().standard.clone())
-            }
-
-            #[unsafe(method(showUpdateFoundWithAppcastItem:state:reply:))]
-            fn found(&self, item: &AnyObject, state: &AnyObject, reply: &block2::Block<dyn Fn(isize)>) {
-                let stage: isize = unsafe { msg_send![state, stage] };
-                let user: Bool = unsafe { msg_send![state, userInitiated] };
-                let channel = item_channel(item);
-                let build = item_build(item);
-                *self.ivars().shown_build.borrow_mut() = (!build.is_empty()).then(|| build.clone());
-                if stage != STAGE_INSTALLING
-                    && !super::on_channel(channel.as_deref(), current_channel())
-                {
-                    if user.as_bool() {
-                        note_later(SwitchEvent::Switched(current_channel()));
-                    }
-                    self.ivars().pending_install.clear();
-                    crate::update_prewarm::reject();
-                    return skip_keeping_skips(reply);
-                }
-                if stage == STAGE_INSTALLING {
-                    match answer_for_staged(&build, &item_version(item), channel.as_deref(), user.as_bool()) {
-                        StagedAnswer::Skip => {
-                            self.ivars().pending_install.clear();
-                            crate::update_prewarm::reject();
-                            return skip_keeping_skips(reply);
-                        }
-                        StagedAnswer::Install => {
-                            let reply = SendChoiceReply(reply.copy());
-                            let hold =
-                                crate::update_prewarm::before_install(&build, move |outcome| {
-                                    reply.answer_install(outcome);
-                                });
-                            self.ivars().pending_install.replace(Some(hold));
-                            return;
-                        }
-                        StagedAnswer::Keep => {
-                            crate::update_prewarm::warm(&build);
-                            return reply.call((CHOICE_DISMISS,));
-                        }
-                        StagedAnswer::Ask => {
-                            crate::update_prewarm::warm_for_prompt(&build);
-                        }
-                    }
-                } else if !user.as_bool() {
-                    if pending_update().is_none_or(|pending| !pending.downloaded) {
-                        set_pending(Some(PendingUpdate {
-                            version: item_version(item),
-                            downloaded: false,
-                        }));
-                    }
-                    return reply.call((CHOICE_DISMISS,));
-                }
-                let installing_build = (stage == STAGE_INSTALLING).then_some(build);
-                let pending_install = self.ivars().pending_install.clone();
-                let reply = reply.copy();
-                let carried = crate::counted::carried();
-                let watched = block2::RcBlock::new(move |choice: isize| {
-                    let _counting = carried.enter();
-                    if choice == CHOICE_SKIP {
-                        pending_install.clear();
-                        crate::update_prewarm::reject();
-                        let build = installing_build.clone();
-                        later(std::time::Duration::ZERO, move || {
-                            super::staged_skipped_by_user(build)
-                        });
-                        reply.call((choice,));
-                        return;
-                    }
-                    if choice == CHOICE_INSTALL
-                        && let Some(build) = installing_build.as_deref()
-                    {
-                        let reply = SendChoiceReply(reply.clone());
-                        let hold = crate::update_prewarm::before_install(build, move |outcome| {
-                            reply.answer_install(outcome);
-                        });
-                        pending_install.replace(Some(hold));
-                        return;
-                    }
-                    reply.call((choice,));
-                });
-                let _: () = unsafe {
-                    msg_send![&*self.ivars().standard, showUpdateFoundWithAppcastItem: item, state: state, reply: &*watched]
-                };
-            }
-
-            #[unsafe(method(showReadyToInstallAndRelaunch:))]
-            fn ready_to_install(&self, reply: &block2::Block<dyn Fn(isize)>) {
-                let build = self
-                    .ivars()
-                    .shown_build
-                    .borrow()
-                    .clone()
-                    .or_else(|| super::staged().map(|staged| staged.build))
-                    .filter(|build| !build.is_empty());
-                if let Some(build) = build.as_deref() {
-                    crate::update_prewarm::warm_for_prompt(build);
-                }
-                let pending_install = self.ivars().pending_install.clone();
-                let reply = reply.copy();
-                let carried = crate::counted::carried();
-                let watched = block2::RcBlock::new(move |choice: isize| {
-                    let _counting = carried.enter();
-                    if choice == CHOICE_INSTALL
-                        && let Some(build) = build.as_deref()
-                    {
-                        let reply = SendChoiceReply(reply.clone());
-                        let hold = crate::update_prewarm::before_install(build, move |outcome| {
-                            reply.answer_install(outcome);
-                        });
-                        pending_install.replace(Some(hold));
-                        return;
-                    }
-                    if choice == CHOICE_SKIP {
-                        pending_install.clear();
-                        crate::update_prewarm::reject();
-                    }
-                    reply.call((choice,));
-                });
-                let _: () = unsafe {
-                    msg_send![&*self.ivars().standard, showReadyToInstallAndRelaunch: &*watched]
-                };
-            }
-
-            #[unsafe(method(dismissUpdateInstallation))]
-            fn dismiss_installation(&self) {
-                self.ivars().pending_install.clear();
-                *self.ivars().shown_build.borrow_mut() = None;
-                let _: () = unsafe { msg_send![&*self.ivars().standard, dismissUpdateInstallation] };
-            }
-        }
-    );
-
-    impl QuietDriver {
-        fn new(standard: Retained<AnyObject>) -> Retained<QuietDriver> {
-            let this = QuietDriver::alloc().set_ivars(DriverIvars {
-                standard,
-                shown_build: std::cell::RefCell::new(None),
-                pending_install: crate::update_prewarm::PendingInstall::default(),
-            });
-            unsafe { msg_send![super(this), init] }
-        }
-    }
-
-    pub struct Sparkle {
-        updater: Retained<AnyObject>,
-        _standard: Retained<AnyObject>,
-        _driver: Retained<QuietDriver>,
-        _delegate: Retained<UpdaterDelegate>,
-    }
-
-    impl Sparkle {
-        fn framework_classes() -> Option<(Retained<AnyObject>, &'static AnyClass, &'static AnyClass)>
-        {
-            let bundle: Option<Retained<AnyObject>> =
-                unsafe { msg_send![class!(NSBundle), mainBundle] };
-            let bundle = bundle?;
-            let frameworks: Option<Retained<NSString>> =
-                unsafe { msg_send![&*bundle, privateFrameworksPath] };
-            let path = NSString::from_str(&format!("{}/Sparkle.framework", frameworks?));
-            let sparkle: Option<Retained<AnyObject>> =
-                unsafe { msg_send![class!(NSBundle), bundleWithPath: &*path] };
-            let sparkle = sparkle?;
-            let loaded: Bool = unsafe { msg_send![&*sparkle, load] };
-            if !loaded.as_bool() {
-                return None;
-            }
-            let standard_class = AnyClass::get(c"SPUStandardUserDriver")?;
-            let updater_class = AnyClass::get(c"SPUUpdater")?;
-            Some((bundle, standard_class, updater_class))
-        }
-
-        pub fn available() -> bool {
-            Self::framework_classes().is_some()
-        }
-
-        pub fn start() -> Option<Sparkle> {
-            let (bundle, standard_class, updater_class) = Self::framework_classes()?;
-            let delegate: Retained<UpdaterDelegate> =
-                unsafe { msg_send![UpdaterDelegate::alloc(), init] };
-            let standard: Option<Retained<AnyObject>> = unsafe {
-                let made: *mut AnyObject = msg_send![standard_class, alloc];
-                Retained::from_raw(
-                    msg_send![made, initWithHostBundle: &*bundle, delegate: &*delegate],
-                )
-            };
-            let standard = standard?;
-            let driver = QuietDriver::new(standard.clone());
-            if let Some(protocol) = objc2::runtime::AnyProtocol::get(c"SPUUserDriver") {
-                let class: *const AnyClass = <QuietDriver as objc2::ClassType>::class();
-                unsafe { objc2::ffi::class_addProtocol(class.cast_mut(), protocol) };
-            }
-            let updater: Option<Retained<AnyObject>> = unsafe {
-                let made: *mut AnyObject = msg_send![updater_class, alloc];
-                Retained::from_raw(msg_send![
-                    made,
-                    initWithHostBundle: &*bundle,
-                    applicationBundle: &*bundle,
-                    userDriver: &*driver,
-                    delegate: &*delegate
-                ])
-            };
-            let updater = updater?;
-            let mut error: *mut NSError = std::ptr::null_mut();
-            let started: Bool = unsafe { msg_send![&*updater, startUpdater: &mut error] };
-            if !started.as_bool() {
-                let reason = unsafe { error.as_ref() }
-                    .map(|error| error.localizedDescription().to_string())
-                    .unwrap_or_default();
-                log::warn!("[updater] Sparkle didn't start: {reason}");
-                return None;
-            }
-            Some(Sparkle {
-                updater,
-                _standard: standard,
-                _driver: driver,
-                _delegate: delegate,
-            })
-        }
-
-        pub fn automatic_checks(&self) -> bool {
-            let on: Bool = unsafe { msg_send![&*self.updater, automaticallyChecksForUpdates] };
-            on.as_bool()
-        }
-
-        pub fn automatic_downloads(&self) -> bool {
-            let on: Bool = unsafe { msg_send![&*self.updater, automaticallyDownloadsUpdates] };
-            on.as_bool()
-        }
-
-        pub fn set_automatic(&self, on: bool) {
-            unsafe {
-                let _: () =
-                    msg_send![&*self.updater, setAutomaticallyChecksForUpdates: Bool::new(on)];
-                let _: () =
-                    msg_send![&*self.updater, setAutomaticallyDownloadsUpdates: Bool::new(on)];
-            }
-        }
-
-        pub fn can_check(&self) -> bool {
-            let on: Bool = unsafe { msg_send![&*self.updater, canCheckForUpdates] };
-            on.as_bool()
-        }
-
-        pub fn session_in_progress(&self) -> bool {
-            let on: Bool = unsafe { msg_send![&*self.updater, sessionInProgress] };
-            on.as_bool()
-        }
-
-        pub fn last_check_ms(&self) -> Option<f64> {
-            let date: Option<Retained<AnyObject>> =
-                unsafe { msg_send![&*self.updater, lastUpdateCheckDate] };
-            let seconds: f64 = unsafe { msg_send![&*date?, timeIntervalSince1970] };
-            Some(seconds * 1000.0)
-        }
-
-        pub fn check(&self) {
-            let _: () = unsafe { msg_send![&*self.updater, checkForUpdates] };
-        }
-
-        pub fn check_in_background(&self) {
-            let _: () = unsafe { msg_send![&*self.updater, checkForUpdatesInBackground] };
-        }
-
-        pub fn feed_url(&self) -> Option<String> {
-            let url: Option<Retained<AnyObject>> = unsafe { msg_send![&*self.updater, feedURL] };
-            let text: Option<Retained<NSString>> = unsafe { msg_send![&*url?, absoluteString] };
-            text.map(|text| text.to_string())
-        }
-
-        pub fn install(&self) -> bool {
-            false
-        }
-    }
-}
+#[cfg(target_os = "macos")]
+#[path = "updater_mac_driver.rs"]
+pub(crate) mod driver;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "updater_desktop.rs"]
@@ -2422,6 +1738,10 @@ mod platform {
         pub fn feed_url(&self) -> Option<String> {
             None
         }
+        pub fn has_ready_reply(&self) -> bool {
+            false
+        }
+        pub fn dismiss_ready_for_channel_switch(&self, _channel: super::UpdateChannel) {}
         pub fn install(&self) -> bool {
             false
         }
@@ -2502,10 +1822,7 @@ mod tests {
     }
 
     fn ready(ver: &str) -> PendingUpdate {
-        PendingUpdate {
-            version: ver.into(),
-            downloaded: true,
-        }
+        PendingUpdate::ready(ver)
     }
 
     #[test]
@@ -2617,8 +1934,7 @@ mod tests {
         ] {
             assert_eq!(on_channel(tag, ch), exp);
         }
-        let mut found = ready("0.2.51");
-        found.downloaded = false;
+        let found = PendingUpdate::available("0.2.51");
         for (prev, next, exp) in [
             (None, Some(found.clone()), true),
             (Some("0.2.51"), Some(ready("0.2.51")), false),
@@ -2875,18 +2191,12 @@ mod tests {
         platform::deliver(&backend, NIGHTLY, Session::Found(offer), false);
         assert_eq!(
             pending_update(),
-            Some(PendingUpdate {
-                version: "0.2.51 Nightly 4".to_owned(),
-                downloaded: false,
-            })
+            Some(PendingUpdate::available("0.2.51 Nightly 4"))
         );
         platform::deliver(&backend, NIGHTLY, Session::Ready(ready.clone()), false);
         assert_eq!(
             pending_update(),
-            Some(PendingUpdate {
-                version: "0.2.51 Nightly 4".to_owned(),
-                downloaded: true,
-            })
+            Some(PendingUpdate::ready("0.2.51 Nightly 4"))
         );
         platform::deliver(&backend, NIGHTLY, Session::UpToDate, false);
         assert_eq!(pending_update(), None);
@@ -2948,10 +2258,7 @@ mod tests {
         platform::held_for_quit(&backend, NIGHTLY, 7400, Err(Failure::Checksum));
         assert_eq!(
             pending_update(),
-            Some(PendingUpdate {
-                version: "0.2.51 Nightly 5".to_owned(),
-                downloaded: true,
-            }),
+            Some(PendingUpdate::ready("0.2.51 Nightly 5")),
             "a failed install of an older build keeps the newer offer another check made meanwhile"
         );
         platform::held_for_quit(&backend, NIGHTLY, 7500, Err(Failure::Checksum));
@@ -3022,5 +2329,181 @@ mod tests {
         assert_eq!(state.channel, channel_of_version(&version));
         assert_eq!(Updater::build_channel(), channel_of_version(&version));
         assert!(!state.configured);
+    }
+
+    #[test]
+    fn download_and_extract_throttles_emit_smoothly_without_frame_spam() {
+        let start = std::time::Instant::now();
+        let mut dl = DownloadThrottle::default();
+        assert_eq!(
+            dl.set_expected(Some(10_000_000), start),
+            (0, Some(10_000_000))
+        );
+        assert_eq!(dl.add_bytes(10_000, start + Duration::from_millis(5)), None);
+        assert_eq!(
+            dl.add_bytes(90_000, start + Duration::from_millis(10)),
+            Some((100_000, Some(10_000_000)))
+        );
+        assert_eq!(
+            dl.add_bytes(10_000, start + Duration::from_millis(20)),
+            None
+        );
+        assert_eq!(
+            dl.add_bytes(10_000, start + Duration::from_millis(120)),
+            Some((120_000, Some(10_000_000)))
+        );
+        assert_eq!(
+            dl.add_bytes(9_880_000, start + Duration::from_millis(125)),
+            Some((10_000_000, Some(10_000_000)))
+        );
+
+        let mut unknown = DownloadThrottle::default();
+        assert_eq!(unknown.add_bytes(1_024, start), Some((1_024, None)));
+        assert_eq!(
+            unknown.add_bytes(1_024, start + Duration::from_millis(10)),
+            None
+        );
+        assert_eq!(
+            unknown.add_bytes(PROGRESS_MIN_BYTES, start + Duration::from_millis(15)),
+            Some((2_048 + PROGRESS_MIN_BYTES, None))
+        );
+
+        let mut ex = ExtractThrottle::default();
+        assert_eq!(ex.record(f64::NAN, start), None);
+        assert_eq!(ex.record(0.0, start), Some(0.0));
+        assert_eq!(ex.record(0.002, start + Duration::from_millis(5)), None);
+        assert_eq!(
+            ex.record(0.02, start + Duration::from_millis(10)),
+            Some(0.02)
+        );
+        assert_eq!(ex.record(1.4, start + Duration::from_millis(15)), Some(1.0));
+    }
+
+    #[test]
+    fn manual_check_tracks_full_lifecycle_in_switch_check() {
+        let mut check = SwitchCheck::default();
+        check.handle(E::ManualStarted(STABLE));
+        assert_eq!(phase(&check), Some(P::Checking));
+        assert!(check.user_asked());
+        check.handle(E::Found("0.2.53".into()));
+        assert_eq!(phase(&check), Some(P::Found));
+        check.handle(E::Downloading {
+            channel: STABLE,
+            version: Some("0.2.53".into()),
+        });
+        assert_eq!(phase(&check), Some(P::Downloading));
+        check.handle(E::Installing {
+            channel: STABLE,
+            version: Some("0.2.53".into()),
+        });
+        assert_eq!(phase(&check), Some(P::Installing));
+        check.handle(E::Ready {
+            channel: STABLE,
+            version: Some("0.2.53".into()),
+        });
+        assert_eq!(phase(&check), Some(P::Ready));
+        assert_eq!(check.report().unwrap().version.as_deref(), Some("0.2.53"));
+
+        let mut failed = SwitchCheck::default();
+        failed.handle(E::ManualStarted(STABLE));
+        failed.handle(E::Downloading {
+            channel: STABLE,
+            version: Some("0.2.53".into()),
+        });
+        failed.handle(E::Finished { failed: true });
+        assert_eq!(phase(&failed), Some(P::Failed));
+
+        let mut up_to_date = SwitchCheck::default();
+        up_to_date.handle(E::ManualStarted(NIGHTLY));
+        up_to_date.handle(E::NotFound {
+            newer_than_latest: false,
+        });
+        assert_eq!(phase(&up_to_date), Some(P::UpToDate));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn quiet_driver_streams_progress_and_installs_ready_reply_without_sparkle_modal() {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, NSObject};
+        use objc2::{AnyThread, DefinedClass, msg_send};
+
+        reset();
+        let _clean = CleanState;
+        NOTED.with(|noted| noted.borrow_mut().clear());
+        CHANNEL.with(|channel| channel.set(STABLE));
+
+        let dummy_standard: Retained<AnyObject> =
+            unsafe { Retained::cast_unchecked(msg_send![NSObject::alloc(), init]) };
+        let driver = driver::QuietDriver::new(dummy_standard);
+
+        let cancel = block2::RcBlock::new(|| {});
+        unsafe {
+            let _: () = msg_send![&*driver, showUserInitiatedUpdateCheckWithCancellation: &*cancel];
+        }
+        assert!(NOTED.with(|noted| noted.borrow().contains(&E::ManualStarted(STABLE))));
+
+        *driver.ivars().shown_version.borrow_mut() = Some("0.2.53".into());
+        *driver.ivars().shown_build.borrow_mut() = Some("9999".into());
+        unsafe {
+            let _: () = msg_send![&*driver, showDownloadInitiatedWithCancellation: &*cancel];
+            let _: () =
+                msg_send![&*driver, showDownloadDidReceiveExpectedContentLength: 10_000_000u64];
+            let _: () = msg_send![&*driver, showDownloadDidReceiveDataOfLength: 4_200_000u64];
+        }
+        assert_eq!(
+            pending_update(),
+            Some(PendingUpdate::downloading(
+                "0.2.53",
+                4_200_000,
+                Some(10_000_000)
+            ))
+        );
+
+        unsafe {
+            let _: () = msg_send![&*driver, showDownloadDidStartExtractingUpdate];
+        }
+        assert_eq!(
+            pending_update(),
+            Some(PendingUpdate::extracting("0.2.53", None))
+        );
+        unsafe {
+            let _: () = msg_send![&*driver, showExtractionReceivedProgress: 0.65f64];
+        }
+        assert_eq!(
+            pending_update(),
+            Some(PendingUpdate::extracting("0.2.53", Some(0.65)))
+        );
+
+        let choice = std::sync::Arc::new(std::sync::atomic::AtomicIsize::new(-1));
+        let chosen = choice.clone();
+        let reply = block2::RcBlock::new(move |answer: isize| {
+            chosen.store(answer, std::sync::atomic::Ordering::SeqCst);
+        });
+        unsafe {
+            let _: () = msg_send![&*driver, showReadyToInstallAndRelaunch: &*reply];
+        }
+        assert_eq!(pending_update(), Some(PendingUpdate::ready("0.2.53")));
+        assert!(driver.ivars().ready_reply.borrow().is_some());
+        assert_eq!(choice.load(std::sync::atomic::Ordering::SeqCst), -1);
+
+        let ready = driver
+            .ivars()
+            .ready_reply
+            .borrow_mut()
+            .take()
+            .expect("ready reply held");
+        ready.reply.call(platform::CHOICE_INSTALL);
+        assert_eq!(
+            choice.load(std::sync::atomic::Ordering::SeqCst),
+            platform::CHOICE_INSTALL
+        );
+
+        set_pending(Some(PendingUpdate::downloading("0.2.53", 50, Some(100))));
+        unsafe {
+            let _: () = msg_send![&*driver, dismissUpdateInstallation];
+        }
+        assert_eq!(pending_update(), None);
+        NOTED.with(|noted| noted.borrow_mut().clear());
     }
 }

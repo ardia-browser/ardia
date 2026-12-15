@@ -11,6 +11,14 @@ class SearchMorphTest {
     private val pill = Rect(200f, 2200f, 880f, 2296f)
 
     @Test
+    fun switchingToIncognitoKeepsOnlyLocalRowsForTheCurrentQuery() {
+        val results = SearchRows("exam", listOf("local"), listOf("local", "remote"))
+        assertEquals(listOf("local", "remote"), results.shown("exam", incognito = false))
+        assertEquals(listOf("local"), results.shown("exam", incognito = true))
+        assertEquals(emptyList<String>(), results.shown("example", incognito = false))
+    }
+
+    @Test
     fun morphStartsOnTheAnchorAndLandsOnTheField() {
         val lead = SearchMorph.leadFrame(pill, field)
         assertEquals(pill, lead)

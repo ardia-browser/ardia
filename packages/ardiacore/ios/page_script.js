@@ -2224,9 +2224,20 @@
   const bandAt = (x, width, page, pinnedOnly, sampled) => {
     const layers = [];
     let translucentPinned = false;
-    let underPicture = false;
+    let underPicture = "";
     for (const el of document.elementsFromPoint(x, BAND_PROBE_Y)) {
-      if (el === document.body || el === document.documentElement) break;
+      if (el === document.body || el === document.documentElement) {
+        for (const root of layers.length ? [] : [document.body, document.documentElement]) {
+          const rs = getComputedStyle(root);
+          const rc = parse(rs.backgroundColor);
+          if (rc && rc.a > 0) break;
+          if (rs.backgroundImage && rs.backgroundImage !== "none") {
+            underPicture = rs.backgroundImage;
+            break;
+          }
+        }
+        break;
+      }
       if (!isBand(el, width)) continue;
       const cs = getComputedStyle(el);
       const opacity = +cs.opacity;
@@ -2237,7 +2248,8 @@
       const picture = !painted && (replaced || (!!cs.backgroundImage && cs.backgroundImage !== "none"));
       if (!painted && !picture) continue;
       if (picture) {
-        underPicture = !layers.length;
+        if (!layers.length) underPicture = (replaced && (el.currentSrc || el.src)) || (cs.backgroundImage !== "none" && cs.backgroundImage) || el.localName;
+        sampled.add(el);
         break;
       }
       const a = c.a * (opacity >= 0 && opacity < 1 ? opacity : 1);
@@ -2262,11 +2274,11 @@
     let winner = null;
     let most = 0;
     let translucentPinned = false;
-    let pictures = 0;
+    const pictures = [];
     for (const x of xs) {
       const sample = bandAt(x, width, page, scrolled, sampled);
       if (sample.translucentPinned) translucentPinned = true;
-      if (sample.picture) pictures++;
+      if (sample.picture) pictures.push(sample.picture);
       const key = hex(sample.color);
       const count = (votes.get(key) || 0) + 1;
       votes.set(key, count);
@@ -2283,7 +2295,8 @@
     }
     const root = hex(page);
     const color = (votes.get(root) || 0) >= most ? root : winner;
-    return { color, root, translucentPinned, picture: !scrolled && color === root && pictures * 2 > xs.length };
+    const picture = !scrolled && color === root && pictures.length * 2 > xs.length ? [...new Set(pictures)].join(" ") : "";
+    return { color, root, translucentPinned, picture };
   };
   let lastTheme;
   let hasTranslucentPinned = false;
@@ -2294,10 +2307,10 @@
     const { color, root, translucentPinned, picture } = bandColor();
     hasTranslucentPinned = translucentPinned;
     const source = color === root ? "background" : "header";
-    const key = color + source + (picture ? "picture" : "");
+    const key = color + source + picture;
     if (key === lastTheme) return;
     lastTheme = key;
-    send("theme", picture ? { color, source, picture } : { color, source });
+    send("theme", picture ? { color, source, picture: true } : { color, source });
   });
   let themeQueued = false;
   let pageThemeQueued = false;

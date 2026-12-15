@@ -1691,10 +1691,13 @@ test("a picture or gradient at the top shows the page background and asks for it
   const page = bandPage({ page: "rgb(26, 32, 129)" });
   const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
   assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true }, "the app reads the hero's pixels, as Dia does; until then the page shows through");
-  const sent = page.themes().length;
+  let sent = page.themes().length;
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent, "the same picture isn't reported twice");
   hero._style = { ...hero._style, backgroundImage: "linear-gradient(90deg, rgb(255, 107, 107), rgb(78, 205, 196))" };
   assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
-  assert.equal(page.themes().length, sent, "the same report isn't sent twice");
+  assert.equal(page.themes().length, sent + 1, "a new picture is reported again, so the app reads its pixels again");
+  sent = page.themes().length;
   page.band({ height: 64, background: "rgb(46, 125, 50)", image: "url(logo.svg)", front: true });
   assert.deepEqual(page.resample(), { color: "#2E7D32", source: "header" });
   page.band({ height: 500, tag: "video", front: true });
@@ -1702,14 +1705,43 @@ test("a picture or gradient at the top shows the page background and asks for it
   assert.deepEqual(page.scrollTo(300), { color: "#1A2081", source: "background" }, "once scrolled the page shows, as in Dia");
 });
 
-test("a picture under only one probe, or under a painted band, asks for no pixels", () => {
+test("a picture under two of the four probes, or under a painted band, asks for no pixels, and under three it does", () => {
   const page = bandPage({ page: "rgb(26, 32, 129)" });
   page.band({ width: 500, height: 500, image: "url(https://cdn.example/side.webp)" });
-  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background" });
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background" }, "x = 0 and 320 are under it, x = 640 and 960 are not: a tie");
+  const three = bandPage({ page: "rgb(26, 32, 129)" });
+  three.band({ width: 750, height: 500, image: "url(https://cdn.example/wide.webp)" });
+  assert.deepEqual(three.fresh(), { color: "#1A2081", source: "background", picture: true });
   const painted = bandPage({ page: "rgb(26, 32, 129)" });
   painted.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
   painted.band({ height: 64, background: "rgba(0, 0, 0, 0.5)", front: true });
   assert.deepEqual(painted.fresh(), { color: "#0D1041", source: "header" });
+});
+
+test("a gradient on a transparent body asks for its pixels like one on a child, and a painted body doesn't", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  page.env.document.body._style = { backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "linear-gradient(rgb(3, 4, 31), rgb(26, 32, 129))" };
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  const painted = bandPage({ page: "rgb(26, 32, 129)" });
+  painted.env.document.body._style = { backgroundColor: "rgb(26, 32, 129)", backgroundImage: "url(noise.png)" };
+  assert.deepEqual(painted.fresh(), { color: "#1A2081", source: "background" });
+});
+
+test("a picture that covered a header and slides above the viewport shows the header again", () => {
+  const page = bandPage({ page: "rgb(255, 255, 255)" });
+  page.band({ height: 64, background: "rgb(220, 38, 38)" });
+  const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)", front: true });
+  assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background", picture: true });
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#FFFFFF", source: "background", picture: true }, "settled under the hero");
+  hero.getBoundingClientRect = () => ({ left: 0, right: 1280, top: -600, bottom: -100, width: 1280, height: 500 });
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "transform" }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#DC2626", source: "header" });
 });
 
 test("switching scroll direction off and on starts from where the page is", () => {

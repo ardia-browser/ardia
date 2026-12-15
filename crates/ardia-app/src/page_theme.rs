@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ardia_engine::{CaptureFrame, EngineTabId};
 use ardia_state::TabId;
 use ardia_state::actions::{Action, PageUpdate};
@@ -10,7 +12,11 @@ pub(crate) struct PageTheme {
     pub stale: bool,
     pub picture: u64,
     pub picture_shown: bool,
+    pub picture_read: u64,
+    pub reported: Option<RgbaColor>,
 }
+
+const SHOWN_PICTURE_DELAY: Duration = Duration::from_millis(150);
 
 const PROBE_Y_POINTS: f64 = 1.0;
 const UNIFORM_SPREAD: u8 = 8;
@@ -71,6 +77,7 @@ impl AppCoordinator {
             let theme = &mut bridge.runtime_mut(&state_tab).engine.theme;
             theme.picture = theme.picture.wrapping_add(1);
             theme.picture_shown = picture;
+            theme.reported = color;
             theme.picture
         };
         if picture {
@@ -100,16 +107,44 @@ impl AppCoordinator {
         let Some(engine_tab) = engine_tab else {
             return;
         };
-        let shown = self
+        let generation = {
+            let mut bridge = self.bridge.lock();
+            let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
+                return;
+            };
+            let theme = &mut runtime.engine.theme;
+            if !theme.picture_shown {
+                return;
+            }
+            theme.picture = theme.picture.wrapping_add(1);
+            theme.picture
+        };
+        self.read_picture_theme(tab.clone(), engine_tab, generation);
+    }
+
+    pub(crate) fn read_picture_theme_when_shown(&self, tab: &TabId) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let unread = self
             .bridge
             .lock()
             .tab_runtime
             .get(tab)
-            .filter(|runtime| runtime.engine.theme.picture_shown)
-            .map(|runtime| runtime.engine.theme.picture);
-        if let Some(generation) = shown {
-            self.read_picture_theme(tab.clone(), engine_tab, generation);
+            .is_some_and(|runtime| {
+                let theme = &runtime.engine.theme;
+                theme.picture_shown && theme.picture_read != theme.picture
+            });
+        if !unread {
+            return;
         }
+        let tab = tab.clone();
+        self.later_under(
+            "ardia-picture-theme",
+            crate::counted::token(),
+            SHOWN_PICTURE_DELAY,
+            move |me| me.reread_picture_theme(&tab, me.engine_tab(&tab)),
+        );
     }
 
     fn read_picture_theme(&self, tab: TabId, engine_tab: EngineTabId, generation: u64) {
@@ -124,12 +159,18 @@ impl AppCoordinator {
         self.spawn(async move {
             let frame = reply.await.ok().flatten();
             if let Some(me) = me.upgrade() {
-                me.picture_theme_arrived(&tab, generation, frame);
+                me.picture_theme_arrived(&tab, engine_tab, generation, frame);
             }
         });
     }
 
-    fn picture_theme_arrived(&self, tab: &TabId, generation: u64, frame: Option<CaptureFrame>) {
+    fn picture_theme_arrived(
+        &self,
+        tab: &TabId,
+        engine_tab: EngineTabId,
+        generation: u64,
+        frame: Option<CaptureFrame>,
+    ) {
         let Some(frame) = frame else {
             return;
         };
@@ -137,21 +178,23 @@ impl AppCoordinator {
         if let Some(engine) = self.engine() {
             engine.release_capture(frame.frame);
         }
-        let current = self
-            .bridge
-            .lock()
-            .tab_runtime
-            .get(tab)
-            .is_some_and(|runtime| {
-                runtime.engine.theme.picture_shown && runtime.engine.theme.picture == generation
-            });
-        let Some(color) = color.filter(|_| current) else {
-            return;
+        let shown = {
+            let mut bridge = self.bridge.lock();
+            let bound = bridge.tabs.by_left(tab) == Some(&engine_tab);
+            let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
+                return;
+            };
+            let theme = &mut runtime.engine.theme;
+            if !bound || !theme.picture_shown || theme.picture != generation {
+                return;
+            }
+            theme.picture_read = generation;
+            color.or(theme.reported)
         };
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),
             update: PageUpdate {
-                theme_color: Some(Some(color)),
+                theme_color: Some(shown),
                 ..PageUpdate::default()
             },
         });

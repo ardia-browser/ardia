@@ -20,9 +20,11 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -74,16 +76,21 @@ internal enum class SettingsPane(val title: String) {
 
 private class RootEntry(val pane: SettingsPane, val tint: SettingsBadgeTint, val vector: ImageVector?)
 
-internal fun MutableList<SettingsPane>.selectCategory(category: SettingsPane) {
-    if (size == 2 && last() == category) return
+internal fun MutableList<SettingsPane>.selectCategory(category: SettingsPane): Boolean {
+    if (size == 2 && last() == category) return false
     subList(1, size).clear()
     add(category)
+    return true
 }
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun SettingsScreen(browser: Browser) {
     val stack = rememberSaveable { mutableStateListOf(SettingsPane.Root) }
+    var shownFilterListId by rememberSaveable { mutableStateOf(FilterListsNav.shownId) }
+    LaunchedEffect(shownFilterListId) {
+        if (shownFilterListId != null) FilterListsNav.shownId = shownFilterListId
+    }
     val sync = (LocalContext.current.applicationContext as? ArdiaRustApp)?.sync?.collectAsState()?.value
     val pop: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) else browser.closeSettings() }
     val push: (SettingsPane) -> Unit = {
@@ -113,6 +120,7 @@ fun SettingsScreen(browser: Browser) {
     val currentSplit by rememberUpdatedState(split)
     val currentSelectedCategory by rememberUpdatedState(selectedCategory)
     val currentSync by rememberUpdatedState(sync)
+    val currentFilterListId by rememberUpdatedState(shownFilterListId)
     BackHandler(enabled = stack.size == 1) { browser.closeSettings() }
     NavDisplay(
         modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer),
@@ -136,9 +144,23 @@ fun SettingsScreen(browser: Browser) {
                 }
                 val hideBack = pane == SettingsPane.Root || (currentSplit && isTopLevelCategory)
                 CompositionLocalProvider(LocalSettingsPaneSide provides side) {
-                    SettingsDestination(pane, browser, currentSync, pop, push, hideBack, currentSelectedCategory) { category ->
-                        stack.selectCategory(category)
-                        NativeTelemetry.countPublic(Counted.SettingsPanesOpened, browser.incognito.value)
+                    SettingsDestination(
+                        pane,
+                        browser,
+                        currentSync,
+                        pop,
+                        push,
+                        hideBack,
+                        currentSelectedCategory,
+                        currentFilterListId,
+                        onOpenFilterList = {
+                            shownFilterListId = it
+                            FilterListsNav.shownId = it
+                        },
+                    ) { category ->
+                        if (stack.selectCategory(category)) {
+                            NativeTelemetry.countPublic(Counted.SettingsPanesOpened, browser.incognito.value)
+                        }
                     }
                 }
             }
@@ -155,6 +177,8 @@ private fun SettingsDestination(
     push: (SettingsPane) -> Unit,
     hideBack: Boolean,
     selectedCategory: SettingsPane?,
+    shownFilterListId: String?,
+    onOpenFilterList: (String) -> Unit,
     select: (SettingsPane) -> Unit,
 ) {
     val isRoot = pane == SettingsPane.Root
@@ -184,12 +208,12 @@ private fun SettingsDestination(
             SettingsPane.FilterLists -> FilterListsPane(
                 browser.blocking,
                 openList = {
-                    FilterListsNav.shownId = it
+                    onOpenFilterList(it)
                     push(SettingsPane.FilterList)
                 },
                 openMyFilters = { push(SettingsPane.MyFilters) },
             )
-            SettingsPane.FilterList -> FilterListPane(browser, FilterListsNav.shownId, done = pop)
+            SettingsPane.FilterList -> FilterListPane(browser, shownFilterListId ?: FilterListsNav.shownId, done = pop)
             SettingsPane.MyFilters -> MyFiltersPane(browser)
             SettingsPane.Experimental -> ExperimentalPane(browser, push)
             SettingsPane.BrowseForMe -> com.ardia.android.reading.BrowseForMeSettingsPane(browser.reading)

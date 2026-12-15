@@ -64,10 +64,10 @@ import Testing
   }
 
   @Test func filterRowsReportStateNotRuleCounts() {
-    #expect(SettingsCopy.filterListValue(FilterListRow(id: "a", title: "A", group: "Ads", isOn: true, rules: 1000)) == StatusLine("On"))
-    #expect(SettingsCopy.filterListValue(FilterListRow(id: "b", title: "B", group: "Ads", isOn: false, rules: 50)) == StatusLine("Off"))
-    #expect(SettingsCopy.filterListValue(FilterListRow(id: "c", title: "C", group: "Ads", isOn: true, status: .failed("Offline"))) == StatusLine("Failed", isWarning: true))
-    #expect(SettingsCopy.filterListValue(FilterListRow(id: "d", title: "D", group: "Ads", isOn: true, status: .updating)) == StatusLine("Updating…"))
+    #expect(SettingsCopy.filterListStatus(FilterListRow(id: "a", title: "A", group: "Ads", isOn: true, rules: 1000)) == nil)
+    #expect(SettingsCopy.filterListStatus(FilterListRow(id: "b", title: "B", group: "Ads", isOn: false, rules: 50)) == nil)
+    #expect(SettingsCopy.filterListStatus(FilterListRow(id: "c", title: "C", group: "Ads", isOn: true, status: .failed("Offline"))) == StatusLine("Couldn’t Update", isWarning: true))
+    #expect(SettingsCopy.filterListStatus(FilterListRow(id: "d", title: "D", group: "Ads", isOn: true, status: .updating)) == StatusLine("Updating…"))
     #expect(SettingsCopy.trustedValue([]) == "None")
     #expect(SettingsCopy.trustedValue(["a.com", "b.com"]) == "2")
     #expect(SettingsCopy.myFiltersValue("! comment\n||ads.example.com^\n\nexample.com##.x") == "2")

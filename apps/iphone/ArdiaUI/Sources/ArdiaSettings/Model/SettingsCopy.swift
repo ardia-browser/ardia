@@ -43,11 +43,11 @@ nonisolated public enum SettingsCopy {
   public static let passwordsFillFooter = String(localized: "Asks for Face ID or your passcode. Off in Incognito.")
   public static let offerToSaveFooter = String(localized: "Saved passwords sync to your Mac.")
 
-  public static func filterListValue(_ list: FilterListRow) -> StatusLine {
+  public static func filterListStatus(_ list: FilterListRow) -> StatusLine? {
     switch list.status {
     case .updating: StatusLine(String(localized: "Updating…"))
-    case .failed: StatusLine(String(localized: "Failed"), isWarning: true)
-    case .ready: StatusLine(list.isOn ? String(localized: "On") : String(localized: "Off"))
+    case .failed: StatusLine(String(localized: "Couldn’t Update"), isWarning: true)
+    case .ready: nil
     }
   }
 

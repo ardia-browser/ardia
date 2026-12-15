@@ -368,7 +368,7 @@ struct StyleThumb: View {
 struct AppearancePreview: View {
   let look: SpaceLook
   let clarity: GlassClarity
-  var trailingSymbol = "chevron.left"
+  var trailingSymbol = "plus"
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 

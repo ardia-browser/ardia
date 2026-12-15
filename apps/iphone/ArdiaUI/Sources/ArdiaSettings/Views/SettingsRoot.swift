@@ -105,7 +105,7 @@ struct SettingsPageView: View {
     case .appIcon: AppIconPage(services: services)
     case .theme: ThemePage(services: services)
     case .siteSettings: SiteSettingsRootPage(services: services)
-    case .filterLists: FilterListsPage(services: services)
+    case .filterLists: FilterListsPage(services: services, path: $path)
     case .filterList(let id): FilterListPage(services: services, id: id)
     case .trustedSites: TrustedSitesPage(services: services)
     case .myFilters: MyFiltersPage(services: services)

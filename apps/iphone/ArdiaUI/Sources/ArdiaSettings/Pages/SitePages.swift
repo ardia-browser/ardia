@@ -179,6 +179,7 @@ struct SiteSettingsRootPage: View {
 
 struct FilterListsPage: View {
   let services: any SettingsServices
+  @Binding var path: [SettingsPage]
   @Environment(\.settingsActions) private var actions
   @State private var adding = false
   @State private var restoring = false
@@ -194,13 +195,10 @@ struct FilterListsPage: View {
       ForEach(groups, id: \.self) { group in
         Section(group) {
           ForEach(services.filterLists.filter { $0.group == group }) { list in
-            let value = SettingsCopy.filterListValue(list)
-            NavigationLink(value: SettingsPage.filterList(list.id)) {
-              LabeledContent(list.title) {
-                Text(value.text)
-                  .foregroundStyle(value.isWarning ? AnyShapeStyle(ColorRoles.warningInk.style) : AnyShapeStyle(.secondary))
-                  .contentTransition(.opacity)
-              }
+            FilterListToggleRow(list: list) {
+              actions.run(.setList(id: list.id, on: $0))
+            } details: {
+              path.append(.filterList(list.id))
             }
           }
         }
@@ -224,6 +222,35 @@ struct FilterListsPage: View {
       Text(SettingsCopy.restoreListsMessage(customCount: services.filterLists.filter(\.isCustom).count))
     }
     .sheet(isPresented: $adding) { AddListSheet(services: services) }
+  }
+}
+
+struct FilterListToggleRow: View {
+  let list: FilterListRow
+  let set: (Bool) -> Void
+  let details: () -> Void
+
+  var body: some View {
+    let status = SettingsCopy.filterListStatus(list)
+    HStack(spacing: Spacing.small) {
+      Toggle(isOn: Binding(get: { list.isOn }, set: set)) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(list.title)
+          if let status {
+            Text(status.text)
+              .font(.footnote)
+              .foregroundStyle(status.isWarning ? AnyShapeStyle(ColorRoles.warningInk.style) : AnyShapeStyle(.secondary))
+              .contentTransition(.opacity)
+          }
+        }
+      }
+      Button(action: details) {
+        Image(systemName: "info.circle")
+          .imageScale(.large)
+      }
+      .buttonStyle(.borderless)
+      .accessibilityLabel(Text("Details for \(list.title)"))
+    }
   }
 }
 

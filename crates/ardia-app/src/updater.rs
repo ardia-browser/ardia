@@ -254,6 +254,21 @@ pub fn set_install_when_ready_for(session: Option<u64>) {
     INSTALL_WHEN_READY.with(|flag| flag.set(InstallRequest::Pending(session)));
 }
 
+pub fn install_when_ready_for(session: Option<u64>) -> bool {
+    INSTALL_WHEN_READY.with(|flag| flag.get() == InstallRequest::Pending(session))
+}
+
+pub fn transfer_install_when_ready(from: Option<u64>, to: Option<u64>) -> bool {
+    INSTALL_WHEN_READY.with(|flag| {
+        if flag.get() == InstallRequest::Pending(from) {
+            flag.set(InstallRequest::Pending(to));
+            true
+        } else {
+            false
+        }
+    })
+}
+
 pub fn clear_install_when_ready() {
     INSTALL_WHEN_READY.with(|flag| flag.set(InstallRequest::None));
 }
@@ -3169,6 +3184,96 @@ mod tests {
         });
         up.settle_noted();
         assert!(!install_when_ready());
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[test]
+    fn transfer_install_when_ready_moves_only_matching_session_request() {
+        reset();
+        let _clean = CleanState;
+
+        assert!(!transfer_install_when_ready(Some(1), Some(2)));
+        assert!(!install_when_ready());
+
+        set_install_when_ready_for(Some(1));
+        assert!(install_when_ready_for(Some(1)));
+        assert!(!install_when_ready_for(Some(2)));
+        assert!(!transfer_install_when_ready(Some(9), Some(2)));
+        assert!(install_when_ready_for(Some(1)));
+
+        assert!(transfer_install_when_ready(Some(1), Some(2)));
+        assert!(!install_when_ready_for(Some(1)));
+        assert!(install_when_ready_for(Some(2)));
+        assert!(!take_install_when_ready_for(Some(1)));
+        assert!(take_install_when_ready_for(Some(2)));
+        assert!(!install_when_ready());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn incompatible_channel_switch_clears_termination_retry_and_blocks_focus_republish() {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, Bool, NSObject};
+        use objc2::{AnyThread, DefinedClass, msg_send};
+
+        reset();
+        let _clean = CleanState;
+        NOTED.with(|noted| noted.borrow_mut().clear());
+        CHANNEL.with(|channel| channel.set(NIGHTLY));
+
+        let dummy_standard: Retained<AnyObject> =
+            unsafe { Retained::cast_unchecked(msg_send![NSObject::alloc(), init]) };
+        let driver = driver::QuietDriver::new(dummy_standard);
+        *driver.ivars().shown_build.borrow_mut() = Some("9601".into());
+        *driver.ivars().shown_version.borrow_mut() = Some("0.2.55 Nightly 1".into());
+        *driver.ivars().shown_channel.borrow_mut() = Some("nightly".into());
+
+        let retried = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = retried.clone();
+        let retry = block2::RcBlock::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        unsafe {
+            let _: () = msg_send![
+                &*driver,
+                showInstallingUpdateWithApplicationTerminated: Bool::NO,
+                retryTerminatingApplication: &*retry
+            ];
+        }
+        assert!(driver.has_ready_or_retry());
+        assert_eq!(
+            pending_update(),
+            Some(PendingUpdate::ready("0.2.55 Nightly 1"))
+        );
+
+        CHANNEL.with(|channel| channel.set(STABLE));
+        driver.dismiss_for_channel_switch(STABLE);
+        assert!(!driver.has_ready_or_retry());
+        assert_eq!(pending_update(), None);
+
+        unsafe {
+            let _: () = msg_send![&*driver, showUpdateInFocus];
+        }
+        assert_eq!(pending_update(), None);
+        assert!(!driver.has_ready_or_retry());
+        assert!(!driver.retry_termination());
+        assert_eq!(retried.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        *driver.ivars().shown_channel.borrow_mut() = None;
+        *driver.ivars().shown_version.borrow_mut() = Some("0.2.55".into());
+        driver.ivars().superseded.set(false);
+        unsafe {
+            let _: () = msg_send![
+                &*driver,
+                showInstallingUpdateWithApplicationTerminated: Bool::NO,
+                retryTerminatingApplication: &*retry
+            ];
+        }
+        CHANNEL.with(|channel| channel.set(NIGHTLY));
+        driver.dismiss_for_channel_switch(NIGHTLY);
+        assert!(driver.has_ready_or_retry());
+        assert!(driver.retry_termination());
+        assert_eq!(retried.load(std::sync::atomic::Ordering::SeqCst), 1);
         NOTED.with(|noted| noted.borrow_mut().clear());
     }
 }

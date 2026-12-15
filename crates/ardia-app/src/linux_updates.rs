@@ -824,7 +824,7 @@ impl Backend {
     }
 
     pub fn install_handled(&self) {
-        self.worker.state().lock().running = false;
+        self.worker.finish_install();
     }
 
     pub fn relaunch_program(&self, kind: PackageKind) -> Option<PathBuf> {

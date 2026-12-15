@@ -448,21 +448,35 @@ pub(crate) fn retire_desktop_ready() {
     crate::updater::notify_updates();
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) const DESKTOP_LABELS: (&str, &str, &str, &str, &str) = (
+    "Linux",
+    "linux_update_downloads",
+    "linux_update_download_failures",
+    "linux_update_check_failures",
+    "linux_update_checks",
+);
+
+#[cfg(windows)]
+pub(crate) const DESKTOP_LABELS: (&str, &str, &str, &str, &str) = (
+    "Windows",
+    "windows_update_downloads",
+    "windows_update_download_failures",
+    "windows_update_check_failures",
+    "windows_update_checks",
+);
+
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) fn note_desktop_failed(
-    label: &str,
-    download_count: &'static str,
-    check_count: &'static str,
-    downloading: bool,
-    description: String,
-    session: u64,
-) {
+pub(crate) fn note_desktop_failed(downloading: bool, description: String, session: u64) {
     ardia_telemetry::counts::count(if downloading {
-        download_count
+        DESKTOP_LABELS.2
     } else {
-        check_count
+        DESKTOP_LABELS.3
     });
-    log::warn!("[updater] the {label} update check failed: {description}");
+    log::warn!(
+        "[updater] the {} update check failed: {description}",
+        DESKTOP_LABELS.0
+    );
     if crate::updater::pending_update().is_some_and(|pending| pending.in_progress()) {
         crate::updater::set_pending(None);
     }

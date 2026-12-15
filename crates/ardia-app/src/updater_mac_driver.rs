@@ -548,6 +548,7 @@ impl QuietDriver {
                 self.ivars().superseded.set(true);
                 self.ivars().pending_install.reject();
                 crate::update_prewarm::reject();
+                *self.ivars().retry_termination.borrow_mut() = None;
                 super::clear_staged_for_skip(ready.build);
                 ready.reply.skip_keeping_skips();
             } else {
@@ -559,6 +560,7 @@ impl QuietDriver {
             self.ivars().superseded.set(true);
             self.ivars().pending_install.reject();
             crate::update_prewarm::reject();
+            *self.ivars().retry_termination.borrow_mut() = None;
             if pending_update().is_some() {
                 set_pending(None);
             }

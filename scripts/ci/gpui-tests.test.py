@@ -521,12 +521,25 @@ class DiscoveryTest(unittest.TestCase):
 
     def test_brace_scan_skips_rust_literals_and_comments_without_swallowing_lifetimes(self):
         for fragment in (
-            'r##""# }"##', 'br#" " } "#', r'b"\"}"', "'}'", "'static", "// }\n", "/* /* } */ } */",
+            'r##""# }"##', 'br#" " } "#', r'b"\"}"', "'}'", r"'\''", r"['\'', '}']", r"'\\'", "'static", "// }\n", "/* /* } */ } */",
         ):
             with self.subTest(fragment=fragment):
                 body = "{ inner { " + fragment + " } }"
                 self.assertEqual(gpui.brace_body("fn f() " + body + " fn next() {}", 7), body)
         self.assertEqual(gpui.brace_end("{ incomplete", 0), len("{ incomplete"))
+
+    def test_brace_end_keeps_inline_mod_open_past_escaped_apostrophe_and_brace_chars(self):
+        source = (
+            '#[cfg(target_os = "macos")]\n'
+            'mod m {\n'
+            "    const PAIR: [char; 2] = ['\\'', '}'];\n"
+            '    mod inner_macos;\n'
+            '}\n'
+        )
+        open_pos = source.index("{")
+        end_pos = gpui.brace_end(source, open_pos)
+        self.assertGreater(end_pos, source.index("mod inner_macos;"))
+        self.assertEqual(source[open_pos:end_pos], source[open_pos:].rstrip("\n"))
 
     def test_discovers_nested_inline_mod_and_braces_in_strings(self):
         with tempfile.TemporaryDirectory() as directory:

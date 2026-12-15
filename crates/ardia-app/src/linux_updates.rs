@@ -13,7 +13,7 @@ use ardia_update_core::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::desktop_update_worker::{UpdateWorker, download_signed, prune_entries};
+use crate::desktop_update_worker::{SignedAsset, UpdateWorker, download_signed, prune_entries};
 pub use crate::linux_update_kind::manifest_name;
 use crate::linux_update_kind::{
     self as kind, CPU, HELPER_NAME, InstallKind, MARKER_NAME, MAX_MARKER_BYTES, PackageManager,
@@ -345,16 +345,9 @@ pub fn download_with_progress(
             "{name}.{}{PARTIAL_SUFFIX}",
             uuid::Uuid::new_v4().simple()
         ));
-        download_signed(
-            transport,
-            feed.follows_redirects,
-            &feed.asset_url(&offer.version, &name),
-            package.size,
-            &package.sha256,
-            &partial,
-            &path,
-            progress,
-        )?;
+        let url = feed.asset_url(&offer.version, &name);
+        let asset = SignedAsset::new(&url, package.size, &package.sha256, feed.follows_redirects);
+        download_signed(transport, &asset, &partial, &path, progress)?;
     }
     prune_entries(root, Some(&folder), true, |name| {
         Version::parse(name).is_ok()
@@ -628,6 +621,15 @@ pub enum Session {
     Failed(Failure),
 }
 
+pub struct SessionRequest<'a> {
+    pub feed: &'a Feed,
+    pub install: &'a Install,
+    pub installed: &'a str,
+    pub downloads: &'a Path,
+    pub channel: UpdateChannel,
+    pub fetch_package: bool,
+}
+
 pub fn run_session(
     transport: &dyn Transport,
     feed: &Feed,
@@ -637,33 +639,32 @@ pub fn run_session(
     channel: UpdateChannel,
     fetch_package: bool,
 ) -> Session {
-    run_session_with_progress(
-        transport,
+    let request = SessionRequest {
         feed,
         install,
         installed,
         downloads,
         channel,
         fetch_package,
-        &mut |_, _, _| {},
-    )
+    };
+    run_session_with_progress(transport, &request, &mut |_, _, _| {})
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn run_session_with_progress(
     transport: &dyn Transport,
-    feed: &Feed,
-    install: &Install,
-    installed: &str,
-    downloads: &Path,
-    channel: UpdateChannel,
-    fetch_package: bool,
+    request: &SessionRequest<'_>,
     progress: &mut dyn FnMut(&Offer, u64, u64),
 ) -> Session {
-    match check(transport, feed, installed, channel, install.package_kind()) {
+    match check(
+        transport,
+        request.feed,
+        request.installed,
+        request.channel,
+        request.install.package_kind(),
+    ) {
         Err(failure) => Session::Failed(failure),
         Ok(Checked::UpToDate { newer_than_latest }) => Session::UpToDate { newer_than_latest },
-        Ok(Checked::Offer(offer)) if !fetch_package || offer.package.is_none() => {
+        Ok(Checked::Offer(offer)) if !request.fetch_package || offer.package.is_none() => {
             Session::Found(offer)
         }
         Ok(Checked::Offer(offer)) => {
@@ -671,9 +672,9 @@ pub fn run_session_with_progress(
             progress(&offer, 0, total);
             match download_with_progress(
                 transport,
-                feed,
+                request.feed,
                 &offer,
-                downloads,
+                request.downloads,
                 &mut |received, total| progress(&offer, received, total),
             ) {
                 Ok(ready) => Session::Ready(ready),
@@ -715,12 +716,21 @@ impl Backend {
         self.worker.busy()
     }
 
+    pub fn active_session(&self) -> Option<u64> {
+        self.worker.active_session()
+    }
+
     pub fn ready(&self, channel: UpdateChannel) -> Option<Ready> {
         self.worker.ready(channel)
     }
 
     pub fn forget_ready(&self) {
         self.worker.forget_ready(|_, _| true);
+    }
+
+    pub fn forget_ready_of(&self, channel: UpdateChannel, version: &str) {
+        self.worker
+            .forget_ready(|from, ready| from == channel && ready.offer.version == version);
     }
 
     pub fn install_read(&self) -> Option<Install> {
@@ -766,16 +776,15 @@ impl Backend {
             "couldn't start the Linux update check",
             move || {
                 let install = me.install();
-                let session = run_session_with_progress(
-                    &*me.transport,
-                    &me.feed,
-                    &install,
-                    &installed,
-                    &me.downloads,
+                let request = SessionRequest {
+                    feed: &me.feed,
+                    install: &install,
+                    installed: &installed,
+                    downloads: &me.downloads,
                     channel,
                     fetch_package,
-                    &mut progress,
-                );
+                };
+                let session = run_session_with_progress(&*me.transport, &request, &mut progress);
                 (install, session)
             },
             move |(_, session), slot| match session {

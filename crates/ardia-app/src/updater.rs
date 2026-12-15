@@ -1398,6 +1398,12 @@ impl Updater {
         {
             log::warn!("[updater] installing build {build} failed");
             forget_staged(&build);
+            if !self.can_offer_restart() {
+                if pending_update().is_some_and(|pending| pending.downloaded) {
+                    set_pending(None);
+                }
+                self.switch.handle(SwitchEvent::RetireReady);
+            }
             self.force_next = true;
             arm_tick(Duration::from_secs(1));
         }
@@ -1419,6 +1425,14 @@ impl Updater {
     }
 
     pub fn install_now(&mut self) {
+        if self
+            .sparkle
+            .as_ref()
+            .is_some_and(platform::Sparkle::retry_termination)
+        {
+            ardia_telemetry::counts::count("update_button_clicks");
+            return;
+        }
         let Some(pending) = pending_update() else {
             return;
         };
@@ -1500,10 +1514,28 @@ impl Updater {
         }
     }
 
+    fn can_offer_restart(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            staged().is_some()
+                || self
+                    .sparkle
+                    .as_ref()
+                    .is_some_and(platform::Sparkle::has_ready_reply)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            pending_update().is_some_and(|pending| pending.downloaded)
+        }
+    }
+
     pub fn state(&self) -> UpdaterState {
         let version = platform::short_version().unwrap_or_default();
         let sparkle = self.sparkle.as_ref();
         let ready_held = sparkle.is_some_and(platform::Sparkle::has_ready_reply);
+        let switch_check = self.switch.report().filter(|report| {
+            report.phase != ardia_ui::host::SwitchPhase::Ready || self.can_offer_restart()
+        });
         UpdaterState {
             configured: self.configured(),
             automatic_checks: sparkle.map_or_else(
@@ -1521,7 +1553,7 @@ impl Updater {
             display_version: display_version(&version),
             version,
             channel: self.channel(),
-            switch_check: self.switch.report(),
+            switch_check,
         }
     }
 
@@ -1764,6 +1796,9 @@ mod platform {
             None
         }
         pub fn has_ready_reply(&self) -> bool {
+            false
+        }
+        pub fn retry_termination(&self) -> bool {
             false
         }
         pub fn dismiss_ready_for_channel_switch(&self, _channel: super::UpdateChannel) {}
@@ -2281,14 +2316,27 @@ mod tests {
         };
         CHANNEL.with(|current| current.set(NIGHTLY));
         platform::deliver(&backend, NIGHTLY, Session::Ready(newer), false);
+        let mut check = SwitchCheck::default();
+        for event in NOTED.with(|noted| std::mem::take(&mut *noted.borrow_mut())) {
+            check.handle(event);
+        }
+        assert_eq!(phase(&check), Some(P::Ready));
         platform::held_for_quit(&backend, NIGHTLY, 7400, Err(Failure::Checksum));
+        for event in NOTED.with(|noted| std::mem::take(&mut *noted.borrow_mut())) {
+            check.handle(event);
+        }
         assert_eq!(
             pending_update(),
             Some(PendingUpdate::ready("0.2.51 Nightly 5")),
             "a failed install of an older build keeps the newer offer another check made meanwhile"
         );
+        assert_eq!(phase(&check), Some(P::Ready));
         platform::held_for_quit(&backend, NIGHTLY, 7500, Err(Failure::Checksum));
+        for event in NOTED.with(|noted| std::mem::take(&mut *noted.borrow_mut())) {
+            check.handle(event);
+        }
         assert_eq!(pending_update(), None);
+        assert_eq!(phase(&check), None);
         NOTED.with(|noted| noted.borrow_mut().clear());
         platform::attach_for_test(None, None);
     }
@@ -2576,6 +2624,305 @@ mod tests {
             let _: () = msg_send![&*driver, dismissUpdateInstallation];
         }
         assert!(!install_when_ready());
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[test]
+    fn retire_ready_clears_only_ready_phase_and_stale_desktop_sessions_are_rejected() {
+        reset();
+        let _clean = CleanState;
+        NOTED.with(|noted| noted.borrow_mut().clear());
+        CHANNEL.with(|channel| channel.set(STABLE));
+
+        let mut check = SwitchCheck::default();
+        check.handle(E::Ready {
+            channel: STABLE,
+            version: Some("0.2.53".into()),
+        });
+        assert_eq!(phase(&check), Some(P::Ready));
+        check.handle(E::RetireReady);
+        assert_eq!(phase(&check), None);
+
+        check.handle(E::ManualStarted(STABLE));
+        check.handle(E::Found("0.2.53".into()));
+        check.handle(E::RetireReady);
+        assert_eq!(phase(&check), Some(P::Found));
+
+        crate::updater_progress::deliver_desktop_progress(
+            Some(1),
+            1,
+            STABLE,
+            "0.2.53".into(),
+            500,
+            1000,
+        );
+        assert_eq!(
+            pending_update(),
+            Some(PendingUpdate::downloading("0.2.53", 500, Some(1000)))
+        );
+
+        set_pending(None);
+        crate::updater_progress::deliver_desktop_progress(
+            None,
+            1,
+            STABLE,
+            "0.2.53".into(),
+            750,
+            1000,
+        );
+        assert_eq!(pending_update(), None);
+
+        crate::updater_progress::deliver_desktop_progress(
+            Some(2),
+            1,
+            STABLE,
+            "0.2.53".into(),
+            900,
+            1000,
+        );
+        assert_eq!(pending_update(), None);
+
+        crate::updater_progress::deliver_desktop_progress(
+            Some(2),
+            2,
+            STABLE,
+            "0.2.54".into(),
+            200,
+            1000,
+        );
+        assert_eq!(
+            pending_update(),
+            Some(PendingUpdate::downloading("0.2.54", 200, Some(1000)))
+        );
+
+        let worker = crate::desktop_update_worker::UpdateWorker::<u32>::default();
+        assert_eq!(worker.active_session(), None);
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        let (done1_tx, done1_rx) = std::sync::mpsc::channel();
+        let probe1 = worker.clone();
+        assert!(worker.begin(
+            "updater-session-test-1",
+            "failed",
+            move || {
+                let id = probe1.active_session();
+                tx1.send(id).unwrap();
+                done1_rx.recv().unwrap();
+                1u32
+            },
+            |_, _| {},
+            |_| {},
+        ));
+        let session1 = rx1.recv().unwrap().expect("session 1 active");
+        done1_tx.send(()).unwrap();
+        while worker.busy() {
+            std::thread::yield_now();
+        }
+        assert_eq!(worker.active_session(), None);
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        let (done2_tx, done2_rx) = std::sync::mpsc::channel();
+        let probe2 = worker.clone();
+        assert!(worker.begin(
+            "updater-session-test-2",
+            "failed",
+            move || {
+                let id = probe2.active_session();
+                tx2.send(id).unwrap();
+                done2_rx.recv().unwrap();
+                2u32
+            },
+            |_, _| {},
+            |_| {},
+        ));
+        let session2 = rx2.recv().unwrap().expect("session 2 active");
+        assert_ne!(session1, session2);
+        done2_tx.send(()).unwrap();
+        while worker.busy() {
+            std::thread::yield_now();
+        }
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn obsolete_channel_ready_reply_and_progress_are_rejected_while_compatible_stays() {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, NSObject};
+        use objc2::{AnyThread, DefinedClass, msg_send};
+
+        reset();
+        let _clean = CleanState;
+        NOTED.with(|noted| noted.borrow_mut().clear());
+
+        let dummy_standard: Retained<AnyObject> =
+            unsafe { Retained::cast_unchecked(msg_send![NSObject::alloc(), init]) };
+        let driver = driver::QuietDriver::new(dummy_standard);
+
+        CHANNEL.with(|channel| channel.set(NIGHTLY));
+        *driver.ivars().shown_build.borrow_mut() = Some("9001".into());
+        *driver.ivars().shown_version.borrow_mut() = Some("0.2.53 Nightly 1".into());
+        *driver.ivars().shown_channel.borrow_mut() = Some("nightly".into());
+        unsafe {
+            let _: () = msg_send![&*driver, showDownloadDidStartExtractingUpdate];
+            let _: () = msg_send![&*driver, showExtractionReceivedProgress: 0.4f64];
+        }
+        assert_eq!(
+            pending_update(),
+            Some(PendingUpdate::extracting("0.2.53 Nightly 1", Some(0.4)))
+        );
+
+        CHANNEL.with(|channel| channel.set(STABLE));
+        driver.dismiss_for_channel_switch(STABLE);
+        assert_eq!(pending_update(), None);
+        unsafe {
+            let _: () = msg_send![&*driver, showExtractionReceivedProgress: 0.8f64];
+        }
+        assert_eq!(pending_update(), None);
+
+        let choice = std::sync::Arc::new(std::sync::atomic::AtomicIsize::new(-1));
+        let chosen = choice.clone();
+        let reply = block2::RcBlock::new(move |answer: isize| {
+            chosen.store(answer, std::sync::atomic::Ordering::SeqCst);
+        });
+        set_install_when_ready(true);
+        unsafe {
+            let _: () = msg_send![&*driver, showReadyToInstallAndRelaunch: &*reply];
+        }
+        assert_eq!(
+            choice.load(std::sync::atomic::Ordering::SeqCst),
+            platform::CHOICE_SKIP
+        );
+        assert!(!install_when_ready());
+        assert!(driver.ivars().ready_reply.borrow().is_none());
+        assert_eq!(pending_update(), None);
+
+        driver.ivars().superseded.set(false);
+        let choice_idle = std::sync::Arc::new(std::sync::atomic::AtomicIsize::new(-1));
+        let chosen_idle = choice_idle.clone();
+        let reply_idle = block2::RcBlock::new(move |answer: isize| {
+            chosen_idle.store(answer, std::sync::atomic::Ordering::SeqCst);
+        });
+        unsafe {
+            let _: () = msg_send![&*driver, showReadyToInstallAndRelaunch: &*reply_idle];
+        }
+        assert_eq!(
+            choice_idle.load(std::sync::atomic::Ordering::SeqCst),
+            platform::CHOICE_SKIP
+        );
+        assert!(driver.ivars().ready_reply.borrow().is_none());
+        assert_eq!(pending_update(), None);
+
+        unsafe {
+            let _: () = msg_send![&*driver, dismissUpdateInstallation];
+        }
+        CHANNEL.with(|channel| channel.set(STABLE));
+        *driver.ivars().shown_build.borrow_mut() = Some("9002".into());
+        *driver.ivars().shown_version.borrow_mut() = Some("0.2.53".into());
+        *driver.ivars().shown_channel.borrow_mut() = None;
+        unsafe {
+            let _: () = msg_send![&*driver, showDownloadDidStartExtractingUpdate];
+            let _: () = msg_send![&*driver, showExtractionReceivedProgress: 0.3f64];
+        }
+        CHANNEL.with(|channel| channel.set(NIGHTLY));
+        driver.dismiss_for_channel_switch(NIGHTLY);
+        assert_eq!(
+            pending_update(),
+            Some(PendingUpdate::extracting("0.2.53", Some(0.3)))
+        );
+        unsafe {
+            let _: () = msg_send![&*driver, showExtractionReceivedProgress: 0.7f64];
+        }
+        assert_eq!(
+            pending_update(),
+            Some(PendingUpdate::extracting("0.2.53", Some(0.7)))
+        );
+        let choice2 = std::sync::Arc::new(std::sync::atomic::AtomicIsize::new(-1));
+        let chosen2 = choice2.clone();
+        let reply2 = block2::RcBlock::new(move |answer: isize| {
+            chosen2.store(answer, std::sync::atomic::Ordering::SeqCst);
+        });
+        unsafe {
+            let _: () = msg_send![&*driver, showReadyToInstallAndRelaunch: &*reply2];
+        }
+        assert!(driver.ivars().ready_reply.borrow().is_some());
+        assert_eq!(choice2.load(std::sync::atomic::Ordering::SeqCst), -1);
+        assert_eq!(pending_update(), Some(PendingUpdate::ready("0.2.53")));
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn termination_retry_is_retained_and_failed_install_clears_orphan_ready() {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, Bool, NSObject};
+        use objc2::{AnyThread, DefinedClass, msg_send};
+
+        reset();
+        let _clean = CleanState;
+        NOTED.with(|noted| noted.borrow_mut().clear());
+        CHANNEL.with(|channel| channel.set(STABLE));
+
+        let dummy_standard: Retained<AnyObject> =
+            unsafe { Retained::cast_unchecked(msg_send![NSObject::alloc(), init]) };
+        let driver = driver::QuietDriver::new(dummy_standard);
+        *driver.ivars().shown_build.borrow_mut() = Some("9100".into());
+        *driver.ivars().shown_version.borrow_mut() = Some("0.2.53".into());
+
+        let retried = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = retried.clone();
+        let retry = block2::RcBlock::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        unsafe {
+            let _: () = msg_send![
+                &*driver,
+                showInstallingUpdateWithApplicationTerminated: Bool::NO,
+                retryTerminatingApplication: &*retry
+            ];
+        }
+        assert!(driver.has_ready_or_retry());
+        assert_eq!(pending_update(), Some(PendingUpdate::ready("0.2.53")));
+        assert!(driver.retry_termination());
+        assert_eq!(retried.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(!driver.has_ready_or_retry());
+        assert!(!driver.retry_termination());
+
+        unsafe {
+            let _: () = msg_send![
+                &*driver,
+                showInstallingUpdateWithApplicationTerminated: Bool::NO,
+                retryTerminatingApplication: &*retry
+            ];
+            let _: () = msg_send![
+                &*driver,
+                showInstallingUpdateWithApplicationTerminated: Bool::YES,
+                retryTerminatingApplication: &*retry
+            ];
+        }
+        assert!(!driver.has_ready_or_retry());
+
+        let mut up = Updater::new(true, true);
+        set_pending(Some(PendingUpdate::ready("0.2.53")));
+        up.switch.handle(E::Ready {
+            channel: STABLE,
+            version: Some("0.2.53".into()),
+        });
+        assert!(up.state().switch_check.is_none());
+        INSTALLING.with(|slot| *slot.borrow_mut() = Some("9100".into()));
+        up.cycle_finished(true);
+        assert_eq!(pending_update(), None);
+        assert_eq!(phase(&up.switch), None);
+
+        stage("9200", "0.2.54", None);
+        set_pending(Some(PendingUpdate::ready("0.2.54")));
+        up.switch.handle(E::Ready {
+            channel: STABLE,
+            version: Some("0.2.54".into()),
+        });
+        assert_eq!(up.state().switch_check.map(|r| r.phase), Some(P::Ready));
+        INSTALLING.with(|slot| *slot.borrow_mut() = Some("9100".into()));
+        up.cycle_finished(true);
+        assert_eq!(pending_update(), Some(PendingUpdate::ready("0.2.54")));
+        assert_eq!(phase(&up.switch), Some(P::Ready));
         NOTED.with(|noted| noted.borrow_mut().clear());
     }
 }

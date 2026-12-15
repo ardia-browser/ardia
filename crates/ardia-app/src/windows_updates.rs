@@ -15,6 +15,7 @@ use ardia_update_core::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::desktop_update_worker::{SignedAsset, UpdateWorker, download_signed, prune_entries};
 use crate::net::{NetError, Transport};
 
 pub const RELEASE_FEED: &str = "https://github.com/ardia-browser/ardia/releases/latest/download/";
@@ -744,7 +745,7 @@ pub fn session_ending() -> bool {
 }
 
 fn prune_installers(folder: &Path, keep: &Path) {
-    crate::desktop_update_worker::prune_entries(folder, Some(keep), false, |name| {
+    prune_entries(folder, Some(keep), false, |name| {
         name.starts_with(INSTALLER_PREFIX)
     });
 }
@@ -776,23 +777,20 @@ pub fn download_with_progress(
         });
     }
     let stem = format!("{INSTALLER_PREFIX}{}-", offer.build);
-    crate::desktop_update_worker::prune_entries(folder, None, false, |name| {
+    prune_entries(folder, None, false, |name| {
         name.starts_with(&stem) && name.ends_with(PARTIAL_SUFFIX)
     });
     let partial = folder.join(format!(
         "{stem}{}.exe{PARTIAL_SUFFIX}",
         uuid::Uuid::new_v4().simple()
     ));
-    crate::desktop_update_worker::download_signed(
-        transport,
-        feed.follows_redirects,
+    let asset = SignedAsset::new(
         &offer.url,
         offer.bytes,
         &offer.sha256,
-        &partial,
-        &path,
-        progress,
-    )?;
+        feed.follows_redirects,
+    );
+    download_signed(transport, &asset, &partial, &path, progress)?;
     prune_installers(folder, &path);
     Ok(Ready {
         offer: offer.clone(),
@@ -943,7 +941,7 @@ pub struct Backend {
     feed: Feed,
     downloads: PathBuf,
     transport: Arc<dyn Transport>,
-    worker: crate::desktop_update_worker::UpdateWorker<Ready>,
+    worker: UpdateWorker<Ready>,
 }
 
 impl Backend {
@@ -958,12 +956,16 @@ impl Backend {
             feed,
             downloads,
             transport,
-            worker: crate::desktop_update_worker::UpdateWorker::default(),
+            worker: UpdateWorker::default(),
         }
     }
 
     pub fn busy(&self) -> bool {
         self.worker.busy()
+    }
+
+    pub fn active_session(&self) -> Option<u64> {
+        self.worker.active_session()
     }
 
     pub fn ready(&self, channel: UpdateChannel) -> Option<Ready> {

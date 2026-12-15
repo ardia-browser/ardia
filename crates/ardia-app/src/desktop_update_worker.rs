@@ -38,13 +38,32 @@ pub(crate) fn prune_entries(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct SignedAsset<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) bytes: u64,
+    pub(crate) sha256: &'a [u8; SHA256_BYTES],
+    pub(crate) follows_redirects: bool,
+}
+
+impl<'a> SignedAsset<'a> {
+    pub(crate) fn new(
+        url: &'a str,
+        bytes: u64,
+        sha256: &'a [u8; SHA256_BYTES],
+        follows_redirects: bool,
+    ) -> Self {
+        Self {
+            url,
+            bytes,
+            sha256,
+            follows_redirects,
+        }
+    }
+}
+
 pub(crate) fn download_signed(
     transport: &dyn Transport,
-    follows_redirects: bool,
-    url: &str,
-    bytes: u64,
-    sha256: &[u8; SHA256_BYTES],
+    asset: &SignedAsset<'_>,
     partial: &Path,
     destination: &Path,
     progress: &mut dyn FnMut(u64, u64),
@@ -60,10 +79,10 @@ pub(crate) fn download_signed(
     let mut file = options.open(partial).map_err(io)?;
     let finished = fetch_signed_file(
         transport,
-        follows_redirects,
-        url,
-        bytes,
-        sha256,
+        asset.follows_redirects,
+        asset.url,
+        asset.bytes,
+        asset.sha256,
         &mut file,
         progress,
     );
@@ -78,6 +97,7 @@ pub(crate) fn download_signed(
 
 pub(crate) struct WorkerState<R, I = ()> {
     pub(crate) running: bool,
+    pub(crate) session: u64,
     #[cfg(target_os = "linux")]
     pub(crate) install: Option<I>,
     #[cfg(not(target_os = "linux"))]
@@ -89,6 +109,7 @@ impl<R, I> Default for WorkerState<R, I> {
     fn default() -> Self {
         Self {
             running: false,
+            session: 0,
             #[cfg(target_os = "linux")]
             install: None,
             #[cfg(not(target_os = "linux"))]
@@ -115,6 +136,11 @@ impl<R, I> Default for UpdateWorker<R, I> {
 impl<R, I> UpdateWorker<R, I> {
     pub(crate) fn busy(&self) -> bool {
         self.0.lock().running
+    }
+
+    pub(crate) fn active_session(&self) -> Option<u64> {
+        let state = self.0.lock();
+        state.running.then_some(state.session)
     }
 
     pub(crate) fn ready(&self, channel: UpdateChannel) -> Option<R>
@@ -157,6 +183,7 @@ impl<R, I> UpdateWorker<R, I> {
                 return false;
             }
             state.running = true;
+            state.session = state.session.wrapping_add(1);
         }
         if let Err(problem) = crate::counted::thread_under(thread, crate::counted::token(), run) {
             log::warn!("[updater] {failure}: {problem}");

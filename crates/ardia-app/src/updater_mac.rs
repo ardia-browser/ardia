@@ -445,24 +445,21 @@ impl Sparkle {
     }
 
     pub fn has_ready_reply(&self) -> bool {
-        self.driver.ivars().ready_reply.borrow().is_some()
+        self.driver.has_ready_or_retry()
+    }
+
+    pub fn retry_termination(&self) -> bool {
+        self.driver.retry_termination()
     }
 
     pub fn dismiss_ready_for_channel_switch(&self, next_channel: super::UpdateChannel) {
-        let Some(ready) = self.driver.ivars().ready_reply.borrow_mut().take() else {
-            return;
-        };
-        if !super::on_channel(ready.channel.as_deref(), next_channel) {
-            self.driver.ivars().pending_install.clear();
-            crate::update_prewarm::reject();
-            super::clear_staged_for_skip(ready.build);
-            ready.reply.skip_keeping_skips();
-        } else {
-            ready.reply.call(CHOICE_DISMISS);
-        }
+        self.driver.dismiss_for_channel_switch(next_channel);
     }
 
     pub fn install(&self) -> bool {
+        if self.driver.retry_termination() {
+            return true;
+        }
         let Some(ready) = self.driver.ivars().ready_reply.borrow_mut().take() else {
             return false;
         };
@@ -476,13 +473,13 @@ impl Sparkle {
             .clone()
             .or_else(|| pending_update().map(|pending| pending.version))
             .filter(|version| !version.is_empty());
+        super::note_installing_build(build.clone());
         note_later(SwitchEvent::Installing {
             channel: current_channel(),
             version,
         });
         super::settle_now();
         if !build.is_empty() {
-            super::note_installing_build(build.clone());
             let hold = crate::update_prewarm::before_install(&build, move |outcome| {
                 reply.answer_install(outcome);
             });

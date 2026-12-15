@@ -178,6 +178,9 @@ pub fn flush_settings(wait_at_most: Duration) {
 pub fn channel_switched(channel: UpdateChannel) {
     super::set_install_when_ready(false);
     drop_offer_from_another_channel(channel);
+    if super::pending_update().is_some_and(|pending| pending.in_progress()) {
+        set_pending(None);
+    }
     #[cfg(windows)]
     if let Some(coordinator) = attached_coordinator().upgrade() {
         coordinator.drop_held_update_off_channel(channel);
@@ -279,6 +282,7 @@ fn drop_offer() {
     #[cfg(windows)]
     OFFERED.with(|offered| offered.set(None));
     set_pending(None);
+    crate::updater_progress::retire_desktop_ready();
 }
 
 #[cfg(windows)]
@@ -315,6 +319,9 @@ fn remember_offer(
         shown.clone(),
         downloaded,
     )));
+    if !downloaded {
+        note_later(SwitchEvent::RetireReady);
+    }
     note_later(SwitchEvent::Found(shown));
 }
 
@@ -383,8 +390,7 @@ pub(crate) fn deliver(
             #[cfg(windows)]
             remember_offer(channel, &ready.offer, true);
             note_desktop_ready(channel, &ready.offer.version);
-            let auto_install = super::take_install_when_ready();
-            if install_after || auto_install {
+            if install_after || super::take_install_when_ready() {
                 install_ready(backend, ready, channel);
             }
         }
@@ -571,21 +577,18 @@ impl Sparkle {
         false
     }
 
+    pub fn retry_termination(&self) -> bool {
+        false
+    }
+
     pub fn dismiss_ready_for_channel_switch(&self, _channel: UpdateChannel) {}
 
     pub fn install(&self) -> bool {
         #[cfg(target_os = "linux")]
-        {
-            if kind::installed_awaiting_relaunch() {
-                kind::quit_to_relaunch();
-                return true;
-            }
-            if self.backend.busy() {
-                super::set_install_when_ready(true);
-                return true;
-            }
+        if kind::installed_awaiting_relaunch() {
+            kind::quit_to_relaunch();
+            return true;
         }
-        #[cfg(windows)]
         if self.backend.busy() {
             super::set_install_when_ready(true);
             return true;
@@ -615,7 +618,7 @@ impl Sparkle {
         let coordinator = attached_coordinator();
         let channel = current_channel();
         let mut report =
-            desktop_progress_reporter(coordinator.clone(), channel, move || probe.busy());
+            desktop_progress_reporter(coordinator.clone(), channel, move || probe.active_session());
         let on_progress = move |offer: &updates::Offer, got, total| {
             report(&offer.version, got, total);
         };
@@ -908,6 +911,15 @@ mod tests {
             Some(false),
             "a thrown-away download leaves the offer to download again"
         );
+        let mut switch_after_discard = super::super::SwitchCheck::default();
+        switch_after_discard.handle(SwitchEvent::Ready {
+            channel: current_channel(),
+            version: Some("0.2.99".into()),
+        });
+        for event in super::super::NOTED.with(|noted| std::mem::take(&mut *noted.borrow_mut())) {
+            switch_after_discard.handle(event);
+        }
+        assert_eq!(switch_after_discard.report(), None);
 
         finish_install(
             &backend,

@@ -70,6 +70,7 @@ pub enum SwitchEvent {
         channel: UpdateChannel,
         version: Option<String>,
     },
+    RetireReady,
     NotFound {
         newer_than_latest: bool,
     },
@@ -175,6 +176,12 @@ impl SwitchCheck {
                     if version.is_some() {
                         self.version = version;
                     }
+                }
+            }
+            SwitchEvent::RetireReady => {
+                if self.phase == Some(SwitchPhase::Ready) {
+                    self.phase = None;
+                    self.version = None;
                 }
             }
             SwitchEvent::NotFound { newer_than_latest } => {
@@ -352,15 +359,16 @@ pub(crate) fn pending_offer(version: String, downloaded: bool) -> ardia_ui::host
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) fn deliver_desktop_progress(
-    busy: bool,
+    active_session: Option<u64>,
+    session: u64,
     channel: UpdateChannel,
     version: String,
     received: u64,
     total: u64,
 ) {
-    if channel != crate::updater::current_channel() || !busy {
+    if channel != crate::updater::current_channel() || active_session != Some(session) {
         return;
     }
     let shown = crate::updater::display_version(&version);
@@ -381,16 +389,31 @@ pub(crate) fn deliver_desktop_progress(
 pub(crate) fn desktop_progress_reporter(
     coordinator: std::sync::Weak<crate::coordinator::AppCoordinator>,
     channel: UpdateChannel,
-    busy: impl Fn() -> bool + Clone + Send + 'static,
+    active_session: impl Fn() -> Option<u64> + Clone + Send + 'static,
 ) -> impl FnMut(&str, u64, u64) + Send + 'static {
     let mut throttle = DownloadThrottle::default();
+    let mut session = None;
     move |version: &str, received: u64, total: u64| {
+        let Some(id) = session.or_else(|| {
+            let id = active_session()?;
+            session = Some(id);
+            Some(id)
+        }) else {
+            return;
+        };
         let expected = (total > 0).then_some(total);
         if let Some((got, exp)) = throttle.record_total(received, expected, Instant::now()) {
             let version = version.to_owned();
-            let busy = busy.clone();
+            let active_session = active_session.clone();
             crate::updater::platform::later_on(&coordinator, Duration::ZERO, move || {
-                deliver_desktop_progress(busy(), channel, version, got, exp.unwrap_or(0))
+                deliver_desktop_progress(
+                    active_session(),
+                    id,
+                    channel,
+                    version,
+                    got,
+                    exp.unwrap_or(0),
+                )
             });
         }
     }
@@ -409,6 +432,13 @@ pub(crate) fn note_desktop_ready(channel: UpdateChannel, version: &str) {
         version: Some(crate::updater::display_version(version)),
     });
     crate::updater::note_later(SwitchEvent::Finished { failed: false });
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) fn retire_desktop_ready() {
+    crate::updater::note_later(SwitchEvent::RetireReady);
+    crate::updater::settle_now();
+    crate::updater::notify_updates();
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]

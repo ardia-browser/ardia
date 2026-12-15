@@ -2,6 +2,7 @@
 #define ARDIA_WIN_LAUNCH_FEATURES_H_
 
 #include <algorithm>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,13 +19,20 @@ inline constexpr std::string_view kFrozenTabMemoryPoll =
     "MemoryMeasurementInFreezingPolicy";
 
 inline std::string_view Trimmed(std::string_view entry) {
-  constexpr std::string_view kSpace = " \t\r\n";
+  constexpr std::string_view kSpace = " \t\r\n\v\f";
   const size_t first = entry.find_first_not_of(kSpace);
   if (first == std::string_view::npos) {
     return std::string_view();
   }
   const size_t last = entry.find_last_not_of(kSpace);
   return entry.substr(first, last - first + 1);
+}
+
+inline std::string_view TrimmedEnd(std::string_view entry) {
+  constexpr std::string_view kSpace = " \t\r\n\v\f";
+  const size_t last = entry.find_last_not_of(kSpace);
+  return last == std::string_view::npos ? std::string_view()
+                                        : entry.substr(0, last + 1);
 }
 
 inline std::vector<std::string_view> Entries(std::string_view list) {
@@ -47,7 +55,7 @@ inline std::string_view FeatureName(std::string_view switch_name,
                                     std::string_view entry) {
   const std::string_view delimiters =
       switch_name == kEnableFeatures
-          ? std::string_view(":<")
+          ? std::string_view(":<.")
           : (switch_name == kDisableFeatures ? std::string_view("<")
                                              : std::string_view());
   if (delimiters.empty()) {
@@ -55,10 +63,134 @@ inline std::string_view FeatureName(std::string_view switch_name,
   }
   entry = Trimmed(entry);
   if (!entry.empty() && entry.front() == '*') {
-    entry = Trimmed(entry.substr(1));
+    entry.remove_prefix(1);
   }
   const size_t cut = entry.find_first_of(delimiters);
-  return Trimmed(cut == std::string_view::npos ? entry : entry.substr(0, cut));
+  return TrimmedEnd(cut == std::string_view::npos ? entry : entry.substr(0, cut));
+}
+
+inline std::string ToUtf8(std::string_view value) {
+  return std::string(value);
+}
+
+inline std::string ToUtf8(std::wstring_view value) {
+  std::string out;
+  out.reserve(value.size());
+  for (size_t i = 0; i < value.size(); ++i) {
+    uint32_t cp = static_cast<uint32_t>(value[i]);
+    if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < value.size()) {
+      const uint32_t low = static_cast<uint32_t>(value[i + 1]);
+      if (low >= 0xDC00 && low <= 0xDFFF) {
+        cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+        ++i;
+      } else {
+        cp = 0xFFFD;
+      }
+    } else if (cp >= 0xD800 && cp <= 0xDFFF) {
+      cp = 0xFFFD;
+    }
+    if (cp <= 0x7F) {
+      out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FF) {
+      out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0xFFFF) {
+      out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+      out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+      out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+      out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+  }
+  return out;
+}
+
+template <typename StringType>
+inline std::string AllSwitchValues(const std::vector<StringType>& argv,
+                                   std::string_view switch_name,
+                                   std::string_view fallback,
+                                   size_t* occurrences = nullptr) {
+  std::vector<std::string> entries;
+  size_t count = 0;
+  for (size_t i = 1; i < argv.size(); ++i) {
+    const std::string utf8 = ToUtf8(argv[i]);
+    std::string_view arg(utf8);
+    if (arg == "--") {
+      break;
+    }
+    if (arg.starts_with("--")) {
+      arg.remove_prefix(2);
+    } else if (arg.starts_with("-") || arg.starts_with("/")) {
+      arg.remove_prefix(1);
+    } else {
+      continue;
+    }
+    const size_t eq = arg.find('=');
+    const std::string_view name =
+        eq == std::string_view::npos ? arg : arg.substr(0, eq);
+    if (name.size() != switch_name.size()) {
+      continue;
+    }
+    bool match = true;
+    for (size_t j = 0; j < name.size(); ++j) {
+      unsigned char a = static_cast<unsigned char>(name[j]);
+      unsigned char b = static_cast<unsigned char>(switch_name[j]);
+      if (a >= 'A' && a <= 'Z') {
+        a += 'a' - 'A';
+      }
+      if (b >= 'A' && b <= 'Z') {
+        b += 'a' - 'A';
+      }
+      if (a != b) {
+        match = false;
+        break;
+      }
+    }
+    if (!match) {
+      continue;
+    }
+    ++count;
+    if (eq == std::string_view::npos) {
+      continue;
+    }
+    for (const std::string_view entry : Entries(arg.substr(eq + 1))) {
+      entries.emplace_back(entry);
+    }
+  }
+  if (occurrences) {
+    *occurrences = count;
+  }
+  if (count == 0) {
+    return std::string(fallback);
+  }
+  if (count > 1) {
+    std::vector<std::string> deduped;
+    deduped.reserve(entries.size());
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+      const std::string_view name = FeatureName(switch_name, *it);
+      const bool seen = std::any_of(
+          deduped.begin(), deduped.end(),
+          [switch_name, name](const std::string& kept) {
+            return FeatureName(switch_name, kept) == name;
+          });
+      if (!seen) {
+        deduped.push_back(std::move(*it));
+      }
+    }
+    std::reverse(deduped.begin(), deduped.end());
+    entries = std::move(deduped);
+  }
+  std::string combined;
+  for (const std::string& entry : entries) {
+    if (!combined.empty()) {
+      combined.push_back(',');
+    }
+    combined.append(entry);
+  }
+  return combined;
 }
 
 inline std::string Merged(std::string_view switch_name,

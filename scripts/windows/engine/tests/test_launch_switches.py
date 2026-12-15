@@ -48,20 +48,22 @@ class CommandLine {
   void RemoveSwitch(std::string_view name) {
     switches_.erase(std::string(name));
     const std::string bare = "--" + std::string(name);
-    for (auto it = argv_.begin(); it != argv_.end();) {
-      if (*it == bare || it->starts_with(bare + "=")) {
-        it = argv_.erase(it);
+    for (size_t i = 1; i < argv_.size();) {
+      if (argv_[i] == bare || argv_[i].starts_with(bare + "=")) {
+        argv_.erase(argv_.begin() + i);
       } else {
-        ++it;
+        ++i;
       }
     }
   }
 
+  const std::vector<std::string>& argv() const { return argv_; }
+
   size_t SwitchCount(std::string_view name) const {
     const std::string bare = "--" + std::string(name);
     size_t count = 0;
-    for (const std::string& arg : argv_) {
-      if (arg == bare || arg.starts_with(bare + "=")) {
+    for (size_t i = 1; i < argv_.size(); ++i) {
+      if (argv_[i] == bare || argv_[i].starts_with(bare + "=")) {
         ++count;
       }
     }
@@ -70,9 +72,10 @@ class CommandLine {
 
   void InitFromArguments(std::initializer_list<std::string_view> args) {
     switches_.clear();
-    argv_.clear();
+    argv_ = {"ardia.exe"};
     for (auto arg : args) {
       if (arg == "--") {
+        argv_.emplace_back("--");
         break;
       }
       if (arg.starts_with("--") && arg.size() > 2) {
@@ -171,6 +174,7 @@ int main() {
            std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy"),
            std::string_view("--enable-features=Example,MemoryMeasurementInFreezingPolicy:p/1"),
            std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy<Trial"),
+           std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy.Group:p/1"),
            std::string_view("--enable-features=*MemoryMeasurementInFreezingPolicy"),
        }) {
     command_line.InitFromArguments({"--disable-features=HardwareMediaKeyHandling", enable_arg});
@@ -208,6 +212,26 @@ int main() {
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
   assert(!command_line.HasSwitch(switches::kDisableFeatures));
   assert(command_line.SwitchCount(switches::kDisableFeatures) == 0);
+
+  command_line.InitFromArguments({
+      "--enable-features=MemoryMeasurementInFreezingPolicy",
+      "--enable-features=Example",
+  });
+  AddFeatures(&command_line, switches::kDisableFeatures, "CalculateNativeWinOcclusion");
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  AddFeatures(&command_line, switches::kEnableFeatures, "WebContentsDiscard");
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "CalculateNativeWinOcclusion");
+  assert(command_line.GetSwitchValueASCII(switches::kEnableFeatures) ==
+         "MemoryMeasurementInFreezingPolicy,Example,WebContentsDiscard");
+  assert(command_line.SwitchCount(switches::kEnableFeatures) == 1);
+
+  command_line.InitFromArguments({"--enable-features=* MemoryMeasurementInFreezingPolicy"});
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "MemoryMeasurementInFreezingPolicy");
 }
 """
 

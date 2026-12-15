@@ -73,12 +73,35 @@ void TestFrozenTabMemoryPollRespectsExplicitEnableOverrides() {
          "CalculateNativeWinOcclusion");
   assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
                 kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy.Group:p/1") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
                 "*MemoryMeasurementInFreezingPolicy") ==
          "CalculateNativeWinOcclusion");
   assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
                 kFrozenTabMemoryPoll, kEnableFeatures,
+                "* MemoryMeasurementInFreezingPolicy") ==
+         "CalculateNativeWinOcclusion,MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "* DevToolsAcceptDebuggingConnections",
+                "DevToolsAcceptDebuggingConnections") ==
+         "* DevToolsAcceptDebuggingConnections,"
+         "DevToolsAcceptDebuggingConnections");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
                 "MemoryMeasurementInFreezingPolicyExtra") ==
          "CalculateNativeWinOcclusion,MemoryMeasurementInFreezingPolicy");
+  const std::vector<std::wstring> wide_argv = {
+      L"ardia.exe",
+      L"--enable-features=MemoryMeasurementInFreezingPolicy",
+      L"/ENABLE-FEATURES=Example",
+      L"--",
+      L"--enable-features=Ignored",
+  };
+  size_t count = 0;
+  assert(AllSwitchValues(wide_argv, kEnableFeatures, "", &count) ==
+         "MemoryMeasurementInFreezingPolicy,Example");
+  assert(count == 2);
   assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy<Trial",
                 kFrozenTabMemoryPoll, kEnableFeatures, "") ==
          "MemoryMeasurementInFreezingPolicy<Trial");

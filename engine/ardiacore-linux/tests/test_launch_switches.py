@@ -606,6 +606,7 @@ class LaunchSwitchTests(unittest.TestCase):
             'MemoryMeasurementInFreezingPolicy',
             'MemoryMeasurementInFreezingPolicy:p/1',
             'MemoryMeasurementInFreezingPolicy<Trial',
+            'MemoryMeasurementInFreezingPolicy.Group:p/1',
             '*MemoryMeasurementInFreezingPolicy',
         ):
             self.run_case(
@@ -617,6 +618,28 @@ class LaunchSwitchTests(unittest.TestCase):
                     'FIXTURE_ENABLED_FEATURES': f'Example,{enable_entry},{v8}',
                 },
             )
+        self.run_case(
+            'frozen-memory-poll',
+            'enable-features=MemoryMeasurementInFreezingPolicy',
+            'enable-features=Example',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections',
+                'FIXTURE_ENABLED_FEATURES': f'MemoryMeasurementInFreezingPolicy,Example,{v8}',
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=* DevToolsAcceptDebuggingConnections',
+            'enable-features=* MemoryMeasurementInFreezingPolicy',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': (
+                    '* DevToolsAcceptDebuggingConnections,'
+                    'DevToolsAcceptDebuggingConnections,'
+                    'MemoryMeasurementInFreezingPolicy'
+                ),
+                'FIXTURE_ENABLED_FEATURES': f'* MemoryMeasurementInFreezingPolicy,{v8}',
+            },
+        )
         self.run_case(
             'frozen-memory-poll',
             'enable-features=MemoryMeasurementInFreezingPolicyExtra',

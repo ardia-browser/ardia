@@ -39,15 +39,24 @@ done
 rm -f "$out_dir/.ardia-chrome-built.json"
 active_pid=""
 interrupted=0
+interrupted_sig=""
 on_signal() {
   interrupted=$1
+  interrupted_sig=$2
   if [[ -n "$active_pid" ]]; then
     kill "-$2" "$active_pid" 2>/dev/null || true
   fi
 }
 run_step() {
+  if [[ "$interrupted" -ne 0 ]]; then
+    rm -f "$out_dir/.ardia-chrome-built.json"
+    exit "$interrupted"
+  fi
   "$@" &
   active_pid=$!
+  if [[ "$interrupted" -ne 0 ]]; then
+    kill "-$interrupted_sig" "$active_pid" 2>/dev/null || true
+  fi
   local rc=0
   while true; do
     wait "$active_pid" && { rc=0; break; } || rc=$?

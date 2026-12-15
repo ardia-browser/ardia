@@ -770,7 +770,7 @@ class GnDefinesTest(unittest.TestCase):
                     '    sleep 30 &\n'
                     '    sp=$!\n'
                     '    trap \'kill "$sp" 2>/dev/null || true; printf "terminated\\n" > "$STUB_TERM_FILE"; exit 143\' TERM\n'
-                    '    printf "%s\\n" "$PPID" > "$STUB_READY_FILE"\n'
+                    '    printf "%s\\n" "$PPID" > "${STUB_READY_FILE}.tmp" && mv -f "${STUB_READY_FILE}.tmp" "$STUB_READY_FILE"\n'
                     '    wait "$sp"\n'
                     '    exit 0\n'
                     '  fi\n'

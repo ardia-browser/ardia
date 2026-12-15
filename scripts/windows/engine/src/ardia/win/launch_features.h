@@ -14,6 +14,8 @@ inline constexpr std::string_view kV8HighPriorityThreads =
     "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
     "V8ConcurrentMaglevHighPriorityThreads,"
     "V8ConcurrentMarkingHighPriorityThreads";
+inline constexpr std::string_view kFrozenTabMemoryPoll =
+    "MemoryMeasurementInFreezingPolicy";
 
 inline std::string_view Trimmed(std::string_view entry) {
   constexpr std::string_view kSpace = " \t\r\n";
@@ -51,20 +53,35 @@ inline std::string_view FeatureName(std::string_view switch_name,
   if (delimiters.empty()) {
     return entry;
   }
-  return entry.substr(0, entry.find_first_of(delimiters));
+  entry = Trimmed(entry);
+  if (!entry.empty() && entry.front() == '*') {
+    entry = Trimmed(entry.substr(1));
+  }
+  const size_t cut = entry.find_first_of(delimiters);
+  return Trimmed(cut == std::string_view::npos ? entry : entry.substr(0, cut));
 }
 
 inline std::string Merged(std::string_view switch_name,
                           std::string_view existing,
-                          std::string_view features) {
+                          std::string_view features,
+                          std::string_view opposite_switch,
+                          std::string_view opposite_existing) {
   std::vector<std::string_view> merged = Entries(existing);
+  const std::vector<std::string_view> opposite =
+      opposite_switch.empty() ? std::vector<std::string_view>()
+                              : Entries(opposite_existing);
   for (const std::string_view feature : Entries(features)) {
     const std::string_view name = FeatureName(switch_name, feature);
     const bool present = std::any_of(
         merged.begin(), merged.end(), [switch_name, name](std::string_view kept) {
           return FeatureName(switch_name, kept) == name;
         });
-    if (!present) {
+    const bool overridden = std::any_of(
+        opposite.begin(), opposite.end(),
+        [opposite_switch, name](std::string_view other) {
+          return FeatureName(opposite_switch, other) == name;
+        });
+    if (!present && !overridden) {
       merged.push_back(feature);
     }
   }
@@ -76,6 +93,13 @@ inline std::string Merged(std::string_view switch_name,
     joined.append(entry);
   }
   return joined;
+}
+
+inline std::string Merged(std::string_view switch_name,
+                          std::string_view existing,
+                          std::string_view features) {
+  return Merged(switch_name, existing, features, std::string_view(),
+                std::string_view());
 }
 
 }

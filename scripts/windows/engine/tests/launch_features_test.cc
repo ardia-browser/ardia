@@ -55,6 +55,42 @@ void TestOtherListsCompareWholeEntries() {
   assert(Merged("force-fieldtrials", "A<B", "A") == "A<B,A");
 }
 
+void TestFrozenTabMemoryPollRespectsExplicitEnableOverrides() {
+  assert(kFrozenTabMemoryPoll == "MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures, "") ==
+         "CalculateNativeWinOcclusion,MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "", kFrozenTabMemoryPoll, kEnableFeatures,
+                "Example, MemoryMeasurementInFreezingPolicy:p/1")
+             .empty());
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy<Trial") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "*MemoryMeasurementInFreezingPolicy") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicyExtra") ==
+         "CalculateNativeWinOcclusion,MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy<Trial",
+                kFrozenTabMemoryPoll, kEnableFeatures, "") ==
+         "MemoryMeasurementInFreezingPolicy<Trial");
+  assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy:x",
+                kFrozenTabMemoryPoll, kEnableFeatures, "") ==
+         "MemoryMeasurementInFreezingPolicy:x,MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy") ==
+         "MemoryMeasurementInFreezingPolicy");
+}
+
 }
 
 int main() {
@@ -63,6 +99,7 @@ int main() {
   TestUserSuppliedEntriesAreNeitherClobberedNorRepeated();
   TestDisableFeaturesKeepParametersDistinctAndTrialsAlike();
   TestOtherListsCompareWholeEntries();
+  TestFrozenTabMemoryPollRespectsExplicitEnableOverrides();
   std::cout << "launch_features_test passed\n";
   return 0;
 }

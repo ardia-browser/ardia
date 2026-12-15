@@ -32,6 +32,7 @@ constexpr size_t kVersionFileLimit = 256;
 constexpr char kEnableFeaturesSwitch[] = "enable-features";
 constexpr char kDisableFeaturesSwitch[] = "disable-features";
 constexpr char kApprovalDebuggingFeature[] = "DevToolsAcceptDebuggingConnections";
+constexpr char kFrozenTabMemoryPollFeature[] = "MemoryMeasurementInFreezingPolicy";
 constexpr char kV8HighPriorityFeatures[] =
     "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
     "V8ConcurrentMaglevHighPriorityThreads,"
@@ -308,6 +309,8 @@ void CaptureLinuxLaunchArgs() {
   }
 }
 
+namespace {
+
 std::string_view FeatureName(std::string_view list, std::string_view entry) {
   const std::string_view delimiters = list == kEnableFeaturesSwitch
                                           ? ":<"
@@ -315,23 +318,40 @@ std::string_view FeatureName(std::string_view list, std::string_view entry) {
   if (delimiters.empty()) {
     return entry;
   }
+  entry = base::TrimWhitespaceASCII(entry, base::TRIM_ALL);
+  if (!entry.empty() && entry.front() == '*') {
+    entry = base::TrimWhitespaceASCII(entry.substr(1), base::TRIM_ALL);
+  }
   const size_t cut = entry.find_first_of(delimiters);
-  return cut == std::string_view::npos ? entry : entry.substr(0, cut);
+  return base::TrimWhitespaceASCII(
+      cut == std::string_view::npos ? entry : entry.substr(0, cut),
+      base::TRIM_ALL);
 }
 
-void MergeLinuxFeatures(base::CommandLine* command_line,
-                        std::string_view list,
-                        std::string_view features) {
+void MergeLinuxFeaturesUnlessListed(base::CommandLine* command_line,
+                                    std::string_view list,
+                                    std::string_view features,
+                                    std::string_view opposite_list) {
   std::vector<std::string> merged =
       base::SplitString(command_line->GetSwitchValueASCII(list), ",",
                         base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+  const std::vector<std::string> opposite =
+      opposite_list.empty()
+          ? std::vector<std::string>()
+          : base::SplitString(command_line->GetSwitchValueASCII(opposite_list), ",",
+                              base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
   for (std::string& feature : base::SplitString(
            features, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
     const std::string_view name = FeatureName(list, feature);
     const bool present = std::any_of(
         merged.begin(), merged.end(),
         [list, name](const std::string& existing) { return FeatureName(list, existing) == name; });
-    if (!present) {
+    const bool overridden = std::any_of(
+        opposite.begin(), opposite.end(),
+        [opposite_list, name](const std::string& other) {
+          return FeatureName(opposite_list, other) == name;
+        });
+    if (!present && !overridden) {
       merged.push_back(std::move(feature));
     }
   }
@@ -339,6 +359,14 @@ void MergeLinuxFeatures(base::CommandLine* command_line,
   if (!merged.empty()) {
     command_line->AppendSwitchASCII(list, base::JoinString(merged, ","));
   }
+}
+
+}
+
+void MergeLinuxFeatures(base::CommandLine* command_line,
+                        std::string_view list,
+                        std::string_view features) {
+  MergeLinuxFeaturesUnlessListed(command_line, list, features, "");
 }
 
 void InitializeLinuxLaunchConfig() {
@@ -426,6 +454,9 @@ void InitializeLinuxLaunchConfig() {
   }
   MergeLinuxFeatures(command, kEnableFeaturesSwitch, kV8HighPriorityFeatures);
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
+  MergeLinuxFeaturesUnlessListed(command, kDisableFeaturesSwitch,
+                                 kFrozenTabMemoryPollFeature,
+                                 kEnableFeaturesSwitch);
   if (!command->HasSwitch(switches::kDiskCacheSize)) {
     command->AppendSwitchASCII(switches::kDiskCacheSize,
                                kProfileDiskCacheBytes);

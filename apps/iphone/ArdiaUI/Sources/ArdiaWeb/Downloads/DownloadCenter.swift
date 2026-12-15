@@ -29,7 +29,7 @@ public final class DownloadCenter: NSObject {
   public private(set) var lastFinishedAt: TimeInterval?
   @ObservationIgnored public var onFailure: ((String, DownloadFailureReason) -> Void)?
   @ObservationIgnored public var observer: (any DownloadObserving)?
-  @ObservationIgnored private var downloads: [ObjectIdentifier: (id: UUID, download: WKDownload)] = [:]
+  @ObservationIgnored private var downloads: [ObjectIdentifier: (id: UUID, download: WKDownload, isPrivate: Bool)] = [:]
   @ObservationIgnored private var progressWatches: [UUID: [NSKeyValueObservation]] = [:]
   @ObservationIgnored private let directory: URL?
   @ObservationIgnored private let privateRoot: URL?
@@ -86,7 +86,7 @@ public final class DownloadCenter: NSObject {
   public func track(_ download: WKDownload, isPrivate: Bool, site: String? = nil) {
     let id = UUID()
     download.delegate = self
-    downloads[ObjectIdentifier(download)] = (id, download)
+    downloads[ObjectIdentifier(download)] = (id, download, isPrivate)
     items.append(Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now(), site: site))
     let progress = download.progress
     let throttle = Mutex(DownloadProgressThrottle())
@@ -117,9 +117,12 @@ public final class DownloadCenter: NSObject {
   }
 
   public func forgetPrivate() {
-    for entry in downloads.values where items.first(where: { $0.id == entry.id })?.isPrivate == true {
+    for entry in downloads.values where entry.isPrivate {
       entry.download.cancel { _ in }
+      progressWatches[entry.id]?.forEach { $0.invalidate() }
+      progressWatches[entry.id] = nil
     }
+    downloads = downloads.filter { !$0.value.isPrivate }
     items.removeAll(where: \.isPrivate)
     if let privateFolder { try? FileManager.default.removeItem(at: privateFolder) }
     privateSession = UUID()
@@ -134,6 +137,10 @@ public final class DownloadCenter: NSObject {
 
   private func item(for download: WKDownload) -> UUID? {
     downloads[ObjectIdentifier(download)]?.id
+  }
+
+  private func tracked(_ download: WKDownload) -> (id: UUID, isPrivate: Bool)? {
+    downloads[ObjectIdentifier(download)].map { ($0.id, $0.isPrivate) }
   }
 
   private func finish(_ id: UUID, phase: Item.Phase) {
@@ -179,9 +186,8 @@ public final class DownloadCenter: NSObject {
 
 extension DownloadCenter: WKDownloadDelegate {
   public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-    guard let id = item(for: download) else { return nil }
+    guard let (id, isPrivate) = tracked(download) else { return nil }
     let name = DownloadName.shown(suggested: suggestedFilename, url: response.url)
-    let isPrivate = items.first(where: { $0.id == id })?.isPrivate ?? true
     if let index = items.firstIndex(where: { $0.id == id }) {
       items[index].name = name
       if response.expectedContentLength > 0 { items[index].expected = response.expectedContentLength }

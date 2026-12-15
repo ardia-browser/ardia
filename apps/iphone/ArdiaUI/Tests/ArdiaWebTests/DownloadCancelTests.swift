@@ -54,5 +54,31 @@ import WebKit
     #expect(center.items.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
   }
+
+  @Test func `a normal download lands in Downloads and outlives the end of Incognito`() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "ardia-normal-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appending(path: "notes.txt")
+    try Data(count: 512).write(to: source)
+    let downloads = folder.appending(path: "Downloads", directoryHint: .isDirectory)
+    let privateRoot = folder.appending(path: "Private", directoryHint: .isDirectory)
+    let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    let webView = WKWebView()
+    let normal = await webView.startDownload(using: URLRequest(url: source))
+    let incognito = await webView.startDownload(using: URLRequest(url: source))
+    center.track(normal, isPrivate: false)
+    center.track(incognito, isPrivate: true)
+    let response = URLResponse(url: source, mimeType: "text/plain", expectedContentLength: 512, textEncodingName: nil)
+    let target = try #require(await center.download(normal, decideDestinationUsing: response, suggestedFilename: "notes.txt"))
+    #expect(target.deletingLastPathComponent().standardizedFileURL == downloads.standardizedFileURL)
+    try Data(count: 512).write(to: target)
+    center.forgetPrivate()
+    #expect(await center.download(incognito, decideDestinationUsing: response, suggestedFilename: "notes.txt") == nil)
+    center.downloadDidFinish(normal)
+    #expect(center.items.count == 1)
+    #expect(center.items.first?.phase == .finished(target))
+    #expect(FileManager.default.fileExists(atPath: target.path(percentEncoded: false)))
+  }
 }
 #endif

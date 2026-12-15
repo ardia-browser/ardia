@@ -376,7 +376,8 @@ void ARDIA_CALL EngineCall(const char* name,
   std::optional<std::string> resolved =
       ResolveEngineCallProfile(profile_name ? profile_name : "");
   if (!resolved) {
-    Deliver(reply, reply_context, Error("unknown profile"));
+    app_reply->SendDict(Error("unknown profile"));
+    *inline_flag = false;
     return;
   }
   std::string profile = std::move(*resolved);

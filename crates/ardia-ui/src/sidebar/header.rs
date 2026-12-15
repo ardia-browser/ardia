@@ -516,6 +516,16 @@ fn toggle_downloads_panel(
 }
 
 pub fn downloads_button(c: &Chrome) -> AnyElement {
+    downloads_button_with_size(c, DOWNLOADS_SIZE, DOWNLOADS_RADIUS, DOWNLOADS_GLYPH, 19.)
+}
+
+pub fn downloads_button_with_size(
+    c: &Chrome,
+    size: f32,
+    radius: f32,
+    glyph: f32,
+    ring: f32,
+) -> AnyElement {
     let p = *c.p;
     let progress = c.state.downloads.active_progress();
     let open = c.window.chrome.downloads_open
@@ -526,8 +536,8 @@ pub fn downloads_button(c: &Chrome) -> AnyElement {
         .debug_selector(|| "downloads-button".into())
         .flex_none()
         .relative()
-        .size(px(DOWNLOADS_SIZE))
-        .rounded(px(DOWNLOADS_RADIUS))
+        .size(px(size))
+        .rounded(px(radius))
         .flex()
         .items_center()
         .justify_center()
@@ -583,11 +593,7 @@ pub fn downloads_button(c: &Chrome) -> AnyElement {
                 toggle_downloads_panel(&emit, &window_id, open, true, window, cx);
             }
         })
-        .child(icon(
-            Icon::ArrowDownCircle,
-            DOWNLOADS_GLYPH,
-            p.downloads_tint,
-        ))
+        .child(icon(Icon::ArrowDownCircle, glyph, p.downloads_tint))
         .when_some(progress, |this, fraction| {
             this.child(
                 div()
@@ -597,7 +603,7 @@ pub fn downloads_button(c: &Chrome) -> AnyElement {
                     .items_center()
                     .justify_center()
                     .child(progress_ring(
-                        19.,
+                        ring,
                         fraction as f32,
                         p.downloads_tint.opacity(0.2),
                         p.form_accent,

@@ -76,6 +76,7 @@ pub fn handles_command(id: &str) -> bool {
             | "nextProfile"
             | "previousProfile"
             | "searchWithLittleArdia"
+            | "downloads"
     ) || id.starts_with("switchProfile:")
         || runs_in_the_app(id)
         || ardia_state::commands::Command::parse_id(id).is_some_and(|(command, arg)| {
@@ -115,6 +116,10 @@ pub struct LittleArdiaWindowView {
     swipe: gestures::LittleSwipe,
     history_swipe: crate::window::swipe_overlay::SwipeOverlay,
     history_menu: PaneOverlays,
+    downloads_motion: crate::popovers::downloads::Motion,
+    initial_downloads: std::collections::HashSet<ardia_state::DownloadId>,
+    downloads_started: bool,
+    native_popovers: crate::native_popover::NativePopovers,
     swipe_closing: bool,
     leaving: bool,
     menu: Option<(crate::msg::MenuTarget, gpui::Point<gpui::Pixels>)>,
@@ -168,6 +173,19 @@ impl LittleArdiaWindowView {
                 crate::scale::sync(&this.state, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active()
+                    && !this.native_popovers.is_open()
+                    && this
+                        .state
+                        .window(this.window_id.as_str())
+                        .and_then(|w| w.chrome.popover.as_ref())
+                        .is_some_and(crate::window::leaving_key::closes_on_leaving_key)
+                {
+                    this.host.dispatch(Action::SetPopover {
+                        window: this.window_id.clone(),
+                        popover: None,
+                    });
+                }
                 this.sync(Topics::ALL, window, cx)
             }),
             cx.on_release(|this, cx| this.release(cx)),
@@ -194,6 +212,12 @@ impl LittleArdiaWindowView {
             close_host.request_window_close(close_id.clone());
             false
         });
+        let initial_downloads = state
+            .downloads
+            .items()
+            .iter()
+            .map(|d| d.id.clone())
+            .collect();
         let mut view = LittleArdiaWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
             asked_decorations: crate::window::client_frame::wanted_decorations(
@@ -222,6 +246,10 @@ impl LittleArdiaWindowView {
             swipe: Default::default(),
             history_swipe: Default::default(),
             history_menu: Default::default(),
+            downloads_motion: crate::popovers::downloads::Motion::default(),
+            initial_downloads,
+            downloads_started: false,
+            native_popovers: crate::native_popover::NativePopovers::default(),
             swipe_closing: false,
             leaving: false,
             menu: None,
@@ -288,6 +316,7 @@ impl LittleArdiaWindowView {
             return;
         };
         self.sync_find(&little, cx);
+        self.track_downloads();
         if let Some((crate::msg::MenuTarget::UrlBar(tab, _), _)) = &self.menu
             && self
                 .state
@@ -366,11 +395,30 @@ impl LittleArdiaWindowView {
         cx.notify();
     }
 
+    fn track_downloads(&mut self) {
+        let shown = crate::pages::downloads::shown_downloads(&self.state, &self.window_id);
+        if shown.items.is_empty() {
+            self.downloads_started = false;
+            self.initial_downloads.clear();
+            return;
+        }
+        if shown
+            .items
+            .iter()
+            .any(|d| !self.initial_downloads.contains(&d.id))
+        {
+            self.downloads_started = true;
+        }
+    }
+
     fn release(&mut self, cx: &mut App) {
         if self.removed {
             return;
         }
         self.removed = true;
+        if self.native_popovers.is_open() {
+            self.host.close_popover();
+        }
         crate::omnibox::motion::forget_window(self.window_id.as_str());
         crate::sidebar::strip_drag::note_window_floating(&self.window_id, false);
         self.natives.release_all(self.gpui_window, cx);
@@ -713,8 +761,27 @@ impl LittleArdiaWindowView {
             Msg::CloseOverlays => {
                 if self.history_menu.close_history() || self.menu.take().is_some() {
                     cx.notify();
+                } else if self
+                    .state
+                    .window(self.window_id.as_str())
+                    .is_some_and(|browser| browser.chrome.popover.is_some())
+                {
+                    self.host.dispatch(Action::SetPopover {
+                        window: self.window_id.clone(),
+                        popover: None,
+                    });
                 } else {
                     self.close_panel(window, cx);
+                }
+            }
+            Msg::TogglePopover(popover) => self.toggle_popover(popover, window, cx),
+            Msg::NativePopoverClosed(generation) => {
+                let now = motion_clock::now();
+                if self.native_popovers.closed_by_user(generation, now) {
+                    self.host.dispatch(Action::SetPopover {
+                        window: self.window_id.clone(),
+                        popover: None,
+                    });
                 }
             }
             Msg::Menu(menu) => {
@@ -824,6 +891,9 @@ impl LittleArdiaWindowView {
             }
             "littleArdia:copyLink" => self.copy_link(cx),
             "littleArdia:profileMenu" => {}
+            "downloads" => {
+                self.toggle_popover(ardia_state::windows::Popover::Downloads, window, cx)
+            }
             "std:undo:" | "std:redo:" | "searchWithLittleArdia" => {
                 self.host.run_app_command(self.window_id.clone(), id)
             }
@@ -1187,6 +1257,31 @@ impl LittleArdiaWindowView {
             .is_none_or(|tab| tab.url.is_empty())
     }
 
+    fn toggle_popover(
+        &mut self,
+        popover: ardia_state::windows::Popover,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .native_popovers
+            .just_dismissed(&popover, motion_clock::now())
+        {
+            return;
+        }
+        let current = self
+            .state
+            .window(self.window_id.as_str())
+            .and_then(|w| w.chrome.popover.clone());
+        let next = (current.as_ref() != Some(&popover)).then_some(popover);
+        self.menu = None;
+        self.host.dispatch(Action::SetPopover {
+            window: self.window_id.clone(),
+            popover: next,
+        });
+        self.sync(Topics::ALL, window, cx);
+    }
+
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.history_menu.close_history() {
             cx.notify();
@@ -1195,6 +1290,15 @@ impl LittleArdiaWindowView {
         } else if self.menu.is_some() {
             self.menu = None;
             cx.notify();
+        } else if self
+            .state
+            .window(self.window_id.as_str())
+            .is_some_and(|browser| browser.chrome.popover.is_some())
+        {
+            self.host.dispatch(Action::SetPopover {
+                window: self.window_id.clone(),
+                popover: None,
+            });
         } else if self
             .state
             .active_tab(self.window_id.as_str())
@@ -1453,8 +1557,10 @@ impl LittleArdiaWindowView {
         }
         let ui = ChromeUi {
             profile_alpha: 1.0,
+            menu: self.menu.clone(),
             toast_hold: self.toast_hold,
             address_press: self.address_press.clone(),
+            little_downloads_shown: self.downloads_started,
             ..ChromeUi::default().with_scale(window)
         };
         let native_menu = if self.host.native_menus() {
@@ -1482,6 +1588,46 @@ impl LittleArdiaWindowView {
         if let Some((target, _)) = native_menu {
             crate::popovers::context_menu::present_native(&chrome, &target, window, cx);
         }
+        let popover = browser.chrome.popover.clone();
+        let native_host = self.host.native_popovers();
+        let native_popover = native_host
+            .then(|| popover.clone())
+            .flatten()
+            .filter(|popover| matches!(popover, ardia_state::windows::Popover::Downloads));
+        let downloads_now = motion_clock::now();
+        let downloads_open =
+            matches!(popover, Some(ardia_state::windows::Popover::Downloads)) && !native_host;
+        self.downloads_motion.update(
+            downloads_open,
+            &state,
+            &self.window_id,
+            window.is_window_active(),
+            downloads_now,
+        );
+        let downloads_appear = self.downloads_motion.appear(downloads_now);
+        if self.downloads_motion.running(downloads_now) {
+            window.request_animation_frame();
+        }
+        if native_host {
+            crate::native_popover::present(
+                &mut self.native_popovers,
+                &chrome,
+                native_popover,
+                crate::native_popover::Surface {
+                    site: &self.site,
+                    tab: active.as_ref().map(|tab| tab.as_ref()),
+                    page: card,
+                    sidebar_toggle: false,
+                },
+                window,
+                cx,
+            );
+        }
+        let downloads_flight =
+            crate::popovers::downloads::flight(&chrome, &self.downloads_motion, downloads_now);
+        let downloads_layer = (downloads_open || downloads_appear > 0.0).then(|| {
+            crate::popovers::downloads::downloads(&chrome, downloads_appear, downloads_open)
+        });
         let p = self.look.p;
         let history_capsule =
             self.history_swipe
@@ -1662,6 +1808,12 @@ impl LittleArdiaWindowView {
                     .with_priority(1),
                 )
             })
+            .when_some(downloads_layer, |this, panel| {
+                this.child(deferred(panel).with_priority(2))
+            })
+            .when_some(downloads_flight, |this, flight| {
+                this.child(deferred(flight).with_priority(2))
+            })
             .when_some(toast_layer, |this, toasts| {
                 this.child(deferred(toasts).with_priority(2))
             })
@@ -1756,9 +1908,33 @@ fn bar_profile(c: &Chrome) -> Option<Arc<ardia_state::profiles::Profile>> {
         .flatten()
 }
 
+pub fn downloads_button_shown(c: &Chrome) -> bool {
+    c.ui.little_downloads_shown
+        && !ardia_theme::theme_look::hides("downloads")
+        && !crate::pages::downloads::shown_downloads(c.state, &c.window.id)
+            .items
+            .is_empty()
+}
+
+fn right_button_count(c: &Chrome) -> usize {
+    BAR_BUTTONS + usize::from(downloads_button_shown(c)) + usize::from(bar_profile(c).is_some())
+}
+
+pub fn downloads_button_rect(c: &Chrome) -> Option<crate::window::layout::Rect> {
+    if !downloads_button_shown(c) {
+        return None;
+    }
+    let width = buttons_width(right_button_count(c));
+    Some(crate::window::layout::Rect::new(
+        c.layout.width - SMALL_INSET - width,
+        (LITTLE_ARDIA_BAR_HEIGHT - SMALL_BAR_BUTTON) / 2.0,
+        SMALL_BAR_BUTTON,
+        SMALL_BAR_BUTTON,
+    ))
+}
+
 fn field_right(c: &Chrome) -> f32 {
-    let count = BAR_BUTTONS + usize::from(bar_profile(c).is_some());
-    SMALL_INSET + buttons_width(count) + SMALL_FIELD_GAP
+    SMALL_INSET + buttons_width(right_button_count(c)) + SMALL_FIELD_GAP
 }
 
 pub fn field_anchor(c: &Chrome) -> crate::omnibox::frame::UrlAnchor {
@@ -1855,6 +2031,15 @@ fn little_bar(
                 .top(px(button_top))
                 .flex()
                 .gap(px(SMALL_BAR_GAP))
+                .when(downloads_button_shown(c), |this| {
+                    this.child(crate::sidebar::header::downloads_button_with_size(
+                        c,
+                        SMALL_BAR_BUTTON,
+                        small_chrome::SMALL_BUTTON_RADIUS,
+                        14.,
+                        17.,
+                    ))
+                })
                 .children(buttons.into_iter().map(|button| small_button(c, button)))
                 .when_some(profile, |this, profile| {
                     let emit = c.emit.clone();

@@ -164,9 +164,10 @@ Sync
   The file holding it is held in sync state (`held`) with a retry time, the stamp's wall time minus the lead, and is
   not read again until then, so it never spends the per-cycle read budget. Its device's applied range never moves
   past it. While one is held, at most `MOST_HELD_SEQS` later sequence numbers per device are remembered; the rest
-  catch up only from that device's next snapshot. A stamp more than `MOST_HELD_LEAD` (1 year) ahead, or malformed, is
-  skipped for good and its file is not read again. While the local clock reads before 2026 it was reset, so nothing is
-  skipped as too far ahead and every such file is held instead. Each refused record counts once in `stamps_refused`. Compaction
+  catch up only from that device's next snapshot. The file's other records land on the first read and are not merged
+  again on a later one, so nothing deleted since comes back. No stamp is skipped for being too far ahead, because the
+  local clock may be the wrong one. Only a malformed stamp is skipped for good. Each refused record counts once in
+  `stamps_refused`. A new `ScopeState` field must also go into `rest_value`, or the Mac does not save it. Compaction
   drops tombstones stamped beyond the lead. `packages/sync` (TypeScript) has no lead rule.
 - Spaces belong to the Mac and are read-only on the phone. Bookmarks are add-only: the phone queues a SaveBookmark
   outbox item and never edits, moves or deletes.

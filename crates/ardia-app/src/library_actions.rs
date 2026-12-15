@@ -696,6 +696,8 @@ impl AppCoordinator {
         &self,
         window: &WindowId,
         prompt: ardia_ui::TextPrompt,
+        shown_in: &mut gpui::Window,
+        cx: &mut gpui::App,
     ) -> oneshot::Receiver<Option<String>> {
         let (answer, reply) = oneshot::channel();
         let test = std::env::var(crate::control_peer::TEST_ENV).ok();
@@ -710,6 +712,7 @@ impl AppCoordinator {
         #[cfg(target_os = "macos")]
         {
             use ardia_engine::macos::dialogs::Alert;
+            let _ = (shown_in, cx);
             let alert = Alert::prompt(
                 &prompt.title,
                 &prompt.message,
@@ -738,7 +741,11 @@ impl AppCoordinator {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (window, prompt);
+            let _ = window;
+            if self.a_person_can_see_questions() {
+                return ardia_ui::prompt_text(shown_in, cx, &prompt);
+            }
+            log::info!("a hidden instance doesn't show {:?}", prompt.title);
             let _ = answer.send(None);
         }
         reply

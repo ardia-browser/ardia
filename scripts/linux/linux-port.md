@@ -1384,6 +1384,32 @@ longer reached from the GPUI app.
 
 ## Platform notes
 
+### Desktop integration in the GPUI app
+
+- **Fonts.** The UI font is the desktop's own: GNOME's `org.gnome.desktop.interface font-name` (through
+  `gsettings`), KDE's `[General] font=` in `kdeglobals`, else `gtk-font-name` in GTK 4 or 3 `settings.ini`, else
+  fontconfig's `system-ui` (`gpui_linux/src/linux/desktop_font.rs`). The text system resolves generic names
+  (`system-ui`, `sans-serif`, `monospace`, `serif`) through fontconfig and falls back to IBM Plex Sans only when no
+  family is installed (`gpui_wgpu/src/cosmic_text_system.rs`). Monospace text uses `monospace`, not Menlo.
+- **Links to other apps.** Web and mail links (`https`, `http`, `mailto`) go to the desktop's handler through
+  `xdg-open` (`native_ui::shell::open_link`). Anything else, such as `file:`, `javascript:` or the Mac's
+  `x-apple.systempreferences:`, is refused, and the link is handed off in its normalized form so spaces or a
+  leading `-` never reach the opener. Email Page Location and the Google Drive sign-in use it.
+- **Shortcuts.** On Linux and Windows History is Ctrl+H (Ctrl+Y stays redo), View Source Ctrl+U, Clear Browsing Data
+  Ctrl+Shift+Delete, Bookmarks Ctrl+Shift+O, and Find Next and Previous are Ctrl+G and F3 with Shift, as in Chrome.
+  Hints written with Mac glyphs in Settings and Little Ardia are rewritten for the current platform.
+- **Window menu.** Right-clicking the sidebar header of a window Ardia draws its own titlebar for opens the
+  compositor's window menu, as a native titlebar would. With a desktop titlebar or in full screen the header keeps
+  the New Tab menu.
+- **Words.** Reveal actions read Show in Files on Linux, Show in Finder on the Mac and Show in File Explorer on
+  Windows (`ardia_state::platform_copy::SHOW_IN_FILE_MANAGER`).
+- **Accessibility settings.** High contrast and reduced motion follow the desktop through the settings portal
+  (`org.freedesktop.appearance` `contrast` and `reduced-motion`), with GNOME's `enable-animations` and KDE's
+  `AnimationDurationFactor` as fallbacks, live (`system_contrast.rs`, ashpd on a counted thread).
+- **Rows that do nothing here.** Tab reorder haptics shows only where a haptic performer is installed (the Mac).
+- **Onboarding.** The preview window draws traffic lights only on the Mac or when the window buttons are set to
+  traffic lights.
+
 ### Windows, focus and input
 
 - **Window controls.** Linux uses the Windows build's caption buttons, by default on the right: `…`, minimize, maximize
@@ -3105,6 +3131,9 @@ These were open at the time of the PR.
   a fullscreen window to another output can save the old output.
 - **Closing the last window during a download** shows Chromium's own download dialog, not an Ardia dialog.
 - **Window menu.** It has no Arrange in Front, Keep on Top or Profiles submenu.
+- **GPUI app on Linux.** The chrome is opaque: no compositor blur behind the sidebar yet. The About item and a full
+  app menu are missing, the portal's accent color isn't followed, and Alt+1 to 9 switch profiles where Chrome
+  jumps to a tab.
 - **Window corner radius.** `ArdiaAppWindows.windowCornerRadius` answers a fixed 19 (`shellMethods.ts`), the Mac's
   default, so the page card keeps its 10 pt radius at the default inset. Linux doesn't measure the compositor's
   rounding.

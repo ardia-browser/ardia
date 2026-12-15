@@ -67,7 +67,8 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
 - **Session safety and backups**: a damaged, empty, unreadable or partly dropped `session.json` or `downloads.json` is
   never overwritten until its raw bytes have been copied aside (`<name>-unreadable-<ms>-<n>.json`) and synced to disk.
   Writes wait until that copy lands; recovery falls back to immutable numbered backups (`session-backup-<n>.json` daily,
-  `session-premigration-<n>.json` before migrations), keeping the 7 newest daily backups and 3 newest pre-migration
+  `session-premigration-<n>.json` before migrations from source versions below `WRITTEN_SESSION_VERSION` (11), per
+  `crates/ardia-state/src/persistence/session.rs`), keeping the 7 newest daily backups and 3 newest pre-migration
   snapshots without pruning during recovery.
 - **Rollback safety**: a `session.json` newer than the running build is never overwritten; the older build writes
   `session-older-build-v<version>.json` instead (#3309). The GPUI app stamps `session.json` with
@@ -120,14 +121,21 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
 
 ## Translation layer (GPUI ↔ ArdiaCore ↔ `ac_*`)
 
-- **One way to call the engine:** `crates/ardia-engine/src/commands.rs` dispatches by name to the matching `ac_*` call
-  (on macOS through `crates/ardia-engine/src/macos/bridge.mm`, on Linux/Windows through
-  `crates/ardia-engine/src/desktop.rs`). Only secrets and views get dedicated functions.
-- **One error model:** engine errors reject with `{code, message}` (`ERR_ENGINE`, `ERR_UNKNOWN_CALL`,
-  `ERR_CONTENT_BLOCKER`, `ERR_BAD_REPLY`, and `ERR_BAD_ARGS` when an argument is missing or of the wrong type: native
-  reads each one as required or optional, never with a silent default). Refused, absent or unavailable answers are
-  values in the function's return type (`false`, `null`, `[]`), not errors. The bridge never falls back silently;
-  callers decide.
+- **Typed commands vs. named engine services:**
+  - Typed commands (`TabCommand`, `WindowCommand`, `ProfileCommand`, `GlobalCommand` in `crates/ardia-engine/src/commands.rs`)
+    dispatch through `BrowserEngine`: on macOS, `crates/ardia-engine/src/macos/mod.rs` sends serialized ops through
+    `crates/ardia-engine/src/macos/bridge.mm`; on Linux/Windows, `crates/ardia-engine/src/desktop.rs` translates tab
+    commands (for example `TabCommand::LoadUrl` via `tab_method`) into `tab.call` host requests or dedicated desktop ops.
+  - Named `ac_*` services (`crates/ardia-engine/src/services.rs`) dispatch separately through `call_service` /
+    `call_service_raw` / `call_service_secret` (`crates/ardia-engine/src/abi.rs` on macOS,
+    `crates/ardia-engine/src/desktop.rs` on Linux/Windows). Secret-bearing services and views keep dedicated entry points.
+- **Error boundary (`EngineError`):** Rust-side engine calls use `EngineError` / `EngineResult<T>`
+  (`crates/ardia-engine/src/error.rs`: `BadArgument`, `UnknownTab`/`UnknownWindow`/`UnknownProfile`, `Unsupported`,
+  `MissingService`, `Service { service, message }`, `BadReply`, `Cancelled`, `Failed`, etc.). Expected absent or refused
+  answers belong in the return type (`Option<…>`, `bool`, empty `Vec`) rather than `Err`. Distinguish synchronous errors
+  from host callback failures: `sync` and `Reply<T>` calls surface `EngineError` to the caller, whereas fire-and-forget
+  desktop requests such as `tab.call` via `fire` (`crates/ardia-engine/src/desktop.rs`) return `Ok(())` once dispatched
+  on the owner thread and log host callback failures asynchronously instead of failing the caller.
 - **One event channel per module.** Event names are `domain.event` (`crates/ardia-engine/src/events.rs`); payloads are
   parsed once.
 - **IDs at the API surface** are `tabId` (the app's string), `windowId` and `profileId`. Browser ids, transfer keys,
@@ -188,8 +196,10 @@ PowerShell, Python, YAML (in a workflow or `action.yml`, `run:` as the shell tha
 Dockerfiles, HTML, Astro and XML. Left out: `node_modules`, lockfiles, `gradlew`, `fixtures/` folders outside the
 scopes above, any folder holding its own `LICENSE` or `COPYING` (a third-party copy), and files whose first lines say
 they are generated. Outside the first scope, JS held in strings isn't scanned: there, those strings are test fixtures.
-The suite also verifies that every backticked repository path in `AGENTS.md` (root and nested) and `.agents/guides/*.md`
-exists in the repository (skipping globs, placeholders, ellipses, fenced code blocks and `scripts/.notary.env`).
+The suite also verifies that backticked repository paths under `crates/`, `scripts/`, `apps/`, `packages/`, `engine/`,
+`spec/`, `infra/`, `extras/`, `assets/`, `tools/`, `.agents/`, `.github/`, `.claude/skills/` and `third_party/gpui/` in
+`AGENTS.md` (root and nested) and `.agents/guides/*.md` exist in the repository (skipping globs including `*`, `?` and
+`[…]`, placeholders, ellipses, fenced code blocks and `scripts/.notary.env`).
 
 | Rule | What it counts |
 | --- | --- |

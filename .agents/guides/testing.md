@@ -216,8 +216,11 @@ telemetry is tagged `test`, and the release-notes page stays closed unless `rele
 ## Hover never moves anything
 
 Hover controls in the sidebar, tab strip and toolbar must never shift sibling layout when revealed.
-`scripts/gpui-invariants.test.mjs` enforces that GPUI sidebar and toolbar rows reserve width or clip horizontal
-overflow, and `crates/ardia-ui` view tests verify layout stability.
+The static check in `scripts/gpui-invariants.test.mjs` only checks that horizontal `flex_none` rows in
+`crates/ardia-ui/src/sidebar` and `crates/ardia-ui/src/content` set a width constraint (`w`, `w_full`, `max_w`) or clip
+horizontal overflow (`overflow_hidden`, `overflow_x_hidden`, `overflow_x_scroll`); it does not inspect hover children
+or whether hover-revealed controls reserve space. Verify actual hover layout stability separately with `crates/ardia-ui`
+view tests (measuring sibling bounds hovered vs. unhovered) or real before/after hover captures (`verify-ui`).
 
 ## Core test suites
 

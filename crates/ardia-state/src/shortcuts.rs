@@ -940,6 +940,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn linux_keeps_the_keys_chrome_on_linux_taught_people() {
+        for platform in [Platform::Linux, Platform::Windows] {
+            let map = ShortcutMap::resolve(&default_sources(platform, &[]), &IndexMap::new());
+            for (keys, command) in [
+                ("⌘H", "showHistory"),
+                ("⌘U", "viewSource"),
+                ("⇧⌘⌦", "clearBrowsingData"),
+                ("⇧⌘O", "manageBookmarks"),
+                ("F3", "findNext"),
+                ("⇧F3", "findPrevious"),
+                ("⌘G", "findNext"),
+            ] {
+                assert_eq!(
+                    map.command_for(&glyph(keys)),
+                    Some(command),
+                    "{keys} on {platform:?}"
+                );
+            }
+            assert_eq!(
+                map.command_for(&glyph("⌘Y")),
+                None,
+                "Ctrl+Y stays redo on {platform:?}"
+            );
+            assert_eq!(map.hint("showHistory", platform).as_deref(), Some("Ctrl+H"));
+        }
+        let mac = ShortcutMap::resolve(&default_sources(Platform::Mac, &[]), &IndexMap::new());
+        assert_eq!(mac.command_for(&glyph("⌘Y")), Some("showHistory"));
+        assert_eq!(mac.command_for(&glyph("⌘H")), Some("std:hide:"));
+    }
+
     fn norwegian() -> ShiftLayer {
         ShiftLayer::from_keys([
             ('1', '!'),

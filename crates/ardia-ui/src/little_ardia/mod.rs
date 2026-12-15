@@ -215,11 +215,13 @@ impl LittleArdiaWindowView {
             close_host.request_window_close(close_id.clone());
             false
         });
+        let accepted_decorations = crate::window::client_frame::wanted_decorations_for(
+            state.settings.window_buttons,
+            crate::window::transparent_window_enabled(&state.settings),
+        );
         let mut view = LittleArdiaWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
-            asked_decorations: crate::window::client_frame::wanted_decorations(
-                state.settings.window_buttons,
-            ),
+            asked_decorations: accepted_decorations,
             host,
             window_id,
             state,
@@ -311,6 +313,7 @@ impl LittleArdiaWindowView {
         crate::scale::sync(&self.state, cx);
         crate::window::client_frame::follow_decorations(
             self.state.settings.window_buttons,
+            crate::window::transparent_window_enabled(&self.state.settings),
             &mut self.asked_decorations,
             window,
         );
@@ -1327,9 +1330,13 @@ impl LittleArdiaWindowView {
         }
         self.history_menu
             .close_history_of(active.as_ref().map(|tab| &tab.id));
-        let background = match &active {
-            Some(tab) if tab.live.loading => self.look.p.card,
-            _ => self.look.page_background(),
+        let background = if self.look.window_translucent() {
+            self.look.content_fill
+        } else {
+            match &active {
+                Some(tab) if tab.live.loading => self.look.p.card,
+                _ => self.look.page_background(),
+            }
         };
         let page_had_focus = self.natives.page_holds_focus(window, cx);
         let (page, devtools, dt_layout) = match &active {
@@ -1592,7 +1599,7 @@ impl LittleArdiaWindowView {
                                     .rounded_tr(px(card_top_radius))
                                     .rounded_bl(px(card_bottom_radius))
                                     .rounded_br(px(card_bottom_radius))
-                                    .bg(p.card)
+                                    .bg(self.look.content_fill)
                                     .child(content)
                                     .children(history_capsule),
                             )

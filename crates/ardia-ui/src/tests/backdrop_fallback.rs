@@ -409,21 +409,30 @@ fn a_transparent_window_preserves_alpha_and_follows_the_transparency_slider(
     let first = painted(browser.handle, cx, browser_driver);
     let backdrop = first.backdrop.expect("a fallback backdrop");
     assert!(backdrop.translucent());
-    assert_eq!(backdrop.material().a, 0.0);
+    assert_eq!(backdrop.material().a, 1.0);
     let size = frame_size(&first);
     let image = first.image.as_ref().expect("a raster image");
     let bytes = image.as_bytes(0).expect("one frame");
-    assert!(bytes.chunks(4).all(|pixel| pixel[3] < 255 && pixel[3] > 0));
+    assert!(
+        bytes.chunks(4).all(|pixel| pixel[3] == 255),
+        "zero transparency keeps the window opaque"
+    );
     let at = [size[0] / 2.0, size[1] / 2.0];
     let shown = pixel(image, at, size);
     let wanted = backdrop.color_at(at, size);
     assert!(
-        (shown.a - wanted.a).abs() < 0.03,
-        "the raster keeps the backdrop's alpha: {shown:?} against {wanted:?}"
+        (shown.a - wanted.a).abs() < 0.03 && (shown.a - 1.0).abs() < 1e-3,
+        "the raster is opaque at zero transparency: {shown:?} against {wanted:?}"
     );
+    let card = browser.view(cx, |view| view.look().p.card.a);
     assert!(
-        shown.a < 0.9 && shown.a > 0.2,
-        "the dark theme's own alpha shows through: {shown:?}"
+        (card - 0.5).abs() < 0.03,
+        "zero transparency leaves the chrome alpha unchanged: {card}"
+    );
+    assert_eq!(
+        browser.view(cx, |view| view.look().content_fill.a),
+        1.0,
+        "the main content stays opaque"
     );
     browser
         .handle
@@ -443,6 +452,8 @@ fn a_transparent_window_preserves_alpha_and_follows_the_transparency_slider(
         },
     );
     let half = painted(browser.handle, cx, browser_driver);
+    let half_backdrop = half.backdrop.expect("a fallback backdrop");
+    assert!((half_backdrop.material().a - 0.5).abs() < 1e-6);
     let half_image = half.image.as_ref().expect("a raster image");
     let half_size = frame_size(&half);
     let half_shown = pixel(
@@ -451,8 +462,12 @@ fn a_transparent_window_preserves_alpha_and_follows_the_transparency_slider(
         half_size,
     );
     assert!(
-        (half_shown.a - shown.a * 0.5).abs() < 0.04,
-        "50% transparency halves the backdrop's alpha: {} against {}",
+        (half_shown.a - half_backdrop.color_at(at, half_size).a).abs() < 0.03,
+        "the raster keeps the backdrop's alpha: {half_shown:?}"
+    );
+    assert!(
+        half_shown.a < shown.a && half_shown.a > 0.5,
+        "50% transparency reveals desktop through the backdrop: {} against {}",
         half_shown.a,
         shown.a
     );
@@ -460,6 +475,49 @@ fn a_transparent_window_preserves_alpha_and_follows_the_transparency_slider(
     assert!(
         (card - 0.25).abs() < 0.03,
         "the chrome card also follows the slider: {card}"
+    );
+    assert_eq!(
+        browser.view(cx, |view| view.look().content_fill.a),
+        1.0,
+        "the main content stays opaque"
+    );
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("windowTransparency", 1.0),
+            from_sync: false,
+        },
+    );
+    let clear = painted(browser.handle, cx, browser_driver);
+    let clear_backdrop = clear.backdrop.expect("a fallback backdrop");
+    assert_eq!(clear_backdrop.material().a, 0.0);
+    let clear_image = clear.image.as_ref().expect("a raster image");
+    let clear_size = frame_size(&clear);
+    let clear_shown = pixel(
+        clear_image,
+        [clear_size[0] / 2.0, clear_size[1] / 2.0],
+        clear_size,
+    );
+    let wanted = clear_backdrop.color_at(at, clear_size);
+    assert!(
+        (clear_shown.a - wanted.a).abs() < 0.03,
+        "the theme layers keep their own alpha at full transparency: {clear_shown:?} against \
+         {wanted:?}"
+    );
+    assert!(
+        clear_shown.a < 0.9 && clear_shown.a > 0.2,
+        "the dark theme's own alpha shows through: {clear_shown:?}"
+    );
+    let card = browser.view(cx, |view| view.look().p.card.a);
+    assert!(
+        card < 0.02,
+        "the chrome card clears at full transparency: {card}"
+    );
+    assert_eq!(
+        browser.view(cx, |view| view.look().content_fill.a),
+        1.0,
+        "the main content stays opaque at full transparency"
     );
 
     browser.act(

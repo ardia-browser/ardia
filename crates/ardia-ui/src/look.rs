@@ -386,6 +386,7 @@ pub struct Look {
     pub glass: bool,
     pub glass_tint: f32,
     pub window_transparency: Option<f32>,
+    pub content_fill: Hsla,
     pub text_size: SidebarTextSize,
     pub high_contrast: bool,
     ink: Option<Rc<Look>>,
@@ -423,7 +424,11 @@ fn shown_profile(state: &BrowserState, window: &str) -> Option<Arc<Profile>> {
 
 impl Look {
     pub fn page_background(&self) -> Hsla {
-        hsla(self.treatment.page_background())
+        if self.window_translucent() {
+            self.content_fill
+        } else {
+            hsla(self.treatment.page_background())
+        }
     }
 
     #[cfg(any(debug_assertions, test, feature = "preview"))]
@@ -529,6 +534,11 @@ impl Look {
         });
         let mut p = Palette::new(&theme, &treatment, name);
         let window_transparency = crate::window::transparent_window_transparency(&state.settings);
+        let content_fill = if window_transparency.is_some() {
+            hsla(theme.window_tint[0]).blend(hsla(theme.roles.card))
+        } else {
+            p.card
+        };
         if let Some(transparency) = window_transparency {
             let opacity = (1.0 - transparency).clamp(0.0, 1.0);
             p.card = Hsla {
@@ -553,6 +563,7 @@ impl Look {
             dark,
             glass,
             window_transparency,
+            content_fill,
             text_size: state.settings.sidebar_text_size,
             ink: None,
             surface: None,
@@ -600,6 +611,7 @@ impl Look {
             && self.glass == other.glass
             && self.glass_tint == other.glass_tint
             && self.window_transparency == other.window_transparency
+            && self.content_fill == other.content_fill
             && self.text_size == other.text_size
             && self.high_contrast == other.high_contrast
     }
@@ -989,10 +1001,13 @@ mod tests {
             assert!(look.window_translucent());
             assert!((look.window_alpha().unwrap() - 0.75).abs() < 1e-6);
             assert!((look.p.card.a - 0.5 * 0.75).abs() < 0.01);
+            assert!((look.content_fill.a - 1.0).abs() < 1e-6);
+            assert_eq!(look.content_fill, look.content_fill.opacity(1.0));
         } else {
             assert_eq!(look.window_transparency, None);
             assert!(!look.window_translucent());
             assert!((look.p.card.a - 0.5).abs() < 0.01);
+            assert_eq!(look.content_fill, look.p.card);
         }
     }
 

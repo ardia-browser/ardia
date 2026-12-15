@@ -29,6 +29,22 @@ impl Drop for DrawnAsLinux {
     }
 }
 
+struct BorderBackground;
+
+impl BorderBackground {
+    fn on() -> BorderBackground {
+        crate::window::paint_border_background_as(Some(true));
+        BorderBackground
+    }
+}
+
+impl Drop for BorderBackground {
+    fn drop(&mut self) {
+        crate::window::paint_border_background_as(None);
+        crate::window::client_frame::set_own_chrome_on_server(false);
+    }
+}
+
 fn set(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
     browser.patch(cx, SettingsPatch::new().set(key, value));
     browser.redraw(cx);
@@ -1215,6 +1231,62 @@ fn windows_without_a_frame_never_ask_the_desktop_for_one(cx: &mut TestAppContext
         cx.update(|cx| crate::onboarding::intro_window::intro_options(cx).window_decorations),
         Some(gpui::WindowDecorations::Client)
     );
+}
+
+#[gpui::test]
+fn transparent_niri_windows_keep_their_own_chrome_under_server_decorations(
+    cx: &mut TestAppContext,
+) {
+    if !crate::window::transparent_window_supported() {
+        return;
+    }
+    let _linux = DrawnAsLinux::on();
+    let _border = BorderBackground::on();
+    let browser = Browser::open_with(cx, |host| {
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("windowButtons", "trafficLights")
+                .set("transparentWindow", true)
+                .set("windowTransparency", 0.5),
+            from_sync: false,
+        });
+    });
+    browser.redraw(cx);
+    assert_eq!(
+        decorations_of(browser.handle.into(), cx),
+        gpui::Decorations::Server,
+        "transparent Niri windows ask for server decorations to avoid the border backdrop"
+    );
+    assert!(
+        browser.bounds(cx, "traffic-light-close").is_some(),
+        "the own traffic lights stay"
+    );
+    assert!(
+        browser.bounds(cx, "resize-edge-top").is_some(),
+        "the own resize edges stay"
+    );
+    assert!(
+        browser.bounds(cx, "resize-edge-bottom-right").is_some(),
+        "the own corner resize grip stays"
+    );
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("transparentWindow", false),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+    assert_eq!(
+        decorations_of(browser.handle.into(), cx),
+        gpui::Decorations::Client {
+            tiling: gpui::Tiling::default()
+        },
+        "turning transparency off restores the client decorations"
+    );
+    assert!(browser.bounds(cx, "traffic-light-close").is_some());
+    assert!(browser.bounds(cx, "resize-edge-top").is_some());
 }
 
 fn outer_corners(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> [f32; 4] {

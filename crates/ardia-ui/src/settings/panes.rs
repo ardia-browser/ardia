@@ -2005,7 +2005,7 @@ fn window_transparency(view: &SettingsWindowView) -> AnyElement {
         .into_any_element()
 }
 
-fn tab_corners(view: &SettingsWindowView) -> AnyElement {
+fn tab_corners(view: &SettingsWindowView, row: &Row) -> AnyElement {
     use ardia_state::settings::TAB_CORNERS_MAX;
     let in_force = f64::from(crate::sidebar::row_look::chrome_radius());
     let chosen = view.state.settings.tab_corner_radius;

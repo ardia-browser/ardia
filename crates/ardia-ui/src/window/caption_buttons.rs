@@ -3,9 +3,9 @@ use std::cell::Cell;
 use ardia_state::settings::WindowButtons;
 use ardia_state::shortcuts::Platform;
 use gpui::{
-    AnyElement, App, Decorations, Hsla, IntoElement, MouseButton, ParentElement, Rgba, Styled,
-    Window, WindowButton, WindowButtonLayout, WindowControlArea, div, linear_color_stop,
-    linear_gradient, prelude::*,
+    AnyElement, App, Hsla, IntoElement, MouseButton, ParentElement, Rgba, Styled, Window,
+    WindowButton, WindowButtonLayout, WindowControlArea, div, linear_color_stop, linear_gradient,
+    prelude::*,
 };
 
 use crate::look::Palette;
@@ -213,7 +213,7 @@ impl WindowFrame {
 }
 
 pub fn titled_by_desktop(window: &Window) -> bool {
-    window.window_decorations() == Decorations::Server
+    !crate::window::client_frame::owns_frame(window)
         && super::client_frame::server_supplies_titlebar()
 }
 

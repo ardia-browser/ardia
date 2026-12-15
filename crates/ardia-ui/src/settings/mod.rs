@@ -438,11 +438,13 @@ impl SettingsWindowView {
         host.sync_command(crate::host::SyncCommand::Refresh);
         let sync_status = host.sync_status();
         let last_blocker = host.content_blocker();
+        let accepted_decorations = crate::window::client_frame::wanted_decorations_for(
+            state.settings.window_buttons,
+            crate::window::transparent_window_enabled(&state.settings),
+        );
         let mut view = SettingsWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
-            asked_decorations: crate::window::client_frame::wanted_decorations(
-                state.settings.window_buttons,
-            ),
+            asked_decorations: accepted_decorations,
             host,
             state,
             look,
@@ -1122,6 +1124,7 @@ impl SettingsWindowView {
         crate::scale::sync(&self.state, cx);
         crate::window::client_frame::follow_decorations(
             self.state.settings.window_buttons,
+            crate::window::transparent_window_enabled(&self.state.settings),
             &mut self.asked_decorations,
             window,
         );
@@ -2826,7 +2829,7 @@ impl SettingsWindowView {
         self.menu_viewport = window.viewport_size();
         extras::pairing_probe::ensure_pairing_probe(self, cx);
         let card_fill = if self.look.window_translucent() {
-            p.card
+            self.look.content_fill
         } else {
             p.canvas()
         };

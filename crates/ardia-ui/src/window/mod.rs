@@ -224,6 +224,39 @@ pub const fn transparent_window_supported() -> bool {
     crate::platform::transparent_window_supported()
 }
 
+fn niri_desktop(niri_socket: Option<&std::ffi::OsStr>, desktops: Option<&str>) -> bool {
+    niri_socket.is_some()
+        || desktops.is_some_and(|desktop| {
+            desktop
+                .split(':')
+                .any(|name| name.eq_ignore_ascii_case("niri"))
+        })
+}
+
+#[cfg(test)]
+thread_local! {
+    static BORDER_BACKGROUND_FOR_TESTS: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub fn paint_border_background_as(value: Option<bool>) {
+    BORDER_BACKGROUND_FOR_TESTS.with(|cell| cell.set(value));
+}
+
+pub fn compositor_paints_border_background() -> bool {
+    #[cfg(test)]
+    if let Some(value) = BORDER_BACKGROUND_FOR_TESTS.with(std::cell::Cell::get) {
+        return value;
+    }
+    if !transparent_window_supported() {
+        return false;
+    }
+    let socket = std::env::var_os("NIRI_SOCKET");
+    let desktops = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    niri_desktop(socket.as_deref(), desktops.as_deref())
+}
+
 pub const fn chrome_background_for(transparent_window: bool) -> WindowBackgroundAppearance {
     crate::platform::transparent_chrome_background(transparent_window)
 }
@@ -541,5 +574,17 @@ mod tests {
         assert!(hidden_instance(Some("1")));
         assert!(!hidden_instance(Some("0")));
         assert!(!hidden_instance(None));
+    }
+
+    #[test]
+    fn niri_border_backgrounds_are_detected_from_its_socket_or_desktop_name() {
+        assert!(niri_desktop(
+            Some(std::ffi::OsStr::new("/run/user/1000/niri.sock")),
+            None
+        ));
+        assert!(niri_desktop(None, Some("niri")));
+        assert!(niri_desktop(None, Some("wlroots:Niri")));
+        assert!(!niri_desktop(None, Some("KDE")));
+        assert!(!niri_desktop(None, None));
     }
 }

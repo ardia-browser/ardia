@@ -45,7 +45,12 @@ pub fn sync(state: &BrowserState, cx: &mut App) -> bool {
     let buttoned = crate::window::client_frame::sync_style(state.settings.window_buttons, cx);
     let arranged = crate::window::caption_buttons::set_desktop_layout(cx.button_layout());
     let localized = crate::i18n::sync(state.settings.language);
-    let changed = scaled || cornered || metered || buttoned || arranged || localized;
+    let server_own = crate::window::client_frame::set_own_chrome_on_server(
+        crate::window::transparent_window_enabled(&state.settings)
+            && state.settings.window_buttons != ardia_state::settings::WindowButtons::Hidden
+            && crate::window::compositor_paints_border_background(),
+    );
+    let changed = scaled || cornered || metered || buttoned || arranged || localized || server_own;
     if changed {
         cx.refresh_windows();
     }

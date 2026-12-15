@@ -114,19 +114,19 @@ impl FallbackBackdrop {
 
     pub fn window_alpha(&self) -> Option<f32> {
         self.transparency.map(|transparency| {
-            (1.0 - if transparency.is_finite() {
+            let transparency = if transparency.is_finite() {
                 transparency.clamp(0.0, 1.0)
             } else {
-                1.0
-            })
-            .clamp(0.0, 1.0)
+                0.0
+            };
+            (1.0 - transparency).clamp(0.0, 1.0)
         })
     }
 
     pub fn material(&self) -> Rgba {
         let mut material = self.spec.appearance.opaque_material();
-        if self.translucent() {
-            material.a = 0.0;
+        if let Some(alpha) = self.window_alpha() {
+            material.a = (material.a * alpha).clamp(0.0, 1.0);
         }
         material
     }
@@ -159,9 +159,10 @@ impl FallbackBackdrop {
         let stack = group
             .over(Premultiplied::of(self.spec.base_tint))
             .scaled(self.overlay_opacity());
+        let assembled = stack.over(Premultiplied::of(self.material()));
         match self.window_alpha() {
-            Some(alpha) => stack.scaled(alpha).straight(),
-            None => stack.over(Premultiplied::of(self.material())).opaque(),
+            Some(_) => assembled.straight(),
+            None => assembled.opaque(),
         }
     }
 
@@ -527,32 +528,48 @@ mod tests {
     }
 
     #[test]
-    fn a_translucent_backdrop_preserves_the_theme_layers_alpha() {
+    fn a_translucent_backdrop_fades_its_material_and_preserves_the_theme_layers_alpha() {
         let tint = color(0.0, 0.0, 0.0, 0.1);
+        let spec = BackdropLayerSpec {
+            top: tint,
+            mid: tint,
+            bottom: tint,
+            base_tint: color(0.0, 0.0, 0.0, 0.4),
+            ..clear_spec(BackdropAppearance::Dark)
+        };
         let backdrop = FallbackBackdrop {
-            spec: BackdropLayerSpec {
-                top: tint,
-                mid: tint,
-                bottom: tint,
-                base_tint: color(0.0, 0.0, 0.0, 0.4),
-                ..clear_spec(BackdropAppearance::Dark)
-            },
+            spec,
             gradients: BackdropGradients::default(),
             active: true,
             transparency: Some(0.25),
         };
         assert!(backdrop.translucent());
-        assert_eq!(backdrop.material().a, 0.0);
+        assert!((backdrop.material().a - 0.75).abs() < 1e-6);
         assert!((backdrop.window_alpha().unwrap() - 0.75).abs() < 1e-6);
+        let stack = 0.4 + 0.1 * 0.6;
+        let expected = stack + (1.0 - stack) * 0.75;
         let shown = backdrop.color_at([600.0, 380.0], SIZE);
-        let expected = (0.4 + 0.1 * 0.6) * 0.75;
         assert!(
             (shown.a - expected).abs() < 1e-3,
-            "theme layers keep their alpha: {shown:?}"
+            "more transparency reveals more desktop while keeping the theme palette: {shown:?}"
         );
         let raster = backdrop.raster(SIZE);
         let byte = (expected * 255.0).round() as i32;
         assert!((i32::from(raster.get_pixel(1, 1).0[3]) - byte).abs() <= 1);
+
+        let opaque = FallbackBackdrop {
+            transparency: Some(0.0),
+            ..backdrop
+        };
+        assert_eq!(opaque.material().a, 1.0);
+        assert!((opaque.color_at([600.0, 380.0], SIZE).a - 1.0).abs() < 1e-6);
+
+        let clear = FallbackBackdrop {
+            transparency: Some(1.0),
+            ..backdrop
+        };
+        assert_eq!(clear.material().a, 0.0);
+        assert!((clear.color_at([600.0, 380.0], SIZE).a - stack).abs() < 1e-3);
     }
 
     #[test]

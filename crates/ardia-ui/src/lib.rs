@@ -124,8 +124,9 @@ pub fn open_browser_window(
         },
         window::transparent_window_enabled(&state.settings),
     );
-    options.window_decorations = Some(window::client_frame::wanted_decorations(
+    options.window_decorations = Some(window::client_frame::wanted_decorations_for(
         state.settings.window_buttons,
+        window::transparent_window_enabled(&state.settings),
     ));
     if window::saved_frame::APP_SAVES_FRAMES {
         let first = target.first_opening;
@@ -208,8 +209,9 @@ pub fn open_little_ardia_window(
         window::transparent_window_enabled(&state.settings),
     );
     options.kind = window::little_ardia_kind(host.opens_as_child_popup(&target.window_id), cx);
-    options.window_decorations = Some(window::client_frame::wanted_decorations(
+    options.window_decorations = Some(window::client_frame::wanted_decorations_for(
         state.settings.window_buttons,
+        window::transparent_window_enabled(&state.settings),
     ));
     let regular = !little.profile_id.is_incognito();
     let id = target.window_id.clone();
@@ -322,8 +324,10 @@ pub fn open_settings_window_with_focus(
     options.show = show;
     options.focus = focus;
     options.kind = window::floating_kind_on(crate::platform::current(cx));
-    options.window_decorations = Some(window::client_frame::wanted_decorations(
-        host.store().snapshot().settings.window_buttons,
+    let settings_state = host.store().snapshot();
+    options.window_decorations = Some(window::client_frame::wanted_decorations_for(
+        settings_state.settings.window_buttons,
+        window::transparent_window_enabled(&settings_state.settings),
     ));
     settings::section_telemetry::note_open_asked();
     let handle = cx.open_window(options, move |window, cx| {

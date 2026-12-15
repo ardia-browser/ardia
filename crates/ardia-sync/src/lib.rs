@@ -2860,6 +2860,7 @@ fn reseed_one(
     let mut state = scopes.shift_remove(scope).unwrap_or_default();
     state.track_touched();
     state.files.clear();
+    state.held.clear();
     state.damaged.clear();
     state.pending_since = None;
     state.pending = 0;

@@ -515,6 +515,9 @@ pub fn place(
 }
 
 pub(super) fn button_rect(c: &Chrome) -> Option<Rect> {
+    if c.window.kind == ardia_state::windows::WindowKind::LittleArdia {
+        return crate::little_ardia::downloads_button_rect(c);
+    }
     button_rect_in(
         c.layout,
         crate::sidebar::header::downloads_in_footer(c),
@@ -1001,6 +1004,14 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
 pub(super) fn show_all_msg(c: &Chrome) -> Msg {
     let window = c.window.id.clone();
     let url = crate::pages::PageKind::Downloads.page().url();
+    if c.window.kind == ardia_state::windows::WindowKind::LittleArdia
+        && let Some(tab) = c.active
+    {
+        return Msg::Navigate {
+            tab: tab.id.clone(),
+            input: url,
+        };
+    }
     match crate::pages::plan_open(c.state, &window, crate::pages::PageKind::Downloads) {
         crate::pages::OpenPlan::Activate(tab) => Msg::Store(Action::ActivateTab { tab }),
         crate::pages::OpenPlan::NavigateIn(tab) => Msg::Navigate { tab, input: url },

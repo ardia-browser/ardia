@@ -16,29 +16,30 @@ extension WebTab {
   }
 
   func detectPageLanguage() {
+    Task { [weak self] in await self?.settleTranslation() }
+  }
+
+  public func settleTranslation() async {
     guard let webView, let url = webView.url, NavigationPolicy.isWebPage(url) else { return }
     let target = session?.translationTarget() ?? PageTranslation.systemLanguage()
-    Task { [weak self, weak webView] in
-      guard let webView else { return }
-      let body = try? await webView.callAsyncJavaScript(
-        PageTranslationScripts.sample, arguments: ["limit": PageTranslationLimits.sample], in: nil, contentWorld: .world(name: PageTranslationScripts.worldName))
-      guard let self, webView === self.webView, webView.url == url, let found = body as? [String: Any] else { return }
-      let declared = String((found["lang"] as? String ?? "").prefix(16))
-      let sample = String((found["sample"] as? String ?? "").prefix(PageTranslationLimits.sample))
-      let best = await PageLanguageReader.read(sample)
-      guard webView.url == url,
-        let language = PageTranslation.pageLanguage(declared: declared, detected: best?.code, confidence: best?.confidence ?? 0, sampleLength: sample.count)
-      else { return }
-      self.state.language = language
-      let status = await LanguageAvailability().status(from: Locale.Language(identifier: language), to: Locale.Language(identifier: target))
-      guard webView.url == url, self.state.language == language else { return }
-      self.state.translationAvailability =
-        switch status {
-        case .installed: .installed
-        case .supported: .needsDownload
-        default: .unsupported
-        }
-    }
+    let body = try? await webView.callAsyncJavaScript(
+      PageTranslationScripts.sample, arguments: ["limit": PageTranslationLimits.sample], in: nil, contentWorld: translationWorld)
+    guard webView === self.webView, webView.url == url, let found = body as? [String: Any] else { return }
+    let declared = String((found["lang"] as? String ?? "").prefix(16))
+    let sample = String((found["sample"] as? String ?? "").prefix(PageTranslationLimits.sample))
+    let best = await PageLanguageReader.read(sample)
+    guard webView.url == url,
+      let language = PageTranslation.pageLanguage(declared: declared, detected: best?.code, confidence: best?.confidence ?? 0, sampleLength: sample.count)
+    else { return }
+    state.language = language
+    let status = await LanguageAvailability().status(from: Locale.Language(identifier: language), to: Locale.Language(identifier: target))
+    guard webView.url == url, state.language == language else { return }
+    state.translationAvailability =
+      switch status {
+      case .installed: .installed
+      case .supported: .needsDownload
+      default: .unsupported
+      }
   }
 
   public func requestTranslation(into target: String) {

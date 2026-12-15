@@ -241,7 +241,18 @@ public final class LivePageMenuSource: PageMenuSource {
   }
 
   private func translate() {
-    guard let model, let tab = model.selectedTab else { return }
+    guard let tab = model?.selectedTab else { return }
+    guard let webTab = web.existingTab(tab.id), webTab.state.translationAvailability == nil else { return translate(tabID: tab.id) }
+    let page = webTab.state.url
+    Task { [weak self] in
+      await webTab.settleTranslation()
+      guard webTab.state.url == page else { return }
+      self?.translate(tabID: tab.id)
+    }
+  }
+
+  private func translate(tabID: String) {
+    guard let model, let tab = model.selectedTab, tab.id == tabID else { return }
     let current = model.pageCommands?.pageInfo?.url ?? URL(string: tab.url)
     let state = web.existingTab(tab.id)?.state
     let route = PageTranslation.route(
@@ -250,7 +261,7 @@ public final class LivePageMenuSource: PageMenuSource {
       webTab.requestTranslation(into: translation.target)
       return
     }
-    guard route == .web, !tab.isPrivate, let page = current, let target = PageTranslation.url(translating: page, into: translation.target) else { return }
+    guard !tab.isPrivate, let page = current, let target = PageTranslation.url(translating: page, into: translation.target) else { return }
     translation.confirm()
     let id = tab.id
     guard let webTab = web.existingTab(id) else {

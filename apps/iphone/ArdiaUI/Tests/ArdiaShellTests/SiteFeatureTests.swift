@@ -81,9 +81,11 @@ struct PageTranslationTests {
     #expect(PageTranslation.route(pageLanguage: page, target: target, availability: availability, isPrivate: isPrivate) == route)
   }
 
-  @Test func `translate stays hidden until the page language and its availability are known`() {
-    #expect(PageTranslation.route(pageLanguage: nil, target: "en", availability: .installed, isPrivate: false) == .hidden)
-    #expect(PageTranslation.route(pageLanguage: "de", target: "en", availability: nil, isPrivate: false) == .hidden)
+  @Test func `a page whose language is not known yet offers web translation outside incognito`() {
+    #expect(PageTranslation.route(pageLanguage: nil, target: "en", availability: nil, isPrivate: false) == .web)
+    #expect(PageTranslation.route(pageLanguage: "de", target: "en", availability: nil, isPrivate: false) == .web)
+    #expect(PageTranslation.route(pageLanguage: nil, target: "en", availability: nil, isPrivate: true) == .hidden)
+    #expect(PageTranslation.route(pageLanguage: "de", target: "en", availability: nil, isPrivate: true) == .hidden)
   }
 
   @Test func `a confident reading of the text beats a wrong lang attribute`() {

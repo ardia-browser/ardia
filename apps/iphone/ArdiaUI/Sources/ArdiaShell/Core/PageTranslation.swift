@@ -17,7 +17,8 @@ public nonisolated enum PageTranslation {
   static let shortestSample = 80
 
   public static func route(pageLanguage: String?, target: String, availability: TranslationAvailability?, isPrivate: Bool) -> TranslationRoute {
-    guard let pageLanguage, !sameLanguage(pageLanguage, target), let availability else { return .hidden }
+    if let pageLanguage, sameLanguage(pageLanguage, target) { return .hidden }
+    guard pageLanguage != nil, let availability else { return isPrivate ? .hidden : .web }
     switch availability {
     case .installed, .needsDownload: return .onDevice
     case .unsupported: return isPrivate ? .hidden : .web

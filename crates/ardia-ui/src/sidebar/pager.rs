@@ -596,7 +596,7 @@ mod tests {
     #[test]
     fn a_line_notch_uses_its_direction_after_uncommitted_pixel_input() {
         let now = crate::sidebar::motion_clock::now();
-        let mut pager = Pager::default();
+        let mut pager = cooled_pager();
         assert_eq!(pager.wheel(0.5, 0.0, false, now, any), None);
         assert_eq!(
             pager.wheel(-0.1, 0.0, true, now + Duration::from_millis(20), any),
@@ -907,6 +907,37 @@ mod tests {
         assert_eq!(pager.wheel(-1.0, 0.0, true, now, any), Some(1));
         let later = now + WHEEL_COOLDOWN + Duration::from_millis(50);
         assert_eq!(pager.wheel(1.0, 0.0, true, later, any), Some(-1));
+    }
+
+    #[test]
+    fn x11_split_axis_vertical_scroll_with_leading_horizontal_jitter_never_switches_profiles() {
+        let now = crate::sidebar::motion_clock::now();
+        let ms = Duration::from_millis;
+        let mut pager = linux_pager();
+        let mut pages = Vec::new();
+        for i in 0..16 {
+            let base = now + ms(16 * i);
+            pages.extend(pager.wheel(0.03, 0.0, true, base, any));
+            pages.extend(pager.wheel(0.0, -0.15, true, base + ms(8), any));
+        }
+        assert_eq!(pages, Vec::<i32>::new());
+    }
+
+    #[test]
+    fn a_refused_edge_swipe_with_slight_vertical_drift_still_allows_reversal() {
+        let now = crate::sidebar::motion_clock::now();
+        let ms = Duration::from_millis;
+        let mut pager = linux_pager();
+        let outward = Stream {
+            accept: first_of_three,
+            ..stream(40, 8, 8.0, false)
+        };
+        assert_eq!(unphased_swipe(&mut pager, now, outward), Vec::<i32>::new());
+        let mut pages = Vec::new();
+        for i in 1..=45 {
+            pages.extend(pager.wheel(-8.0, 1.0, false, now + ms(40 + 8 * i), first_of_three));
+        }
+        assert_eq!(pages, vec![1]);
     }
 
     #[test]

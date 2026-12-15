@@ -14,6 +14,7 @@ pub const START_DOMINANCE: f32 = 1.5;
 pub const CANCEL_DOMINANCE: f32 = 2.0;
 pub const CROSS_INTENT: f32 = 3.0 * START_DISTANCE;
 pub const TOUCHPAD_PIXEL_THRESHOLD: f32 = 24.0;
+const TOUCHPAD_LINE_THRESHOLD: f32 = 0.5;
 pub const LINE_CROSS_INTENT: f32 = 0.15;
 pub const REST: f32 = 0.0005;
 
@@ -484,7 +485,7 @@ impl WheelBurst {
                 self.read_toward(along, pixel_threshold, now, accept)
             };
         };
-        if self.holding(now) {
+        if self.holding(now) || self.cooling(now) {
             return None;
         }
         let unit = if lines {
@@ -503,23 +504,19 @@ impl WheelBurst {
         }
         self.last = Some(now);
         self.cross += across.abs();
+        self.sum += along;
         let (threshold, cross_lock) = if lines {
-            (0.0, LINE_CROSS_INTENT)
+            (TOUCHPAD_LINE_THRESHOLD, LINE_CROSS_INTENT)
         } else {
             (TOUCHPAD_PIXEL_THRESHOLD, CROSS_INTENT)
         };
-        let cooling = self.cooling(now);
-        if !cooling {
-            self.sum += along;
-        }
         if self.cross >= cross_lock && self.sum.abs() <= self.cross * START_DOMINANCE {
             self.sum = 0.0;
             self.cross = 0.0;
             self.held = true;
             return None;
         }
-        if cooling || self.sum.abs() <= threshold || self.sum.abs() <= self.cross * START_DOMINANCE
-        {
+        if self.sum.abs() <= threshold || self.sum.abs() <= self.cross * START_DOMINANCE {
             return None;
         }
         let step = if self.sum > 0.0 { -1 } else { 1 };

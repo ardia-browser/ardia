@@ -1743,6 +1743,20 @@ test("the same picture cropped differently is reported again, so the app reads i
   assert.equal(page.themes().length, sent + 1, "an unchanged crop isn't reported twice");
 });
 
+test("a picture whose crop moves in a transition is reported again once the transition ends", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  const hero = page.band({ height: 500, tag: "img" });
+  hero.currentSrc = "https://cdn.example/hero.webp";
+  hero._style = { ...hero._style, objectPosition: "50% 0%" };
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  page.settle();
+  const sent = page.themes().length;
+  hero._style = { ...hero._style, objectPosition: "50% 100%" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "object-position" }));
+  assert.deepEqual(page.settle(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent + 1);
+});
+
 test("a band that grows to full width in a transition colours the toolbar once the transition ends", () => {
   const page = bandPage();
   let width = 256;

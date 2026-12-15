@@ -2444,6 +2444,9 @@
     "top",
     "height",
     "width",
+    "background-position",
+    "background-size",
+    "object-position",
   ]);
   const bandWidth = () => (document.documentElement && document.documentElement.clientWidth) || innerWidth;
   const isBand = (el, width) => {

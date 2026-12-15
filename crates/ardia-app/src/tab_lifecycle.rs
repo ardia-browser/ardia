@@ -1,3 +1,5 @@
+mod memory_pressure;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -16,6 +18,14 @@ use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
 use crate::system_state::{MemoryPressure, SystemState};
+
+use memory_pressure::{
+    FOOTPRINT_SAMPLE_EVERY, FootprintWatch, MemoryTrimState, with_footprint_pressure,
+};
+pub use memory_pressure::{
+    effective_memory_pressure, footprint_memory_pressure, memory_saver_request, pressure_field,
+    sleep_floor,
+};
 
 pub const LAUNCH_SETTLES_AFTER: Duration = Duration::from_millis(1500);
 pub const NEW_TAB_PREWARM_DELAY: Duration = Duration::from_millis(120);
@@ -39,14 +49,6 @@ const GIB: f64 = (1u64 << 30) as f64;
 const OVERRIDDEN_BY_ASKING: [i32; 10] = [6, 7, 13, 14, 23, 25, 100, 101, 102, 103];
 const REOPENED_SOON_MS: Millis = 30 * MINUTE_MS;
 const REOPENED_SOON_KEEP_MS: Millis = 2 * 60 * MINUTE_MS;
-const FOOTPRINT_SAMPLE_EVERY: Duration = Duration::from_secs(60);
-const FOOTPRINT_WARNING_MIN_BYTES: u64 = 1_536 << 20;
-const FOOTPRINT_WARNING_MAX_BYTES: u64 = 3_584 << 20;
-const FOOTPRINT_CRITICAL_MIN_BYTES: u64 = 2_560 << 20;
-const FOOTPRINT_CRITICAL_MAX_BYTES: u64 = 4_608 << 20;
-const FOOTPRINT_HYSTERESIS_BYTES: u64 = 256 << 20;
-const MEMORY_TRIM_DEBOUNCE: Duration = Duration::from_secs(5);
-const MEMORY_TRIM_MIN_GAP: Duration = Duration::from_secs(30);
 pub const MENU_SLEEP_SETTLES_MS: Millis = 10_000;
 pub const UNUSED_SWEEP_MS: Millis = 5 * MINUTE_MS;
 
@@ -108,60 +110,6 @@ pub struct TabSleepFacts {
 pub struct SleepPlan {
     pub sleep: Vec<TabId>,
     pub vetoed: Vec<(TabId, SleepVeto)>,
-}
-
-pub fn sleep_floor(mode: MemorySaverMode) -> usize {
-    match mode {
-        MemorySaverMode::Moderate => 12,
-        MemorySaverMode::Balanced => 6,
-        MemorySaverMode::Maximum => 4,
-    }
-}
-
-pub fn footprint_memory_pressure(
-    footprint_bytes: u64,
-    physical_memory: u64,
-    previous: MemoryPressure,
-) -> MemoryPressure {
-    if physical_memory == 0 {
-        return MemoryPressure::Normal;
-    }
-    let warn_at =
-        (physical_memory / 4).clamp(FOOTPRINT_WARNING_MIN_BYTES, FOOTPRINT_WARNING_MAX_BYTES);
-    let crit_at = (physical_memory.saturating_mul(35) / 100)
-        .clamp(FOOTPRINT_CRITICAL_MIN_BYTES, FOOTPRINT_CRITICAL_MAX_BYTES)
-        .max(warn_at.saturating_add(FOOTPRINT_HYSTERESIS_BYTES));
-    let warn_release = warn_at.saturating_sub(FOOTPRINT_HYSTERESIS_BYTES);
-    let crit_release = crit_at.saturating_sub(FOOTPRINT_HYSTERESIS_BYTES);
-    if footprint_bytes >= crit_at
-        || (previous == MemoryPressure::Critical && footprint_bytes >= crit_release)
-    {
-        MemoryPressure::Critical
-    } else if footprint_bytes >= warn_at
-        || (previous != MemoryPressure::Normal && footprint_bytes >= warn_release)
-    {
-        MemoryPressure::Warning
-    } else {
-        MemoryPressure::Normal
-    }
-}
-
-pub fn effective_memory_pressure(
-    system: MemoryPressure,
-    footprint: MemoryPressure,
-) -> MemoryPressure {
-    match (system, footprint) {
-        (MemoryPressure::Critical, _) | (_, MemoryPressure::Critical) => MemoryPressure::Critical,
-        (MemoryPressure::Warning, _) | (_, MemoryPressure::Warning) => MemoryPressure::Warning,
-        (MemoryPressure::Normal, MemoryPressure::Normal) => MemoryPressure::Normal,
-    }
-}
-
-fn with_footprint_pressure(system: SystemState, footprint: MemoryPressure) -> SystemState {
-    SystemState {
-        memory_pressure: effective_memory_pressure(system.memory_pressure, footprint),
-        ..system
-    }
 }
 
 pub fn sleep_rules(settings: &Settings, system: Option<&SystemState>) -> Option<SleepRules> {
@@ -467,18 +415,6 @@ fn battery_saver_reply_counter<E>(on: bool, reply: &Result<Value, E>) -> Option<
     }
 }
 
-pub fn memory_saver_request(settings: &Settings) -> Value {
-    json!({
-        "state": if settings.memory_saver { "on" } else { "off" },
-        "aggressiveness": match settings.memory_saver_mode {
-            MemorySaverMode::Moderate => "moderate",
-            MemorySaverMode::Balanced => "balanced",
-            MemorySaverMode::Maximum => "maximum",
-        },
-        "sites": settings.keep_active_sites,
-    })
-}
-
 pub fn recent_reload_count(system: &SystemState) -> usize {
     let busy = system.on_battery
         || system.low_power_mode
@@ -779,10 +715,8 @@ pub struct LifecycleBook {
     last_sweep_at: Option<Millis>,
     sweep_backlog: bool,
     last_pressure: MemoryPressure,
-    footprint_pressure: MemoryPressure,
-    last_footprint_sample_at: Option<Instant>,
-    memory_trim_pending: bool,
-    last_memory_trim_at: Option<Instant>,
+    footprint: FootprintWatch,
+    memory_trim: MemoryTrimState,
     slept_at: HashMap<TabId, (Millis, Option<Consent>)>,
     reopened_soon: HashMap<TabId, (Millis, Option<Consent>)>,
     unused_ask_again_at: HashMap<TabId, Millis>,
@@ -1068,16 +1002,6 @@ fn delay_then(
                 }
             },
         );
-    }
-}
-
-struct TrimPendingGuard(Weak<AppCoordinator>);
-
-impl Drop for TrimPendingGuard {
-    fn drop(&mut self) {
-        if let Some(coordinator) = self.0.upgrade() {
-            coordinator.clear_memory_trim_pending();
-        }
     }
 }
 
@@ -1387,56 +1311,6 @@ impl AppCoordinator {
         self.mark_dirty();
     }
 
-    pub(crate) fn push_memory_saver(&self) {
-        let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
-            self.bridge.lock().lifecycle.memory_saver_retry_at = None;
-            return;
-        };
-        let state = self.store().snapshot();
-        let request = memory_saver_request(&state.settings);
-        {
-            let mut bridge = self.bridge.lock();
-            if bridge.lifecycle.memory_saver_sent.as_ref() == Some(&request) {
-                bridge.lifecycle.memory_saver_retry_at = None;
-                return;
-            }
-        }
-        let mut bound = state
-            .profile_order
-            .iter()
-            .filter(|profile| !profile.is_incognito() && self.engine_profile(profile).is_some())
-            .peekable();
-        let any_bound = bound.peek().is_some();
-        let Some(folder) = bound.find_map(|profile| self.service_profile_dir(profile)) else {
-            self.retry_memory_saver(any_bound);
-            return;
-        };
-        {
-            let mut bridge = self.bridge.lock();
-            bridge.lifecycle.memory_saver_sent = Some(request.clone());
-            bridge.lifecycle.memory_saver_retry_at = None;
-        }
-        let reply = engine.call_service("ac_memory_saver", &folder, &request.to_string());
-        let me = self.weak();
-        self.spawn(async move {
-            if let Err(problem) = reply.await {
-                log::debug!("Memory Saver didn't take the settings: {problem}");
-                if let Some(me) = me.upgrade() {
-                    me.bridge.lock().lifecycle.memory_saver_sent = None;
-                    me.retry_memory_saver(true);
-                }
-            }
-        });
-    }
-
-    fn retry_memory_saver(&self, retry: bool) {
-        self.bridge.lock().lifecycle.memory_saver_retry_at =
-            retry.then(|| ardia_state::store::now_ms() + LIFECYCLE_TICK.as_millis() as Millis);
-        if retry {
-            self.wake_lifecycle();
-        }
-    }
-
     pub(crate) fn note_lifecycle_settings(&self) {
         self.push_memory_saver();
         self.note_busy_settings(&self.store().snapshot());
@@ -1529,197 +1403,6 @@ impl AppCoordinator {
                 expires_at: Some(now + 6_000),
             },
         });
-    }
-
-    fn profiles_check_active(bridge: &crate::coordinator::Bridge, state: &BrowserState) -> bool {
-        let book = &bridge.lifecycle;
-        if crate::idle_profiles::profile_unload_delay(&state.settings).is_none() {
-            return !book.profiles.idle.is_empty();
-        }
-        if crate::idle_profiles::engine_profile_count(state) < 2 {
-            return false;
-        }
-        if book.profiles.idle.has_idle() {
-            return true;
-        }
-        let in_use = crate::idle_profiles::profiles_in_use(state);
-        bridge.profiles.iter().any(|(profile, _)| {
-            !profile.is_incognito() && state.profiles.contains_key(profile) && {
-                let folder = crate::reconcile::canonical_profile_folder(state, profile);
-                crate::idle_profiles::unloadable(&folder) && !in_use.contains(&folder)
-            }
-        })
-    }
-
-    fn profiles_release_active(bridge: &crate::coordinator::Bridge, state: &BrowserState) -> bool {
-        let book = &bridge.lifecycle;
-        if !book.profiles.orphaned.is_empty() {
-            return true;
-        }
-        let mut candidates = book
-            .profiles
-            .had_pages
-            .iter()
-            .filter(|folder| crate::idle_profiles::unloadable(folder))
-            .peekable();
-        if candidates.peek().is_none() {
-            return false;
-        }
-        let mut in_use = crate::idle_profiles::shown_engine_profiles(state);
-        in_use.extend(bridge.tabs.iter().filter_map(|(tab, _)| {
-            state
-                .tab(tab.as_str())
-                .map(|listed| crate::reconcile::canonical_profile_folder(state, &listed.profile_id))
-        }));
-        candidates.any(|folder| !in_use.contains(folder))
-    }
-
-    fn awake_tab_count(bridge: &crate::coordinator::Bridge, state: &BrowserState) -> usize {
-        bridge
-            .tabs
-            .iter()
-            .filter(|(tab, _)| is_awake_engine_tab(bridge, state, tab))
-            .count()
-    }
-
-    fn footprint_watch_active(bridge: &crate::coordinator::Bridge, state: &BrowserState) -> bool {
-        cfg!(target_os = "macos")
-            && state.settings.memory_saver
-            && Self::awake_tab_count(bridge, state) > sleep_floor(state.settings.memory_saver_mode)
-    }
-
-    fn sample_footprint_if_due(
-        &self,
-        state: &BrowserState,
-        system: SystemState,
-        instant_now: Instant,
-    ) -> (SystemState, bool) {
-        let (should_sample, current, reset) = {
-            let mut bridge = self.bridge.lock();
-            if !Self::footprint_watch_active(&bridge, state) {
-                let had = bridge.lifecycle.footprint_pressure != MemoryPressure::Normal
-                    || bridge.lifecycle.last_footprint_sample_at.is_some();
-                bridge.lifecycle.footprint_pressure = MemoryPressure::Normal;
-                bridge.lifecycle.last_footprint_sample_at = None;
-                (false, MemoryPressure::Normal, had)
-            } else {
-                let due = bridge.lifecycle.last_footprint_sample_at.is_none_or(|at| {
-                    instant_now.saturating_duration_since(at) >= FOOTPRINT_SAMPLE_EVERY
-                });
-                (due, bridge.lifecycle.footprint_pressure, false)
-            }
-        };
-        if !should_sample {
-            return (with_footprint_pressure(system, current), reset);
-        }
-        let sampled = crate::child_cpu::process_tree_footprint_bytes()
-            .map(|bytes| footprint_memory_pressure(bytes, system.physical_memory, current));
-        let next = {
-            let mut bridge = self.bridge.lock();
-            bridge.lifecycle.last_footprint_sample_at = Some(instant_now);
-            if let Some(pressure) = sampled {
-                bridge.lifecycle.footprint_pressure = pressure;
-            }
-            bridge.lifecycle.footprint_pressure
-        };
-        (with_footprint_pressure(system, next), true)
-    }
-
-    pub(crate) fn schedule_memory_trim(&self) {
-        if self.is_shutting_down() || !self.engine().is_some_and(|engine| engine.is_started()) {
-            return;
-        }
-        let now = Instant::now();
-        let wait = {
-            let mut bridge = self.bridge.lock();
-            let book = &mut bridge.lifecycle;
-            if book.memory_trim_pending {
-                return;
-            }
-            book.memory_trim_pending = true;
-            match book.last_memory_trim_at {
-                Some(last) => {
-                    let elapsed = now.saturating_duration_since(last);
-                    MEMORY_TRIM_MIN_GAP
-                        .saturating_sub(elapsed)
-                        .max(MEMORY_TRIM_DEBOUNCE)
-                }
-                None => MEMORY_TRIM_DEBOUNCE,
-            }
-        };
-        let guard = TrimPendingGuard(self.weak());
-        self.later_under(
-            "ardia-memory-trim",
-            crate::counted::token(),
-            wait,
-            move |coordinator| {
-                let _guard = guard;
-                if !coordinator.is_shutting_down() {
-                    coordinator.run_memory_trim();
-                }
-            },
-        );
-    }
-
-    fn clear_memory_trim_pending(&self) {
-        self.bridge.lock().lifecycle.memory_trim_pending = false;
-    }
-
-    fn run_memory_trim(&self) {
-        {
-            let mut bridge = self.bridge.lock();
-            bridge.lifecycle.memory_trim_pending = false;
-            bridge.lifecycle.last_memory_trim_at = Some(Instant::now());
-        }
-        let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
-            return;
-        };
-        let reply = engine.call_service("ac_memory_trim", "", "{}");
-        self.spawn(async move {
-            if let Err(problem) = reply.await {
-                log::debug!("memory trim didn't run: {problem}");
-            }
-        });
-    }
-
-    fn earliest_unused_eligible_at(
-        bridge: &crate::coordinator::Bridge,
-        state: &BrowserState,
-        after_ms: Millis,
-    ) -> Option<Millis> {
-        let shown = shown_or_mounted(state, &bridge.mounted_viewports);
-        let window = after_ms.max(RECENTLY_SEEN_MS);
-        let book = &bridge.lifecycle;
-        let candidate_at = |tab: &TabId| -> Option<Millis> {
-            if shown.contains(tab) || !is_awake_engine_tab(bridge, state, tab) {
-                return None;
-            }
-            let listed = state.tab(tab.as_str())?;
-            if !listed.page.has_page() || !is_web_page(&listed.url) {
-                return None;
-            }
-            let seen_at = listed
-                .last_active_at
-                .max(book.seen_at.get(tab).copied().unwrap_or(0));
-            let ask_again = book.unused_ask_again_at.get(tab).copied().unwrap_or(0);
-            Some(seen_at.saturating_add(window).max(ask_again))
-        };
-        bridge
-            .tabs
-            .iter()
-            .filter_map(|(tab, _)| candidate_at(tab))
-            .min()
-    }
-
-    fn has_hidden_awake_page(bridge: &crate::coordinator::Bridge, state: &BrowserState) -> bool {
-        let shown = shown_or_mounted(state, &bridge.mounted_viewports);
-        bridge.tabs.iter().any(|(tab, _)| {
-            !shown.contains(tab)
-                && is_awake_engine_tab(bridge, state, tab)
-                && state
-                    .tab(tab.as_str())
-                    .is_some_and(|listed| listed.page.has_page())
-        })
     }
 
     fn tab_is_playing(bridge: &crate::coordinator::Bridge, tab: &Tab) -> bool {
@@ -1837,7 +1520,7 @@ impl AppCoordinator {
         if book.tick_queued {
             return None;
         }
-        let system = with_footprint_pressure(system, book.footprint_pressure);
+        let system = with_footprint_pressure(system, book.footprint.pressure);
         let mut best: Option<Duration> = (!event_driven).then_some(LIFECYCLE_TICK);
         let mut soonest = |candidate: Duration| {
             best = Some(best.map_or(candidate, |current| current.min(candidate)));
@@ -1897,14 +1580,14 @@ impl AppCoordinator {
             }
         }
         if Self::footprint_watch_active(bridge, state) {
-            match book.last_footprint_sample_at {
+            match book.footprint.last_sample_at {
                 Some(at) => {
                     let elapsed = instant_now.saturating_duration_since(at);
                     soonest(FOOTPRINT_SAMPLE_EVERY.saturating_sub(elapsed));
                 }
                 None => return Some(Duration::ZERO),
             }
-        } else if book.footprint_pressure != MemoryPressure::Normal {
+        } else if book.footprint.pressure != MemoryPressure::Normal {
             return Some(Duration::ZERO);
         }
         if let Some(rules) = sleep_rules(&state.settings, Some(&system)) {
@@ -2397,16 +2080,9 @@ impl AppCoordinator {
     }
 }
 
-pub fn pressure_field(pressure: MemoryPressure) -> Option<&'static str> {
-    match pressure {
-        MemoryPressure::Warning => Some("memory_pressure_warnings"),
-        MemoryPressure::Critical => Some("memory_pressure_criticals"),
-        MemoryPressure::Normal => None,
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::memory_pressure::TrimPendingGuard;
     use super::*;
     use ardia_state::model::TabPage;
     use ardia_state::{ProfileId, WindowId};
@@ -5345,14 +5021,14 @@ pub(crate) mod tests {
         world.pump();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-        world.app.bridge.lock().lifecycle.memory_trim_pending = true;
+        world.app.bridge.lock().lifecycle.memory_trim.pending = true;
         {
             let _guard = TrimPendingGuard(world.app.weak());
             world.app.schedule_memory_trim();
-            assert!(world.app.bridge.lock().lifecycle.memory_trim_pending);
+            assert!(world.app.bridge.lock().lifecycle.memory_trim.pending);
         }
         assert!(
-            !world.app.bridge.lock().lifecycle.memory_trim_pending,
+            !world.app.bridge.lock().lifecycle.memory_trim.pending,
             "dropping TrimPendingGuard on shutdown or timer drop must clear pending"
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);

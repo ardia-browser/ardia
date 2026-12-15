@@ -80,7 +80,7 @@ pub fn engine_profile_count(state: &BrowserState) -> usize {
 
 #[derive(Debug, Default)]
 pub struct IdleProfiles {
-    idle_since: HashMap<String, Millis>,
+    pub(crate) idle_since: HashMap<String, Millis>,
     shown: HashSet<String>,
 }
 
@@ -137,10 +137,6 @@ impl IdleProfiles {
 
     pub fn is_empty(&self) -> bool {
         self.idle_since.is_empty() && self.shown.is_empty()
-    }
-
-    pub fn has_idle(&self) -> bool {
-        !self.idle_since.is_empty()
     }
 }
 

@@ -30,6 +30,12 @@ struct DeckModelTests {
     deck.enter(focusing: "t3")
   }
 
+  @Test func `a page cover gets the title its deck card shows, and nothing for a tab it does not know`() {
+    source.setTitle("t2", "Ignored while the core has a title")
+    #expect(deck.storedTitle(for: "t2") == "Tab 2")
+    #expect(deck.storedTitle(for: "missing") == nil)
+  }
+
   @Test func `flicking the first of two cards away closes it on release and settles the next card to the centre`() throws {
     let clock = Mutex(0.0)
     let core = PreviewCoreServices(

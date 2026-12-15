@@ -82,6 +82,8 @@ struct PageSlot: View {
   let topInset: CGFloat
   let bottomInset: CGFloat
 
+  @Environment(\.tabTitles) private var tabTitles
+
   var body: some View {
     ZStack {
       if let tab, tab.webView != nil {
@@ -89,7 +91,7 @@ struct PageSlot: View {
           .id(tab.state.isLoaded ? "loaded" : "unloaded")
       }
       if PageCover.isShown(hasPainted: tab?.state.hasPainted ?? false, isOnScreen: tab?.state.isOnScreen ?? false) {
-        PageCover(core: core, page: tab?.state, image: snapshots.snapshot(for: core.id))
+        PageCover(core: core, page: tab?.state, image: snapshots.snapshot(for: core.id), storedTitle: tabTitles?.storedTitle(for: core.id))
           .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade)))
       }
     }

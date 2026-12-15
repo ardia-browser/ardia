@@ -10,6 +10,15 @@ struct PageCover: View {
   let image: Image?
 
   @Environment(\.colorScheme) private var colorScheme
+  @State private var caption: PageCoverCaption
+
+  init(core: CoreTab, page: PageState?, image: Image?, storedTitle: String?) {
+    self.core = core
+    self.page = page
+    self.image = image
+    let host = page.map(\.barHost).flatMap { $0.isEmpty ? nil : $0 } ?? URL(string: core.url)?.host() ?? ""
+    _caption = State(initialValue: PageCoverCaption(stored: storedTitle, coreTitle: core.title, pageTitle: page?.title ?? "", host: host))
+  }
 
   static func isShown(hasPainted: Bool, isOnScreen: Bool) -> Bool {
     !(hasPainted && isOnScreen)
@@ -25,25 +34,14 @@ struct PageCover: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
           .clipped()
       } else {
-        PageTabFace(title: title, host: host, pageURL: page?.url?.absoluteString ?? core.url)
+        PageTabFace(title: caption.title, host: caption.host, pageURL: page?.url?.absoluteString ?? core.url)
           .environment(\.colorScheme, core.isPrivate ? .dark : colorScheme)
       }
     }
     .ignoresSafeArea()
     .allowsHitTesting(false)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(String(localized: "Loading \(title)"))
-  }
-
-  private var host: String {
-    if let page, !page.barHost.isEmpty { return page.barHost }
-    return URL(string: core.url)?.host() ?? ""
-  }
-
-  private var title: String {
-    if let page, !page.title.isEmpty { return page.title }
-    if !core.title.isEmpty { return core.title }
-    return host
+    .accessibilityLabel(String(localized: "Loading \(caption.title)"))
   }
 }
 #endif

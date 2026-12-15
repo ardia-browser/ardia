@@ -615,3 +615,10 @@ extension DeckModel: TabCleanup {
     closeDuplicates()
   }
 }
+
+extension DeckModel: TabTitles {
+  public func storedTitle(for tabID: String) -> String? {
+    guard let title = snapshot.tabs.first(where: { $0.id == tabID })?.title, !title.isEmpty else { return nil }
+    return title
+  }
+}

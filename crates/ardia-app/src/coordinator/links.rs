@@ -384,6 +384,7 @@ impl AppCoordinator {
             .is_some_and(|t| t.url.is_empty());
         let mut bridge = self.bridge.lock();
         let runtime = bridge.runtime_mut(tab);
+        runtime.consumed_auto_home = false;
         let shown = runtime.new_tab_shown.take().is_some();
         runtime.back_to_new_tab |= from_new_tab || shown;
     }

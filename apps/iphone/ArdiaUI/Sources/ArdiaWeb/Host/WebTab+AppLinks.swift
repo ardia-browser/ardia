@@ -4,14 +4,14 @@ import UIKit
 import WebKit
 
 extension WebSession {
-  private static var hostsWithoutApps = AppLinkMisses()
+  private static var pathsWithoutApps = AppLinkMisses()
 
   func openInApp(_ url: URL) async -> Bool {
     guard opensAppLinks() else { return false }
-    let host = url.host()?.lowercased()
-    if let host, Self.hostsWithoutApps.contains(host, at: .now) { return false }
+    let key = AppLinkMisses.key(for: url)
+    if let key, Self.pathsWithoutApps.contains(key, at: .now) { return false }
     let opened = await UIApplication.shared.open(url, options: [.universalLinksOnly: true])
-    if !opened, let host { Self.hostsWithoutApps.insert(host, at: .now) }
+    if !opened, let key { Self.pathsWithoutApps.insert(key, at: .now) }
     return opened
   }
 }

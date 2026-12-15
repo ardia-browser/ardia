@@ -146,4 +146,21 @@ import Testing
     #expect(misses.contains("host1.com", at: start + .seconds(1)))
     #expect(misses.contains("new.com", at: start + .seconds(1)))
   }
+
+  @Test(arguments: [
+    ("https://amazon.com/gp/help/returns", true),
+    ("https://amazon.com/gp/product/B000123", false),
+    ("https://amazon.com/dp/B000123", false),
+    ("https://amazon.com/", false),
+  ])
+  func `a miss only skips pages under the same path`(address: String, skipped: Bool) throws {
+    let missedURL = try #require(URL(string: "https://Amazon.com/gp/help/customer"))
+    let missed = try #require(AppLinkMisses.key(for: missedURL))
+    let url = try #require(URL(string: address))
+    let key = try #require(AppLinkMisses.key(for: url))
+    let start = ContinuousClock.now
+    var misses = AppLinkMisses()
+    misses.insert(missed, at: start)
+    #expect(misses.contains(key, at: start) == skipped)
+  }
 }

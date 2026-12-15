@@ -20,7 +20,7 @@ nonisolated struct DesignTokenGuardTests {
     "ArdiaSearch/Field/IncognitoToggle.swift": 1,
     "ArdiaSearch/Rows/SearchPinsRow.swift": 1,
     "ArdiaSearch/Stage/SearchStage.swift": 1,
-    "ArdiaSettings/Pages/AppearancePage.swift": 5,
+    "ArdiaSettings/Pages/AppearancePage.swift": 1,
     "ArdiaSettings/Pages/SyncPages.swift": 1,
     "ArdiaSettings/Pages/ThemePage.swift": 1,
     "ArdiaShell/Root/Placeholders.swift": 3,

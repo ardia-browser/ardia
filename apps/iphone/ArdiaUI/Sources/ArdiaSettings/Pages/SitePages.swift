@@ -248,7 +248,8 @@ struct FilterListToggleRow: View {
         Image(systemName: "info.circle")
           .imageScale(.large)
       }
-      .buttonStyle(.borderless)
+      .buttonStyle(.ardiaGlyphOnGlass)
+      .foregroundStyle(.tint)
       .accessibilityLabel(Text("Details for \(list.title)"))
     }
   }

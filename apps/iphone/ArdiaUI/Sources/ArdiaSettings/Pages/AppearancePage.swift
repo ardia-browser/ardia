@@ -401,7 +401,7 @@ private struct PreviewPage: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
+      RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
         .fill(LinearGradient(colors: [accent, accent.mix(with: .black, by: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
         .frame(height: 74)
       Capsule().fill(.primary.opacity(0.8)).frame(width: 150, height: 10)
@@ -421,35 +421,40 @@ struct MiniBar: View {
   let trailingSymbol: String
 
   private static let control: CGFloat = 40
+  private static let count = FixedFont(size: 10, weight: .semibold, cap: 1)
+  private static let small = FixedFont(size: 13, weight: .medium, cap: 1)
+  private static let host = FixedFont(size: 14, weight: .medium, cap: 1)
+  private static let glyph = FixedFont(size: 15, weight: .medium, cap: 1)
 
   var body: some View {
     let glass = GlassTokens.glass(clarity: clarity, interactive: false, tint: nil, incognito: false)
     GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
       HStack(spacing: Spacing.tight) {
         Text(verbatim: "3")
-          .font(.system(size: 10, weight: .semibold).monospacedDigit())
+          .fixedFont(Self.count)
+          .monospacedDigit()
           .frame(width: 17, height: 17)
           .overlay { RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(lineWidth: 1.5) }
           .frame(width: Self.control, height: Self.control)
           .materializedGlass(true, glass, in: .circle, clarity: clarity)
         HStack(spacing: 0) {
           Image(systemName: "magnifyingglass")
-            .font(.system(size: 13, weight: .medium))
+            .fixedFont(Self.small)
             .frame(width: Self.control)
           Spacer(minLength: 0)
           HStack(spacing: 5) {
             Circle().fill(.tint).frame(width: 11, height: 11)
-            Text(verbatim: "ardia.dev").font(.system(size: 14, weight: .medium))
+            Text(verbatim: "ardia.dev").fixedFont(Self.host)
           }
           Spacer(minLength: 0)
           Image(systemName: "ellipsis")
-            .font(.system(size: 15, weight: .medium))
+            .fixedFont(Self.glyph)
             .frame(width: Self.control)
         }
         .frame(height: Self.control)
         .materializedGlass(true, glass, in: .capsule, clarity: clarity)
         Image(systemName: trailingSymbol)
-          .font(.system(size: 15, weight: .medium))
+          .fixedFont(Self.glyph)
           .frame(width: Self.control, height: Self.control)
           .materializedGlass(true, glass, in: .circle, clarity: clarity)
       }

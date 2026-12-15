@@ -4402,23 +4402,23 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         let site_loaded = wait(20, titled(&site_seen, "Native test"));
         page::set_zoom(&tab, 1.5);
         page::set_default_zoom(1.25);
-        let zoomed_to = |seen: &Seen, zoom: f64| {
-            any(
-                seen,
-                |e| matches!(e, WebKitEvent::Zoom(z) if (*z - zoom).abs() < 0.01),
-            )
+        let rendering = |tab: &TabId, zoom: f64| {
+            page::web_of(tab).is_some_and(|web| {
+                let native: f64 = unsafe { msg_send![&*web, pageZoom] };
+                (native - zoom).abs() < 0.001
+            })
         };
         run.check(
             "a new default page zoom reaches a page on a site with a saved zoom and a page with no site",
             both_open
                 && site_loaded
                 && wait(5, || {
-                    zoomed_to(&site_seen, 1.25) && zoomed_to(&blank_seen, 1.25)
+                    rendering(&site_tab, 1.25) && rendering(&blank_tab, 1.25)
                 }),
         );
         run.check(
             "a new default page zoom leaves a page that has a zoom of its own",
-            !zoomed_to(&seen, 1.25),
+            rendering(&tab, 1.5),
         );
         page::set_default_zoom(1.0);
         page::set_zoom(&tab, 1.0);

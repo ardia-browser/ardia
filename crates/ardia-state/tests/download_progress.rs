@@ -482,6 +482,32 @@ fn a_shutdown_saves_the_latest_download_progress() {
 }
 
 #[test]
+fn a_quit_flush_saves_the_latest_download_progress_before_the_store_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = fresh_store(dir.path(), 20);
+    store.dispatch(tick(0)).unwrap();
+    assert!(store.flush(Duration::from_secs(10)));
+    let started = store.download_history_writes();
+    for i in 1..=25 {
+        store.dispatch(tick(i)).unwrap();
+    }
+    assert!(store.flush(Duration::from_secs(10)));
+    assert_eq!(store.download_history_writes(), started);
+    assert!(store.flush_before_quit(Duration::from_secs(10)));
+    assert_eq!(store.download_history_writes().writes, started.writes + 1);
+    assert!(store.flush_before_quit(Duration::from_secs(10)));
+    assert_eq!(store.download_history_writes().writes, started.writes + 1);
+    let on_disk = std::fs::read_to_string(dir.path().join("downloads.json")).unwrap();
+    assert!(
+        on_disk.contains(&format!("{}", MB * 26.0)),
+        "the quit flush wrote the last tick before the store closed"
+    );
+    drop(store);
+    let saved = reopened_live(dir.path());
+    assert_eq!(saved.received, MB * 26.0);
+}
+
+#[test]
 fn a_shutdown_without_unsaved_progress_leaves_download_history_alone() {
     let dir = tempfile::tempdir().unwrap();
     let store = fresh_store(dir.path(), 20);

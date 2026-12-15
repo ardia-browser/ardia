@@ -253,7 +253,10 @@ impl AppCoordinator {
         };
         self.mark_quit_handed(attempt.id);
         self.hold_for_quit();
-        if !self.store.flush(crate::events_pump::SHUTDOWN_FLUSH) {
+        if !self
+            .store
+            .flush_before_quit(crate::events_pump::SHUTDOWN_FLUSH)
+        {
             log::warn!("the session didn't finish saving before quitting");
         }
         if !self.answer_engine_quit(true, &engine_attempt) {
@@ -550,7 +553,8 @@ impl AppCoordinator {
     }
 
     pub fn flush(&self) -> bool {
-        self.store.flush(crate::events_pump::SHUTDOWN_FLUSH)
+        self.store
+            .flush_before_quit(crate::events_pump::SHUTDOWN_FLUSH)
     }
 }
 

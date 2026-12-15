@@ -926,6 +926,16 @@ impl BrowserStore {
         }
         !queue.abandoned && queue.flush_succeeded >= ticket
     }
+
+    pub fn flush_before_quit(&self, timeout: Duration) -> bool {
+        {
+            let mut queue = self.shared.queue.lock();
+            if !queue.stopped && std::mem::take(&mut queue.unsaved_download_progress) {
+                queue.dirty.downloads = true;
+            }
+        }
+        self.flush(timeout)
+    }
 }
 
 impl Drop for BrowserStore {

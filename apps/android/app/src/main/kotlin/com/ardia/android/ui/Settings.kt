@@ -21,6 +21,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -109,6 +110,8 @@ fun SettingsScreen(browser: Browser) {
     val split = strategy.directive.maxHorizontalPartitions > 1
     val visibleStack = stack.toList()
     val selectedCategory = if (split) visibleStack.getOrNull(1) else null
+    val currentSplit by rememberUpdatedState(split)
+    val currentSelectedCategory by rememberUpdatedState(selectedCategory)
     BackHandler(enabled = stack.size == 1) { browser.closeSettings() }
     NavDisplay(
         modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer),
@@ -123,14 +126,16 @@ fun SettingsScreen(browser: Browser) {
             } else {
                 ListDetailSceneStrategy.detailPane()
             }
+            val isTopLevelCategory = visibleStack.getOrNull(1) == destination
             NavEntry(destination, metadata = metadata) { pane ->
                 val side = when {
-                    !split -> SettingsPaneSide.Single
+                    !currentSplit -> SettingsPaneSide.Single
                     pane == SettingsPane.Root -> SettingsPaneSide.List
                     else -> SettingsPaneSide.Detail
                 }
+                val hideBack = pane == SettingsPane.Root || (currentSplit && isTopLevelCategory)
                 CompositionLocalProvider(LocalSettingsPaneSide provides side) {
-                    SettingsDestination(pane, browser, sync, pop, push, selectedCategory) { category ->
+                    SettingsDestination(pane, browser, sync, pop, push, hideBack, currentSelectedCategory) { category ->
                         stack.selectCategory(category)
                         NativeTelemetry.countPublic(Counted.SettingsPanesOpened, browser.incognito.value)
                     }
@@ -147,6 +152,7 @@ private fun SettingsDestination(
     sync: AndroidSync?,
     pop: () -> Unit,
     push: (SettingsPane) -> Unit,
+    hideBack: Boolean,
     selectedCategory: SettingsPane?,
     select: (SettingsPane) -> Unit,
 ) {
@@ -157,7 +163,7 @@ private fun SettingsDestination(
     }
     SettingsFrame(
         title = pane.title,
-        back = if (isRoot || pane == selectedCategory) null else pop,
+        back = if (hideBack) null else pop,
         close = if (isRoot) browser::closeSettings else null,
         mediumAppBar = isRoot,
     ) {

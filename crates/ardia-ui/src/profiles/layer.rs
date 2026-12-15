@@ -18,7 +18,7 @@ use crate::primitives::controls::{ButtonKind, PushButton, Toggle};
 use crate::primitives::text_input::{InputEvent, TextInput, focus_input};
 use crate::profiles::create::{
     self, CreateForm, SHEET_WIDTH, SUBTITLE, SWATCH_GAP, TITLE, chosen_name, selected_group,
-    share_description, share_title,
+    share_title,
 };
 use crate::profiles::{PROFILE_SYMBOLS, tokens, unused_profile_color};
 use crate::scale::px;
@@ -508,24 +508,10 @@ impl PeopleLayer {
             .child(
                 div()
                     .flex_1()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(crate::primitives::tokens::type_size::body()))
-                            .text_color(p.text)
-                            .child(share_title(single)),
-                    )
-                    .when(form.share, |this| {
-                        this.child(
-                            div()
-                                .mt(px(space::XXS))
-                                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                                .line_height(px(crate::primitives::tokens::line_height::caption()))
-                                .text_color(p.text_secondary)
-                                .child(share_description(single)),
-                        )
-                    }),
+                    .min_w_0()
+                    .text_size(px(crate::primitives::tokens::type_size::body()))
+                    .text_color(p.text)
+                    .child(share_title(single)),
             )
             .child(toggle);
         let group_list = (form.share && !single).then(|| {

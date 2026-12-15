@@ -40,14 +40,6 @@ pub fn share_title(single: bool) -> &'static str {
     }
 }
 
-pub fn share_description(single: bool) -> &'static str {
-    if single {
-        "This profile will share your cookies, logins, passwords, extensions, bookmarks and history with your current profile. Tabs stay separate."
-    } else {
-        "This profile will share your cookies, logins, passwords, extensions, bookmarks and history with another profile you choose. Tabs stay separate."
-    }
-}
-
 pub fn chosen_name(typed: &str, profile_count: usize) -> String {
     let name = typed.trim();
     if name.is_empty() {
@@ -202,7 +194,7 @@ mod tests {
     #[test]
     fn share_copy_depends_on_group_count() {
         assert_eq!(share_title(true), "Share data with current profile");
-        assert!(share_description(false).contains("another profile you choose"));
+        assert_eq!(share_title(false), "Share data with another profile");
     }
 
     #[test]

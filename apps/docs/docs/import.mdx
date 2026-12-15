@@ -78,6 +78,20 @@ If the other browser used a different search engine, Ardia offers to switch to i
   Safari's passwords and payment cards can't be read directly. Export them from Safari and import the file instead.
 </Accordion>
 
+<Accordion title="Zen">
+  Ardia reads Zen's sidebar from its session file without opening Zen. Each space becomes an Ardia profile with its emoji and main colour, pinned tabs and folders come over (including nested folders, custom names and split views), Essentials become Top Apps, and open tabs come over too. Split panes stay together as horizontal Ardia splits of up to three panes: a Zen split with four panes becomes a three-pane split plus a separate tab. If Zen's main session file is missing or damaged, Ardia tries its recovery backup and dated session backups. Zen's default containers without names get their standard names: Personal, Work, Banking and Shopping. Bookmarks, history, passwords and cookies come through the Firefox reader.
+
+  Some data stays in Zen because it has no equivalent in Ardia or isn't stored in readable browser files:
+
+  - Live folders (RSS, GitHub and other feeds), Glances and empty placeholder tabs
+  - Zen Mods and themes, per-site Boosts, and toolbar or keyboard customizations
+  - Regular (non-split) tab groups: their tabs come over as ordinary tabs without the group
+  - Per-tab back/forward history, tab notes, and workspace-specific bookmark mappings
+  - Space gradient themes beyond the main colour, and Zen's default search engine setting
+  - Cookies from container tabs or private windows: Ardia notes how many were left behind
+  - Session icons stored only as SVG, WebP or another unsupported format, larger than 256 px or 32 KiB, or with an encoded source over 512 KiB, when Zen's favicon database has no usable PNG for that page either
+</Accordion>
+
 <Accordion title="Bookmarks from any browser">
   Most browsers can export bookmarks as an HTML file. In the import window, click **Bookmarks HTML File…** and choose the file.
 </Accordion>

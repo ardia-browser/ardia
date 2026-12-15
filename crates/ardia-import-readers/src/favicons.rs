@@ -7,7 +7,7 @@ use super::is_web_url;
 use super::sqlite::{Row, Snapshot};
 
 pub const MAXIMUM_PAGES: usize = 1000;
-pub const MAXIMUM_PNG_BYTES: usize = 16 * 1024;
+pub const MAXIMUM_PNG_BYTES: usize = 32 * 1024;
 pub const MAXIMUM_TOTAL_BYTES: usize = 6 * 1024 * 1024;
 const PREFERRED_WIDTH: i64 = 32;
 pub const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -183,12 +183,13 @@ pub fn session_icons(icons: &[ImportedFavicon], pages: &[String]) -> Vec<Importe
 pub mod firefox {
     use super::*;
 
-    const LARGEST_SIDE: usize = 64;
+    const LARGEST_SIDE: usize = 256;
     const PNG_HEADER_BYTES: usize = 24;
     const CANDIDATES_PER_SOURCE: usize = 32;
     const RECENT_PAGES_PER_SITE: usize = 8;
     const MAXIMUM_ROOT_ICONS: usize = 50_000;
     const BOUND_PER_QUERY: usize = 200;
+    const ORIGINS_PER_QUERY: usize = 128;
     const EXACT_ADDRESSES_PER_PAGE: usize = 16;
 
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -368,6 +369,32 @@ pub mod firefox {
         png: String,
     }
 
+    fn consider(
+        picked: &mut Option<(Icon, usize, usize)>,
+        url: Option<String>,
+        data: Option<Vec<u8>>,
+    ) {
+        let (Some(url), Some(data)) = (url, data) else {
+            return;
+        };
+        let Some((w, h)) = png_size(&data) else {
+            return;
+        };
+        if picked
+            .as_ref()
+            .is_none_or(|(_, pw, ph)| w > *pw || (w == *pw && h > *ph))
+        {
+            *picked = Some((
+                Icon {
+                    url,
+                    png: b64(&data),
+                },
+                w,
+                h,
+            ));
+        }
+    }
+
     fn best(db: &Snapshot, source: &Source) -> Option<Icon> {
         let filter = match source {
             Source::Page(id) => {
@@ -388,22 +415,49 @@ pub mod firefox {
                  AND length(data) BETWEEN {PNG_HEADER_BYTES} AND {MAXIMUM_PNG_BYTES} ORDER BY id LIMIT {CANDIDATES_PER_SOURCE}"
             ),
             |row| {
-                let (Some(url), Some(data)) = (row.text("icon_url"), row.blob("data")) else {
-                    return true;
-                };
-                let Some((w, h)) = png_size(&data) else {
-                    return true;
-                };
-                if picked
-                    .as_ref()
-                    .is_none_or(|(_, pw, ph)| w > *pw || (w == *pw && h > *ph))
-                {
-                    picked = Some((Icon { url, png: b64(&data) }, w, h));
-                }
+                consider(&mut picked, row.text("icon_url"), row.blob("data"));
                 true
             },
         );
         picked.map(|(icon, _, _)| icon)
+    }
+
+    fn origin_icons(db: &Snapshot, origins: &[Origin]) -> HashMap<Origin, Icon> {
+        let mut picked: HashMap<Origin, Option<(Icon, usize, usize)>> = HashMap::new();
+        for chunk in origins.chunks(ORIGINS_PER_QUERY) {
+            let ranges = chunk
+                .iter()
+                .map(|origin| {
+                    format!(
+                        "(icon_url >= {} AND icon_url < {})",
+                        quote(&origin.home()),
+                        quote(&format!("{}0", origin.site()))
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            let _ = db.query(
+                &format!(
+                    "SELECT icon_url, data FROM moz_icons WHERE ({ranges}) \
+                     AND typeof(data) = 'blob' AND length(data) BETWEEN {PNG_HEADER_BYTES} AND {MAXIMUM_PNG_BYTES}"
+                ),
+                |row| {
+                    let Some(url) = row.text("icon_url") else {
+                        return true;
+                    };
+                    let Some(origin) = chunk.iter().find(|o| url.starts_with(&o.home())) else {
+                        return true;
+                    };
+                    let slot = picked.entry(origin.clone()).or_insert(None);
+                    consider(slot, Some(url), row.blob("data"));
+                    true
+                },
+            );
+        }
+        picked
+            .into_iter()
+            .filter_map(|(origin, hit)| hit.map(|(icon, _, _)| (origin, icon)))
+            .collect()
     }
 
     fn page_ids(db: &Snapshot, urls: &[String]) -> HashMap<String, i64> {
@@ -603,17 +657,33 @@ pub mod firefox {
                 .into_iter()
                 .collect();
             let recent_ids = page_ids(&db, &all);
-            for (group_key, o) in missing {
+            for (group_key, o) in &missing {
                 if let Some(hit) = recent
-                    .get(&o)
+                    .get(o)
                     .into_iter()
                     .flatten()
                     .filter_map(|u| recent_ids.get(u))
                     .map(|id| Source::Page(*id))
                     .find_map(&mut choose)
                 {
-                    found.insert(group_key, hit);
+                    found.insert(group_key.clone(), hit);
                 }
+            }
+        }
+        let mut seen_origins = HashSet::new();
+        let origin_wanted: Vec<Origin> = missing
+            .iter()
+            .filter(|(group_key, _)| !found.contains_key(group_key))
+            .map(|(_, origin)| origin)
+            .filter(|origin| seen_origins.insert((*origin).clone()))
+            .cloned()
+            .collect();
+        let origin_hits = origin_icons(&db, &origin_wanted);
+        for (group_key, o) in missing {
+            if !found.contains_key(&group_key)
+                && let Some(hit) = origin_hits.get(&o)
+            {
+                found.insert(group_key, hit.clone());
             }
         }
         for group in &wanted {
@@ -676,6 +746,24 @@ mod tests {
         assert!(icons.iter().all(|i| !i.icon.is_empty()));
     }
 
+    fn png_image(width: u32, height: u32, idat: usize) -> Vec<u8> {
+        let mut bytes = PNG_SIGNATURE.to_vec();
+        bytes.extend_from_slice(&[0, 0, 0, 13]);
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes.extend_from_slice(&(idat as u32).to_be_bytes());
+        bytes.extend_from_slice(b"IDAT");
+        bytes.extend(std::iter::repeat_n(0u8, idat));
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes.extend_from_slice(b"IEND");
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes
+    }
+
     #[test]
     fn firefox_root_icons_and_png_sizes_are_checked() {
         assert_eq!(
@@ -689,6 +777,126 @@ mod tests {
             firefox::origin("https://example.com/b")
         );
         assert!(firefox::png_size(b"not a png at all, no").is_none());
+        assert_eq!(firefox::png_size(&png_image(192, 192, 1)), Some((192, 192)));
+        assert_eq!(firefox::png_size(&png_image(256, 256, 1)), Some((256, 256)));
+        assert!(firefox::png_size(&png_image(512, 512, 1)).is_none());
+    }
+
+    #[test]
+    fn firefox_icons_include_high_resolution_pngs_in_the_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = png_image(192, 192, 20_000);
+        let hex: String = png.iter().map(|byte| format!("{byte:02x}")).collect();
+        let sql = format!(
+            "CREATE TABLE moz_icons(id INTEGER, icon_url TEXT, root INTEGER, data BLOB);\
+             CREATE TABLE moz_pages_w_icons(id INTEGER, page_url TEXT);\
+             CREATE TABLE moz_icons_to_pages(icon_id INTEGER, page_id INTEGER);\
+             INSERT INTO moz_pages_w_icons VALUES(1, 'https://big.example/');\
+             INSERT INTO moz_icons VALUES(1, 'https://big.example/icon.png', 0, X'{hex}');\
+             INSERT INTO moz_icons_to_pages VALUES(1, 1);"
+        );
+        crate::sqlite::write_database(&dir.path().join("favicons.sqlite"), &sql);
+        let icons = firefox::merged(dir.path(), &["https://big.example/".to_owned()], Vec::new());
+        assert_eq!(icons.len(), 1);
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&icons[0].png)
+                .unwrap(),
+            png
+        );
+    }
+
+    #[test]
+    fn firefox_icons_fall_back_to_any_icon_served_by_the_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = png_image(64, 64, 10);
+        let hex: String = png.iter().map(|byte| format!("{byte:02x}")).collect();
+        let sql = format!(
+            "CREATE TABLE moz_icons(id INTEGER, icon_url TEXT, root INTEGER, data BLOB);\
+             CREATE TABLE moz_pages_w_icons(id INTEGER, page_url TEXT);\
+             CREATE TABLE moz_icons_to_pages(icon_id INTEGER, page_id INTEGER);\
+             INSERT INTO moz_icons VALUES(1, 'https://mail.example/assets/favicon.ico', 0, X'{hex}');"
+        );
+        crate::sqlite::write_database(&dir.path().join("favicons.sqlite"), &sql);
+        let icons = firefox::merged(
+            dir.path(),
+            &["https://mail.example/u/1/inbox".to_owned()],
+            Vec::new(),
+        );
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].icon, "https://mail.example/assets/favicon.ico");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&icons[0].png)
+                .unwrap(),
+            png
+        );
+    }
+
+    #[test]
+    fn firefox_icons_read_past_unusable_origin_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = png_image(96, 96, 40);
+        let hex: String = png.iter().map(|byte| format!("{byte:02x}")).collect();
+        let garbage = "00".repeat(24);
+        let mut sql = String::from(
+            "CREATE TABLE moz_icons(id INTEGER, icon_url TEXT, root INTEGER, data BLOB);\
+             CREATE TABLE moz_pages_w_icons(id INTEGER, page_url TEXT);\
+             CREATE TABLE moz_icons_to_pages(icon_id INTEGER, page_id INTEGER);",
+        );
+        for id in 1..=40 {
+            sql.push_str(&format!(
+                "INSERT INTO moz_icons VALUES({id}, 'https://mail.example/icon{id}.ico', 0, X'{garbage}');"
+            ));
+        }
+        sql.push_str(&format!(
+            "INSERT INTO moz_icons VALUES(41, 'https://mail.example/icon.png', 0, X'{hex}');"
+        ));
+        crate::sqlite::write_database(&dir.path().join("favicons.sqlite"), &sql);
+        let icons = firefox::merged(
+            dir.path(),
+            &["https://mail.example/u/1/inbox".to_owned()],
+            Vec::new(),
+        );
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].icon, "https://mail.example/icon.png");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&icons[0].png)
+                .unwrap(),
+            png
+        );
+    }
+
+    #[test]
+    fn firefox_icons_fall_back_across_many_origins() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = png_image(64, 64, 10);
+        let hex: String = png.iter().map(|byte| format!("{byte:02x}")).collect();
+        let mut sql = String::from(
+            "CREATE TABLE moz_icons(id INTEGER, icon_url TEXT, root INTEGER, data BLOB);\
+             CREATE TABLE moz_pages_w_icons(id INTEGER, page_url TEXT);\
+             CREATE TABLE moz_icons_to_pages(icon_id INTEGER, page_id INTEGER);",
+        );
+        for id in 1..=140 {
+            sql.push_str(&format!(
+                "INSERT INTO moz_icons VALUES({id}, 'https://o{id}.example/favicon.png', 0, X'{hex}');"
+            ));
+        }
+        crate::sqlite::write_database(&dir.path().join("favicons.sqlite"), &sql);
+        let icons = firefox::merged(
+            dir.path(),
+            &["https://o140.example/page".to_owned()],
+            Vec::new(),
+        );
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].icon, "https://o140.example/favicon.png");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&icons[0].png)
+                .unwrap(),
+            png
+        );
     }
 
     #[test]

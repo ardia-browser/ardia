@@ -488,7 +488,6 @@ fn firefox_notes_the_container_and_private_cookies_it_left_behind() {
     );
 }
 
-#[cfg(target_os = "macos")]
 fn zen_main(kinds: &[&str]) -> ImportPlan {
     let root = fixture("home/Library/Application Support/zen");
     let zen = crate::import::definition("zen").unwrap();
@@ -505,7 +504,6 @@ fn zen_main(kinds: &[&str]) -> ImportPlan {
     }
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn zen_with_every_space_unchecked_imports_no_space() {
     let mut plan = zen_main(&["tabs", "spaces", "pinnedTabs"]);
@@ -522,7 +520,6 @@ fn zen_with_every_space_unchecked_imports_no_space() {
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn zen_essentials_alone_still_come_over() {
     let plan = zen_main(&["favorites"]);
@@ -533,6 +530,180 @@ fn zen_essentials_alone_still_come_over() {
     let favorites = stage(&app, "favorites");
     assert!(favorites.done > 0, "{favorites:?}");
     assert_eq!(app.store().snapshot().profile_order.len(), before);
+}
+
+#[test]
+fn zen_import_lands_spaces_pins_splits_essentials_and_favicons() {
+    let stored = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&stored);
+    let app = coordinator(move |engine| {
+        engine.set_service_handler("ac_history_import", |_, _| Ok(json!({ "ok": true })));
+        engine.set_service_handler("ac_bookmarks_apply", |_, _| Ok(json!({ "skipped": 0 })));
+        engine.set_service_handler("ac_favicons_set", move |_, args| {
+            if let Some(page) = args["page"].as_str() {
+                seen.lock().push(page.to_owned());
+            }
+            Ok(json!({ "stored": true }))
+        });
+    });
+    let plan = zen_main(&[
+        "bookmarks",
+        "history",
+        "spaces",
+        "pinnedTabs",
+        "tabs",
+        "favorites",
+    ]);
+    let read = read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+    assert_eq!(read[0].spaces.as_ref().unwrap().as_ref().unwrap().len(), 2);
+    assert_eq!(
+        read[0].favorites.as_ref().unwrap().as_ref().unwrap().len(),
+        1
+    );
+    assert!(
+        read[0]
+            .favicons
+            .iter()
+            .any(|f| f.page == "https://chat.example/room")
+    );
+    apply(&app, plan, read);
+    settle(&app);
+    let progress = app.import_progress().unwrap();
+    assert!(progress.finished);
+    for key in [
+        "bookmarks",
+        "history",
+        "favorites",
+        "spaces",
+        "pinnedTabs",
+        "tabs",
+    ] {
+        let stage = progress.stage(key).expect("a stage for every kind");
+        assert_eq!(stage.state, StageState::Done, "{key}: {stage:?}");
+    }
+    let state = app.store().snapshot();
+    assert_eq!(
+        state
+            .profile_order
+            .iter()
+            .filter_map(|id| state.profile(id.as_str()))
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Work", "Space 2"]
+    );
+    let work = state
+        .profile_order
+        .iter()
+        .find(|id| state.profile(id.as_str()).is_some_and(|p| p.name == "Work"))
+        .cloned()
+        .unwrap();
+    let play = state
+        .profile_order
+        .iter()
+        .find(|id| {
+            state
+                .profile(id.as_str())
+                .is_some_and(|p| p.name == "Space 2")
+        })
+        .cloned()
+        .unwrap();
+    assert_eq!(state.profile(work.as_str()).unwrap().data_id, None);
+    assert_eq!(
+        state.profile(play.as_str()).unwrap().data_id.as_deref(),
+        Some(work.as_str())
+    );
+    let tabs: Vec<&Arc<ardia_state::tabs::Tab>> = state
+        .tabs
+        .values()
+        .filter(|t| t.profile_id == work && !t.url.is_empty())
+        .collect();
+    let pinned = |profile: &ProfileId, url: &str| {
+        state
+            .tabs
+            .values()
+            .find(|t| &t.profile_id == profile && t.url == url && t.pin.is_some())
+            .unwrap_or_else(|| panic!("{url} is not pinned in {profile}"))
+    };
+    let chat = pinned(&work, "https://chat.example/room");
+    assert_eq!(chat.pin, Some(ardia_state::model::TabPin::Row));
+    assert_eq!(chat.custom_title.as_deref(), Some("Team chat"));
+    assert_eq!(chat.title, "Chat");
+    let mail = pinned(&work, "https://mail.example/");
+    assert_eq!(mail.pin, Some(ardia_state::model::TabPin::TILE));
+    let titles: Vec<Option<&str>> = tabs.iter().map(|t| t.custom_title.as_deref()).collect();
+    assert!(
+        state.groups.values().any(|g| {
+            g.profile_id == work
+                && g.name == "Docs"
+                && g.pinned
+                && g.tab_ids.iter().any(|id| {
+                    state
+                        .tab(id.as_str())
+                        .is_some_and(|t| t.url == "https://docs.example/a")
+                })
+        }),
+        "{titles:?}"
+    );
+    assert!(
+        state
+            .groups
+            .values()
+            .any(|g| g.profile_id == work && g.name == "Nested" && g.pinned)
+    );
+    let split_urls: Vec<Vec<String>> = state
+        .splits
+        .values()
+        .map(|split| {
+            split
+                .tab_ids()
+                .iter()
+                .filter_map(|id| state.tab(id.as_str()).map(|t| t.url.clone()))
+                .collect()
+        })
+        .collect();
+    assert!(
+        split_urls.contains(&vec![
+            "https://left.example/".to_owned(),
+            "https://right.example/".to_owned(),
+        ]),
+        "{split_urls:?}"
+    );
+    let pinned_members = ardia_state::groups::pinned_group_members(&state.groups);
+    let mut work_open: Vec<&str> = tabs
+        .iter()
+        .filter(|t| t.pin.is_none() && !pinned_members.contains(&t.id))
+        .map(|t| t.url.as_str())
+        .collect();
+    work_open.sort();
+    assert_eq!(
+        work_open,
+        ["https://news.example/", "https://orphan.example/"]
+    );
+    let play_open: Vec<&str> = state
+        .tabs
+        .values()
+        .filter(|t| {
+            t.profile_id == play
+                && t.pin.is_none()
+                && !t.url.is_empty()
+                && !pinned_members.contains(&t.id)
+        })
+        .map(|t| t.url.as_str())
+        .collect();
+    assert_eq!(play_open, ["https://games.example/"]);
+    pinned(&play, "https://play.example/");
+    let stored = stored.lock();
+    for page in [
+        "https://mail.example/",
+        "https://chat.example/room",
+        "https://docs.example/a",
+        "https://games.example/",
+    ] {
+        assert!(
+            stored.iter().any(|p| p == page),
+            "{page} not stored: {stored:?}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

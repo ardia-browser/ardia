@@ -2039,8 +2039,51 @@ class RepeatingCallback<R(Args...)> {
 };
 
 template <typename T>
+class WeakPtr {
+ public:
+  WeakPtr() = default;
+  WeakPtr(T* ptr, std::shared_ptr<bool> alive)
+      : ptr_(ptr), alive_(std::move(alive)) {}
+  T* get() const { return (alive_ && *alive_) ? ptr_ : nullptr; }
+  explicit operator bool() const { return get() != nullptr; }
+ private:
+  T* ptr_ = nullptr;
+  std::shared_ptr<bool> alive_;
+};
+
+template <typename T>
+class WeakPtrFactory {
+ public:
+  explicit WeakPtrFactory(T* owner)
+      : owner_(owner), alive_(std::make_shared<bool>(true)) {}
+  ~WeakPtrFactory() { InvalidateWeakPtrs(); }
+  WeakPtr<T> GetWeakPtr() { return WeakPtr<T>(owner_, alive_); }
+  void InvalidateWeakPtrs() {
+    if (alive_) *alive_ = false;
+    alive_ = std::make_shared<bool>(true);
+  }
+ private:
+  T* owner_;
+  std::shared_ptr<bool> alive_;
+};
+
+template <typename T>
 T* Unretained(T* ptr) {
   return ptr;
+}
+
+template <typename Fn, typename T, typename... Bound>
+auto BindOnce(Fn fn, WeakPtr<T> weak, Bound&&... bound) {
+  return [fn, weak = std::move(weak),
+          tup = std::make_tuple(std::forward<Bound>(bound)...)](auto&&... call_args) mutable {
+    if (T* ptr = weak.get()) {
+      std::apply(
+          [&](auto&&... b) {
+            std::invoke(fn, ptr, std::move(b)..., std::forward<decltype(call_args)>(call_args)...);
+          },
+          std::move(tup));
+    }
+  };
 }
 
 template <typename Fn, typename... Bound>
@@ -2051,6 +2094,37 @@ auto BindOnce(Fn fn, Bound&&... bound) {
         std::move(tup));
   };
 }
+
+enum class TaskPriority { USER_VISIBLE };
+struct TaskTraits {
+  TaskPriority priority = TaskPriority::USER_VISIBLE;
+  TaskTraits(TaskPriority p) : priority(p) {}
+};
+
+std::vector<std::function<void()>>& PendingWorkerTasks() {
+  static std::vector<std::function<void()>> tasks;
+  return tasks;
+}
+
+void FlushWorkerTasks() {
+  while (!PendingWorkerTasks().empty()) {
+    auto tasks = std::move(PendingWorkerTasks());
+    PendingWorkerTasks().clear();
+    for (auto& fn : tasks) fn();
+  }
+}
+
+struct ThreadPool {
+  template <typename Task, typename Reply>
+  static void PostTaskAndReplyWithResult(int, TaskTraits, Task task, Reply reply) {
+    auto t = std::make_shared<Task>(std::move(task));
+    auto r = std::make_shared<Reply>(std::move(reply));
+    PendingWorkerTasks().push_back([t, r]() mutable {
+      auto result = (*t)();
+      (*r)(std::move(result));
+    });
+  }
+};
 
 std::string EncodeBytesBase64(const uint8_t* data, size_t len) {
   static constexpr char kTable[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -2274,8 +2348,10 @@ struct SkBitmap {
   bool drawsNothing() const { return draws_nothing; }
   int width() const { return w; }
   int height() const { return h; }
+  bool immutable = false;
+  void setImmutable() { immutable = true; }
   static SkBitmap Valid(int width, int height) {
-    return SkBitmap{width, height, false, false, false};
+    return SkBitmap{width, height, false, false, false, false};
   }
 };
 
@@ -2418,6 +2494,10 @@ int main() {
     auto handle = ImageDecoderImpl::PendingDecodes().back();
     ImageDecoderImpl::PendingDecodes().clear();
     handle.Complete(gfx::Image(SkBitmap::Valid(1280, 720), false));
+    assert(replies == 0);
+    assert(gfx::g_png_encode_calls == 0);
+    assert(base::PendingWorkerTasks().size() == 1);
+    base::FlushWorkerTasks();
     assert(replies == 1);
     assert(gfx::g_png_encode_calls == 1);
     assert(out.FindBool("bytes") == true);
@@ -2440,6 +2520,8 @@ int main() {
     auto handle = ImageDecoderImpl::PendingDecodes().back();
     ImageDecoderImpl::PendingDecodes().clear();
     handle.Complete(gfx::Image(SkBitmap::Valid(4096, 4096), false));
+    assert(replies == 0);
+    base::FlushWorkerTasks();
     assert(replies == 1);
     assert(out.FindBool("bytes") == true);
     assert(*out.FindString("data") == base::Base64Encode(max_png));
@@ -2450,9 +2532,9 @@ int main() {
   {
     const std::vector<gfx::Image> bad_images{
         gfx::Image(),
-        gfx::Image(SkBitmap{10, 10, true, false, false}, false),
-        gfx::Image(SkBitmap{10, 10, false, true, false}, false),
-        gfx::Image(SkBitmap{10, 10, false, false, true}, false),
+        gfx::Image(SkBitmap{10, 10, true, false, false, false}, false),
+        gfx::Image(SkBitmap{10, 10, false, true, false, false}, false),
+        gfx::Image(SkBitmap{10, 10, false, false, true, false}, false),
         gfx::Image(SkBitmap::Valid(0, 10), false),
         gfx::Image(SkBitmap::Valid(10, 0), false),
         gfx::Image(SkBitmap::Valid(-1, 10), false),
@@ -2473,6 +2555,7 @@ int main() {
       ImageDecoderImpl::PendingDecodes().clear();
       handle.Complete(bad);
       assert(replies == 1);
+      assert(base::PendingWorkerTasks().empty());
       assert(gfx::g_png_encode_calls == 0);
       assert(out.FindBool("bytes") == false);
       assert(out.FindString("data") == nullptr);
@@ -2499,12 +2582,38 @@ int main() {
       auto handle = ImageDecoderImpl::PendingDecodes().back();
       ImageDecoderImpl::PendingDecodes().clear();
       handle.Complete(gfx::Image(SkBitmap::Valid(64, 64), false));
+      base::FlushWorkerTasks();
       assert(replies == 1);
       assert(out.FindBool("bytes") == false);
       assert(out.FindString("data") == nullptr);
       base::FlushDeferredDeletes();
       assert(g_live_decoders == 0 && g_live_observers == 0);
     }
+  }
+
+  {
+    Profile profile;
+    bool shutting_down = false;
+    int replies = 0;
+    base::DictValue out;
+    gfx::g_next_png = std::vector<uint8_t>{1, 2, 3};
+
+    start(profile, 64, &shutting_down, &replies, &out);
+    network::g_active_loader->Deliver(kAvifBody, "image/avif");
+    auto handle = ImageDecoderImpl::PendingDecodes().back();
+    ImageDecoderImpl::PendingDecodes().clear();
+    handle.Complete(gfx::Image(SkBitmap::Valid(64, 64), false));
+    assert(replies == 0);
+    assert(base::PendingWorkerTasks().size() == 1);
+
+    profile.NotifyWillBeDestroyed();
+    assert(replies == 1);
+    assert(out.FindBool("bytes") == false);
+    assert(g_live_decoders == 0 && g_live_observers == 0);
+
+    base::FlushWorkerTasks();
+    assert(replies == 1);
+    base::FlushDeferredDeletes();
   }
 
   {

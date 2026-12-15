@@ -17,6 +17,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/logging.h"
+#include "base/memory/weak_ptr.h"
 #include "base/one_shot_event.h"
 #include "base/path_service.h"
 #include "base/scoped_observation.h"
@@ -1004,20 +1005,11 @@ class DesktopIconFetch : public ProfileObserver {
     Finish(std::move(result));
   }
 
-  base::DictValue EncodeDecodedAvif(const gfx::Image& image) const {
-    if ((is_shutting_down_ && is_shutting_down_.Run()) || image.IsEmpty()) {
-      return NoIconDict();
-    }
-    const SkBitmap bitmap = image.AsBitmap();
-    if (bitmap.isNull() || bitmap.empty() || bitmap.drawsNothing() ||
-        bitmap.width() <= 0 || bitmap.height() <= 0 ||
-        bitmap.width() > kMaxDecodedIconSide ||
-        bitmap.height() > kMaxDecodedIconSide) {
-      return NoIconDict();
-    }
+  static base::DictValue EncodeDecodedAvifBitmap(SkBitmap bitmap,
+                                                 size_t max_bytes) {
     const std::optional<std::vector<uint8_t>> png =
         gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, false);
-    if (!png || png->empty() || png->size() > max_bytes_) {
+    if (!png || png->empty() || png->size() > max_bytes) {
       return NoIconDict();
     }
     base::DictValue result;
@@ -1027,8 +1019,38 @@ class DesktopIconFetch : public ProfileObserver {
   }
 
   void OnDecoded(const gfx::Image& image) {
+    if ((is_shutting_down_ && is_shutting_down_.Run()) || image.IsEmpty()) {
+      FinishDeferred(NoIconDict());
+      return;
+    }
+    SkBitmap bitmap = image.AsBitmap();
+    if (bitmap.isNull() || bitmap.empty() || bitmap.drawsNothing() ||
+        bitmap.width() <= 0 || bitmap.height() <= 0 ||
+        bitmap.width() > kMaxDecodedIconSide ||
+        bitmap.height() > kMaxDecodedIconSide) {
+      FinishDeferred(NoIconDict());
+      return;
+    }
+    bitmap.setImmutable();
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&DesktopIconFetch::EncodeDecodedAvifBitmap,
+                       std::move(bitmap), max_bytes_),
+        base::BindOnce(&DesktopIconFetch::OnEncoded,
+                       weak_factory_.GetWeakPtr()));
+  }
+
+  void OnEncoded(base::DictValue result) {
+    if (is_shutting_down_ && is_shutting_down_.Run()) {
+      Finish(NoIconDict());
+      return;
+    }
+    Finish(std::move(result));
+  }
+
+  void FinishDeferred(base::DictValue result) {
     observation_.Reset();
-    base::DictValue result = EncodeDecodedAvif(image);
+    weak_factory_.InvalidateWeakPtrs();
     DesktopProfileOpReply done = std::move(done_);
     base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE,
                                                                   this);
@@ -1043,6 +1065,7 @@ class DesktopIconFetch : public ProfileObserver {
 
   void Finish(base::DictValue result) {
     observation_.Reset();
+    weak_factory_.InvalidateWeakPtrs();
     DesktopProfileOpReply done = std::move(done_);
     delete this;
     if (done) {
@@ -1056,6 +1079,7 @@ class DesktopIconFetch : public ProfileObserver {
   std::unique_ptr<network::SimpleURLLoader> loader_;
   ImageDecoderImpl decoder_;
   base::ScopedObservation<Profile, ProfileObserver> observation_{this};
+  base::WeakPtrFactory<DesktopIconFetch> weak_factory_{this};
 };
 
 void StartDesktopIconFetch(GURL target,

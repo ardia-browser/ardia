@@ -12,6 +12,7 @@ nonisolated public enum ToastTokens {
   public static let actionPadding: CGFloat = 12
   public static let iconSize: CGFloat = 15
   public static let textSpacing: CGFloat = 1
+  public static let detailOpacity = 0.72
   public static let barGap: CGFloat = 8
   public static let miniPlayerLift: CGFloat = 66
   public static let keyboardTopGap: CGFloat = 4

@@ -100,7 +100,6 @@ struct ToastCard: View {
       HStack(alignment: .firstTextBaseline, spacing: ToastTokens.spacing) {
         Image(systemName: toast.systemImage)
           .font(.system(size: iconSize, weight: .semibold))
-          .symbolRenderingMode(toast.tone == .warning ? .multicolor : .monochrome)
           .foregroundStyle(.primary)
           .symbolSwap()
         VStack(alignment: .leading, spacing: ToastTokens.textSpacing) {
@@ -109,7 +108,7 @@ struct ToastCard: View {
           if let detail = toast.detail {
             Text(detail)
               .font(.footnote)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(Color.primary.opacity(ToastTokens.detailOpacity))
           }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -119,12 +118,11 @@ struct ToastCard: View {
       .padding(.vertical, ToastTokens.verticalPadding)
       if let action = toast.action {
         Button(action.title) { center.runAction() }
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(.tint)
+          .font(.subheadline.weight(.bold))
+          .foregroundStyle(.primary)
           .padding(.horizontal, ToastTokens.actionPadding)
           .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
           .contentShape(.rect)
-          .buttonStyle(.borderless)
       }
     }
     .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)

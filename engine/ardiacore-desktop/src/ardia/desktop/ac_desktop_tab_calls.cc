@@ -43,11 +43,13 @@
 #include "components/autofill/core/common/aliases.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/zoom/zoom_controller.h"
+#include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
@@ -524,6 +526,35 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     CallTabDevTools(contents, args, reply);
     return true;
   }
+  if (op == "enterPip") {
+    PictureInPictureWindowManager* manager =
+        PictureInPictureWindowManager::GetInstance();
+    const bool already_open =
+        contents->HasPictureInPictureVideo() ||
+        contents->HasPictureInPictureDocument() ||
+        (manager && manager->GetWebContents() == contents);
+    base::DictValue result;
+    if (already_open) {
+      result.Set("route", "session");
+      result.Set("opened", true);
+    } else {
+      DesktopTabObserver* observer =
+          DesktopTabObserver::FromWebContents(contents);
+      content::MediaSession* session =
+          content::MediaSession::GetIfExists(contents);
+      if (session && observer && observer->media_session_active() &&
+          observer->media_session_has_video()) {
+        session->EnterPictureInPicture();
+        result.Set("route", "session");
+        result.Set("opened", false);
+      } else {
+        result.Set("route", "none");
+        result.Set("opened", false);
+      }
+    }
+    ReplyDict(reply, std::move(result));
+    return true;
+  }
   if (op == "exitPictureInPicture") {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -586,6 +617,52 @@ void RunDesktopMediaCommand(content::WebContents* contents,
   if (action == "rate" &&
       (!seconds || !desktop_media::IsValidPlaybackRate(*seconds))) {
     return;
+  }
+  DesktopTabObserver* observer = DesktopTabObserver::FromWebContents(contents);
+  const bool session_active = observer && observer->media_session_active();
+  const bool session_playing = observer && observer->media_session_playing();
+  const std::optional<desktop_media::DesktopMediaCommandPlan> plan =
+      desktop_media::ResolveDesktopMediaCommand(action, seconds,
+                                                session_playing);
+  if (!plan) {
+    return;
+  }
+  if (plan->operation != desktop_media::DesktopMediaCommandOp::kRate) {
+    content::MediaSession* session =
+        session_active ? content::MediaSession::GetIfExists(contents) : nullptr;
+    if (session) {
+      using SuspendType = media_session::mojom::MediaSession::SuspendType;
+      switch (plan->operation) {
+        case desktop_media::DesktopMediaCommandOp::kResume:
+          session->Resume(SuspendType::kUI);
+          return;
+        case desktop_media::DesktopMediaCommandOp::kSuspend:
+          session->Suspend(SuspendType::kUI);
+          return;
+        case desktop_media::DesktopMediaCommandOp::kStop:
+          session->Stop(SuspendType::kUI);
+          return;
+        case desktop_media::DesktopMediaCommandOp::kNextTrack:
+          session->NextTrack();
+          return;
+        case desktop_media::DesktopMediaCommandOp::kPreviousTrack:
+          session->PreviousTrack();
+          return;
+        case desktop_media::DesktopMediaCommandOp::kSeek:
+          session->Seek(base::Seconds(plan->seconds));
+          return;
+        case desktop_media::DesktopMediaCommandOp::kSeekTo:
+          session->SeekTo(base::Seconds(plan->seconds));
+          return;
+        case desktop_media::DesktopMediaCommandOp::kRate:
+          break;
+      }
+    }
+    if (plan->operation == desktop_media::DesktopMediaCommandOp::kNextTrack ||
+        plan->operation ==
+            desktop_media::DesktopMediaCommandOp::kPreviousTrack) {
+      return;
+    }
   }
   base::DictValue command;
   command.Set("action", action);

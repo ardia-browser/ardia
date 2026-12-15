@@ -72,11 +72,6 @@
       "issue": 6739,
       "reason": "Close-with-active-downloads confirmation op is not wired in LinuxAppHost::DispatchEngineOp"
     },
-    "engine.resolveExtensionInstall": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Extension install prompt resolution op is not wired in LinuxAppHost::DispatchEngineOp"
-    },
     "engine.resolveExternalApp": {
       "status": "tracked",
       "issue": 5077,
@@ -92,11 +87,6 @@
       "issue": 5077,
       "reason": "Device chooser selection op is not wired in LinuxAppHost::DispatchEngineOp"
     },
-    "engine.setAutoPictureInPicture": {
-      "status": "tracked",
-      "issue": 8567,
-      "reason": "Automatic Picture-in-Picture toggle op is not wired in LinuxAppHost::DispatchEngineOp"
-    },
     "engine.setPageScript": {
       "status": "tracked",
       "issue": 5077,
@@ -105,11 +95,6 @@
     "engine.setPagesPickDisplayMedia": {
       "status": "macOS-only",
       "reason": "macOS ScreenCaptureKit display media picker policy setter"
-    },
-    "engine.setPictureInPictureClosePausesVideo": {
-      "status": "tracked",
-      "issue": 8567,
-      "reason": "Picture-in-Picture close-pauses-video toggle op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.setVideoUpscaling": {
       "status": "macOS-only",
@@ -153,20 +138,10 @@
       "issue": 6645,
       "reason": "Profile deletion op is not wired in DispatchDesktopProfileOp"
     },
-    "profile.fetchIcon": {
-      "status": "tracked",
-      "issue": 7988,
-      "reason": "Engine icon fetch op is not wired in DispatchDesktopProfileOp"
-    },
     "profile.holdNavigationsUntilRulesetsOf": {
       "status": "tracked",
       "issue": 6645,
       "reason": "DeclarativeNetRequest startup navigation hold op is not wired in DispatchDesktopProfileOp"
-    },
-    "profile.info": {
-      "status": "tracked",
-      "issue": 9770,
-      "reason": "Profile flags/metadata query op is not wired in DispatchDesktopProfileOp"
     },
     "profile.releaseNavigationHold": {
       "status": "tracked",
@@ -178,11 +153,6 @@
       "issue": 6645,
       "reason": "Navigation hold ready release op is not wired in DispatchDesktopProfileOp"
     },
-    "profile.setFlag": {
-      "status": "tracked",
-      "issue": 9770,
-      "reason": "Profile preference flag setter op is not wired in DispatchDesktopProfileOp"
-    },
     "profile.sleepIdleProfile": {
       "status": "tracked",
       "issue": 6645,
@@ -192,11 +162,6 @@
       "status": "tracked",
       "issue": 6645,
       "reason": "Idle profile unload op is not wired in DispatchDesktopProfileOp"
-    },
-    "profile.warmSpareRenderer": {
-      "status": "tracked",
-      "issue": 6645,
-      "reason": "Spare renderer warm-up op is not wired in DispatchDesktopProfileOp"
     },
     "profile.watchCastRoutes": {
       "status": "tracked",
@@ -232,11 +197,6 @@
       "issue": 5077,
       "reason": "Deferred page message flush op is not wired in DispatchDesktopTabOp"
     },
-    "tab.devToolsCall": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "CDP DevTools protocol call op is not wired in DispatchDesktopTabOp"
-    },
     "tab.devToolsLayout": {
       "status": "tracked",
       "issue": 5077,
@@ -247,24 +207,10 @@
       "issue": 8567,
       "reason": "Picture-in-Picture entry op is not wired in DispatchDesktopTabOp"
     },
-    "tab.executeChromeCommand": {
-      "status": "tracked",
-      "issue": 7649,
-      "reason": "Per-tab Chrome IDC command execution op is not wired in DispatchDesktopTabOp"
-    },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",
       "issue": 9795,
       "reason": "Frame-targeted executeJavaScript falls through to tab.op executeJavaScript which is not wired in DispatchDesktopTabOp"
-    },
-    "tab.exitExclusiveAccess": {
-      "status": "macOS-only",
-      "reason": "macOS AppKit pointer/keyboard lock exclusive-access escape path"
-    },
-    "tab.exitPictureInPicture": {
-      "status": "tracked",
-      "issue": 8567,
-      "reason": "Picture-in-Picture exit op is not wired in DispatchDesktopTabOp"
     },
     "tab.grantUserActivation": {
       "status": "tracked",
@@ -322,11 +268,6 @@
       "issue": 5077,
       "reason": "Tab capture source handoff op is not wired in DispatchDesktopTabOp"
     },
-    "tab.showAutofillSuggestions": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Autofill suggestion trigger op is not wired in DispatchDesktopTabOp"
-    },
     "tab.showCastDialog": {
       "status": "tracked",
       "issue": 5077,
@@ -340,26 +281,6 @@
     "tab.uncoverPage": {
       "status": "macOS-only",
       "reason": "macOS NSView ACPageCover transition overlay removal"
-    },
-    "window.chromeWindowId": {
-      "status": "tracked",
-      "issue": 7649,
-      "reason": "Chrome browser window ID query op is not wired in LinuxAppHost::DispatchWindowOp"
-    },
-    "window.duplicateTab": {
-      "status": "tracked",
-      "issue": 6645,
-      "reason": "Tab duplication op is not wired in LinuxAppHost::DispatchWindowOp"
-    },
-    "window.executeChromeCommand": {
-      "status": "tracked",
-      "issue": 7649,
-      "reason": "Window-scoped Chrome IDC command op is not wired in LinuxAppHost::DispatchWindowOp"
-    },
-    "window.restoreTab": {
-      "status": "tracked",
-      "issue": 6645,
-      "reason": "Serialized tab restore op is not wired in LinuxAppHost::DispatchWindowOp"
     },
     "window.setActedFullScreen": {
       "status": "macOS-only",
@@ -551,20 +472,10 @@
       "issue": 7540,
       "reason": "Profile deletion op is not wired in Windows RunProfileOp or DispatchDesktopProfileOp"
     },
-    "profile.fetchIcon": {
-      "status": "tracked",
-      "issue": 7988,
-      "reason": "Engine icon fetch op is not wired in Windows RunProfileOp or DispatchDesktopProfileOp"
-    },
     "profile.holdNavigationsUntilRulesetsOf": {
       "status": "tracked",
       "issue": 6646,
       "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
-    },
-    "profile.info": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Gated by Windows API v1 and profile info op is not wired in DispatchDesktopProfileOp"
     },
     "profile.offTheRecord": {
       "status": "tracked",
@@ -581,22 +492,12 @@
       "issue": 6646,
       "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
     },
-    "profile.setFlag": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Gated by Windows API v1 and profile flag setter op is not wired in DispatchDesktopProfileOp"
-    },
     "profile.sleepIdleProfile": {
       "status": "tracked",
       "issue": 6646,
       "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
     },
     "profile.unloadIdleProfile": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
-    },
-    "profile.warmSpareRenderer": {
       "status": "tracked",
       "issue": 6646,
       "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"

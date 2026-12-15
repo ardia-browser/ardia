@@ -36,13 +36,14 @@ mod links;
 mod top_app;
 
 pub use closing::ClosingPages;
+pub(crate) use closing::StrayTab;
 
 pub type LocalTask = Pin<Box<dyn Future<Output = ()>>>;
 pub type Spawner = Box<dyn Fn(LocalTask)>;
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 pub type Job = Box<dyn FnOnce(&AppCoordinator) + Send>;
 
-const MAX_PUMP_ROUNDS: usize = 16;
+pub(crate) const MAX_PUMP_ROUNDS: usize = 16;
 
 pub const PAGE_DRAW_STATE_SCRIPT: &str = r#"post("result", JSON.stringify([innerWidth * devicePixelRatio, innerHeight * devicePixelRatio, !!document.fullscreenElement]))"#;
 
@@ -445,7 +446,6 @@ pub struct Bridge {
     pub placeholders: HashMap<WindowId, TabId>,
     pub(crate) pending_links:
         HashMap<EngineTabId, crate::counted::Counted<crate::events_pump::PendingLink>>,
-    pub(crate) stray_rewrites: HashMap<EngineTabId, crate::new_tab_links::StrayRewrite>,
     pub(crate) link_notes: HashMap<EngineTabId, crate::link_clicks::LinkNotes>,
     pub(crate) app_link_tabs: crate::app_link_tabs::AppLinkTabs,
     pub(crate) link_clicks: HashMap<EngineTabId, bool>,
@@ -520,7 +520,11 @@ pub struct Bridge {
     pub closing_tabs: HashSet<EngineTabId>,
     pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
-    pub strays: HashMap<WindowId, EngineTabId>,
+    pub(crate) strays: HashMap<WindowId, StrayTab>,
+    pub(crate) tab_windows: HashMap<WindowId, Arc<ardia_state::windows::BrowserWindow>>,
+    pub(crate) adoption_retries: HashMap<EngineTabId, crate::reconcile::AdoptionRetry>,
+    pub(crate) contents_backgrounds:
+        HashMap<WindowId, (crate::reconcile::BackgroundKey, ardia_engine::Rgba)>,
     pub gpui: HashMap<WindowId, AnyWindowHandle>,
     pub gpui_requested: HashSet<WindowId>,
     pub cast_routes: Vec<CastRoute>,
@@ -930,18 +934,6 @@ impl AppCoordinator {
                 ardia_telemetry::counts::count("window_frames_flushed_on_tab_close");
             }
         }
-    }
-
-    pub fn hold_for_quit(&self) {
-        let first = !self.shutting_down.swap(true, Ordering::AcqRel);
-        crate::mouse_gestures::shut_down();
-        crate::window_frames::flush_all();
-        self.flush_all_deferred_visits();
-        if first {
-            crate::control_events::emit_quitting();
-        }
-        self.wake_lifecycle();
-        crate::webkit::page::capture_history();
     }
 
     pub fn begin_shutdown(&self) -> bool {
@@ -3109,6 +3101,7 @@ impl AppCoordinator {
         self.system_quit.lock().will_shut_down();
         self.take_quit_attempt(|open| !open.handed_to_engine);
         self.shutting_down.store(true, Ordering::Release);
+        self.bridge.lock().adoption_retries.clear();
         crate::webkit::page::flush_history();
     }
 

@@ -7,6 +7,12 @@ use crate::state::{BrowserState, TabMap};
 use crate::tabs::Tab;
 use crate::windows::{BrowserWindow, WindowKind};
 
+mod handoff;
+
+pub(crate) use handoff::handoff_copy;
+pub use handoff::is_handoff_copy;
+use handoff::swap_window;
+
 pub fn holder_of_page(tab: Option<&Tab>) -> Option<&TabId> {
     match &tab?.page.kind {
         PageKind::Frozen { holder } => Some(holder),
@@ -300,21 +306,6 @@ fn swap_ids(ids: &[TabId], a: &TabId, b: &TabId) -> Option<Vec<TabId>> {
     )
 }
 
-fn swap_window(w: &mut BrowserWindow, a: &TabId, b: &TabId) {
-    for id in w
-        .tab_ids
-        .iter_mut()
-        .chain(w.active_tab_ids.values_mut())
-        .chain(w.chrome.selection.iter_mut())
-    {
-        if id == a {
-            *id = b.clone();
-        } else if id == b {
-            *id = a.clone();
-        }
-    }
-}
-
 fn take_shown_fields(into: &mut Tab, from: &Tab) {
     into.url = from.url.clone();
     into.title = from.title.clone();
@@ -350,6 +341,11 @@ pub fn swap_pin_page(s: &BrowserState, id: &TabId) -> Option<Swapped> {
 fn swap_pin_page_in(next: &mut BrowserState, id: &TabId) -> Option<TabId> {
     let copy = next.tabs.get(id)?.clone();
     let holder = holder_of(next, id)?.clone();
+    swap_pages(next, &holder, &copy);
+    Some(holder.id.clone())
+}
+
+pub(crate) fn swap_pages(next: &mut BrowserState, holder: &Tab, copy: &Tab) {
     let from = holder.window_id.clone();
     let to = copy.window_id.clone();
     let a = holder.id.clone();
@@ -372,16 +368,16 @@ fn swap_pin_page_in(next: &mut BrowserState, id: &TabId) -> Option<TabId> {
     }
     {
         let tabs = Arc::make_mut(&mut next.tabs);
-        let mut moved = (*holder).clone();
+        let mut moved = holder.clone();
         moved.window_id = to.clone();
         moved.move_to_profile(copy.profile_id.clone());
         tabs.insert(a.clone(), Arc::new(moved));
-        let mut frozen = (*copy).clone();
-        take_shown_fields(&mut frozen, &holder);
+        let mut frozen = copy.clone();
+        take_shown_fields(&mut frozen, holder);
         frozen.window_id = from.clone();
         frozen.move_to_profile(holder.profile_id.clone());
-        next.frozen_count += usize::from(!is_frozen(&copy));
-        frozen.page = frozen_on(&copy, &a);
+        next.frozen_count += usize::from(!is_frozen(copy));
+        frozen.page = frozen_on(copy, &a);
         tabs.insert(b.clone(), Arc::new(frozen));
         for t in tabs.values_mut() {
             if t.id == a || t.id == b {
@@ -436,7 +432,6 @@ fn swap_pin_page_in(next: &mut BrowserState, id: &TabId) -> Option<TabId> {
             groups.insert(g.id.clone(), g);
         }
     }
-    Some(a)
 }
 
 fn shown_in(s: &BrowserState, t: &Tab) -> bool {

@@ -38,7 +38,7 @@ impl Clock {
         }
     }
 
-    fn injected(&self) -> bool {
+    pub(crate) fn injected(&self) -> bool {
         self.0.reading.read().is_some()
     }
 

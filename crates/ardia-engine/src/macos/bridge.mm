@@ -1964,6 +1964,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   id _activeExternalSheet;
   NSMutableArray<NSDictionary<NSString *, id> *> *_pendingExternalAsks;
   id _closeObserver;
+  NSUInteger _adoptionRetries;
   BOOL _adopting;
   BOOL _showInactive;
   BOOL _shown;
@@ -2149,18 +2150,20 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 }
 
 - (void)takeTab {
+  if (!_closeObserver) return;
   if (!_tab || _tab.closed) return [_coreWindow close];
   _adopting = YES;
   const ArdiaCoreAdoption adoption = [_coreWindow adoptTab:_tab];
   _adopting = NO;
-  if (adoption == ArdiaCoreAdoptionBusy) {
+  if (adoption == ArdiaCoreAdoptionBusy && _adoptionRetries < 120) {
+    ++_adoptionRetries;
     __weak ABPopupWindow *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(16 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
       [weakSelf takeTab];
     });
     return;
   }
-  if (adoption == ArdiaCoreAdoptionRefused) return [_coreWindow close];
+  if (adoption != ArdiaCoreAdoptionAdopted) return [_coreWindow close];
   [self showTab];
 }
 

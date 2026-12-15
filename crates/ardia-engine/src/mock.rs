@@ -4,6 +4,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
+mod admission;
 mod capture_fixtures;
 mod services;
 
@@ -53,6 +54,7 @@ pub enum MockCall {
     ExtensionActionStates(EngineTabId),
     SleepIfUnused(EngineTabId, f64),
     WakeIfSleeping(EngineTabId),
+    AdoptTab(EngineWindowId, EngineTabId),
     AdoptOffer(EngineWindowId, String),
     RefuseOffer(String),
     LinkKeys {
@@ -81,6 +83,7 @@ struct MockProfile {
 #[derive(Clone, Debug, Default)]
 struct MockWindow {
     info: WindowInfo,
+    busy_profiles: HashSet<EngineProfileId>,
     tabs: Vec<EngineTabId>,
     pinned: BTreeSet<EngineTabId>,
     active: Option<EngineTabId>,
@@ -1665,8 +1668,7 @@ impl BrowserEngine for MockBrowserEngine {
         let tab = {
             let mut state = self.state.lock();
             state.require_started()?;
-            state.window(window)?;
-            state.profile(request.profile)?;
+            state.admit_tab(window, request.profile)?;
             if request.container.is_some() {
                 state.calls.push(MockCall::OpenContainerTab(
                     request.profile,
@@ -1755,8 +1757,7 @@ impl BrowserEngine for MockBrowserEngine {
         let mut events = Vec::new();
         let tab = {
             let mut state = self.state.lock();
-            state.window(window)?;
-            state.profile(profile)?;
+            state.admit_tab(window, profile)?;
             if container.is_some() {
                 state.calls.push(MockCall::OpenContainerTab(
                     profile,
@@ -1800,8 +1801,7 @@ impl BrowserEngine for MockBrowserEngine {
                 let original = state.tab(source)?;
                 (original.history.clone(), original.index)
             };
-            state.window(window)?;
-            state.profile(profile)?;
+            state.admit_tab(window, profile)?;
             if container.is_some() {
                 state.calls.push(MockCall::OpenContainerTab(
                     profile,
@@ -1821,47 +1821,48 @@ impl BrowserEngine for MockBrowserEngine {
 
     fn adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
         let mut events = Vec::new();
-        let adoption = {
+        {
             let mut state = self.state.lock();
+            state.calls.push(MockCall::AdoptTab(window, tab));
             state.window(window)?;
             if state.opening_tabs.contains_key(&tab) {
                 return Err(EngineError::failed("that tab is still opening"));
             }
             let from = state.tab(tab)?.window;
             if from == Some(window) {
-                Adoption::Adopted
-            } else {
-                if let Some(from) = from
-                    && let Some(old) = state.windows.get_mut(&from)
-                {
-                    old.tabs.retain(|t| *t != tab);
-                    old.pinned.remove(&tab);
-                    if old.active == Some(tab) {
-                        old.active = old.tabs.last().copied();
-                    }
-                    events.push(EngineEvent::TabRemoved { window: from, tab });
-                }
-                state.tab(tab)?.window = Some(window);
-                state.tab(tab)?.info.browser_id = window.get() as i32;
-                state.window(window)?.tabs.push(tab);
-                events.push(EngineEvent::TabInserted {
-                    window,
-                    tab,
-                    opener: None,
-                    disposition: "adopted".into(),
-                });
-                Adoption::Adopted
+                return Ok(Adoption::Adopted);
             }
-        };
+            if let Some(block) = state.adoption_block(window, tab)? {
+                return Ok(block);
+            }
+            if let Some(from) = from
+                && let Some(old) = state.windows.get_mut(&from)
+            {
+                old.tabs.retain(|t| *t != tab);
+                old.pinned.remove(&tab);
+                if old.active == Some(tab) {
+                    old.active = old.tabs.last().copied();
+                }
+                events.push(EngineEvent::TabRemoved { window: from, tab });
+            }
+            state.tab(tab)?.window = Some(window);
+            state.tab(tab)?.info.browser_id = window.get() as i32;
+            state.window(window)?.tabs.push(tab);
+            events.push(EngineEvent::TabInserted {
+                window,
+                tab,
+                opener: None,
+                disposition: "adopted".into(),
+            });
+        }
         self.publish_all(events);
-        Ok(adoption)
+        Ok(Adoption::Adopted)
     }
 
     fn can_adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
         let mut state = self.state.lock();
-        state.window(window)?;
-        if let Some(forced) = state.forced_adoptions.get(&tab) {
-            return Ok(*forced);
+        if let Some(block) = state.adoption_block(window, tab)? {
+            return Ok(block);
         }
         let opening = state.opening_tabs.contains_key(&tab);
         let entry = state.tab(tab)?;
@@ -3470,8 +3471,13 @@ mod tests {
             .unwrap();
         engine.defer_tab_opens(true);
         let tab = open_page(&engine, window, "https://a.example/");
+        assert!(matches!(
+            engine.adopt_tab(window, tab),
+            Err(EngineError::Failed(_))
+        ));
         assert_eq!(engine.can_adopt_tab(target, tab).unwrap(), Adoption::Busy);
         engine.finish_tab_open(tab);
+        assert_eq!(engine.adopt_tab(window, tab), Ok(Adoption::Adopted));
         assert_eq!(
             engine.can_adopt_tab(target, tab).unwrap(),
             Adoption::Adopted

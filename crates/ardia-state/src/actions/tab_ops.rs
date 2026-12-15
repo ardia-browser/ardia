@@ -398,6 +398,10 @@ impl Tx<'_> {
                 .flatten();
             if let Some(w) = self.window_mut(&from) {
                 w.tab_ids.retain(|t| t != id);
+                w.chrome.selection.retain(|t| t != id);
+                if w.chrome.selection_anchor.as_ref() == Some(id) {
+                    w.chrome.selection_anchor = w.chrome.selection.first().cloned();
+                }
                 match successor {
                     Some(next) => {
                         w.active_tab_ids.insert(tab.profile_id.clone(), next);

@@ -1,7 +1,6 @@
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use ardia_engine::EngineTabId;
+use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::actions::Action;
 use ardia_state::actions::PageUpdate;
 use ardia_state::settings::{NewTabLinksOpenIn, PeekModifier};
@@ -10,28 +9,16 @@ use ardia_state::{BrowserState, TabId, WindowId};
 use ardia_telemetry::Consent;
 use ardia_ui::{HostCommand, UiHost};
 
-use crate::coordinator::AppCoordinator;
+use crate::coordinator::{AppCoordinator, StrayTab};
 use crate::peek_links::{KEY_SHIFT, MouseUp};
 
 pub const CLICK_LIFETIME: Duration = Duration::from_secs(2);
 
+#[derive(Clone)]
 pub(crate) struct StrayRewrite {
     original: String,
     target: String,
     consent: Option<Consent>,
-}
-
-impl AppCoordinator {
-    fn with_stray_rewrites<R>(
-        &self,
-        run: impl FnOnce(&mut HashMap<EngineTabId, StrayRewrite>) -> R,
-    ) -> R {
-        run(&mut self.bridge.lock().stray_rewrites)
-    }
-
-    pub(crate) fn forget_stray_rewrite(&self, tab: EngineTabId) {
-        self.with_stray_rewrites(|rewrites| rewrites.remove(&tab));
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,25 +198,20 @@ impl AppCoordinator {
                 };
                 log::info!("a new-tab link from {opener} opens in Little Ardia");
                 self.give_opener_container(&placeholder, Some(opener));
-                {
-                    let mut bridge = self.bridge.lock();
-                    bridge
-                        .placeholders
-                        .insert(little.clone(), placeholder.clone());
-                    bridge.strays.insert(little, engine_tab);
-                }
-                if let Some(target) = rewrite {
-                    self.with_stray_rewrites(|rewrites| {
-                        rewrites.insert(
-                            engine_tab,
-                            StrayRewrite {
-                                original: url.to_owned(),
-                                target: target.to_owned(),
-                                consent: ardia_telemetry::counts::consent_in_scope(),
-                            },
-                        )
-                    });
-                }
+                self.bridge.lock().strays.insert(
+                    little,
+                    StrayTab {
+                        source: window.clone(),
+                        page: engine_tab,
+                        placeholder: placeholder.clone(),
+                        rewrite: rewrite.map(|target| StrayRewrite {
+                            original: url.to_owned(),
+                            target: target.to_owned(),
+                            consent: ardia_telemetry::counts::consent_in_scope(),
+                        }),
+                        captured_url: None,
+                    },
+                );
                 let landing = rewrite.unwrap_or(url).to_owned();
                 self.dispatch_quietly(Action::UpdatePage {
                     tab: placeholder.clone(),
@@ -247,23 +229,19 @@ impl AppCoordinator {
     }
 }
 
-impl AppCoordinator {
-    pub(crate) fn apply_stray_rewrite(&self, stray: EngineTabId, bound: Option<&TabId>) {
-        let Some(rewrite) = self.with_stray_rewrites(|rewrites| rewrites.remove(&stray)) else {
+impl StrayTab {
+    pub(crate) fn apply_rewrite(&self, engine: &dyn BrowserEngine) {
+        let Some(rewrite) = &self.rewrite else {
             return;
         };
-        let Some(bound) = bound else {
-            return;
-        };
-        crate::control_events::skip_commit_of(bound, &rewrite.original);
-        if let Some(engine) = self.engine()
-            && engine
-                .load_url(
-                    stray,
-                    &ardia_state::omnibox::url::to_engine_url(&rewrite.target),
-                    false,
-                )
-                .is_ok()
+        crate::control_events::skip_commit_of(&self.placeholder, &rewrite.original);
+        if engine
+            .load_url(
+                self.page,
+                &ardia_state::omnibox::url::to_engine_url(&rewrite.target),
+                false,
+            )
+            .is_ok()
         {
             ardia_telemetry::counts::add_for(
                 rewrite.consent.as_ref(),

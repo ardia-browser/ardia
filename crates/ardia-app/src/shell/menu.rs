@@ -10,8 +10,11 @@ pub(super) struct PendingMenu {
 
 impl Shell {
     pub(super) fn menu_idle(&mut self, key: &MenuSyncKey, cx: &App) -> bool {
-        let switching = match &self.pending_menu {
-            Some(pending) if pending.tab == key.active_tab => return pending.timer.is_terminated(),
+        let switching = match &mut self.pending_menu {
+            Some(pending) if pending.tab == key.active_tab => {
+                return pending.timer.is_terminated()
+                    || (&mut pending.timer).now_or_never().is_some();
+            }
             Some(_) => true,
             None => self
                 .menu_sync_key

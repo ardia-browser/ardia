@@ -7,6 +7,7 @@ use crate::tab_share::{family_key, has_own_or_shared_page, shares_tabs};
 use list_folders::ListTabs;
 
 mod list_folders;
+mod rollback;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leaving {

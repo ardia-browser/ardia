@@ -183,6 +183,13 @@ pub struct WebKitBook {
     private_sessions: HashSet<String>,
 }
 
+#[cfg(test)]
+impl WebKitBook {
+    pub(crate) fn store_private(&self, tab: &TabId) -> Option<bool> {
+        self.stores.get(tab).map(|(_, private)| *private)
+    }
+}
+
 struct ModeCarryPage {
     tab: TabId,
     identity: PageIdentity,
@@ -321,7 +328,7 @@ impl AppCoordinator {
                 listed.live.peek,
                 super::retiring::retired_of(tab).is_some(),
             ),
-            backdrop: Some(crate::reconcile::contents_background(
+            backdrop: Some(self.cached_contents_background(
                 state,
                 &listed.window_id,
                 self.system_dark(),
@@ -346,7 +353,7 @@ impl AppCoordinator {
             .filter_map(|tab| {
                 let listed = state.tab(tab.as_str())?;
                 let color = *colors.entry(listed.window_id.clone()).or_insert_with(|| {
-                    crate::reconcile::contents_background(state, &listed.window_id, system_dark)
+                    self.cached_contents_background(state, &listed.window_id, system_dark)
                 });
                 Some((tab.clone(), color))
             })

@@ -1,12 +1,24 @@
+mod adoption;
+mod background;
 mod reload;
+
+pub(crate) use adoption::AdoptionRetry;
+#[cfg(test)]
+use adoption::{ADOPTION_DELAY, ADOPTION_PARK_POLL, ADOPTION_RETRIES, AdoptionWait};
+pub(crate) use background::BackgroundKey;
+use background::apply_contents_background;
+#[cfg(test)]
+pub(crate) use background::contents_background;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use ardia_engine::Adoption;
 use ardia_engine::{
-    Adoption, BrowserEngine, EngineBackend, EngineError, EngineEvent, EngineProfileId, EngineTabId,
-    EngineWindowId, OpenTab, Rect, Reply, Rgba, TabCommand,
+    BrowserEngine, EngineBackend, EngineError, EngineEvent, EngineProfileId, EngineTabId,
+    EngineWindowId, OpenTab, Rect, Reply, TabCommand,
 };
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::model::{PageEngine, PageKind};
@@ -19,6 +31,7 @@ use crate::coordinator::{AppCoordinator, Applied, HostedWindow, ShellEffect};
 
 const PROFILE_ATTEMPTS: u32 = 3;
 const WINDOW_ATTEMPTS: u32 = 2;
+
 const BLOCKED_RESTORE_CHROME_HOSTS: &[&str] = &[
     "badcastcrash",
     "checkcrash",
@@ -225,37 +238,6 @@ pub(crate) enum ExpectedProfile {
     },
 }
 
-pub(crate) fn contents_background(
-    state: &BrowserState,
-    window: &WindowId,
-    system_dark: bool,
-) -> Rgba {
-    let treatment = state.theme(window.as_str(), system_dark, false).treatment();
-    let base = if treatment.dark {
-        ardia_theme::RgbaColor::rgb8(36, 36, 36)
-    } else {
-        ardia_theme::RgbaColor::WHITE
-    };
-    let color = treatment
-        .content_fill
-        .over(treatment.composite(0.5, 0.5, base));
-    Rgba {
-        r: f64::from(color.r),
-        g: f64::from(color.g),
-        b: f64::from(color.b),
-        a: 1.0,
-    }
-}
-
-fn apply_contents_background(engine: &dyn BrowserEngine, tab: EngineTabId, color: Rgba) -> bool {
-    engine
-        .tab_command(
-            tab,
-            TabCommand::SetContentsBackgroundColor { color: Some(color) },
-        )
-        .is_ok()
-}
-
 fn frame_rect(window: &BrowserWindow, fallback: Rect) -> Rect {
     window
         .frame
@@ -400,10 +382,12 @@ impl AppCoordinator {
             self.mark_dirty();
             return;
         }
+        self.bridge.lock().retain_pending_adoptions(&state);
         self.take_in_strays(&state, &engine);
         self.refresh_profile_bindings(&state);
         self.show_extension_install_notices(&state);
         self.adopt_moved_tabs(&state, &engine);
+        let state = self.store().snapshot();
         self.close_vanished_tabs(&state, &engine);
         self.close_vanished_windows(&state, &engine);
         self.settle_popup_shares_of_closed_tabs(&state);
@@ -775,56 +759,6 @@ impl AppCoordinator {
         Some(host)
     }
 
-    fn take_in_strays(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {
-        let strays: Vec<(WindowId, EngineTabId)> = self
-            .bridge
-            .lock()
-            .strays
-            .iter()
-            .map(|(window, tab)| (window.clone(), *tab))
-            .collect();
-        for (window, stray) in strays {
-            if state.window(window.as_str()).is_none() {
-                self.forget_stray_rewrite(stray);
-                let mut bridge = self.bridge.lock();
-                bridge.strays.remove(&window);
-                bridge.closing_tabs.insert(stray);
-                drop(bridge);
-                let _ = engine.close_now(stray);
-                continue;
-            }
-            let Some(engine_window) = self.engine_window(&window) else {
-                continue;
-            };
-            let adoption = engine.adopt_tab(engine_window, stray);
-            if matches!(adoption, Ok(Adoption::Busy)) {
-                self.mark_dirty();
-                continue;
-            }
-            let placeholder = {
-                let mut bridge = self.bridge.lock();
-                bridge.strays.remove(&window);
-                bridge.placeholders.remove(&window)
-            };
-            match (adoption, placeholder) {
-                (Ok(Adoption::Adopted), Some(placeholder)) => {
-                    self.bind_tab(&placeholder, stray, &window);
-                    self.apply_stray_rewrite(stray, Some(&placeholder));
-                }
-                (Ok(Adoption::Adopted), None) => self.apply_stray_rewrite(stray, None),
-                _ => {
-                    self.forget_stray_rewrite(stray);
-                    log::info!(
-                        "a private page couldn't move to its private window, so it reloads there"
-                    );
-                    self.bridge.lock().closing_tabs.insert(stray);
-                    let _ = engine.close_now(stray);
-                    self.mark_dirty();
-                }
-            }
-        }
-    }
-
     fn forget_page_views(&self, engine_tab: EngineTabId) {
         if let Some(side) = self.side() {
             let (view, devtools) = {
@@ -835,40 +769,6 @@ impl AppCoordinator {
                 )
             };
             drop((view, devtools));
-        }
-    }
-
-    fn adopt_moved_tabs(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {
-        let moved: Vec<(TabId, EngineTabId, WindowId)> = {
-            let bridge = self.bridge.lock();
-            bridge
-                .tabs
-                .iter()
-                .filter_map(|(tab, engine_tab)| {
-                    let listed = state.tab(tab.as_str())?;
-                    let home = bridge.tab_home(tab)?;
-                    (*home != listed.window_id)
-                        .then(|| (tab.clone(), *engine_tab, listed.window_id.clone()))
-                })
-                .collect()
-        };
-        for (tab, engine_tab, target) in moved {
-            let Some(engine_window) = self.engine_window(&target) else {
-                continue;
-            };
-            match engine.adopt_tab(engine_window, engine_tab) {
-                Ok(Adoption::Adopted) => {
-                    self.bridge.lock().set_tab_home(tab, target);
-                    self.forget_page_views(engine_tab);
-                }
-                Ok(Adoption::Busy) => self.mark_dirty(),
-                Ok(Adoption::Refused) | Err(_) => {
-                    log::info!(
-                        "{tab} couldn't move with its page, so it reloads in its new window"
-                    );
-                    self.retire_engine_tab(&tab, engine_tab, engine);
-                }
-            }
         }
     }
 
@@ -1200,7 +1100,16 @@ impl AppCoordinator {
                 .collect()
         };
         for (window, engine_window) in gone {
-            let homed = self.bridge.lock().tabs_in_window(&window);
+            let homed = {
+                let bridge = self.bridge.lock();
+                let homed = bridge.tabs_in_window(&window);
+                if homed.iter().any(|tab| state.tabs.contains_key(tab))
+                    || bridge.strays.values().any(|stray| stray.source == window)
+                {
+                    continue;
+                }
+                homed
+            };
             for tab in &homed {
                 self.unbind_tab(tab);
             }
@@ -1273,7 +1182,7 @@ impl AppCoordinator {
     fn show_window_tabs(
         &self,
         state: &BrowserState,
-        window: &BrowserWindow,
+        window: &Arc<BrowserWindow>,
         engine: &Arc<dyn BrowserEngine>,
     ) -> WindowTabs {
         let Some(engine_window) = self.engine_window(&window.id) else {
@@ -1419,12 +1328,16 @@ impl AppCoordinator {
             }
         }
         let shown_now: Vec<TabId> = live.iter().map(|(tab, _)| tab.clone()).collect();
-        let before = self
-            .bridge
-            .lock()
-            .shown
-            .insert(window.id.clone(), shown_now.clone())
-            .unwrap_or_default();
+        let before = {
+            let mut bridge = self.bridge.lock();
+            if !bridge.has_outbound_move(&window.id, state) {
+                bridge.tab_windows.insert(window.id.clone(), window.clone());
+            }
+            bridge
+                .shown
+                .insert(window.id.clone(), shown_now.clone())
+                .unwrap_or_default()
+        };
         if profile_page_shown
             && let Some(tab) = window.active_tab()
             && self.take_profile_switch_refocus(window)
@@ -2283,29 +2196,43 @@ impl AppCoordinator {
         engine_window: EngineWindowId,
         engine: &Arc<dyn BrowserEngine>,
     ) -> Option<EngineTabId> {
-        if state
-            .tab(tab.as_str())
-            .is_some_and(|t| matches!(t.page.kind, PageKind::Frozen { .. }))
-        {
+        let listed = state.tab(tab.as_str())?;
+        if matches!(listed.page.kind, PageKind::Frozen { .. }) {
             return None;
-        }
-        if self.materialize_webkit(state, tab) {
-            return None;
-        }
-        if let Some(known) = self.engine_tab(tab) {
-            return Some(known);
         }
         {
             let bridge = self.bridge.lock();
-            let runtime = bridge.runtime(tab);
-            if runtime.engine.pending_restore.is_some()
-                || runtime.closing
-                || bridge.placeholders.get(window) == Some(tab)
+            if bridge.placeholders.get(window) == Some(tab)
+                || bridge
+                    .strays
+                    .get(window)
+                    .is_some_and(|stray| &stray.placeholder == tab)
+                || bridge.adoption_retries.keys().any(|page| {
+                    let Some(holder) = bridge.tabs.by_right(page) else {
+                        return false;
+                    };
+                    bridge.tab_home(holder) == Some(window)
+                        && state.tabs.get(holder).is_some_and(|page| {
+                            ardia_state::pin_share::is_handoff_copy(state, page, listed)
+                        })
+                })
             {
                 return None;
             }
         }
-        let listed = state.tab(tab.as_str())?;
+        if self.materialize_webkit(state, tab) {
+            return None;
+        }
+        {
+            let bridge = self.bridge.lock();
+            if let Some(known) = bridge.tabs.by_left(tab) {
+                return (bridge.tab_home(tab) == Some(window)).then_some(*known);
+            }
+            let runtime = bridge.runtime(tab);
+            if runtime.engine.pending_restore.is_some() || runtime.closing {
+                return None;
+            }
+        }
         let profile = self.resolve_profile(&listed.profile_id)?;
         let restore = listed
             .page
@@ -2559,7 +2486,6 @@ impl AppCoordinator {
                 self.show_internal_page(tab, page);
             }
         }
-        self.mark_dirty();
         restored.is_some()
     }
 
@@ -2729,7 +2655,7 @@ impl AppCoordinator {
         if let Some(engine) = engine.as_ref()
             && self.backend() == EngineBackend::Mac
         {
-            let color = contents_background(&state, window, self.system_dark());
+            let color = self.cached_contents_background(&state, window, self.system_dark());
             let applied = apply_contents_background(engine.as_ref(), engine_tab, color);
             if let Some(settings) = self
                 .bridge
@@ -2827,6 +2753,7 @@ impl AppCoordinator {
                 shown.retain(|known| known != tab);
             }
             if let Some(engine_tab) = engine_tab {
+                bridge.adoption_retries.remove(&engine_tab);
                 bridge.resize_acks.forget(engine_tab);
                 bridge
                     .engine_active
@@ -2951,9 +2878,9 @@ impl AppCoordinator {
             };
             let mut next = applied;
             if self.backend() == EngineBackend::Mac {
-                let color = *backgrounds
-                    .entry(&listed.window_id)
-                    .or_insert_with(|| contents_background(state, &listed.window_id, system_dark));
+                let color = *backgrounds.entry(&listed.window_id).or_insert_with(|| {
+                    self.cached_contents_background(state, &listed.window_id, system_dark)
+                });
                 if applied.contents_background != Some(color)
                     && apply_contents_background(engine.as_ref(), engine_tab, color)
                 {
@@ -3008,6 +2935,8 @@ impl AppCoordinator {
         self.close_popup(window);
         self.shut_side_panel(window);
         let mut bridge = self.bridge.lock();
+        bridge.tab_windows.remove(window);
+        bridge.contents_backgrounds.remove(window);
         bridge.toolbar_snapshots.remove(window);
         bridge.snapshots_pending.remove(window);
         bridge.pin_dialogs.remove(window);
@@ -3197,6 +3126,7 @@ mod little_frame_tests {
     use super::*;
     use crate::control_scope::ControlScope;
     use ardia_engine::mock::MockCall;
+    use ardia_state::model::TabPin;
     use ardia_state::settings::SettingsPatch;
 
     fn pump_settled(app: &AppCoordinator) {
@@ -3214,6 +3144,13 @@ mod little_frame_tests {
     fn coordinator_with_backend(
         backend: EngineBackend,
     ) -> (Arc<AppCoordinator>, Arc<ardia_engine::MockBrowserEngine>) {
+        coordinator_with_config(backend, Default::default())
+    }
+
+    fn coordinator_with_config(
+        backend: EngineBackend,
+        config: crate::coordinator::CoordinatorConfig,
+    ) -> (Arc<AppCoordinator>, Arc<ardia_engine::MockBrowserEngine>) {
         let store = Arc::new(ardia_state::BrowserStore::in_memory(
             BrowserState::from_session(
                 ardia_state::persistence::session::SessionData::fresh(Default::default()),
@@ -3227,7 +3164,7 @@ mod little_frame_tests {
             engine.clone(),
             crate::coordinator::CoordinatorConfig {
                 scratch: true,
-                ..Default::default()
+                ..config
             },
         );
         app.set_waker(|| {});
@@ -3406,6 +3343,1370 @@ mod little_frame_tests {
             (false, false),
             "a tab moved to another window drops its cached page and DevTools views"
         );
+    }
+
+    fn adoption_attempts(engine: &ardia_engine::MockBrowserEngine, page: EngineTabId) -> usize {
+        engine
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, MockCall::AdoptTab(_, id) if *id == page))
+            .count()
+    }
+
+    fn ask_to_close(
+        app: &AppCoordinator,
+        engine: &ardia_engine::MockBrowserEngine,
+        tab: &TabId,
+        page: EngineTabId,
+    ) {
+        engine.hold_closes(page, true);
+        engine.set_asks_before_leaving(page, true).unwrap();
+        app.dispatch_action(Action::CloseTabs {
+            tabs: vec![tab.clone()],
+            last_closes_window: false,
+        })
+        .unwrap();
+        assert_eq!(engine.leave_prompts(), vec![page]);
+        engine.emit(EngineEvent::ActivationRequested {
+            tab: page,
+            reason: "beforeunload".into(),
+            from_other_app: false,
+        });
+        pump_settled(app);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum MoveSource {
+        LastTab,
+        Sibling,
+        PrivateStray,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum BusyFinish {
+        Timer,
+        Poll,
+        Readiness,
+        ClosePlaceholder,
+        CloseTarget,
+        ClosePage,
+    }
+
+    fn busy_adoption(origin: MoveSource, finish: BusyFinish) {
+        let _scope = ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let mut now = Instant::now();
+        app.set_clock(move || now);
+        let regular = app.store().snapshot().window_order[0].clone();
+        let stray = origin == MoveSource::PrivateStray;
+        let url = "https://busy.example/";
+        let opened = app
+            .dispatch_action(Action::OpenWindow {
+                kind: if stray {
+                    WindowKind::Incognito
+                } else {
+                    WindowKind::Main
+                },
+                profile: None,
+                url: (!stray).then(|| url.to_owned()),
+                frame: None,
+            })
+            .unwrap();
+        let window = opened.window.unwrap();
+        pump_settled(&app);
+        let sibling = (origin == MoveSource::Sibling)
+            .then(|| new_tab(&app, &window, "https://sibling.example/", None));
+        pump_settled(&app);
+        let source_window = if stray { &regular } else { &window };
+        let source = app.engine_window(source_window).unwrap();
+        let regular_engine = app.engine_window(&regular).unwrap();
+        let mut destination_tabs = if stray {
+            Vec::new()
+        } else {
+            engine.window_tabs(regular_engine)
+        };
+        let profile = app
+            .engine_profile(&app.store().snapshot().windows[&window].profile_id)
+            .unwrap();
+        let request = || OpenTab {
+            url: url.into(),
+            profile,
+            foreground: false,
+            container: None,
+        };
+        let page = if stray {
+            let page = engine.open_tab(source, request()).unwrap();
+            engine.force_adoption(page, Some(Adoption::Busy));
+            page
+        } else {
+            let tab = opened.tab.unwrap();
+            let page = app.engine_tab(&tab).unwrap();
+            engine.set_tab_admission_busy(regular_engine, profile, true);
+            app.store()
+                .dispatch(Action::MoveTab {
+                    tab,
+                    window: regular.clone(),
+                    index: 0,
+                })
+                .unwrap();
+            page
+        };
+        let mut source_tabs = engine.window_tabs(source);
+        assert!(source_tabs.contains(&page));
+        if let Some(sibling) = &sibling {
+            assert_eq!(source_tabs, vec![page, app.engine_tab(sibling).unwrap()]);
+        } else if !stray {
+            assert_eq!(source_tabs, vec![page]);
+        }
+        assert!(app.pump().rounds < crate::coordinator::MAX_PUMP_ROUNDS);
+        assert_eq!(app.pump().rounds, 0);
+        assert_eq!(adoption_attempts(&engine, page), 1);
+        let state = app.store().snapshot();
+        let listed = state.tabs.values().find(|tab| tab.url == url).unwrap();
+        assert_eq!(listed.is_incognito(), stray);
+        assert_ne!(listed.window_id, window);
+        let target = app.engine_window(&listed.window_id).unwrap();
+        if stray {
+            engine.set_tab_admission_busy(target, profile, true);
+            engine.force_adoption(page, None);
+        }
+        assert_eq!(engine.can_adopt_tab(target, page), Ok(Adoption::Busy));
+        assert!(engine.open_tab(target, request()).is_err());
+        assert!(
+            engine
+                .restore_tab(target, None, profile, false, None)
+                .is_err()
+        );
+        assert_eq!(engine.window_tabs(target), destination_tabs);
+        assert_eq!(app.engine_tab(&listed.id), (!stray).then_some(page));
+        if sibling.is_some() {
+            ask_to_close(&app, &engine, &listed.id, page);
+        }
+        let retries = if finish == BusyFinish::Timer {
+            engine.set_tab_admission_busy(target, profile, false);
+            1
+        } else {
+            ADOPTION_RETRIES
+        };
+        for attempt in 0..retries {
+            now += ADOPTION_DELAY * (1 << attempt.min(4));
+            app.set_clock(move || now - Duration::from_millis(1));
+            app.poll_parked();
+            app.mark_dirty();
+            assert!(app.pump().rounds < crate::coordinator::MAX_PUMP_ROUNDS);
+            assert_eq!(adoption_attempts(&engine, page), 1 + attempt as usize);
+            app.set_clock(move || now);
+            app.poll_parked();
+            let report = app.pump();
+            assert!(report.jobs > 0 && report.rounds < crate::coordinator::MAX_PUMP_ROUNDS);
+            assert_eq!(adoption_attempts(&engine, page), 2 + attempt as usize);
+        }
+        if finish != BusyFinish::Timer {
+            let mut attempts = 1 + ADOPTION_RETRIES as usize;
+            assert_eq!(
+                app.bridge.lock().adoption_retries[&page].wait,
+                AdoptionWait::Window(now + ADOPTION_PARK_POLL)
+            );
+            app.set_clock(move || now + ADOPTION_PARK_POLL - Duration::from_millis(1));
+            app.poll_parked();
+            assert_eq!(app.pump().rounds, 0);
+            engine.emit(EngineEvent::WindowCanTakeTabs { window: source });
+            app.mark_dirty();
+            pump_settled(&app);
+            assert_eq!(adoption_attempts(&engine, page), attempts);
+            assert_eq!(app.engine_window(source_window), Some(source));
+            assert!(engine.window_info(source).is_ok());
+            assert_eq!(engine.window_tabs(source), source_tabs);
+            assert_eq!(engine.window_tabs(target), destination_tabs);
+            assert_eq!(app.engine_tab(&listed.id), (!stray).then_some(page));
+            if stray {
+                assert_eq!(app.bridge.lock().strays[&listed.window_id].page, page);
+                engine.emit(EngineEvent::TabInserted {
+                    window: source,
+                    tab: page,
+                    opener: None,
+                    disposition: "background".into(),
+                });
+                pump_settled(&app);
+                assert_eq!(app.bridge.lock().strays.len(), 1);
+            } else {
+                assert_eq!(app.state_tab(page).as_ref(), Some(&listed.id));
+                assert_eq!(app.bridge.lock().tab_home(&listed.id), Some(source_window));
+            }
+            match finish {
+                BusyFinish::ClosePlaceholder => {
+                    app.dispatch_action(Action::CloseTabs {
+                        tabs: vec![listed.id.clone()],
+                        last_closes_window: false,
+                    })
+                    .unwrap();
+                }
+                BusyFinish::CloseTarget => engine.close_window(target).unwrap(),
+                BusyFinish::ClosePage => engine.close_now(page).unwrap(),
+                _ => {}
+            }
+            pump_settled(&app);
+            if !matches!(finish, BusyFinish::Readiness | BusyFinish::Poll) {
+                assert!(app.bridge.lock().strays.is_empty());
+                assert!(app.bridge.lock().adoption_retries.is_empty());
+                assert!(!app.bridge.lock().closing_tabs.contains(&page));
+                assert!(app.store().snapshot().tab(listed.id.as_str()).is_none());
+                assert!(engine.tab_info(page).is_err());
+                app.set_clock(move || now + ADOPTION_PARK_POLL);
+                app.poll_parked();
+                engine.emit(EngineEvent::WindowCanTakeTabs { window: target });
+                pump_settled(&app);
+                assert_eq!(adoption_attempts(&engine, page), attempts);
+                return;
+            }
+            if finish == BusyFinish::Poll {
+                now += ADOPTION_PARK_POLL;
+                app.set_clock(move || now);
+                app.poll_parked();
+                pump_settled(&app);
+                attempts += 1;
+                assert_eq!(adoption_attempts(&engine, page), attempts);
+                assert_eq!(
+                    app.bridge.lock().adoption_retries[&page].wait,
+                    AdoptionWait::Window(now + ADOPTION_PARK_POLL)
+                );
+            }
+            engine.set_tab_admission_busy(target, profile, false);
+            if sibling.is_some() {
+                assert!(app.bridge.lock().runtime(&listed.id).closing);
+                assert!(engine.answer_leave_prompt(page, false));
+                app.poll_parked();
+                assert!(!app.bridge.lock().runtime(&listed.id).closing);
+                assert!(!app.bridge.lock().leave_states.contains_key(&page));
+            }
+            app.mark_dirty();
+            pump_settled(&app);
+            assert_eq!(adoption_attempts(&engine, page), attempts);
+            if finish == BusyFinish::Poll {
+                app.set_clock(move || now + ADOPTION_PARK_POLL);
+                app.poll_parked();
+            } else {
+                engine.emit(EngineEvent::WindowCanTakeTabs { window: target });
+            }
+            assert!(app.pump().rounds < crate::coordinator::MAX_PUMP_ROUNDS);
+            assert_eq!(adoption_attempts(&engine, page), attempts + 1);
+        }
+        source_tabs.retain(|id| *id != page);
+        destination_tabs.push(page);
+        assert_eq!(engine.window_tabs(source), source_tabs);
+        assert_eq!(engine.window_tabs(target), destination_tabs);
+        assert_eq!(app.engine_tab(&listed.id), Some(page));
+        assert_eq!(app.state_tab(page).as_ref(), Some(&listed.id));
+        assert_eq!(
+            app.bridge.lock().tab_home(&listed.id),
+            Some(&listed.window_id)
+        );
+        assert_eq!(engine.tab_info(page).unwrap().url, url);
+        assert!(app.bridge.lock().adoption_retries.is_empty());
+        assert!(app.bridge.lock().strays.is_empty());
+        if origin == MoveSource::LastTab {
+            assert!(app.engine_window(&window).is_none());
+            assert!(engine.window_info(source).is_err());
+        } else {
+            assert_eq!(app.engine_window(source_window), Some(source));
+        }
+        if let Some(sibling) = sibling {
+            assert_eq!(app.engine_tab(&sibling), source_tabs.first().copied());
+        }
+    }
+
+    #[test]
+    fn a_busy_move_keeps_the_last_tab_alive_until_adoption() {
+        busy_adoption(MoveSource::LastTab, BusyFinish::Timer);
+    }
+
+    #[test]
+    fn a_parked_move_keeps_its_last_tab_and_source_window_until_readiness() {
+        busy_adoption(MoveSource::LastTab, BusyFinish::Readiness);
+    }
+
+    #[test]
+    fn a_parked_last_tab_moves_even_without_a_window_readiness_event() {
+        busy_adoption(MoveSource::LastTab, BusyFinish::Poll);
+    }
+
+    #[test]
+    fn an_opening_page_retries_its_move_until_ready_or_out_of_attempts() {
+        for finishes in [true, false] {
+            let _scope = ControlScope::isolated();
+            let (app, engine) = coordinator_with_mock();
+            let mut now = Instant::now();
+            app.set_clock(move || now);
+            let from = app.store().snapshot().window_order[0].clone();
+            let target = app
+                .dispatch_action(Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                })
+                .unwrap()
+                .window
+                .unwrap();
+            pump_settled(&app);
+            engine.defer_tab_opens(true);
+            let tab = new_tab(&app, &from, "https://opening.example/", None);
+            pump_settled(&app);
+            engine.defer_tab_opens(false);
+            let page = app.engine_tab(&tab).unwrap();
+            assert_eq!(engine.tab_info(page).unwrap().tab_id, 0);
+            app.store()
+                .dispatch(Action::MoveTab {
+                    tab: tab.clone(),
+                    window: target.clone(),
+                    index: 0,
+                })
+                .unwrap();
+            pump_settled(&app);
+            assert_eq!(adoption_attempts(&engine, page), 1);
+            assert_eq!(app.window_of(&tab).as_ref(), Some(&target));
+            if finishes {
+                engine.finish_tab_open(page);
+                pump_settled(&app);
+            }
+            let retries = if finishes { 1 } else { ADOPTION_RETRIES };
+            for attempt in 0..retries {
+                assert_eq!(app.window_of(&tab).as_ref(), Some(&target));
+                assert_eq!(app.bridge.lock().tab_home(&tab), Some(&from));
+                now += ADOPTION_DELAY * (1 << attempt.min(4));
+                app.set_clock(move || now);
+                app.poll_parked();
+                pump_settled(&app);
+                assert_eq!(adoption_attempts(&engine, page), 2 + attempt as usize);
+            }
+            let expected = if finishes { &target } else { &from };
+            assert_eq!(app.window_of(&tab).as_ref(), Some(expected));
+            assert_eq!(app.bridge.lock().tab_home(&tab), Some(expected));
+            assert!(app.bridge.lock().adoption_retries.is_empty());
+            assert_eq!(app.engine_tab(&tab), Some(page));
+            assert!(
+                engine
+                    .window_tabs(app.engine_window(expected).unwrap())
+                    .contains(&page)
+            );
+        }
+    }
+
+    #[test]
+    fn a_parked_move_leaves_its_sibling_in_place_when_the_destination_opens() {
+        busy_adoption(MoveSource::Sibling, BusyFinish::Readiness);
+    }
+
+    #[test]
+    fn a_busy_private_stray_retries_without_opening_a_second_page() {
+        busy_adoption(MoveSource::PrivateStray, BusyFinish::Timer);
+    }
+
+    #[test]
+    fn a_parked_private_stray_moves_only_when_its_window_is_ready() {
+        busy_adoption(MoveSource::PrivateStray, BusyFinish::Readiness);
+    }
+
+    #[test]
+    fn a_parked_private_stray_releases_its_reservation_when_either_side_closes() {
+        for finish in [
+            BusyFinish::ClosePlaceholder,
+            BusyFinish::CloseTarget,
+            BusyFinish::ClosePage,
+        ] {
+            busy_adoption(MoveSource::PrivateStray, finish);
+        }
+    }
+
+    #[test]
+    fn a_refused_private_page_wakes_on_source_close_cancellation() {
+        private_retry(PrivateRetry::Cancelled);
+    }
+
+    #[test]
+    fn an_engine_error_moving_a_private_page_retries_without_a_window_event() {
+        private_retry(PrivateRetry::Opening);
+    }
+
+    #[test]
+    fn permanent_refusal_reopens_only_in_the_private_window_and_stops_retrying() {
+        private_retry(PrivateRetry::Exhausted);
+    }
+
+    #[test]
+    fn permanent_refusal_after_blank_insert_keeps_the_resolved_private_url() {
+        private_retry(PrivateRetry::ExhaustedAfterLateUrl);
+    }
+
+    #[test]
+    fn webkit_does_not_prewarm_or_load_a_reserved_private_placeholder() {
+        for webkit_default in [true, false] {
+            let _scope = ControlScope::isolated();
+            let _webkit = crate::race_lab::offer_webkit();
+            let _ = crate::webkit::page::take_opened_specs();
+            let (app, engine) = coordinator_with_mock();
+            let mut now = Instant::now();
+            app.set_clock(move || now);
+            let url = "https://private.example/";
+            app.dispatch_action(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("engineMode", ardia_state::settings::EngineMode::Automatic)
+                    .set(
+                        "pageEngine",
+                        if webkit_default {
+                            PageEngine::Webkit
+                        } else {
+                            PageEngine::Chromium
+                        },
+                    ),
+                from_sync: false,
+            })
+            .unwrap();
+            if !webkit_default {
+                app.set_website_engine(url, Some(PageEngine::Webkit));
+            }
+            let regular = app.store().snapshot().window_order[0].clone();
+            let source = app.engine_window(&regular).unwrap();
+            let private = app
+                .dispatch_action(Action::OpenWindow {
+                    kind: WindowKind::Incognito,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                })
+                .unwrap()
+                .window
+                .unwrap();
+            pump_settled(&app);
+            let profile = app
+                .engine_profile(&app.store().snapshot().windows[&private].profile_id)
+                .unwrap();
+            let page = engine
+                .open_tab(
+                    source,
+                    OpenTab {
+                        url: "about:blank".into(),
+                        profile,
+                        foreground: false,
+                        container: None,
+                    },
+                )
+                .unwrap();
+            engine.force_adoption(page, Some(Adoption::Refused));
+            pump_settled(&app);
+            let placeholder = app
+                .bridge
+                .lock()
+                .strays
+                .values()
+                .find(|stray| stray.page == page)
+                .map(|stray| stray.placeholder.clone())
+                .unwrap();
+            assert!(
+                !crate::webkit::page::take_opened_specs()
+                    .iter()
+                    .any(|(id, _, _)| *id == placeholder)
+            );
+            assert_eq!(app.bridge.lock().webkit.store_private(&placeholder), None);
+
+            engine.set_page(page, url, false).unwrap();
+            engine.emit(EngineEvent::UrlChanged {
+                tab: page,
+                url: url.into(),
+            });
+            engine.emit(EngineEvent::DocumentCommitted { tab: page });
+            pump_settled(&app);
+            assert!(
+                !crate::webkit::page::take_opened_specs()
+                    .iter()
+                    .any(|(id, _, _)| *id == placeholder)
+            );
+            assert_eq!(app.bridge.lock().webkit.store_private(&placeholder), None);
+
+            for attempt in 0..ADOPTION_RETRIES {
+                now += ADOPTION_DELAY * (1 << attempt.min(4));
+                app.set_clock(move || now);
+                app.poll_parked();
+                assert!(app.pump().rounds < crate::coordinator::MAX_PUMP_ROUNDS);
+                pump_settled(&app);
+                if attempt + 1 < ADOPTION_RETRIES {
+                    assert!(
+                        !crate::webkit::page::take_opened_specs()
+                            .iter()
+                            .any(|(id, _, _)| *id == placeholder)
+                    );
+                    assert_eq!(app.bridge.lock().webkit.store_private(&placeholder), None);
+                }
+            }
+            let opened: Vec<_> = crate::webkit::page::take_opened_specs()
+                .into_iter()
+                .filter(|(id, _, _)| *id == placeholder)
+                .collect();
+            assert!(!opened.is_empty());
+            assert!(
+                opened
+                    .iter()
+                    .all(|(_, opened_url, is_private)| opened_url == url && *is_private)
+            );
+            assert_eq!(
+                app.bridge.lock().webkit.store_private(&placeholder),
+                Some(true)
+            );
+            assert!(app.bridge.lock().strays.is_empty());
+            assert!(app.bridge.lock().adoption_retries.is_empty());
+            assert_eq!(app.engine_tab(&placeholder), None);
+            assert!(engine.tab_info(page).is_err());
+            assert!(!engine.window_tabs(source).contains(&page));
+            let state = app.store().snapshot();
+            assert_eq!(state.tabs.values().filter(|t| t.url == url).count(), 1);
+            assert!(state.tabs[&placeholder].is_incognito());
+            crate::webkit::page::close(&placeholder);
+        }
+    }
+
+    #[test]
+    fn a_missing_private_page_releases_its_reservation_without_reopening() {
+        private_retry(PrivateRetry::Gone);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum PrivateRetry {
+        Cancelled,
+        Opening,
+        Exhausted,
+        ExhaustedAfterLateUrl,
+        Gone,
+    }
+
+    fn private_retry(finish: PrivateRetry) {
+        let _scope = ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let mut now = Instant::now();
+        app.set_clock(move || now);
+        let regular = app.store().snapshot().window_order[0].clone();
+        let source = app.engine_window(&regular).unwrap();
+        let private = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Incognito,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        pump_settled(&app);
+        let profile = app
+            .engine_profile(&app.store().snapshot().windows[&private].profile_id)
+            .unwrap();
+        let url = "https://private.example/";
+        let initial_url = if finish == PrivateRetry::ExhaustedAfterLateUrl {
+            "about:blank"
+        } else {
+            url
+        };
+        engine.defer_tab_opens(finish == PrivateRetry::Opening);
+        let page = engine
+            .open_tab(
+                source,
+                OpenTab {
+                    url: initial_url.into(),
+                    profile,
+                    foreground: false,
+                    container: None,
+                },
+            )
+            .unwrap();
+        if finish == PrivateRetry::Opening {
+            engine.defer_tab_opens(false);
+            engine.emit(EngineEvent::TabInserted {
+                window: source,
+                tab: page,
+                opener: None,
+                disposition: "background".into(),
+            });
+        } else {
+            engine.force_adoption(page, Some(Adoption::Refused));
+        }
+        pump_settled(&app);
+        assert_eq!(app.pump().rounds, 0);
+        assert_eq!(adoption_attempts(&engine, page), 1);
+        let (target_window, placeholder) = app
+            .bridge
+            .lock()
+            .strays
+            .iter()
+            .find(|(_, stray)| stray.page == page)
+            .map(|(window, stray)| (window.clone(), stray.placeholder.clone()))
+            .unwrap();
+        let state = app.store().snapshot();
+        let listed = state.tabs[&placeholder].clone();
+        assert_eq!(listed.window_id, target_window);
+        if finish == PrivateRetry::ExhaustedAfterLateUrl {
+            assert!(listed.url.is_empty());
+        } else {
+            assert_eq!(listed.url, url);
+        }
+        let target = app.engine_window(&listed.window_id).unwrap();
+        assert!(listed.is_incognito());
+        assert_eq!(state.windows[&listed.window_id].kind, WindowKind::Incognito);
+        assert_eq!(app.engine_tab(&listed.id), None);
+        assert_eq!(app.bridge.lock().strays[&listed.window_id].page, page);
+        assert!(engine.window_tabs(target).is_empty());
+        match finish {
+            PrivateRetry::Cancelled => {
+                engine.force_adoption(page, None);
+                assert_eq!(engine.can_adopt_tab(target, page), Ok(Adoption::Adopted));
+                engine.emit(EngineEvent::WindowCloseCancelled { window: source });
+                pump_settled(&app);
+                assert_eq!(app.engine_tab(&listed.id), Some(page));
+            }
+            PrivateRetry::Opening => engine.finish_tab_open(page),
+            PrivateRetry::Gone => engine.remove_tab_losing_its_events(page),
+            PrivateRetry::Exhausted => {}
+            PrivateRetry::ExhaustedAfterLateUrl => {
+                engine.set_page(page, url, false).unwrap();
+                engine.emit(EngineEvent::UrlChanged {
+                    tab: page,
+                    url: url.into(),
+                });
+                engine.emit(EngineEvent::DocumentCommitted { tab: page });
+                pump_settled(&app);
+            }
+        }
+        let exhausted = matches!(
+            finish,
+            PrivateRetry::Exhausted | PrivateRetry::ExhaustedAfterLateUrl
+        );
+        let retries = if exhausted { ADOPTION_RETRIES } else { 1 };
+        for attempt in 0..retries {
+            now += ADOPTION_DELAY * (1 << attempt.min(4));
+            app.set_clock(move || now);
+            app.poll_parked();
+            assert!(app.pump().rounds < crate::coordinator::MAX_PUMP_ROUNDS);
+            pump_settled(&app);
+        }
+        assert!(app.bridge.lock().strays.is_empty());
+        assert!(app.bridge.lock().adoption_retries.is_empty());
+        assert!(!engine.window_tabs(source).contains(&page));
+        let state = app.store().snapshot();
+        if finish == PrivateRetry::Gone {
+            assert_eq!(adoption_attempts(&engine, page), 1);
+            assert!(!state.tabs.contains_key(&listed.id));
+            return;
+        }
+        let bound = app.engine_tab(&listed.id).unwrap();
+        assert_eq!(adoption_attempts(&engine, page), 1 + retries as usize);
+        if exhausted {
+            assert_ne!(bound, page);
+            assert!(engine.tab_info(page).is_err());
+        } else {
+            assert_eq!(bound, page);
+            assert!(!engine.calls().iter().any(|call| matches!(
+                call, MockCall::Tab(id, TabCommand::Close | TabCommand::CloseNow) if *id == page
+            )));
+        }
+        assert_eq!(engine.window_tabs(target), [bound]);
+        assert_eq!(app.state_tab(bound).as_ref(), Some(&listed.id));
+        assert_eq!(
+            app.bridge.lock().tab_home(&listed.id),
+            Some(&listed.window_id)
+        );
+        assert_eq!(engine.tab_info(bound).unwrap().profile, Some(profile));
+        assert_eq!(engine.tab_info(bound).unwrap().url, url);
+        assert!(state.tabs[&listed.id].is_incognito());
+        assert_eq!(state.tabs.values().filter(|t| t.url == url).count(), 1);
+        assert_eq!(app.pump().rounds, 0);
+    }
+
+    #[test]
+    fn a_refused_shared_tab_handoff_restores_the_group_and_live_page() {
+        refused_handoff(false, false);
+        refused_handoff(false, true);
+    }
+
+    #[test]
+    fn a_refused_tile_handoff_preserves_both_pins_and_the_live_page() {
+        refused_handoff(true, false);
+    }
+
+    const HANDOFF_URL: &str = "https://handoff.example/";
+
+    struct Handoff {
+        app: Arc<AppCoordinator>,
+        engine: Arc<ardia_engine::MockBrowserEngine>,
+        a: WindowId,
+        b: WindowId,
+        holder: TabId,
+        copy: TabId,
+        left: TabId,
+        right: TabId,
+    }
+
+    impl Handoff {
+        fn assert_returned(&self, page: EngineTabId, pin: Option<TabPin>, key: &str) -> TabId {
+            let state = self.app.store().snapshot();
+            let mut copies = state.windows[&self.b]
+                .tab_ids
+                .iter()
+                .filter(|id| state.tabs[*id].pin_key() == key);
+            let copy = copies.next().unwrap();
+            assert!(copies.next().is_none());
+            assert_eq!(
+                state.tabs[copy].page.kind,
+                PageKind::Frozen {
+                    holder: self.holder.clone(),
+                }
+            );
+            assert!(state.tabs[&self.holder].page.has_page());
+            for (window, tab) in [(&self.a, &self.holder), (&self.b, copy)] {
+                let listed = &state.tabs[tab];
+                assert!(state.windows[window].tab_ids.contains(tab));
+                assert_eq!(&listed.window_id, window);
+                assert_eq!(listed.pin_key(), key);
+                assert_eq!(listed.pin, pin);
+                assert_eq!(
+                    listed.pinned_url.as_deref(),
+                    pin.as_ref().map(|_| HANDOFF_URL)
+                );
+                assert!(state.split_of(tab.as_str()).is_none());
+            }
+            assert_eq!(self.app.engine_tab(&self.holder), Some(page));
+            assert_eq!(self.app.engine_tab(copy), None);
+            assert_eq!(self.app.state_tab(page).as_ref(), Some(&self.holder));
+            assert_eq!(self.app.bridge.lock().tab_home(&self.holder), Some(&self.a));
+            assert!(self.app.bridge.lock().adoption_retries.is_empty());
+            assert_eq!(self.engine.live_tabs(), [page]);
+            assert_eq!(self.engine.tab_info(page).unwrap().url, HANDOFF_URL);
+            assert!(!self.engine.calls().iter().any(|call| matches!(
+                call,
+                MockCall::Tab(_, TabCommand::Close | TabCommand::CloseNow)
+            )));
+            copy.clone()
+        }
+    }
+
+    fn handoff_windows(pin: Option<TabPin>, grouped: bool) -> Handoff {
+        let (app, engine) = coordinator_with_config(
+            EngineBackend::Mock,
+            crate::coordinator::CoordinatorConfig {
+                delays_new_tab_pages: true,
+                ..Default::default()
+            },
+        );
+        let now = Instant::now();
+        app.set_clock(move || now);
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("newTabOpens", "commandBar")
+                .set("shareTabsAcrossWindows", pin.is_none()),
+            from_sync: false,
+        })
+        .unwrap();
+        let a = app.store().snapshot().window_order[0].clone();
+        let b = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        let blanks = app.store().snapshot();
+        let left = blanks.windows[&a].active_tab().unwrap();
+        let right = blanks.windows[&b].active_tab().unwrap();
+        assert!(blanks.tabs[left].url.is_empty() && blanks.tabs[right].url.is_empty());
+        let holder = new_tab(&app, &a, HANDOFF_URL, None);
+        if pin.is_some() {
+            app.dispatch_action(Action::SetPin {
+                tab: holder.clone(),
+                pin,
+            })
+            .unwrap();
+        } else if grouped {
+            app.dispatch_action(Action::CreateGroup {
+                tabs: vec![holder.clone()],
+                name: "Drafts".into(),
+            })
+            .unwrap();
+        }
+        pump_settled(&app);
+        let before = app.store().snapshot();
+        let copy = before.windows[&b]
+            .tab_ids
+            .iter()
+            .find(|id| before.tabs[*id].pin_key() == before.tabs[&holder].pin_key())
+            .unwrap();
+        Handoff {
+            app,
+            engine,
+            a,
+            b,
+            holder,
+            copy: copy.clone(),
+            left: left.clone(),
+            right: right.clone(),
+        }
+    }
+
+    #[test]
+    fn closing_a_window_can_return_a_refused_shared_page_and_close_again() {
+        refused_window_close(false);
+    }
+
+    #[test]
+    fn closing_a_window_can_return_a_refused_tile_without_unpinning_it() {
+        refused_window_close(true);
+    }
+
+    fn refused_window_close(pinned: bool) {
+        use ardia_state::actions::Topics;
+        use ardia_state::store::Interest;
+
+        let _scope = ControlScope::isolated();
+        let h = handoff_windows(pinned.then_some(TabPin::TILE), false);
+        let page = h.app.engine_tab(&h.holder).unwrap();
+        let from = h.app.engine_window(&h.a).unwrap();
+        let to = h.app.engine_window(&h.b).unwrap();
+        for expected in [&h.b, &h.a] {
+            h.app
+                .store()
+                .dispatch(Action::ActivateTab {
+                    tab: h.copy.clone(),
+                })
+                .unwrap();
+            assert_eq!(h.app.window_of(&h.holder).as_ref(), Some(expected));
+        }
+        let before = h.app.store().snapshot();
+        let key = before.tabs[&h.holder].pin_key();
+        assert_eq!(
+            ardia_state::pin_share::holder_of_page(Some(&before.tabs[&h.copy])),
+            Some(&h.holder)
+        );
+        let close = || {
+            h.app
+                .store()
+                .dispatch(Action::CloseWindow {
+                    window: h.a.clone(),
+                })
+                .unwrap();
+            let closed = h.app.store().snapshot();
+            assert!(!closed.windows.contains_key(&h.a));
+            assert_eq!(closed.tabs[&h.holder].window_id, h.b);
+        };
+        h.engine.force_adoption(page, Some(Adoption::Refused));
+        close();
+        if !pinned {
+            h.app.bridge.lock().tab_windows.remove(&h.a);
+        }
+        let (send, restored) = std::sync::mpsc::channel();
+        let _subscription =
+            h.app
+                .store()
+                .subscribe(Interest::Topics(Topics::FOCUS), move |update| {
+                    send.send(update.state.clone()).unwrap();
+                });
+        pump_settled(&h.app);
+        assert_eq!(adoption_attempts(&h.engine, page), 1);
+        let state = restored.try_recv().unwrap();
+        assert!(state.focus_order.contains(&h.a));
+        assert_eq!(state.windows[&h.a].active_tab(), Some(&h.holder));
+        assert_eq!(h.app.engine_window(&h.a), Some(from));
+        assert_eq!(h.engine.window_tabs(from), [page]);
+        h.assert_returned(page, pinned.then_some(TabPin::TILE), key);
+        h.engine.force_adoption(page, None);
+        close();
+        pump_settled(&h.app);
+        assert_eq!(adoption_attempts(&h.engine, page), 2);
+        assert!(h.app.engine_window(&h.a).is_none());
+        assert!(h.engine.window_info(from).is_err());
+        assert_eq!(h.engine.window_tabs(to), [page]);
+        assert_eq!(h.app.engine_tab(&h.holder), Some(page));
+        assert_eq!(h.app.bridge.lock().tab_home(&h.holder), Some(&h.b));
+    }
+
+    #[test]
+    fn refusing_a_handoff_after_a_split_returns_the_page_and_its_mirror() {
+        for pin in [Some(TabPin::TILE), Some(TabPin::Row), None] {
+            let _scope = ControlScope::isolated();
+            let h = handoff_windows(pin.clone(), false);
+            let before = h.app.store().snapshot();
+            let key = before.tabs[&h.holder].pin_key();
+            let page = h.app.engine_tab(&h.holder).unwrap();
+            let to = h.app.engine_window(&h.b).unwrap();
+            h.engine.force_adoption(page, Some(Adoption::Busy));
+            h.app
+                .dispatch_action(Action::ActivateTab {
+                    tab: h.copy.clone(),
+                })
+                .unwrap();
+            pump_settled(&h.app);
+            assert_eq!(h.app.window_of(&h.holder).as_ref(), Some(&h.b));
+            h.app
+                .dispatch_action(Action::SplitTabs {
+                    tabs: vec![h.holder.clone(), h.right.clone()],
+                    orientation: ardia_state::model::Orientation::Horizontal,
+                })
+                .unwrap();
+            pump_settled(&h.app);
+            let split = h.app.store().snapshot();
+            assert!(split.split_of(h.holder.as_str()).is_some());
+            assert_eq!(adoption_attempts(&h.engine, page), 1);
+            assert_eq!(h.engine.live_tabs(), [page]);
+            h.engine.force_adoption(page, Some(Adoption::Refused));
+            h.engine.emit(EngineEvent::WindowCanTakeTabs { window: to });
+            pump_settled(&h.app);
+            assert_eq!(adoption_attempts(&h.engine, page), 2);
+            let returned = h.assert_returned(page, pin.clone(), key);
+            if pin.is_some() || split.tabs.contains_key(&h.copy) {
+                assert_eq!(returned, h.copy);
+            }
+            let after = h.app.store().snapshot();
+            assert!(after.splits.is_empty());
+            assert!(after.windows[&h.b].tab_ids.contains(&h.right));
+        }
+    }
+
+    #[test]
+    fn closing_a_window_returns_a_refused_row_pin_split_and_closes_again() {
+        use ardia_state::actions::Topics;
+        use ardia_state::store::Interest;
+
+        for wake_by_clock in [false, true] {
+            let _scope = ControlScope::isolated();
+            let h = handoff_windows(Some(TabPin::Row), false);
+            let mut now = Instant::now();
+            h.app.set_clock(move || now);
+            let page = h.app.engine_tab(&h.holder).unwrap();
+            let from = h.app.engine_window(&h.a).unwrap();
+            let to = h.app.engine_window(&h.b).unwrap();
+            for expected in [&h.b, &h.a] {
+                h.app
+                    .store()
+                    .dispatch(Action::ActivateTab {
+                        tab: h.copy.clone(),
+                    })
+                    .unwrap();
+                assert_eq!(h.app.window_of(&h.holder).as_ref(), Some(expected));
+            }
+            let before = h.app.store().snapshot();
+            let key = before.tabs[&h.holder].pin_key();
+            let close = || {
+                h.app
+                    .store()
+                    .dispatch(Action::CloseWindow {
+                        window: h.a.clone(),
+                    })
+                    .unwrap();
+                let closed = h.app.store().snapshot();
+                assert!(!closed.windows.contains_key(&h.a));
+                assert_eq!(closed.tabs[&h.holder].window_id, h.b);
+            };
+            h.engine.force_adoption(page, Some(Adoption::Busy));
+            close();
+            pump_settled(&h.app);
+            assert_eq!(adoption_attempts(&h.engine, page), 1);
+            h.app
+                .dispatch_action(Action::SplitTabs {
+                    tabs: vec![h.holder.clone(), h.right.clone()],
+                    orientation: ardia_state::model::Orientation::Horizontal,
+                })
+                .unwrap();
+            pump_settled(&h.app);
+            assert!(
+                h.app
+                    .store()
+                    .snapshot()
+                    .split_of(h.holder.as_str())
+                    .is_some()
+            );
+            let (send, restored) = std::sync::mpsc::channel();
+            let _subscription =
+                h.app
+                    .store()
+                    .subscribe(Interest::Topics(Topics::FOCUS), move |update| {
+                        send.send(update.state.clone()).unwrap();
+                    });
+            h.engine.force_adoption(page, Some(Adoption::Refused));
+            if wake_by_clock {
+                now += ADOPTION_DELAY;
+                h.app.set_clock(move || now);
+                h.app.poll_parked();
+            } else {
+                h.engine.emit(EngineEvent::WindowCanTakeTabs { window: to });
+            }
+            pump_settled(&h.app);
+            assert_eq!(adoption_attempts(&h.engine, page), 2);
+            let state = restored.try_recv().unwrap();
+            assert!(state.focus_order.contains(&h.a));
+            assert_eq!(state.windows[&h.a].active_tab(), Some(&h.holder));
+            assert_eq!(h.app.engine_window(&h.a), Some(from));
+            assert_eq!(h.engine.window_tabs(from), [page]);
+            h.assert_returned(page, Some(TabPin::Row), key);
+            let after = h.app.store().snapshot();
+            assert!(after.splits.is_empty());
+            assert!(after.windows[&h.b].tab_ids.contains(&h.right));
+            h.engine.force_adoption(page, None);
+            close();
+            pump_settled(&h.app);
+            assert_eq!(adoption_attempts(&h.engine, page), 3);
+            assert!(h.app.engine_window(&h.a).is_none());
+            assert!(h.engine.window_info(from).is_err());
+            assert_eq!(h.engine.window_tabs(to), [page]);
+            assert_eq!(h.app.engine_tab(&h.holder), Some(page));
+            assert_eq!(h.app.bridge.lock().tab_home(&h.holder), Some(&h.b));
+        }
+    }
+
+    #[test]
+    fn refusing_a_row_pin_split_behind_an_unpinned_tab_rebuilds_its_mirror() {
+        for wake_by_clock in [false, true] {
+            let _scope = ControlScope::isolated();
+            let h = handoff_windows(Some(TabPin::Row), false);
+            let mut now = Instant::now();
+            h.app.set_clock(move || now);
+            let before = h.app.store().snapshot();
+            let key = before.tabs[&h.holder].pin_key();
+            let page = h.app.engine_tab(&h.holder).unwrap();
+            let to = h.app.engine_window(&h.b).unwrap();
+            h.engine.force_adoption(page, Some(Adoption::Busy));
+            h.app
+                .dispatch_action(Action::ActivateTab {
+                    tab: h.copy.clone(),
+                })
+                .unwrap();
+            h.app
+                .dispatch_action(Action::ActivateTab {
+                    tab: h.left.clone(),
+                })
+                .unwrap();
+            pump_settled(&h.app);
+            assert_eq!(h.app.window_of(&h.holder).as_ref(), Some(&h.b));
+            h.app
+                .dispatch_action(Action::SplitTabs {
+                    tabs: vec![h.right.clone(), h.holder.clone()],
+                    orientation: ardia_state::model::Orientation::Horizontal,
+                })
+                .unwrap();
+            pump_settled(&h.app);
+            let split = h.app.store().snapshot();
+            assert!(split.split_of(h.holder.as_str()).is_some());
+            assert_eq!(split.tabs[&h.holder].pin, None);
+            assert!(!split.tabs.contains_key(&h.copy));
+            h.engine.force_adoption(page, Some(Adoption::Refused));
+            if wake_by_clock {
+                now += ADOPTION_DELAY;
+                h.app.set_clock(move || now);
+                h.app.poll_parked();
+            } else {
+                h.engine.emit(EngineEvent::WindowCanTakeTabs { window: to });
+            }
+            pump_settled(&h.app);
+            assert_eq!(adoption_attempts(&h.engine, page), 2);
+            let returned = h.assert_returned(page, Some(TabPin::Row), key);
+            let after = h.app.store().snapshot();
+            assert!(after.splits.is_empty());
+            assert!(after.windows[&h.b].tab_ids.contains(&h.right));
+            h.engine.force_adoption(page, None);
+            h.app
+                .dispatch_action(Action::ActivateTab { tab: returned })
+                .unwrap();
+            pump_settled(&h.app);
+            assert_eq!(adoption_attempts(&h.engine, page), 3);
+            assert_eq!(h.app.window_of(&h.holder).as_ref(), Some(&h.b));
+            assert_eq!(h.app.bridge.lock().tab_home(&h.holder), Some(&h.b));
+            assert_eq!(h.engine.window_tabs(to), [page]);
+        }
+    }
+
+    fn refused_handoff(pinned: bool, grouped: bool) {
+        let _scope = ControlScope::isolated();
+        let Handoff {
+            app,
+            engine,
+            a,
+            b,
+            holder,
+            ref copy,
+            ref left,
+            ref right,
+        } = handoff_windows(pinned.then_some(TabPin::TILE), grouped);
+        let url = HANDOFF_URL;
+        let before = app.store().snapshot();
+        let page = app.engine_tab(&holder).unwrap();
+        let from = app.engine_window(&a).unwrap();
+        let to = app.engine_window(&b).unwrap();
+        let activate = || {
+            app.dispatch_action(Action::ActivateTab { tab: copy.clone() })
+                .unwrap();
+            pump_settled(&app);
+        };
+        engine.force_adoption(page, Some(Adoption::Busy));
+        activate();
+        assert_eq!(app.window_of(&holder).as_ref(), Some(&b));
+        assert_eq!(app.window_of(copy).as_ref(), Some(&a));
+        app.dispatch_action(Action::RenameTab {
+            tab: holder.clone(),
+            title: Some("Edited".into()),
+        })
+        .unwrap();
+        for (window, tab, sibling) in [(&a, copy, left), (&b, &holder, right)] {
+            app.dispatch_action(Action::SelectTabs {
+                window: window.clone(),
+                tabs: vec![tab.clone(), sibling.clone()],
+            })
+            .unwrap();
+        }
+        engine.force_adoption(page, Some(Adoption::Refused));
+        engine.emit(EngineEvent::WindowCanTakeTabs { window: to });
+        pump_settled(&app);
+        assert_eq!(adoption_attempts(&engine, page), 2);
+        let after = app.store().snapshot();
+        assert_eq!(after.tabs[&holder].custom_title.as_deref(), Some("Edited"));
+        for (window, tab, sibling) in [(&a, &holder, left), (&b, copy, right)] {
+            let w = &after.windows[window];
+            let t = &after.tabs[tab];
+            assert_eq!(w.tab_ids, before.windows[window].tab_ids);
+            assert_eq!(w.active_tab(), Some(tab));
+            assert_eq!(w.chrome.selection, [tab.clone(), sibling.clone()]);
+            assert_eq!(w.chrome.selection_anchor.as_ref(), Some(tab));
+            assert_eq!(&t.window_id, window);
+            assert_eq!(t.pin_key(), before.tabs[&holder].pin_key());
+            assert_eq!(t.pin_key, before.tabs[tab].pin_key);
+            assert_eq!(t.pin, pinned.then_some(TabPin::TILE));
+            assert_eq!(t.pinned_url.as_deref(), pinned.then_some(url));
+            let group = after.group_of(tab.as_str());
+            assert_eq!(group.map(|g| &g.window_id), grouped.then_some(window));
+            assert_eq!(
+                group.map(|g| &g.id),
+                before.group_of(tab.as_str()).map(|g| &g.id)
+            );
+        }
+        assert_eq!(app.engine_tab(&holder), Some(page));
+        assert_eq!(app.engine_tab(copy), None);
+        assert_eq!(app.state_tab(page).as_ref(), Some(&holder));
+        assert_eq!(app.bridge.lock().tab_home(&holder), Some(&a));
+        assert!(engine.window_tabs(from).contains(&page));
+        assert!(!engine.window_tabs(to).contains(&page));
+        let check_page = || {
+            assert_eq!(engine.live_tabs(), [page]);
+            assert_eq!(engine.tab_info(page).unwrap().url, url);
+            assert!(!engine.calls().iter().any(|call| matches!(
+                call,
+                MockCall::Tab(_, TabCommand::Close | TabCommand::CloseNow)
+            )));
+        };
+        check_page();
+        engine.force_adoption(page, None);
+        activate();
+        assert_eq!(adoption_attempts(&engine, page), 3);
+        assert_eq!(app.window_of(&holder).as_ref(), Some(&b));
+        assert_eq!(app.window_of(copy).as_ref(), Some(&a));
+        assert_eq!(app.engine_tab(&holder), Some(page));
+        assert_eq!(app.engine_tab(copy), None);
+        assert_eq!(app.bridge.lock().tab_home(&holder), Some(&b));
+        assert!(!engine.window_tabs(from).contains(&page));
+        assert!(engine.window_tabs(to).contains(&page));
+        check_page();
+    }
+
+    #[test]
+    fn a_refused_move_keeps_the_original_page_through_a_cancelled_leave_prompt() {
+        use crate::coordinator::LeaveState;
+
+        for last_tab in [false, true] {
+            let _scope = ControlScope::isolated();
+            let (app, engine) = coordinator_with_mock();
+            let now = Instant::now();
+            app.set_clock(move || now);
+            let target = app.store().snapshot().window_order[0].clone();
+            let opened = app
+                .dispatch_action(Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: Some("https://draft.example/".into()),
+                    frame: None,
+                })
+                .unwrap();
+            let source = opened.window.unwrap();
+            let tab = opened.tab.unwrap();
+            pump_settled(&app);
+            if !last_tab {
+                new_tab(&app, &source, "https://sibling.example/", None);
+                pump_settled(&app);
+            }
+            let page = app.engine_tab(&tab).unwrap();
+            let binding = app.bridge.lock().tab_bindings[&tab].clone();
+            let from = app.engine_window(&source).unwrap();
+            let to = app.engine_window(&target).unwrap();
+            let original = engine.window_tabs(from);
+            let destination = engine.window_tabs(to);
+            let live = engine.live_tabs();
+            let assert_ownership = || {
+                assert_eq!(app.window_of(&tab).as_ref(), Some(&source));
+                assert_eq!(app.engine_window(&source), Some(from));
+                assert_eq!(app.engine_tab(&tab), Some(page));
+                assert_eq!(app.state_tab(page).as_ref(), Some(&tab));
+                assert_eq!(engine.window_tabs(from), original);
+                assert_eq!(engine.window_tabs(to), destination);
+                assert_eq!(engine.live_tabs(), live);
+                assert!(!engine.calls().iter().any(|call| matches!(
+                    call, MockCall::Tab(id, TabCommand::Close | TabCommand::CloseNow) if *id == page
+                )));
+                let bridge = app.bridge.lock();
+                assert_eq!(bridge.tab_bindings[&tab], binding);
+                assert!(!bridge.closing_tabs.contains(&page));
+                assert!(bridge.adoption_retries.is_empty());
+            };
+            let move_tab = || {
+                app.dispatch_action(Action::MoveTab {
+                    tab: tab.clone(),
+                    window: target.clone(),
+                    index: 0,
+                })
+                .unwrap();
+                pump_settled(&app);
+            };
+            let profile = binding.engine_profile().unwrap();
+            engine.set_tab_admission_busy(to, profile, true);
+            let sibling = app.store().snapshot().windows[&target]
+                .active_tab()
+                .unwrap()
+                .clone();
+            move_tab();
+            ask_to_close(&app, &engine, &tab, page);
+            app.dispatch_action(Action::SelectTabs {
+                window: target.clone(),
+                tabs: vec![tab.clone(), sibling.clone()],
+            })
+            .unwrap();
+            engine.force_adoption(page, Some(Adoption::Refused));
+            engine.set_tab_admission_busy(to, profile, last_tab);
+            engine.emit(EngineEvent::WindowCanTakeTabs { window: to });
+            pump_settled(&app);
+            assert_eq!(adoption_attempts(&engine, page), 2);
+            assert_ownership();
+            let state = app.store().snapshot();
+            let chrome = &state.windows[&target].chrome;
+            assert_eq!(chrome.selection, std::slice::from_ref(&sibling));
+            assert_eq!(chrome.selection_anchor.as_ref(), Some(&sibling));
+            assert_eq!(
+                app.bridge.lock().leave_states.get(&page),
+                Some(&LeaveState::Prompting)
+            );
+            assert!(app.bridge.lock().runtime(&tab).closing);
+            assert!(engine.answer_leave_prompt(page, false));
+            app.set_clock(move || now + ADOPTION_DELAY);
+            app.poll_parked();
+            pump_settled(&app);
+            assert_eq!(adoption_attempts(&engine, page), 2);
+            assert!(!app.bridge.lock().leave_states.contains_key(&page));
+            assert!(!app.bridge.lock().runtime(&tab).closing);
+            assert_ownership();
+            engine.set_asks_before_leaving(page, false).unwrap();
+            engine.set_tab_admission_busy(to, profile, false);
+            move_tab();
+            assert_eq!(adoption_attempts(&engine, page), 3);
+            assert_ownership();
+        }
+    }
+
+    #[test]
+    fn moving_back_invalidates_the_pending_adoption() {
+        let _scope = ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let now = Instant::now();
+        app.set_clock(move || now);
+        let from = app.store().snapshot().window_order[0].clone();
+        new_tab(&app, &from, "https://stay.example/", None);
+        let tab = new_tab(&app, &from, "https://return.example/", None);
+        pump_settled(&app);
+        let page = app.engine_tab(&tab).unwrap();
+        let other = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        pump_settled(&app);
+        let move_to = |window| {
+            app.dispatch_action(Action::MoveTab {
+                tab: tab.clone(),
+                window,
+                index: 0,
+            })
+            .unwrap();
+        };
+        engine.force_adoption(page, Some(Adoption::Busy));
+        move_to(other);
+        assert!(app.bridge.lock().adoption_retries.contains_key(&page));
+        move_to(from.clone());
+        assert!(app.bridge.lock().adoption_retries.is_empty());
+        app.set_clock(move || now + ADOPTION_DELAY);
+        app.poll_parked();
+        pump_settled(&app);
+        assert_eq!(adoption_attempts(&engine, page), 1);
+        assert_eq!(app.engine_tab(&tab), Some(page));
+        assert!(
+            engine
+                .window_tabs(app.engine_window(&from).unwrap())
+                .contains(&page)
+        );
+    }
+
+    #[test]
+    fn loading_backdrops_follow_profile_theme_contrast_and_appearance_changes() {
+        use ardia_state::settings::{Appearance, SidebarTextContrast};
+        use ardia_theme::{ProfileColor, ProfileTheme};
+
+        let _scope = ControlScope::isolated();
+        let (app, _) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let other = create_profile(&app, "Work");
+        let mut state = (*app.store().snapshot()).clone();
+        let mut last = None;
+        let mut check = |state: &BrowserState, dark| {
+            let expected = contents_background(state, &window, dark);
+            let refreshed = app.cached_contents_background(state, &window, dark);
+            let cached = app.cached_contents_background(state, &window, dark);
+            assert_eq!((refreshed, cached), (expected, expected));
+            let current = app.bridge.lock().contents_backgrounds[&window].0.clone();
+            assert_ne!(last.as_ref(), Some(&current));
+            last = Some(current);
+        };
+        check(&state, false);
+        check(&state, true);
+        Arc::make_mut(&mut state.settings).appearance = Appearance::Light;
+        check(&state, true);
+        Arc::make_mut(&mut state.settings).sidebar_text_contrast = SidebarTextContrast::High;
+        check(&state, true);
+        Arc::make_mut(Arc::make_mut(&mut state.windows).get_mut(&window).unwrap()).profile_id =
+            other.clone();
+        check(&state, true);
+        for color in [ProfileColor::Blue, ProfileColor::Orange] {
+            let profile =
+                Arc::make_mut(Arc::make_mut(&mut state.profiles).get_mut(&other).unwrap());
+            profile.theme = Some(Arc::new(ProfileTheme::starting(color.spec().swatch)));
+            check(&state, true);
+        }
+        let settings = Arc::make_mut(&mut state.settings);
+        settings.spaces_follow_appearance = !settings.spaces_follow_appearance;
+        check(&state, true);
+        let settings = Arc::make_mut(&mut state.settings);
+        settings.adapt_text_to_color = !settings.adapt_text_to_color;
+        check(&state, true);
+        let listed = Arc::make_mut(Arc::make_mut(&mut state.windows).get_mut(&window).unwrap());
+        listed.kind = WindowKind::Incognito;
+        listed.profile_id = ProfileId::incognito(&window, &other);
+        check(&state, true);
+        app.forget_closed_window(&window);
+        assert!(!app.bridge.lock().contents_backgrounds.contains_key(&window));
     }
 
     #[test]

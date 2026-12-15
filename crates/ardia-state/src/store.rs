@@ -933,6 +933,7 @@ struct SaveOutcome {
     pin_backup_failed: bool,
 }
 
+mod rollback;
 mod save;
 use save::save_dirty;
 

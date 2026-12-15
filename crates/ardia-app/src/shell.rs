@@ -17,7 +17,9 @@ use http_client::{AsyncBody, Request, Response};
 
 use crate::coordinator::{AppCoordinator, HostedWindow, ShellEffect};
 
-const FIRST_FRAME_TURN: std::time::Duration = std::time::Duration::from_millis(1);
+mod pump;
+#[cfg(test)]
+use pump::PUMP_TURN;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellMode {
@@ -1782,26 +1784,10 @@ pub fn install(
     let mut shell = Shell::new(coordinator.clone(), mode);
     coordinator.show_windows_before_tabs();
     coordinator.start();
-    let opened_first = shell.run_pump(cx);
+    let mut opened = shell.run_pump(cx);
     cx.spawn(async move |cx| {
-        if opened_first {
-            cx.background_executor().timer(FIRST_FRAME_TURN).await;
-        }
-        loop {
-            if cx.update(|cx| shell.run_pump(cx)) {
-                cx.background_executor().timer(FIRST_FRAME_TURN).await;
-                continue;
-            }
-            #[cfg(target_os = "macos")]
-            let awake = shell
-                .wait_for_pump(&mut wakes, |shell| cx.update(|cx| shell.sync_menu(cx)))
-                .await;
-            #[cfg(not(target_os = "macos"))]
-            let awake = futures::StreamExt::next(&mut wakes).await.is_some();
-            if !awake {
-                break;
-            }
-            while wakes.try_recv().is_ok() {}
+        while shell.next_pump(cx, &mut wakes, opened).await {
+            opened = cx.update(|cx| shell.run_pump(cx));
         }
     })
     .detach();
@@ -2826,6 +2812,54 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn self_woken_pumps_yield_but_idle_wakes_run_immediately(cx: &mut gpui::TestAppContext) {
+        use futures::FutureExt as _;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        app.take_effects();
+        let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+        let (sender, mut wakes) = futures::channel::mpsc::unbounded();
+        let foreground = std::thread::current().id();
+        app.set_waker(move || {
+            if std::thread::current().id() == foreground {
+                let _ = sender.unbounded_send(());
+            }
+        });
+        app.post(|app| {
+            app.wake();
+            app.wake();
+        });
+        while wakes.try_recv().is_ok() {}
+        assert!(!cx.update(|cx| shell.run_pump(cx)));
+        let async_cx = cx.to_async();
+        {
+            let mut wait = std::pin::pin!(shell.next_pump(&async_cx, &mut wakes, false));
+            assert_eq!(wait.as_mut().now_or_never(), None);
+            let posted = app.clone();
+            let sibling = cx.spawn(move |_| async move {
+                posted.post(|app| app.note_menu_change());
+            });
+            cx.run_until_parked();
+            assert_eq!(sibling.now_or_never(), Some(()));
+            assert_eq!(wait.as_mut().now_or_never(), None);
+            cx.executor().advance_clock(super::PUMP_TURN);
+            cx.run_until_parked();
+            assert_eq!(wait.as_mut().now_or_never(), Some(true));
+        }
+        assert!(wakes.try_recv().is_err());
+        let before = app.menu_revision();
+        assert!(!cx.update(|cx| shell.run_pump(cx)));
+        assert!(app.menu_revision() > before);
+        while wakes.try_recv().is_ok() {}
+        let mut idle = std::pin::pin!(shell.next_pump(&async_cx, &mut wakes, false));
+        assert_eq!(idle.as_mut().now_or_never(), None);
+        app.wake();
+        assert_eq!(idle.as_mut().now_or_never(), Some(true));
+    }
+
     #[cfg(target_os = "macos")]
     #[gpui::test]
     fn opening_during_the_pump_leaves_menu_sync_for_the_next_turn(cx: &mut gpui::TestAppContext) {
@@ -2937,6 +2971,10 @@ mod tests {
         crate::global_hotkey::input_source_changed(app);
         sync(&mut shell, cx);
         advance(cx, 50);
+        sender.unbounded_send(()).unwrap();
+        assert_eq!(flush(&mut shell, cx, &mut wakes), Some(true));
+        sync(&mut shell, cx);
+        assert_eq!(installs.get(), 4);
         assert_eq!(flush(&mut shell, cx, &mut wakes), None);
         assert_eq!(shell.shortcut_resolutions, 3);
         assert_eq!(installs.get(), 4);

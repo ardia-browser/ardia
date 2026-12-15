@@ -95,9 +95,35 @@ impl BrowserState {
         validate_batch_sidebars(&next, self)?;
         Ok(next.settled_with(self, now, ids, Some(out), &sidebar_moves, window_restore))
     }
+
+    pub(crate) fn return_moved_tab(
+        &self,
+        id: &TabId,
+        source: &WindowId,
+        previous: Option<&BrowserWindow>,
+        now: Millis,
+        ids: &IdGen,
+    ) -> Result<(BrowserState, Outcome), ActionError> {
+        let mut next = self.clone();
+        let mut tx = Tx::new(&mut next, now, ids);
+        tx.return_moved_tab(id, source, previous, self)?;
+        let Tx {
+            out,
+            sidebar_moves,
+            window_restore,
+            ..
+        } = tx;
+        if out.changes.is_empty() {
+            return Ok((next, out));
+        }
+        Ok(next.settled_with(self, now, ids, Some(out), &sidebar_moves, window_restore))
+    }
 }
 
-fn validate_batch_sidebars(next: &BrowserState, prev: &BrowserState) -> Result<(), ActionError> {
+pub(super) fn validate_batch_sidebars(
+    next: &BrowserState,
+    prev: &BrowserState,
+) -> Result<(), ActionError> {
     if next.windows.len() < 2 || !pin_mirror::pins_may_differ(next, prev) {
         return Ok(());
     }

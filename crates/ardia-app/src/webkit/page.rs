@@ -1,6 +1,23 @@
 pub use ardia_webkit::page::*;
 
+#[cfg(test)]
+thread_local! {
+    static OPENED_SPECS: std::cell::RefCell<Vec<(ardia_state::TabId, String, bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_opened_specs() -> Vec<(ardia_state::TabId, String, bool)> {
+    OPENED_SPECS.with(|specs| std::mem::take(&mut *specs.borrow_mut()))
+}
+
 pub fn open(spec: PageSpec) -> Option<ardia_engine::NativeViewHandle> {
+    #[cfg(test)]
+    OPENED_SPECS.with(|specs| {
+        specs
+            .borrow_mut()
+            .push((spec.tab.clone(), spec.url.clone(), spec.private));
+    });
     super::host::install();
     ardia_webkit::page::open(spec)
 }

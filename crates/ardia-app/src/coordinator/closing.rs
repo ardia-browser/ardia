@@ -1,12 +1,22 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use ardia_engine::{BrowserEngine, EngineTabId};
-use ardia_state::TabId;
 use ardia_state::actions::Action;
 use ardia_state::windows::WindowKind;
+use ardia_state::{TabId, WindowId};
 
 use super::{AppCoordinator, LeaveState, action_name};
+
+#[derive(Clone)]
+pub(crate) struct StrayTab {
+    pub source: WindowId,
+    pub page: EngineTabId,
+    pub placeholder: TabId,
+    pub rewrite: Option<crate::new_tab_links::StrayRewrite>,
+    pub captured_url: Option<String>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClosingPages {
@@ -17,6 +27,21 @@ pub struct ClosingPages {
 impl ClosingPages {
     pub fn all(&self) -> Vec<TabId> {
         self.removed.iter().chain(&self.unloaded).cloned().collect()
+    }
+}
+
+impl AppCoordinator {
+    pub fn hold_for_quit(&self) {
+        let first = !self.shutting_down.swap(true, Ordering::AcqRel);
+        self.bridge.lock().adoption_retries.clear();
+        crate::mouse_gestures::shut_down();
+        crate::window_frames::flush_all();
+        self.flush_all_deferred_visits();
+        if first {
+            crate::control_events::emit_quitting();
+        }
+        self.wake_lifecycle();
+        crate::webkit::page::capture_history();
     }
 }
 

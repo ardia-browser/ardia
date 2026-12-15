@@ -435,6 +435,17 @@ fn a_waiting_click_does_not_replace_the_peek_in_the_space_now_showing() {
 
 #[test]
 fn a_rewritten_link_that_opens_little_ardia_loads_the_rewrite_there() {
+    rewritten_little_link(false);
+}
+
+#[test]
+fn a_refused_little_ardia_link_keeps_its_rewrite_until_the_source_is_ready() {
+    rewritten_little_link(true);
+}
+
+fn rewritten_little_link(refuse: bool) {
+    use ardia_engine::Adoption;
+
     let _scope = crate::control_scope::ControlScope::isolated();
     let f = Fixture::answering("stray");
     f.app
@@ -455,6 +466,20 @@ fn a_rewritten_link_that_opens_little_ardia_loads_the_rewrite_there() {
         f.app.engine_tab(&opener).is_some()
     }));
     let link = f.click_link_from(&opener);
+    if refuse {
+        f.engine.force_adoption(link, Some(Adoption::Refused));
+        assert!(f.until_answering(rewrite_links_only, PATIENCE, || {
+            f.app.bridge.lock().adoption_retries.contains_key(&link)
+        }));
+        assert!(f.app.state_tab(link).is_none());
+        let little = f.window_of(WindowKind::LittleArdia);
+        let target = f.app.engine_window(&little).unwrap();
+        f.engine.force_adoption(link, None);
+        assert_eq!(f.engine.can_adopt_tab(target, link), Ok(Adoption::Adopted));
+        f.engine.emit(EngineEvent::WindowCanTakeTabs {
+            window: f.app.engine_window(&main).unwrap(),
+        });
+    }
     let shown = || {
         f.app.state_tab(link).is_some_and(|tab| {
             f.url_of(&tab) == REWRITTEN
@@ -464,13 +489,20 @@ fn a_rewritten_link_that_opens_little_ardia_loads_the_rewrite_there() {
         })
     };
     assert!(
-        f.until_answering(rewrite_links_only, PATIENCE, shown),
+        if refuse {
+            f.pump();
+            shown()
+        } else {
+            f.until_answering(rewrite_links_only, PATIENCE, shown)
+        },
         "Little Ardia shows {:?} and loads {:?}",
         f.app.state_tab(link).map(|tab| f.url_of(&tab)),
         f.engine.tab_info(link).map(|info| info.url)
     );
     let little = f.window_of(WindowKind::LittleArdia);
     assert_eq!(f.app.state_tab(link).as_ref(), Some(&f.active_in(&little)));
+    assert!(f.app.bridge.lock().strays.is_empty());
+    assert!(f.app.bridge.lock().adoption_retries.is_empty());
 }
 
 #[test]

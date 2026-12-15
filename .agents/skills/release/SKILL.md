@@ -81,7 +81,7 @@ For each fix:
      (otherwise run `update-tap.sh <version>` yourself, step 5c). Locally the same is `git tag v<version> && git push
      origin main v<version>` and `.claude/skills/release/scripts/publish.sh <version>` after `release.sh`.
    - Intel Mac: the same run builds the `x86_64` app in `intel-build`/`intel-sign` when a `mac-x64` engine is published
-     for the commit, and `intel-publish` adds `Ardia-<version>-x86_64.*`, `appcast-x86_64.xml` and
+     for the commit, and `publish` adds `Ardia-<version>-x86_64.*`, `appcast-x86_64.xml` and
      `Ardia-Nightly-x86_64.dmg` (https://ardia.dev/nightly-intel) to the release and the Intel DMG to the tap's cask
      (the run summary says when it's skipped). Locally: `ARDIA_ARCH=x86_64 scripts/release.sh <version>`, then
      `ARDIA_ARCH=x86_64 .claude/skills/release/scripts/publish.sh <version>` after the Apple Silicon publish
@@ -110,9 +110,9 @@ For each fix:
 **The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › The GPUI app as the Mac app): dispatch the
 loop above, or a stable, with `version` and `dry_run`; `gpui_ref` defaults to the dispatched commit, whose checks must
 be green. CI builds `crates/ardia-app` as `com.ardia.browser`, refuses an engine older than the newest release's
-Chromium, signs and notarizes it, and its `gpui-update-smoke` job (`gpui-smoke.sh` against the newest published build
+Chromium, signs and notarizes it, and its `gpui-smoke` and `gpui-update-smoke` jobs (`gpui-smoke.sh` against the newest published build
 of the release's own channel: the appcast item on that channel, Sparkle and, on CI, the delta from that build,
-entitlement parity, then the data carry-over) must pass before publish. The carry-over is `carryover.sh --gpui` from
+entitlement parity and data carry-over) must pass before publish. The carry-over is `carryover.sh --gpui` from
 a React Native build (the build it replaces, else the newest React Native stable the feed still offers: 0.2.50 for
 0.2.51 and after it), plus `carryover.sh --gpui-update` once the build it replaces and the newest stable are both the
 GPUI app. Locally:
@@ -257,8 +257,8 @@ Notarization adds a few minutes per submission.
 ## 4. Smoke test the build
 
 Every release, either channel, runs `gpui-smoke.sh` on its signed zip and appcast before publish: CI's
-`gpui-update-smoke` job does it on every Release run (and `gpui-smoke` runs `scripts/gpui-ux-invariants.mjs` on the
-same zip), so a dry run already tells you. Locally, on a build from `release.sh`:
+`gpui-smoke` runs launch, UX and carry-over on the signed app while Apple notarizes it.
+`gpui-update-smoke` checks the final stapled ZIP, appcast and updates. Locally, on a build from `release.sh`:
 
 ```bash
 .claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>     # dist/<version>-rc for a candidate
@@ -404,8 +404,9 @@ latest stable has no `appcast.xml` unless `PUBLISH_NEW_FEED=1`. If it stops on a
 `PUBLISH_NEW_FEED=1`, with a local `publish.sh`, is only for a genuinely new feed. A dry run only notes a missing feed.
 It holds the `release-lock` branch while it publishes, so
 it refuses to run alongside another publish, local or CI, naming the holder; `--break-lock` clears a lock older than
-2 h left by a publish that died. The build job has no secrets; a separate sign job, which installs nothing, holds the
-keys and deletes them before the launch check (`.agents/guides/releasing-reference.md` › CI releases).
+2 h left by a publish that died. On main, a build of the dispatched commit imports Developer ID after the build.
+Alternate sources use a separate signing runner. Only the packaging runners hold the notary and Sparkle keys.
+Launch checks run on separate runners (`.agents/guides/releasing-reference.md` › CI releases).
 
 **Smoke-testing CI's build.** Commit the bump and the notes first, then dispatch with `dry_run=true` (the default):
 the same build as a release candidate (`release.sh --rc`, signed and notarized), published nowhere. Its preflight
@@ -485,7 +486,7 @@ without it, the Apple Silicon form with `depends_on arch: :arm64`, so a nightly 
 Macs at a missing DMG. It refuses a version older than the cask's (an Intel publish, `ARDIA_ARCH=x86_64`, leaves the tap alone then), a digest that isn't 64 hex digits, a DMG
 GitHub lists without a digest yet, a `gh` error other than a missing release, an Intel publish whose DMG isn't on the
 release, and a cask laid out some other way, and does nothing when the cask is already there. `publish.sh` runs it for both channels and
-both architectures, so `intel-publish` adds the Intel DMG after `publish` wrote the Apple Silicon one (in CI only with
+both architectures, so `publish` adds the Intel DMG after the Apple Silicon one (in CI only with
 the `HOMEBREW_TAP_TOKEN` secret; otherwise run it yourself after the workflow). `node --test
 scripts/release/update-tap.test.mjs` runs it against fixture casks in a local tap. The casks have `auto_updates true`: Sparkle updates installed copies and `brew upgrade`
 skips them, so a late tap push only delays new installs. Lint after a cask edit by hand (never `brew install` it: that
@@ -578,7 +579,7 @@ older version until this step. After a stable publish, point both at it:
 It reads the published DMG's size from GitHub, writes `apps/site/src/data/release.json` (`VERSION` and `DMG_SIZE`
 in `release.ts` come from it, `linux`, the Linux download, when the release has its tarball, and `intel`, the Intel Mac
 download, when it has `Ardia-<version>-x86_64.dmg`) and rewrites the README's links, labels and sizes. Commit both. The
-Intel DMG lands only when the Release workflow's `intel-publish` job finishes, after `publish`: run this once that job
+Intel DMG lands in the last part of the Release workflow's `publish` job. Run this once that job
 is done, or run it again then, or the Intel download stays on the previous version. If a release changes a
 claim on the landing page (below), change the README's matching line too.
 

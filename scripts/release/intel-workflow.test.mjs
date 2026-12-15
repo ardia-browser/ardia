@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import YAML from "yaml";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -30,7 +34,83 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   assert.doesNotMatch(fetch, /"\$GPUI_TREE\/scripts\/build-gpui-macos\.sh"/);
 });
 
-test("the Intel jobs never gate the Apple Silicon publish", () => {
-  assert.doesNotMatch(job("publish"), /intel-/);
-  assert.match(job("intel-publish"), /needs\.publish\.result == 'success' && needs\.intel-sign\.result == 'success'/);
+const { jobs } = YAML.parse(workflow);
+const runStep = (job, name) => jobs[job].steps.find((step) => step.name === name);
+
+test("only the main checkout can sign locally, with the validated port archive on a fresh runner otherwise", () => {
+  assert.match(jobs.preflight.outputs.local_sign, /github.ref == 'refs\/heads\/main' && steps.plan.outputs.port_sha == github.sha/);
+  for (const prefix of ["", "intel-"]) {
+    const build = jobs[prefix + "build"];
+    const fallback = jobs[prefix + "port-sign"];
+    assert.match(fallback.if, /local_sign != 'true'/);
+    assert.match(build.steps.find((s) => s.id === "archive").if, /local_sign == 'true'/);
+    assert.match(build.steps.find((s) => s.with?.name?.startsWith("build-$")).if, /local_sign != 'true'/);
+    assert.match(fallback.steps.find((s) => s.id === "archive").uses, /download-artifact/);
+    for (const job of [build, fallback]) {
+      const validate = job.steps.findIndex((s) => s.run?.includes("unpack-build.py"));
+      const keys = job.steps.findIndex((s) => s.run === ".github/release/signing.sh codesign");
+      assert.ok(validate >= 0 && keys > validate);
+      assert.equal(job.steps[keys].if, "steps.archive.outcome == 'success'");
+      assert.doesNotMatch(JSON.stringify(job), /SPARKLE_ED_PRIVATE_KEY|NOTARY_KEY_P8/);
+    }
+    const pack = jobs[prefix + "sign"];
+    assert.deepEqual(pack.needs, ["preflight", prefix + "build", prefix + "port-sign"]);
+    assert.deepEqual(pack.needs, jobs[prefix ? "intel-launch" : "gpui-smoke"].needs);
+    assert.match(JSON.stringify(pack), /check-sparkle\.sh/);
+    assert.ok(pack.steps.some((s) => s.run?.includes("check-packages.sh") && s.env.REQUIRE_STAPLE));
+  }
+});
+
+test("each identity is removed even on failure before any signed artifact upload", () => {
+  const imports = Object.values(jobs).filter((job) => job.steps?.some((s) => s.run?.includes(".github/release/signing.sh ")));
+  assert.equal(imports.length, 8);
+  for (const { steps } of imports) {
+    const setup = steps.findIndex((s) => s.run?.includes(".github/release/signing.sh "));
+    const cleanup = steps.findIndex((s) => s.run?.includes("security delete-keychain"));
+    assert.ok(cleanup > setup);
+    assert.equal(steps[cleanup].if, "always()");
+    assert.match(steps[cleanup].run, /rm -rf "\$secrets"/);
+    assert.ok(!steps.slice(setup, cleanup).some((s) => s.uses?.includes("upload-artifact")));
+  }
+});
+
+test("publish requires every primary gate or promotion and isolates optional Intel failures", () => {
+  const publish = jobs.publish;
+  for (const id of ["preflight", "checks", "checks-macos", "sign", "gpui-smoke", "gpui-update-smoke"]) {
+    assert.ok(publish.needs.includes(id));
+    assert.ok(publish.if.includes("needs." + id + ".result == 'success'"));
+  }
+  assert.match(publish.if, /\|\| needs.preflight.outputs.promoted == 'true'/);
+  assert.doesNotMatch(publish.if, /intel-/);
+  assert.equal(jobs["intel-publish"], undefined);
+  const primary = runStep("publish", "Publish");
+  assert.match(primary.env.INCLUDE_INTEL, /needs.intel-sign.result == 'success' && needs.intel-launch.result == 'success'/);
+  assert.match(primary.env.INCLUDE_INTEL, /source_has_intel/);
+  assert.match(primary.env.SOURCE_RUN, /source_run_id/);
+  assert.ok(primary.run.indexOf("gh run download") < primary.run.indexOf("publish.sh"));
+  assert.equal(runStep("publish", "Check Intel release artifacts")["continue-on-error"], true);
+  const intel = runStep("publish", "Publish the Intel app");
+  assert.equal(intel.if, "steps.intel-check.outcome == 'success'");
+  assert.equal(intel["continue-on-error"], true);
+  assert.equal(intel.env.ARDIA_ARCH, "x86_64");
+  assert.equal(jobs["gpui-smoke"].env.GPUI_SMOKE_SCOPE, "carryover");
+  assert.equal(jobs["gpui-update-smoke"].env.GPUI_SMOKE_SCOPE, "updates");
+  assert.ok(jobs["gpui-update-smoke"].needs.includes("sign"));
+});
+
+test("reusing main checks requires both typecheck and all successful repository shards", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "release-coverage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, "output");
+  const script = jobs.checks.steps[0].run;
+  const names = ["typecheck and tests", ...[1, 2, 3].map((n) => "repository, vouch and stale tests (" + n + "/3)")];
+  for (const omit of [...names, "", "outage"]) {
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-c", 'gh() { if [[ "$JOBS" == outage ]]; then return 1; elif [[ "$2" == *checks.yml* ]]; then echo 123; else printf "%s\\n" "$JOBS"; fi; }\n' + script], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "test/test", GITHUB_SHA: "test", JOBS: omit === "outage" ? omit : names.filter((name) => name !== omit).join("\n") },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, "utf8").includes("covered=true"), !omit, omit);
+  }
 });

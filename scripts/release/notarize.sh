@@ -32,7 +32,7 @@ submit() {
 
 case "$target" in
   *.app)
-    ditto -c -k --keepParent "$target" "$logs/notarize.zip"
+    if [ "${3:-}" != --prepared ]; then ditto -c -k --keepParent "$target" "$logs/notarize.zip"; fi
     submit "$logs/notarize.zip"
     rm "$logs/notarize.zip"
     ;;

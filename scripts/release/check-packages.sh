@@ -20,12 +20,21 @@ unzip -p "$zip" "$app_name/Contents/Info.plist" > "$plist" 2>/dev/null || fail "
 [ "$(plutil -extract CFBundleIdentifier raw "$plist" 2>/dev/null)" = com.ardia.browser ] || fail "$zip's app isn't com.ardia.browser"
 [ "$(plutil -extract CFBundleShortVersionString raw "$plist" 2>/dev/null)" = "$version" ] || fail "$zip's app isn't $version"
 rm -f "$plist"
+if [ "${REQUIRE_STAPLE:-0}" = 1 ]; then
+  unpacked="$(mktemp -d)"
+  ditto -x -k "$zip" "$unpacked" && xcrun stapler validate "$unpacked/$app_name" || fail "$zip lacks a stapled app"
+  rm -rf "$unpacked"
+fi
 if [ "$mode" = --zip-only ]; then
   [ "$status" = 0 ] && echo "packages ok: $zip holds $app_name (com.ardia.browser $version)"
   exit "$status"
 fi
 mnt="$(mktemp -d)"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null 2>&1 || fail "can't mount $dmg"
+if [ "${REQUIRE_STAPLE:-0}" = 1 ]; then
+  xcrun stapler validate "$dmg" || fail "$dmg lacks its ticket"
+  xcrun stapler validate "$mnt/$app_name" || fail "$dmg lacks a stapled app"
+fi
 shown="$(ls "$mnt" | sort | tr '\n' ' ')"
 [ "$shown" = "Applications Ardia.app " ] || fail "$dmg shows '$shown', not exactly Ardia.app and Applications"
 [ "$(plutil -extract CFBundleShortVersionString raw "$mnt/Ardia.app/Contents/Info.plist" 2>/dev/null)" = "$version" ] || fail "$dmg's Ardia.app isn't $version"

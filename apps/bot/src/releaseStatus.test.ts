@@ -248,7 +248,8 @@ test("macOS release edits one message through queued, stages, 60% bar, and Relea
     { name: "checks", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
     { name: "sign", status: "completed", conclusion: "success" },
-    { name: "gpui-smoke", status: "in_progress", conclusion: null },
+    { name: "gpui-smoke", status: "completed", conclusion: "success" },
+    { name: "gpui-update-smoke", status: "in_progress", conclusion: null },
     { name: "publish", status: "queued", conclusion: null },
   ];
 
@@ -362,7 +363,7 @@ test("Android and iOS platforms show allowlisted stages and exact terminal label
           status: "in_progress",
           conclusion: null,
           steps: [
-            { name: "Commit, version and tag", status: "completed", conclusion: "success" },
+            { name: "Commit, version and tag (above every published android-v tag)", status: "completed", conclusion: "success" },
             { name: "The Android SDK parts the build pins", status: "in_progress", conclusion: null },
             { name: "Build the release APK (lab off, sync not offered)", status: "queued", conclusion: null },
           ],
@@ -707,7 +708,7 @@ test("zero-leak invariant strips all sensitive GitHub fields, URLs, SHAs, runner
           conclusion: null,
           runner_name: "blacksmith-12vcpu-macos-27-internal-42",
           steps: [
-            { name: "Commit, version and tag", status: "completed", conclusion: "success" },
+            { name: "Commit, version and tag (above every published android-v tag)", status: "completed", conclusion: "success" },
             { name: "Attach to a draft prerelease (never published here)", status: "in_progress", conclusion: null },
           ],
         },
@@ -1623,7 +1624,7 @@ test("a failed release keeps its last measured progress when jobs are unavailabl
         conclusion: null,
         run_attempt: 1,
         steps: [
-          { name: "Commit, version and tag", status: "completed", conclusion: "success" },
+          { name: "Commit, version and tag (above every published android-v tag)", status: "completed", conclusion: "success" },
           { name: "Build the release APK (lab off, sync not offered)", status: "completed", conclusion: "success" },
           { name: "Sign with the release key", status: "completed", conclusion: "success" },
           { name: "Check the signed APK", status: "completed", conclusion: "success" },
@@ -1763,7 +1764,7 @@ test("failed Android and iOS runs render Release paused when jobs return 503 and
               status: "completed",
               conclusion: "failure",
               steps: [
-                { name: "Commit, version and tag", status: "completed", conclusion: "success" },
+                { name: "Commit, version and tag (above every published android-v tag)", status: "completed", conclusion: "success" },
                 { name: "Build the release APK (lab off, sync not offered)", status: "completed", conclusion: "success" },
               ],
             },

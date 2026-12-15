@@ -2,7 +2,6 @@ use image::RgbaImage;
 
 pub const MAX_SOURCE_SIDE: u32 = 4096;
 pub const OVER_BUDGET: &str = "image_decode_over_budget";
-const MAX_ANIMATED_WEBP_PIXELS: u64 = 256 * 256;
 
 pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {
     if bytes.is_empty() || max_side == 0 {
@@ -32,14 +31,6 @@ fn through_crate(bytes: &[u8], max_side: u32, allowed: &[image::ImageFormat]) ->
         .into_dimensions()
         .ok()?;
     if !fits_source(width, height) {
-        return over_budget();
-    }
-    if reader.format() == Some(image::ImageFormat::WebP)
-        && image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))
-            .ok()
-            .is_some_and(|webp| webp.has_animation())
-        && u64::from(width) * u64::from(height) > MAX_ANIMATED_WEBP_PIXELS
-    {
         return over_budget();
     }
     let mut reader = reader;
@@ -274,11 +265,10 @@ mod platform {
 mod platform {
     use image::RgbaImage;
 
-    const DECODED: [image::ImageFormat; 4] = [
+    const DECODED: [image::ImageFormat; 3] = [
         image::ImageFormat::Png,
         image::ImageFormat::Jpeg,
         image::ImageFormat::Gif,
-        image::ImageFormat::WebP,
     ];
 
     pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {
@@ -316,94 +306,6 @@ mod tests {
         assert_eq!(jpeg.dimensions(), (32, 32));
         let bmp = thumbnail(&encoded(100, 50, image::ImageFormat::Bmp), 20).expect("decoded");
         assert_eq!(bmp.dimensions(), (20, 10));
-        let webp = thumbnail(&encoded(1000, 250, image::ImageFormat::WebP), 64).expect("decoded");
-        assert_eq!(webp.width().max(webp.height()), 64);
-        let small_webp =
-            thumbnail(&encoded(24, 12, image::ImageFormat::WebP), 64).expect("decoded");
-        assert_eq!(small_webp.dimensions(), (24, 12));
-        assert_eq!(small_webp.get_pixel(3, 3).0[3], 255);
-    }
-
-    #[test]
-    fn webp_decodes_and_enforces_limits_through_image_crate() {
-        let allowed = [image::ImageFormat::WebP];
-        let small = through_crate(&encoded(24, 12, image::ImageFormat::WebP), 64, &allowed)
-            .expect("small webp decoded");
-        assert_eq!(small.dimensions(), (24, 12));
-        assert_eq!(small.get_pixel(3, 3).0[3], 255);
-        let wide = through_crate(&encoded(1000, 250, image::ImageFormat::WebP), 64, &allowed)
-            .expect("wide webp resized");
-        assert_eq!(wide.dimensions(), (64, 16));
-        let huge = encoded(MAX_SOURCE_SIDE + 1, 1, image::ImageFormat::WebP);
-        assert!(through_crate(&huge, 64, &allowed).is_none());
-        assert!(thumbnail(&huge, 64).is_none());
-        let valid = encoded(64, 64, image::ImageFormat::WebP);
-        assert!(through_crate(&valid[..valid.len().min(20)], 64, &allowed).is_none());
-        assert!(
-            through_crate(
-                b"RIFF\x10\x00\x00\x00WEBPVP8 \x00\x00\x00\x00",
-                64,
-                &allowed
-            )
-            .is_none()
-        );
-        assert!(thumbnail(b"RIFF\x10\x00\x00\x00WEBPVP8 \x00\x00\x00\x00", 64).is_none());
-        let small_anim = animated_webp(16, 16);
-        let decoded_anim =
-            through_crate(&small_anim, 64, &allowed).expect("small animated webp decoded");
-        assert_eq!(decoded_anim.dimensions(), (16, 16));
-        let large_anim = animated_webp(512, 512);
-        assert!(through_crate(&large_anim, 64, &allowed).is_none());
-    }
-
-    fn animated_webp(width: u32, height: u32) -> Vec<u8> {
-        let frame = encoded(width, height, image::ImageFormat::WebP);
-        let payload = &frame[12..];
-        let mut anmf = Vec::with_capacity(16 + payload.len());
-        anmf.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
-        let w = width - 1;
-        let h = height - 1;
-        anmf.extend_from_slice(&[
-            (w & 0xff) as u8,
-            ((w >> 8) & 0xff) as u8,
-            ((w >> 16) & 0xff) as u8,
-        ]);
-        anmf.extend_from_slice(&[
-            (h & 0xff) as u8,
-            ((h >> 8) & 0xff) as u8,
-            ((h >> 16) & 0xff) as u8,
-        ]);
-        anmf.extend_from_slice(&[100, 0, 0, 0]);
-        anmf.extend_from_slice(payload);
-        let mut body = Vec::new();
-        body.extend_from_slice(b"WEBP");
-        body.extend_from_slice(b"VP8X");
-        body.extend_from_slice(&10u32.to_le_bytes());
-        body.extend_from_slice(&[0x02, 0, 0, 0]);
-        body.extend_from_slice(&[
-            (w & 0xff) as u8,
-            ((w >> 8) & 0xff) as u8,
-            ((w >> 16) & 0xff) as u8,
-        ]);
-        body.extend_from_slice(&[
-            (h & 0xff) as u8,
-            ((h >> 8) & 0xff) as u8,
-            ((h >> 16) & 0xff) as u8,
-        ]);
-        body.extend_from_slice(b"ANIM");
-        body.extend_from_slice(&6u32.to_le_bytes());
-        body.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(b"ANMF");
-        body.extend_from_slice(&(anmf.len() as u32).to_le_bytes());
-        body.extend_from_slice(&anmf);
-        if anmf.len() % 2 == 1 {
-            body.push(0);
-        }
-        let mut riff = Vec::with_capacity(8 + body.len());
-        riff.extend_from_slice(b"RIFF");
-        riff.extend_from_slice(&(body.len() as u32).to_le_bytes());
-        riff.extend_from_slice(&body);
-        riff
     }
 
     #[test]

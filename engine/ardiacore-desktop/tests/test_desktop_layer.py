@@ -2355,6 +2355,21 @@ struct SkBitmap {
   }
 };
 
+namespace skia {
+int g_resize_calls = 0;
+int g_last_resize_w = 0;
+int g_last_resize_h = 0;
+struct ImageOperations {
+  enum ResizeMethod { RESIZE_BEST };
+  static SkBitmap Resize(const SkBitmap&, ResizeMethod, int w, int h) {
+    ++g_resize_calls;
+    g_last_resize_w = w;
+    g_last_resize_h = h;
+    return SkBitmap::Valid(w, h);
+  }
+};
+}
+
 namespace gfx {
 struct Size {};
 class Image {
@@ -2479,6 +2494,7 @@ int main() {
     base::DictValue out;
     g_decode_calls = 0;
     gfx::g_png_encode_calls = 0;
+    skia::g_resize_calls = 0;
     const std::vector<uint8_t> fake_png{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x01};
     gfx::g_next_png = fake_png;
 
@@ -2500,9 +2516,41 @@ int main() {
     base::FlushWorkerTasks();
     assert(replies == 1);
     assert(gfx::g_png_encode_calls == 1);
+    assert(skia::g_resize_calls == 1);
+    assert(skia::g_last_resize_w == 512 && skia::g_last_resize_h == 288);
     assert(out.FindBool("bytes") == true);
     assert(*out.FindString("data") == base::Base64Encode(fake_png));
     assert(*out.FindString("data") != base::Base64Encode(kAvifBody));
+    base::FlushDeferredDeletes();
+    assert(g_live_decoders == 0 && g_live_observers == 0);
+  }
+
+  {
+    Profile profile;
+    bool shutting_down = false;
+    int replies = 0;
+    base::DictValue out;
+    g_decode_calls = 0;
+    gfx::g_png_encode_calls = 0;
+    skia::g_resize_calls = 0;
+    const std::vector<uint8_t> fake_png{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x02};
+    gfx::g_next_png = fake_png;
+
+    start(profile, 64, &shutting_down, &replies, &out);
+    network::g_active_loader->Deliver(kWebpBody, "image/webp");
+    assert(replies == 0);
+    assert(g_decode_calls == 1);
+    assert(g_last_decoded_input == kWebpBody);
+    auto handle = ImageDecoderImpl::PendingDecodes().back();
+    ImageDecoderImpl::PendingDecodes().clear();
+    handle.Complete(gfx::Image(SkBitmap::Valid(256, 256), false));
+    assert(replies == 0);
+    base::FlushWorkerTasks();
+    assert(replies == 1);
+    assert(gfx::g_png_encode_calls == 1);
+    assert(skia::g_resize_calls == 0);
+    assert(out.FindBool("bytes") == true);
+    assert(*out.FindString("data") == base::Base64Encode(fake_png));
     base::FlushDeferredDeletes();
     assert(g_live_decoders == 0 && g_live_observers == 0);
   }
@@ -2678,7 +2726,6 @@ int main() {
     const std::vector<std::pair<std::string, std::string>> passthrough{
         {kPngBody, "image/png"},
         {kJpegBody, "image/jpeg"},
-        {kWebpBody, "image/webp"},
         {kSvgBody, "image/svg+xml"},
     };
     for (const auto& [body, mime] : passthrough) {
@@ -2715,9 +2762,9 @@ int main() {
             san_binary = pathlib.Path(scratch, 'icon_fetch_test_san')
             san_built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', *sanitize, str(unit),
                                         '-o', str(san_binary)], capture_output=True, text=True, timeout=120)
-            if san_built.returncode == 0:
-                san_ran = subprocess.run([str(san_binary)], capture_output=True, text=True, timeout=60)
-                self.assertEqual(san_ran.returncode, 0, san_ran.stderr)
+            self.assertEqual(san_built.returncode, 0, san_built.stderr)
+            san_ran = subprocess.run([str(san_binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(san_ran.returncode, 0, san_ran.stderr)
 
 
 MEDIA_POLICY_PROGRAM = r"""

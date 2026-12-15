@@ -53,6 +53,7 @@
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
+#include "skia/ext/image_operations.h"
 #include "third_party/blink/public/common/mime_util/mime_util.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/codec/png_codec.h"
@@ -993,7 +994,7 @@ class DesktopIconFetch : public ProfileObserver {
       Finish(NoIconDict());
       return;
     }
-    if (IsAvif(*body)) {
+    if (NeedsTranscode(*body)) {
       decoder_.DecodeImage(
           *body, gfx::Size(), nullptr,
           base::BindOnce(&DesktopIconFetch::OnDecoded, base::Unretained(this)));
@@ -1005,10 +1006,36 @@ class DesktopIconFetch : public ProfileObserver {
     Finish(std::move(result));
   }
 
-  static base::DictValue EncodeDecodedAvifBitmap(SkBitmap bitmap,
-                                                 size_t max_bytes) {
+  static bool NeedsTranscode(std::string_view body) {
+    if (IsAvif(body)) {
+      return true;
+    }
+    return body.size() >= 12 && body.starts_with("RIFF") &&
+           body.substr(8, 4) == "WEBP";
+  }
+
+  static base::DictValue EncodeDecodedBitmap(SkBitmap bitmap,
+                                             size_t max_bytes) {
+    constexpr int kMaxTranscodedIconSide = 512;
+    SkBitmap target = std::move(bitmap);
+    if (target.width() > kMaxTranscodedIconSide ||
+        target.height() > kMaxTranscodedIconSide) {
+      const double scale =
+          static_cast<double>(kMaxTranscodedIconSide) /
+          static_cast<double>(std::max(target.width(), target.height()));
+      const int scaled_width = std::max(
+          1, static_cast<int>(std::lround(target.width() * scale)));
+      const int scaled_height = std::max(
+          1, static_cast<int>(std::lround(target.height() * scale)));
+      target = skia::ImageOperations::Resize(
+          target, skia::ImageOperations::RESIZE_BEST, scaled_width,
+          scaled_height);
+      if (target.isNull() || target.empty() || target.drawsNothing()) {
+        return NoIconDict();
+      }
+    }
     const std::optional<std::vector<uint8_t>> png =
-        gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, false);
+        gfx::PNGCodec::EncodeBGRASkBitmap(target, false);
     if (!png || png->empty() || png->size() > max_bytes) {
       return NoIconDict();
     }
@@ -1034,7 +1061,7 @@ class DesktopIconFetch : public ProfileObserver {
     bitmap.setImmutable();
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, {base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&DesktopIconFetch::EncodeDecodedAvifBitmap,
+        base::BindOnce(&DesktopIconFetch::EncodeDecodedBitmap,
                        std::move(bitmap), max_bytes_),
         base::BindOnce(&DesktopIconFetch::OnEncoded,
                        weak_factory_.GetWeakPtr()));

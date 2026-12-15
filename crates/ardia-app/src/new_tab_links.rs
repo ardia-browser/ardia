@@ -32,6 +32,18 @@ impl AppCoordinator {
     pub(crate) fn forget_stray_rewrite(&self, tab: EngineTabId) {
         self.with_stray_rewrites(|rewrites| rewrites.remove(&tab));
     }
+
+    pub(crate) fn mark_opened_by_page(&self, tab: &TabId, by_page: bool) {
+        if by_page {
+            self.dispatch_quietly(Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    opened_by_page: Some(true),
+                    ..PageUpdate::default()
+                },
+            });
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

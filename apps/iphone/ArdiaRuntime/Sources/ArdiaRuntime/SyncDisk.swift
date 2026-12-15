@@ -42,11 +42,6 @@ nonisolated struct SyncDisk: Sendable {
   }
 
   @concurrent
-  func save(_ pairing: SyncPairing) async {
-    try? pairingStore.save(pairing)
-  }
-
-  @concurrent
   func resolveFolder(_ pairing: SyncPairing) async -> ResolvedFolder? {
     var stale = false
     guard let url = try? URL(resolvingBookmarkData: pairing.folderBookmark, options: [.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale) else {
@@ -62,7 +57,6 @@ nonisolated struct SyncDisk: Sendable {
     if updated.folderIdentity.isEmpty {
       updated.folderIdentity = LegacySyncPairing.expoIdentity(scope: url, subfolder: pairing.folderSubfolder)
     }
-    if updated != pairing { try? pairingStore.save(updated) }
     return ResolvedFolder(url: url, pairing: updated)
   }
 

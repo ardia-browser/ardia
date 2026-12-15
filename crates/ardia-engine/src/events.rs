@@ -46,6 +46,9 @@ pub enum EngineEvent {
         tab: Option<EngineTabId>,
         prompt: ExtensionInstallPrompt,
     },
+    ExtensionInstallDismissed {
+        request_id: String,
+    },
     ExtensionInstallFailed {
         tab: Option<EngineTabId>,
         message: String,
@@ -560,6 +563,7 @@ impl EngineEvent {
             PermissionRequested { .. }
                 | PermissionDismissed { .. }
                 | ExtensionInstallPrompt { .. }
+                | ExtensionInstallDismissed { .. }
                 | ExternalAppRequest { .. }
                 | DeviceChooser { .. }
                 | CastDialog { .. }
@@ -717,6 +721,9 @@ impl OpenPrompts {
         match event {
             PermissionDismissed { request_id } => {
                 self.settle(&PromptKey::Permission(request_id.clone()));
+            }
+            ExtensionInstallDismissed { request_id } => {
+                self.settle(&PromptKey::ExtensionInstall(request_id.clone()));
             }
             DeviceChooser { chooser, .. } if !chooser.open => {
                 self.settle(&PromptKey::DeviceChooser(chooser.id));

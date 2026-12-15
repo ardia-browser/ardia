@@ -222,10 +222,11 @@ impl AppCoordinator {
         ) else {
             return Err("the page isn't open in the engine".into());
         };
-        engine
-            .execute_chrome_command(engine_window, command, engine_profile)
-            .map_err(|e| e.to_string())
-            .map(|_| CommandOutcome::Ran)
+        match engine.execute_chrome_command(engine_window, command, engine_profile) {
+            Ok(true) => Ok(CommandOutcome::Ran),
+            Ok(false) => Err("the window can't do that right now".into()),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     fn toggle_setting(&self, key: &str) -> Result<CommandOutcome, String> {
@@ -2167,6 +2168,17 @@ mod tests {
             bounced.is_empty(),
             "app commands sent back to the window, which would loop: {bounced:?}"
         );
+    }
+
+    #[test]
+    fn chrome_command_reports_false_engine_result_as_not_run() {
+        let app = routed_app();
+        let window = app.focused_window();
+        assert_eq!(
+            app.chrome_command(window.clone(), IDC_TASK_MANAGER),
+            Ok(CommandOutcome::Ran)
+        );
+        assert!(app.chrome_command(window, 0).is_err());
     }
 
     #[cfg(target_os = "macos")]

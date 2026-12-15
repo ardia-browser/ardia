@@ -66,11 +66,106 @@ bool IsAvif(std::string_view body) {
   return false;
 }
 
+bool IsSvgSpace(char c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f';
+}
+
+char AsciiLower(char c) {
+  return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+bool StartsWithAsciiIgnoreCase(std::string_view text, std::string_view prefix) {
+  if (text.size() < prefix.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < prefix.size(); ++i) {
+    if (AsciiLower(text[i]) != AsciiLower(prefix[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool SkipSvgDoctype(std::string_view body, size_t* pos) {
+  size_t i = *pos + 9;
+  char quote = '\0';
+  int brackets = 0;
+  for (; i < body.size(); ++i) {
+    const char c = body[i];
+    if (quote != '\0') {
+      if (c == quote) {
+        quote = '\0';
+      }
+      continue;
+    }
+    if (c == '\'' || c == '"') {
+      quote = c;
+    } else if (c == '[') {
+      ++brackets;
+    } else if (c == ']' && brackets > 0) {
+      --brackets;
+    } else if (c == '>' && brackets == 0) {
+      *pos = i + 1;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool IsSvg(std::string_view body) {
+  size_t pos = 0;
+  if (body.size() >= 3 && body.starts_with("\xEF\xBB\xBF")) {
+    pos = 3;
+  }
+  while (pos < body.size()) {
+    while (pos < body.size() && IsSvgSpace(body[pos])) {
+      ++pos;
+    }
+    const std::string_view rest = body.substr(pos);
+    if (rest.starts_with("<!--")) {
+      const size_t end = body.find("-->", pos + 4);
+      if (end == std::string_view::npos) {
+        return false;
+      }
+      pos = end + 3;
+      continue;
+    }
+    if (rest.starts_with("<?")) {
+      const size_t end = body.find("?>", pos + 2);
+      if (end == std::string_view::npos) {
+        return false;
+      }
+      pos = end + 2;
+      continue;
+    }
+    if (StartsWithAsciiIgnoreCase(rest, "<!doctype") && rest.size() > 9 &&
+        (IsSvgSpace(rest[9]) || rest[9] == '[' || rest[9] == '>')) {
+      if (!SkipSvgDoctype(body, &pos)) {
+        return false;
+      }
+      continue;
+    }
+    break;
+  }
+  const std::string_view rest = body.substr(pos);
+  if (!StartsWithAsciiIgnoreCase(rest, "<svg") || rest.size() < 5) {
+    return false;
+  }
+  const char boundary = rest[4];
+  if (boundary == '>') {
+    return true;
+  }
+  if (boundary == '/') {
+    return rest.size() >= 6 && rest[5] == '>';
+  }
+  return IsSvgSpace(boundary) && rest.find('>', 5) != std::string_view::npos;
+}
+
 bool IsIconBody(std::string_view body, const std::string& mime_type) {
   if (body.empty()) {
     return false;
   }
-  if (mime_type == "image/svg+xml") {
+  if (mime_type == "image/svg+xml" && IsSvg(body)) {
     return true;
   }
   if (IsAvif(body)) {

@@ -56,6 +56,29 @@ void HostCall(const char* verb,
                     std::move(done));
 }
 
+std::optional<std::string> CanonicalProfileNameFromPath(
+    const base::FilePath& as_path) {
+  if (!as_path.IsAbsolute()) {
+    return std::nullopt;
+  }
+  const std::string base_name = as_path.BaseName().AsUTF8Unsafe();
+  if (base_name == "Default") {
+    return NameOfProfilePath(as_path);
+  }
+  if (!base_name.starts_with("Ardia ")) {
+    return std::nullopt;
+  }
+  const std::string decoded = NameOfProfilePath(as_path);
+  if (decoded.empty()) {
+    return std::nullopt;
+  }
+  const ProfileName canonical = ParseProfileName(decoded);
+  if (canonical.off_the_record || canonical.directory != base_name) {
+    return std::nullopt;
+  }
+  return decoded;
+}
+
 void EngineCall(const char* name,
                 const char* profile_name,
                 const char* args_json,
@@ -71,12 +94,9 @@ void EngineCall(const char* name,
   std::string profile = profile_name ? profile_name : "";
   if (profile.find('\\') != std::string::npos ||
       profile.find('/') != std::string::npos) {
-    const base::FilePath as_path = base::FilePath::FromUTF8Unsafe(profile);
-    if (as_path.IsAbsolute()) {
-      const std::string base_name = as_path.BaseName().AsUTF8Unsafe();
-      if (base_name == "Default" || base_name.starts_with("Ardia ")) {
-        profile = NameOfProfilePath(as_path);
-      }
+    if (std::optional<std::string> normalized = CanonicalProfileNameFromPath(
+            base::FilePath::FromUTF8Unsafe(profile))) {
+      profile = std::move(*normalized);
     }
   }
   WithProfile(

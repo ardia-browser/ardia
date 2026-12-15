@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use ardia_app::little_handoff::{CLOSE_RETURN_SECONDS, Closed, Returns};
+use ardia_app::meadow::COVER_LEVEL;
 use ardia_app::shell::{FLOATING_WINDOW_LEVEL, ShownWindow, floats_over_the_app};
 use ardia_app::window_frames::{aux_frame_key, aux_keeps_saved_size, records_last_frame};
 use ardia_app::window_roles::{STANDARD_SUBROLE, WindowRole, browser_role, utility_role};
@@ -12,7 +13,7 @@ use proptest::prelude::*;
 
 const NORMAL_WINDOW_LEVEL: isize = 0;
 const PROMOTED_UTILITY_LEVEL: isize = FLOATING_WINDOW_LEVEL + 1;
-const INTRO_COVER_LEVEL: isize = 101;
+const INTRO_COVER_LEVEL: isize = COVER_LEVEL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OverlayKind {
@@ -36,22 +37,52 @@ enum FocusedWindow {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Visibility {
+    Visible,
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opacity {
+    Opaque,
+    Transparent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Occlusion {
+    Clear,
+    Covered,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Placement {
+    BelowGpui,
+    AboveGpui,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HitRouting {
+    NativeView,
+    DeferToGpui,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NativeViewState {
-    visible: bool,
-    opaque: bool,
-    covered: bool,
-    promoted_above_gpui: bool,
-    defers_hit_to_gpui: bool,
+    visibility: Visibility,
+    opacity: Opacity,
+    occlusion: Occlusion,
+    placement: Placement,
+    hit_routing: HitRouting,
 }
 
 impl Default for NativeViewState {
     fn default() -> Self {
         Self {
-            visible: true,
-            opaque: true,
-            covered: false,
-            promoted_above_gpui: false,
-            defers_hit_to_gpui: true,
+            visibility: Visibility::Visible,
+            opacity: Opacity::Opaque,
+            occlusion: Occlusion::Clear,
+            placement: Placement::BelowGpui,
+            hit_routing: HitRouting::DeferToGpui,
         }
     }
 }
@@ -108,6 +139,17 @@ impl BrowserWindow {
             child: false,
             level: self.level,
         }
+    }
+
+    fn show_little_ardia(&mut self) {
+        self.visible = true;
+        self.floating = true;
+        self.level = FLOATING_WINDOW_LEVEL;
+        self.native_view.visibility = if self.viewport_attached {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
     }
 }
 
@@ -397,9 +439,7 @@ impl WindowStackModel {
                     .values_mut()
                     .find(|w| w.kind == WindowKind::LittleArdia)
                 {
-                    existing.visible = true;
-                    existing.floating = true;
-                    existing.level = FLOATING_WINDOW_LEVEL;
+                    existing.show_little_ardia();
                     let id = existing.id;
                     self.sync_utility_levels();
                     if self.app_active {
@@ -424,9 +464,9 @@ impl WindowStackModel {
                 for window in self.browser_windows.values_mut() {
                     if window.kind == WindowKind::LittleArdia {
                         window.visible = false;
-                        window.native_view.visible = false;
-                        window.native_view.promoted_above_gpui = false;
-                        window.native_view.defers_hit_to_gpui = true;
+                        window.native_view.visibility = Visibility::Hidden;
+                        window.native_view.placement = Placement::BelowGpui;
+                        window.native_view.hit_routing = HitRouting::DeferToGpui;
                         window.overlay_open = None;
                         window.deferred_page_focus = None;
                         if window.viewport_attached {
@@ -463,10 +503,7 @@ impl WindowStackModel {
                     .values_mut()
                     .find(|w| w.kind == WindowKind::LittleArdia)
                 {
-                    little.visible = true;
-                    little.floating = true;
-                    little.level = FLOATING_WINDOW_LEVEL;
-                    little.native_view.visible = little.viewport_attached;
+                    little.show_little_ardia();
                     let id = little.id;
                     self.sync_utility_levels();
                     if self.app_active {
@@ -505,9 +542,9 @@ impl WindowStackModel {
                     && window.visible
                 {
                     window.overlay_open = Some(overlay);
-                    window.native_view.covered = true;
-                    window.native_view.promoted_above_gpui = false;
-                    window.native_view.defers_hit_to_gpui = true;
+                    window.native_view.occlusion = Occlusion::Covered;
+                    window.native_view.placement = Placement::BelowGpui;
+                    window.native_view.hit_routing = HitRouting::DeferToGpui;
                     window.focus_owner = WindowFocusOwner::Overlay(overlay);
                 }
             }
@@ -517,7 +554,7 @@ impl WindowStackModel {
                     && window.overlay_open.is_some()
                 {
                     window.overlay_open = None;
-                    window.native_view.covered = false;
+                    window.native_view.occlusion = Occlusion::Clear;
                     let target = window
                         .deferred_page_focus
                         .take()
@@ -546,15 +583,23 @@ impl WindowStackModel {
                         }
                     }
                     let obstructed = covered || window.overlay_open.is_some();
-                    window.native_view.visible = true;
-                    window.native_view.opaque = opaque;
-                    window.native_view.covered = obstructed;
-                    if opaque && !obstructed {
-                        window.native_view.promoted_above_gpui = true;
-                        window.native_view.defers_hit_to_gpui = false;
+                    window.native_view.visibility = Visibility::Visible;
+                    window.native_view.opacity = if opaque {
+                        Opacity::Opaque
                     } else {
-                        window.native_view.promoted_above_gpui = false;
-                        window.native_view.defers_hit_to_gpui = true;
+                        Opacity::Transparent
+                    };
+                    window.native_view.occlusion = if obstructed {
+                        Occlusion::Covered
+                    } else {
+                        Occlusion::Clear
+                    };
+                    if opaque && !obstructed {
+                        window.native_view.placement = Placement::AboveGpui;
+                        window.native_view.hit_routing = HitRouting::NativeView;
+                    } else {
+                        window.native_view.placement = Placement::BelowGpui;
+                        window.native_view.hit_routing = HitRouting::DeferToGpui;
                     }
                 }
             }
@@ -562,8 +607,8 @@ impl WindowStackModel {
                 if let Some(id) = self.pick_browser_id(window_idx)
                     && let Some(window) = self.browser_windows.get_mut(&id)
                 {
-                    window.native_view.promoted_above_gpui = false;
-                    window.native_view.defers_hit_to_gpui = true;
+                    window.native_view.placement = Placement::BelowGpui;
+                    window.native_view.hit_routing = HitRouting::DeferToGpui;
                 }
             }
             Op::SwitchTab {
@@ -631,9 +676,9 @@ impl WindowStackModel {
                     && let Some(window) = self.browser_windows.get_mut(&id)
                 {
                     window.viewport_attached = false;
-                    window.native_view.visible = false;
-                    window.native_view.promoted_above_gpui = false;
-                    window.native_view.defers_hit_to_gpui = true;
+                    window.native_view.visibility = Visibility::Hidden;
+                    window.native_view.placement = Placement::BelowGpui;
+                    window.native_view.hit_routing = HitRouting::DeferToGpui;
                     if matches!(window.focus_owner, WindowFocusOwner::Page(_)) {
                         window.focus_owner = WindowFocusOwner::ChromeWindowRoot;
                     }
@@ -754,17 +799,37 @@ impl WindowStackModel {
             }
 
             let nv = window.native_view;
-            let unobstructed = nv.visible && !nv.covered && window.overlay_open.is_none();
-            if nv.promoted_above_gpui && nv.defers_hit_to_gpui && unobstructed {
+            let expected_visibility = if window.visible && window.viewport_attached {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+            if nv.visibility != expected_visibility {
+                return Err(format!(
+                    "native view visibility mismatch on window {}: got {:?}, expected {:?} (window.visible={}, viewport_attached={})",
+                    window.id,
+                    nv.visibility,
+                    expected_visibility,
+                    window.visible,
+                    window.viewport_attached
+                ));
+            }
+            let unobstructed = nv.visibility == Visibility::Visible
+                && nv.occlusion == Occlusion::Clear
+                && window.overlay_open.is_none();
+            if nv.placement == Placement::AboveGpui
+                && nv.hit_routing == HitRouting::DeferToGpui
+                && unobstructed
+            {
                 return Err(format!(
                     "hitTest Z-order cycle on window {}: promoted native view defers hits back to GPUIView while visible and unobstructed",
                     window.id
                 ));
             }
-            if nv.promoted_above_gpui
-                && (!nv.visible
-                    || !nv.opaque
-                    || nv.covered
+            if nv.placement == Placement::AboveGpui
+                && (nv.visibility != Visibility::Visible
+                    || nv.opacity != Opacity::Opaque
+                    || nv.occlusion != Occlusion::Clear
                     || window.overlay_open.is_some()
                     || !window.viewport_attached
                     || !window.visible)
@@ -818,6 +883,14 @@ impl WindowStackModel {
                         return Err(format!(
                             "window {} kept stale deferred_page_focus {:?} after overlay closed",
                             window.id, window.deferred_page_focus
+                        ));
+                    }
+                    if window.viewport_attached
+                        && window.focus_owner == WindowFocusOwner::ChromeWindowRoot
+                    {
+                        return Err(format!(
+                            "window {} focus owner ChromeWindowRoot diverged from expected Page({}) while viewport is attached and no overlay is open",
+                            window.id, window.active_tab
                         ));
                     }
                 }
@@ -1128,6 +1201,18 @@ proptest! {
         prop_assert!(model.pending_mutations.is_empty());
         prop_assert_eq!(&model.flushed_log, &queued_ops);
         prop_assert!(model.check_invariants().is_ok());
+
+        let mut direct = WindowStackModel::new();
+        for &op in &queued_ops {
+            direct.step(op);
+        }
+        prop_assert_eq!(model.live_mutation_revision, direct.live_mutation_revision);
+        prop_assert!(model.live_mutation_revision >= frozen_rev + queued_ops.len() as u64);
+        prop_assert_eq!(model.next_window_id, direct.next_window_id);
+        prop_assert_eq!(model.next_tab_id, direct.next_tab_id);
+        prop_assert_eq!(model.browser_windows, direct.browser_windows);
+        prop_assert_eq!(model.utilities, direct.utilities);
+        prop_assert_eq!(model.focused_window, direct.focused_window);
     }
 }
 
@@ -1211,7 +1296,7 @@ fn negative_sanity_catches_hittest_z_order_cycle_and_covered_promotion() {
         .values_mut()
         .next()
         .expect("main window");
-    window.native_view.defers_hit_to_gpui = true;
+    window.native_view.hit_routing = HitRouting::DeferToGpui;
     let err = model
         .check_invariants()
         .expect_err("must reject promoted view deferring hits back to GPUIView");
@@ -1228,8 +1313,8 @@ fn negative_sanity_catches_hittest_z_order_cycle_and_covered_promotion() {
         .values_mut()
         .next()
         .expect("main window");
-    window.native_view.promoted_above_gpui = true;
-    window.native_view.defers_hit_to_gpui = false;
+    window.native_view.placement = Placement::AboveGpui;
+    window.native_view.hit_routing = HitRouting::NativeView;
     let err = covered_model
         .check_invariants()
         .expect_err("must reject native view promoted above open popover");
@@ -1328,4 +1413,161 @@ fn negative_sanity_catches_focus_precedence_and_layout_reentrancy_violations() {
         .check_invariants()
         .expect_err("must reject live mutation during active layout pass");
     assert!(err.contains("layout re-entrancy violation"), "{err}");
+
+    let mut reopen_attached = WindowStackModel::new();
+    reopen_attached.step(Op::OpenLittleArdia);
+    reopen_attached.step(Op::HideLittleArdia);
+    reopen_attached.step(Op::OpenLittleArdia);
+    assert!(reopen_attached.check_invariants().is_ok());
+    let little_attached = reopen_attached
+        .browser_windows
+        .values()
+        .find(|w| w.kind == WindowKind::LittleArdia)
+        .expect("little ardia");
+    assert_eq!(little_attached.native_view.visibility, Visibility::Visible);
+
+    reopen_attached.step(Op::HideLittleArdia);
+    reopen_attached.step(Op::RestoreLittleArdia);
+    assert!(reopen_attached.check_invariants().is_ok());
+    let little_restored = reopen_attached
+        .browser_windows
+        .values_mut()
+        .find(|w| w.kind == WindowKind::LittleArdia)
+        .expect("little ardia");
+    assert_eq!(little_restored.native_view.visibility, Visibility::Visible);
+    little_restored.native_view.visibility = Visibility::Hidden;
+    let err = reopen_attached
+        .check_invariants()
+        .expect_err("must reject hidden native view on visible attached window");
+    assert!(err.contains("native view visibility mismatch"), "{err}");
+
+    let mut reopen_detached = WindowStackModel::new();
+    reopen_detached.step(Op::OpenLittleArdia);
+    reopen_detached.step(Op::DetachViewport { window_idx: 1 });
+    reopen_detached.step(Op::HideLittleArdia);
+    reopen_detached.step(Op::OpenLittleArdia);
+    assert!(reopen_detached.check_invariants().is_ok());
+    let little_detached = reopen_detached
+        .browser_windows
+        .values()
+        .find(|w| w.kind == WindowKind::LittleArdia)
+        .expect("little ardia");
+    assert_eq!(little_detached.native_view.visibility, Visibility::Hidden);
+    reopen_detached.step(Op::HideLittleArdia);
+    reopen_detached.step(Op::RestoreLittleArdia);
+    assert!(reopen_detached.check_invariants().is_ok());
+    let little_detached = reopen_detached
+        .browser_windows
+        .values()
+        .find(|w| w.kind == WindowKind::LittleArdia)
+        .expect("little ardia");
+    assert_eq!(little_detached.native_view.visibility, Visibility::Hidden);
+
+    let mut menu_focus = WindowStackModel::new();
+    let initial_tab = menu_focus
+        .browser_windows
+        .values()
+        .next()
+        .expect("main window")
+        .tabs[0];
+    let second_tab = menu_focus
+        .browser_windows
+        .values()
+        .next()
+        .expect("main window")
+        .tabs[1];
+    menu_focus.step(Op::OpenMenuOrPopover {
+        window_idx: 0,
+        overlay: OverlayKind::NativeMenu,
+    });
+    menu_focus.step(Op::SwitchTab {
+        window_idx: 0,
+        tab_idx: 1,
+        background: false,
+    });
+    let main = menu_focus
+        .browser_windows
+        .values()
+        .next()
+        .expect("main window");
+    assert_eq!(
+        main.focus_owner,
+        WindowFocusOwner::Overlay(OverlayKind::NativeMenu)
+    );
+    assert_eq!(main.deferred_page_focus, Some(second_tab));
+    assert!(menu_focus.check_invariants().is_ok());
+    menu_focus.step(Op::CloseMenuOrPopover { window_idx: 0 });
+    let main = menu_focus
+        .browser_windows
+        .values()
+        .next()
+        .expect("main window");
+    assert_eq!(main.deferred_page_focus, None);
+    assert_eq!(main.focus_owner, WindowFocusOwner::Page(second_tab));
+    assert!(menu_focus.check_invariants().is_ok());
+
+    let mut menu_detached = WindowStackModel::new();
+    menu_detached.step(Op::OpenMenuOrPopover {
+        window_idx: 0,
+        overlay: OverlayKind::NativeMenu,
+    });
+    menu_detached.step(Op::SwitchTab {
+        window_idx: 0,
+        tab_idx: 1,
+        background: false,
+    });
+    menu_detached.step(Op::DetachViewport { window_idx: 0 });
+    menu_detached.step(Op::CloseMenuOrPopover { window_idx: 0 });
+    let main = menu_detached
+        .browser_windows
+        .values()
+        .next()
+        .expect("main window");
+    assert_eq!(main.deferred_page_focus, None);
+    assert_eq!(main.focus_owner, WindowFocusOwner::ChromeWindowRoot);
+    assert!(menu_detached.check_invariants().is_ok());
+
+    let mut menu_no_switch = WindowStackModel::new();
+    menu_no_switch.step(Op::OpenMenuOrPopover {
+        window_idx: 0,
+        overlay: OverlayKind::NativeMenu,
+    });
+    menu_no_switch.step(Op::CloseMenuOrPopover { window_idx: 0 });
+    let main = menu_no_switch
+        .browser_windows
+        .values()
+        .next()
+        .expect("main window");
+    assert_eq!(main.focus_owner, WindowFocusOwner::Page(initial_tab));
+    assert!(menu_no_switch.check_invariants().is_ok());
+
+    let main_mut = menu_no_switch
+        .browser_windows
+        .values_mut()
+        .next()
+        .expect("main window");
+    main_mut.focus_owner = WindowFocusOwner::ChromeWindowRoot;
+    let err = menu_no_switch.check_invariants().expect_err(
+        "must reject ChromeWindowRoot focus when viewport is attached and no overlay is open",
+    );
+    assert!(err.contains("focus owner"), "{err}");
+
+    let mut nested_settings = WindowStackModel::new();
+    nested_settings.step(Op::BeginLayoutPass);
+    nested_settings.step(Op::BeginLayoutPass);
+    nested_settings.step(Op::OpenSettings);
+    nested_settings.step(Op::EndLayoutPass);
+    assert!(
+        !nested_settings
+            .utilities
+            .contains_key(&utility_slot_key(UtilityWindowKind::Settings))
+    );
+    nested_settings.step(Op::EndLayoutPass);
+    assert!(
+        nested_settings
+            .utilities
+            .contains_key(&utility_slot_key(UtilityWindowKind::Settings))
+    );
+    assert_eq!(nested_settings.flushed_log, vec![Op::OpenSettings]);
+    assert!(nested_settings.check_invariants().is_ok());
 }

@@ -3,7 +3,9 @@ set -euo pipefail
 
 usage="usage: scripts/release/cli-bootstrap-smoke.sh <Ardia.app> <version> <fixtures dir> [<earlier Ardia.app>]
 Launches hidden instances of <Ardia.app> on scratch data folders with scratch bin folders, fetching official plugins
-from <fixtures dir> (official-plugins.py fixtures: the pinned, SHA-256 checked release assets) instead of GitHub. A
+from <fixtures dir> (official-plugins.py fixtures: the pinned, SHA-256 checked release assets) instead of GitHub. The
+pin is the one the app was signed with (Info.plist ArdiaOfficialPlugins), else the bootstrap pin or the signed catalog at
+ARDIA_RELEASE_MARKETPLACE_URL. A
 fresh profile downloads nothing and gets no ardia until it installs Command Line. A profile whose plugins.json holds the
 approval the Install sheet records for the pinned copy (its plugin.json under the official-<sha256> identity) fetches
 it, checks its SHA-256 against the pin, links ardia from Ardia's copy without a quarantine flag, and with control on
@@ -25,7 +27,10 @@ root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 . "$root/scripts/lib/launchservices.sh"
 case "$app" in /Applications/*) echo "error: never an installed app" >&2; exit 1 ;; esac
 case "$earlier" in /Applications/*) echo "error: never an installed app" >&2; exit 1 ;; esac
-read -r pinned file sha < <(python3 -I -c 'import json, sys; p = next(p for p in json.load(open(sys.argv[1]))["plugins"] if p["name"] == "cli"); a = p["artifacts"]["macos-arm64"]; print(p["version"], a["file"], a["sha256"])' "$root/apps/browser/official-plugins.json")
+signed_pin="$(plutil -extract ArdiaOfficialPlugins json -o - "$app/Contents/Info.plist" 2>/dev/null)" \
+  || signed_pin="$(python3 -I "$root/scripts/release/official-plugins.py" signed-pin)" \
+  || { echo "error: no pin: $app's Info.plist has no ArdiaOfficialPlugins and the official catalog couldn't be read" >&2; exit 1; }
+read -r pinned file sha < <(printf '%s' "$signed_pin" | python3 -I -c 'import json, sys; p = next(p for p in json.load(sys.stdin)["plugins"] if p["name"] == "cli"); a = p["artifacts"]["macos-arm64"]; print(p["version"], a["file"], a["sha256"])')
 [ -f "$fixtures/$file" ] || { echo "error: $fixtures has no $file; run scripts/release/official-plugins.py fixtures $fixtures" >&2; exit 1; }
 [ "$(shasum -a 256 "$fixtures/$file" | cut -d' ' -f1)" = "$sha" ] || { echo "error: $fixtures/$file isn't the pinned $sha" >&2; exit 1; }
 work="$(cd "$(mktemp -d "${AC_SCRATCH_TMP:-/tmp}/ac-cli.XXXXXX")" && pwd -P)"

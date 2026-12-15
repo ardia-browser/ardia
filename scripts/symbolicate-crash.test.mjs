@@ -550,8 +550,9 @@ test("unpack-build.py keeps the archive's dSYMs, so the sign job packs the app's
   );
   writeImage(join(tree, "Ardia.xcarchive/dSYMs"), APP_DWARF, APP_UUID);
   writeFileSync(join(tree, "provenance.txt"), `version ${version}\n`);
+  writeFileSync(join(tree, "official-catalog.frozen.json"), `{"schema":1,"plugins":[]}\n`);
   const tarball = join(work, "build.tar");
-  execFileSync("tar", ["-cf", tarball, "-C", tree, "Ardia.xcarchive", "provenance.txt"], { env: { ...env, COPYFILE_DISABLE: "1" } });
+  execFileSync("tar", ["-cf", tarball, "-C", tree, "Ardia.xcarchive", "provenance.txt", "official-catalog.frozen.json"], { env: { ...env, COPYFILE_DISABLE: "1" } });
   const unpacked = join(work, "build-in");
   const result = spawnSync("python3", ["-I", join(scripts, "../.github/release/unpack-build.py"), tarball, unpacked, version], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);

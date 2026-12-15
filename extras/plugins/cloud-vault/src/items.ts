@@ -1,4 +1,4 @@
-import type { Kind } from "../../../../apps/vault/src/repository.ts";
+import type { Kind } from "../../../../apps/server/src/vault/repository.ts";
 import { parseOrigin } from "./matching.ts";
 import type { MatchMode } from "./matching.ts";
 import { parseTotp } from "./totp.ts";

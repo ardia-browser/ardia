@@ -1,4 +1,4 @@
-import { command, notify } from "ardia/chrome";
+import * as chrome from "ardia/chrome";
 import { active } from "ardia/tabs";
 import { writeText } from "ardia/clipboard";
 import { controller, offerFill, startRuntime } from "./runtime.ts";
@@ -6,8 +6,23 @@ import { hostLabel } from "./mask.ts";
 
 startRuntime();
 
+function registerSettingsSurfaces(): void {
+  const knownSlots =
+    "slots" in chrome && typeof chrome.slots === "function"
+      ? new Set(chrome.slots().map((entry) => entry.slot))
+      : null;
+  if (!knownSlots || knownSlots.has("settings.plugin")) {
+    chrome.registerSlot({ slot: "settings.plugin", mode: "append", view: "src/settings.tsx" }).catch(() => {});
+  }
+  if (knownSlots?.has("settings.section")) {
+    chrome.registerSlot({ slot: "settings.section", key: "profiles", mode: "append", view: "src/settings.tsx" }).catch(() => {});
+  }
+}
+
+registerSettingsSurfaces();
+
 function say(title: string, body: string): void {
-  notify(title, body).catch(() => {});
+  chrome.notify(title, body).catch(() => {});
 }
 
 async function run(name: string): Promise<void> {
@@ -29,7 +44,7 @@ async function run(name: string): Promise<void> {
     return;
   }
   if (controller.phase !== "unlocked") {
-    say("Cloud Vault is locked", "Open the Cloud Vault panel and unlock it first.");
+    say("Cloud Vault is locked", "Open the Cloud Vault side panel and unlock it first.");
     return;
   }
   const url = active()?.url ?? null;
@@ -44,6 +59,6 @@ async function run(name: string): Promise<void> {
   }
 }
 
-command.on((event: { command: string }) => {
+chrome.command.on((event: { command: string }) => {
   run(event.command).catch(() => {});
 });

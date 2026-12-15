@@ -93,6 +93,8 @@ pub trait V3Env: Send + Sync {
     fn webkit_scripts(&self, _owner: &str, _plan: super::webkit_bridge::WebKitPlan) {}
 
     fn webkit_bridge(&self, _owner: &str, _frame: Value) {}
+
+    fn open_plugin_settings(&self, _plugin_id: &str) {}
 }
 
 pub const NO_ENGINE: &str = "Ardia's engine isn't running";
@@ -497,6 +499,15 @@ impl V3Env for CoordinatorV3Env {
         {
             let _ = (owner, frame);
         }
+    }
+
+    fn open_plugin_settings(&self, plugin_id: &str) {
+        let plugin_id = plugin_id.to_owned();
+        self.with(|c| {
+            c.effect(crate::coordinator::ShellEffect::OpenSettings(Some(
+                ardia_ui::settings::SettingsDestination::plugin(&plugin_id),
+            )));
+        });
     }
 
     fn toast(&self, title: &str, message: &str) {

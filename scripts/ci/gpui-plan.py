@@ -591,7 +591,7 @@ def package_depth(platform, paths):
         "packages/core-rs/Cargo.toml", "packages/core-rs/Cargo.lock", "packages/core-rs/rust-toolchain.toml",
         "packages/core-rs/crates/ardia-update-verify/*", "packages/core-rs/crates/ardia-update-core/*",
         "packages/core-rs/crates/ardia-crypto/*", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
-        "version.env", "apps/browser/official-plugins.json", "scripts/lib/instance.mjs", "scripts/ci/rustup.sh",
+        "version.env", "apps/server/src/marketplace/official-bootstrap.json", "scripts/lib/instance.mjs", "scripts/ci/rustup.sh",
         "scripts/ci/gpui-plan.py", f"crates/*/{platform}_*",
     )
     if platform == "linux":

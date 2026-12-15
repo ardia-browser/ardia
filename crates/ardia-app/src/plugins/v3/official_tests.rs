@@ -1039,3 +1039,45 @@ fn a_start_refused_by_safe_mode_leaves_no_lasting_start_failure() {
     );
     app.retire_plugins_v3();
 }
+
+struct RefreshedMidDownload {
+    served: Vec<u8>,
+    manager: Arc<super::super::Manager>,
+    refreshed_to: PinEntry,
+}
+
+impl Download for RefreshedMidDownload {
+    fn download(
+        &self,
+        _url: &str,
+        to: &Path,
+        _cancel: &Arc<AtomicBool>,
+        _progress: &mut dyn FnMut(u64, u64),
+        _limits: &Limits,
+    ) -> Result<(), FetchFailure> {
+        self.manager
+            .set_official_catalog(vec![self.refreshed_to.clone()]);
+        std::fs::write(to, &self.served).unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn a_catalog_refresh_during_a_download_installs_against_the_pin_it_downloaded() {
+    let bench = bench();
+    let first = archive("1.0.0", "");
+    let second = archive("1.1.0", "");
+    bench
+        .manager
+        .set_official_catalog(vec![entry(&first, None)]);
+    let transport = RefreshedMidDownload {
+        served: first.clone(),
+        manager: Arc::clone(&bench.manager),
+        refreshed_to: entry(&second, None),
+    };
+    bench.manager.install_official("cli", &transport).unwrap();
+    assert_eq!(read_receipts(&bench.data)["cli"].sha256, sha(&first));
+    let root = bench.manager.official_root();
+    let installed = std::fs::read_to_string(root.join("cli/plugin.json")).unwrap();
+    assert!(installed.contains(r#""version":"1.0.0""#), "{installed}");
+}

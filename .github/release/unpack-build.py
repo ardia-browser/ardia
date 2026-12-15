@@ -16,7 +16,7 @@ if not re.fullmatch(VERSION_PATTERN, version):
 
 ARCHIVE = "Ardia.xcarchive"
 APP = f"{ARCHIVE}/Products/Applications/Ardia.app"
-TOP_FILES = {"provenance.txt"}
+TOP_FILES = {"provenance.txt", "official-catalog.frozen.json"}
 ARCHIVE_DIRS = {ARCHIVE, f"{ARCHIVE}/Products", f"{ARCHIVE}/Products/Applications", f"{ARCHIVE}/dSYMs"}
 
 
@@ -49,7 +49,7 @@ def check_name(name):
         fail(f"member {shown(name)} has an empty, . or .. component")
     if name in TOP_FILES or name in ARCHIVE_DIRS or name == f"{ARCHIVE}/Info.plist" or bundle_root(name):
         return
-    fail(f"member {shown(name)} isn't part of a build (the archive, provenance.txt)")
+    fail(f"member {shown(name)} isn't part of a build (the archive, provenance.txt, official-catalog.frozen.json)")
 
 
 if os.path.lexists(dest):

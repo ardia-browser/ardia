@@ -2,9 +2,9 @@ import { CLICKHOUSE_USERS, SECRETS, SERVICES } from "../shared";
 
 export const deploymentGroupId = "dashboard";
 
-export const deploy = ({ secret, service, hexclave }: any) => ({
+export const deploy = ({ secret, service }: any) => ({
   services: {
-    dashboard: {
+    [SERVICES.dashboard]: {
       type: "serverless",
       public: true,
       ports: { 3000: { protocol: "http" } },
@@ -12,8 +12,10 @@ export const deploy = ({ secret, service, hexclave }: any) => ({
       minInstances: 1,
       maxInstances: 1,
       env: {
-        HEXCLAVE_PROJECT_ID: hexclave.projectId,
-        HEXCLAVE_SECRET_SERVER_KEY: hexclave.secretServerKey,
+        BETTER_AUTH_URL: "https://ardia.dev",
+        AUTH_INTERNAL_URL: `http://${service(SERVICES.server).hostname()}:3000`,
+        INTERNAL_AUTH_SECRET: secret(SECRETS.internalAuthSecret),
+        MCP_SIGNING_SECRET: secret(SECRETS.dashboardMcpSigningSecret),
         CLICKHOUSE_HOST: service(SERVICES.clickhouse).hostname(),
         CLICKHOUSE_USER: CLICKHOUSE_USERS.reader,
         CLICKHOUSE_PASSWORD: secret(SECRETS.clickhouseReader),

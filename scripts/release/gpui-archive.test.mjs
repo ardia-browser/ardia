@@ -8,17 +8,17 @@ import test from "node:test";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const archive = join(root, "scripts/release/gpui-archive.sh");
-const PLUGINS = "apps/browser/official-plugins.json";
+const BOOTSTRAP = "apps/server/src/marketplace/official-bootstrap.json";
 const onMac = { skip: process.platform !== "darwin" && "gpui-archive.sh archives a macOS bundle and runs only on macOS" };
 
 function fakePort() {
   const tree = realpathSync(mkdtempSync(join(tmpdir(), "gpui-archive-port-")));
   mkdirSync(join(tree, "crates/ardia-app/resources"), { recursive: true });
   mkdirSync(join(tree, "scripts"), { recursive: true });
-  mkdirSync(dirname(join(tree, PLUGINS)), { recursive: true });
+  mkdirSync(dirname(join(tree, BOOTSTRAP)), { recursive: true });
+  copyFileSync(join(root, BOOTSTRAP), join(tree, BOOTSTRAP));
   writeFileSync(join(tree, "crates/ardia-app/Cargo.toml"), "[package]\nname = \"ardia-app\"\n");
   writeFileSync(join(tree, "crates/ardia-app/resources/Ardia.entitlements"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>`);
-  copyFileSync(join(root, PLUGINS), join(tree, PLUGINS));
   writeFileSync(join(tree, "rust-toolchain.toml"), "[toolchain]\nchannel = \"1.100.0\"\n");
   writeFileSync(join(tree, "scripts/build-gpui-macos.sh"), `#!/usr/bin/env bash\npwd -P > ${JSON.stringify(join(tree, "built-from"))}\nprintf "%s\\n" "$@" > ${JSON.stringify(join(tree, "built-with"))}\necho "error[E0658]: the reason the build failed"\nexit 1\n`);
   chmodSync(join(tree, "scripts/build-gpui-macos.sh"), 0o755);
@@ -52,6 +52,22 @@ test("the port is built from its own checkout, where rustup reads its toolchain 
   assert.equal(readFileSync(join(tree, "built-from"), "utf8").trim(), tree, result.stderr);
   assert.match(result.stderr, /error\[E0658\]: the reason the build failed/);
   assert.match(result.stderr, /the GPUI app didn't build/);
+});
+
+test("a port whose compiled official bootstrap pin isn't this release's is refused before it builds", () => {
+  const tree = fakePort();
+  const dist = mkdtempSync(join(tmpdir(), "gpui-archive-dist-"));
+  const pin = JSON.parse(readFileSync(join(tree, BOOTSTRAP), "utf8"));
+  pin.catalog.plugins[0].version = "9.9.9";
+  writeFileSync(join(tree, BOOTSTRAP), JSON.stringify(pin, null, 2) + "\n");
+  const result = spawnSync("bash", [archive, dist, "/nonexistent/Chromium Framework.framework", join(dist, "target"), "0.2.50", "143", "stable", "14.0"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, GPUI_TREE: tree },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /official-bootstrap\.json \(compiled into the GPUI app\) isn't this release's pin/);
+  assert.throws(() => readFileSync(join(tree, "built-from")), "the build never ran");
 });
 
 test("release archives build the port with release branding, never the dev build's name and icon", () => {

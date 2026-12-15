@@ -64,6 +64,7 @@ slots! {
     MenusGroup = "menus.group",
     MenusPage = "menus.page",
     MenusToolbar = "menus.toolbar",
+    SettingsPlugin = "settings.plugin",
 }
 
 const SLOT_COUNT: usize = SlotId::ALL.len();
@@ -987,6 +988,16 @@ pub fn shown_in(slot: SlotId, window: &str) -> bool {
     .unwrap_or(false)
 }
 
+pub fn shown_for_owner(slot: SlotId, owner: &str) -> bool {
+    with_table(|table| {
+        table.active(slot)
+            && table.entries[slot.index()]
+                .iter()
+                .any(|entry| table.heard(entry.id) && entry.contribution.owner.as_ref() == owner)
+    })
+    .unwrap_or(false)
+}
+
 pub fn private_allowed(owner: &str) -> bool {
     with_table(|table| {
         table
@@ -1088,6 +1099,49 @@ pub fn compose(
     default: impl FnOnce() -> AnyElement,
 ) -> AnyElement {
     compose_covered(slot, window, key, default, None)
+}
+
+pub fn compose_for_owner(
+    slot: SlotId,
+    owner: &str,
+    window: &str,
+    key: Option<&str>,
+    default: impl FnOnce() -> AnyElement,
+) -> AnyElement {
+    let table = THREAD_TABLE.with_borrow(|thread| {
+        thread
+            .as_ref()
+            .filter(|table| table.active(slot))
+            .map(Rc::clone)
+    });
+    let Some(table) = table else {
+        return default();
+    };
+    let context = SlotContext { slot, window, key };
+    let entries: Vec<&Entry> = table.entries[slot.index()]
+        .iter()
+        .filter(|entry| table.heard(entry.id) && entry.contribution.owner.as_ref() == owner)
+        .collect();
+    if entries.is_empty() {
+        return default();
+    }
+    let lit = table.highlight;
+    let rendered = |entry: &Entry| {
+        let element = guarded(&entry.contribution.owner, || {
+            (entry.contribution.render)(&context, None)
+        });
+        if lit == Some(entry.id) {
+            outlined(entry.id, false, element)
+        } else {
+            element
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .children(entries.into_iter().map(rendered))
+        .into_any_element()
 }
 
 pub type Cover<'a> = &'a dyn Fn(AnyElement) -> AnyElement;
@@ -2027,6 +2081,32 @@ mod tests {
                 div().into_any_element()
             });
             assert!(handle.dispose(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn settings_plugin_slot_isolates_contributions_by_owner(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let alpha = register(
+                Contribution::new(
+                    "plugin:alpha",
+                    SlotId::SettingsPlugin,
+                    Composition::Append,
+                    |_, _| div().into_any_element(),
+                ),
+                cx,
+            );
+            assert!(shown_for_owner(SlotId::SettingsPlugin, "plugin:alpha"));
+            assert!(!shown_for_owner(SlotId::SettingsPlugin, "plugin:beta"));
+            let _ = compose_for_owner(
+                SlotId::SettingsPlugin,
+                "plugin:alpha",
+                "settings",
+                Some("alpha"),
+                || div().into_any_element(),
+            );
+            assert!(alpha.dispose(cx));
+            assert!(!shown_for_owner(SlotId::SettingsPlugin, "plugin:alpha"));
         });
     }
 }

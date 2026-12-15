@@ -5,7 +5,48 @@ use serde_json::Value;
 pub const OFFICIAL_FOLDER: &str = "OfficialPlugins";
 pub const OFFICIAL_PREFIX: &str = "official-";
 pub const BUNDLED_FOLDER_ID: &str = "bundled";
-const PIN_TEXT: &str = include_str!("../../../../apps/browser/official-plugins.json");
+pub const BOOTSTRAP_TEXT: &str =
+    include_str!("../../../../apps/server/src/marketplace/official-bootstrap.json");
+
+pub fn bootstrap_pin_text() -> &'static str {
+    static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        serde_json::from_str::<Value>(BOOTSTRAP_TEXT)
+            .ok()
+            .and_then(|doc| doc.get("catalog").map(Value::to_string))
+            .unwrap_or_default()
+    });
+    &TEXT
+}
+
+fn bootstrap_trusted(name: &str) -> Vec<String> {
+    static TRUSTED: std::sync::LazyLock<Vec<(String, Vec<String>)>> =
+        std::sync::LazyLock::new(|| {
+            let Ok(doc) = serde_json::from_str::<Value>(bootstrap_pin_text()) else {
+                return Vec::new();
+            };
+            doc.get("plugins")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|plugin| {
+                    let name = plugin.get("name")?.as_str()?.to_owned();
+                    let artifacts = plugin
+                        .get("trusted")?
+                        .get("artifacts")?
+                        .as_array()?
+                        .iter()
+                        .filter_map(|sha| sha.as_str().filter(|s| is_sha(s)).map(str::to_owned))
+                        .collect();
+                    Some((name, artifacts))
+                })
+                .collect()
+        });
+    TRUSTED
+        .iter()
+        .find(|(owner, _)| owner == name)
+        .map(|(_, artifacts)| artifacts.clone())
+        .unwrap_or_default()
+}
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PLATFORM_ARTIFACT: &str = "macos-arm64";
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
@@ -18,14 +59,6 @@ pub const PLATFORM_ARTIFACT: &str = "linux-arm64";
 pub const PLATFORM_ARTIFACT: &str = "windows-x64";
 #[cfg(all(windows, target_arch = "aarch64"))]
 pub const PLATFORM_ARTIFACT: &str = "windows-arm64";
-const TRUSTED_HISTORY: [&str; 6] = [
-    "076c2139d35b59acc826ea4db8dbce4526f6406bc8e3b2ef5de440d0d28be022",
-    "5f6442242c0a7d42d9ec592c599a167faa3675dbbc18999ef2cf34fc2336339e",
-    "ca438f2159460804a8e8f1eef50cfb6a3d0149ada247cc463b04586df39feadb",
-    "e59c2ac4c30d950cd39fbfe1023921fc12d3ef045b3e53c4c635554db388b9d9",
-    "3d7b5617e192eca50149a556abf106514527e73e53bc870b24ee6df20faf6282",
-    "2b67d8785feb7237a85811007dc511fa5135f24c8eb377c28dad081345ae24c7",
-];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinEntry {
@@ -107,7 +140,7 @@ pub fn parse_coming_soon(text: &str) -> Vec<ComingSoonEntry> {
 
 pub fn bundled_coming_soon() -> &'static [ComingSoonEntry] {
     static ENTRIES: std::sync::OnceLock<Vec<ComingSoonEntry>> = std::sync::OnceLock::new();
-    ENTRIES.get_or_init(|| parse_coming_soon(PIN_TEXT))
+    ENTRIES.get_or_init(|| parse_coming_soon(bootstrap_pin_text()))
 }
 
 impl PinEntry {
@@ -123,11 +156,124 @@ fn is_sha(text: &str) -> bool {
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
+pub const MAX_CLIENT_MANIFEST: u64 = 3;
+
 pub fn parse_pin(text: &str) -> Vec<PinEntry> {
-    parse_pin_for(text, PLATFORM_ARTIFACT)
+    parse_pin_for(text, PLATFORM_ARTIFACT, &crate::cli::current_app_version())
 }
 
-fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
+pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn split(version: &str) -> ([u64; 3], &str) {
+        let (core, pre) = version.split_once('-').unwrap_or((version, ""));
+        let mut numbers = [0u64; 3];
+        for (slot, part) in numbers.iter_mut().zip(core.split('.')) {
+            *slot = part.parse().unwrap_or(0);
+        }
+        (numbers, pre)
+    }
+    let (a_core, a_pre) = split(a);
+    let (b_core, b_pre) = split(b);
+    let by_core = a_core.cmp(&b_core);
+    if by_core != Ordering::Equal || a_pre == b_pre {
+        return by_core;
+    }
+    if a_pre.is_empty() {
+        return Ordering::Greater;
+    }
+    if b_pre.is_empty() {
+        return Ordering::Less;
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let a_parts: Vec<&str> = a_pre.split('.').collect();
+    let b_parts: Vec<&str> = b_pre.split('.').collect();
+    for (m, n) in a_parts.iter().zip(&b_parts) {
+        if m == n {
+            continue;
+        }
+        return match (digits(m), digits(n)) {
+            (true, true) => m
+                .parse::<u64>()
+                .unwrap_or(0)
+                .cmp(&n.parse::<u64>().unwrap_or(0)),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => m.cmp(n),
+        };
+    }
+    a_parts.len().cmp(&b_parts.len())
+}
+
+fn released_shas(plugin: &Value, platform: &str) -> Vec<String> {
+    plugin
+        .get("releases")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|release| {
+            release
+                .get("artifacts")?
+                .get(platform)?
+                .get("sha256")?
+                .as_str()
+                .filter(|sha| is_sha(sha))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+struct Build<'a> {
+    version: String,
+    artifact: &'a Value,
+    manifest: Option<u64>,
+    latest: bool,
+}
+
+fn runs_on(release: &Value, app: &str) -> bool {
+    let bound = |key: &str| release.get(key).and_then(Value::as_str);
+    release
+        .get("manifestVersion")
+        .and_then(Value::as_u64)
+        .is_some_and(|manifest| manifest <= MAX_CLIENT_MANIFEST)
+        && bound("requires")
+            .is_none_or(|floor| compare_versions(floor, app) != std::cmp::Ordering::Greater)
+        && bound("maxArdia")
+            .is_none_or(|ceiling| compare_versions(ceiling, app) != std::cmp::Ordering::Less)
+}
+
+fn chosen_build<'a>(plugin: &'a Value, platform: &str, app: &str) -> Option<Build<'a>> {
+    let latest = plugin
+        .get("version")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let Some(releases) = plugin
+        .get("releases")
+        .and_then(Value::as_array)
+        .filter(|releases| !releases.is_empty())
+    else {
+        return Some(Build {
+            version: latest.to_owned(),
+            artifact: plugin.get("artifacts")?.get(platform)?,
+            manifest: plugin.get("manifest").and_then(Value::as_u64),
+            latest: true,
+        });
+    };
+    releases
+        .iter()
+        .filter(|release| runs_on(release, app))
+        .filter_map(|release| {
+            let version = release.get("version")?.as_str()?;
+            Some(Build {
+                version: version.to_owned(),
+                artifact: release.get("artifacts")?.get(platform)?,
+                manifest: release.get("manifestVersion").and_then(Value::as_u64),
+                latest: version == latest,
+            })
+        })
+        .max_by(|a, b| compare_versions(&a.version, &b.version))
+}
+
+fn parse_pin_for(text: &str, platform: &str, app: &str) -> Vec<PinEntry> {
     let Ok(doc) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
     };
@@ -138,18 +284,26 @@ fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
         .iter()
         .filter_map(|plugin| {
             let name = plugin.get("name")?.as_str().filter(|n| is_name(n))?;
-            let artifact = plugin.get("artifacts")?.get(platform)?;
-            let sha = artifact.get("sha256")?.as_str().filter(|s| is_sha(s))?;
+            let build = chosen_build(plugin, platform, app)?;
+            let artifact = build.artifact;
+            let sha256 = artifact.get("sha256")?.as_str().filter(|s| is_sha(s))?;
             let file = artifact
                 .get("file")
                 .and_then(Value::as_str)
                 .filter(|f| is_component(f))
                 .map(str::to_owned);
-            let url = plugin
-                .get("release")
+            let url = artifact
+                .get("url")
                 .and_then(Value::as_str)
-                .zip(file.as_deref())
-                .map(|(release, file)| format!("{}/{file}", release.trim_end_matches('/')))
+                .map(str::to_owned)
+                .or_else(|| {
+                    plugin
+                        .get("release")
+                        .and_then(Value::as_str)
+                        .filter(|_| build.latest)
+                        .zip(file.as_deref())
+                        .map(|(release, file)| format!("{}/{file}", release.trim_end_matches('/')))
+                })
                 .filter(|u| {
                     url::Url::parse(u).is_ok_and(|u| {
                         u.scheme() == "https" && u.host_str().is_some_and(|h| !h.is_empty())
@@ -165,8 +319,14 @@ fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
                         .collect()
                 })
                 .unwrap_or_default();
-            if name == "cli" {
-                trusted.extend(TRUSTED_HISTORY.iter().map(|s| (*s).to_owned()));
+            trusted.retain(|sha| sha != sha256);
+            for sha in bootstrap_trusted(name)
+                .into_iter()
+                .chain(released_shas(plugin, platform))
+            {
+                if sha != sha256 && !trusted.contains(&sha) {
+                    trusted.push(sha);
+                }
             }
             let reserved_programs: Vec<String> = plugin
                 .get("reservedPrograms")
@@ -194,12 +354,8 @@ fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
                     .and_then(Value::as_str)
                     .unwrap_or("puzzlepiece")
                     .to_owned(),
-                version: plugin
-                    .get("version")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                sha256: sha.to_owned(),
+                version: build.version,
+                sha256: sha256.to_owned(),
                 trusted,
                 preselected: plugin.get("preselected") == Some(&Value::Bool(true)),
                 blurb: plugin
@@ -212,7 +368,7 @@ fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
                 example: short_text(plugin.get("example"), 200),
                 reserved_programs,
                 legacy_install,
-                v3: plugin.get("manifest").and_then(Value::as_i64) == Some(3),
+                v3: build.manifest == Some(3),
             })
         })
         .collect()
@@ -228,7 +384,7 @@ fn is_component(text: &str) -> bool {
 }
 
 pub fn bundled_pin() -> Vec<PinEntry> {
-    parse_pin(PIN_TEXT)
+    parse_pin(bootstrap_pin_text())
 }
 
 pub fn is_name(text: &str) -> bool {
@@ -379,7 +535,7 @@ mod tests {
     #[test]
     fn the_bundled_pin_reads_and_trusts_older_cli_builds() {
         let pin = bundled_pin();
-        let text: serde_json::Value = serde_json::from_str(PIN_TEXT).unwrap();
+        let text: serde_json::Value = serde_json::from_str(bootstrap_pin_text()).unwrap();
         let built_here = text["plugins"]
             .as_array()
             .unwrap()
@@ -398,7 +554,7 @@ mod tests {
             "the CLI is pinned without a {PLATFORM_ARTIFACT} build"
         );
         assert!(cli.trusts(&cli.sha256));
-        assert!(cli.trusts(TRUSTED_HISTORY[2]));
+        assert!(cli.trusts("ca438f2159460804a8e8f1eef50cfb6a3d0149ada247cc463b04586df39feadb"));
         assert!(!cli.trusts(&"0".repeat(64)));
     }
 
@@ -420,7 +576,7 @@ mod tests {
             ),
         ];
         for (platform, artifact) in installed_0_8_0 {
-            let catalog = parse_pin_for(PIN_TEXT, platform);
+            let catalog = parse_pin_for(bootstrap_pin_text(), platform, "0.0.0");
             let home = tempfile::tempdir().unwrap();
             let dir = home.path().join("cli");
             std::fs::create_dir(&dir).unwrap();
@@ -450,6 +606,124 @@ mod tests {
     }
 
     #[test]
+    fn versions_compare_like_the_marketplace_server() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        assert_eq!(compare_versions("0.10.0", "0.9.9"), Greater);
+        assert_eq!(compare_versions("0.9.0", "0.9.0"), Equal);
+        assert_eq!(compare_versions("1.0.0-beta.1", "1.0.0"), Less);
+        assert_eq!(compare_versions("1.0.0-beta.10", "1.0.0-beta.9"), Greater);
+        assert_eq!(compare_versions("1.0.0-beta.1", "1.0.0-alpha.2"), Greater);
+        assert_eq!(compare_versions("1.0.0-beta", "1.0.0-beta.1"), Less);
+        assert_eq!(compare_versions("1.0.0-1", "1.0.0-a"), Less);
+    }
+
+    fn release(
+        version: &str,
+        manifest: u64,
+        sha: &str,
+        bounds: serde_json::Value,
+    ) -> serde_json::Value {
+        let mut release = serde_json::json!({
+            "version": version,
+            "manifestVersion": manifest,
+            "requires": null,
+            "maxArdia": null,
+            "artifacts": {"macos-arm64": {
+                "file": format!("cli-plugin-{version}-macos-arm64.tar.gz"),
+                "url": format!("https://x.example/{version}"),
+                "sha256": sha.repeat(64)
+            }}
+        });
+        for (key, value) in bounds.as_object().unwrap() {
+            release[key] = value.clone();
+        }
+        release
+    }
+
+    fn server_catalog(releases: Vec<serde_json::Value>, trusted: &[&str]) -> String {
+        let latest = releases[0].clone();
+        serde_json::json!({
+            "version": 1,
+            "plugins": [{
+                "manifest": latest["manifestVersion"],
+                "name": "cli",
+                "title": "Command Line",
+                "blurb": "b",
+                "icon": "i",
+                "version": latest["version"],
+                "release": "https://x.example/latest-base",
+                "artifacts": latest["artifacts"],
+                "releases": releases,
+                "trusted": {"artifacts": trusted.iter().map(|sha| sha.repeat(64)).collect::<Vec<_>>()}
+            }]
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_server_shaped_catalog_trusts_every_listed_and_released_build() {
+        let text = server_catalog(
+            vec![
+                release("0.9.2", 3, "b", serde_json::json!({})),
+                release("0.9.1", 3, "c", serde_json::json!({})),
+            ],
+            &["b", "d", "e"],
+        );
+        let cli = parse_pin_for(&text, "macos-arm64", "1.0.0").remove(0);
+        assert_eq!(cli.version, "0.9.2");
+        assert_eq!(cli.sha256, "b".repeat(64));
+        assert!(
+            cli.trusts(&"c".repeat(64)),
+            "an earlier release for this platform"
+        );
+        assert!(
+            cli.trusts(&"d".repeat(64)),
+            "the server lists every platform's builds as trusted, and trusting another platform's SHA is harmless"
+        );
+        assert!(!cli.trusts(&"f".repeat(64)));
+        assert!(
+            !cli.trusted.contains(&"b".repeat(64)),
+            "the pinned SHA isn't repeated as history"
+        );
+    }
+
+    #[test]
+    fn the_pin_is_the_newest_release_this_app_and_platform_can_run() {
+        let releases = vec![
+            release("1.3.0", 4, "a", serde_json::json!({})),
+            release("1.2.0", 3, "b", serde_json::json!({"requires": "2.0.0"})),
+            release("1.1.0", 3, "c", serde_json::json!({"maxArdia": "0.9.0"})),
+            release(
+                "1.0.0",
+                3,
+                "d",
+                serde_json::json!({"requires": "1.0.0", "maxArdia": "1.5.0"}),
+            ),
+            release("0.9.0", 3, "e", serde_json::json!({})),
+        ];
+        let text = server_catalog(releases, &[]);
+        let cli = parse_pin_for(&text, "macos-arm64", "1.0.0").remove(0);
+        assert_eq!(cli.version, "1.0.0");
+        assert_eq!(cli.sha256, "d".repeat(64));
+        assert_eq!(cli.url.as_deref(), Some("https://x.example/1.0.0"));
+        assert!(cli.v3);
+        assert!(
+            cli.trusts(&"a".repeat(64)),
+            "newer builds stay trusted for installed copies"
+        );
+
+        let newer_app = parse_pin_for(&text, "macos-arm64", "2.0.0").remove(0);
+        assert_eq!(newer_app.version, "1.2.0");
+
+        assert!(
+            parse_pin_for(&text, "linux-x64", "1.0.0").is_empty(),
+            "no release has a build for this platform"
+        );
+        let none_runs = server_catalog(vec![release("1.3.0", 4, "a", serde_json::json!({}))], &[]);
+        assert!(parse_pin_for(&none_runs, "macos-arm64", "1.0.0").is_empty());
+    }
+
+    #[test]
     fn every_platform_installs_a_plugin_folder_never_the_standalone_command() {
         let platforms = [
             "macos-arm64",
@@ -460,13 +734,13 @@ mod tests {
             "windows-arm64",
         ];
         assert!(platforms.contains(&PLATFORM_ARTIFACT));
-        let linux = parse_pin_for(PIN_TEXT, "linux-x64");
+        let linux = parse_pin_for(bootstrap_pin_text(), "linux-x64", "0.0.0");
         assert!(
             linux.iter().any(|entry| entry.name == "cli"),
             "Command Line has a Linux x86_64 build to install"
         );
         for platform in platforms {
-            for entry in parse_pin_for(PIN_TEXT, platform) {
+            for entry in parse_pin_for(bootstrap_pin_text(), platform, "0.0.0") {
                 let expected = format!("{}-plugin-{}-{platform}.tar.gz", entry.name, entry.version);
                 assert_eq!(
                     entry.file.as_deref(),

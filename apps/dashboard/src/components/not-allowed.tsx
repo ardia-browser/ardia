@@ -1,7 +1,7 @@
 import { useState } from "react";
 import CloudBackground from "@/components/ruixen/cloud-background";
 import { glassPanel } from "@/components/ruixen/glass-form";
-import { hexclaveClientApp } from "@/lib/hexclave";
+import { signOut } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 
 export function NotAllowed() {
@@ -18,7 +18,11 @@ export function NotAllowed() {
           disabled={busy}
           onClick={async () => {
             setBusy(true);
-            await hexclaveClientApp.signOut({ redirectUrl: "/sign-in" });
+            try {
+              await signOut("/sign-in");
+            } catch {
+              setBusy(false);
+            }
           }}
           className="mt-2 w-full rounded-[14px] bg-primary py-3 text-[15px] font-semibold text-primary-foreground disabled:opacity-50"
         >

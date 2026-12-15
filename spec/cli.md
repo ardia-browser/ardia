@@ -7,7 +7,7 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
 
 ## How Ardia ships it
 
-- **The pin.** `apps/browser/official-plugins.json` names each official plugin Ardia bundles: its version, the GitHub
+- **The pin.** The bootstrap official catalog (`apps/server/src/marketplace/official-bootstrap.json`, compiled into the app with `include_str!` and seeded into the server's signed official catalog) names each official plugin Ardia bundles: its version, the GitHub
   release it comes from and the SHA-256 of each artifact (`macos-arm64`, the plugin folder; `linux-x64`, the command's
   tarball; `installer`, `install.sh`). A `null` SHA-256 means not published yet, and every release step that needs it
   refuses. `scripts/release/official-plugins.py pin cli <version>` writes the hashes of a published release, and

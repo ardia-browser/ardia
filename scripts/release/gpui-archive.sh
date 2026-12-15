@@ -40,14 +40,15 @@ trap 'rm -rf "$work"' EXIT
 
 echo "==> GPUI port"
 port_commit="$(git -C "$gpui" rev-parse HEAD 2>/dev/null || echo unknown)"
-port_dirty="$(git -C "$gpui" status --porcelain -- version.env crates Cargo.toml Cargo.lock engine third_party 2>/dev/null | awk 'NR <= 5' || true)"
+port_dirty="$(git -C "$gpui" status --porcelain -- version.env crates Cargo.toml Cargo.lock engine third_party apps/server/src/marketplace/official-bootstrap.json 2>/dev/null | awk 'NR <= 5' || true)"
 echo "port $gpui at $port_commit${port_dirty:+ + uncommitted changes}"
 if [ -n "$port_dirty" ] && [ "${GPUI_ALLOW_DIRTY:-0}" != 1 ]; then
   echo "$port_dirty" >&2
   die "the GPUI port has uncommitted changes (above): a release builds a commit (GPUI_ALLOW_DIRTY=1 for a local candidate)"
 fi
-cmp -s "$gpui/apps/browser/official-plugins.json" "$root/apps/browser/official-plugins.json" \
-  || die "the port's apps/browser/official-plugins.json (compiled into the GPUI app) isn't this release's pin"
+official_bootstrap=apps/server/src/marketplace/official-bootstrap.json
+cmp -s "$gpui/$official_bootstrap" "$root/$official_bootstrap" \
+  || die "the port's $official_bootstrap (compiled into the GPUI app) isn't this release's pin"
 python3 -I - "$port_entitlements" "$release_entitlements" <<'PY' || die "the port's entitlements ask for something the release doesn't sign with (above)"
 import plistlib, sys
 port, *release = (plistlib.load(open(path, "rb")) for path in sys.argv[1:])
@@ -71,7 +72,8 @@ built="$work/out/Ardia.app"
 [ -d "$built/Contents/Resources/HSTS" ] || die "the GPUI app has no HSTS preload list"
 [ -L "$built/Contents/Frameworks/Chromium Framework.framework" ] && die "the engine is linked, not bundled"
 [ -x "$built/Contents/Frameworks/Chromium Framework.framework/Chromium Framework" ] || die "the GPUI app has no Chromium Framework"
-for binary in "$built/Contents/MacOS/ardia" "$built/Contents/Frameworks/Chromium Framework.framework/Chromium Framework"; do
+[ -x "$built/Contents/PlugIns/ArdiaVaultCredentialProvider.appex/Contents/MacOS/ArdiaVaultCredentialProvider" ] || die "the GPUI app has no ArdiaVaultCredentialProvider.appex"
+for binary in "$built/Contents/MacOS/ardia" "$built/Contents/Frameworks/Chromium Framework.framework/Chromium Framework" "$built/Contents/PlugIns/ArdiaVaultCredentialProvider.appex/Contents/MacOS/ArdiaVaultCredentialProvider"; do
   slices="$(lipo -archs "$binary" 2>/dev/null || true)"
   [[ " $slices " == *" $arch "* ]] || die "${binary#"$built/"} is ${slices:-not Mach-O}, with no $arch slice for the $arch app"
 done
@@ -130,6 +132,18 @@ if [ "$arch" != arm64 ]; then
 fi
 plutil -lint -s "$plist" || die "the GPUI app's Info.plist doesn't read"
 
+cred_appex="$app/Contents/PlugIns/ArdiaVaultCredentialProvider.appex"
+cred_plist="$cred_appex/Contents/Info.plist"
+cred_entitlements="$gpui/crates/ardia-app/swift/credential_provider/ArdiaVaultCredentialProvider.entitlements"
+plutil -replace CFBundleIdentifier -string com.ardia.browser.credential-provider "$cred_plist" || die "couldn't set credential provider CFBundleIdentifier"
+plutil -replace CFBundleShortVersionString -string "$version" "$cred_plist" || die "couldn't set credential provider version"
+plutil -replace CFBundleVersion -string "$build" "$cred_plist" || die "couldn't set credential provider build"
+plutil -replace LSMinimumSystemVersion -string "$min_macos" "$cred_plist" || die "couldn't set credential provider min macOS"
+plutil -lint -s "$cred_plist" || die "the credential provider's Info.plist doesn't read"
+if [ -n "${CREDENTIAL_PROVIDER_PROVISIONING_PROFILE:-}" ] && [ -f "$CREDENTIAL_PROVIDER_PROVISIONING_PROFILE" ]; then
+  cp "$CREDENTIAL_PROVIDER_PROVISIONING_PROFILE" "$cred_appex/Contents/embedded.provisionprofile"
+fi
+
 echo "==> Symbols"
 dsym_src="$release_dir/ardia.dSYM"
 if [ ! -d "$dsym_src" ]; then
@@ -147,6 +161,7 @@ dsym_uuids="$(dwarfdump --uuid "$dsym/Contents/Resources/DWARF/Ardia" | awk '{ p
 [ -n "$binary_uuids" ] && [ "$binary_uuids" = "$dsym_uuids" ] || die "the dSYM ($dsym_uuids) isn't the executable's ($binary_uuids)"
 
 echo "==> Sign ad hoc (the sign phase signs it Developer ID)"
+codesign --force --options runtime --sign - --entitlements "$cred_entitlements" "$cred_appex"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app" || die "the archived GPUI app doesn't verify"
 {

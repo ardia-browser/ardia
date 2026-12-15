@@ -1,4 +1,4 @@
-import type { Envelope, Page, Stale } from "../../../../apps/vault/src/repository.ts";
+import type { Envelope, Page, Stale } from "../../../../apps/server/src/vault/repository.ts";
 import type { KdfParams } from "./crypto.ts";
 import { isLoopback, parseOrigin } from "./matching.ts";
 

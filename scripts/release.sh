@@ -186,9 +186,9 @@ else
   die "no release notes: write apps/site/src/content/release-notes/$version.md first"
 fi
 
-dirty="$(git -C "$root" status --porcelain -- version.env apps/browser packages engine scripts/dmg | grep -v ' apps/browser/build' || true)"
+dirty="$(git -C "$root" status --porcelain -- version.env apps/browser packages engine scripts/dmg apps/server/src/marketplace/official-bootstrap.json | grep -v ' apps/browser/build' || true)"
 if [ -n "$dirty" ]; then
-  [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in version.env or under apps/browser, packages, engine or scripts/dmg (above)"; }
+  [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in version.env, apps/server/src/marketplace/official-bootstrap.json or under apps/browser, packages, engine or scripts/dmg (above)"; }
   echo "warning: the candidate includes uncommitted changes:" >&2
   echo "$dirty" >&2
 fi
@@ -254,10 +254,12 @@ fi
 if [ "$phase" != sign ]; then
   rm -rf "$dist"
   mkdir -p "$dist"
+  python3 -I "$stages/official-plugins.py" freeze "$dist/official-catalog.frozen.json" \
+    || die "the official plugins' catalog couldn't be read, verified and frozen"
   {
     echo "version $version, build $release_build, $channel"
     echo "commit $(git -C "$root" rev-parse HEAD)${dirty:+ + uncommitted changes}"
-    python3 -I "$stages/official-plugins.py" describe
+    python3 -I "$stages/official-plugins.py" --pin "$dist/official-catalog.frozen.json" describe
     echo "framework $(plutil -extract SCMRevision raw "$framework_src/Versions/Current/Resources/Info.plist" 2>/dev/null)"
     echo "framework built $(stat -f '%Sm' "$framework_src/Versions/Current/Chromium Framework")"
     echo "engine key $(macos_engine_key)"
@@ -275,6 +277,9 @@ if [ "$phase" = sign ] && [ -n "$build_input" ]; then
   mkdir -p "$dist"
   [ -f "$build_input/provenance.txt" ] && [ ! -L "$build_input/provenance.txt" ] || die "no provenance.txt in $build_input"
   cp "$build_input/provenance.txt" "$dist/provenance.txt"
+  [ -f "$build_input/official-catalog.frozen.json" ] && [ ! -L "$build_input/official-catalog.frozen.json" ] \
+    || die "no official-catalog.frozen.json in $build_input: the build phase freezes the catalog once and the sign phase never re-freezes it"
+  cp "$build_input/official-catalog.frozen.json" "$dist/official-catalog.frozen.json"
 fi
 
 "$stages/export-sign.sh" "$dist" "$archive" "$identity" ${provisioning_profile:+"$provisioning_profile"}

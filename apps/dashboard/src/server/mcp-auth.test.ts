@@ -47,7 +47,7 @@ test("a valid token stops working once its holder loses admin access or changes 
   assert.equal(renamed.ok, false);
 
   const failing = await authorizeTokenHolder(mint("u_failing"), async () => {
-    throw new Error("hexclave down");
+    throw new Error("auth service down");
   }, now);
   assert.equal(!failing.ok && failing.status, 503);
 });

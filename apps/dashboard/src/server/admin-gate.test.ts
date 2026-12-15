@@ -2,20 +2,36 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { viewerFor } from "./admin-gate.ts";
 
-const base = { primaryEmail: "Owner@Example.com", primaryEmailVerified: true };
-
 test("signed out", () => assert.deepEqual(viewerFor(null), { state: "signed-out" }));
-test("allowed with is_admin true", () =>
-  assert.deepEqual(viewerFor({ ...base, clientReadOnlyMetadata: { is_admin: true, other: 1 } }), { state: "allowed", email: "owner@example.com" }));
-test("denied without flag", () =>
-  assert.deepEqual(viewerFor({ ...base, clientReadOnlyMetadata: {} }), { state: "denied", email: "owner@example.com" }));
-test("denied with null metadata", () => assert.equal(viewerFor({ ...base, clientReadOnlyMetadata: null }).state, "denied"));
-test("denied with truthy non-true flag", () => {
-  for (const v of ["true", 1, "yes", [true]]) assert.equal(viewerFor({ ...base, clientReadOnlyMetadata: { is_admin: v } }).state, "denied");
+test("allowed with owner role", () =>
+  assert.deepEqual(viewerFor({ email: "Owner@Example.com", emailVerified: true, role: "owner", isAnonymous: false, banned: false }), {
+    state: "allowed",
+    email: "owner@example.com",
+    role: "owner",
+  }));
+test("allowed with admin role", () =>
+  assert.deepEqual(viewerFor({ email: "admin@example.com", emailVerified: true, role: "admin" }), {
+    state: "allowed",
+    email: "admin@example.com",
+    role: "admin",
+  }));
+test("denied for member role", () =>
+  assert.deepEqual(viewerFor({ email: "dev@example.com", role: "member" }), {
+    state: "denied",
+    email: "dev@example.com",
+  }));
+test("denied for anonymous user even with admin role", () =>
+  assert.equal(viewerFor({ email: "anon@anon.ardia.dev", role: "admin", isAnonymous: true }).state, "denied"));
+test("denied for banned admin", () =>
+  assert.equal(viewerFor({ email: "admin@example.com", role: "admin", banned: true }).state, "denied"));
+test("denied with non-string or unknown role", () => {
+  for (const role of [null, undefined, "", "superuser", true, 1, ["admin"]]) {
+    assert.equal(viewerFor({ email: "owner@example.com", role }).state, "denied");
+  }
 });
-test("denied for unverified email even with flag", () =>
-  assert.equal(viewerFor({ ...base, primaryEmailVerified: false, clientReadOnlyMetadata: { is_admin: true } }).state, "denied"));
-test("denied with no email even with flag", () =>
-  assert.equal(viewerFor({ primaryEmail: null, primaryEmailVerified: true, clientReadOnlyMetadata: { is_admin: true } }).state, "denied"));
-test("plain clientMetadata flag does not grant access", () =>
-  assert.equal(viewerFor({ ...base, clientMetadata: { is_admin: true }, clientReadOnlyMetadata: {} } as any).state, "denied"));
+test("denied for unverified email even with owner role", () => {
+  assert.equal(viewerFor({ email: "owner@example.com", role: "owner" }).state, "denied");
+  assert.equal(viewerFor({ email: "owner@example.com", emailVerified: false, role: "owner" }).state, "denied");
+});
+test("denied with no email", () =>
+  assert.equal(viewerFor({ email: null, role: "owner" }).state, "denied"));

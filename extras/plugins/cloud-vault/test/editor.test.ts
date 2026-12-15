@@ -4,9 +4,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Controller, VERIFICATION_SENT, VERIFY_EMAIL } from "../src/controller.ts";
+import { handleMessage } from "../src/bridge.ts";
 import { EMPTY_DRAFT, PanelState, draftOf, loginFromDraft, submitSignIn } from "../src/editor.ts";
 import type { PanelSource } from "../src/editor.ts";
 import type { Login } from "../src/items.ts";
+import { CryptoQueue } from "../src/rpc.ts";
+import { isUiSender } from "../ext/relay.js";
 import { FakeServer } from "./fakeServer.ts";
 import { backend, clock, fromFetch, memoryClipboard, memorySecrets, memoryStorage } from "./helpers.ts";
 
@@ -184,11 +187,94 @@ test("a server that can't be saved stops the sign-in before it starts", async ()
   assert.match(controller.error ?? "", /https/);
 });
 
+test("hydrating saved settings after mount updates server and email until the user edits them", async () => {
+  const storage = memoryStorage();
+  await storage.set("settings", { server: "http://localhost:3000", idleMinutes: 15, email: "saved@example.com" });
+  const server = new FakeServer();
+  const controller = new Controller({
+    http: fromFetch(server.fetch),
+    backend,
+    secrets: memorySecrets(),
+    storage,
+    clipboard: memoryClipboard(),
+    activeUrl: () => null,
+    now: clock().now,
+  });
+  const state = watching(controller);
+  assert.equal(state.server, "https://ardia.dev");
+  await controller.start();
+  assert.equal(state.server, "http://localhost:3000");
+  assert.equal(state.email, "saved@example.com");
+
+  state.setServer("http://127.0.0.1:4000");
+  await controller.start();
+  assert.equal(state.server, "http://127.0.0.1:4000");
+});
+
 test("plugin code infers host types instead of casting them", () => {
   const scanned = sources().filter(([path]) => path !== "test/editor.test.ts");
-  assert.ok(scanned.some(([path]) => path === "src/panel.tsx"));
+  assert.ok(scanned.some(([path]) => path === "src/settings.tsx"));
   for (const [path, text] of scanned) {
     assert.doesNotMatch(text, /as unknown as|as never\b/, path);
     assert.doesNotMatch(text, /type Tab = \{|as Tab\b/, path);
   }
+});
+
+test("idle auto-lock minutes can be updated while signed in without changing the server", async () => {
+  const { controller } = await ready();
+  assert.equal(controller.view().idleMinutes, 15);
+  assert.equal(await controller.configure("https://vault.test", 30), true);
+  assert.equal(controller.view().idleMinutes, 30);
+  assert.equal(await controller.configure("https://other.test", 30), false);
+  assert.match(controller.view().error ?? "", /sign out before changing the server/);
+});
+
+test("companion side panel UI bridge handles vault actions and rejects non-background callers", async () => {
+  const { controller } = await ready();
+  const queue = new CryptoQueue(() => {});
+  const replies: Record<number, unknown> = {};
+  const filled: string[] = [];
+  const theme = { dark: true, tokens: { surface: "#2a2a2aff", accent: "#4a77d4ff" }, revision: 3 };
+  const out = {
+    reply: (_client: number, requestId: number, payload: unknown) => {
+      replies[requestId] = payload;
+    },
+    notify: () => {},
+    offerFill: (itemId: string) => {
+      filled.push(itemId);
+    },
+    activeUrl: () => "https://github.com/login",
+    theme: () => theme,
+  };
+  await handleMessage({ client: 1, topic: "ui.state", payload: {}, source: "content", requestId: 1 }, controller, queue, out);
+  assert.deepEqual(replies[1], { ok: false, reason: "Cloud Vault only answers its companion" });
+
+  await handleMessage(
+    {
+      client: 1,
+      topic: "ui.save",
+      payload: { title: "GitHub", url: "https://github.com", username: "octo", password: "secret", totp: "" },
+      source: "background",
+      requestId: 2,
+    },
+    controller,
+    queue,
+    out,
+  );
+  const saved = replies[2] as { ok: boolean; savedId: string; forSite: string[]; items: { id: string }[]; theme: typeof theme };
+  assert.equal(saved.ok, true);
+  assert.ok(saved.savedId);
+  assert.deepEqual(saved.forSite, [saved.savedId]);
+  assert.equal(saved.items.length, 1);
+  assert.deepEqual(saved.theme, theme);
+
+  await handleMessage({ client: 1, topic: "ui.fill", payload: { itemId: saved.savedId }, source: "background", requestId: 3 }, controller, queue, out);
+  assert.deepEqual(filled, [saved.savedId]);
+
+  const prefixes = ["chrome-extension://abc/sidepanel.html", "chrome-extension://abc/options.html"];
+  assert.equal(isUiSender({ id: "abc", url: "chrome-extension://abc/sidepanel.html" }, "abc", prefixes), true);
+  assert.equal(isUiSender({ id: "abc", url: "chrome-extension://abc/options.html?from=panel" }, "abc", prefixes), true);
+  assert.equal(isUiSender({ id: "abc", url: "chrome-extension://abc/sidepanel.html", tab: { id: 1 } }, "abc", prefixes), false);
+  assert.equal(isUiSender({ id: "other", url: "chrome-extension://abc/sidepanel.html" }, "abc", prefixes), false);
+  assert.equal(isUiSender({ id: "abc", url: "https://github.com" }, "abc", prefixes), false);
 });

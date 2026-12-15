@@ -628,6 +628,11 @@ pub fn reclaim_dropped_crx_staging(root: &std::path::Path) -> std::io::Result<us
 }
 
 pub const POPUP_SIZE: (f32, f32) = (25.0, 25.0);
+pub const WARM_SIDE_PANEL_IDLE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+pub const WARM_SIDE_PANEL_MIN_AGE: std::time::Duration = std::time::Duration::from_millis(500);
+
+static NEXT_WARM_SIDE_PANEL_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SidePanelCard {
@@ -647,6 +652,14 @@ pub struct SidePanelEntry {
     pub cards: Vec<SidePanelCard>,
     pub synced_for: Option<TabId>,
     pub sync_queued: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WarmSidePanel {
+    pub profile: ardia_engine::EngineProfileId,
+    pub entry: SidePanelEntry,
+    pub parked_at: std::time::Instant,
+    pub generation: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1131,6 +1144,7 @@ impl AppCoordinator {
                 bridge.extension_lists_revision = bridge.extension_lists_revision.wrapping_add(1);
                 bridge.clear_action_states();
             }
+            me.prune_warm_side_panels_for_profile(&profile);
             me.read_new_tab_list(&profile, listed.ok(), profile_dir, request);
             me.password_app_lists_changed();
             me.refresh_snapshots();
@@ -1223,6 +1237,8 @@ impl AppCoordinator {
         } else {
             bridge.discard_install_notice(folder, id);
         }
+        drop(bridge);
+        self.evict_warm_side_panels_for_extension(id);
     }
 
     fn show_extension_install_notice(&self, window: WindowId, name: &str) {
@@ -1357,6 +1373,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn extensions_changed(&self) {
+        self.evict_all_warm_side_panels();
         self.refresh_toolbar_extensions();
         self.refresh_extension_settings();
     }
@@ -1527,6 +1544,7 @@ impl AppCoordinator {
                 return;
             }
         };
+        self.apply_extension_view_background(window, engine.as_ref(), opened);
         let name = self
             .extension_profile(window)
             .and_then(|(profile, _)| {
@@ -1588,8 +1606,10 @@ impl AppCoordinator {
             return;
         };
         self.bridge.lock().popup_tabs.remove(&entry.engine_tab);
-        if let Some(side) = self.side() {
-            let view = side.borrow_mut().views.remove(&entry.engine_tab);
+        if let Some(side) = self.side()
+            && let Some(view) = side.borrow_mut().views.remove(&entry.engine_tab)
+        {
+            ardia_ui::window::native_views::page_retired(view.handle());
             drop(view);
         }
         if let Some(engine) = self.engine()
@@ -1632,6 +1652,7 @@ impl AppCoordinator {
         for window in panels {
             self.shut_side_panel(&window);
         }
+        self.evict_warm_side_panels_for_extension(extension_id);
         let reply = Services::new(engine.as_ref(), &dir)
             .extensions()
             .uninstall(extension_id);
@@ -1776,7 +1797,7 @@ impl AppCoordinator {
             .get(&window)
             .is_some_and(|entry| entry.extension_id == extension_id)
         {
-            self.shut_side_panel(&window);
+            self.park_side_panel(&window);
         }
     }
 
@@ -1788,6 +1809,407 @@ impl AppCoordinator {
             .or_else(|| state.active_tab(window.as_str()).map(|tab| tab.id.clone()))
     }
 
+    fn apply_extension_view_background(
+        &self,
+        window: &WindowId,
+        engine: &dyn ardia_engine::BrowserEngine,
+        engine_tab: EngineTabId,
+    ) {
+        let state = self.store.snapshot();
+        let color = crate::reconcile::contents_background(&state, window, self.system_dark());
+        if let Err(problem) = engine.tab_command(
+            engine_tab,
+            TabCommand::SetContentsBackgroundColor { color: Some(color) },
+        ) {
+            log::debug!("extension view {engine_tab} kept its default background: {problem}");
+        }
+    }
+
+    pub(crate) fn refresh_extension_view_backgrounds(&self) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let views: Vec<(WindowId, EngineTabId)> = {
+            let bridge = self.bridge.lock();
+            if bridge.popups.is_empty()
+                && bridge.side_panels.is_empty()
+                && bridge.warm_side_panels.is_empty()
+            {
+                return;
+            }
+            let mut out = Vec::new();
+            for (window, popup) in &bridge.popups {
+                out.push((window.clone(), popup.engine_tab));
+            }
+            for (window, panel) in &bridge.side_panels {
+                for card in &panel.cards {
+                    out.push((window.clone(), card.engine_tab));
+                }
+            }
+            for (window, warm) in &bridge.warm_side_panels {
+                for card in &warm.entry.cards {
+                    out.push((window.clone(), card.engine_tab));
+                }
+            }
+            out
+        };
+        let state = self.store.snapshot();
+        let system_dark = self.system_dark();
+        for (window, engine_tab) in views {
+            let color = crate::reconcile::contents_background(&state, &window, system_dark);
+            if let Err(problem) = engine.tab_command(
+                engine_tab,
+                TabCommand::SetContentsBackgroundColor { color: Some(color) },
+            ) {
+                log::debug!("extension view {engine_tab} kept its old background: {problem}");
+            }
+        }
+    }
+
+    fn store_warm_side_panel(
+        &self,
+        window: &WindowId,
+        profile: ardia_engine::EngineProfileId,
+        entry: SidePanelEntry,
+        now: std::time::Instant,
+    ) -> Vec<EngineTabId> {
+        let generation = NEXT_WARM_SIDE_PANEL_GEN
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
+        let replaced = {
+            let mut bridge = self.bridge.lock();
+            let old = bridge.warm_side_panels.insert(
+                window.clone(),
+                WarmSidePanel {
+                    profile,
+                    entry,
+                    parked_at: now,
+                    generation,
+                },
+            );
+            match old {
+                Some(warm) => {
+                    let tabs: Vec<EngineTabId> = warm
+                        .entry
+                        .cards
+                        .iter()
+                        .map(|card| card.engine_tab)
+                        .collect();
+                    for tab in &tabs {
+                        bridge.popup_tabs.remove(tab);
+                    }
+                    tabs
+                }
+                None => Vec::new(),
+            }
+        };
+        let scheduled_window = window.clone();
+        self.later_under(
+            "ardia-warm-side-panel-idle",
+            crate::counted::token(),
+            WARM_SIDE_PANEL_IDLE,
+            move |me| {
+                me.evict_expired_warm_side_panel(
+                    &scheduled_window,
+                    generation,
+                    std::time::Instant::now(),
+                )
+            },
+        );
+        replaced
+    }
+
+    pub(crate) fn evict_warm_side_panel(&self, window: &WindowId) {
+        let gone = {
+            let mut bridge = self.bridge.lock();
+            let Some(warm) = bridge.warm_side_panels.remove(window) else {
+                return;
+            };
+            let tabs: Vec<EngineTabId> = warm
+                .entry
+                .cards
+                .iter()
+                .map(|card| card.engine_tab)
+                .collect();
+            for tab in &tabs {
+                bridge.popup_tabs.remove(tab);
+            }
+            tabs
+        };
+        for tab in gone {
+            self.close_panel_view(tab);
+        }
+    }
+
+    fn evict_warm_side_panels_for_extension(&self, extension_id: &str) {
+        let windows: Vec<WindowId> = self
+            .bridge
+            .lock()
+            .warm_side_panels
+            .iter()
+            .filter(|(_, warm)| warm.entry.extension_id == extension_id)
+            .map(|(window, _)| window.clone())
+            .collect();
+        for window in windows {
+            self.evict_warm_side_panel(&window);
+        }
+    }
+
+    fn evict_all_warm_side_panels(&self) {
+        let windows: Vec<WindowId> = self
+            .bridge
+            .lock()
+            .warm_side_panels
+            .keys()
+            .cloned()
+            .collect();
+        for window in windows {
+            self.evict_warm_side_panel(&window);
+        }
+    }
+
+    fn prune_warm_side_panels_for_profile(&self, profile: &ProfileId) {
+        let candidates: Vec<(WindowId, String)> = self
+            .bridge
+            .lock()
+            .warm_side_panels
+            .iter()
+            .map(|(window, warm)| (window.clone(), warm.entry.extension_id.clone()))
+            .collect();
+        let mut stale = Vec::new();
+        for (window, extension_id) in candidates {
+            if self.extension_profile(&window).map(|(p, _)| p).as_ref() != Some(profile) {
+                continue;
+            }
+            let valid = self
+                .bridge
+                .lock()
+                .extension_lists
+                .get(profile)
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|(item, _)| item.id == extension_id && item.enabled && item.side_panel)
+                });
+            if !valid {
+                stale.push(window);
+            }
+        }
+        for window in stale {
+            self.evict_warm_side_panel(&window);
+        }
+    }
+
+    pub(crate) fn evict_expired_warm_side_panel(
+        &self,
+        window: &WindowId,
+        generation: u64,
+        now: std::time::Instant,
+    ) {
+        let min_age = WARM_SIDE_PANEL_IDLE.max(WARM_SIDE_PANEL_MIN_AGE);
+        let gone = {
+            let mut bridge = self.bridge.lock();
+            let expired = bridge.warm_side_panels.get(window).is_some_and(|warm| {
+                warm.generation == generation
+                    && now.saturating_duration_since(warm.parked_at) >= min_age
+            });
+            if !expired {
+                return;
+            }
+            let Some(warm) = bridge.warm_side_panels.remove(window) else {
+                return;
+            };
+            let tabs: Vec<EngineTabId> = warm
+                .entry
+                .cards
+                .iter()
+                .map(|card| card.engine_tab)
+                .collect();
+            for tab in &tabs {
+                bridge.popup_tabs.remove(tab);
+            }
+            tabs
+        };
+        for tab in gone {
+            self.close_panel_view(tab);
+        }
+    }
+
+    pub(crate) fn prewarm_side_panel(&self, window: &WindowId, extension_id: &str) {
+        self.prewarm_side_panel_at(window, extension_id, std::time::Instant::now());
+    }
+
+    pub(crate) fn prewarm_side_panel_at(
+        &self,
+        window: &WindowId,
+        extension_id: &str,
+        now: std::time::Instant,
+    ) {
+        if extension_id.is_empty() {
+            return;
+        }
+        let Some(tab) = self.panel_page(window) else {
+            return;
+        };
+        let (Some(engine_tab), Some(engine), Some(engine_window), Some(profile)) = (
+            self.engine_tab(&tab),
+            self.engine(),
+            self.engine_window(window),
+            self.engine_profile_of(&tab),
+        ) else {
+            return;
+        };
+        {
+            let bridge = self.bridge.lock();
+            if bridge.side_panels.contains_key(window) {
+                return;
+            }
+            if let Some(warm) = bridge.warm_side_panels.get(window) {
+                if warm.profile == profile && warm.entry.extension_id == extension_id {
+                    return;
+                }
+                if now.saturating_duration_since(warm.parked_at) < WARM_SIDE_PANEL_MIN_AGE {
+                    return;
+                }
+            }
+        }
+        let url = match engine.side_panel_url(engine_tab, extension_id) {
+            Ok(Some(url)) if url.starts_with("chrome-extension://") => url,
+            _ => return,
+        };
+        {
+            let bridge = self.bridge.lock();
+            if bridge.side_panels.contains_key(window) {
+                return;
+            }
+            if let Some(warm) = bridge.warm_side_panels.get(window) {
+                if warm.profile == profile
+                    && warm.entry.extension_id == extension_id
+                    && warm.entry.cards.iter().any(|card| card.url == url)
+                {
+                    return;
+                }
+                if now.saturating_duration_since(warm.parked_at) < WARM_SIDE_PANEL_MIN_AGE {
+                    return;
+                }
+            }
+        }
+        let opened = match engine.open_extension_view(
+            engine_window,
+            &url,
+            profile,
+            ExtensionViewKind::SidePanel,
+        ) {
+            Ok(Some(opened)) => opened,
+            Ok(None) => return,
+            Err(problem) => {
+                log::debug!("the side panel of {extension_id} didn't prewarm: {problem}");
+                return;
+            }
+        };
+        if self.bridge.lock().side_panels.contains_key(window) {
+            self.close_panel_view(opened);
+            return;
+        }
+        self.apply_extension_view_background(window, engine.as_ref(), opened);
+        if self.hands_out_page_views()
+            && let (Some(side), Ok(view)) = (self.side(), engine.native_view_handle(opened))
+        {
+            side.borrow_mut().views.insert(opened, view);
+        }
+        self.bridge.lock().popup_tabs.insert(opened, window.clone());
+        let entry = SidePanelEntry {
+            extension_id: extension_id.to_owned(),
+            engine_tab: Some(opened),
+            tab: None,
+            hidden: true,
+            shown_tabs: Default::default(),
+            closed_tabs: Default::default(),
+            cards: vec![SidePanelCard {
+                url,
+                engine_tab: opened,
+                owners: Default::default(),
+            }],
+            synced_for: None,
+            sync_queued: false,
+        };
+        let replaced = self.store_warm_side_panel(window, profile, entry, now);
+        for gone in replaced {
+            self.close_panel_view(gone);
+        }
+    }
+
+    fn park_side_panel(&self, window: &WindowId) {
+        self.park_side_panel_at(window, std::time::Instant::now());
+    }
+
+    fn park_side_panel_at(&self, window: &WindowId, now: std::time::Instant) {
+        let Some(mut entry) = self.bridge.lock().side_panels.remove(window) else {
+            return;
+        };
+        let keep_tab = entry
+            .engine_tab
+            .or_else(|| entry.cards.last().map(|card| card.engine_tab));
+        let Some(keep_tab) = keep_tab else {
+            self.signal.emit(HostTopics::EXTENSIONS);
+            return;
+        };
+        let profile = entry
+            .tab
+            .as_ref()
+            .and_then(|tab| self.engine_profile_of(tab))
+            .or_else(|| {
+                let state = self.store.snapshot();
+                let window_state = state.window(window.as_str())?;
+                self.engine_profile(&window_state.profile_id)
+            });
+        let Some(profile) = profile else {
+            for card in &entry.cards {
+                self.bridge.lock().popup_tabs.remove(&card.engine_tab);
+                self.close_panel_view(card.engine_tab);
+            }
+            self.signal.emit(HostTopics::EXTENSIONS);
+            return;
+        };
+        let mut extras = Vec::new();
+        entry.cards.retain(|card| {
+            if card.engine_tab == keep_tab {
+                true
+            } else {
+                extras.push(card.engine_tab);
+                false
+            }
+        });
+        if entry.cards.is_empty() {
+            for gone in extras {
+                self.bridge.lock().popup_tabs.remove(&gone);
+                self.close_panel_view(gone);
+            }
+            self.signal.emit(HostTopics::EXTENSIONS);
+            return;
+        }
+        {
+            let mut bridge = self.bridge.lock();
+            for gone in &extras {
+                bridge.popup_tabs.remove(gone);
+            }
+        }
+        entry.engine_tab = Some(keep_tab);
+        entry.hidden = true;
+        entry.shown_tabs.clear();
+        entry.closed_tabs.clear();
+        entry.synced_for = None;
+        entry.sync_queued = false;
+        for card in &mut entry.cards {
+            card.owners.clear();
+        }
+        let replaced = self.store_warm_side_panel(window, profile, entry, now);
+        for gone in extras.into_iter().chain(replaced) {
+            self.close_panel_view(gone);
+        }
+        self.signal.emit(HostTopics::EXTENSIONS);
+    }
+
     fn open_side_panel(&self, window: &WindowId, page: Option<TabId>, extension_id: &str) {
         let reopening = self
             .bridge
@@ -1796,7 +2218,7 @@ impl AppCoordinator {
             .get(window)
             .is_none_or(|panel| panel.extension_id != extension_id);
         if reopening {
-            self.shut_side_panel(window);
+            self.shut_active_side_panel(window);
             self.bridge.lock().side_panels.insert(
                 window.clone(),
                 SidePanelEntry {
@@ -1827,7 +2249,7 @@ impl AppCoordinator {
             };
             let Some(tab) = tab.or_else(|| entry.tab.clone()) else {
                 drop(bridge);
-                self.shut_side_panel(window);
+                self.park_side_panel(window);
                 return;
             };
             entry.shown_tabs.remove(&tab);
@@ -1841,7 +2263,7 @@ impl AppCoordinator {
         if others {
             self.hide_side_panel(window);
         } else {
-            self.shut_side_panel(window);
+            self.park_side_panel(window);
         }
     }
 
@@ -1907,28 +2329,57 @@ impl AppCoordinator {
                 })
             };
             if none_left {
-                self.shut_side_panel(window);
+                self.shut_active_side_panel(window);
             } else {
                 self.hide_side_panel(window);
             }
             return;
         };
-        let (warm, kept_for_tab) = self
-            .bridge
-            .lock()
-            .side_panels
-            .get(window)
-            .and_then(|entry| {
+        let (active_hit, kept_for_tab, warm_hit, evicted_warm) = {
+            let mut bridge = self.bridge.lock();
+            let active = bridge.side_panels.get(window).and_then(|entry| {
                 let card = entry.cards.iter().find(|card| card.url == url)?;
                 let switched_back = entry.tab.as_ref() != Some(&tab) && card.owners.contains(&tab);
-                Some((Some(card.engine_tab), switched_back))
-            })
-            .unwrap_or((None, false));
+                Some((card.engine_tab, switched_back))
+            });
+            if let Some((engine_tab, switched_back)) = active {
+                (Some(engine_tab), switched_back, None, Vec::new())
+            } else {
+                let mut promoted = None;
+                let mut evicted = Vec::new();
+                if let Some(warm) = bridge.warm_side_panels.remove(window) {
+                    if warm.profile == profile && warm.entry.extension_id == extension_id {
+                        for card in warm.entry.cards {
+                            if promoted.is_none() && card.url == url {
+                                promoted = Some(card.engine_tab);
+                            } else {
+                                bridge.popup_tabs.remove(&card.engine_tab);
+                                evicted.push(card.engine_tab);
+                            }
+                        }
+                    } else {
+                        for card in warm.entry.cards {
+                            bridge.popup_tabs.remove(&card.engine_tab);
+                            evicted.push(card.engine_tab);
+                        }
+                    }
+                }
+                (None, false, promoted, evicted)
+            }
+        };
+        for gone in evicted_warm {
+            self.close_panel_view(gone);
+        }
         if kept_for_tab {
             ardia_telemetry::counts::count("side_panels_kept_on_switch");
         }
-        let opened = match warm {
-            Some(opened) => opened,
+        let opened = match active_hit.or(warm_hit) {
+            Some(opened) => {
+                if warm_hit.is_some() {
+                    self.apply_extension_view_background(window, engine.as_ref(), opened);
+                }
+                opened
+            }
             None => match engine.open_extension_view(
                 engine_window,
                 &url,
@@ -1936,6 +2387,7 @@ impl AppCoordinator {
                 ExtensionViewKind::SidePanel,
             ) {
                 Ok(Some(opened)) => {
+                    self.apply_extension_view_background(window, engine.as_ref(), opened);
                     if self.hands_out_page_views()
                         && let (Some(side), Ok(view)) =
                             (self.side(), engine.native_view_handle(opened))
@@ -2005,8 +2457,10 @@ impl AppCoordinator {
     }
 
     fn close_panel_view(&self, engine_tab: EngineTabId) {
-        if let Some(side) = self.side() {
-            let view = side.borrow_mut().views.remove(&engine_tab);
+        if let Some(side) = self.side()
+            && let Some(view) = side.borrow_mut().views.remove(&engine_tab)
+        {
+            ardia_ui::window::native_views::page_retired(view.handle());
             drop(view);
         }
         if let Some(engine) = self.engine()
@@ -2016,7 +2470,7 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn shut_side_panel(&self, window: &WindowId) {
+    fn shut_active_side_panel(&self, window: &WindowId) {
         let Some(entry) = self.bridge.lock().side_panels.remove(window) else {
             return;
         };
@@ -2025,6 +2479,11 @@ impl AppCoordinator {
             self.close_panel_view(card.engine_tab);
         }
         self.signal.emit(HostTopics::EXTENSIONS);
+    }
+
+    pub(crate) fn shut_side_panel(&self, window: &WindowId) {
+        self.shut_active_side_panel(window);
+        self.evict_warm_side_panel(window);
     }
 
     pub(crate) fn side_panel_wanted(&self, window: &WindowId) -> bool {
@@ -2349,10 +2808,23 @@ impl AppCoordinator {
                 }
                 _ => false,
             };
+            if let Some(warm) = bridge.warm_side_panels.get_mut(&window)
+                && warm.entry.cards.iter().any(|card| card.engine_tab == tab)
+            {
+                warm.entry.cards.retain(|card| card.engine_tab != tab);
+                if warm.entry.engine_tab == Some(tab) {
+                    warm.entry.engine_tab = None;
+                }
+                if warm.entry.cards.is_empty() {
+                    bridge.warm_side_panels.remove(&window);
+                }
+            }
             popup || panel
         };
-        if let Some(side) = self.side() {
-            let view = side.borrow_mut().views.remove(&tab);
+        if let Some(side) = self.side()
+            && let Some(view) = side.borrow_mut().views.remove(&tab)
+        {
+            ardia_ui::window::native_views::page_retired(view.handle());
             drop(view);
         }
         if removed {
@@ -3764,6 +4236,278 @@ mod tests {
             .unwrap_or(0);
         assert_eq!(trailing, 1);
         drop(started);
+    }
+
+    fn background_calls(
+        engine: &ardia_engine::MockBrowserEngine,
+        tab: EngineTabId,
+    ) -> Vec<Option<ardia_engine::Rgba>> {
+        engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                ardia_engine::mock::MockCall::Tab(
+                    id,
+                    TabCommand::SetContentsBackgroundColor { color },
+                ) if id == tab => Some(color),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn closed_calls(engine: &ardia_engine::MockBrowserEngine, tab: EngineTabId) -> usize {
+        engine
+            .calls()
+            .into_iter()
+            .filter(|call| {
+                matches!(
+                    call,
+                    ardia_engine::mock::MockCall::Tab(id, TabCommand::CloseNow) if *id == tab
+                )
+            })
+            .count()
+    }
+
+    #[test]
+    fn side_panel_parks_warm_on_close_reopens_without_cold_view_and_evicts_after_idle() {
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let window = world.app.window_of(&world.front).expect("window");
+
+        world.app.flip_side_panel(&window, "alpha");
+        let opened = world
+            .app
+            .bridge
+            .lock()
+            .side_panels
+            .get(&window)
+            .and_then(|entry| entry.engine_tab)
+            .expect("side panel opened");
+        assert!(world.app.side_panel_wanted(&window));
+        assert!(
+            !background_calls(&world.engine, opened).is_empty(),
+            "opening a side panel sets its contents background color"
+        );
+
+        let parked_at = std::time::Instant::now();
+        world.app.park_side_panel_at(&window, parked_at);
+        assert!(!world.app.side_panel_wanted(&window));
+        assert!(world.app.side_panel_view(&window).is_none());
+        assert_eq!(
+            closed_calls(&world.engine, opened),
+            0,
+            "closing parks the side panel warm instead of closing its WebContents immediately"
+        );
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .warm_side_panels
+                .contains_key(&window)
+        );
+        assert!(world.app.is_popup_tab(opened));
+
+        world.app.flip_side_panel(&window, "alpha");
+        let reopened = world
+            .app
+            .bridge
+            .lock()
+            .side_panels
+            .get(&window)
+            .and_then(|entry| entry.engine_tab)
+            .expect("side panel reopened");
+        assert_eq!(
+            reopened, opened,
+            "reopening promotes the warm side panel without creating a new WebContents"
+        );
+        assert!(world.app.bridge.lock().warm_side_panels.is_empty());
+
+        let parked_at = std::time::Instant::now();
+        world.app.park_side_panel_at(&window, parked_at);
+        let generation = world.app.bridge.lock().warm_side_panels[&window].generation;
+        world.app.evict_expired_warm_side_panel(
+            &window,
+            generation,
+            parked_at + std::time::Duration::from_millis(400),
+        );
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .warm_side_panels
+                .contains_key(&window),
+            "eviction never fires before the close animation and idle window complete"
+        );
+        world.app.evict_expired_warm_side_panel(
+            &window,
+            generation.wrapping_sub(1),
+            parked_at + WARM_SIDE_PANEL_IDLE,
+        );
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .warm_side_panels
+                .contains_key(&window),
+            "stale timer generations do not evict a newer parked panel"
+        );
+        world.app.evict_expired_warm_side_panel(
+            &window,
+            generation,
+            parked_at + WARM_SIDE_PANEL_IDLE,
+        );
+        assert!(
+            !world
+                .app
+                .bridge
+                .lock()
+                .warm_side_panels
+                .contains_key(&window)
+        );
+        assert!(!world.app.is_popup_tab(opened));
+        assert_eq!(closed_calls(&world.engine, opened), 1);
+    }
+
+    #[test]
+    fn prewarm_side_panel_promotes_on_first_open_and_evicts_on_mismatch_or_lifecycle_events() {
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let window = world.app.window_of(&world.front).expect("window");
+        let t0 = std::time::Instant::now();
+
+        world.app.prewarm_side_panel_at(&window, "alpha", t0);
+        assert!(!world.app.side_panel_wanted(&window));
+        assert!(world.app.side_panel_view(&window).is_none());
+        let prewarmed = world
+            .app
+            .bridge
+            .lock()
+            .warm_side_panels
+            .get(&window)
+            .and_then(|warm| warm.entry.engine_tab)
+            .expect("prewarmed side panel");
+        assert!(!background_calls(&world.engine, prewarmed).is_empty());
+
+        world
+            .app
+            .prewarm_side_panel_at(&window, "alpha", t0 + std::time::Duration::from_secs(1));
+        assert_eq!(
+            world
+                .app
+                .bridge
+                .lock()
+                .warm_side_panels
+                .get(&window)
+                .and_then(|warm| warm.entry.engine_tab),
+            Some(prewarmed),
+            "prewarming the same extension again is a no-op"
+        );
+
+        world.app.flip_side_panel(&window, "alpha");
+        let opened = world
+            .app
+            .bridge
+            .lock()
+            .side_panels
+            .get(&window)
+            .and_then(|entry| entry.engine_tab)
+            .expect("opened side panel");
+        assert_eq!(opened, prewarmed);
+
+        world.app.close_side_panel_on_tab(&window);
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .warm_side_panels
+                .contains_key(&window)
+        );
+        world.app.flip_side_panel(&window, "beta");
+        let beta = world
+            .app
+            .bridge
+            .lock()
+            .side_panels
+            .get(&window)
+            .and_then(|entry| entry.engine_tab)
+            .expect("beta opened");
+        assert_ne!(beta, prewarmed);
+        assert_eq!(
+            closed_calls(&world.engine, prewarmed),
+            1,
+            "opening a different extension evicts the parked warm panel"
+        );
+
+        world.app.close_side_panel_on_tab(&window);
+        world.app.extensions_changed();
+        assert!(
+            !world
+                .app
+                .bridge
+                .lock()
+                .warm_side_panels
+                .contains_key(&window)
+        );
+        assert_eq!(closed_calls(&world.engine, beta), 1);
+
+        let t1 = std::time::Instant::now();
+        world.app.prewarm_side_panel_at(&window, "alpha", t1);
+        let crashed = world
+            .app
+            .bridge
+            .lock()
+            .warm_side_panels
+            .get(&window)
+            .and_then(|warm| warm.entry.engine_tab)
+            .expect("prewarmed before crash");
+        world.app.popup_tab_gone(crashed);
+        assert!(
+            !world
+                .app
+                .bridge
+                .lock()
+                .warm_side_panels
+                .contains_key(&window)
+        );
+        assert!(!world.app.is_popup_tab(crashed));
+
+        world.app.prewarm_side_panel_at(&window, "alpha", t1);
+        let before_close = world
+            .app
+            .bridge
+            .lock()
+            .warm_side_panels
+            .get(&window)
+            .and_then(|warm| warm.entry.engine_tab)
+            .expect("prewarmed before window close");
+        world.app.shut_side_panel(&window);
+        assert!(
+            !world
+                .app
+                .bridge
+                .lock()
+                .warm_side_panels
+                .contains_key(&window)
+        );
+        assert_eq!(closed_calls(&world.engine, before_close), 1);
+    }
+
+    #[test]
+    fn extension_popup_applies_contents_background_color_and_updates_when_theme_stales() {
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let window = world.app.window_of(&world.front).expect("window");
+        world
+            .engine
+            .set_extension_popup("alpha", Some("chrome-extension://alpha/popup.html"));
+        world
+            .app
+            .open_extension_popup(&window, &world.front, "alpha");
+        let popup_tab = world.app.bridge.lock().popups[&window].engine_tab;
+        assert_eq!(background_calls(&world.engine, popup_tab).len(), 1);
+        world.app.theme_stale();
+        assert_eq!(background_calls(&world.engine, popup_tab).len(), 2);
     }
 }
 

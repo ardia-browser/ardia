@@ -4,7 +4,7 @@ import { authorizeTokenHolder, mintSignedMcpToken, verifySignedMcpToken, type Mc
 export type { McpAuthResult, McpTokenPayload };
 
 function configuredSecret(): string {
-  const secret = serverEnv("MCP_SIGNING_SECRET") ?? serverEnv("HEXCLAVE_SECRET_SERVER_KEY");
+  const secret = serverEnv("MCP_SIGNING_SECRET");
   if (secret) return secret;
   if (devAuthBypass()) return "ardia-local-dev-mcp-secret";
   return "";

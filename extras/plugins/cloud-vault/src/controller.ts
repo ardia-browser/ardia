@@ -1,4 +1,4 @@
-import { ApiError, ConflictError, VaultApi } from "./api.ts";
+import { ApiError, ConflictError, VaultApi, checkedServer } from "./api.ts";
 import type { Device, Http } from "./api.ts";
 import { AuthClient, normalizeEmail } from "./auth.ts";
 import type { SecretStore, Signed } from "./auth.ts";
@@ -16,7 +16,7 @@ import { LockedError, RollbackError, STATE_KEY, Vault } from "./vault.ts";
 import type { Storage } from "./vault.ts";
 
 export const SETTINGS_KEY = "settings";
-export const DEFAULT_SERVER = "https://vault.ardia.dev";
+export const DEFAULT_SERVER = "https://ardia.dev";
 export const CLIPBOARD_CLEAR_MS = 30_000;
 export const DEFAULT_IDLE_MINUTES = 15;
 export const SYNC_EVERY_MS = 60_000;
@@ -31,6 +31,7 @@ export type View = {
   phase: Phase;
   server: string;
   email: string;
+  idleMinutes: number;
   busy: string | null;
   error: string | null;
   notice: string | null;
@@ -126,6 +127,7 @@ export class Controller {
       phase: this.phase,
       server: this.settings.server,
       email: this.settings.email,
+      idleMinutes: this.settings.idleMinutes,
       busy: this.busy,
       error: this.error,
       notice: this.notice,
@@ -199,8 +201,11 @@ export class Controller {
   async configure(server: string, idleMinutes = this.settings.idleMinutes): Promise<boolean> {
     const done = await this.run("Saving", () =>
       this.transition(async () => {
-        if (this.vault) throw new Error("sign out before changing the server");
-        this.useServer(server);
+        const nextServer = checkedServer(server);
+        if (this.vault && nextServer !== this.settings.server) {
+          throw new Error("sign out before changing the server");
+        }
+        if (!this.vault) this.useServer(nextServer);
         this.settings.idleMinutes = settingsOf({ idleMinutes }).idleMinutes;
         await this.deps.storage.set(SETTINGS_KEY, this.settings);
         return true;

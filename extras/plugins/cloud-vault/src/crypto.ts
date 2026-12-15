@@ -1,4 +1,4 @@
-import type { Kdf } from "../../../../apps/vault/src/auth.ts";
+import type { Kdf } from "../../../../apps/server/src/vault/kdf.ts";
 import type { CryptoBackend } from "./backend.ts";
 import { concat, fromBase64, fromUtf8, toBase64Url, utf8, wipe } from "./bytes.ts";
 

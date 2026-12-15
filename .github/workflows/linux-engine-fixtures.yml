@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: &linux
       - "apps/browser/assets/**"
-      - "apps/browser/official-plugins.json"
+      - "apps/server/src/marketplace/official-bootstrap.json"
       - "version.env"
       - "apps/cli/install.sh"
       - "apps/site/src/content/release-notes/**"

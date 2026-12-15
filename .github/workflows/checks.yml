@@ -14,6 +14,8 @@ on:
       - "apps/phone/**"
       - "apps/cli/**"
       - "apps/docs/**"
+      - "apps/server/src/marketplace/official-bootstrap.json"
+      - "apps/server/src/db/seed.ts"
       - "packages/**"
       - "engine/**"
       - "scripts/**"
@@ -145,7 +147,8 @@ jobs:
               - "apps/docs/**"
               - "apps/phone/scripts/**"
               - "apps/phone/package.json"
-              - "apps/browser/official-plugins.json"
+              - "apps/server/src/marketplace/official-bootstrap.json"
+              - "apps/server/src/db/seed.ts"
               - "apps/browser/official-plugins-history.json"
               - "apps/browser/assets/offline-game/**"
               - "apps/browser/assets/offline-game-pipeline/**"
@@ -176,7 +179,7 @@ jobs:
               - "packages/core/**"
               - ".github/workflows/checks.yml"
             pin:
-              - "apps/browser/official-plugins.json"
+              - "apps/server/src/marketplace/official-bootstrap.json"
               - "scripts/release/official-plugins.py"
               - ".github/workflows/checks.yml"
 
@@ -249,7 +252,7 @@ jobs:
         if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.pin == 'true') }}
         run: |
           set -euo pipefail
-          python3 -c 'import json; [print(p["name"], k) for p in json.load(open("apps/browser/official-plugins.json"))["plugins"] for k, a in p["artifacts"].items() if a.get("sha256")]' | while read -r name key; do
+          python3 scripts/release/official-plugins.py signed-pin | python3 -c 'import json, sys; [print(p["name"], k) for p in json.load(sys.stdin)["plugins"] for k, a in p["artifacts"].items() if a.get("sha256")]' | while read -r name key; do
             python3 scripts/release/official-plugins.py fetch "$name" "$key" "$RUNNER_TEMP/official-$name-$key"
           done
       - name: ArdiaCore prerender posts C++ test

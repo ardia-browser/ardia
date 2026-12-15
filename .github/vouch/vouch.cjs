@@ -67,6 +67,7 @@ const GATED_WORKFLOWS = [
   "engine-series.yml",
   "checks.yml",
   "conventions.yml",
+  "server.yml",
   "windows-engine-inputs.yml",
   "engine-ci.yml",
 ];

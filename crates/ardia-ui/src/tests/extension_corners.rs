@@ -458,3 +458,75 @@ fn an_open_extension_popup_follows_the_appearance_behind_its_page(cx: &mut TestA
     );
     motion_clock::run_freely();
 }
+
+fn hosted_opt(browser: &Browser, cx: &mut TestAppContext, slot: &str) -> Option<NativeViewId> {
+    let slot = TabId::new(slot);
+    let owner = browser.handle.window_id();
+    browser
+        .handle
+        .read_with(cx, |view, cx| {
+            view.popup_natives
+                .view_of(&slot, owner, cx)
+                .map(|native| native.id())
+        })
+        .expect("open")
+}
+
+#[gpui::test]
+fn a_side_panel_keeps_its_native_view_mounted_during_open_and_close_slides(
+    cx: &mut TestAppContext,
+) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    open_side_panel(&browser, 0x7500);
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(75));
+    cx.executor().advance_clock(Duration::from_millis(75));
+    browser.redraw(cx);
+    let opening = hosted_opt(&browser, cx, "extension-side-panel")
+        .expect("the side panel mounts its native view while sliding open");
+    settle(&browser, cx);
+    let open = hosted(&browser, cx, "extension-side-panel");
+    assert_eq!(opening, open);
+
+    browser.host.set_side_panel(browser.window.clone(), None);
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(50));
+    cx.executor().advance_clock(Duration::from_millis(50));
+    browser.redraw(cx);
+    assert_eq!(
+        hosted_opt(&browser, cx, "extension-side-panel"),
+        Some(open),
+        "the side panel keeps its native view mounted while sliding shut"
+    );
+
+    settle(&browser, cx);
+    assert_eq!(
+        hosted_opt(&browser, cx, "extension-side-panel"),
+        None,
+        "the native view detaches once the close animation finishes"
+    );
+    motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_retired_side_panel_view_is_not_reattached_mid_close(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    open_side_panel(&browser, 0x7600);
+    settle(&browser, cx);
+    let _ = hosted(&browser, cx, "extension-side-panel");
+
+    crate::window::native_views::page_retired(handle_of(0x7600));
+    browser.host.set_side_panel(browser.window.clone(), None);
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(50));
+    cx.executor().advance_clock(Duration::from_millis(50));
+    browser.redraw(cx);
+    assert_eq!(
+        hosted_opt(&browser, cx, "extension-side-panel"),
+        None,
+        "a retired side panel view is released and never reattached while closing"
+    );
+    motion_clock::run_freely();
+}

@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 use super::discovery::read_manifest_text;
 use super::manifest::{self, ManifestV3};
 use super::official::{TAMPERED_OFFICIAL, read_receipts, trusted_copy};
-use super::program_decls::reserved_by;
+use super::program_decls::{Reservations, reserved_by};
 use crate::plugins::after_update::{self, Run};
-use crate::plugins::folders::{PinEntry, bundled_pin};
+use crate::plugins::folders::{ComingSoonEntry, PinEntry};
 use crate::plugins::legacy_install::{self, Adoption, LegacyInstall};
+use crate::plugins::marketplace::{OfficialCatalog, official_catalog_for};
 use crate::plugins::official::Pinned;
 use crate::plugins::programs::{self, Places, Program, registry_refusal};
 use crate::plugins::records::approval_hash;
@@ -57,6 +58,7 @@ pub struct Linker {
     places: Mutex<Option<Result<Places, String>>>,
     legacy_home: Mutex<Option<String>>,
     catalog: RwLock<Vec<PinEntry>>,
+    coming_soon: RwLock<Vec<ComingSoonEntry>>,
     book: Arc<Mutex<Book>>,
     serial: Mutex<()>,
     after_updates: Mutex<Vec<JoinHandle<()>>>,
@@ -85,8 +87,8 @@ fn programs_of(manifest: &ManifestV3) -> Vec<Program> {
         .collect()
 }
 
-fn still_reviewed(request: &Request, text: &str) -> bool {
-    manifest::parse(text).is_ok_and(|live| {
+fn still_reviewed(request: &Request, text: &str, reservations: &Reservations) -> bool {
+    manifest::parse_against(text, reservations).is_ok_and(|live| {
         live.id == request.id
             && live.capability_hash() == request.approved_hash
             && live.contributions.programs == request.manifest.contributions.programs
@@ -118,12 +120,14 @@ pub fn refusal(request: &Request, official: bool, pin: &[PinEntry]) -> Option<St
 
 impl Linker {
     pub fn new(data_dir: &Path, isolated: bool) -> Linker {
+        let official = official_catalog_for(data_dir);
         Linker {
             data_dir: data_dir.to_path_buf(),
             isolated,
             places: Mutex::new(None),
             legacy_home: Mutex::new(None),
-            catalog: RwLock::new(bundled_pin()),
+            catalog: RwLock::new(official.pins),
+            coming_soon: RwLock::new(official.coming_soon),
             book: Arc::default(),
             serial: Mutex::new(()),
             after_updates: Mutex::new(Vec::new()),
@@ -158,8 +162,21 @@ impl Linker {
         self.catalog.read().clone()
     }
 
+    pub fn reservations(&self) -> Reservations {
+        Reservations::for_catalog(&self.catalog.read())
+    }
+
     pub fn set_catalog(&self, catalog: Vec<PinEntry>) {
         *self.catalog.write() = catalog;
+    }
+
+    pub fn coming_soon(&self) -> Vec<ComingSoonEntry> {
+        self.coming_soon.read().clone()
+    }
+
+    pub fn set_official(&self, official: OfficialCatalog) {
+        *self.catalog.write() = official.pins;
+        *self.coming_soon.write() = official.coming_soon;
     }
 
     fn begin(&self, id: &str) -> u64 {
@@ -262,7 +279,7 @@ impl Linker {
         let folder_id =
             crate::plugins::folders::folder_id(&request.dir).ok_or(NO_FOLDER.to_owned())?;
         let text = read_manifest_text(&request.dir).ok_or(NO_FOLDER.to_owned())?;
-        if !still_reviewed(request, &text) {
+        if !still_reviewed(request, &text, &Reservations::for_catalog(&catalog)) {
             return Err(UNREVIEWED.into());
         }
         let approved = approval_hash(&text, &folder_id);

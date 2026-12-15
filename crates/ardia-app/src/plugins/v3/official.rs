@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::discovery::read_manifest_text;
 use super::grants::GRANTS_FOLDER;
 use super::manifest::{self, ManifestV3};
+use super::program_decls::Reservations;
 use crate::plugins::folders::PinEntry;
 use crate::plugins::official::{
     self as legacy, CANCELLED, Download, Limits, Pinned, discard, snapshot, tree_pinned,
@@ -146,7 +147,7 @@ pub fn verified_copy(
     if !pinned.matches(manifest::MANIFEST_FILE, text.as_bytes()) {
         return None;
     }
-    let parsed = manifest::parse(&text).ok()?;
+    let parsed = manifest::parse_against(&text, &Reservations::for_catalog(catalog)).ok()?;
     (parsed.id == id).then_some((parsed, pinned))
 }
 
@@ -179,12 +180,17 @@ fn scratch_in(data_dir: &Path) -> Result<PathBuf, String> {
     Ok(scratch)
 }
 
-fn checked_manifest(bytes: &[u8], name: &str) -> Result<ManifestV3, String> {
+fn checked_manifest(
+    bytes: &[u8],
+    name: &str,
+    reservations: &Reservations,
+) -> Result<ManifestV3, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "its plugin.json can't be read")?;
     if !manifest::declares_v3(text) {
         return Err("it isn't a manifest 3 plugin".into());
     }
-    let parsed = manifest::parse(text).map_err(|problems| problems.join("; "))?;
+    let parsed =
+        manifest::parse_against(text, reservations).map_err(|problems| problems.join("; "))?;
     if parsed.id != name {
         return Err(format!("its plugin.json names {}, not {name}", parsed.id));
     }
@@ -236,6 +242,7 @@ pub struct Package<'a> {
     pub data_dir: &'a Path,
     pub root: &'a Path,
     pub entry: &'a PinEntry,
+    pub reservations: Reservations,
     pub limits: Limits,
     pub cancel: Arc<AtomicBool>,
 }
@@ -301,7 +308,7 @@ fn install_with_scratch(
             )
         })
         .and_then(|found| {
-            let parsed = checked_manifest(&found.manifest, &entry.name)?;
+            let parsed = checked_manifest(&found.manifest, &entry.name, &package.reservations)?;
             package.go_on()?;
             Ok((parsed, found.pinned))
         });

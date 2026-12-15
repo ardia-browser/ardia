@@ -151,7 +151,7 @@ phones a build that isn't a release says Dev.
   through `android-release.yml`, as a draft prerelease `android-v<version>` that only the owner publishes
   (`apps/phone/ARCHITECTURE.md` › Android release). No Play listing.
 - **CLI.** It has its own version and releases in ardia-browser/plugins (`cli-v<version>`). Each Ardia release, nightly
-  or stable, bundles the version pinned in `apps/browser/official-plugins.json` and signs it with the app
+  or stable, bundles the version pinned in the official catalog (the signed server catalog when `ARDIA_RELEASE_MARKETPLACE_URL` is set, else `apps/server/src/marketplace/official-bootstrap.json`), frozen once per release, and signs it with the app
   (`spec/cli.md`); a new command reaches users when the pin moves and the next Ardia release ships.
 - **Windows.** A release dispatched with `windows=true` (off by default while the GPUI Windows app is new) builds it in
   the Release workflow's `windows` job, attaches
@@ -391,16 +391,15 @@ the engine if `engine/` changed (below).
 - **build**, on Blacksmith's `blacksmith-12vcpu-macos-27` runner (Xcode 27.1, the same build as here), with no secrets: fetches the engine for
   this exact `engine/` tree (`fetch-engine.sh`), installs (pnpm, Pods), runs
   `scripts/release.sh <version> --phase build` (the archive, signed ad hoc, and the official plugins pinned in
-  `apps/browser/official-plugins.json`, fetched and SHA-256 checked by `scripts/release/official-plugins.py bundle`)
-  and uploads them as one tar. Caches: pnpm, Pods with Hermes, uBO, the engine and Xcode's
+  the official catalog `release.sh`'s build phase freezes once with `scripts/release/official-plugins.py freeze` to `official-catalog.frozen.json`, from `apps/server/src/marketplace/official-bootstrap.json` or, with `ARDIA_RELEASE_MARKETPLACE_URL`, the signature-verified server catalog, which must match the bootstrap's versions and SHA-256s or the freeze refuses until `official-plugins.py pin <name> <version>` moves the bootstrap; official plugins aren't bundled, Install fetches them)
+  and uploads the archive, `provenance.txt` and `official-catalog.frozen.json` as one tar. The sign phase copies that frozen file from `RELEASE_BUILD_INPUT` and fails when it's missing; `export-sign.sh` re-freezes only for a local sign with no build input. Caches: pnpm, Pods with Hermes, uBO, the engine and Xcode's
   compilation cache (per Xcode build and month).
 - **sign** installs nothing and restores no cache, so no dependency code runs next to the keys. A dry run's sign step runs the preflight as `--mode dry-run` (`RELEASE_PREFLIGHT_MODE`), not as a local
   candidate, so a feed it can't read fails it there too. The step no
   longer probes the feed with `curl -I`: `RELEASE_FEED_MAY_BE_MISSING=1` lets only a 404 mean there's no feed yet, so a
   network error fails instead of building the appcast from nothing. It
   treats the build as untrusted: `.github/release/unpack-build.py` unpacks it into a new directory outside the checkout
-  only if every member is the archive, `provenance.txt` or a file or folder under `plugins/<name>/` (no symlinks there;
-  `plugins/cli/plugin.json` must be there), with no absolute or `..` path, hard link, device or path through a symlink,
+  only if every member is the archive, `provenance.txt` or `official-catalog.frozen.json`, with no absolute or `..` path, hard link, device or path through a symlink,
   and every symlink resolving inside its own app or dSYM bundle;
   the app's bundle id, executable and version must be `com.ardia.browser`, `Ardia` and the input version.
   `release.sh --phase sign` reads it from there (`RELEASE_BUILD_INPUT`) into a `dist` it creates fresh, and the export
@@ -660,7 +659,7 @@ an `Ardia.xcarchive`, the layout the sign phase takes. It renames the executable
 `crates/ardia-app/resources/release/Info.plist`. It writes `dSYMs/Ardia.app.dSYM` (cargo's packed debug info, renamed) and
 checks its UUID against the executable. It refuses:
 
-- a port whose compiled-in `official-plugins.json` isn't this release's pin;
+- a port whose compiled-in bootstrap pin (`apps/server/src/marketplace/official-bootstrap.json`) isn't this release's pin;
 - entitlements the release isn't signed with (`crates/ardia-app/resources/release/Ardia.entitlements`; the main
   executable has no `allow-jit`; the renderer and GPU helpers carry their own);
 - a bundler without the flags it uses;

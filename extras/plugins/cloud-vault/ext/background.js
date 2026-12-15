@@ -1,13 +1,25 @@
 import { createEngine } from "./engine.js";
-import { relay } from "./relay.js";
+import { UI_ACTIONS, isUiSender, relay } from "./relay.js";
 
 const bridge = globalThis.ardiaPluginBridge;
 const run = createEngine(globalThis.crypto);
 const TICK_MS = 15_000;
 const TICK_ALARM = "cloud-vault.tick";
 const RETRY_MS = 1_000;
+const UI_PORT_NAME = "cloud-vault-ui";
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const uiPorts = new Set();
+
+function uiPrefixes() {
+  return [chrome.runtime.getURL("sidepanel.html"), chrome.runtime.getURL("options.html")];
+}
+
+function configureSidePanel() {
+  if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === "function") {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  }
+}
 
 async function cryptoLoop() {
   for (;;) {
@@ -42,10 +54,48 @@ const handle = relay({
   focused,
 });
 
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== UI_PORT_NAME || !isUiSender(port.sender, chrome.runtime.id, uiPrefixes())) {
+    try {
+      port.disconnect();
+    } catch {}
+    return;
+  }
+  uiPorts.add(port);
+  port.onDisconnect.addListener(() => uiPorts.delete(port));
+});
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (sender.id !== chrome.runtime.id || !sender.tab) return false;
+  if (sender.id !== chrome.runtime.id) return false;
+  if (message && message.channel === "ui") {
+    if (!isUiSender(sender, chrome.runtime.id, uiPrefixes())) {
+      sendResponse({ ok: false, reason: "Cloud Vault UI requests must come from the extension." });
+      return false;
+    }
+    const action = typeof message.action === "string" ? message.action : "";
+    if (!UI_ACTIONS.has(action)) {
+      sendResponse({ ok: false, reason: "Unknown Cloud Vault action." });
+      return false;
+    }
+    const params = message.params && typeof message.params === "object" && !Array.isArray(message.params) ? message.params : {};
+    bridge
+      .request(`ui.${action}`, params)
+      .then(sendResponse, () => sendResponse({ ok: false, reason: "Cloud Vault isn't available right now." }));
+    return true;
+  }
+  if (!sender.tab) return false;
   handle(message, sender).then(sendResponse, () => sendResponse({ ok: false, reason: "Cloud Vault isn't available right now" }));
   return true;
+});
+
+bridge.on("panel.state", (payload) => {
+  for (const port of [...uiPorts]) {
+    try {
+      port.postMessage({ type: "state", payload });
+    } catch {
+      uiPorts.delete(port);
+    }
+  }
 });
 
 async function activeTab() {
@@ -76,6 +126,10 @@ const tick = () => {
   } catch {}
 };
 
+configureSidePanel();
+if (chrome.runtime && chrome.runtime.onInstalled) {
+  chrome.runtime.onInstalled.addListener(() => configureSidePanel());
+}
 setInterval(tick, TICK_MS);
 chrome.alarms.create(TICK_ALARM, { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((alarm) => {

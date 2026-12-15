@@ -2926,6 +2926,10 @@ void Install();
 bool Answered(NSSavePanel *panel, NSWindow *parent, NSModalResponse *response);
 }
 
+namespace app_delegate {
+void FlushPendingCredentialTokens();
+}
+
 extern "C" ArdiaBridgeStatus ardia_bridge_install(const ArdiaBridgeHost *host) {
   if (!NSThread.isMainThread) return ARDIA_BRIDGE_WRONG_THREAD;
   if (!host || host->size < sizeof(ArdiaBridgeHost) || !host->event || !host->decide || !host->new_window || !host->answer ||
@@ -2935,6 +2939,7 @@ extern "C" ArdiaBridgeStatus ardia_bridge_install(const ArdiaBridgeHost *host) {
   gHost = *host;
   gHostInstalled.store(true, std::memory_order_release);
   armed_panels::Install();
+  app_delegate::FlushPendingCredentialTokens();
   return ARDIA_BRIDGE_OK;
 }
 
@@ -3998,6 +4003,30 @@ extern "C" ArdiaBridgeStatus ardia_bridge_menu_install(const char *json) {
 namespace app_delegate {
 
 NSMenu *gDockMenu = nil;
+NSMutableArray<NSString *> *gPendingCredentialTokens = nil;
+constexpr NSUInteger kMaxPendingCredentialTokens = 8;
+
+void EmitOrBufferCredentialToken(NSString *token) {
+  if (!token.length) return;
+  if (Hosted()) {
+    Emit(@{@"event" : @"credentialExchangeImport", @"token" : token});
+    return;
+  }
+  if (!gPendingCredentialTokens) gPendingCredentialTokens = [NSMutableArray array];
+  if (gPendingCredentialTokens.count >= kMaxPendingCredentialTokens) {
+    [gPendingCredentialTokens removeObjectAtIndex:0];
+  }
+  [gPendingCredentialTokens addObject:token];
+}
+
+void FlushPendingCredentialTokens() {
+  if (!gPendingCredentialTokens.count || !Hosted()) return;
+  NSArray<NSString *> *pending = [gPendingCredentialTokens copy];
+  [gPendingCredentialTokens removeAllObjects];
+  for (NSString *token in pending) {
+    Emit(@{@"event" : @"credentialExchangeImport", @"token" : token});
+  }
+}
 
 const char *DelegateTypes(SEL selector) {
   struct objc_method_description described =
@@ -4029,10 +4058,23 @@ void Install() {
     return gDockMenu;
   });
   Answer(cls, @selector(application:willContinueUserActivityWithType:), ^BOOL(id, NSApplication *, NSString *type) {
-    return [type isEqualToString:NSUserActivityTypeBrowsingWeb];
+    return [type isEqualToString:NSUserActivityTypeBrowsingWeb] ||
+           [type isEqualToString:@"ASCredentialExchangeActivity"];
   });
   Answer(cls, @selector(application:continueUserActivity:restorationHandler:),
          ^BOOL(id, NSApplication *, NSUserActivity *activity, id) {
+           if ([activity.activityType isEqualToString:@"ASCredentialExchangeActivity"]) {
+             id tokenVal = activity.userInfo[@"ASCredentialImportToken"];
+             NSUUID *parsed = nil;
+             if ([tokenVal isKindOfClass:[NSUUID class]]) {
+               parsed = (NSUUID *)tokenVal;
+             } else if ([tokenVal isKindOfClass:[NSString class]]) {
+               parsed = [[NSUUID alloc] initWithUUIDString:(NSString *)tokenVal];
+             }
+             if (!parsed) return NO;
+             EmitOrBufferCredentialToken(parsed.UUIDString);
+             return YES;
+           }
            NSURL *page = activity.webpageURL;
            if (![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb] || !OnTheWeb(page)) return NO;
            Emit(@{@"event" : @"continueActivity", @"url" : page.absoluteString});

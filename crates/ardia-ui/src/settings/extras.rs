@@ -1049,6 +1049,25 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
             )],
         ));
     }
+    let owner = format!("plugin:{name}");
+    if detail.active
+        && crate::chrome_slots::shown_for_owner(crate::chrome_slots::SlotId::SettingsPlugin, &owner)
+    {
+        blocks.push(section(&p, "Settings"));
+        blocks.push(rows_group(
+            &p,
+            vec![tagged(
+                format!("plugin-settings:{name}"),
+                crate::chrome_slots::compose_for_owner(
+                    crate::chrome_slots::SlotId::SettingsPlugin,
+                    &owner,
+                    "settings",
+                    Some(name),
+                    || div().into_any_element(),
+                ),
+            )],
+        ));
+    }
     if detail.loads {
         blocks.push(section(&p, "What it gets"));
         let fallback = [crate::host::PluginLine {

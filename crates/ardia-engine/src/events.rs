@@ -304,6 +304,9 @@ pub enum EngineEvent {
     ContinuedActivity {
         url: String,
     },
+    CredentialExchangeImport {
+        token: String,
+    },
     DockReopen,
     WindowRequested,
     MenuCommand {
@@ -515,6 +518,7 @@ impl EngineEvent {
                 .map(|path| std::mem::size_of::<String>() + path.len())
                 .sum(),
             ContinuedActivity { url } => url.len(),
+            CredentialExchangeImport { token } => token.len(),
             NotificationRefused { frame_id, id, .. } => frame_id.len() + id.len(),
             PermissionRequested { request, .. } => serialized_weight(request),
             ExtensionInstallPrompt { prompt, .. } => serialized_weight(prompt),

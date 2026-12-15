@@ -22,9 +22,15 @@ echo "==> Official plugins (fetched on Install; the app carries only the pin and
 plist="$app/Contents/Info.plist"
 [ ! -e "$app/Contents/Resources/Plugins" ] || die "the export bundles plugins; official plugins are fetched on Install"
 /usr/libexec/PlistBuddy -c "Delete :ArdiaBuiltInPlugins" "$plist" 2>/dev/null || true
-signed_pin="$(python3 -I "$root/scripts/release/official-plugins.py" signed-pin)" || die "the official plugins' pin couldn't be read"
+frozen_catalog="$dist/official-catalog.frozen.json"
+if [ -L "$frozen_catalog" ] || [ ! -f "$frozen_catalog" ]; then
+  [ -z "${RELEASE_BUILD_INPUT:-}" ] || die "no frozen official catalog at $frozen_catalog: signing a CI build uses the catalog its build phase froze, never a fresh one"
+  rm -f "$frozen_catalog"
+  python3 -I "$root/scripts/release/official-plugins.py" freeze "$frozen_catalog" || die "the official plugins' catalog couldn't be read, verified and frozen"
+fi
+signed_pin="$(python3 -I "$root/scripts/release/official-plugins.py" --pin "$frozen_catalog" signed-pin)" || die "the official plugins' pin couldn't be read"
 plutil -replace ArdiaOfficialPlugins -json "$signed_pin" "$plist" || die "couldn't write ArdiaOfficialPlugins into Info.plist"
-registry="$(python3 -I "$root/scripts/release/official-plugins.py" registry)" || die "the pin's program registry couldn't be made"
+registry="$(python3 -I "$root/scripts/release/official-plugins.py" --pin "$frozen_catalog" registry)" || die "the pin's program registry couldn't be made"
 plutil -replace ArdiaProgramRegistry -json "$registry" "$plist" || die "couldn't write ArdiaProgramRegistry into Info.plist"
 
 echo "==> Licenses"

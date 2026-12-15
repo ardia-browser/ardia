@@ -51,7 +51,7 @@ on:
       - "engine/chromium/src/chrome/browser/ardia/**"
       - "engine/ardiacore/src/ardia/core/**"
       - "engine/patches/build/env.sh"
-      - "apps/browser/official-plugins.json"
+      - "apps/server/src/marketplace/official-bootstrap.json"
       - "packages/core/src/tlds.ts"
       - "packages/core/src/bangList.json"
       - "extras/plugins/opencode-sidechat/plugin.json"

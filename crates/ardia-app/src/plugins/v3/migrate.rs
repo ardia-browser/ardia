@@ -58,6 +58,7 @@ fn within_legacy(legacy: &Value, manifest: &ManifestV3) -> bool {
         extensions,
         scripts,
         programs: caps_programs,
+        credential_exchange,
     } = &manifest.capabilities;
     if fs.is_some()
         || net.is_some()
@@ -80,6 +81,7 @@ fn within_legacy(legacy: &Value, manifest: &ManifestV3) -> bool {
         || *private_windows
         || *extensions
         || scripts.is_some()
+        || *credential_exchange
     {
         return false;
     }

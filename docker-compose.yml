@@ -1,0 +1,121 @@
+name: ardia
+
+services:
+  postgres:
+    image: docker.io/library/postgres@sha256:bb377b7239d2774ac8cc76f481596ce96c5a6b5e9d141f6d0a0ee371a6e7c0f2
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ardia
+      POSTGRES_DB: ardia
+      POSTGRES_PASSWORD: ${SERVER_POSTGRES_PASSWORD:-ardia-dev-postgres}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ardia -d ardia"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  clickhouse:
+    build:
+      context: ./infra/telemetry
+      dockerfile: clickhouse/Dockerfile
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_ADMIN_PASSWORD: ${TELEMETRY_CLICKHOUSE_ADMIN_PASSWORD:-ardia-dev-ch-admin}
+      CLICKHOUSE_OTEL_PASSWORD: ${TELEMETRY_CLICKHOUSE_OTEL_PASSWORD:-ardia-dev-ch-otel}
+      CLICKHOUSE_READER_PASSWORD: ${TELEMETRY_CLICKHOUSE_READER_PASSWORD:-ardia-dev-ch-reader}
+      CLICKHOUSE_SANDBOX_PASSWORD: ${TELEMETRY_CLICKHOUSE_ADMIN_PASSWORD:-ardia-dev-ch-admin}
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - chdata:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "clickhouse client --password \"$$CLICKHOUSE_ADMIN_PASSWORD\" -q \"SELECT count() FROM system.tables WHERE database = 'telemetry' AND name = 'otel_logs'\" | grep -q 1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  otel-collector:
+    build:
+      context: ./infra/telemetry
+      dockerfile: collector/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_OTEL_PASSWORD: ${TELEMETRY_CLICKHOUSE_OTEL_PASSWORD:-ardia-dev-ch-otel}
+    ports:
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:13133:13133"
+
+  objects:
+    image: docker.io/chrislusf/seaweedfs@sha256:f7a49e3f3972ebed5be2ed4befa4a0c68eb7bdddba6e692d42729ceb545134b8
+    restart: unless-stopped
+    entrypoint:
+      [
+        "sh",
+        "-c",
+        "mkdir -p /data/weed && cd /data/weed && { (until echo 'fs.configure -locationPrefix=/buckets/replays/ -ttl=30d -apply' | weed shell -master=localhost:9333 2>/dev/null | grep -q replays; do sleep 3; done; echo '[ac] replays kept 30 days') & } && exec weed server -dir=/data/weed -filer -master.volumePreallocate=false -volume.max=200",
+      ]
+    ports:
+      - "127.0.0.1:8888:8888"
+    volumes:
+      - replays-data:/data
+
+  feedback-objects:
+    image: docker.io/chrislusf/seaweedfs@sha256:f7a49e3f3972ebed5be2ed4befa4a0c68eb7bdddba6e692d42729ceb545134b8
+    restart: unless-stopped
+    entrypoint:
+      [
+        "sh",
+        "-c",
+        "mkdir -p /data/weed && cd /data/weed && exec weed server -dir=/data/weed -filer -master.volumePreallocate=false -master.volumeSizeLimitMB=512 -volume.max=18",
+      ]
+    ports:
+      - "127.0.0.1:8889:8888"
+    volumes:
+      - feedback-data:/data
+
+  feedback:
+    image: docker.io/library/node:26.12.1-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797
+    restart: unless-stopped
+    working_dir: /app
+    user: node
+    command: ["node", "server.mjs"]
+    depends_on:
+      - feedback-objects
+      - otel-collector
+    environment:
+      NODE_ENV: production
+      PORT: "4319"
+      OBJECTS_HOST: feedback-objects
+      COLLECTOR_HOST: otel-collector
+      FEEDBACK_UPLOAD_SECRET: ${FEEDBACK_UPLOAD_SECRET:-ardia-dev-feedback-upload-secret-32chars}
+      GITHUB_REPO: ardia-browser/ardia
+      DASHBOARD_URL: http://localhost:4410
+      PUBLIC_URL: http://localhost:3000
+    ports:
+      - "127.0.0.1:4319:4319"
+    volumes:
+      - ./infra/feedback/package.json:/app/package.json:ro
+      - ./infra/feedback/server.mjs:/app/server.mjs:ro
+      - ./infra/feedback/lib:/app/lib:ro
+      - ./packages/core/src/anonymousIdentity.ts:/app/core/anonymousIdentity.ts:ro
+      - ./packages/core/src/ingestKeys.ts:/app/core/ingestKeys.ts:ro
+
+volumes:
+  pgdata:
+  chdata:
+  replays-data:
+  feedback-data:

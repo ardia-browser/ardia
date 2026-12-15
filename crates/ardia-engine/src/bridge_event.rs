@@ -123,6 +123,7 @@ pub const MAC_ONLY_EVENTS: &[&str] = &[
     "scrollAck",
     "overscroll",
     "resizeAck",
+    "credentialExchangeImport",
 ];
 
 pub const APP_OWNED_EVENTS: &[&str] = &["started"];
@@ -269,6 +270,13 @@ pub fn decode_bridge_value(event: &Value) -> Option<EngineEvent> {
         "continueActivity" => EngineEvent::ContinuedActivity {
             url: Some(text(event, "url")).filter(|url| !url.is_empty())?,
         },
+        "credentialExchangeImport" => {
+            let token = text(event, "token");
+            if !valid_credential_exchange_token(&token) {
+                return None;
+            }
+            EngineEvent::CredentialExchangeImport { token }
+        }
         "reopen" => EngineEvent::DockReopen,
         "openWindow" => EngineEvent::WindowRequested,
         "menuCommand" => EngineEvent::MenuCommand {
@@ -285,6 +293,17 @@ pub fn decode_bridge_value(event: &Value) -> Option<EngineEvent> {
             allows_horizontal: flag(event, "allowed"),
         },
         tab_event => return decode_tab_event(tab_event, tab?, event),
+    })
+}
+
+fn valid_credential_exchange_token(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 || bytes.len() != 36 {
+        return false;
+    }
+    bytes.iter().enumerate().all(|(index, byte)| match index {
+        8 | 13 | 18 | 23 => *byte == b'-',
+        _ => byte.is_ascii_hexdigit(),
     })
 }
 
@@ -838,5 +857,34 @@ mod tests {
                 })
             })
         );
+    }
+
+    #[test]
+    fn credential_exchange_import_requires_a_valid_uuid_token() {
+        let upper = "550E8400-E29B-41D4-A716-446655440000";
+        let lower = "550e8400-e29b-41d4-a716-446655440000";
+        assert_eq!(
+            decoded(json!({"event": "credentialExchangeImport", "token": upper})),
+            Some(EngineEvent::CredentialExchangeImport {
+                token: upper.into()
+            })
+        );
+        assert_eq!(
+            decoded(json!({"event": "credentialExchangeImport", "token": lower})),
+            Some(EngineEvent::CredentialExchangeImport {
+                token: lower.into()
+            })
+        );
+        for bad in [
+            json!({"event": "credentialExchangeImport"}),
+            json!({"event": "credentialExchangeImport", "token": ""}),
+            json!({"event": "credentialExchangeImport", "token": 42}),
+            json!({"event": "credentialExchangeImport", "token": "not-a-uuid"}),
+            json!({"event": "credentialExchangeImport", "token": "550e8400e29b41d4a716446655440000"}),
+            json!({"event": "credentialExchangeImport", "token": "550e8400-e29b-41d4-a716-44665544000g"}),
+            json!({"event": "credentialExchangeImport", "token": "a".repeat(65)}),
+        ] {
+            assert_eq!(decoded(bad.clone()), None, "{bad}");
+        }
     }
 }

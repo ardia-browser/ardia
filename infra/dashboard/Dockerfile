@@ -6,6 +6,7 @@ RUN pnpm install --frozen-lockfile --ignore-workspace
 COPY app/ ./
 COPY site/ /site/
 COPY core/ /packages/core/src/
+ENV VITE_AUTH_URL=https://ardia.dev
 RUN pnpm build && pnpm prune --prod --ignore-workspace
 
 FROM docker.io/library/node:26.12.1-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797

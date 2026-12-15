@@ -3219,7 +3219,7 @@
       "guard": "contributes.programs in a manifest 3 plugin.json is parsed by read_programs: at most 4 programs with unique names of 1 to 40 lowercase letters, digits and dashes, paths that valid_relative keeps inside the plugin folder (no leading /, .., ~, backslash, colon, * or control characters), unknown fields refused, examples of at most 120 bytes and afterUpdate capped at 4 argument lists of 1 to 8 arguments of 1024 bytes with no NUL. Programs need capabilities.programs. Program names the bundled catalog reserves, official, alwaysOn and claim are refused at parse time unless the catalog lists the plugin, and at link time refusal turns away a plugin that says official without being the copy whose receipt and tree digest the catalog trusts. Linking reuses the legacy launcher checks (owned, unshared bin folder, no shadowing of system programs, never another plugin's launcher), copies the tree read-only into its own ProgramsV3 store, and runs afterUpdate only for verified official copies, once per version folder, with ARDIA_ variables stripped",
       "checks": [
         "crates/ardia-app/src/plugins/v3/program_decls.rs#pub fn read_programs(",
-        "crates/ardia-app/src/plugins/v3/program_decls.rs#pub fn check_against(",
+        "crates/ardia-app/src/plugins/v3/program_decls.rs#pub fn check(",
         "crates/ardia-app/src/plugins/v3/contributions.rs#pub fn valid_relative(",
         "crates/ardia-app/src/plugins/v3/programs.rs#pub fn refusal(",
         "crates/ardia-app/src/plugins/v3/programs.rs#SPOOFED_OFFICIAL",
@@ -3243,7 +3243,7 @@
     {
       "id": "programmable-plugin:official-catalog",
       "source": "update",
-      "guard": "An official manifest 3 package from apps/browser/official-plugins.json is snapshotted and its SHA-256 compared with the catalog's pin before anything is written to the plugins folder; only a matching archive is unpacked (the legacy size, ratio, entry and path limits) into a hidden staging folder, must declare manifest 3 with the catalog's id, and is swapped into ~/.config/ardia/plugins/<name> with the previous copy moved aside and restored on failure. A folder by that name without Ardia's receipt is never replaced. The receipt records the archive SHA-256 and the unpacked tree digest, and a plugin only counts as official while the catalog trusts that SHA and its folder still hashes to that digest; that check runs when it starts and when it links, yields a per-file pin, and the copy put on PATH is checked file by file against that pin while it is copied. A first install moves into place with a rename that never replaces a folder, and if the receipt can't be written the new copy is removed and the earlier one put back. Carrying a v2 approval over only enables a verified official copy that the user had enabled and approved under v2, never grants opt-in access, and never re-enables a copy the user turned off",
+      "guard": "An official manifest 3 package from the Ardia Marketplace official catalog (with bundled bootstrap fallback) is snapshotted and its SHA-256 compared with the catalog's pin before anything is written to the plugins folder; only a matching archive is unpacked (the legacy size, ratio, entry and path limits) into a hidden staging folder, must declare manifest 3 with the catalog's id, and is swapped into ~/.config/ardia/plugins/<name> with the previous copy moved aside and restored on failure. A folder by that name without Ardia's receipt is never replaced. The receipt records the archive SHA-256 and the unpacked tree digest, and a plugin only counts as official while the catalog trusts that SHA and its folder still hashes to that digest; that check runs when it starts and when it links, yields a per-file pin, and the copy put on PATH is checked file by file against that pin while it is copied. A first install moves into place with a rename that never replaces a folder, and if the receipt can't be written the new copy is removed and the earlier one put back. Carrying a v2 approval over only enables a verified official copy that the user had enabled and approved under v2, never grants opt-in access, and never re-enables a copy the user turned off",
       "checks": [
         "crates/ardia-app/src/plugins/v3/official.rs#pub fn install_archive(",
         "crates/ardia-app/src/plugins/v3/official.rs#pub fn verified(",
@@ -3539,18 +3539,18 @@
     {
       "id": "cloud-vault:service-requests",
       "source": "vault-client",
-      "guard": "The Cloud Vault service trusts only the client address its proxy adds: the configured header (fly-client-ip on Hexclave, else the last x-forwarded-for hop) must parse as an IP, becomes the only x-forwarded-for value before Better Auth sees the request, and keys both the per-address limiter and Better Auth's sign-in limits, so a client that writes its own forwarded hops neither dodges a limit nor lands in a shared bucket; limiter buckets are capped, bodies over 2 MB are refused while streaming, every vault route needs a session (and a verified email when verification is required) and scopes each query to its user id, and prelogin answers an unknown email with stable decoy key settings. Only five Better Auth routes are reachable (sign-up, sign-in, sign-out, verify-email and a per-address rate-limited send-verification-email); every other /api/auth path is 404 even with a valid token. When verification is required, a sign-up for an email whose account is still unverified and holds no vault key deletes that placeholder (its sessions cascade, and its emailed links are bound to the old user id) so nobody can squat an address; a verified or keyed account is never touched. The wrapped vault key and the account kdf are write-once, each user is held to 2000 live items and 16 MiB of ciphertext inside the write transaction, deletes must carry a sealed tombstone, 409 replies keep conflict bodies inside the 2 MiB response budget, and the audit log keeps 500 events per user",
+      "guard": "The Cloud Vault routes in the unified Ardia server trust only the client address its proxy adds: the configured header (fly-client-ip on Hexclave, else the last x-forwarded-for hop) must parse as an IP, becomes the only x-forwarded-for value before Better Auth sees the request, and keys both the per-address limiter and Better Auth's sign-in limits, so a client that writes its own forwarded hops neither dodges a limit nor lands in a shared bucket; limiter buckets are capped, bodies over 2 MB are refused while streaming, every vault route needs a non-anonymous session (and a verified email when verification is required) and scopes each query to its user id, and prelogin answers an unknown email with stable decoy key settings. Resending verification emails is rate-limited per client address. When verification is required, a valid Cloud Vault sign-up for an email whose account is still unverified, non-anonymous, role member, holds no vault key and owns no plugins deletes that placeholder (its sessions cascade, and its emailed links are bound to the old user id) so nobody can squat an address; a verified, keyed, or plugin-owning account is never touched. The wrapped vault key and the account kdf are write-once, each user is held to 2000 live items and 16 MiB of ciphertext inside the write transaction, deletes must carry a sealed tombstone, 409 replies keep conflict bodies inside the 2 MiB response budget, and the audit log keeps 500 events per user",
       "checks": [
-        "apps/vault/src/security.ts#export function clientIp(",
-        "apps/vault/src/security.ts#export function forwardedHeaders(",
-        "apps/vault/src/security.ts#private makeRoom(",
-        "apps/vault/src/security.ts#export async function bounded(",
-        "apps/vault/src/routes.ts#decoyKdf(deps.secret, email)",
-        "apps/vault/src/app.ts#export function authRouteAllowed(",
-        "apps/vault/src/postgres.ts#const RECLAIM_UNVERIFIED",
-        "apps/vault/src/routes.ts#VERIFY_FIRST",
-        "apps/vault/src/repository.ts#export function overQuota(",
-        "apps/vault/src/repository.ts#export function conflicted("
+        "apps/server/src/vault/security.ts#export function clientIp(",
+        "apps/server/src/vault/security.ts#export function forwardedHeaders(",
+        "apps/server/src/vault/security.ts#private makeRoom(",
+        "apps/server/src/vault/security.ts#export async function bounded(",
+        "apps/server/src/vault/routes.ts#decoyKdf(config.betterAuthSecret, email)",
+        "apps/server/src/vault/kdf.ts#export async function validVaultSignUpEmail(",
+        "apps/server/src/vault/postgres.ts#const RECLAIM_UNVERIFIED",
+        "apps/server/src/vault/routes.ts#VERIFY_FIRST",
+        "apps/server/src/vault/repository.ts#export function overQuota(",
+        "apps/server/src/vault/repository.ts#export function conflicted("
       ],
       "detected": false
     },
@@ -3737,6 +3737,91 @@
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#configuration.preferences.isElementFullscreenEnabled = true",
         "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
+      ],
+      "detected": false
+    },
+    {
+      "id": "marketplace:catalog-signature-and-rollback",
+      "source": "update",
+      "guard": "Marketplace catalogs are signed with separate Ed25519 keys per trust tier (official vs community) over the domain-separated payload and served with the x-ardia-catalog-signature header. The desktop client verifies the signature against the officialKeys ring in the shared bootstrap JSON (an empty ring refuses every network catalog and keeps the bundled pin), caps the payload at 4 MB, requires schemaVersion 1, the exact tier, a positive seq, keyId, and a future expiresAt, and refuses a lower seq or a same-seq payload with different bytes within one keyId. It pins only a release with manifestVersion <= 3 that fits requires and maxArdia and has a build for its platform, never downgrades the bundled pin, treats yank as no longer offered but still trusted and kill (or any unknown severity) as untrusted, caches the payload and signature as one atomically written file re-verified on every load, and falls back to the bundled pin on any failure or expiry. Release scripts verify the same signature, refuse a network catalog that differs from the compiled-in bootstrap, and freeze it once per build for signing and verification.",
+      "checks": [
+        "apps/server/src/marketplace/crypto.ts#export function signCatalogPayload(",
+        "crates/ardia-app/src/plugins/marketplace.rs#pub fn verify_catalog_signature(",
+        "crates/ardia-app/src/plugins/marketplace.rs#pub fn parse_catalog_envelope(",
+        "crates/ardia-app/src/plugins/marketplace.rs#fn check_rollback(",
+        "crates/ardia-app/src/plugins/marketplace.rs#pub fn apply_revocations(",
+        "crates/ardia-app/src/plugins/marketplace.rs#pub fn load_cached_official(",
+        "crates/ardia-app/src/plugins/marketplace.rs#a_node_signed_catalog_verifies_byte_for_byte_in_rust",
+        "crates/ardia-app/src/plugins/marketplace.rs#an_empty_key_ring_refuses_every_network_catalog_and_keeps_the_bundled_pin",
+        "crates/ardia-app/src/plugins/marketplace.rs#rollback_and_same_seq_replays_with_new_bytes_are_refused",
+        "crates/ardia-app/src/plugins/marketplace.rs#the_cached_catalog_is_reverified_on_every_load"
+      ],
+      "detected": false
+    },
+    {
+      "id": "marketplace:upstream-ingest-and-tier-isolation",
+      "source": "plugin",
+      "guard": "Plugin release artifacts submitted via direct URLs or GitHub Releases pass validateDownloadUrl and assertPublicHost (HTTPS only, no credentials, every resolved address public, including IPv4-mapped, NAT64, 6to4 and ULA forms), and every hop, redirects included, connects only to a checked address with the original Host and TLS server name, so DNS rebinding cannot reach internal addresses. Downloads use identity transfer encoding only, try each checked address IPv4 first, and stream through SHA-256 with a 512 MB cap and a timeout. Each archive is checked with the client's own rules (single gzip member with no trailing data, entries inside <slug>/, portable names, files and folders only, no duplicates, entry and size caps), and its <slug>/plugin.json is the manifest validateTierManifestRules checks: identity and version must match, community releases must be manifest 3 and cannot claim official, alwaysOn, autoInstall, claim, reservedPrograms, afterUpdate or reserved programs. Linking a sourceRepo needs a GitHub account that owns the repo; webhooks are HMAC-verified, capped at 25 MB, read each plugin's manifest from its archive (a separate plugin.json asset is optional and must match), and need a per-plugin tag prefix on shared repos. Review only moves pending releases, approve or revoke commits together with the signed catalog rebuild or not at all, revocations are scoped to the plugin named in the path, and only owners can change a kill.",
+      "checks": [
+        "apps/server/src/marketplace/ingest.ts#export function validateDownloadUrl(",
+        "apps/server/src/marketplace/ingest.ts#export async function assertPublicHost(",
+        "apps/server/src/marketplace/ingest.ts#export async function downloadAndHashArtifact(",
+        "apps/server/src/marketplace/ingest.ts#export function validateTierManifestRules(",
+        "apps/server/src/marketplace/ingest.ts#export async function verifyGitHubRepoOwnership(",
+        "apps/server/src/marketplace/crypto.ts#export function verifyGitHubWebhookSignature(",
+        "apps/server/test/marketplace.test.ts#SSRF guard rejects mapped, NAT64, 6to4, ULA and DNS names resolving to private ranges",
+        "apps/server/test/marketplace.test.ts#sourceRepo linking requires a GitHub account that owns the repo",
+        "apps/server/test/marketplace.test.ts#revoke is scoped to the plugin in the path"
+      ],
+      "detected": false
+    },
+    {
+      "id": "server:better-auth-rbac",
+      "source": "page",
+      "guard": "Admin dashboard access, official plugin publishing, community review moderation, kill revocations, and role management are gated by Better Auth sessions backed by Postgres RBAC roles (owner, admin, member). Anonymous, banned, unverified-email, unauthenticated, and member-role accounts are denied admin and moderation endpoints. OWNER_EMAILS grants owner only to a verified email, and a Google or GitHub sign-in links to an existing email only when the provider verified it; landing on an unverified local account without that account's own session removes its password login and ends its earlier sessions, so a pre-registered password account cannot keep access to an owner's account. The admin role's Better Auth admin-plugin permissions are limited to listing and reading users (never sessions, whose rows carry raw tokens), so /api/auth/admin/list-user-sessions, set-role, set-password, impersonate, ban, and delete stay owner-only, as do role management and official plugin management.",
+      "checks": [
+        "apps/server/src/auth/rbac.ts#export function evaluateAdminAccess(",
+        "apps/server/src/auth/rbac.ts#export const adminRole",
+        "apps/server/src/auth/rbac.ts#export function canManageOfficialPlugin(",
+        "apps/server/src/auth/rbac.ts#export function canManageRoles(",
+        "apps/server/src/auth/index.ts#function isVerifiedOwnerEmail(",
+        "apps/dashboard/src/server/admin-gate.ts#export function viewerFor(",
+        "apps/dashboard/src/server/admin-gate.test.ts#denied for unverified email even with owner role",
+        "apps/server/test/server.test.ts#Better Auth anonymous user, email sign-up, owner bootstrap, and RBAC gates",
+        "apps/server/src/auth/index.ts#async function revokePasswordAndPriorSessions(",
+        "apps/server/src/auth/index.ts#export function shouldRevokeOnOAuthLink(",
+        "apps/server/test/platform.test.ts#revocation only hits unverified accounts linked without their own session"
+      ],
+      "detected": false
+    },
+    {
+      "id": "server:anon-migration",
+      "source": "page",
+      "guard": "Legacy Ardia anonymous installId users migrate to Better Auth anonymous sessions via POST /api/auth/migrate-anon with deterministic display names and analyticsOptIn defaulting to true (preserving explicit false opt-outs). Calls are rate limited per signed-in account or, signed out, per trusted client address (Fly-Client-IP or the X-Real-IP nginx sets, never X-Forwarded-For). Backfill skips any install whose anon email is already taken, and non-anonymous sign-ups on the reserved anon email domain are refused. An unauthenticated replay of an already-linked installId returns 409 Conflict, except a backfilled install whose one-time pending_claim flag is consumed atomically to issue its first session. A signed-in account claims an install held by another anonymous user only when it presents that anonymous user's own session token (anonToken); installId alone, a foreign token, or an install held by a non-anonymous account returns 409 Conflict. Ownership of anon_install_links, plugins, and audit_log transfers on account upgrade.",
+      "checks": [
+        "apps/server/src/auth/anon-migration.ts#export async function transferAnonOwnership(",
+        "apps/server/src/auth/anon-migration.ts#export async function linkOrClaimLegacyInstallForUser(",
+        "apps/server/src/auth/anon-migration.ts#export async function commitPendingBackfillClaim(",
+        "apps/server/src/auth/anon-migration.ts#export async function backfillLegacyInstalls(",
+        "apps/server/src/routes/auth.ts#function resolveAnonTokenUserId(",
+        "apps/server/test/server.test.ts#migrates legacy anon installId users to Better Auth with analytics opt-in by default and anti-hijack guards",
+        "apps/server/test/platform.test.ts#unauthenticated anon migration is rate limited per client address",
+        "apps/server/test/platform.test.ts#failed backfilled install claim stays retryable until session creation succeeds",
+        "apps/server/test/platform.test.ts#oauth account linking revokes a pre-registered password"
+      ],
+      "detected": false
+    },
+    {
+      "id": "macos-user-activity:credentialExchange",
+      "source": "other-app",
+      "guard": "macOS Credential Exchange hands off ASCredentialExchangeActivity via NSUserActivity with an ASCredentialImportToken UUID. AppKit bridge.mm validates NSUUID or UUID-parsable NSString before emitting or cold-launch buffering (capped at 8); bridge_event.rs accepts credentialExchangeImport only on macOS (listed in MAC_ONLY_EVENTS) and requires a canonical 36-char ASCII UUID token. ArdiaCredentialExchange.swift imports via ASCredentialImportManager on macOS 26+, counts unknown/unsupported credential types instead of failing, and caps normalized output at 2,000 items and 4 MiB. credential_exchange.rs re-validates UUID tokens, enforces the 4 MiB byte cap and 2,000-item cap, stores at most 8 pending batches in memory with a 15-minute TTL, wipes secrets with zeroize on drop and after parsing, emits secret-free summaries only, and hands full batches once via take(). host/credential_exchange.rs rejects every call and suppresses events unless the plugin is enabled and explicitly declares capabilities.credentialExchange (never auto-granted by fullAccess).",
+      "checks": [
+        "crates/ardia-engine/src/macos/bridge.mm#EmitOrBufferCredentialToken",
+        "crates/ardia-engine/src/bridge_event.rs#fn valid_credential_exchange_token",
+        "crates/ardia-app/src/credential_exchange.rs#pub fn parse_and_validate_export",
+        "crates/ardia-app/src/credential_exchange.rs#pub fn valid_token",
+        "crates/ardia-app/src/plugins/v3/host/credential_exchange.rs#fn require_access",
+        "crates/ardia-app/src/plugins/v3/host/credential_exchange.rs#plugins_without_credential_exchange_capability_are_rejected"
       ],
       "detected": false
     }

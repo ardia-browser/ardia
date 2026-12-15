@@ -5,7 +5,8 @@ usage='usage: scripts/linux/release.sh <version> [--engine exact|nearest|<dir>] 
 Builds the Linux x64 GPUI release of Ardia <version> (a -nightly.<n> version is
 a nightly), the Linux counterpart of scripts/release.sh: it fetches the engine,
 builds libardia_app.so from crates/ardia-app-host with ARDIA_RELEASE_VERSION,
-fetches the pinned ardia CLI,
+fetches the pinned ardia CLI (from the bootstrap pin, or the signed catalog at
+ARDIA_RELEASE_MARKETPLACE_URL, frozen once as official-catalog.frozen.json),
 builds lib/ardia/ardia-update-verify (scripts/linux/update-verify.sh), prepares
 uBlock Origin via crates/ardia-app/resources/ubo.sh, packages
 Ardia-<version>-linux-x64.tar.xz with lib/ardia/VERSION and the CLI, and the
@@ -129,7 +130,7 @@ notes="apps/site/src/content/release-notes/$version.md"
 [ -f "$notes" ] || die "no release notes: write $notes first"
 
 release_inputs=(version.env crates third_party/gpui Cargo.toml Cargo.lock packages/core-rs engine scripts/linux
-  apps/cli/install.sh apps/browser/official-plugins.json scripts/release/official-plugins.py)
+  apps/cli/install.sh scripts/release/official-plugins.py apps/server/src/marketplace/official-bootstrap.json)
 dirty=$(git status --porcelain -- "${release_inputs[@]}") || die "git status failed, so the release inputs can't be shown to be committed"
 if [ -n "$dirty" ]; then
   echo "$dirty" >&2
@@ -145,7 +146,7 @@ node scripts/lib/release-note.mjs "$notes" headline >/dev/null \
 
 release_output_entry() {
   case $1 in
-    provenance.txt|.ardia-linux-release|app-lib-build.log|plugin-host-build.log|plugin-launcher-build.log|update-verify.log|ubo.log|rpm-build.log|flatpak-build.log|smoke|smoke-deb|smoke-rpm|smoke-appimage) return 0 ;;
+    provenance.txt|.ardia-linux-release|official-catalog.frozen.json|app-lib-build.log|plugin-host-build.log|plugin-launcher-build.log|update-verify.log|ubo.log|rpm-build.log|flatpak-build.log|smoke|smoke-deb|smoke-rpm|smoke-appimage) return 0 ;;
     Ardia-*-linux-x64.tar.xz|Ardia-*-linux-x64.tar.xz.sha256) return 0 ;;
     Ardia-*-linux-x64.deb|Ardia-*-linux-x64.deb.sha256|Ardia-*-linux-x64.AppImage|Ardia-*-linux-x64.AppImage.sha256) return 0 ;;
     Ardia-*-linux-x64.rpm|Ardia-*-linux-x64.rpm.sha256|Ardia-*-linux-x64.flatpak|Ardia-*-linux-x64.flatpak.sha256) return 0 ;;
@@ -220,8 +221,11 @@ if [ -z "$app_lib" ]; then
   [ -f "$app_lib" ] || die "the build left no $app_lib"
 fi
 
-echo "==> ardia command (pinned in apps/browser/official-plugins.json)"
-python3 -I scripts/release/official-plugins.py ${OFFICIAL_PLUGINS_FROM:+--from "$OFFICIAL_PLUGINS_FROM"} linux-cli "$version" "$out/$cli_name" \
+echo "==> ardia command (from the official catalog, frozen once for this release)"
+frozen_catalog="$out/official-catalog.frozen.json"
+python3 -I scripts/release/official-plugins.py freeze "$frozen_catalog" \
+  || die "the official plugins' catalog couldn't be read, verified and frozen"
+python3 -I scripts/release/official-plugins.py --pin "$frozen_catalog" ${OFFICIAL_PLUGINS_FROM:+--from "$OFFICIAL_PLUGINS_FROM"} linux-cli "$version" "$out/$cli_name" \
   || die "the pinned ardia command couldn't be fetched and verified"
 
 if [ -z "$update_verify" ]; then
@@ -336,7 +340,7 @@ write_provenance() {
       echo "flatpak dropped: building it failed or tools unavailable (flatpak-build.log)"
     fi
     echo "arch $(cut -d' ' -f1 "$out/$srcpkg_name.sha256")  $srcpkg_name"
-    echo "cli $(cut -d' ' -f1 "$out/$cli_name.sha256")  $cli_name, from $(python3 -I scripts/release/official-plugins.py describe | grep '^plugin cli ')"
+    echo "cli $(cut -d' ' -f1 "$out/$cli_name.sha256")  $cli_name, from $(python3 -I scripts/release/official-plugins.py --pin "$frozen_catalog" describe | grep '^plugin cli ')"
   } > "$out/provenance.txt"
 }
 write_provenance

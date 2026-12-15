@@ -1,5 +1,38 @@
 const MAX_FIELD = 4096;
 
+export const UI_ACTIONS = new Set([
+  "state",
+  "item",
+  "configure",
+  "signIn",
+  "signUp",
+  "resendVerification",
+  "unlock",
+  "reauthenticate",
+  "lock",
+  "signOut",
+  "sync",
+  "fill",
+  "copy",
+  "save",
+  "remove",
+  "generate",
+  "saveCapture",
+  "dismissCapture",
+  "devices",
+  "revokeDevice",
+  "providers.list",
+  "providers.connect",
+  "providers.disconnect",
+  "providers.sync",
+  "providers.importCsv",
+  "providers.exportCsv",
+  "providers.openApplePasswords",
+  "openSettings",
+  "importCredentialExchange",
+  "dismissCredentialExchange",
+]);
+
 function originOf(url) {
   try {
     return new URL(url).origin;
@@ -13,6 +46,12 @@ export function senderOf(sender, tabActive) {
   const origin = originOf(url);
   if (!origin || (typeof sender.origin === "string" && sender.origin !== origin)) return null;
   return { url, frameId: typeof sender.frameId === "number" ? sender.frameId : -1, tabActive };
+}
+
+export function isUiSender(sender, extensionId, allowedPrefixes) {
+  if (!sender || sender.id !== extensionId || sender.tab) return false;
+  const url = typeof sender.url === "string" ? sender.url : "";
+  return allowedPrefixes.some((prefix) => url === prefix || url.startsWith(`${prefix}?`) || url.startsWith(`${prefix}#`));
 }
 
 function text(value) {

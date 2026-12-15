@@ -17,6 +17,7 @@ on:
       - Linux
       - Linux engine fixtures
       - Rust
+      - Server and Dashboard
       - Stale pull requests
       - Vouch
       - Windows

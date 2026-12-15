@@ -37,6 +37,8 @@ mod catalog;
 mod delivery;
 #[path = "manager_entry.rs"]
 mod entry;
+#[path = "manager_refresh.rs"]
+mod refresh;
 
 use entry::{Entry, still_approved};
 
@@ -246,6 +248,7 @@ impl Manager {
 
     pub fn start(self: &Arc<Self>) {
         let started = Instant::now();
+        self.refresh_official_catalog_in_background();
         self.start_journal_watch();
         self.discover();
         self.recover_parked();

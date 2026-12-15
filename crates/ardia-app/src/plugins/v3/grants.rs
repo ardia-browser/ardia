@@ -403,6 +403,11 @@ pub fn access_items(manifest: &ManifestV3) -> Vec<AccessItem> {
     flagged(caps.shortcuts, Blast::ChromeOverrides, "keyboard shortcuts");
     flagged(caps.secrets, Blast::SecretsClipboard, "its own secrets");
     flagged(caps.clipboard, Blast::SecretsClipboard, "the clipboard");
+    flagged(
+        caps.credential_exchange,
+        Blast::SecretsClipboard,
+        "credentials exported from Apple Passwords and other password managers",
+    );
     for origin in &caps.webview {
         items.push(AccessItem {
             blast: Blast::WebViewOrigins,

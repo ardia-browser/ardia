@@ -1522,6 +1522,33 @@ impl AppCoordinator {
                 ardia_telemetry::counts::count("handoffs_continued");
                 self.open_url_at(&url, crate::links::Batch::SINGLE);
             }
+            EngineEvent::CredentialExchangeImport { token } => {
+                let store = Arc::clone(&self.store);
+                crate::credential_exchange::handle_import_token(token, move |message| {
+                    let state = store.snapshot();
+                    let Some(window) = state
+                        .focus_order
+                        .iter()
+                        .find(|w| state.window(w.as_str()).is_some_and(|w| w.kind.has_tabs()))
+                        .cloned()
+                    else {
+                        return;
+                    };
+                    let now = ardia_state::store::now_ms();
+                    let _ = store.dispatch(Action::PushToast {
+                        window,
+                        toast: Toast {
+                            id: ardia_ui::popovers::toast::next_toast_id(),
+                            kind: ToastKind::Error,
+                            message,
+                            action: None,
+                            icon: None,
+                            created_at: now,
+                            expires_at: Some(now + 6_000),
+                        },
+                    });
+                });
+            }
             EngineEvent::DockReopen => self.effect(ShellEffect::DockReopened),
             EngineEvent::WindowRequested => self.open_relaunch_window(),
             EngineEvent::MenuCommand { command, arg } if command == "terminateRequested" => {

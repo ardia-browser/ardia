@@ -3,6 +3,7 @@ pub use ardia_fs::beneath;
 pub mod defaults;
 pub mod folders;
 pub mod legacy_install;
+pub mod marketplace;
 pub mod official;
 pub mod os_fs;
 pub mod programs;

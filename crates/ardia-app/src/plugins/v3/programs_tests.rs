@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::env::{DevtoolsOp, Done, Guard, V3Env, Watcher};
 use super::manager::{Manager, ManagerConfig};
-use super::manifest::parse;
+use super::manifest::{parse, parse_against};
 use super::official::receipts_path;
 use super::programs::{LinkState, Linker, Request, SPOOFED_OFFICIAL, v3_places};
 use super::ui::{UiOp, UiSink};
@@ -557,4 +557,65 @@ fn a_41_char_manifest_v3_id_links_its_programs() {
     assert!(std::fs::symlink_metadata(&entry).is_ok());
     bench.manager.disable(&id);
     assert!(std::fs::symlink_metadata(&entry).is_err());
+}
+
+#[test]
+fn an_official_plugin_only_the_network_catalog_lists_parses_once_that_catalog_is_verified() {
+    let text = programs_manifest(
+        "network-only-official",
+        "1.0.0",
+        r#"{"name":"network-only-tool","path":"bin/network-only-tool","claim":true}"#,
+        r#","official":true"#,
+    );
+    let before = parse(&text).unwrap_err().join(";");
+    assert!(before.contains("catalog lists"), "{before}");
+    let data = tempfile::tempdir().unwrap();
+    let linker = Linker::new(data.path(), true);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = Linker::new(elsewhere.path(), true);
+    linker.set_official(crate::plugins::marketplace::OfficialCatalog {
+        pins: vec![PinEntry {
+            name: "network-only-official".into(),
+            title: "Network only".into(),
+            icon: "puzzlepiece".into(),
+            version: "1.0.0".into(),
+            sha256: "e".repeat(64),
+            trusted: Vec::new(),
+            preselected: false,
+            blurb: String::new(),
+            file: None,
+            url: None,
+            reserved_programs: vec!["network-only-tool".into()],
+            example: None,
+            legacy_install: None,
+            v3: true,
+        }],
+        coming_soon: Vec::new(),
+    });
+    let parsed = parse_against(&text, &linker.reservations()).unwrap();
+    assert!(parsed.official);
+    for refused in [parse(&text), parse_against(&text, &other.reservations())] {
+        assert!(refused.unwrap_err().join(";").contains("catalog lists"));
+    }
+    let squatter = parse_against(
+        &programs_manifest(
+            "squatter",
+            "1.0.0",
+            r#"{"name":"network-only-tool","path":"bin/network-only-tool"}"#,
+            "",
+        ),
+        &linker.reservations(),
+    )
+    .unwrap_err()
+    .join(";");
+    assert!(
+        squatter.contains("kept for Ardia's official network-only-official plugin"),
+        "{squatter}"
+    );
+    linker.set_official(crate::plugins::marketplace::OfficialCatalog {
+        pins: Vec::new(),
+        coming_soon: Vec::new(),
+    });
+    let dropped = parse_against(&text, &linker.reservations()).unwrap_err();
+    assert!(dropped.join(";").contains("catalog lists"), "{dropped:?}");
 }

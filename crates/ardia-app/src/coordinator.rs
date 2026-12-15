@@ -530,6 +530,7 @@ pub struct Bridge {
     pub popup_tabs: HashMap<EngineTabId, WindowId>,
     pub engine_made_unshown: HashSet<WindowId>,
     pub side_panels: HashMap<WindowId, crate::extensions::SidePanelEntry>,
+    pub warm_side_panels: HashMap<WindowId, crate::extensions::WarmSidePanel>,
     pub pin_dialogs: HashSet<WindowId>,
     pub media: crate::media::MediaState,
     pub share: crate::screen_share::ShareState,
@@ -1335,6 +1336,7 @@ impl AppCoordinator {
 
     pub(crate) fn theme_stale(&self) {
         self.theme_bell.ring();
+        self.refresh_extension_view_backgrounds();
     }
 
     pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
@@ -6663,6 +6665,10 @@ impl UiHost for AppCoordinator {
 
     fn side_panel_wanted(&self, window_id: &WindowId) -> bool {
         AppCoordinator::side_panel_wanted(self, window_id)
+    }
+
+    fn prewarm_side_panel(&self, window_id: &WindowId, extension_id: &str) {
+        AppCoordinator::prewarm_side_panel(self, window_id, extension_id);
     }
 
     fn extension_install(

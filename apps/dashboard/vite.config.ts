@@ -5,8 +5,11 @@ import viteReact from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  server: { port: Number(process.env.PORT ?? 4410), strictPort: true },
+  server: {
+    port: Number(process.env.PORT ?? 4410),
+    strictPort: true,
+    proxy: { "/api/auth": process.env.AUTH_INTERNAL_URL ?? "http://127.0.0.1:3000" },
+  },
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  optimizeDeps: { include: ["@hexclave/tanstack-start"] },
   plugins: [tailwindcss(), tanstackStart({ spa: { enabled: true } }), viteReact()],
 });

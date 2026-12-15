@@ -421,6 +421,13 @@ fn read_commands(contributes: &Map<String, Value>, problems: &mut Vec<String>) -
 }
 
 pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
+    parse_against(text, program_decls::bundled_reservations())
+}
+
+pub fn parse_against(
+    text: &str,
+    reservations: &program_decls::Reservations,
+) -> Result<ManifestV3, Vec<String>> {
     if text.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(vec![format!(
             "{MANIFEST_FILE} is over {} KB",
@@ -492,6 +499,7 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
         &metadata,
         &contributions.programs,
         capabilities.programs,
+        reservations,
         &mut problems,
     );
     if !contributions.extensions.is_empty() && !capabilities.extensions {

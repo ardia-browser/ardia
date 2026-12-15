@@ -1,27 +1,23 @@
 {
   "manifest": 3,
+  "apiVersion": 1,
   "id": "cloud-vault",
   "name": "Cloud Vault",
   "version": "1.0.0",
-  "description": "An end-to-end encrypted password manager. Logins, codes, cards and notes are encrypted on this Mac with your master password before they sync; the server only ever stores ciphertext. Fills only the active tab's own site.",
+  "description": "An end-to-end encrypted password manager with 1Password, Bitwarden, Proton Pass, and Apple Passwords import and sync. Encrypts everything on this Mac; fills only the active tab's own site.",
   "main": "src/main.ts",
   "capabilities": {
-    "net": ["vault.ardia.dev", "a self-hosted Cloud Vault server you choose"],
+    "net": ["ardia.dev", "a self-hosted Cloud Vault server you choose"],
+    "process": ["op", "bw", "pass-cli", "open"],
+    "fs": true,
     "secrets": true,
     "clipboard": true,
     "tabs": true,
     "chrome": true,
-    "extensions": true
+    "extensions": true,
+    "credentialExchange": true
   },
   "contributes": {
-    "docks": [
-      {
-        "id": "cloud-vault.panel",
-        "title": "Cloud Vault",
-        "edge": "right",
-        "view": "src/panel.tsx"
-      }
-    ],
     "commands": [
       { "id": "cloud-vault.fill", "title": "Cloud Vault: Fill Login" },
       { "id": "cloud-vault.copy-totp", "title": "Cloud Vault: Copy Verification Code" },

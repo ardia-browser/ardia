@@ -20,7 +20,7 @@ Ardia is a desktop and mobile browser aiming for full feature and visual parity 
 - **Shared cores**: `packages/core` (pure TS omnibox parsing and suggestions, shared with phone), `packages/sync`, and `packages/core-rs` (Rust cores for sync, import, update, migration linked by GPUI and phone).
 - **Phone (`apps/phone`, `packages/phone`)**: Expo app for iPhone and Android with its own lockfile and native Swift/Kotlin modules. See `apps/phone/AGENTS.md`.
 - **Site, docs, dashboard, videos**: `apps/site` (ardia.dev, Astro), `apps/docs` (ardia.dev/docs, Doccupine), `apps/dashboard` (telemetry and triage), `apps/videos` (Remotion), `infra/` (deploy configs), `extras/` (Raycast extension).
-- **CLI**: the `ardia` command lives in `ardia-browser/plugins` (`plugins/cli`), pinned in `apps/browser/official-plugins.json` as the Command Line plugin.
+- **CLI**: the `ardia` command lives in `ardia-browser/plugins` (`plugins/cli`), pinned in the bootstrap official catalog (`apps/server/src/marketplace/official-bootstrap.json`, also compiled into the app and seeded into the server's signed official marketplace catalog) as the Command Line plugin.
 - **Patched npm dependencies**: live in `patches/` (`patchedDependencies` in `pnpm-workspace.yaml`). To edit one: `pnpm patch <pkg>@<version> --edit-dir <scratch>`, edit, then `scripts/agent/locked pod -- pnpm patch-commit <scratch>` and inspect the diff (drop bogus `deleted file` entries if pnpm emits them, then reinstall under the same lock).
 
 ## ArdiaCore Code Map

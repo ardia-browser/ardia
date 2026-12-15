@@ -160,6 +160,7 @@ pub struct BrowserWindowView {
     commit_refocus_in_flight: Vec<TabId>,
     menu_overlay_active: bool,
     extension_home_shown: Option<TabId>,
+    hovered_side_panel_action: Option<String>,
     clicked_page: Option<(TabId, String)>,
     rename_opened_by_press: bool,
     title: String,
@@ -299,8 +300,16 @@ fn pointer_tracker(cx: &Context<BrowserWindowView>) -> AnyElement {
     let moved = cx.listener(|view, event: &gpui::MouseMoveEvent, window, _| {
         let inside = gpui::Bounds::new(gpui::Point::default(), window.viewport_size());
         view.pointer_exited = !inside.contains(&event.position);
+        if view.pointer_exited {
+            view.hovered_side_panel_action = None;
+        } else {
+            view.maybe_prewarm_hovered_side_panel(event.position);
+        }
     });
-    let exited = cx.listener(|view, _: &gpui::MouseExitEvent, _, _| view.pointer_exited = true);
+    let exited = cx.listener(|view, _: &gpui::MouseExitEvent, _, _| {
+        view.pointer_exited = true;
+        view.hovered_side_panel_action = None;
+    });
     gpui::canvas(
         |_, _, _| {},
         move |_, _, window: &mut Window, _: &mut App| {
@@ -551,6 +560,7 @@ impl BrowserWindowView {
             commit_refocus_in_flight: Vec::new(),
             menu_overlay_active: false,
             extension_home_shown: None,
+            hovered_side_panel_action: None,
             clicked_page: None,
             rename_opened_by_press: false,
             title: String::new(),
@@ -1246,6 +1256,31 @@ impl BrowserWindowView {
             || (self.rename_input.focus_handle(cx).is_focused(window) && self.ui.rename.is_none());
         if stranded {
             self.refocus_page(window, cx);
+        }
+    }
+
+    fn maybe_prewarm_hovered_side_panel(&mut self, position: gpui::Point<gpui::Pixels>) {
+        let in_toolbar = self.layout.is_some_and(|layout| {
+            layout.toolbar > 0.0
+                && f32::from(position.y) >= layout.card.y
+                && f32::from(position.y) <= layout.page().y
+        });
+        if !in_toolbar {
+            self.hovered_side_panel_action = None;
+            return;
+        }
+        let list = self.host.extensions(&self.window_id);
+        let hovered = list.toolbar().into_iter().find_map(|item| {
+            (item.side_panel
+                && crate::popovers::extensions::anchor_of(&self.window_id, &item.id)
+                    .is_some_and(|bounds| bounds.contains(&position)))
+            .then(|| item.id.clone())
+        });
+        if hovered != self.hovered_side_panel_action {
+            if let Some(extension_id) = hovered.as_deref() {
+                self.host.prewarm_side_panel(&self.window_id, extension_id);
+            }
+            self.hovered_side_panel_action = hovered;
         }
     }
 
@@ -5648,6 +5683,7 @@ impl BrowserWindowView {
         self.sync_window_title(window);
         crate::content::pane_drag::forget_unless_shown(&self.shown_split_panes(), window, cx);
         self.settle_pending_page_focus(window, cx);
+        self.popup_natives.release_retired(self.gpui_window, cx);
         let popup = self.host.extension_popup(&self.window_id);
         let popup_body = {
             let slot = TabId::new("extension-popup");
@@ -5672,8 +5708,11 @@ impl BrowserWindowView {
             let slot = TabId::new("extension-side-panel");
             let handle = side_panel
                 .as_ref()
-                .filter(|_| panel_motion.current && !panel_motion.moving)
-                .and_then(|panel| panel.view);
+                .filter(|_| panel_motion.appear > 0.0)
+                .and_then(|panel| panel.view)
+                .filter(|&view| {
+                    panel_motion.current || self.popup_natives.shows_page(&slot, Some(view))
+                });
             self.popup_natives
                 .attach(&slot, false, handle, self.look.p.card, window, cx)
                 .map(|view| {

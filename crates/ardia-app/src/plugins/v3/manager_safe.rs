@@ -250,7 +250,7 @@ impl Manager {
     }
 
     pub fn plugins_would_run(&self) -> bool {
-        let found = super::super::discovery::discover(&self.roots());
+        let found = super::super::discovery::discover(&self.roots(), &self.programs.reservations());
         let book = self.book.lock();
         found.iter().any(|found| {
             found.manifest.as_ref().is_ok_and(|manifest| {

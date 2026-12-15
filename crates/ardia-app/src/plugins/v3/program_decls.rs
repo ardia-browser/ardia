@@ -44,8 +44,6 @@ pub struct Metadata {
     pub telemetry: Option<TelemetryDisclosure>,
 }
 
-const CATALOG_TEXT: &str = include_str!("../../../../../apps/browser/official-plugins.json");
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reservations {
     pub plugins: BTreeSet<String>,
@@ -87,6 +85,10 @@ impl Reservations {
         found
     }
 
+    pub fn for_catalog(pin: &[PinEntry]) -> Reservations {
+        bundled_reservations().clone().with_pin(pin)
+    }
+
     pub fn with_pin(mut self, pin: &[PinEntry]) -> Reservations {
         for entry in pin {
             self.plugins.insert(entry.name.clone());
@@ -100,12 +102,12 @@ impl Reservations {
 
 pub fn bundled_reservations() -> &'static Reservations {
     static BUNDLED: LazyLock<Reservations> =
-        LazyLock::new(|| Reservations::of_catalog(CATALOG_TEXT));
+        LazyLock::new(|| Reservations::of_catalog(crate::plugins::folders::bootstrap_pin_text()));
     &BUNDLED
 }
 
 pub fn reserved_by(pin: &[PinEntry]) -> BTreeMap<String, String> {
-    bundled_reservations().clone().with_pin(pin).programs
+    Reservations::for_catalog(pin).programs
 }
 
 fn valid_argument(value: &Value) -> Option<String> {
@@ -270,23 +272,6 @@ pub fn read_metadata(doc: &Map<String, Value>, problems: &mut Vec<String>) -> Me
 }
 
 pub fn check(
-    id: &str,
-    metadata: &Metadata,
-    programs: &[ProgramDecl],
-    declared: bool,
-    problems: &mut Vec<String>,
-) {
-    check_against(
-        id,
-        metadata,
-        programs,
-        declared,
-        bundled_reservations(),
-        problems,
-    );
-}
-
-pub fn check_against(
     id: &str,
     metadata: &Metadata,
     programs: &[ProgramDecl],

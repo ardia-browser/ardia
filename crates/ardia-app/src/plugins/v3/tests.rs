@@ -307,7 +307,10 @@ fn v3_discovery_skips_a_manifest_2_folder_in_the_user_folder() {
         r#"{"manifest":3,"id":"chat","name":"Chat","main":"main.ts"}"#,
     )
     .unwrap();
-    let v3 = super::discovery::discover(&super::discovery::roots(data.path(), config.path()));
+    let v3 = super::discovery::discover(
+        &super::discovery::roots(data.path(), config.path()),
+        super::program_decls::bundled_reservations(),
+    );
     assert_eq!(
         v3.iter().map(|found| found.id.as_str()).collect::<Vec<_>>(),
         vec!["chat"]

@@ -48,6 +48,7 @@ pub mod control_targets;
 pub mod control_workspace;
 pub mod coordinator;
 mod counted;
+pub mod credential_exchange;
 pub mod dock_default;
 pub mod download_hooks;
 pub mod download_mover;

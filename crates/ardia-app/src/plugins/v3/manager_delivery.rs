@@ -22,6 +22,7 @@ impl Manager {
             data_dir: &self.config.data_dir,
             root,
             entry,
+            reservations: self.programs.reservations(),
             limits: Limits::default(),
             cancel,
         }
@@ -67,20 +68,22 @@ impl Manager {
         name: &str,
         archive: &Path,
     ) -> Result<Installed, String> {
+        let entry = official::entry(&self.official_catalog(), name)
+            .cloned()
+            .ok_or(NOT_IN_CATALOG)?;
         let cancel = self.begin_official_install(name);
-        let installed = self.install_archive_cancellable(name, archive, Arc::clone(&cancel));
+        let installed = self.install_archive_cancellable(&entry, archive, Arc::clone(&cancel));
         self.end_official_install(name, &cancel);
         installed
     }
 
-    fn install_archive_cancellable(
+    pub(in super::super) fn install_archive_cancellable(
         self: &Arc<Self>,
-        name: &str,
+        entry: &PinEntry,
         archive: &Path,
         cancel: Arc<AtomicBool>,
     ) -> Result<Installed, String> {
-        let catalog = self.official_catalog();
-        let entry = official::entry(&catalog, name).ok_or(NOT_IN_CATALOG)?;
+        let name = entry.name.as_str();
         let root = self.official_root();
         let _serial = self.lifecycle.lock();
         if cancel.load(Ordering::Acquire) {
@@ -128,17 +131,18 @@ impl Manager {
         transport: &dyn Download,
         cancel: Arc<AtomicBool>,
     ) -> Result<Installed, String> {
-        let catalog = self.official_catalog();
-        let entry = official::entry(&catalog, name).ok_or(NOT_IN_CATALOG)?;
+        let entry = official::entry(&self.official_catalog(), name)
+            .cloned()
+            .ok_or(NOT_IN_CATALOG)?;
         let root = self.official_root();
         let downloaded =
-            official::download(&self.package(entry, &root, Arc::clone(&cancel)), transport)
+            official::download(&self.package(&entry, &root, Arc::clone(&cancel)), transport)
                 .inspect_err(|problem| {
                     if problem == CANCELLED {
                         ardia_telemetry::counts::count("plugin_v3_official_cancelled");
                     }
                 })?;
-        self.install_archive_cancellable(name, &downloaded.archive, cancel)
+        self.install_archive_cancellable(&entry, &downloaded.archive, cancel)
     }
 
     pub fn update_official(

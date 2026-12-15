@@ -7,6 +7,7 @@ export const EMPTY_DRAFT: Draft = { title: "", username: "", password: "", url: 
 
 export type PanelSource = {
   readonly epoch: number;
+  view?(): { server: string; email: string };
   generate(): Promise<string>;
   item(id: string): VaultItem | null;
   save(kind: Kind, data: unknown, id?: string): Promise<VaultItem | null>;
@@ -38,6 +39,10 @@ export class PanelState {
   selected: string | null = null;
   draft: Draft | null = null;
   secret = "";
+  server = "";
+  email = "";
+  private serverEdited = false;
+  private emailEdited = false;
   session = 0;
   epoch: number;
 
@@ -45,12 +50,44 @@ export class PanelState {
     this.source = source;
     this.changed = changed;
     this.epoch = source.epoch;
+    const current = source.view?.();
+    if (current) {
+      this.server = current.server;
+      this.email = current.email;
+    }
   }
 
   observe(): void {
-    if (this.source.epoch === this.epoch) return;
-    this.epoch = this.source.epoch;
-    this.wipe();
+    const current = this.source.view?.();
+    let updated = false;
+    if (current) {
+      if (!this.serverEdited && current.server !== this.server) {
+        this.server = current.server;
+        updated = true;
+      }
+      if (!this.emailEdited && current.email !== this.email) {
+        this.email = current.email;
+        updated = true;
+      }
+    }
+    if (this.source.epoch !== this.epoch) {
+      this.epoch = this.source.epoch;
+      this.wipe();
+      return;
+    }
+    if (updated) this.changed();
+  }
+
+  setServer(server: string): void {
+    this.server = server;
+    this.serverEdited = true;
+    this.changed();
+  }
+
+  setEmail(email: string): void {
+    this.email = email;
+    this.emailEdited = true;
+    this.changed();
   }
 
   wipe(): void {

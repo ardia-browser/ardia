@@ -632,6 +632,49 @@ else
   embed_ublock
 fi
 
+cred_src="$crate/swift/credential_provider"
+cred_appex="$contents/PlugIns/ArdiaVaultCredentialProvider.appex"
+cred_entitlements="$cred_src/ArdiaVaultCredentialProvider.entitlements"
+embed_credential_provider() {
+  local app_bundle_id swift_arch cred_min_macos
+  app_bundle_id="$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist" 2>/dev/null || echo dev.ardia.browser)"
+  swift_arch="${arch:-$(uname -m)}"
+  cred_min_macos="${MACOSX_DEPLOYMENT_TARGET:-$(app_version_setting ARDIA_MIN_MACOS)}"
+  cred_min_macos="${cred_min_macos:-14.0}"
+  mkdir -p "$cred_appex/Contents/MacOS"
+  xcrun swiftc -application-extension -parse-as-library \
+    -module-name ArdiaVaultCredentialProvider \
+    -target "${swift_arch}-apple-macos${cred_min_macos}" \
+    -O -swift-version 5 \
+    -framework Foundation -framework AppKit -framework AuthenticationServices \
+    -Xlinker -e -Xlinker _NSExtensionMain \
+    -o "$cred_appex/Contents/MacOS/ArdiaVaultCredentialProvider" \
+    "$cred_src/CredentialProviderViewController.swift"
+  sed -e "s/\$(BUNDLE_ID)/${app_bundle_id}.credential-provider/g" \
+    -e "s/\$(APP_VERSION)/$version/g" \
+    -e "s/\$(APP_BUILD)/$build_number/g" \
+    "$cred_src/Info.plist" >"$cred_appex/Contents/Info.plist"
+  plutil -lint "$cred_appex/Contents/Info.plist" >/dev/null
+  if [[ -n "${CREDENTIAL_PROVIDER_PROVISIONING_PROFILE:-}" && -f "$CREDENTIAL_PROVIDER_PROVISIONING_PROFILE" ]]; then
+    cp "$CREDENTIAL_PROVIDER_PROVISIONING_PROFILE" "$cred_appex/Contents/embedded.provisionprofile"
+  fi
+}
+
+if [[ -f "$cred_src/CredentialProviderViewController.swift" ]]; then
+  say "building ArdiaVaultCredentialProvider.appex"
+  if [[ $dry -eq 1 ]]; then
+    run mkdir -p "$cred_appex/Contents/MacOS"
+    run xcrun swiftc -application-extension -parse-as-library -module-name ArdiaVaultCredentialProvider \
+      -target "${arch:-$(uname -m)}-apple-macos14.0" -O -swift-version 5 \
+      -framework Foundation -framework AppKit -framework AuthenticationServices \
+      -Xlinker -e -Xlinker _NSExtensionMain \
+      -o "$cred_appex/Contents/MacOS/ArdiaVaultCredentialProvider" \
+      "$cred_src/CredentialProviderViewController.swift"
+  else
+    embed_credential_provider
+  fi
+fi
+
 if [[ $bundle_framework -eq 1 ]]; then
   if [[ $link -eq 1 ]]; then
     say "linking $framework"
@@ -651,13 +694,24 @@ if [[ $dry -eq 1 ]] || ! otool -l "$contents/MacOS/ardia" | grep "@executable_pa
   run install_name_tool -add_rpath "@executable_path/../Frameworks" "$contents/MacOS/ardia"
 fi
 
+sign_identity="${SIGN_IDENTITY:--}"
 if [[ $link -eq 1 && $bundle_framework -eq 1 ]]; then
   say "signing only the binary (the framework is linked, not bundled)"
-  run codesign --force --sign - "$contents/MacOS/ardia"
+  if [[ $dry -eq 1 || -d "$cred_appex" ]]; then
+    run codesign --force --options runtime --sign "$sign_identity" --entitlements "$cred_entitlements" "$cred_appex"
+  fi
+  run codesign --force --sign "$sign_identity" "$contents/MacOS/ardia"
 else
-  say "signing ad hoc"
-  run codesign --force --deep --sign - "$staging"
-  run codesign --force --sign - --entitlements "$crate/resources/Ardia.entitlements" "$staging"
+  say "signing bundle"
+  run codesign --force --deep --sign "$sign_identity" "$staging"
+  if [[ $dry -eq 1 || -d "$cred_appex" ]]; then
+    run codesign --force --options runtime --sign "$sign_identity" --entitlements "$cred_entitlements" "$cred_appex"
+  fi
+  if [[ "$sign_identity" == "-" ]]; then
+    run codesign --force --sign - --entitlements "$crate/resources/Ardia.entitlements" "$staging"
+  else
+    run codesign --force --options runtime --sign "$sign_identity" --entitlements "$crate/resources/Ardia.entitlements" "$staging"
+  fi
   run codesign --verify --deep --strict "$staging"
 fi
 

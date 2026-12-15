@@ -1,6 +1,6 @@
 # Dashboard: Triage
 
-`/triage` in the dashboard (`apps/dashboard`) shows the feedback-triage data that `ardia-db` mirrors into the `sandbox` database on the telemetry ClickHouse: requests, the reply queue, people, releases and GitHub issues. It sits behind the same Hexclave sign-in and admin gate as every other page: a verified primary email and `is_admin: true` in the user's client read-only metadata.
+`/triage` in the dashboard (`apps/dashboard`) shows the feedback-triage data that `ardia-db` mirrors into the `sandbox` database on the telemetry ClickHouse: requests, the reply queue, people, releases and GitHub issues. It sits behind the same Better Auth sign-in and admin gate as every other page: a verified email, not anonymous or banned, and the `owner` or `admin` role.
 
 The dashboard's `/settings` page, which settings opted-in users change, is described in `apps/dashboard/settings.md`.
 

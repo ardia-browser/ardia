@@ -224,6 +224,10 @@ fn header(plan: &RailPlan, host: &Arc<dyn UiHost>, window: &WindowId, p: &Palett
         .into_any_element()
 }
 
+pub fn body_radius(radius: f32) -> f32 {
+    (radius - 1.0).max(0.0)
+}
+
 pub fn rail(
     plan: &RailPlan,
     host: &Arc<dyn UiHost>,
@@ -272,7 +276,7 @@ pub fn rail(
                 .min_h_0()
                 .min_w_0()
                 .overflow_hidden()
-                .rounded_b(px(radius))
+                .rounded_b(px(body_radius(radius)))
                 .children(body),
         )
         .child(splitter(edge, p))
@@ -340,5 +344,12 @@ mod tests {
             assert!(chrome_slots::set_highlight(None, cx));
             assert!(handle.dispose(cx));
         });
+    }
+
+    #[test]
+    fn dock_body_radius_insets_past_the_outer_border() {
+        assert_eq!(body_radius(12.0), 11.0);
+        assert_eq!(body_radius(1.0), 0.0);
+        assert_eq!(body_radius(0.0), 0.0);
     }
 }

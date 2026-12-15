@@ -102,8 +102,32 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
     let drop_ctx = Arc::clone(ctx);
     let commands_ctx = Arc::clone(ctx);
     let notify_ctx = Arc::clone(ctx);
+    let settings_ctx = Arc::clone(ctx);
     HostModule::new(MODULE)
         .doc("Adds views to Ardia's chrome slots and dock rails, and shows notifications.")
+        .sync_fn(
+            "slots",
+            Signature::new().returns("{ slot: string; layout: 'layers' | 'row' | 'column' }[]"),
+            |_| {
+                Ok(Value::Array(
+                    SlotId::ALL
+                        .iter()
+                        .map(|slot| {
+                            json!({
+                                "slot": slot.as_str(),
+                                "layout": if slot.layered() {
+                                    "layers"
+                                } else if slot.horizontal() {
+                                    "row"
+                                } else {
+                                    "column"
+                                }
+                            })
+                        })
+                        .collect(),
+                ))
+            },
+        )
         .async_fn(
             "registerSlot",
             Signature::new()
@@ -196,6 +220,17 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 responder.resolve(Value::Null);
             },
         )
+        .async_fn(
+            "openSettings",
+            Signature::new().returns("void"),
+            move |_, responder| {
+                if !settings_ctx.alive() {
+                    return responder.reject(STOPPED);
+                }
+                settings_ctx.env.open_plugin_settings(&settings_ctx.id);
+                responder.resolve(Value::Null);
+            },
+        )
         .event(COMMAND, "{ command: string }")
 }
 
@@ -219,5 +254,124 @@ mod tests {
         let (_, long_body) = sanitize_toast("ok", &"a".repeat(5000));
         assert_eq!(long_body.chars().count(), 1000);
         assert!(long_body.ends_with('…'));
+    }
+
+    #[test]
+    fn coordinator_v3_env_opens_plugin_settings_directly() {
+        use super::super::super::env::{CoordinatorV3Env, V3Env};
+        use crate::coordinator::ShellEffect;
+
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let _ = world.app.take_effects();
+        let env = CoordinatorV3Env::new(Arc::downgrade(&world.app));
+        env.open_plugin_settings("demo-plugin");
+        assert_eq!(
+            world.app.take_effects(),
+            vec![ShellEffect::OpenSettings(Some(
+                ardia_ui::settings::SettingsDestination::plugin("demo-plugin")
+            ))]
+        );
+    }
+
+    #[test]
+    fn open_settings_scopes_to_calling_plugin_id() {
+        use super::super::super::env::{DevtoolsOp, Done, Guard, V3Env, Watcher};
+        use super::super::super::manager::{Manager, ManagerConfig};
+        use super::super::super::ui::{UiOp, UiSink};
+        use ardia_ui::plugins::disclosure::AccessToggle;
+        use parking_lot::Mutex;
+
+        struct RecordingEnv {
+            opened: Mutex<Vec<String>>,
+        }
+
+        impl V3Env for RecordingEnv {
+            fn state(&self) -> Option<Arc<ardia_state::BrowserState>> {
+                None
+            }
+
+            fn watch(&self, _changed: Watcher) -> Option<Guard> {
+                None
+            }
+
+            fn dispatch(
+                &self,
+                _action: ardia_state::Action,
+            ) -> Result<Option<ardia_state::TabId>, String> {
+                Ok(None)
+            }
+
+            fn control(&self, method: &str, _params: Value, done: Done) {
+                done(Err(format!("{method} unavailable")));
+            }
+
+            fn devtools(&self, _op: DevtoolsOp, done: Done) {
+                done(Err("devtools unavailable".into()));
+            }
+
+            fn changed(&self) {}
+
+            fn toast(&self, _title: &str, _message: &str) {}
+
+            fn open_plugin_settings(&self, plugin_id: &str) {
+                self.opened.lock().push(plugin_id.to_owned());
+            }
+        }
+
+        struct NoopUi;
+        impl UiSink for NoopUi {
+            fn send(&self, _op: UiOp) {}
+        }
+
+        let env = Arc::new(RecordingEnv {
+            opened: Mutex::new(Vec::new()),
+        });
+        let data = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let manager = Manager::new(
+            ManagerConfig {
+                data_dir: data.path().to_path_buf(),
+                config_dir: config.path().to_path_buf(),
+                isolated: true,
+                persist_grants: false,
+            },
+            Arc::clone(&env) as Arc<dyn V3Env>,
+            Arc::new(NoopUi),
+        );
+        let dir = config.path().join("plugins").join("self-settings");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("plugin.json"),
+            json!({
+                "manifest": 3,
+                "id": "self-settings",
+                "name": "Self Settings",
+                "version": "1.0.0",
+                "main": "src/main.ts",
+                "capabilities": { "chrome": true }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.ts"),
+            r#"import { openSettings } from "ardia/chrome";
+(openSettings as unknown as (id?: string) => Promise<void>)("other-plugin");
+"#,
+        )
+        .unwrap();
+        manager.discover();
+        assert_eq!(
+            manager.set_grant("self-settings", AccessToggle::Enabled, true),
+            Ok(true)
+        );
+        manager.enable("self-settings").expect("plugin starts");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while env.opened.lock().is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(*env.opened.lock(), vec!["self-settings".to_owned()]);
+        manager.shutdown();
     }
 }

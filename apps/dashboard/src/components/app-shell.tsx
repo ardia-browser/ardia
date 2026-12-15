@@ -42,7 +42,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { hexclaveClientApp } from "@/lib/hexclave";
+import { signOut } from "@/lib/auth-client";
 import { RANGES, RANGE_LABEL, parseRange, type RangeKey } from "@/lib/range";
 import { cn } from "@/lib/utils";
 import { forgetViewer } from "@/lib/viewer-cache";
@@ -171,9 +171,13 @@ function SignOutButton() {
     <button
       type="button"
       onClick={async () => {
-        forgetViewer();
-        queryClient.clear();
-        await hexclaveClientApp.signOut({ redirectUrl: "/sign-in" });
+        try {
+          await signOut("/sign-in");
+          forgetViewer();
+          queryClient.clear();
+        } catch {
+          return;
+        }
       }}
       className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground"
     >

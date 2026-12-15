@@ -1,31 +1,23 @@
 import { useState } from "react";
 import CloudBackground from "@/components/ruixen/cloud-background";
-import { FormButton, FormField, FormGroup, GlassForm } from "@/components/ruixen/glass-form";
-import PasswordField from "@/components/ruixen/password-field";
+import { FormButton, FormGroup, GlassForm } from "@/components/ruixen/glass-form";
 import ScrambleText from "@/components/ruixen/scramble-text";
-import { hexclaveClientApp } from "@/lib/hexclave";
+import { signInWithSocial, type SocialProvider } from "@/lib/auth-client";
 import { safeNext } from "@/lib/safe-next";
 
 export function SignInScreen({ next }: { next: string }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function submit() {
+  async function submitSocial(provider: SocialProvider) {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await hexclaveClientApp.signInWithCredential({ email: email.trim(), password, noRedirect: true });
-      if (result.status === "error") {
-        setError("That email and password don't match.");
-        setBusy(false);
-        return;
-      }
-      window.location.replace(safeNext(next));
+      const origin = window.location.origin;
+      await signInWithSocial(provider, `${origin}${safeNext(next)}`, `${origin}/sign-in`);
     } catch {
-      setError("Couldn't reach the sign-in service. Try again.");
+      setError(`Couldn't start ${provider === "google" ? "Google" : "GitHub"} sign-in. Try again.`);
       setBusy(false);
     }
   }
@@ -39,9 +31,9 @@ export function SignInScreen({ next }: { next: string }) {
           <ScrambleText as="h1" playOnMount className="text-[1.65rem] font-semibold tracking-[-0.025em]">
             Ardia dashboard
           </ScrambleText>
-          <p className="max-w-72 text-sm text-foreground/60">Private. Sign in with the owner account.</p>
+          <p className="max-w-72 text-sm text-foreground/60">Private. Sign in with the Google or GitHub account of an owner or admin.</p>
         </div>
-        <GlassForm onSubmit={submit}>
+        <GlassForm onSubmit={() => void submitSocial("google")}>
           <FormGroup
             footer={
               error ? (
@@ -51,12 +43,18 @@ export function SignInScreen({ next }: { next: string }) {
               ) : undefined
             }
           >
-            <FormField label="Email" type="email" name="email" autoComplete="username" placeholder="you@example.com" value={email} onChange={setEmail} autoFocus required />
-            <PasswordField value={password} onChange={setPassword} />
+            <FormButton disabled={busy} busy={busy}>
+              {busy ? "Signing in…" : "Continue with Google"}
+            </FormButton>
           </FormGroup>
-          <FormButton disabled={busy || !email || !password} busy={busy}>
-            {busy ? "Signing in…" : "Sign in"}
-          </FormButton>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void submitSocial("github")}
+            className="rounded-[12px] border border-border/70 bg-background/60 px-3 py-2 text-xs font-medium text-foreground transition hover:bg-background disabled:opacity-50"
+          >
+            Continue with GitHub
+          </button>
         </GlassForm>
       </div>
     </main>

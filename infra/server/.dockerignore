@@ -1,0 +1,14 @@
+*
+!Dockerfile
+!app/
+!app/**
+!bot/
+!bot/**
+app/node_modules
+app/test
+app/.env
+app/.env.*
+bot/node_modules
+bot/dist
+bot/.env
+bot/.env.*

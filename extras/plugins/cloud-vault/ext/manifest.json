@@ -1,10 +1,32 @@
 {
   "manifest_version": 3,
-  "name": "Cloud Vault Companion",
+  "name": "Cloud Vault",
   "version": "1.0.0",
-  "description": "Runs Cloud Vault's WebCrypto and fills or saves logins on the page you're looking at, for the Cloud Vault plugin over Ardia's private plugin bridge.",
+  "description": "End-to-end encrypted password manager companion for Ardia's Cloud Vault plugin.",
   "minimum_chrome_version": "116",
-  "permissions": ["alarms"],
+  "permissions": ["alarms", "sidePanel"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Cloud Vault",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "background": { "service_worker": "background.js", "type": "module" },
   "host_permissions": ["https://*/*", "http://localhost:*/*", "http://127.0.0.1:*/*"],
   "content_scripts": [

@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use super::manifest::{
-    MANIFEST_FILE, MAX_MANIFEST_BYTES, ManifestV3, declares_v3, parse, valid_id,
+    MANIFEST_FILE, MAX_MANIFEST_BYTES, ManifestV3, declares_v3, parse_against, valid_id,
 };
+use super::program_decls::Reservations;
 
 pub const DATA_FOLDER: &str = "Plugins";
 pub const CONFIG_FOLDER: &str = "plugins";
@@ -89,12 +90,16 @@ pub fn keep_broken(found: &mut Vec<Found>, known: Vec<(String, PathBuf, Source)>
     }
 }
 
-pub fn load(dir: &Path, name: &str) -> Option<Result<ManifestV3, Vec<String>>> {
+pub fn load(
+    dir: &Path,
+    name: &str,
+    reservations: &Reservations,
+) -> Option<Result<ManifestV3, Vec<String>>> {
     let text = read_manifest_text(dir)?;
     if !declares_v3(&text) {
         return None;
     }
-    Some(parse(&text).and_then(|mut manifest| {
+    Some(parse_against(&text, reservations).and_then(|mut manifest| {
         if manifest.id == name {
             super::extension_access::load(dir, &mut manifest).map_err(|problem| vec![problem])?;
             Ok(manifest)
@@ -106,7 +111,7 @@ pub fn load(dir: &Path, name: &str) -> Option<Result<ManifestV3, Vec<String>>> {
     }))
 }
 
-pub fn discover(roots: &[(PathBuf, Source)]) -> Vec<Found> {
+pub fn discover(roots: &[(PathBuf, Source)], reservations: &Reservations) -> Vec<Found> {
     let mut out: Vec<Found> = Vec::new();
     for (root, source) in roots {
         for name in listed(root) {
@@ -117,7 +122,7 @@ pub fn discover(roots: &[(PathBuf, Source)]) -> Vec<Found> {
                 continue;
             }
             let dir = root.join(&name);
-            let Some(manifest) = load(&dir, &name) else {
+            let Some(manifest) = load(&dir, &name, reservations) else {
                 continue;
             };
             out.push(Found {
@@ -161,7 +166,7 @@ mod tests {
             &roots[1].0.join("wrong"),
             r#"{"manifest":3,"id":"other","name":"Wrong","main":"main.ts"}"#,
         );
-        let found = discover(&roots);
+        let found = discover(&roots, super::super::program_decls::bundled_reservations());
         let ids: Vec<&str> = found.iter().map(|found| found.id.as_str()).collect();
         assert_eq!(ids, vec!["chat", "wrong"]);
         assert_eq!(found[0].source, Source::Installed);

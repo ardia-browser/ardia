@@ -37,6 +37,8 @@ pub struct Capabilities {
     pub scripts: Option<Vec<String>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub programs: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub credential_exchange: bool,
 }
 
 fn details(value: &Value, key: &str, problems: &mut Vec<String>) -> Option<Vec<String>> {
@@ -120,6 +122,7 @@ pub(super) fn read_capabilities(value: Option<&Value>, problems: &mut Vec<String
         "extensions",
         "scripts",
         "programs",
+        "credentialExchange",
     ];
     for key in caps.keys() {
         if !KNOWN.contains(&key.as_str()) {
@@ -188,6 +191,7 @@ pub(super) fn read_capabilities(value: Option<&Value>, problems: &mut Vec<String
         private_windows: flag(caps, "privateWindows", problems),
         extensions: flag(caps, "extensions", problems),
         programs: flag(caps, "programs", problems),
+        credential_exchange: flag(caps, "credentialExchange", problems),
         scripts: caps
             .get("scripts")
             .and_then(|value| details(value, "scripts", problems))

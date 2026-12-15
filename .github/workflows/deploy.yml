@@ -19,6 +19,10 @@ on:
       - "apps/docs/**"
       - "infra/dashboard/**"
       - "apps/dashboard/**"
+      - "infra/server/**"
+      - "apps/server/**"
+      - "apps/bot/**"
+      - "infra/shared.ts"
       - "packages/core/src/anonymousIdentity.ts"
       - "infra/telemetry/hexclave.deploy.ts"
       - "infra/telemetry/clickhouse/**"
@@ -29,7 +33,7 @@ on:
       service:
         description: Deploy this one now, changed or not
         type: choice
-        options: [site, docs, dashboard, telemetry]
+        options: [site, docs, dashboard, telemetry, server]
 
 permissions:
   contents: read
@@ -44,6 +48,7 @@ jobs:
       site: ${{ steps.filter.outputs.site == 'true' || inputs.service == 'site' }}
       docs: ${{ steps.filter.outputs.docs == 'true' || inputs.service == 'docs' }}
       dashboard: ${{ steps.filter.outputs.dashboard == 'true' || inputs.service == 'dashboard' }}
+      server: ${{ steps.filter.outputs.server == 'true' || inputs.service == 'server' }}
       telemetry-group: ${{ steps.filter.outputs.telemetry-group == 'true' || inputs.service == 'telemetry' }}
       clickhouse: ${{ steps.filter.outputs.clickhouse }}
       collector: ${{ steps.filter.outputs.collector }}
@@ -74,6 +79,11 @@ jobs:
               - "apps/dashboard/**"
               - "apps/site/src/data/telemetry.ts"
               - "packages/core/src/anonymousIdentity.ts"
+            server:
+              - "infra/server/**"
+              - "apps/server/**"
+              - "apps/bot/**"
+              - "infra/shared.ts"
             telemetry-group:
               - "infra/telemetry/hexclave.deploy.ts"
             clickhouse:
@@ -108,8 +118,8 @@ jobs:
           retention-days: 1
 
   site:
-    needs: [site-build, docs]
-    if: always() && needs.site-build.result == 'success' && (needs.docs.result == 'success' || needs.docs.result == 'skipped')
+    needs: [site-build, docs, server]
+    if: always() && needs.site-build.result == 'success' && (needs.docs.result == 'success' || needs.docs.result == 'skipped') && (needs.server.result == 'success' || needs.server.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -148,8 +158,8 @@ jobs:
           HEXCLAVE_SECRET_SERVER_KEY: ${{ secrets.HEXCLAVE_SECRET_SERVER_KEY }}
 
   dashboard:
-    needs: changes
-    if: needs.changes.outputs.dashboard == 'true'
+    needs: [changes, server]
+    if: always() && needs.changes.outputs.dashboard == 'true' && (needs.server.result == 'success' || needs.server.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -195,3 +205,24 @@ jobs:
           fi
           [ "$CLICKHOUSE" != true ] || deploy --service-id ph-clickhouse
           [ "$COLLECTOR" != true ] || deploy --service-id otel-collector
+
+  server:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-server
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - run: infra/server/deploy.sh
+        env:
+          HEXCLAVE_SECRET_SERVER_KEY: ${{ secrets.HEXCLAVE_SECRET_SERVER_KEY }}

@@ -2,6 +2,7 @@ pub mod browser;
 pub mod cdp;
 pub mod chrome;
 pub mod clipboard;
+pub mod credential_exchange;
 pub mod engine;
 pub mod extensions;
 pub mod fs;
@@ -374,6 +375,7 @@ pub fn modules(
         net::module(ctx),
         secrets::module(ctx),
         clipboard::module(ctx),
+        credential_exchange::module(ctx),
         worker::module(ctx),
         browser::tabs_module_with_watch(ctx, true),
         browser::browser_module(ctx),
@@ -394,6 +396,7 @@ pub fn worker_modules(ctx: &Arc<PluginCtx>) -> Vec<HostModule> {
         net::module(ctx),
         secrets::module(ctx),
         clipboard::module(ctx),
+        credential_exchange::module(ctx),
         browser::tabs_module_with_watch(ctx, true),
         browser::browser_module(ctx),
         state::module_with_watch(ctx, true),

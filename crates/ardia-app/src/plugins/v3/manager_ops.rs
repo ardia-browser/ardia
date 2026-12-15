@@ -39,7 +39,7 @@ impl Manager {
                 };
                 let on_disk = self
                     .folder(id)
-                    .and_then(|dir| discovery::load(&dir, id))
+                    .and_then(|dir| discovery::load(&dir, id, &self.programs.reservations()))
                     .and_then(Result::ok);
                 if !manifest.as_ref().is_some_and(matches) || !on_disk.as_ref().is_some_and(matches)
                 {
@@ -152,7 +152,8 @@ impl Manager {
         let text = discovery::read_manifest_text(source)
             .ok_or_else(|| format!("{} has no readable {MANIFEST_FILE}", source.display()))?;
         let mut manifest =
-            super::super::manifest::parse(&text).map_err(|problems| problems.join("; "))?;
+            super::super::manifest::parse_against(&text, &self.programs.reservations())
+                .map_err(|problems| problems.join("; "))?;
         super::super::extension_access::load(source, &mut manifest)?;
         let target = self.roots()[0].0.join(&manifest.id);
         let _serial = self.lifecycle.lock();
@@ -484,7 +485,7 @@ impl Manager {
         let hash = manifest.capability_hash();
         let on_disk = self
             .folder(id)
-            .and_then(|dir| discovery::load(&dir, id))
+            .and_then(|dir| discovery::load(&dir, id, &self.programs.reservations()))
             .and_then(Result::ok);
         let current = reviewed.is_none_or(|seen| seen == hash)
             && on_disk.is_some_and(|found| found.capability_hash() == hash);
@@ -562,7 +563,8 @@ impl Manager {
     }
 
     pub(super) fn discovered(&self) -> Vec<super::super::discovery::Found> {
-        let mut found = super::super::discovery::discover(&self.roots());
+        let mut found =
+            super::super::discovery::discover(&self.roots(), &self.programs.reservations());
         let known = self
             .plugins
             .lock()

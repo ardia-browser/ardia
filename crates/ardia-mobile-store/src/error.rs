@@ -12,6 +12,8 @@ pub enum StoreError {
     Corrupt,
     #[error("a saved row has an unexpected value")]
     Decode,
+    #[error("{limit} writes are already waiting")]
+    Backlogged { limit: u64 },
     #[error("the database was written by a newer version ({found} > {supported})")]
     NewerSchema { found: i64, supported: i64 },
     #[error("protected data is unavailable while the device is locked")]

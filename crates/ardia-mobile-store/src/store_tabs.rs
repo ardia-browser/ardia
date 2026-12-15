@@ -33,6 +33,17 @@ fn clean_request(request: OpenRequest) -> StoreResult<OpenRequest> {
     })
 }
 
+fn saves(action: &TabAction, data: &TabsData) -> bool {
+    match action {
+        TabAction::Open { request } => !request.is_private,
+        TabAction::Select { id: Some(id) }
+        | TabAction::Update { id, .. }
+        | TabAction::Close { id } => !data.is_private_tab(id),
+        TabAction::ClosePrivate { .. } | TabAction::CloseAllPrivate | TabAction::ForgetAll => false,
+        _ => true,
+    }
+}
+
 fn clean_patch(patch: TabPatch) -> StoreResult<TabPatch> {
     if let Some(url) = &patch.url {
         check_tab_url(url)?;
@@ -106,7 +117,7 @@ impl Store {
         let put = delta.put.clone();
         let remove = delta.remove.clone();
         let clear = delta.clear_archived;
-        self.db.writer().enqueue(move |tx| {
+        self.db.writer().enqueue_admitted(move |tx| {
             if clear {
                 let keep: Vec<String> = put.iter().map(|t| t.id.clone()).collect();
                 rows::clear_archived(tx, &keep)?;
@@ -189,6 +200,9 @@ impl Store {
         };
         let (outcome, changed) = {
             let mut data = self.tabs.write();
+            if saves(&action, &data) {
+                self.db.writer().has_room()?;
+            }
             let mut delta = Delta::default();
             let mut opened = None;
             let mut reopened = Vec::new();
@@ -276,6 +290,9 @@ impl Store {
         };
         let (outcome, tab_changed, is_private, space_id) = {
             let mut data = self.tabs.write();
+            if !data.is_private_tab(&commit.tab_id) {
+                self.db.writer().has_room()?;
+            }
             let patch = TabPatch {
                 url: Some(commit.url.clone()),
                 title: (!commit.title.is_empty()).then(|| commit.title.clone()),
@@ -564,7 +581,9 @@ impl Store {
         let state = Arc::new(state);
         self.db
             .writer()
-            .enqueue(move |tx| rows::save_state(tx, &id, Some(state.as_slice())))
+            .enqueue_keyed(format!("tab-state:{id}"), move |tx| {
+                rows::save_state(tx, &id, Some(state.as_slice()))
+            })
     }
 
     pub fn load_tab_state(&self, id: &str) -> StoreResult<Option<Vec<u8>>> {

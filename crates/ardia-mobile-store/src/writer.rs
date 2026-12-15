@@ -1,6 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -15,9 +15,34 @@ type BatchStep = Box<dyn Fn(&Transaction<'_>) -> StoreResult<()> + Send>;
 pub(crate) type OnError = Arc<dyn Fn(&StoreError) + Send + Sync>;
 type Reply = SyncSender<StoreResult<()>>;
 
+struct Place(Arc<AtomicUsize>);
+
+impl Place {
+    fn take(queued: &Arc<AtomicUsize>, bounded: bool) -> StoreResult<Self> {
+        let before = queued.fetch_add(1, Ordering::AcqRel);
+        let place = Self(Arc::clone(queued));
+        if bounded && before >= MOST_PENDING_STEPS {
+            return Err(backlogged());
+        }
+        Ok(place)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+struct Queued {
+    key: Option<String>,
+    step: BatchStep,
+    _place: Place,
+}
+
 enum Message {
     Run(Job),
-    Batch(BatchStep),
+    Batch(Queued),
     Flush(Reply),
     Close(Reply),
 }
@@ -32,6 +57,7 @@ pub struct Writer {
     sender: Mutex<Option<Sender<Message>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
     closed: Arc<AtomicBool>,
+    queued: Arc<AtomicUsize>,
 }
 
 fn waits(error: &StoreError) -> bool {
@@ -44,6 +70,12 @@ fn waits(error: &StoreError) -> bool {
     )
 }
 
+fn backlogged() -> StoreError {
+    StoreError::Backlogged {
+        limit: u64::try_from(MOST_PENDING_STEPS).unwrap_or(u64::MAX),
+    }
+}
+
 fn is_terminal(error: &StoreError) -> bool {
     matches!(error, StoreError::Corrupt)
 }
@@ -52,17 +84,17 @@ fn guarded<T>(work: impl FnOnce() -> StoreResult<T>) -> StoreResult<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(StoreError::Panicked))
 }
 
-fn commit_steps(conn: &mut Connection, steps: &[BatchStep]) -> StoreResult<()> {
+fn commit_steps(conn: &mut Connection, steps: &[Queued]) -> StoreResult<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    for step in steps {
-        guarded(|| step(&tx))?;
+    for queued in steps {
+        guarded(|| (queued.step)(&tx))?;
     }
     tx.commit()?;
     Ok(())
 }
 
 struct Pending {
-    steps: Vec<BatchStep>,
+    steps: Vec<Queued>,
     attempts: u32,
     reported: bool,
     on_error: OnError,
@@ -83,13 +115,13 @@ impl Pending {
         let _ = catch_unwind(AssertUnwindSafe(|| on_error(error)));
     }
 
-    fn push(&mut self, step: BatchStep) {
-        self.steps.push(step);
-        if self.steps.len() > MOST_PENDING_STEPS {
-            let excess = self.steps.len() - MOST_PENDING_STEPS;
-            self.steps.drain(..excess);
-            self.report(&StoreError::Full);
+    fn push(&mut self, queued: Queued) {
+        if queued.key.is_some()
+            && let Some(earlier) = self.steps.iter().position(|step| step.key == queued.key)
+        {
+            self.steps.remove(earlier);
         }
+        self.steps.push(queued);
     }
 
     fn retry_after(&self) -> Option<Duration> {
@@ -333,6 +365,7 @@ impl Writer {
             sender: Mutex::new(Some(sender)),
             thread: Mutex::new(Some(thread)),
             closed,
+            queued: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -347,11 +380,43 @@ impl Writer {
         sender.send(message).map_err(|_| StoreError::Closed)
     }
 
+    pub fn has_room(&self) -> StoreResult<()> {
+        if self.queued.load(Ordering::Acquire) >= MOST_PENDING_STEPS {
+            Err(backlogged())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn queue(&self, key: Option<String>, step: BatchStep, bounded: bool) -> StoreResult<()> {
+        let place = Place::take(&self.queued, bounded)?;
+        self.send(Message::Batch(Queued {
+            key,
+            step,
+            _place: place,
+        }))
+    }
+
     pub fn enqueue(
         &self,
         step: impl Fn(&Transaction<'_>) -> StoreResult<()> + Send + 'static,
     ) -> StoreResult<()> {
-        self.send(Message::Batch(Box::new(step)))
+        self.queue(None, Box::new(step), true)
+    }
+
+    pub fn enqueue_keyed(
+        &self,
+        key: String,
+        step: impl Fn(&Transaction<'_>) -> StoreResult<()> + Send + 'static,
+    ) -> StoreResult<()> {
+        self.queue(Some(key), Box::new(step), false)
+    }
+
+    pub fn enqueue_admitted(
+        &self,
+        step: impl Fn(&Transaction<'_>) -> StoreResult<()> + Send + 'static,
+    ) -> StoreResult<()> {
+        self.queue(None, Box::new(step), false)
     }
 
     pub fn post(&self, job: impl FnOnce(&mut Connection) + Send + 'static) {

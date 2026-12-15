@@ -403,7 +403,13 @@ extension WebSession {
       canGoForward: tab.state.canGoForward,
       committedMs: Int64(Date().timeIntervalSince1970 * 1000)
     )
-    Task { _ = try? await navigation.commitNavigation(commit) }
+    Task { [weak model] in
+      do throws(CoreError) {
+        _ = try await navigation.commitNavigation(commit)
+      } catch {
+        if case .storage = error { model?.toasts.show(.unsavedChanges()) }
+      }
+    }
   }
 
   func holdPendingSave(_ offer: SaveOffer, password: String) {

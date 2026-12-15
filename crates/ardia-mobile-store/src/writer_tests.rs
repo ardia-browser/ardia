@@ -115,25 +115,68 @@ fn writes_made_while_the_database_is_busy_wait_and_land_in_order() {
 }
 
 #[test]
-fn a_long_outage_keeps_the_newest_writes_up_to_the_cap() {
+fn a_long_outage_refuses_new_writes_at_the_cap_and_keeps_every_earlier_one() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("w.sqlite");
-    let (on_error, seen) = recorder();
+    let (on_error, _) = recorder();
     let writer = Writer::spawn(connection(&path), on_error).unwrap();
     let holder = connection(&path);
     holder.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let total = i64::try_from(MOST_PENDING_STEPS).unwrap() + 10;
-    for value in 0..total {
+    let cap = i64::try_from(MOST_PENDING_STEPS).unwrap();
+    for value in 0..cap {
         insert(&writer, value);
     }
+    let backlogged = StoreError::Backlogged {
+        limit: u64::try_from(MOST_PENDING_STEPS).unwrap(),
+    };
+    assert_eq!(writer.has_room(), Err(backlogged.clone()));
+    let refused = writer.enqueue(|tx| {
+        tx.execute("INSERT INTO t (v) VALUES (-1)", [])?;
+        Ok(())
+    });
+    assert_eq!(refused, Err(backlogged));
+    writer
+        .enqueue_keyed("setting".into(), |tx| {
+            tx.execute("INSERT INTO t (v) VALUES (-2)", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let _ = writer.flush();
+    holder.execute_batch("COMMIT").unwrap();
+    writer.flush().unwrap();
+    assert_eq!(writer.has_room(), Ok(()));
+    insert(&writer, cap);
+    writer.close().unwrap();
+    let mut expected: Vec<i64> = (0..cap).collect();
+    expected.push(-2);
+    expected.push(cap);
+    assert_eq!(values(&path), expected);
+}
+
+#[test]
+fn a_newer_keyed_write_replaces_the_waiting_one_and_takes_its_own_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w.sqlite");
+    let (on_error, _) = recorder();
+    let writer = Writer::spawn(connection(&path), on_error).unwrap();
+    let holder = connection(&path);
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let keyed = |value: i64| {
+        writer
+            .enqueue_keyed("tab-state:a".into(), move |tx| {
+                tx.execute("INSERT INTO t (v) VALUES (?1)", [value])?;
+                Ok(())
+            })
+            .unwrap();
+    };
+    keyed(1);
+    insert(&writer, 2);
+    keyed(3);
     let _ = writer.flush();
     holder.execute_batch("COMMIT").unwrap();
     writer.flush().unwrap();
     writer.close().unwrap();
-    let kept = values(&path);
-    let newest: Vec<i64> = (total - i64::try_from(MOST_PENDING_STEPS).unwrap()..total).collect();
-    assert_eq!(kept, newest);
-    assert!(seen.lock().contains(&StoreError::Full));
+    assert_eq!(values(&path), [2, 3]);
 }
 
 #[test]

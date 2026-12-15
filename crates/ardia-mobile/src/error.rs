@@ -92,7 +92,7 @@ impl From<StoreError> for CoreError {
     fn from(error: StoreError) -> Self {
         let storage = |code| Self::Storage { code };
         match error {
-            StoreError::Busy => storage(StorageCode::Busy),
+            StoreError::Busy | StoreError::Backlogged { .. } => storage(StorageCode::Busy),
             StoreError::Full => storage(StorageCode::Full),
             StoreError::Corrupt => storage(StorageCode::Corrupt),
             StoreError::NewerSchema { .. } => storage(StorageCode::NewerSchema),

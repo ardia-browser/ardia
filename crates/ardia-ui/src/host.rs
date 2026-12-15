@@ -266,9 +266,35 @@ pub enum HostCommand {
     ToggleReader(TabId),
 }
 
+#[derive(Clone, Debug)]
+pub struct DispatchedNewTab {
+    pub tab: TabId,
+    pending: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
+impl DispatchedNewTab {
+    pub fn new(tab: TabId, pending: Option<Arc<std::sync::atomic::AtomicBool>>) -> Self {
+        Self { tab, pending }
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.load(std::sync::atomic::Ordering::Acquire))
+    }
+}
+
 pub trait UiHost: Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
+    fn dispatch_new_tab(
+        &self,
+        window: WindowId,
+        tab: ardia_state::NewTab,
+    ) -> Option<DispatchedNewTab> {
+        self.dispatch(Action::NewTab { window, tab });
+        None
+    }
     fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>);
     fn send(&self, cmd: HostCommand);
     fn note_typed_navigation(&self, _tab_id: &TabId, _url: &str) {}

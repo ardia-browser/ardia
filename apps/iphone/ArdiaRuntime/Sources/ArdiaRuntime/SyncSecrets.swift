@@ -62,7 +62,7 @@ nonisolated public struct SyncSecrets: Sendable {
   }
 
   @concurrent
-  public func migrate(deviceId: String, keepingExpo: Bool) async -> Migration {
+  public func migrate(deviceId: String) async -> Migration {
     let entropy: Data
     do {
       entropy = try readableEntropy(deviceId: deviceId)
@@ -79,7 +79,7 @@ nonisolated public struct SyncSecrets: Sendable {
       case .unsaved(let problem): return .unsaved(problem)
       }
     }
-    deleteReadable(deviceId: deviceId, keepingExpo: keepingExpo)
+    deleteReadable(deviceId: deviceId)
     return .moved
   }
 
@@ -107,15 +107,15 @@ nonisolated public struct SyncSecrets: Sendable {
     await keys.lock()
   }
 
-  public func remove(deviceId: String, keepingExpo: Bool) {
+  public func remove(deviceId: String) {
     items.delete(.sealedSyncEntropy(deviceId: deviceId))
     items.delete(.syncMaterial(deviceId: deviceId))
-    deleteReadable(deviceId: deviceId, keepingExpo: keepingExpo)
+    deleteReadable(deviceId: deviceId)
   }
 
-  private func deleteReadable(deviceId: String, keepingExpo: Bool) {
+  private func deleteReadable(deviceId: String) {
     items.delete(.syncEntropy(deviceId: deviceId))
-    if !keepingExpo { items.delete(.expoSyncEntropy(deviceId: deviceId)) }
+    items.delete(.expoSyncEntropy(deviceId: deviceId))
   }
 
   private func legacyEntropy(deviceId: String, reason: String) async throws(VaultKeyProblem) -> Data {

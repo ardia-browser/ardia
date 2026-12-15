@@ -77,14 +77,6 @@ public final class SyncCoordinator {
     pendingEntropy = nil
   }
 
-  private func deleteSyncEntropy(deviceId: String) {
-    secrets.remove(deviceId: deviceId, keepingExpo: keepsExpo(deviceId))
-  }
-
-  private func keepsExpo(_ deviceId: String) -> Bool {
-    LegacySyncPairing.expoReferences(deviceId, directory: paths.sync)
-  }
-
   public var isEnabled: Bool { pairing != nil }
   public var deviceName: String { pairing?.deviceName ?? defaultDeviceName }
 
@@ -119,7 +111,7 @@ public final class SyncCoordinator {
     }
     self.pairing = pairing
     health = .connecting
-    _ = await secrets.migrate(deviceId: pairing.deviceId, keepingExpo: keepsExpo(pairing.deviceId))
+    _ = await secrets.migrate(deviceId: pairing.deviceId)
     let secret: Data
     do {
       secret = try secrets.startSecret(deviceId: pairing.deviceId)
@@ -257,7 +249,7 @@ public final class SyncCoordinator {
       try? await started.client.retire()
       return
     }
-    deleteSyncEntropy(deviceId: stopped.deviceId)
+    secrets.remove(deviceId: stopped.deviceId)
     try? SyncStopping.landed(stopped.deviceId, directory: paths.sync)
   }
 
@@ -682,7 +674,7 @@ public final class SyncCoordinator {
         deviceId: deviceId, deviceName: deviceName, folderBookmark: bookmark, folderName: url.lastPathComponent,
         folderIdentity: SyncPairing.identity(of: url), ghosts: ghosts, expoSeen: LegacySyncPairing.expoStamp(directory: paths.sync))
       try pairingStore.save(pairing)
-      for id in stopped where id != deviceId { deleteSyncEntropy(deviceId: id) }
+      for id in stopped where id != deviceId { secrets.remove(deviceId: id) }
       SyncStopping.clear(directory: paths.sync)
       LegacySyncPairing.clearRetiring(directory: paths.sync)
       self.pairing = pairing
@@ -777,7 +769,7 @@ public final class SyncCoordinator {
     pairingStore.remove()
     if landed {
       try? SyncStopping.landed(pairing.deviceId, directory: paths.sync)
-      deleteSyncEntropy(deviceId: pairing.deviceId)
+      secrets.remove(deviceId: pairing.deviceId)
     }
     session = nil
     folder = nil

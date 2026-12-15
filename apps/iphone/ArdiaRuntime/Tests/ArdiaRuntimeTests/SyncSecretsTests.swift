@@ -96,23 +96,23 @@ struct SyncSecretsTests {
   @Test("An existing phone's phrase moves behind Face ID, and sync starts from material that can't open passwords")
   func migrates() async throws {
     try items.write(entropy, to: legacy)
-    #expect(await secrets.migrate(deviceId: device, keepingExpo: false) == .moved)
+    #expect(await secrets.migrate(deviceId: device) == .moved)
     #expect(items[legacy] == nil)
     #expect(items[material] == (try derived(entropy)))
     #expect(try secrets.startSecret(deviceId: device) == (try derived(entropy)))
     #expect(try await secrets.entropy(deviceId: device, reason: "Fill") == entropy)
-    #expect(await secrets.migrate(deviceId: device, keepingExpo: false) == .nothing)
+    #expect(await secrets.migrate(deviceId: device) == .nothing)
   }
 
   @Test("A migration cut short keeps the readable phrase and finishes on the next launch", arguments: [true, false])
   func interrupted(failSealed: Bool) async throws {
     try items.write(entropy, to: legacy)
     items.state.withLock { $0.failing = [failSealed ? sealed : material] }
-    #expect(await secrets.migrate(deviceId: device, keepingExpo: false) == .unsaved(.failed(errSecIO)))
+    #expect(await secrets.migrate(deviceId: device) == .unsaved(.failed(errSecIO)))
     #expect(items[legacy] == entropy)
     #expect(try secrets.startSecret(deviceId: device) == entropy)
     items.state.withLock { $0.failing = [] }
-    #expect(await secrets.migrate(deviceId: device, keepingExpo: false) == .moved)
+    #expect(await secrets.migrate(deviceId: device) == .moved)
     #expect(items[legacy] == nil)
     #expect(try await secrets.entropy(deviceId: device, reason: "Fill") == entropy)
   }
@@ -121,7 +121,7 @@ struct SyncSecretsTests {
   func lockedLaunch() async throws {
     try items.write(entropy, to: legacy)
     items.state.withLock { $0.locked = true }
-    #expect(await secrets.migrate(deviceId: device, keepingExpo: false) == .unsaved(.unavailable))
+    #expect(await secrets.migrate(deviceId: device) == .unsaved(.unavailable))
     items.state.withLock { $0.locked = false }
     #expect(items[legacy] == entropy)
   }
@@ -130,13 +130,13 @@ struct SyncSecretsTests {
   func noPasscode() async throws {
     await keys.set(passcodeSet: false)
     try items.write(entropy, to: legacy)
-    #expect(await secrets.migrate(deviceId: device, keepingExpo: false) == .kept(.passcodeRequired))
+    #expect(await secrets.migrate(deviceId: device) == .kept(.passcodeRequired))
     #expect(items[legacy] == entropy)
     #expect(try secrets.startSecret(deviceId: device) == entropy)
     try await secrets.save(entropy: entropy, deviceId: "otheraaaaaaaaaaaaaaaaaaaaa")
     #expect(items[.syncEntropy(deviceId: "otheraaaaaaaaaaaaaaaaaaaaa")] == entropy)
     await keys.set(passcodeSet: true)
-    #expect(await secrets.migrate(deviceId: device, keepingExpo: false) == .moved)
+    #expect(await secrets.migrate(deviceId: device) == .moved)
   }
 
   @Test("A new pairing never writes the readable phrase")
@@ -173,14 +173,28 @@ struct SyncSecretsTests {
     await #expect(throws: VaultKeyProblem.cancelled) { try await secrets.entropy(deviceId: device, reason: "Fill") }
   }
 
-  @Test("A phrase the Expo app still owns is sealed but left for it; one it no longer owns is removed", arguments: [true, false])
-  func expoPhrase(keepingExpo: Bool) async throws {
+  @Test("An Expo-migrated phone ends with no readable phrase anywhere")
+  func expoPhraseMoves() async throws {
     let expo = KeychainItem.expoSyncEntropy(deviceId: device)
     try items.write(entropy, to: expo)
-    #expect(await secrets.migrate(deviceId: device, keepingExpo: keepingExpo) == .moved)
-    #expect((items[expo] != nil) == keepingExpo)
+    #expect(try secrets.startSecret(deviceId: device) == entropy)
+    #expect(await secrets.migrate(deviceId: device) == .moved)
+    #expect(items[expo] == nil)
+    #expect(items[legacy] == nil)
     #expect(try secrets.startSecret(deviceId: device) == (try derived(entropy)))
     #expect(try await secrets.entropy(deviceId: device, reason: "Fill") == entropy)
+  }
+
+  @Test("An interrupted move of the Expo phrase keeps it for the next launch")
+  func expoPhraseInterrupted() async throws {
+    let expo = KeychainItem.expoSyncEntropy(deviceId: device)
+    try items.write(entropy, to: expo)
+    items.state.withLock { $0.failing = [material] }
+    #expect(await secrets.migrate(deviceId: device) == .unsaved(.failed(errSecIO)))
+    #expect(items[expo] == entropy)
+    items.state.withLock { $0.failing = [] }
+    #expect(await secrets.migrate(deviceId: device) == .moved)
+    #expect(items[expo] == nil)
   }
 
   @Test("When the Face ID key is gone, sync still starts and turning sync off removes every copy")
@@ -189,7 +203,7 @@ struct SyncSecretsTests {
     items.delete(sealed)
     await #expect(throws: VaultKeyProblem.keyLost) { try await secrets.entropy(deviceId: device, reason: "Fill") }
     #expect(try secrets.startSecret(deviceId: device) == (try derived(entropy)))
-    secrets.remove(deviceId: device, keepingExpo: false)
+    secrets.remove(deviceId: device)
     #expect(throws: KeychainProblem.missing) { try secrets.startSecret(deviceId: device) }
   }
 

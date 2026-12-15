@@ -38,33 +38,6 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
     KeychainItem(service: syncService, account: deviceId, access: .afterFirstUnlock)
   }
 
-  public static func readSyncEntropy(deviceId: String) throws(KeychainProblem) -> Data {
-    try readSyncEntropy(
-      native: { () throws(KeychainProblem) -> Data in try syncEntropy(deviceId: deviceId).read() },
-      expo: { () throws(KeychainProblem) -> Data in try expoSyncEntropy(deviceId: deviceId).read() })
-  }
-
-  static func readSyncEntropy(
-    native: () throws(KeychainProblem) -> Data, expo: () throws(KeychainProblem) -> Data
-  ) throws(KeychainProblem) -> Data {
-    do {
-      return try native()
-    } catch .missing {
-      return try expo()
-    }
-  }
-
-  public static func deleteSyncEntropy(deviceId: String, preservingExpo: Bool) {
-    deleteSyncEntropy(deviceId: deviceId, preservingExpo: preservingExpo, using: SystemKeychain())
-  }
-
-  static func deleteSyncEntropy(deviceId: String, preservingExpo: Bool, using keychain: some KeychainOperations) {
-    syncEntropy(deviceId: deviceId).delete(using: keychain)
-    if !preservingExpo {
-      expoSyncEntropy(deviceId: deviceId).delete(using: keychain)
-    }
-  }
-
   public static func syncMaterial(deviceId: String) -> KeychainItem {
     KeychainItem(service: syncService, account: "material." + deviceId, access: .afterFirstUnlock)
   }
@@ -153,12 +126,7 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
 
   @discardableResult
   public func delete() -> Bool {
-    delete(using: SystemKeychain())
-  }
-
-  @discardableResult
-  func delete(using keychain: some KeychainOperations) -> Bool {
-    let status = keychain.delete(query)
+    let status = SystemKeychain().delete(query)
     return status == errSecSuccess || status == errSecItemNotFound
   }
 }

@@ -121,7 +121,7 @@ struct PageMenuGapTests {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
-    let lists = [CoreFilterList(id: LiveContentRuleSource.myFiltersId, source: .filters(text: "||ads.example^\n"))]
+    let lists = [CoreFilterList(id: LiveContentRuleSource.myFiltersId, source: .mine(text: "||ads.example^\n"))]
     let source = LiveContentRuleSource(runtime: runtime, bundledDirectory: nil, lists: { lists }, exemptHosts: { [] })
     let specs = await source.ruleLists(isPrivate: false)
     #expect(!specs.isEmpty)

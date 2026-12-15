@@ -20,6 +20,7 @@ const ACTION_MARK: &str = r#"{"action":"#;
 pub enum ListText {
     Bundled,
     Filters(String),
+    Mine(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,18 +129,33 @@ fn load(
                 return Err(ListProblem::TooLarge);
             }
             *filter_budget -= text.len();
-            let parsed = user_filters::parse(text);
-            let (own_allows, blocks): (Vec<NetworkRule>, Vec<NetworkRule>) = parsed
-                .network_rules(&std::collections::BTreeSet::new())
-                .into_iter()
-                .partition(|rule| rule.exception);
+            let (own_allows, blocks) = filter_rules(text);
             Ok(Loaded {
                 lines: String::new(),
                 blocks,
                 own_allows,
             })
         }
+        ListText::Mine(text) => {
+            if text.len() > LONGEST_LIST_TEXT {
+                return Err(ListProblem::TooLarge);
+            }
+            let (exceptions, blocks) = filter_rules(text);
+            allows.extend(exceptions);
+            Ok(Loaded {
+                lines: String::new(),
+                blocks,
+                own_allows: Vec::new(),
+            })
+        }
     }
+}
+
+fn filter_rules(text: &str) -> (Vec<NetworkRule>, Vec<NetworkRule>) {
+    user_filters::parse(text)
+        .network_rules(&std::collections::BTreeSet::new())
+        .into_iter()
+        .partition(|rule| rule.exception)
 }
 
 fn version_of(json: &str) -> String {
@@ -308,6 +324,34 @@ mod tests {
         assert_eq!(exceptions("hostile"), 2);
         assert_eq!(exceptions("ads"), 0);
         assert_eq!(exceptions("mine"), 0);
+    }
+
+    #[test]
+    fn my_filters_exceptions_unblock_every_list_and_skip_the_subscription_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        write_rules(dir.path(), "ads", &format!("b1\t{}\n", rule("block", 1)));
+        let piece = "||a.example^\n".repeat(LONGEST_LIST_TEXT / 13);
+        let mut lists: Vec<PhoneList> = (0..2)
+            .map(|n| PhoneList {
+                id: format!("big{n}"),
+                text: ListText::Filters(piece.clone()),
+            })
+            .collect();
+        lists.push(bundled("ads"));
+        lists.push(PhoneList {
+            id: "my-filters".to_owned(),
+            text: ListText::Mine("||other.example^\n@@||broken.example^\n".to_owned()),
+        });
+        let built = build(Some(dir.path()), &lists);
+        assert!(built.skipped.is_empty());
+        let ads: String = built
+            .chunks
+            .iter()
+            .filter(|c| c.list_id == "ads")
+            .map(|c| c.json.as_str())
+            .collect();
+        assert!(ads.contains("ignore-previous-rules"));
+        assert!(ads.contains("broken"));
     }
 
     #[test]

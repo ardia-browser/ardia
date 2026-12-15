@@ -49,6 +49,7 @@ nonisolated public struct CoreNavigationOutcome: Hashable, Sendable {
 nonisolated public enum CoreFilterListSource: Hashable, Sendable {
   case bundled
   case filters(text: String)
+  case mine(text: String)
 }
 
 nonisolated public struct CoreFilterList: Hashable, Sendable {

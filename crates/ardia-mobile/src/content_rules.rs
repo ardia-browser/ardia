@@ -10,6 +10,7 @@ use crate::error::CoreResult;
 pub enum FilterListSource {
     Bundled,
     Filters { text: String },
+    Mine { text: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -105,6 +106,7 @@ impl Core {
                     text: match list.source {
                         FilterListSource::Bundled => ListText::Bundled,
                         FilterListSource::Filters { text } => ListText::Filters(text),
+                        FilterListSource::Mine { text } => ListText::Mine(text),
                     },
                 })
                 .collect();

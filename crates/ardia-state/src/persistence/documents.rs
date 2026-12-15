@@ -248,13 +248,36 @@ pub fn load_downloads(dir: &DataDir) -> (DownloadList, bool) {
     (DownloadList::from_saved(parsed), refused)
 }
 
+#[derive(Serialize)]
+struct DownloadsDocument<'a> {
+    downloads: SavedDownloads<'a>,
+    version: u64,
+}
+
+struct SavedDownloads<'a>(&'a DownloadList);
+
+impl Serialize for SavedDownloads<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(
+            self.0
+                .items()
+                .iter()
+                .filter(|d| !d.is_private())
+                .map(|d| d.saved()),
+        )
+    }
+}
+
 pub fn save_downloads(dir: &DataDir, list: &DownloadList) -> Result<Option<usize>, PersistError> {
-    write_versioned_sized(
+    write_versioned_serializable(
         dir,
         DOWNLOADS,
         "version",
         DOWNLOADS_VERSION,
-        serde_json::json!({ "downloads": list.saved() }),
+        &DownloadsDocument {
+            downloads: SavedDownloads(list),
+            version: DOWNLOADS_VERSION,
+        },
     )
 }
 

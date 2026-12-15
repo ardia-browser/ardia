@@ -843,6 +843,7 @@ mod tests {
                 in_memory: false,
                 page_details_only: false,
                 progress_only: false,
+                downloads_progress_only: false,
             }),
             state: before_the_tab,
             stamp: None,

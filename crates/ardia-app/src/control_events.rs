@@ -1402,14 +1402,14 @@ pub fn diff(
             .items()
             .iter()
             .filter(|d| ardia_state::downloads::download_session(prev, d).is_none())
-            .map(|d| (d.id.as_str(), d))
+            .map(|d| (d.id.as_str(), d.as_ref()))
             .collect();
         let now: HashMap<&str, &ardia_state::downloads::Download> = next
             .downloads
             .items()
             .iter()
             .filter(|d| ardia_state::downloads::download_session(next, d).is_none())
-            .map(|d| (d.id.as_str(), d))
+            .map(|d| (d.id.as_str(), d.as_ref()))
             .collect();
         for d in next.downloads.items() {
             match (now.contains_key(d.id.as_str()), was.get(d.id.as_str())) {

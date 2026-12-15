@@ -83,7 +83,7 @@ impl Dirty {
     fn of(changes: &ChangeSet) -> Dirty {
         Dirty {
             session: changes.persists_session(),
-            downloads: changes.topics.intersects(Topics::DOWNLOADS),
+            downloads: changes.persists_downloads(),
             bookmarks: changes.topics.intersects(Topics::BOOKMARKS),
             air_traffic: changes.topics.intersects(Topics::AIR_TRAFFIC),
             typed_redirects: changes.topics.intersects(Topics::TYPED_REDIRECTS),
@@ -119,6 +119,7 @@ struct SaveQueue {
     closed: bool,
     held: bool,
     saves: u64,
+    unsaved_download_progress: bool,
     download_history: DownloadHistoryWrites,
     pin_backups: PinBackupStats,
 }
@@ -677,6 +678,9 @@ impl BrowserStore {
 
     fn schedule_save(&self, changes: &ChangeSet) {
         let dirty = Dirty::of(changes);
+        if changes.topics.intersects(Topics::DOWNLOADS) && !dirty.downloads {
+            self.note_unsaved_download_progress();
+        }
         let delay = if dirty.session
             && changes.cosmetic_only
             && !dirty.downloads
@@ -693,6 +697,16 @@ impl BrowserStore {
 
     fn admits(&self) -> bool {
         !self.shared.persists || !self.shared.queue.lock().closed
+    }
+
+    fn note_unsaved_download_progress(&self) {
+        if !self.shared.persists {
+            return;
+        }
+        let mut queue = self.shared.queue.lock();
+        if !queue.closed {
+            queue.unsaved_download_progress = true;
+        }
     }
 
     fn mark_dirty(&self, dirty: Dirty, delay: Duration) {
@@ -977,6 +991,9 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
                 }
             }
             queue.due = None;
+            if queue.dirty.downloads || queue.shutdown {
+                queue.dirty.downloads |= std::mem::take(&mut queue.unsaved_download_progress);
+            }
             queue.saving = queue.dirty.any();
             (
                 std::mem::take(&mut queue.dirty),

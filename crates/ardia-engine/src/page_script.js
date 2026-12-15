@@ -2472,6 +2472,7 @@
   const bandAt = (x, width, page, pinnedOnly, sampled) => {
     const layers = [];
     let translucentPinned = false;
+    let underPicture = false;
     for (const el of document.elementsFromPoint(x, BAND_PROBE_Y)) {
       if (el === document.body || el === document.documentElement) break;
       if (!isBand(el, width)) continue;
@@ -2483,7 +2484,10 @@
       const painted = !!c && c.a > 0;
       const picture = !painted && (replaced || (!!cs.backgroundImage && cs.backgroundImage !== "none"));
       if (!painted && !picture) continue;
-      if (picture) break;
+      if (picture) {
+        underPicture = !layers.length;
+        break;
+      }
       const a = c.a * (opacity >= 0 && opacity < 1 ? opacity : 1);
       const pinned = !layers.length && (pinnedOnly || a < 1) && isPinned(el);
       if (pinnedOnly && !layers.length && !pinned) break;
@@ -2494,7 +2498,7 @@
     }
     let color = page;
     for (let i = layers.length - 1; i >= 0; i--) color = blend(layers[i], color);
-    return { color, translucentPinned };
+    return { color, translucentPinned, picture: underPicture };
   };
   const bandColor = () => {
     const width = bandWidth();
@@ -2506,9 +2510,11 @@
     let winner = null;
     let most = 0;
     let translucentPinned = false;
+    let pictures = 0;
     for (const x of xs) {
       const sample = bandAt(x, width, page, scrolled, sampled);
       if (sample.translucentPinned) translucentPinned = true;
+      if (sample.picture) pictures++;
       const key = hex(sample.color);
       const count = (votes.get(key) || 0) + 1;
       votes.set(key, count);
@@ -2524,7 +2530,8 @@
       }
     }
     const root = hex(page);
-    return { color: (votes.get(root) || 0) >= most ? root : winner, root, translucentPinned };
+    const color = (votes.get(root) || 0) >= most ? root : winner;
+    return { color, root, translucentPinned, picture: !scrolled && color === root && pictures * 2 > xs.length };
   };
   let lastTheme;
   let hasTranslucentPinned = false;
@@ -2532,13 +2539,13 @@
   const reportTheme = guard(() => {
     if (!document.documentElement || !document.body) return;
     scrolledPastTop = window.scrollY > 0;
-    const { color, root, translucentPinned } = bandColor();
+    const { color, root, translucentPinned, picture } = bandColor();
     hasTranslucentPinned = translucentPinned;
     const source = color === root ? "background" : "header";
-    const key = color + source;
+    const key = color + source + (picture ? "picture" : "");
     if (key === lastTheme) return;
     lastTheme = key;
-    send("theme", { color, source });
+    send("theme", picture ? { color, source, picture } : { color, source });
   });
   let themeQueued = false;
   let pageThemeQueued = false;

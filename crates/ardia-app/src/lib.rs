@@ -156,6 +156,7 @@ pub mod password_app_pairing;
 mod password_saving_tests;
 pub mod path_picker;
 pub mod peek_links;
+mod picture_theme;
 pub mod pin_handoff;
 pub mod pip_activation;
 pub mod pip_telemetry;

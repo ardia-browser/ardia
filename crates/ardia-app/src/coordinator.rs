@@ -318,6 +318,8 @@ pub(crate) struct EngineTabState {
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
     pub theme_stale: bool,
+    pub picture_theme: u64,
+    pub picture_shown: bool,
 }
 
 #[derive(Default)]

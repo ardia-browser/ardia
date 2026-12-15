@@ -1,0 +1,201 @@
+use ardia_engine::{CaptureFrame, EngineTabId};
+use ardia_state::TabId;
+use ardia_state::actions::{Action, PageUpdate};
+use ardia_theme::RgbaColor;
+
+use crate::coordinator::AppCoordinator;
+
+const PROBE_Y_POINTS: f64 = 1.0;
+const UNIFORM_SPREAD: u8 = 8;
+
+pub(crate) fn top_band_picture_color(frame: &CaptureFrame) -> Option<RgbaColor> {
+    if !frame.is_whole() || frame.points_width <= 0.0 {
+        return None;
+    }
+    let width = frame.width as usize;
+    let scale = frame.width as f64 / frame.points_width;
+    let row = ((PROBE_Y_POINTS * scale).floor() as usize).min(frame.height as usize - 1);
+    let last = width - 1;
+    let xs = [0, last / 4, last / 2, (3 * last) / 4, last];
+    let pixels = xs.map(|x| {
+        let at = (row * width + x) * 4;
+        [frame.bgra[at + 2], frame.bgra[at + 1], frame.bgra[at]]
+    });
+    let mut mean = [0u8; 3];
+    for channel in 0..3 {
+        let values = pixels.map(|pixel| pixel[channel]);
+        let low = *values.iter().min()?;
+        let high = *values.iter().max()?;
+        if high - low > UNIFORM_SPREAD {
+            return None;
+        }
+        let sum: u32 = values.iter().map(|&value| u32::from(value)).sum();
+        mean[channel] = ((sum + values.len() as u32 / 2) / values.len() as u32) as u8;
+    }
+    Some(RgbaColor::rgb8(mean[0], mean[1], mean[2]))
+}
+
+impl AppCoordinator {
+    pub(crate) fn note_picture_theme(&self, tab: &TabId, engine_tab: EngineTabId, picture: bool) {
+        let generation = {
+            let mut bridge = self.bridge.lock();
+            let page = &mut bridge.runtime_mut(tab).engine;
+            page.picture_theme = page.picture_theme.wrapping_add(1);
+            page.picture_shown = picture;
+            page.picture_theme
+        };
+        if picture {
+            self.read_picture_theme(tab.clone(), engine_tab, generation);
+        }
+    }
+
+    pub(crate) fn forget_picture_theme(&self, tab: &TabId) {
+        let mut bridge = self.bridge.lock();
+        if let Some(runtime) = bridge.tab_runtime.get_mut(tab) {
+            runtime.engine.picture_theme = runtime.engine.picture_theme.wrapping_add(1);
+            runtime.engine.picture_shown = false;
+        }
+    }
+
+    pub(crate) fn reread_picture_theme(&self, tab: &TabId, engine_tab: EngineTabId) {
+        let shown = self
+            .bridge
+            .lock()
+            .tab_runtime
+            .get(tab)
+            .filter(|runtime| runtime.engine.picture_shown)
+            .map(|runtime| runtime.engine.picture_theme);
+        if let Some(generation) = shown {
+            self.read_picture_theme(tab.clone(), engine_tab, generation);
+        }
+    }
+
+    fn read_picture_theme(&self, tab: TabId, engine_tab: EngineTabId, generation: u64) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let reply = engine.capture_frame(engine_tab);
+        let me = self.weak();
+        self.spawn(async move {
+            let frame = reply.await.ok().flatten();
+            if let Some(me) = me.upgrade() {
+                me.picture_theme_arrived(&tab, generation, frame);
+            }
+        });
+    }
+
+    fn picture_theme_arrived(&self, tab: &TabId, generation: u64, frame: Option<CaptureFrame>) {
+        let Some(frame) = frame else {
+            return;
+        };
+        let color = top_band_picture_color(&frame);
+        if let Some(engine) = self.engine() {
+            engine.release_capture(frame.frame);
+        }
+        let current = self
+            .bridge
+            .lock()
+            .tab_runtime
+            .get(tab)
+            .is_some_and(|runtime| {
+                runtime.engine.picture_shown && runtime.engine.picture_theme == generation
+            });
+        let Some(color) = color.filter(|_| current) else {
+            return;
+        };
+        self.dispatch_quietly(Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                theme_color: Some(Some(color)),
+                ..PageUpdate::default()
+            },
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strip(
+        width: u32,
+        height: u32,
+        points_width: f64,
+        paint: impl Fn(u32, u32) -> [u8; 3],
+    ) -> CaptureFrame {
+        let mut bgra = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let [r, g, b] = paint(x, y);
+                bgra.extend_from_slice(&[b, g, r, 255]);
+            }
+        }
+        CaptureFrame {
+            frame: 7,
+            width,
+            height,
+            points_width,
+            points_height: points_width * f64::from(height) / f64::from(width),
+            bgra,
+        }
+    }
+
+    #[test]
+    fn a_uniform_picture_at_the_top_gives_its_colour_as_discord_does_in_dia() {
+        let frame = strip(400, 40, 200.0, |_, _| [0x03, 0x04, 0x1f]);
+        assert_eq!(
+            top_band_picture_color(&frame),
+            Some(RgbaColor::hex(0x03041f))
+        );
+    }
+
+    #[test]
+    fn the_row_one_point_down_is_read_at_any_scale() {
+        let frame = strip(400, 40, 200.0, |_, y| {
+            if y == 2 { [10, 20, 30] } else { [200, 0, 0] }
+        });
+        assert_eq!(
+            top_band_picture_color(&frame),
+            Some(RgbaColor::rgb8(10, 20, 30))
+        );
+        let frame = strip(200, 40, 200.0, |_, y| {
+            if y == 1 { [10, 20, 30] } else { [200, 0, 0] }
+        });
+        assert_eq!(
+            top_band_picture_color(&frame),
+            Some(RgbaColor::rgb8(10, 20, 30))
+        );
+    }
+
+    #[test]
+    fn small_grain_averages_out_but_a_gradient_across_the_width_is_not_uniform() {
+        let grain = strip(400, 40, 200.0, |x, _| {
+            if x % 2 == 0 {
+                [20, 20, 20]
+            } else {
+                [26, 26, 26]
+            }
+        });
+        assert_eq!(
+            top_band_picture_color(&grain),
+            Some(RgbaColor::rgb8(25, 25, 25))
+        );
+        let gradient = strip(400, 40, 200.0, |x, _| [(x * 255 / 399) as u8, 107, 107]);
+        assert_eq!(top_band_picture_color(&gradient), None);
+    }
+
+    #[test]
+    fn a_frame_missing_pixels_gives_nothing() {
+        let mut frame = strip(400, 40, 200.0, |_, _| [1, 2, 3]);
+        frame.bgra.truncate(10);
+        assert_eq!(top_band_picture_color(&frame), None);
+        let pointless = CaptureFrame {
+            points_width: 0.0,
+            ..strip(4, 4, 2.0, |_, _| [1, 2, 3])
+        };
+        assert_eq!(top_band_picture_color(&pointless), None);
+    }
+}

@@ -1534,8 +1534,8 @@ test("a translucent fixed header keeps sampling at most every 100 ms while scrol
   assert.equal(page.reads.hits, 8);
 });
 
-function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
-  const env = loadPageScript();
+function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)", scriptPath } = {}) {
+  const env = loadPageScript(scriptPath ? { scriptPath } : {});
   env.setPageColor(page);
   let y = scrollY;
   const bands = [];
@@ -1687,16 +1687,29 @@ test("a sticky header that changes colour as the page scrolls is followed once i
   assert.deepEqual(page.themes().at(-1), { color: "#FFFFFF", source: "background" }, "a previously sampled header that slides above the viewport resamples");
 });
 
-test("a picture or gradient at the top shows the page background, and a coloured band under an image keeps its colour", () => {
+test("a picture or gradient at the top shows the page background and asks for its pixels, and a coloured band under an image keeps its colour", () => {
   const page = bandPage({ page: "rgb(26, 32, 129)" });
   const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
-  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background" }, "Dia reads the hero's pixels; without them the page shows through");
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true }, "the app reads the hero's pixels, as Dia does; until then the page shows through");
+  const sent = page.themes().length;
   hero._style = { ...hero._style, backgroundImage: "linear-gradient(90deg, rgb(255, 107, 107), rgb(78, 205, 196))" };
-  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background" });
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent, "the same report isn't sent twice");
   page.band({ height: 64, background: "rgb(46, 125, 50)", image: "url(logo.svg)", front: true });
   assert.deepEqual(page.resample(), { color: "#2E7D32", source: "header" });
   page.band({ height: 500, tag: "video", front: true });
-  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background" });
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.deepEqual(page.scrollTo(300), { color: "#1A2081", source: "background" }, "once scrolled the page shows, as in Dia");
+});
+
+test("a picture under only one probe, or under a painted band, asks for no pixels", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  page.band({ width: 500, height: 500, image: "url(https://cdn.example/side.webp)" });
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background" });
+  const painted = bandPage({ page: "rgb(26, 32, 129)" });
+  painted.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
+  painted.band({ height: 64, background: "rgba(0, 0, 0, 0.5)", front: true });
+  assert.deepEqual(painted.fresh(), { color: "#0D1041", source: "header" });
 });
 
 test("switching scroll direction off and on starts from where the page is", () => {
@@ -2553,6 +2566,25 @@ test("Linux ignores synthetic wheel input before a programmatic scroll", () => {
   assert.deepEqual(page.scrollStates(), []);
   page.gesture(3, 40);
   assert.deepEqual(page.scrollStates(), ["down"]);
+});
+
+test("the Linux page script colours the toolbar from the band at the top and ignores theme-color, like the Mac one", () => {
+  const page = bandPage({ page: "rgb(13, 17, 23)", scriptPath: linuxScriptPath });
+  const meta = new page.env.sandbox.HTMLElement({ localName: "meta", attrs: { name: "theme-color", content: "#1e2327" } });
+  page.env.document.querySelectorAll = (selector) => (String(selector).includes("theme-color") ? [meta] : []);
+  page.band({ height: 64, background: "rgb(1, 4, 9)" });
+  assert.deepEqual(page.resample(), { color: "#010409", source: "header" });
+  assert.deepEqual(page.scrollTo(300), { color: "#0D1117", source: "background" });
+  const sticky = bandPage({ scrollY: 1450, scriptPath: linuxScriptPath });
+  sticky.band({ height: 700, background: "rgb(26, 35, 126)" });
+  assert.deepEqual(sticky.resample(), { color: "#FFFFFF", source: "background" });
+  const header = sticky.band({ height: 56, position: "sticky", front: true });
+  sticky.band({ height: 56, background: "rgb(98, 0, 238)", parent: header, front: true });
+  assert.deepEqual(sticky.resample(), { color: "#6200EE", source: "header" });
+  const thin = bandPage({ scriptPath: linuxScriptPath });
+  thin.band({ height: 4, background: "rgb(255, 0, 0)" });
+  thin.band({ left: 400, width: 480, height: 64, background: "rgb(0, 0, 255)" });
+  assert.deepEqual(thin.resample(), { color: "#FFFFFF", source: "background" });
 });
 
 test("the Linux page script keeps password-eye listeners lazy, defers theme checkpoints to idle, and skips layout for non-login inputs", () => {

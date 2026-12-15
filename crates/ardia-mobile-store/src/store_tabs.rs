@@ -72,6 +72,7 @@ struct TabsMeta {
     selected_id: Option<String>,
     archived_count: u64,
     can_reopen: bool,
+    spaces: TabSpaces,
 }
 
 impl TabsMeta {
@@ -80,6 +81,7 @@ impl TabsMeta {
             selected_id: data.selected_id.clone(),
             archived_count: data.archived_count,
             can_reopen: !data.undo.is_empty(),
+            spaces: data.spaces.clone(),
         }
     }
 }
@@ -148,6 +150,7 @@ impl Store {
                 selected_id: meta.selected_id,
                 archived_count: meta.archived_count,
                 can_reopen: meta.can_reopen,
+                spaces: meta.spaces,
             },
             changed,
         ))

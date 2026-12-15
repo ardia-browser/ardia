@@ -258,6 +258,12 @@ impl TabsData {
             insert_sorted(&mut self.open, tab);
         }
         if let Some(target) = selection.or_else(|| reopened.last().cloned()) {
+            if self.spaces.is_split()
+                && let Some(tab) = self.find(&target)
+                && let Some(space) = self.spaces.space_of(tab.space_id.as_ref())
+            {
+                self.spaces.current = Some(space.clone());
+            }
             self.select(Some(&target), now, delta);
         }
         reopened

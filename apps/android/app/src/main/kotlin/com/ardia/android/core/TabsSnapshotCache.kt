@@ -80,7 +80,7 @@ internal class TabsSnapshotCache internal constructor(
                 selectedId = change.selectedId,
                 archivedCount = change.archivedCount,
                 canReopen = change.canReopen,
-                spaces = cached.spaces,
+                spaces = change.spaces,
             )
         }
 

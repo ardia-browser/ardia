@@ -45,6 +45,7 @@ pub struct TabsChange {
     pub clear_archived: bool,
     pub archived_count: u64,
     pub can_reopen: bool,
+    pub spaces: TabSpaces,
 }
 
 impl From<TabsOutcome> for TabsChange {
@@ -60,6 +61,7 @@ impl From<TabsOutcome> for TabsChange {
             clear_archived: outcome.delta.clear_archived,
             archived_count: outcome.archived_count,
             can_reopen: outcome.can_reopen,
+            spaces: outcome.spaces,
         }
     }
 }

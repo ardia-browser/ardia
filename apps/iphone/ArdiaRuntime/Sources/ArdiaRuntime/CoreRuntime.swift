@@ -453,7 +453,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       selectedId: change.selectedId,
       archivedCount: change.archivedCount,
       canReopen: change.canReopen,
-      spaces: cached.spaces
+      spaces: change.spaces
     )
   }
 

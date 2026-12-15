@@ -130,6 +130,7 @@ pub struct TabsOutcome {
     pub selected_id: Option<String>,
     pub archived_count: u64,
     pub can_reopen: bool,
+    pub spaces: TabSpaces,
 }
 
 #[derive(Clone, Debug, PartialEq)]

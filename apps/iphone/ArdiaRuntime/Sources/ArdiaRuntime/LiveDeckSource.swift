@@ -127,7 +127,9 @@ public final class LiveDeckSource: DeckSource {
     case .closeAllPrivate:
       return finish(run(.closeAllPrivate))
     case .reopenLastClosed:
-      return finish(run(.reopenLastClosed))
+      guard let change = try? runtime.applyMobile(.reopenLastClosed, nowMs: wallClockMs()) else { return false }
+      followSpace(of: change.selectedId ?? change.reopenedIds.last)
+      return finish(true)
     case .moveToSpace(let id, let spaceId):
       return finish(run(.moveToSpace(id: id, spaceId: spaceId)))
     case .move(let id, let before):
@@ -165,6 +167,15 @@ public final class LiveDeckSource: DeckSource {
       }
     }
     return true
+  }
+
+  private func followSpace(of id: String?) {
+    let current = snapshot
+    guard let id, let tab = current.tabs.first(where: { $0.id == id }), !tab.isPrivate,
+      let space = current.spaces.first(where: { $0.id == tab.spaceId }), space.id != current.currentSpaceId
+    else { return }
+    currentSpaceId = space.id
+    model?.syncedLook = space.look
   }
 
   private func run(_ action: TabAction) -> Bool {

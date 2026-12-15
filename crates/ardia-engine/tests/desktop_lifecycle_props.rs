@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
 use std::sync::Arc;
 
-use ardia_engine::desktop::{DesktopEngine, DesktopTransport, Done, Sink};
+use ardia_engine::desktop::{DesktopEngine, DesktopTransport, Done, Sink, wire_profile_name};
 use ardia_engine::mock::MockCall;
 use ardia_engine::{
     Adoption, BrowserEngine, BrowsingDataKind, EngineBackend, EngineError, EngineEvent,
@@ -203,6 +203,21 @@ enum ClearPolicy {
     #[default]
     SkipObliterating,
     AllowObliterating,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeleteCompletionOrder {
+    InlineCreate,
+    DeferredCreateClosesFirst,
+    DeleteFinishesWhileOpening,
+}
+
+fn kind_touches_container_partition(kind: BrowsingDataKind) -> bool {
+    matches!(kind, BrowsingDataKind::SiteData | BrowsingDataKind::Cache)
+}
+
+fn named_container_clear_kinds_supported(kinds: &[BrowsingDataKind]) -> bool {
+    !kinds.is_empty() && kinds.iter().copied().all(kind_touches_container_partition)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -607,6 +622,7 @@ struct HostTab {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RecordedClear {
     op: String,
+    profile: String,
     container: String,
     types: Vec<BrowsingDataKind>,
     origin: Option<String>,
@@ -621,27 +637,29 @@ struct LifecycleHostState {
     last_created_key: Option<String>,
     create_mode: CreateMode,
     pending_creates: BTreeMap<String, (i32, Done)>,
-    obliterating: BTreeSet<String>,
-    known_containers: BTreeSet<String>,
-    pending_deletes: BTreeMap<String, Vec<Done>>,
+    obliterating: BTreeSet<(String, String)>,
+    known_containers: BTreeSet<(String, String)>,
+    pending_deletes: BTreeMap<(String, String), Vec<Done>>,
     clear_policy: ClearPolicy,
-    skipped_clears: Vec<String>,
+    skipped_clears: Vec<(String, String)>,
     executed_clears: Vec<RecordedClear>,
-    executed_clears_while_obliterating: Vec<String>,
+    executed_clears_while_obliterating: Vec<(String, String)>,
 }
 
 impl LifecycleHostState {
     fn record_profile_wide_clear_execution(
         &mut self,
+        profile: String,
         container: String,
         types: Vec<BrowsingDataKind>,
     ) {
-        if self.obliterating.contains(&container) {
-            self.executed_clears_while_obliterating
-                .push(container.clone());
+        let key = (profile.clone(), container.clone());
+        if self.obliterating.contains(&key) {
+            self.executed_clears_while_obliterating.push(key);
         }
         self.executed_clears.push(RecordedClear {
             op: "clearBrowsingData".to_owned(),
+            profile,
             container,
             types,
             origin: None,
@@ -682,28 +700,19 @@ impl LifecycleHost {
         }
     }
 
-    fn finish_pending_deletes(&self, container: &str) -> Result<usize, String> {
+    fn finish_pending_deletes(&self, profile: &str, container: &str) -> usize {
         let callbacks = {
             let mut state = self.state.lock();
-            let partition = StoragePartition::Container(container.to_owned());
-            if let Some((key, _)) = state
-                .tabs_by_key
-                .iter()
-                .find(|(_, tab)| !tab.closed && tab.partition == partition)
-            {
-                return Err(format!(
-                    "cannot finish delete for {container}: host tab {key} still uses its partition"
-                ));
-            }
-            state.obliterating.remove(container);
-            state.known_containers.remove(container);
-            state.pending_deletes.remove(container).unwrap_or_default()
+            let key = (profile.to_owned(), container.to_owned());
+            state.obliterating.remove(&key);
+            state.known_containers.remove(&key);
+            state.pending_deletes.remove(&key).unwrap_or_default()
         };
         let count = callbacks.len();
         for done in callbacks {
             done(Ok(json!({ "ok": true })));
         }
-        Ok(count)
+        count
     }
 }
 
@@ -854,9 +863,14 @@ impl DesktopTransport for LifecycleTransport {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_owned();
+                    let profile = args
+                        .get("profile")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
                     let partition = StoragePartition::from_container(container.as_deref());
                     if let Some(id) = &container {
-                        state.known_containers.insert(id.clone());
+                        state.known_containers.insert((profile, id.clone()));
                     }
                     state.next_chrome_tab += 1;
                     let chrome_id = state.next_chrome_tab;
@@ -954,16 +968,34 @@ impl DesktopTransport for LifecycleTransport {
                 let op = args["op"].as_str().unwrap_or_default();
                 match op {
                     "container_delete" => {
+                        let profile = args
+                            .get("profile")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
                         let container = args["container"].as_str().unwrap_or_default().to_owned();
-                        state.obliterating.insert(container.clone());
-                        state
-                            .pending_deletes
-                            .entry(container)
-                            .or_default()
-                            .push(done);
-                        drop(state);
+                        match profile {
+                            Some(profile) => {
+                                let key = (profile, container);
+                                state.obliterating.insert(key.clone());
+                                state.pending_deletes.entry(key).or_default().push(done);
+                                drop(state);
+                            }
+                            None => {
+                                drop(state);
+                                done(Err(EngineError::bad_argument(
+                                    "container_delete missing profile",
+                                )));
+                            }
+                        }
                     }
                     "container_clear" => {
+                        let profile = args
+                            .get("profile")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .ok_or_else(|| {
+                                EngineError::bad_argument("container_clear missing profile")
+                            });
                         let container = args["container"].as_str().unwrap_or_default().to_owned();
                         let types = args
                             .get("types")
@@ -979,6 +1011,13 @@ impl DesktopTransport for LifecycleTransport {
                                         ))
                                     },
                                 )
+                            })
+                            .and_then(|kinds| {
+                                if named_container_clear_kinds_supported(&kinds) {
+                                    Ok(kinds)
+                                } else {
+                                    Err(EngineError::failed("bad container clear request"))
+                                }
                             });
                         let origin = match args.get("origin") {
                             None | Some(Value::Null) => Ok(None),
@@ -987,22 +1026,30 @@ impl DesktopTransport for LifecycleTransport {
                                 "container_clear invalid origin: {other}"
                             ))),
                         };
-                        let response = match (types, origin) {
-                            (Ok(types), Ok(origin)) => {
+                        let response = match (profile, types, origin) {
+                            (Ok(profile), Ok(types), Ok(origin)) => {
                                 state.executed_clears.push(RecordedClear {
                                     op: "container_clear".to_owned(),
+                                    profile,
                                     container,
                                     types,
                                     origin,
                                 });
                                 Ok(json!({ "ok": true }))
                             }
-                            (Err(err), _) | (_, Err(err)) => Err(err),
+                            (Err(err), _, _) | (_, Err(err), _) | (_, _, Err(err)) => Err(err),
                         };
                         drop(state);
                         done(response);
                     }
                     "clearBrowsingData" => {
+                        let profile = args
+                            .get("profile")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .ok_or_else(|| {
+                                EngineError::bad_argument("clearBrowsingData missing profile")
+                            });
                         let types = args
                             .get("types")
                             .cloned()
@@ -1018,26 +1065,34 @@ impl DesktopTransport for LifecycleTransport {
                                     },
                                 )
                             });
-                        let response = match types {
-                            Ok(types) => {
-                                let targets: Vec<String> =
-                                    state.known_containers.iter().cloned().collect();
-                                let policy = state.clear_policy;
-                                for container in targets {
-                                    if state.obliterating.contains(&container)
-                                        && policy == ClearPolicy::SkipObliterating
-                                    {
-                                        state.skipped_clears.push(container);
-                                    } else {
-                                        state.record_profile_wide_clear_execution(
-                                            container,
-                                            types.clone(),
-                                        );
+                        let response = match (profile, types) {
+                            (Ok(profile), Ok(types)) => {
+                                if types.iter().copied().any(kind_touches_container_partition) {
+                                    let targets: Vec<String> = state
+                                        .known_containers
+                                        .iter()
+                                        .filter(|(known_profile, _)| known_profile == &profile)
+                                        .map(|(_, container)| container.clone())
+                                        .collect();
+                                    let policy = state.clear_policy;
+                                    for container in targets {
+                                        let key = (profile.clone(), container.clone());
+                                        if state.obliterating.contains(&key)
+                                            && policy == ClearPolicy::SkipObliterating
+                                        {
+                                            state.skipped_clears.push(key);
+                                        } else {
+                                            state.record_profile_wide_clear_execution(
+                                                profile.clone(),
+                                                container,
+                                                types.clone(),
+                                            );
+                                        }
                                     }
                                 }
                                 Ok(json!({ "ok": true }))
                             }
-                            Err(err) => Err(err),
+                            (Err(err), _) | (_, Err(err)) => Err(err),
                         };
                         drop(state);
                         done(response);
@@ -1115,6 +1170,7 @@ struct LifecycleHarness {
     host: Arc<LifecycleHost>,
     desktop_events: EventSubscription,
     desktop_profile: EngineProfileId,
+    desktop_profile_wire: String,
     desktop_windows: [EngineWindowId; 3],
     mock: MockBrowserEngine,
     mock_events: EventSubscription,
@@ -1131,12 +1187,25 @@ struct LifecycleHarness {
 
 impl LifecycleHarness {
     fn new() -> Self {
+        Self::with_profile(None)
+    }
+
+    fn with_profile(profile_folder: Option<&str>) -> Self {
         let host = Arc::new(LifecycleHost::default());
         let desktop = DesktopEngine::new(LifecycleTransport(host.clone()))
             .expect("desktop engine initializes");
         let desktop_events = desktop.subscribe();
         desktop.run_with_args(&[]).expect("desktop engine starts");
-        let desktop_profile = desktop.default_profile().expect("desktop default profile");
+        let (desktop_profile, desktop_profile_wire) = match profile_folder {
+            Some(folder) => (
+                block_on(desktop.load_profile(folder)).expect("desktop named profile"),
+                wire_profile_name(folder).to_owned(),
+            ),
+            None => (
+                desktop.default_profile().expect("desktop default profile"),
+                String::new(),
+            ),
+        };
         let desktop_windows = [
             desktop
                 .attach_app_window(WindowSlot::Primary.native_handle(), Some(DEFAULT_FRAME))
@@ -1157,7 +1226,10 @@ impl LifecycleHarness {
 
         let mock = MockBrowserEngine::started();
         let mock_events = mock.subscribe();
-        let mock_profile = mock.default_profile().expect("mock default profile");
+        let mock_profile = match profile_folder {
+            Some(folder) => block_on(mock.load_profile(folder)).expect("mock named profile"),
+            None => mock.default_profile().expect("mock default profile"),
+        };
         let mock_windows = [
             mock.create_window(WindowSlot::Primary.frame())
                 .expect("mock primary window"),
@@ -1180,6 +1252,7 @@ impl LifecycleHarness {
             host,
             desktop_events,
             desktop_profile,
+            desktop_profile_wire,
             desktop_windows,
             mock,
             mock_events,
@@ -1436,20 +1509,15 @@ impl LifecycleHarness {
 
         match outcome {
             OpeningOutcome::CloseRequested => {
-                let saw_will_close = desktop_events.iter().any(
-                    |ev| matches!(ev, EngineEvent::TabWillClose { tab } if *tab == desktop_id),
-                );
-                let saw_inserted = desktop_events.iter().any(
-                    |ev| matches!(ev, EngineEvent::TabInserted { tab, .. } if *tab == desktop_id),
-                );
-                if !saw_will_close {
+                let tab_events: Vec<EngineEvent> = desktop_events
+                    .iter()
+                    .filter(|ev| ev.tab() == Some(desktop_id))
+                    .cloned()
+                    .collect();
+                let expected_events = vec![EngineEvent::TabWillClose { tab: desktop_id }];
+                if tab_events != expected_events {
                     return Err(format!(
-                        "late create reply for closed-while-opening tab slot {slot} did not emit TabWillClose: {desktop_events:?}"
-                    ));
-                }
-                if saw_inserted {
-                    return Err(format!(
-                        "late create reply for closed-while-opening tab slot {slot} unexpectedly emitted TabInserted: {desktop_events:?}"
+                        "late create reply for closed-while-opening tab slot {slot} emitted unexpected events: expected={expected_events:?}, actual={tab_events:?}"
                     ));
                 }
                 if self.desktop.tab_info(desktop_id) != Err(EngineError::UnknownTab(desktop_id)) {
@@ -2889,6 +2957,7 @@ impl LifecycleHarness {
                     Some(id) => {
                         let deleting =
                             self.partitions.get(&id) == Some(&PartitionLifecycle::Deleting);
+                        let supported_kinds = named_container_clear_kinds_supported(&kinds);
                         let desktop_res = block_on(self.desktop.clear_container(
                             self.desktop_profile,
                             &id,
@@ -2896,8 +2965,14 @@ impl LifecycleHarness {
                             None,
                             origin.as_deref(),
                         ));
-                        desktop_res
-                            .map_err(|err| format!("desktop clear_container failed: {err}"))?;
+                        if supported_kinds {
+                            desktop_res
+                                .map_err(|err| format!("desktop clear_container failed: {err}"))?;
+                        } else if desktop_res.is_ok() {
+                            return Err(format!(
+                                "desktop clear_container unexpectedly accepted unsupported kinds {kinds:?} for {id}"
+                            ));
+                        }
                         {
                             let state = self.host.state.lock();
                             let expected_origin_json = match &origin {
@@ -2909,6 +2984,8 @@ impl LifecycleHarness {
                                     verb == "profile.op"
                                         && args.get("op").and_then(Value::as_str)
                                             == Some("container_clear")
+                                        && args.get("profile").and_then(Value::as_str)
+                                            == Some(self.desktop_profile_wire.as_str())
                                         && args.get("container").and_then(Value::as_str)
                                             == Some(id.as_str())
                                         && args.get("types") == Some(&expected_types_json)
@@ -2926,20 +3003,28 @@ impl LifecycleHarness {
                                     &state.skipped_clears[skipped_before..]
                                 ));
                             }
-                            let expected_record = vec![RecordedClear {
-                                op: "container_clear".to_owned(),
-                                container: id.clone(),
-                                types: kinds.clone(),
-                                origin: origin.clone(),
-                            }];
-                            if state.executed_clears[executed_before..] != expected_record[..] {
+                            if supported_kinds {
+                                let expected_record = vec![RecordedClear {
+                                    op: "container_clear".to_owned(),
+                                    profile: self.desktop_profile_wire.clone(),
+                                    container: id.clone(),
+                                    types: kinds.clone(),
+                                    origin: origin.clone(),
+                                }];
+                                if state.executed_clears[executed_before..] != expected_record[..] {
+                                    return Err(format!(
+                                        "named container_clear executed mismatch for {id}: expected={expected_record:?}, actual={:?}",
+                                        &state.executed_clears[executed_before..]
+                                    ));
+                                }
+                            } else if !state.executed_clears[executed_before..].is_empty() {
                                 return Err(format!(
-                                    "named container_clear executed mismatch for {id}: expected={expected_record:?}, actual={:?}",
+                                    "unsupported named container_clear recorded execution for {id}: {:?}",
                                     &state.executed_clears[executed_before..]
                                 ));
                             }
                         }
-                        if !deleting {
+                        if supported_kinds && !deleting {
                             block_on(self.mock.clear_container(
                                 self.mock_profile,
                                 &id,
@@ -2951,6 +3036,8 @@ impl LifecycleHarness {
                         }
                     }
                     None => {
+                        let touches_containers =
+                            kinds.iter().copied().any(kind_touches_container_partition);
                         block_on(self.desktop.clear_browsing_data(
                             self.desktop_profile,
                             &kinds,
@@ -2964,6 +3051,8 @@ impl LifecycleHarness {
                                     verb == "profile.op"
                                         && args.get("op").and_then(Value::as_str)
                                             == Some("clearBrowsingData")
+                                        && args.get("profile").and_then(Value::as_str)
+                                            == Some(self.desktop_profile_wire.as_str())
                                         && args.get("types") == Some(&expected_types_json)
                                 });
                             if !matched_wire {
@@ -2972,13 +3061,39 @@ impl LifecycleHarness {
                                     &state.calls[calls_before..]
                                 ));
                             }
-                            for entry in &state.executed_clears[executed_before..] {
-                                if entry.op != "clearBrowsingData"
-                                    || entry.types != kinds
-                                    || entry.origin.is_some()
+                            if touches_containers {
+                                for (profile, container) in &state.skipped_clears[skipped_before..]
                                 {
+                                    if profile != &self.desktop_profile_wire {
+                                        return Err(format!(
+                                            "profile-wide clear skipped wrong profile: expected={:?}, got=({profile:?}, {container:?})",
+                                            self.desktop_profile_wire
+                                        ));
+                                    }
+                                }
+                                for entry in &state.executed_clears[executed_before..] {
+                                    if entry.op != "clearBrowsingData"
+                                        || entry.profile != self.desktop_profile_wire
+                                        || entry.types != kinds
+                                        || entry.origin.is_some()
+                                    {
+                                        return Err(format!(
+                                            "profile-wide clear recorded mismatched entry: expected profile={:?} types={kinds:?}, got {entry:?}",
+                                            self.desktop_profile_wire
+                                        ));
+                                    }
+                                }
+                            } else {
+                                if !state.skipped_clears[skipped_before..].is_empty() {
                                     return Err(format!(
-                                        "profile-wide clear recorded mismatched entry: expected types={kinds:?}, got {entry:?}"
+                                        "non-container profile-wide clear unexpectedly recorded container skips for {kinds:?}: {:?}",
+                                        &state.skipped_clears[skipped_before..]
+                                    ));
+                                }
+                                if !state.executed_clears[executed_before..].is_empty() {
+                                    return Err(format!(
+                                        "non-container profile-wide clear unexpectedly swept containers for {kinds:?}: {:?}",
+                                        &state.executed_clears[executed_before..]
                                     ));
                                 }
                             }
@@ -2999,12 +3114,6 @@ impl LifecycleHarness {
                 if self.partitions.get(&id) != Some(&PartitionLifecycle::Deleting) {
                     return self.check_invariants();
                 }
-                let has_opening_tab_on_partition = self.tabs.iter().any(|tab| {
-                    tab.liveness.is_opening() && tab.container.as_deref() == Some(id.as_str())
-                });
-                if has_opening_tab_on_partition {
-                    return self.check_invariants();
-                }
                 let mut replies = self.pending_delete_replies.remove(&id).unwrap_or_default();
                 if replies.is_empty() {
                     return Err(format!("missing pending delete reply for {id}"));
@@ -3016,7 +3125,9 @@ impl LifecycleHarness {
                         ));
                     }
                 }
-                let released = self.host.finish_pending_deletes(&id)?;
+                let released = self
+                    .host
+                    .finish_pending_deletes(&self.desktop_profile_wire, &id);
                 if released != replies.len() {
                     return Err(format!(
                         "pending delete callback count mismatch for {id}: released={released}, replies={}",
@@ -3054,7 +3165,9 @@ impl LifecycleHarness {
         }
 
         for (container, lifecycle) in &self.partitions {
-            let obliterating = host_state.obliterating.contains(container);
+            let obliterating = host_state
+                .obliterating
+                .contains(&(self.desktop_profile_wire.clone(), container.clone()));
             match lifecycle {
                 PartitionLifecycle::Deleting if !obliterating => {
                     return Err(format!(
@@ -3128,18 +3241,14 @@ impl LifecycleHarness {
                         .get(container_id)
                         .copied()
                         .unwrap_or(PartitionLifecycle::Active);
-                    match lifecycle {
-                        PartitionLifecycle::Deleted => {
-                            return Err(format!(
-                                "partition-lifecycle invariant violated: opening tab slot {slot} still holds host tab in Deleted partition {container_id}"
-                            ));
-                        }
-                        PartitionLifecycle::Deleting if !tab.liveness.is_close_requested() => {
-                            return Err(format!(
-                                "partition-lifecycle invariant violated: opening tab slot {slot} references Deleting partition {container_id} without pending close"
-                            ));
-                        }
-                        _ => {}
+                    if matches!(
+                        lifecycle,
+                        PartitionLifecycle::Deleting | PartitionLifecycle::Deleted
+                    ) && !tab.liveness.is_close_requested()
+                    {
+                        return Err(format!(
+                            "partition-lifecycle invariant violated: opening tab slot {slot} references {lifecycle:?} partition {container_id} without pending close"
+                        ));
                     }
                 }
                 if host_tab.window != tab.window.native_u64() {
@@ -3498,15 +3607,39 @@ fn arb_url_kind() -> impl Strategy<Value = UrlKind> {
 }
 
 fn arb_browsing_data_kinds() -> impl Strategy<Value = Vec<BrowsingDataKind>> {
-    prop::collection::vec(
-        prop_oneof![
-            Just(BrowsingDataKind::Cache),
-            Just(BrowsingDataKind::SiteData),
-            Just(BrowsingDataKind::History),
-            Just(BrowsingDataKind::Downloads),
-        ],
-        1..=4,
-    )
+    prop_oneof![
+        2 => prop::collection::vec(
+            prop_oneof![
+                Just(BrowsingDataKind::Cache),
+                Just(BrowsingDataKind::SiteData),
+            ],
+            1..=3,
+        ),
+        1 => prop::collection::vec(
+            prop_oneof![
+                Just(BrowsingDataKind::History),
+                Just(BrowsingDataKind::Downloads),
+            ],
+            1..=3,
+        ),
+        1 => prop::collection::vec(
+            prop_oneof![
+                Just(BrowsingDataKind::Cache),
+                Just(BrowsingDataKind::SiteData),
+                Just(BrowsingDataKind::History),
+                Just(BrowsingDataKind::Downloads),
+            ],
+            1..=4,
+        ),
+    ]
+}
+
+fn arb_delete_completion_order() -> impl Strategy<Value = DeleteCompletionOrder> {
+    prop_oneof![
+        Just(DeleteCompletionOrder::InlineCreate),
+        Just(DeleteCompletionOrder::DeferredCreateClosesFirst),
+        Just(DeleteCompletionOrder::DeleteFinishesWhileOpening),
+    ]
 }
 
 fn arb_raw_zoom() -> impl Strategy<Value = f64> {
@@ -3879,24 +4012,24 @@ proptest! {
         });
         prop_assert!(close_live.is_ok(), "close before commit failed: {:?}", close_live.err());
         let dest_desktop_win = harness.desktop_windows[dest_window.index()];
-        let saw_live_will_close = harness.last_desktop_events.iter().any(|ev| {
-            matches!(ev, EngineEvent::TabWillClose { tab } if *tab == moved_desktop_id)
-        });
-        let saw_live_removed = harness.last_desktop_events.iter().any(|ev| {
-            matches!(
-                ev,
-                EngineEvent::TabRemoved { window: w, tab }
-                    if *w == dest_desktop_win && *tab == moved_desktop_id
-            )
-        });
-        prop_assert!(
-            saw_live_will_close,
-            "live close did not emit TabWillClose: {:?}",
-            harness.last_desktop_events
-        );
-        prop_assert!(
-            saw_live_removed,
-            "live close did not emit TabRemoved in destination window: {:?}",
+        let moved_close_events: Vec<EngineEvent> = harness
+            .last_desktop_events
+            .iter()
+            .filter(|ev| ev.tab() == Some(moved_desktop_id))
+            .cloned()
+            .collect();
+        prop_assert_eq!(
+            moved_close_events,
+            vec![
+                EngineEvent::TabWillClose {
+                    tab: moved_desktop_id,
+                },
+                EngineEvent::TabRemoved {
+                    window: dest_desktop_win,
+                    tab: moved_desktop_id,
+                },
+            ],
+            "moved tab close events must be exact ordered [TabWillClose, TabRemoved(dest)]: all={:?}",
             harness.last_desktop_events
         );
         prop_assert_eq!(
@@ -4141,18 +4274,24 @@ proptest! {
         ],
         interleaved_clears in 1usize..=5,
         profile_wide_clear in any::<bool>(),
+        use_non_default_profile in any::<bool>(),
+        completion_order in arb_delete_completion_order(),
     ) {
         let other = ContainerSlot::ALL[(target.index() + other_offset) % ContainerSlot::ALL.len()];
         prop_assert_ne!(target, other);
 
-        let mut harness = LifecycleHarness::new();
+        let mut harness = LifecycleHarness::with_profile(
+            use_non_default_profile.then_some("Profile work"),
+        );
+        let expected_profile = harness.desktop_profile_wire.clone();
+        let defer_target_create = !matches!(completion_order, DeleteCompletionOrder::InlineCreate);
         let setup_steps = [
             LifecycleOp::CreateTab {
                 container: Some(target),
                 blank: true,
                 foreground: false,
                 window: WindowSlot::Primary,
-                defer_create: false,
+                defer_create: defer_target_create,
             },
             LifecycleOp::CreateTab {
                 container: Some(other),
@@ -4173,6 +4312,11 @@ proptest! {
         } else {
             kinds.clone()
         };
+        let touches_containers = expected_kinds
+            .iter()
+            .copied()
+            .any(kind_touches_container_partition);
+        let supported_named_kinds = named_container_clear_kinds_supported(&expected_kinds);
         let expected_types_json = serde_json::to_value(&expected_kinds).unwrap();
         let expected_origin_json = match &origin {
             Some(value) => Value::String(value.clone()),
@@ -4212,41 +4356,59 @@ proptest! {
                 let sent_profile_wide = new_calls.iter().any(|(verb, args, _)| {
                     verb == "profile.op"
                         && args.get("op").and_then(Value::as_str) == Some("clearBrowsingData")
+                        && args.get("profile").and_then(Value::as_str)
+                            == Some(expected_profile.as_str())
                         && args.get("types") == Some(&expected_types_json)
                 });
                 prop_assert!(
                     sent_profile_wide,
                     "profile-wide clear #{clear_idx} missing matching clearBrowsingData call: {new_calls:?}"
                 );
-                prop_assert!(
-                    new_skipped.iter().any(|id| id == target.as_id()),
-                    "profile-wide clear #{clear_idx} did not skip deleting partition {}: skipped={new_skipped:?}",
-                    target.as_id()
-                );
-                prop_assert!(
-                    !new_executed.iter().any(|rec| rec.container == target.as_id()),
-                    "profile-wide clear #{clear_idx} cleared deleting partition {}: executed={new_executed:?}",
-                    target.as_id()
-                );
-                prop_assert!(
-                    new_executed.iter().any(|rec| {
-                        rec.op == "clearBrowsingData"
-                            && rec.container == other.as_id()
-                            && rec.types == expected_kinds
-                            && rec.origin.is_none()
-                    }),
-                    "profile-wide clear #{clear_idx} did not clear active partition {} with matching types: executed={new_executed:?}",
-                    other.as_id()
-                );
-                prop_assert!(
-                    !new_skipped.iter().any(|id| id == other.as_id()),
-                    "profile-wide clear #{clear_idx} unexpectedly skipped active partition {}: skipped={new_skipped:?}",
-                    other.as_id()
-                );
+                if touches_containers {
+                    prop_assert!(
+                        new_skipped
+                            .iter()
+                            .any(|(profile, id)| profile == &expected_profile && id == target.as_id()),
+                        "profile-wide clear #{clear_idx} did not skip deleting partition {}: skipped={new_skipped:?}",
+                        target.as_id()
+                    );
+                    prop_assert!(
+                        !new_executed.iter().any(|rec| rec.container == target.as_id()),
+                        "profile-wide clear #{clear_idx} cleared deleting partition {}: executed={new_executed:?}",
+                        target.as_id()
+                    );
+                    prop_assert!(
+                        new_executed.iter().any(|rec| {
+                            rec.op == "clearBrowsingData"
+                                && rec.profile == expected_profile
+                                && rec.container == other.as_id()
+                                && rec.types == expected_kinds
+                                && rec.origin.is_none()
+                        }),
+                        "profile-wide clear #{clear_idx} did not clear active partition {} with matching profile and types: executed={new_executed:?}",
+                        other.as_id()
+                    );
+                    prop_assert!(
+                        !new_skipped.iter().any(|(_, id)| id == other.as_id()),
+                        "profile-wide clear #{clear_idx} unexpectedly skipped active partition {}: skipped={new_skipped:?}",
+                        other.as_id()
+                    );
+                } else {
+                    prop_assert!(
+                        new_skipped.is_empty(),
+                        "non-container profile-wide clear #{clear_idx} unexpectedly recorded skips: skipped={new_skipped:?}"
+                    );
+                    prop_assert!(
+                        new_executed.is_empty(),
+                        "non-container profile-wide clear #{clear_idx} unexpectedly swept containers: executed={new_executed:?}"
+                    );
+                }
             } else {
                 let sent_named = new_calls.iter().any(|(verb, args, _)| {
                     verb == "profile.op"
                         && args.get("op").and_then(Value::as_str) == Some("container_clear")
+                        && args.get("profile").and_then(Value::as_str)
+                            == Some(expected_profile.as_str())
                         && args.get("container").and_then(Value::as_str) == Some(target.as_id())
                         && args.get("types") == Some(&expected_types_json)
                         && args.get("origin") == Some(&expected_origin_json)
@@ -4259,23 +4421,85 @@ proptest! {
                     new_skipped.is_empty(),
                     "named clear #{clear_idx} on Linux must not model an obliteration skip: skipped={new_skipped:?}"
                 );
-                prop_assert_eq!(
-                    new_executed,
-                    vec![RecordedClear {
-                        op: "container_clear".to_owned(),
-                        container: target.as_id().to_owned(),
-                        types: expected_kinds.clone(),
-                        origin: origin.clone(),
-                    }]
-                );
+                if supported_named_kinds {
+                    prop_assert_eq!(
+                        new_executed,
+                        vec![RecordedClear {
+                            op: "container_clear".to_owned(),
+                            profile: expected_profile.clone(),
+                            container: target.as_id().to_owned(),
+                            types: expected_kinds.clone(),
+                            origin: origin.clone(),
+                        }]
+                    );
+                } else {
+                    prop_assert!(
+                        new_executed.is_empty(),
+                        "unsupported named clear #{clear_idx} unexpectedly recorded execution: executed={new_executed:?}"
+                    );
+                }
             }
         }
 
-        let finish_outcome = harness.apply(LifecycleOp::FinishDeletePartition { container: target });
-        prop_assert!(
-            finish_outcome.is_ok(),
-            "finish delete failed: {:?}",
-            finish_outcome.err()
+        let target_key = harness.tabs[0].key.clone();
+        let target_desktop_id = harness.tabs[0].desktop_id;
+        match completion_order {
+            DeleteCompletionOrder::InlineCreate => {
+                let finish_outcome =
+                    harness.apply(LifecycleOp::FinishDeletePartition { container: target });
+                prop_assert!(
+                    finish_outcome.is_ok(),
+                    "finish delete failed: {:?}",
+                    finish_outcome.err()
+                );
+            }
+            DeleteCompletionOrder::DeferredCreateClosesFirst => {
+                let settle_outcome =
+                    harness.apply(LifecycleOp::CompleteCreate { tab_pick: 0 });
+                prop_assert!(
+                    settle_outcome.is_ok(),
+                    "control deferred create close failed: {:?}",
+                    settle_outcome.err()
+                );
+                prop_assert!(harness.host.state.lock().tabs_by_key[&target_key].closed);
+                let finish_outcome =
+                    harness.apply(LifecycleOp::FinishDeletePartition { container: target });
+                prop_assert!(
+                    finish_outcome.is_ok(),
+                    "control finish delete after close failed: {:?}",
+                    finish_outcome.err()
+                );
+            }
+            DeleteCompletionOrder::DeleteFinishesWhileOpening => {
+                let finish_outcome =
+                    harness.apply(LifecycleOp::FinishDeletePartition { container: target });
+                prop_assert!(
+                    finish_outcome.is_ok(),
+                    "early finish delete while opening failed: {:?}",
+                    finish_outcome.err()
+                );
+                prop_assert_eq!(
+                    harness.partitions.get(target.as_id()),
+                    Some(&PartitionLifecycle::Deleted)
+                );
+                prop_assert!(!harness.host.state.lock().tabs_by_key[&target_key].closed);
+                let settle_outcome =
+                    harness.apply(LifecycleOp::CompleteCreate { tab_pick: 0 });
+                prop_assert!(
+                    settle_outcome.is_ok(),
+                    "late create reply after early delete failed: {:?}",
+                    settle_outcome.err()
+                );
+                prop_assert!(harness.host.state.lock().tabs_by_key[&target_key].closed);
+                prop_assert_eq!(
+                    harness.desktop.tab_info(target_desktop_id),
+                    Err(EngineError::UnknownTab(target_desktop_id))
+                );
+            }
+        }
+        prop_assert_eq!(
+            harness.partitions.get(target.as_id()),
+            Some(&PartitionLifecycle::Deleted)
         );
         prop_assert!(
             harness
@@ -4659,11 +4883,299 @@ fn named_clear_on_obliterating_container_routes_only_to_target_with_filters() {
         state.executed_clears[executed_before..],
         [RecordedClear {
             op: "container_clear".to_owned(),
+            profile: String::new(),
             container: ContainerSlot::Work.as_id().to_owned(),
             types: kinds,
             origin,
         }]
     );
+}
+
+#[test]
+fn named_clear_rejects_unsupported_kinds_without_recording_execution() {
+    let mut harness = LifecycleHarness::new();
+    harness
+        .apply(LifecycleOp::CreateTab {
+            container: Some(ContainerSlot::Work),
+            blank: true,
+            foreground: false,
+            window: WindowSlot::Primary,
+            defer_create: false,
+        })
+        .expect("create work tab");
+
+    for unsupported in [
+        vec![BrowsingDataKind::History],
+        vec![BrowsingDataKind::Downloads],
+        vec![BrowsingDataKind::SiteData, BrowsingDataKind::History],
+    ] {
+        let (calls_before, skipped_before, executed_before) = {
+            let state = harness.host.state.lock();
+            (
+                state.calls.len(),
+                state.skipped_clears.len(),
+                state.executed_clears.len(),
+            )
+        };
+        let outcome = block_on(harness.desktop.clear_container(
+            harness.desktop_profile,
+            ContainerSlot::Work.as_id(),
+            &unsupported,
+            None,
+            None,
+        ));
+        assert!(
+            outcome.is_err(),
+            "named clear unexpectedly succeeded for unsupported kinds {unsupported:?}"
+        );
+        let expected_types = serde_json::to_value(&unsupported).unwrap();
+        let state = harness.host.state.lock();
+        assert!(
+            state.calls[calls_before..].iter().any(|(verb, args, _)| {
+                verb == "profile.op"
+                    && args.get("op").and_then(Value::as_str) == Some("container_clear")
+                    && args.get("profile").and_then(Value::as_str) == Some("")
+                    && args.get("container").and_then(Value::as_str)
+                        == Some(ContainerSlot::Work.as_id())
+                    && args.get("types") == Some(&expected_types)
+            }),
+            "expected container_clear wire call for {unsupported:?}: {:?}",
+            &state.calls[calls_before..]
+        );
+        assert!(
+            state.skipped_clears[skipped_before..].is_empty(),
+            "unsupported named clear recorded skips: {:?}",
+            &state.skipped_clears[skipped_before..]
+        );
+        assert!(
+            state.executed_clears[executed_before..].is_empty(),
+            "unsupported named clear recorded execution for {unsupported:?}: {:?}",
+            &state.executed_clears[executed_before..]
+        );
+    }
+}
+
+#[test]
+fn profile_wide_history_and_downloads_clears_skip_container_sweep() {
+    let mut harness = LifecycleHarness::new();
+    harness
+        .apply(LifecycleOp::CreateTab {
+            container: Some(ContainerSlot::Work),
+            blank: true,
+            foreground: false,
+            window: WindowSlot::Primary,
+            defer_create: false,
+        })
+        .expect("create work tab");
+    harness
+        .apply(LifecycleOp::CreateTab {
+            container: Some(ContainerSlot::Personal),
+            blank: false,
+            foreground: true,
+            window: WindowSlot::Secondary,
+            defer_create: false,
+        })
+        .expect("create personal tab");
+    harness
+        .apply(LifecycleOp::BeginDeletePartition {
+            container: ContainerSlot::Work,
+        })
+        .expect("begin deleting work");
+
+    for non_container_kinds in [
+        vec![BrowsingDataKind::History],
+        vec![BrowsingDataKind::Downloads],
+        vec![BrowsingDataKind::History, BrowsingDataKind::Downloads],
+    ] {
+        let (calls_before, skipped_before, executed_before) = {
+            let state = harness.host.state.lock();
+            (
+                state.calls.len(),
+                state.skipped_clears.len(),
+                state.executed_clears.len(),
+            )
+        };
+        harness
+            .apply(LifecycleOp::ClearPartitionData {
+                container: None,
+                kinds: non_container_kinds.clone(),
+                origin: None,
+            })
+            .expect("non-container profile-wide clear succeeds");
+        let expected_types = serde_json::to_value(&non_container_kinds).unwrap();
+        let state = harness.host.state.lock();
+        assert!(state.calls[calls_before..].iter().any(|(verb, args, _)| {
+            verb == "profile.op"
+                && args.get("op").and_then(Value::as_str) == Some("clearBrowsingData")
+                && args.get("profile").and_then(Value::as_str) == Some("")
+                && args.get("types") == Some(&expected_types)
+        }));
+        assert!(state.skipped_clears[skipped_before..].is_empty());
+        assert!(state.executed_clears[executed_before..].is_empty());
+    }
+
+    for container_kinds in [
+        vec![BrowsingDataKind::SiteData],
+        vec![BrowsingDataKind::Cache],
+    ] {
+        let (skipped_before, executed_before) = {
+            let state = harness.host.state.lock();
+            (state.skipped_clears.len(), state.executed_clears.len())
+        };
+        harness
+            .apply(LifecycleOp::ClearPartitionData {
+                container: None,
+                kinds: container_kinds.clone(),
+                origin: None,
+            })
+            .expect("container-touching profile-wide clear succeeds");
+        let state = harness.host.state.lock();
+        assert_eq!(
+            state.skipped_clears[skipped_before..],
+            [(String::new(), ContainerSlot::Work.as_id().to_owned())]
+        );
+        assert_eq!(
+            state.executed_clears[executed_before..],
+            [RecordedClear {
+                op: "clearBrowsingData".to_owned(),
+                profile: String::new(),
+                container: ContainerSlot::Personal.as_id().to_owned(),
+                types: container_kinds,
+                origin: None,
+            }]
+        );
+    }
+}
+
+#[test]
+fn clear_requests_carry_non_default_profile_and_isolate_from_default_profile() {
+    let harness = LifecycleHarness::new();
+    let secondary_profile =
+        block_on(harness.desktop.load_profile("Profile work")).expect("load non-default profile");
+    let expected_wire_profile = wire_profile_name("Profile work").to_owned();
+    assert_eq!(expected_wire_profile, "work");
+
+    let primary_win = harness.desktop_windows[WindowSlot::Primary.index()];
+    for (profile, container) in [
+        (harness.desktop_profile, ContainerSlot::Work),
+        (harness.desktop_profile, ContainerSlot::Personal),
+        (secondary_profile, ContainerSlot::Work),
+        (secondary_profile, ContainerSlot::Personal),
+    ] {
+        harness
+            .desktop
+            .open_tab(
+                primary_win,
+                OpenTab {
+                    url: UrlKind::HttpsAlpha.as_url().to_owned(),
+                    profile,
+                    foreground: false,
+                    container: Some(container.as_id().to_owned()),
+                },
+            )
+            .expect("open container tab");
+    }
+
+    let mut delete_reply = harness
+        .desktop
+        .delete_container(secondary_profile, ContainerSlot::Work.as_id());
+    assert!(delete_reply.try_take().is_none());
+
+    let named_kinds = vec![BrowsingDataKind::SiteData, BrowsingDataKind::Cache];
+    let origin = Some("https://alpha.test".to_owned());
+    let (calls_before, skipped_before, executed_before) = {
+        let state = harness.host.state.lock();
+        (
+            state.calls.len(),
+            state.skipped_clears.len(),
+            state.executed_clears.len(),
+        )
+    };
+    block_on(harness.desktop.clear_container(
+        secondary_profile,
+        ContainerSlot::Work.as_id(),
+        &named_kinds,
+        None,
+        origin.as_deref(),
+    ))
+    .expect("named clear on non-default profile");
+    {
+        let expected_types = serde_json::to_value(&named_kinds).unwrap();
+        let state = harness.host.state.lock();
+        assert!(state.calls[calls_before..].iter().any(|(verb, args, _)| {
+            verb == "profile.op"
+                && args.get("op").and_then(Value::as_str) == Some("container_clear")
+                && args.get("profile").and_then(Value::as_str)
+                    == Some(expected_wire_profile.as_str())
+                && args.get("container").and_then(Value::as_str)
+                    == Some(ContainerSlot::Work.as_id())
+                && args.get("types") == Some(&expected_types)
+                && args.get("origin").and_then(Value::as_str) == origin.as_deref()
+        }));
+        assert!(state.skipped_clears[skipped_before..].is_empty());
+        assert_eq!(
+            state.executed_clears[executed_before..],
+            [RecordedClear {
+                op: "container_clear".to_owned(),
+                profile: expected_wire_profile.clone(),
+                container: ContainerSlot::Work.as_id().to_owned(),
+                types: named_kinds,
+                origin,
+            }]
+        );
+    }
+
+    let sweep_kinds = vec![BrowsingDataKind::SiteData];
+    let (calls_before, skipped_before, executed_before) = {
+        let state = harness.host.state.lock();
+        (
+            state.calls.len(),
+            state.skipped_clears.len(),
+            state.executed_clears.len(),
+        )
+    };
+    block_on(
+        harness
+            .desktop
+            .clear_browsing_data(secondary_profile, &sweep_kinds, None),
+    )
+    .expect("profile-wide clear on non-default profile");
+    {
+        let expected_types = serde_json::to_value(&sweep_kinds).unwrap();
+        let state = harness.host.state.lock();
+        assert!(state.calls[calls_before..].iter().any(|(verb, args, _)| {
+            verb == "profile.op"
+                && args.get("op").and_then(Value::as_str) == Some("clearBrowsingData")
+                && args.get("profile").and_then(Value::as_str)
+                    == Some(expected_wire_profile.as_str())
+                && args.get("types") == Some(&expected_types)
+        }));
+        assert_eq!(
+            state.skipped_clears[skipped_before..],
+            [(
+                expected_wire_profile.clone(),
+                ContainerSlot::Work.as_id().to_owned()
+            )]
+        );
+        assert_eq!(
+            state.executed_clears[executed_before..],
+            [RecordedClear {
+                op: "clearBrowsingData".to_owned(),
+                profile: expected_wire_profile.clone(),
+                container: ContainerSlot::Personal.as_id().to_owned(),
+                types: sweep_kinds,
+                origin: None,
+            }]
+        );
+    }
+
+    assert_eq!(
+        harness
+            .host
+            .finish_pending_deletes(&expected_wire_profile, ContainerSlot::Work.as_id()),
+        1
+    );
+    assert_eq!(delete_reply.try_take(), Some(Ok(())));
 }
 
 #[test]
@@ -4697,9 +5209,9 @@ fn dropping_engine_with_pending_deferred_create_releases_host() {
 }
 
 #[test]
-fn container_delete_waits_for_opening_tab_host_close_before_completing() {
-    let mut harness = LifecycleHarness::new();
-    harness
+fn container_delete_supports_early_completion_while_opening_and_post_close_control() {
+    let mut control = LifecycleHarness::new();
+    control
         .apply(LifecycleOp::CreateTab {
             container: Some(ContainerSlot::Work),
             blank: false,
@@ -4707,44 +5219,101 @@ fn container_delete_waits_for_opening_tab_host_close_before_completing() {
             window: WindowSlot::Primary,
             defer_create: true,
         })
-        .expect("deferred work create");
-    harness
+        .expect("control deferred work create");
+    control
         .apply(LifecycleOp::BeginDeletePartition {
             container: ContainerSlot::Work,
         })
-        .expect("begin delete work while opening");
-
-    let host_err = harness
-        .host
-        .finish_pending_deletes(ContainerSlot::Work.as_id())
-        .expect_err("host delete completion must reject while opening tab still holds partition");
-    assert!(
-        host_err.contains("still uses its partition"),
-        "unexpected error: {host_err}"
-    );
-
-    harness
-        .apply(LifecycleOp::FinishDeletePartition {
-            container: ContainerSlot::Work,
-        })
-        .expect("finish delete waits while opening tab is unsettled");
-    assert_eq!(
-        harness.partitions.get(ContainerSlot::Work.as_id()),
-        Some(&PartitionLifecycle::Deleting)
-    );
-
-    harness
+        .expect("control begin delete work while opening");
+    control
         .apply(LifecycleOp::CompleteCreate { tab_pick: 0 })
-        .expect("settle deferred create and close host tab");
-    harness
+        .expect("control settle deferred create and close host tab");
+    control
         .apply(LifecycleOp::FinishDeletePartition {
             container: ContainerSlot::Work,
         })
-        .expect("finish delete succeeds once host tab is closed");
+        .expect("control finish delete succeeds after host tab is closed");
     assert_eq!(
-        harness.partitions.get(ContainerSlot::Work.as_id()),
+        control.partitions.get(ContainerSlot::Work.as_id()),
         Some(&PartitionLifecycle::Deleted)
     );
+
+    let mut early = LifecycleHarness::new();
+    early
+        .apply(LifecycleOp::CreateTab {
+            container: Some(ContainerSlot::Work),
+            blank: false,
+            foreground: true,
+            window: WindowSlot::Primary,
+            defer_create: true,
+        })
+        .expect("early deferred work create");
+    early
+        .apply(LifecycleOp::BeginDeletePartition {
+            container: ContainerSlot::Work,
+        })
+        .expect("early begin delete work while opening");
+
+    let opening_key = early.tabs[0].key.clone();
+    let opening_desktop_id = early.tabs[0].desktop_id;
+    assert!(!early.host.state.lock().tabs_by_key[&opening_key].closed);
+
+    early
+        .apply(LifecycleOp::FinishDeletePartition {
+            container: ContainerSlot::Work,
+        })
+        .expect("delete completion succeeds while opening tab still holds partition");
+    assert_eq!(
+        early.partitions.get(ContainerSlot::Work.as_id()),
+        Some(&PartitionLifecycle::Deleted)
+    );
+    assert!(!early.host.state.lock().tabs_by_key[&opening_key].closed);
+
+    early
+        .apply(LifecycleOp::CompleteCreate { tab_pick: 0 })
+        .expect("late create reply after early delete closes host tab cleanly");
+    assert!(early.host.state.lock().tabs_by_key[&opening_key].closed);
+    assert_eq!(
+        early.desktop.tab_info(opening_desktop_id),
+        Err(EngineError::UnknownTab(opening_desktop_id))
+    );
+    assert_eq!(
+        early
+            .last_desktop_events
+            .iter()
+            .filter(|ev| ev.tab() == Some(opening_desktop_id))
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec![EngineEvent::TabWillClose {
+            tab: opening_desktop_id,
+        }]
+    );
+
+    let direct = LifecycleHarness::new();
+    direct.host.set_next_create_mode(CreateMode::Deferred);
+    let _unclosed_opening = direct
+        .desktop
+        .open_tab(
+            direct.desktop_windows[WindowSlot::Primary.index()],
+            OpenTab {
+                url: UrlKind::HttpsAlpha.as_url().to_owned(),
+                profile: direct.desktop_profile,
+                foreground: true,
+                container: Some(ContainerSlot::Work.as_id().to_owned()),
+            },
+        )
+        .expect("open deferred tab without close request");
+    let mut direct_delete = direct
+        .desktop
+        .delete_container(direct.desktop_profile, ContainerSlot::Work.as_id());
+    assert!(direct_delete.try_take().is_none());
+    assert_eq!(
+        direct
+            .host
+            .finish_pending_deletes(&direct.desktop_profile_wire, ContainerSlot::Work.as_id()),
+        1
+    );
+    assert_eq!(direct_delete.try_take(), Some(Ok(())));
 }
 
 #[test]

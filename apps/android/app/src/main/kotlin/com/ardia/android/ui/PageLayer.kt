@@ -208,9 +208,10 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
 
 @Composable
 fun PageLayer(browser: Browser, page: Page?) {
+    val selected by browser.selectedTab.collectAsState()
     val scheme = MaterialTheme.colorScheme
     val state = page?.state?.collectAsState()?.value ?: PageState()
-    val tone = state.themeColor ?: state.backgroundColor
+    val tone = state.themeColor ?: state.backgroundColor ?: com.ardia.android.browse.parseTone(selected?.themeColor)
     Box(Modifier.fillMaxSize().background(scheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(tone?.let { Color(it) } ?: scheme.surface))

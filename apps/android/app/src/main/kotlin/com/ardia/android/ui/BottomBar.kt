@@ -175,7 +175,10 @@ fun PageBar(
                     .size(Bar.touchTarget)
                     .clip(CircleShape)
                     .combinedClickable(
-                        onClick = onTabs,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onTabs()
+                        },
                         onLongClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             tabsMenu = true

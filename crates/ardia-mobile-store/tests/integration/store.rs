@@ -150,6 +150,35 @@ fn unsafe_urls_are_refused_before_they_are_stored() {
 }
 
 #[test]
+fn a_blank_pop_up_opens_and_keeps_only_its_real_page_in_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store(dir.path());
+    let tab = open_tab(&store, "about:blank", false);
+    for refused in ["about:blank#x", "about:srcdoc", "about:blank2"] {
+        let request = OpenRequest::new(refused, TabOrigin::Typed);
+        assert_eq!(
+            store.apply(TabAction::Open { request }, 1).unwrap_err(),
+            StoreError::Invalid("url")
+        );
+    }
+    assert_eq!(
+        store
+            .commit_navigation(commit(&tab, 1, "about:blank", ""))
+            .unwrap_err(),
+        StoreError::Invalid("url")
+    );
+    store
+        .commit_navigation(commit(&tab, 2, "https://pay.example/", "Pay"))
+        .unwrap();
+    assert_eq!(
+        visits(&store),
+        vec![("https://pay.example/".into(), "Pay".into())]
+    );
+    let shown = store.snapshot().open.into_iter().find(|t| t.id == tab);
+    assert_eq!(shown.unwrap().url, "https://pay.example/");
+}
+
+#[test]
 fn history_pages_newest_first_and_summarises_by_url() {
     let dir = tempfile::tempdir().unwrap();
     let store = open_store(dir.path());

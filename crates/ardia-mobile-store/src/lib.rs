@@ -60,6 +60,7 @@ pub use crate::tabs::{
 };
 
 pub const LONGEST_TAB_STATE: usize = 8 * 1024 * 1024;
+const BLANK_PAGE: &str = "about:blank";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoreEvent {
@@ -184,6 +185,14 @@ fn check_id(id: &str) -> StoreResult<()> {
         Ok(())
     } else {
         Err(StoreError::Invalid("id"))
+    }
+}
+
+fn check_tab_url(url: &str) -> StoreResult<()> {
+    if url == BLANK_PAGE {
+        Ok(())
+    } else {
+        check_url(url)
     }
 }
 

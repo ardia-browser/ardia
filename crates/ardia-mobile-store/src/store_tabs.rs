@@ -7,14 +7,14 @@ use ardia_omnibox::safety::{LONGEST_TITLE, clamp_text, is_clean_id, is_clean_url
 use crate::{
     Delta, IncomingTab, LONGEST_TAB_STATE, OpenRequest, SharedTab, Store, StoreError, StoreEvent,
     StoreResult, Tab, TabAction, TabOrigin, TabPatch, TabSpaces, TabsData, TabsDeck, TabsOutcome,
-    TabsSnapshot, check_id, check_url, history, ids, navigation, rows, tabs,
+    TabsSnapshot, check_id, check_tab_url, check_url, history, ids, navigation, rows, tabs,
 };
 
 const LONGEST_SNAPSHOT_NAME: usize = 1024;
 const LONGEST_THEME_COLOR: usize = 32;
 
 fn clean_request(request: OpenRequest) -> StoreResult<OpenRequest> {
-    check_url(&request.url)?;
+    check_tab_url(&request.url)?;
     for id in [&request.after, &request.space_id, &request.pinned_key]
         .into_iter()
         .flatten()
@@ -35,7 +35,7 @@ fn clean_request(request: OpenRequest) -> StoreResult<OpenRequest> {
 
 fn clean_patch(patch: TabPatch) -> StoreResult<TabPatch> {
     if let Some(url) = &patch.url {
-        check_url(url)?;
+        check_tab_url(url)?;
     }
     if let Some(pinned) = &patch.pinned_key {
         check_id(pinned)?;

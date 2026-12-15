@@ -673,7 +673,7 @@ impl Tx<'_> {
                 };
                 for item in list_section_with(self.s, &w, profile, &member).items {
                     let tab = item.tab;
-                    if tab.page.is_asleep() {
+                    if tab.is_unloaded() {
                         asleep.push(Arc::clone(&tab));
                     }
                     if ids.len() < 2 {

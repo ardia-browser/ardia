@@ -589,6 +589,7 @@ jobs:
     timeout-minutes: 150
     env:
       ARDIA_ARCH: arm64
+      RELEASE_SKIP_DMG: "1"
       APPCAST_DELTAS: ${{ vars.APPCAST_DELTAS }}
       APPCAST_DELTA_JOBS: ${{ vars.APPCAST_DELTA_JOBS }}
       APPCAST_CROSS_APP_DELTAS: ${{ vars.APPCAST_CROSS_APP_DELTAS }}
@@ -645,7 +646,7 @@ jobs:
           ALLOW_MISSING_NOTARY: ${{ inputs.dry_run && '1' || '0' }}
         run: .github/release/signing.sh setup
       - &package-mac
-        name: Notarize app, then build DMG and Sparkle updates in parallel
+        name: Notarize app and package release artifacts
         env:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
@@ -666,7 +667,7 @@ jobs:
         env:
           REQUIRE_STAPLE: ${{ env.ALLOW_UNNOTARIZED != '1' && '1' || '0' }}
           DIST: ${{ steps.paths.outputs.dist }}
-        run: scripts/release/check-packages.sh "$DIST" "$VERSION"
+        run: scripts/release/check-packages.sh "$DIST" "$VERSION" --zip-only
       - name: The app's symbols
         env:
           DIST: ${{ steps.paths.outputs.dist }}
@@ -694,6 +695,66 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sign-logs
+          path: ${{ steps.paths.outputs.dist }}/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  dmg:
+    needs: [preflight, sign]
+    runs-on: blacksmith-6vcpu-macos-27
+    timeout-minutes: 45
+    env:
+      ARDIA_ARCH: arm64
+    steps:
+      - name: Parallel checkout
+        run: git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: paths
+        run: |
+          if [ "$DRY_RUN" = true ]; then dist="dist/$VERSION-rc"; else dist="dist/$VERSION"; fi
+          echo "dist=$dist" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-zip
+          path: ${{ steps.paths.outputs.dist }}
+      - name: Unpack stapled app
+        env:
+          DIST: ${{ steps.paths.outputs.dist }}
+        run: |
+          mkdir -p "$DIST/export"
+          ditto -x -k "$DIST/Ardia-$VERSION.zip" "$DIST/export"
+          [ -d "$DIST/export/Ardia.app" ] || { echo "::error::Ardia-$VERSION.zip held no Ardia.app"; exit 1; }
+      - id: signing
+        name: Signing
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          ALLOW_MISSING_NOTARY: ${{ inputs.dry_run && '1' || '0' }}
+        run: .github/release/signing.sh dmg
+      - name: Package and notarize DMG
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          args=("$VERSION" --phase dmg)
+          if [ "$DRY_RUN" = true ]; then args+=(--rc); fi
+          scripts/release.sh "${args[@]}"
+      - *remove-signing
+      - *clean-checkout
+      - name: Package layout
+        env:
+          REQUIRE_STAPLE: ${{ env.ALLOW_UNNOTARIZED != '1' && '1' || '0' }}
+          DIST: ${{ steps.paths.outputs.dist }}
+        run: scripts/release/check-packages.sh "$DIST" "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-dmg
@@ -704,7 +765,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: sign-logs
+          name: dmg-logs
           path: ${{ steps.paths.outputs.dist }}/*.log
           if-no-files-found: ignore
           retention-days: 14
@@ -1370,19 +1431,16 @@ jobs:
       - checks
       - checks-macos
       - sign
+      - dmg
       - gpui-smoke
       - gpui-update-smoke
-      - intel-build
-      - intel-port-sign
-      - intel-sign
-      - intel-launch
       - linux
       - linux-sign
       - linux-rpm-sign
       - linux-arm64-sign
       - windows
       - windows-sign
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign.result == 'success' && needs.dmg.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
@@ -1586,21 +1644,13 @@ jobs:
           git tag "v$VERSION" "$GITHUB_SHA"
           git push origin "refs/tags/v$VERSION"
       - name: Publish
-        id: publish
         env:
-          INCLUDE_INTEL: ${{ (needs.intel-sign.result == 'success' && needs.intel-launch.result == 'success') || needs.preflight.outputs.source_has_intel == 'true' }}
-          SOURCE_RUN: ${{ needs.preflight.outputs.source_run_id || github.run_id }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           PUBLISH_PACKAGES_CHECKED: "1"
         run: |
           export RELEASE_DIST="$GITHUB_WORKSPACE/dist/$VERSION"
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          intel_pid=""
-          if [ "$INCLUDE_INTEL" = true ]; then
-            env -u TAP_TOKEN timeout 10m gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -n intel-release -D "$RELEASE_DIST-x86_64" &
-            intel_pid=$!
-          fi
           if [ -n "$TAP_TOKEN" ]; then
             git config --global url."https://x-access-token:$TAP_TOKEN@github.com/ardia-browser/homebrew-tap".insteadOf https://github.com/ardia-browser/homebrew-tap
           else
@@ -1609,17 +1659,31 @@ jobs:
           args=("$VERSION")
           if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
           .claude/skills/release/scripts/publish.sh "${args[@]}"
-          if [ -n "$intel_pid" ]; then
-            if wait "$intel_pid"; then
-              echo "intel=ready" >> "$GITHUB_OUTPUT"
-            else
-              echo "intel=failed" >> "$GITHUB_OUTPUT"
-            fi
-          fi
+
+  intel-publish:
+    needs: [preflight, publish, intel-sign, intel-launch]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && ((needs.intel-sign.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARDIA_ARCH: x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: intel-release
+          path: dist/${{ inputs.version }}-x86_64
+          run-id: ${{ needs.preflight.outputs.source_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Check Intel release artifacts
-        id: intel-check
-        if: steps.publish.outputs.intel == 'ready'
-        continue-on-error: true
         env:
           PROMOTED: ${{ needs.preflight.outputs.promoted }}
           PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
@@ -1636,32 +1700,36 @@ jobs:
             [ -f "$file" ] && [ -s "$file" ] || { echo "::error::the intel-release artifact has no $(basename "$file"), so the Intel app would ship without its symbols"; exit 1; }
           done
       - name: Publish the Intel app
-        id: publish-intel
-        if: steps.intel-check.outcome == 'success'
-        continue-on-error: true
         env:
-          ARDIA_ARCH: x86_64
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           PUBLISH_PACKAGES_CHECKED: "1"
         run: |
           export RELEASE_DIST="$GITHUB_WORKSPACE/dist/$VERSION-x86_64"
-          if [ -z "$TAP_TOKEN" ]; then export PUBLISH_TAP=0; fi
-          if [ "$DRY_RUN" = true ]; then
-            .claude/skills/release/scripts/publish.sh "$VERSION" --dry-run
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$TAP_TOKEN" ]; then
+            git config --global url."https://x-access-token:$TAP_TOKEN@github.com/ardia-browser/homebrew-tap".insteadOf https://github.com/ardia-browser/homebrew-tap
           else
-            .claude/skills/release/scripts/publish.sh "$VERSION"
+            export PUBLISH_TAP=0
           fi
+          args=("$VERSION")
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          .claude/skills/release/scripts/publish.sh "${args[@]}"
           assets="Ardia-$VERSION-x86_64.dmg, appcast-x86_64.xml"
           if [[ "$VERSION" == *-nightly.* ]]; then assets+=" and Ardia-Nightly-x86_64.dmg (ardia.dev/nightly-intel)"; fi
-          echo "- Intel Mac: $assets $([ "$DRY_RUN" = true ] && echo "checked, not published" || echo "published")" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$DRY_RUN" = true ]; then
+            echo "- Intel Mac validation succeeded for $assets" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Intel Mac published $assets" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Report missing Intel assets
-        if: steps.publish.outputs.intel == 'failed' || steps.intel-check.outcome == 'failure' || steps.publish-intel.outcome == 'failure' || needs.intel-build.result == 'failure' || needs.intel-port-sign.result == 'failure' || needs.intel-sign.result == 'failure' || needs.intel-launch.result == 'failure'
-        env:
-          INCLUDE_INTEL: ${{ needs.intel-sign.result == 'success' && needs.intel-launch.result == 'success' }}
+        if: failure()
         run: |
-          echo "::warning::Intel release incomplete. Check the Intel pipeline before announcing availability."
-          echo "- Intel Mac publication incomplete. Apple Silicon publication succeeded." >> "$GITHUB_STEP_SUMMARY"
-          if [ "$DRY_RUN" = true ] && [ "$INCLUDE_INTEL" = true ]; then exit 1; fi
+          if [ "$DRY_RUN" = true ]; then
+            echo "- Intel Mac validation failed. Apple Silicon validation succeeded." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Intel Mac publication incomplete. Apple Silicon publication succeeded." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   arch:
     needs: [preflight, linux, linux-sign, publish]

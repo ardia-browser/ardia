@@ -41,7 +41,7 @@ test("both Mac builds always hand off to isolated Developer ID runners before pa
   const identity = /MACOS_CERTIFICATE_P12|MACOS_CERTIFICATE_PASSWORD|MACOS_PROVISIONING_PROFILE/;
   assert.doesNotMatch(JSON.stringify(env), identity);
   const holders = Object.keys(jobs).filter((name) => identity.test(JSON.stringify(jobs[name])));
-  assert.deepEqual(holders.sort(), ["intel-port-sign", "intel-sign", "port-sign", "sign"]);
+  assert.deepEqual(holders.sort(), ["dmg", "intel-port-sign", "intel-sign", "port-sign", "sign"]);
   for (const name of holders) {
     const { steps } = jobs[name];
     assert.doesNotMatch(JSON.stringify(steps), /actions\/cache|rustup|cargo build|--phase build|pnpm install|npm ci/);
@@ -78,7 +78,7 @@ test("both Mac builds always hand off to isolated Developer ID runners before pa
 
 test("each identity is removed even on failure before any signed artifact upload", () => {
   const imports = Object.values(jobs).filter((job) => job.steps?.some((s) => s.run?.includes(".github/release/signing.sh ")));
-  assert.equal(imports.length, 6);
+  assert.equal(imports.length, 7);
   for (const { steps } of imports) {
     const setup = steps.findIndex((s) => s.run?.includes(".github/release/signing.sh "));
     const cleanup = steps.findIndex((s) => s.run?.includes("security delete-keychain"));
@@ -89,28 +89,64 @@ test("each identity is removed even on failure before any signed artifact upload
   }
 });
 
-test("publish requires every primary gate or promotion and isolates optional Intel failures", () => {
-  const publish = jobs.publish;
-  for (const id of ["preflight", "checks", "checks-macos", "sign", "gpui-smoke", "gpui-update-smoke"]) {
-    assert.ok(publish.needs.includes(id));
-    assert.ok(publish.if.includes("needs." + id + ".result == 'success'"));
-  }
-  assert.match(publish.if, /\|\| needs.preflight.outputs.promoted == 'true'/);
-  assert.doesNotMatch(publish.if, /intel-/);
-  assert.equal(jobs["intel-publish"], undefined);
-  const primary = runStep("publish", "Publish");
-  assert.match(primary.env.INCLUDE_INTEL, /needs.intel-sign.result == 'success' && needs.intel-launch.result == 'success'/);
-  assert.match(primary.env.INCLUDE_INTEL, /source_has_intel/);
-  assert.match(primary.env.SOURCE_RUN, /source_run_id/);
-  assert.ok(primary.run.indexOf("gh run download") < primary.run.indexOf("publish.sh"));
-  assert.equal(runStep("publish", "Check Intel release artifacts")["continue-on-error"], true);
-  const intel = runStep("publish", "Publish the Intel app");
-  assert.equal(intel.if, "steps.intel-check.outcome == 'success'");
-  assert.equal(intel["continue-on-error"], true);
-  assert.equal(intel.env.ARDIA_ARCH, "x86_64");
+test("arm64 DMG and update smoke run independently on the stapled ZIP", () => {
+  const { sign, dmg } = jobs;
+  assert.equal(sign["timeout-minutes"], 150);
+  assert.equal(sign.env.RELEASE_SKIP_DMG, "1");
+  assert.equal(jobs["intel-sign"].env.RELEASE_SKIP_DMG, undefined);
+  assert.match(runStep("sign", "Package layout").run, /--zip-only$/);
+  assert.equal(dmg["timeout-minutes"], 45);
+  assert.equal(dmg.env.ARDIA_ARCH, "arm64");
+  assert.doesNotMatch(JSON.stringify(dmg), /SPARKLE_ED_PRIVATE_KEY|MACOS_PROVISIONING_PROFILE/);
   assert.equal(jobs["gpui-smoke"].env.GPUI_SMOKE_SCOPE, "carryover");
   assert.equal(jobs["gpui-update-smoke"].env.GPUI_SMOKE_SCOPE, "updates");
-  assert.ok(jobs["gpui-update-smoke"].needs.includes("sign"));
+  for (const job of [dmg, jobs["gpui-update-smoke"]]) {
+    assert.deepEqual(job.needs, ["preflight", "sign"]);
+    assert.ok(job.steps.some((s) => s.uses?.includes("download-artifact") && s.with.name === "release-zip"));
+  }
+  assert.ok(dmg.steps.some((s) => s.run?.includes("--phase dmg")));
+  const layout = runStep("dmg", "Package layout");
+  assert.equal(layout.env.REQUIRE_STAPLE, runStep("sign", "Package layout").env.REQUIRE_STAPLE);
+  assert.equal(layout.run, 'scripts/release/check-packages.sh "$DIST" "$VERSION"');
+  assert.ok(dmg.steps.some((s) => s.uses?.includes("upload-artifact") && s.with.name === "release-dmg"));
+});
+
+test("publish requires every primary gate or promotion and never waits for Intel", () => {
+  const { publish } = jobs;
+  const gates = ["checks", "checks-macos", "sign", "dmg", "gpui-smoke", "gpui-update-smoke"];
+  for (const id of ["preflight", ...gates]) assert.ok(publish.needs.includes(id));
+  const required = gates.map((id) => "needs." + id + ".result == 'success'").join(" && ");
+  assert.equal(publish.if, "${{ !cancelled() && needs.preflight.result == 'success' && ((" + required + ") || needs.preflight.outputs.promoted == 'true') }}");
+  assert.doesNotMatch(JSON.stringify(publish), /intel-/);
+  for (const name of ["release", "release-zip", "release-dmg"]) {
+    const download = publish.steps.find((s) => s.with?.name === name);
+    assert.equal(download.with["run-id"], "${{ needs.preflight.outputs.source_run_id || github.run_id }}");
+  }
+});
+
+test("Intel validates after primary publish with successful launch and signing or a promoted Intel artifact", () => {
+  const intel = jobs["intel-publish"];
+  assert.deepEqual(intel.needs, ["preflight", "publish", "intel-sign", "intel-launch"]);
+  assert.equal(intel.if, "${{ !cancelled() && needs.publish.result == 'success' && ((needs.intel-sign.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true')) }}");
+  assert.equal(intel.env.ARDIA_ARCH, "x86_64");
+  const download = intel.steps.find((s) => s.with?.name === "intel-release");
+  assert.equal(download.with["run-id"], "${{ needs.preflight.outputs.source_run_id || github.run_id }}");
+  assert.equal(intel["continue-on-error"], undefined);
+  assert.equal(intel.steps.some((s) => s["continue-on-error"]), false);
+  assert.match(runStep("intel-publish", "Publish the Intel app").run, /--dry-run/);
+});
+
+test("failed Intel dry runs report validation without claiming publication", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "intel-summary-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const summary = join(dir, "summary");
+  const report = runStep("intel-publish", "Report missing Intel assets");
+  assert.equal(report.if, "failure()");
+  const result = spawnSync("bash", ["-ec", report.run], {
+    env: { DRY_RUN: "true", GITHUB_STEP_SUMMARY: summary },
+  });
+  assert.equal(result.status, 0);
+  assert.equal(readFileSync(summary, "utf8").trim(), "- Intel Mac validation failed. Apple Silicon validation succeeded.");
 });
 
 test("reusing main checks requires both typecheck and all successful repository shards", (t) => {

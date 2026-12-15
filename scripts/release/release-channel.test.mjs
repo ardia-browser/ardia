@@ -120,11 +120,16 @@ test("codesign prepares the exact notary submission and packaging waits for both
   stub("bin/ditto", "exit 1");
   rmSync(join(dist, "Ardia.xcarchive"), { recursive: true });
   const keys = { SPARKLE_KEY_FILE: join(dir, "key") };
+  const updates = phase("package", { ...keys, RELEASE_BUILD_INPUT: join(dir, "old-build"), RELEASE_SKIP_DMG: "1" });
+  assert.equal(updates.status, 0, updates.stdout + updates.stderr);
+  assert.ok(existsSync(join(dist, "appcast.xml")));
+  assert.ok(!existsSync(join(dist, "Ardia-0.2.52.dmg")));
+  assert.equal(readFileSync(join(dist, "notarize.zip"), "utf8"), "signed\n");
   const packaged = phase("package", keys);
   assert.equal(packaged.status, 0, packaged.stdout + packaged.stderr);
   assert.ok(existsSync(join(dist, "Ardia-0.2.52.dmg.ticket")));
   assert.match(readFileSync(join(dist, "release-notes.md"), "utf8"), /--notarized/);
-  writeFileSync(join(dist, "notarize.zip"), "signed\n");
+  assert.equal(readFileSync(join(dist, "notarize.zip"), "utf8"), "signed\n");
   const failed = phase("package", { ...keys, FAIL_DMG: "1" });
   assert.notEqual(failed.status, 0);
   assert.match(failed.stderr, /building or notarizing Ardia-0.2.52.dmg failed/);

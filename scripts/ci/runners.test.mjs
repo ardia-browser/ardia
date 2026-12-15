@@ -39,6 +39,7 @@ const BLACKSMITH_ALLOWED = {
     "checks-macos": "blacksmith-6vcpu-macos-27",
     build: "blacksmith-12vcpu-macos-27",
     sign: "blacksmith-6vcpu-macos-27",
+    dmg: "blacksmith-6vcpu-macos-27",
     "port-sign": "blacksmith-6vcpu-macos-27",
     "intel-port-sign": "blacksmith-6vcpu-macos-27",
     "intel-launch": "blacksmith-6vcpu-macos-27",

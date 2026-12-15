@@ -46,8 +46,8 @@ export const RELEASE_KINDS: readonly ReleaseKind[] = [
     success: "Release live",
     stages: [
       ["Preflight", ["preflight"]],
-      ["Build & Checks", ["build"], ["checks"]],
-      ["Sign & Notarize", ["sign"]],
+      ["Build & Checks", ["build"], ["checks"], ["checks-macos"]],
+      ["Sign & Notarize", ["port-sign"], ["sign"], ["dmg"]],
       ["Verification", ["gpui-smoke"], ["gpui-update-smoke"]],
       ["Publish", ["publish"]],
     ],

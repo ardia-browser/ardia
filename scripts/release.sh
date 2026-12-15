@@ -41,7 +41,8 @@ if [ "$rc" = 1 ]; then dist="$root/dist/$version-rc$arch_suffix"; else dist="$ro
 app="$dist/export/Ardia.app"
 sign_stage="$phase"
 case "$phase" in codesign | package) phase=sign ;; esac
-build_input="${RELEASE_BUILD_INPUT:-}"
+build_input=""
+case "$sign_stage" in sign | codesign) build_input="${RELEASE_BUILD_INPUT:-}" ;; esac
 archive="$dist/Ardia.xcarchive"
 [ "$phase" = sign ] && [ -n "$build_input" ] && archive="$build_input/Ardia.xcarchive"
 if [ "$phase" = sign ] || [ "$phase" = check ]; then

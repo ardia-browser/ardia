@@ -92,14 +92,14 @@ every copy on Stable sees only stable items. A copy on Nightly allows `nightly` 
   it to the new latest release with `gh release upload v<version> -R ardia-browser/ardia --clobber appcast-x86_64.xml`.
   When the only usable copy predates later Intel publishes, restoring it leaves their updates out of the feed: the
   next Intel publish merges onto it, but builds that only those missing items listed are gone from it. Never use
-  the `intel-release` artifact: `intel-sign` makes it before `publish` merges the live feed, so it lacks the
+  the `intel-release` artifact: `intel-sign` makes it before `intel-publish` merges the live feed, so it lacks the
   updates published since. An
   Intel publish never falls back to an older stable's feed on its own: when the latest release has no
   `appcast-x86_64.xml` but an older stable does, it stops until the feed is restored there, or until
   `PUBLISH_FEED_FROM=<that tag>` says the older feed really is the newest. When none of the newest
   `FEED_SEARCH_LIMIT` (40) stables carries it, it stops unless `PUBLISH_NEW_FEED=1`. `symbolicate-crash.sh` searches both
   architectures' UUID sidecars. In the Release workflow `intel-build`/`intel-sign` run beside `build`/`sign` and
-  `publish` adds Intel assets after creating the release. A commit without a `mac-x64` engine ships for Apple Silicon only, and an Intel
+  `intel-publish` adds Intel assets after `publish` creates the release. A commit without a `mac-x64` engine ships for Apple Silicon only, and an Intel
   failure never blocks it. The launch check runs the Intel app under Rosetta 2 on the Apple Silicon runner, or, without
   Rosetta, checks the executable's `x86_64` slice instead (`SKIP` in the log).
 - **Proof.** `.claude/skills/release/scripts/channel-test.sh dist/<stable>/export/Ardia.app` runs that build's own
@@ -294,7 +294,7 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    `pnpm -C apps/site run deploy` builds `apps/site` with `SITE_URL=https://ardia.dev` and ships it
    (`infra/site/hexclave.deploy.ts`). For a stable, run `.claude/skills/release/scripts/site-version.mjs <version>`
    first so the download buttons and the README point at the new DMG. A stable with an Intel build gets its
-   `Ardia-<version>-x86_64.dmg` from the Release workflow's `publish` job. Run
+   `Ardia-<version>-x86_64.dmg` from the Release workflow's `intel-publish` job. Run
    `site-version.mjs` once that job has finished, or again if it ran earlier, or the Intel download stays on the
    previous version. The owner has authorized releases to go all the way
    through, so an agent cutting a release deploys too; a site deploy outside a release needs the owner's OK.
@@ -401,14 +401,17 @@ the engine if `engine/` changed (below).
   packs its dSYMs and UUIDs. The signed app in `notarize.zip` and the sidecars travel together in
   `signed-arm64` or `signed-x86_64`. Every identity import has an inline `always()` cleanup of the temporary
   keychain and files. The release identity is gone before upload. The smoke runners never receive it.
-- **sign** and **intel-sign** check the signed bundle on fresh runners. Only these jobs receive the notary and
-  Sparkle keys. They also import Developer ID to sign the DMG. They use the SHA-256 pinned Sparkle SDK and
-  `release.sh --phase package`. Both signing phases use dry-run preflight for candidates and allow a missing
-  feed only on HTTP 404. Missing notary credentials are
-  allowed only for dry runs, which then cannot be promoted.
+- **sign** and **intel-sign** check the signed bundle on fresh runners and run `release.sh --phase package`
+  with the SHA-256 pinned Sparkle SDK. Both signing phases use dry-run preflight for candidates and allow a
+  missing feed only on HTTP 404. Only dry runs may omit notary credentials, and those runs cannot be promoted.
   Apple [issues nested tickets](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
-  Stapling a finished disk image cannot add a ticket to the app already inside it. First notarize and staple the
-  app, then build, sign and notarize the DMG while packaging the final ZIP and building Sparkle deltas.
+  Stapling a finished disk image cannot add a ticket to the app already inside it. Both jobs notarize and staple
+  the app before packaging it. Intel builds its DMG alongside Sparkle updates on the same runner.
+- **sign** has 150 minutes for the arm64 app and Sparkle updates. It sets `RELEASE_SKIP_DMG=1` and uploads
+  `release-zip` and `release`. **dmg** and **gpui-update-smoke** then run in parallel. The **dmg** job has its
+  own 45 minutes to unpack the stapled ZIP, build, sign and notarize the image with `--phase dmg`, verify it
+  and upload `release-dmg`. It receives Developer ID and notary credentials. Only `sign` and `intel-sign`
+  receive the Sparkle key.
   `check-packages.sh` verifies layout and validates tickets on the image and both extracted apps for notarized
   builds. `check-sparkle.sh` verifies lengths and EdDSA signatures against the app's public key for the ZIP and
   every listed delta, and refuses extra deltas.
@@ -416,9 +419,11 @@ the engine if `engine/` changed (below).
   package jobs run. **intel-launch** checks the Intel build under Rosetta or verifies its slice when unavailable.
   **gpui-update-smoke** tests the final ZIP, appcast and actual delta or full update. Both arm64 smokes gate
   publication. Promotion reuses the completed candidate's artifacts and checks their provenance.
-- **publish** tags the commit and runs `publish.sh`. It downloads eligible Intel assets alongside the primary
-  publish. Intel publication needs the new release to exist and uses the same feed lock, so it runs second in
-  this job. A failed Intel check leaves the primary release in place and warns in the summary. Before creating anything, `publish.sh` refuses a build that isn't
+- **publish** waits for the arm64 DMG, both smoke tests and checks, or a verified promotion. It tags the
+  commit and runs `publish.sh` independently of Intel. **intel-publish** runs after **publish** and successful
+  **intel-sign** and **intel-launch**, or after **publish** promotes a run with `intel-release`. The two jobs
+  share the feed lock. An invalid Intel artifact fails dry-run validation. A failed Intel upload leaves the
+  Apple Silicon release live. Before creating anything, `publish.sh` refuses a build that isn't
   above every other build in the merged feed, and a stable whose version isn't above the
   latest stable release, so a stale build never moves `latest` backward (locally too). Local and CI publishes share one
   lock, the branch `release-lock` (created atomically through GitHub's API, its commit message naming the holder and
@@ -519,7 +524,8 @@ A dry run without the notary secrets builds unnotarized; the others are required
 material from `RELEASE_PROVISIONING_PROFILE`, `SPARKLE_KEY_FILE` and `NOTARY_KEY`/`NOTARY_KEY_ID`/`NOTARY_ISSUER`, so
 it can run that way here too; without the first and last it falls back to Xcode's export and the notary profile, but
 the Sparkle key always comes from `SPARKLE_KEY_FILE`. Without
-`--phase` it runs end to end. CI splits `--phase sign` into `--phase codesign` and `--phase package` so the launch checks can run independently.
+`--phase` it runs end to end. CI splits `--phase sign` into `--phase codesign` and `--phase package` so the launch
+checks can run independently. On arm64, `--phase dmg` builds the image from the app extracted from the stapled ZIP.
 
 ### Engines
 

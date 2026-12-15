@@ -15,7 +15,9 @@ import java.io.File
 
 class TabPictures(context: Context) {
     private val folder = File(context.filesDir, "pictures").apply { mkdirs() }
-    private val memory = LruCache<String, ImageBitmap>(MEMORY_PICTURES)
+    private val memory = object : LruCache<String, ImageBitmap>(MEMORY_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
     private val revisionState = MutableStateFlow(0L)
     val revision: StateFlow<Long> = revisionState.asStateFlow()
 
@@ -54,7 +56,7 @@ class TabPictures(context: Context) {
     }
 
     companion object {
-        private const val MEMORY_PICTURES = 24
+        private const val MEMORY_BYTES = 48 * 1024 * 1024
         private const val QUALITY = 80
     }
 }

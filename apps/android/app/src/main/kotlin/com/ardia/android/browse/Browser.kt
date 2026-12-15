@@ -807,7 +807,11 @@ class Browser(
     private fun capture(page: Page) {
         val id = page.id
         scope.launch {
-            val shot = runCatching { page.snapshot(Page.SNAPSHOT_WIDTH, true) }.getOrNull() ?: return@launch
+            val view = page.view.value
+            val width = if (view != null && view.width >= 600f * view.resources.displayMetrics.density) {
+                (view.width * 0.7f).toInt().coerceIn(Page.SNAPSHOT_WIDTH, 1600)
+            } else (view?.width ?: 0).coerceIn(Page.SNAPSHOT_WIDTH, 1200)
+            val shot = runCatching { page.snapshot(width, true) }.getOrNull() ?: return@launch
             val file = pictures.save(id, shot.bitmap) ?: return@launch
             if (tab(id)?.snapshotFile != file) patch(id, TabPatch(url = null, title = null, faviconUrl = null, themeColor = null, snapshotFile = file, pinnedKey = null))
         }

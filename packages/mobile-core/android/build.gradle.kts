@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -47,12 +48,25 @@ android {
 
 val ndkDirectory = androidComponents.sdkComponents.ndkDirectory
 
+fun bashExecutable(): String {
+    if (!System.getProperty("os.name").startsWith("Windows")) return "bash"
+    val candidates = listOfNotNull(
+        System.getenv("ARDIA_BASH"),
+        System.getenv("ProgramFiles")?.let { "$it\\Git\\bin\\bash.exe" },
+        System.getenv("ProgramFiles(x86)")?.let { "$it\\Git\\bin\\bash.exe" },
+        System.getenv("LOCALAPPDATA")?.let { "$it\\Programs\\Git\\bin\\bash.exe" },
+    )
+    return candidates.firstOrNull { File(it).isFile } ?: "bash"
+}
+
+val bash = bashExecutable()
+
 val buildArdiaCore = tasks.register<Exec>("buildArdiaCore") {
     group = "build"
     description = "Builds libardia_mobile.so and the Kotlin bindings from crates/ardia-mobile."
     workingDir = repoRoot
     commandLine(
-        listOf("bash", coreScript.path, "--abi", coreAbis.joinToString(",")) +
+        listOf(bash, coreScript.path, "--abi", coreAbis.joinToString(",")) +
             if (corePrebuilt) listOf("--check") else emptyList(),
     )
     argumentProviders.add(CommandLineArgumentProvider { listOf("--ndk", ndkDirectory.get().asFile.path) })
@@ -63,7 +77,7 @@ val buildArdiaHostCore = tasks.register<Exec>("buildArdiaHostCore") {
     description = "Builds the core for this machine so JVM unit tests can load it."
     workingDir = repoRoot
     commandLine(
-        listOf("bash", coreScript.path, "--host-only") +
+        listOf(bash, coreScript.path, "--host-only") +
             if (corePrebuilt) listOf("--check") else emptyList(),
     )
 }

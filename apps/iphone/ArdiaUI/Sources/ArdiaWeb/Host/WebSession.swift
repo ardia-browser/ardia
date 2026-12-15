@@ -140,7 +140,7 @@ public final class WebSession {
   }
 
   public func parkLive(owner: UUID? = nil) {
-    if let owner, liveOwnerID != owner { return }
+    guard liveOwnerID == owner else { return }
     liveTab?.park()
     liveOwnerID = nil
   }
@@ -210,8 +210,8 @@ public final class WebSession {
   }
 
   private func returnToTab(_ id: String) {
-    guard let model, tabs[id] != nil, model.selectedTab?.id != id else { return }
-    model.selectTab(id: id)
+    guard let model, tabs[id] != nil else { return }
+    model.returnFromPictureInPicture(to: id)
   }
 
   public func sceneDidEnterBackground() {

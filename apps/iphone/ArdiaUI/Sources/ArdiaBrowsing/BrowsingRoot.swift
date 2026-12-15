@@ -16,6 +16,7 @@ public struct BrowsingRoot: View {
   @Environment(\.deckTransition) private var deckTransition
 
   private let session: WebSession
+  @State private var liveOwner = UUID()
   @State private var pillTapped = false
   @State private var pager = BarPager()
   @State private var drag = BarDrag()
@@ -65,10 +66,7 @@ public struct BrowsingRoot: View {
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
       session.didReceiveMemoryWarning()
     }
-    .onDisappear {
-      if let id = model.selectedTab?.id { session.existingTab(id)?.finishElementZap() }
-      session.parkLive()
-    }
+    .onDisappear { session.parkLive(owner: liveOwner) }
     .onChange(of: model.shell.surface) { _, surface in
       if surface != .browsing { frozenOrder = nil }
     }
@@ -150,24 +148,17 @@ public struct BrowsingRoot: View {
     .onChange(of: page.scrollDirection) { _, direction in
       if direction == .down { pillTapped = false }
     }
-    .onChange(of: core.id) { previous, _ in
-      session.existingTab(previous)?.finishElementZap()
-    }
-    .onChange(of: core.id) {
+    .onChange(of: core.id, initial: true) {
       pillTapped = false
       if drag.committedID != core.id {
         pager.reset()
         frozenOrder = nil
       }
       drag.committedID = nil
-      session.show(core)
+      session.show(core, owner: liveOwner)
     }
     .onChange(of: PagerSpan(stride: PagerPhysics.stride(width: geometry.screen.width), before: index, after: line.count - 1 - index), initial: true) { _, span in
       pager.configure(stride: span.stride, before: span.before, after: span.after)
-    }
-    .task {
-      await Task.yield()
-      if session.liveTabID != model.selectedTab?.id, let selected = model.selectedTab { session.show(selected) }
     }
     .modifier(MiniPlayerDockReport(page: page, presentation: presentation, dark: barScheme(shown.state) == .dark))
     .onChange(of: presentation, initial: true) { _, presentation in

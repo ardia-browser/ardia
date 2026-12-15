@@ -129,7 +129,9 @@ public final class LiveDeckSource: DeckSource {
     case .reopenLastClosed:
       return finish(run(.reopenLastClosed))
     case .moveToSpace(let id, let spaceId):
-      return finish(run(.moveToSpace(id: id, spaceId: spaceId)))
+      let ran = run(.moveToSpace(id: id, spaceId: spaceId))
+      let landed = runtime.tabsSnapshot().tabs.contains { $0.id == id && !$0.isPrivate && $0.spaceId == spaceId }
+      return finish(ran && landed)
     case .move(let id, let before):
       return finish(run(.move(id: id, before: before)))
     case .selectSpace(let id):

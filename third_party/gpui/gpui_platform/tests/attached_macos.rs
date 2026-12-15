@@ -4048,6 +4048,7 @@ mod macos {
         });
         scene.finish();
         assert!(window.draw(&scene));
+        gpui_macos::wait_for_last_frame(&*window).expect("the hosted frame renders");
         run_main_queue(0.15);
         let effect_backing = || {
             subviews(content)
@@ -4173,6 +4174,7 @@ mod macos {
             });
             scene.finish();
             assert!(window.draw(&scene));
+            gpui_macos::wait_for_last_frame(&*window).expect("the effect frame renders");
             run_main_queue(0.15);
         };
         let sample = || {

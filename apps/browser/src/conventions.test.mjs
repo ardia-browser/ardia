@@ -527,6 +527,55 @@ function checkFile(path, src, add, markers, helpPrinters = new Set()) {
   if (!MODULE_FILE.test(base)) add("file-names", path, 1);
 }
 
+const AGENT_DOC_FILES = ["AGENTS.md", "**/AGENTS.md", ".agents/guides/*.md"];
+const DOC_REPO_PATH = /(?:^|[\s(=])((?:crates|scripts|apps|packages|engine|spec|\.agents|\.github)\/[^\s`'"(),:;]+)/g;
+const UNTRACKED_DOC_PATHS = new Set(["scripts/.notary.env"]);
+
+function docRepoPaths(src) {
+  const found = [];
+  let inFence = false;
+  const lines = src.split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    for (const span of line.matchAll(/`([^`\n]+)`/g)) {
+      for (const match of span[1].matchAll(DOC_REPO_PATH)) {
+        const candidate = match[1].replace(/#.*$/, "").replace(/:\d+.*$/, "").replace(/[.,)]+$/, "").replace(/\/$/, "");
+        if (/[*<>{}$]|\.\.\./.test(candidate)) continue;
+        found.push({ line: index + 1, path: candidate });
+      }
+    }
+  }
+  return found;
+}
+
+function deadAgentDocPaths(repoRoot, docs) {
+  const dead = [];
+  for (const [docPath, src] of docs) {
+    const dir = posix.dirname(docPath);
+    for (const { line, path } of docRepoPaths(src)) {
+      if (UNTRACKED_DOC_PATHS.has(path)) continue;
+      const existsAtRoot = existsSync(repoRoot + path);
+      const existsRelative = dir !== "." && !docPath.startsWith(".agents/") && existsSync(repoRoot + posix.join(dir, path));
+      if (!existsAtRoot && !existsRelative) dead.push(`${docPath}:${line} -> ${path}`);
+    }
+  }
+  return dead;
+}
+
+function agentDocFiles() {
+  const tracked = git(["ls-files", "-z", "--", ...AGENT_DOC_FILES]).toString().split("\0").filter(Boolean);
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard", "--", ...AGENT_DOC_FILES]).toString().split("\0").filter(Boolean);
+  return [...new Set([...tracked, ...untracked])]
+    .sort()
+    .filter((path) => existsSync(REPO + path) && lstatSync(REPO + path).isFile())
+    .map((path) => [path, readFileSync(REPO + path, "utf8")]);
+}
+
 function git(args, input) {
   const result = spawnSync("git", args, { cwd: REPO, input, maxBuffer: 1 << 30 });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
@@ -1159,6 +1208,27 @@ if (ARGS.includes("--expired")) {
       if (scratch) rmSync(scratch.base, { recursive: true, force: true });
       rmSync(posix.dirname(config), { recursive: true, force: true });
     }
+  });
+  test("agent doc dead-path check catches missing repo paths and skips globs, placeholders and fences", () => {
+    const sample = [
+      "Real: `apps/browser/src/conventions.test.mjs`, `crates/ardia-app/src/cli.rs:14`, `spec/dia-parity.md#top`.",
+      "Skip: `apps/browser/scripts/*-test.mjs`, `scripts/<name>.sh`, `engine/chromium/.../ac.cc`, `packages/{core,sync}`, `scripts/.notary.env`.",
+      "Dead: `apps/browser/src/deleted.ts` and `packages/shell`.",
+      "```sh",
+      "cat `apps/browser/src/inside-fence.ts`",
+      "```",
+    ].join("\n");
+    assert.deepEqual(deadAgentDocPaths(REPO, [[".agents/guides/sample.md", sample]]), [
+      ".agents/guides/sample.md:3 -> apps/browser/src/deleted.ts",
+      ".agents/guides/sample.md:3 -> packages/shell",
+    ]);
+    assert.deepEqual(deadAgentDocPaths(REPO, [["apps/iphone/AGENTS.md", "Run `scripts/asc.mjs` or `scripts/missing.mjs`."]]), [
+      "apps/iphone/AGENTS.md:1 -> scripts/missing.mjs",
+    ]);
+  });
+  test("agent docs reference existing repository paths", () => {
+    const dead = deadAgentDocPaths(REPO, agentDocFiles());
+    assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);
   });
   test("conventions hold, except what the baseline lists", (t) => {
     const baseline = JSON.parse(readFileSync(REPO + BASELINE_PATH, "utf8"));

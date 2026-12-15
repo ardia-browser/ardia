@@ -26,6 +26,7 @@ class BrowserWindowInterface;
 class DesktopBrowserWindowCapabilities;
 class ExclusiveAccessManager;
 class GURL;
+class LoginHandler;
 class Profile;
 class SkBitmap;
 class UnloadController;
@@ -132,6 +133,11 @@ extern void (*g_ardia_autofill_suggestions_shown)(
 }
 
 extern bool (*g_ardia_password_bubble)(content::WebContents* web_contents);
+
+extern bool (*g_ardia_http_auth)(LoginHandler* handler,
+                                 const std::u16string& authority,
+                                 const std::u16string& explanation);
+extern void (*g_ardia_http_auth_gone)(LoginHandler* handler);
 
 extern bool (*g_ardia_device_chooser)(
     content::WebContents* contents,

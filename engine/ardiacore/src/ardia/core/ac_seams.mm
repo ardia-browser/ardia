@@ -31,6 +31,7 @@
 #include "ardia/core/ac_extension_shortcuts.h"
 #include "ardia/core/ac_extension_view.h"
 #include "ardia/core/ac_host_visibility.h"
+#include "ardia/core/ac_http_auth.h"
 #include "ardia/core/ac_installed_bubble.h"
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/core/ac_main_delegate.h"
@@ -185,6 +186,8 @@ void InstallChromeHooks() {
   InstallExtensionInstalledHook();
   InstallActionPopupHook();
   g_ardia_password_bubble = &HandlePasswordBubble;
+  g_ardia_http_auth = &HandleHttpAuth;
+  g_ardia_http_auth_gone = &HttpAuthGone;
   g_ardia_extension_install_prompt = &HostExtensionInstallPrompt;
   g_ardia_device_chooser = &HandleDeviceChooser;
   g_ardia_media_access_request = &AnswerNativeDisplayCapture;

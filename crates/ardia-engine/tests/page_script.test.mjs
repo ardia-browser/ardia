@@ -1741,6 +1741,11 @@ test("the same picture cropped differently is reported again, so the app reads i
   assert.equal(page.themes().length, sent + 1);
   page.resample();
   assert.equal(page.themes().length, sent + 1, "an unchanged crop isn't reported twice");
+  page.settle();
+  hero._style = { ...hero._style, backgroundPosition: "0% 50%" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "background-position-y" }));
+  page.settle();
+  assert.equal(page.themes().length, sent + 2, "a background-position transition ends on its longhand name, and that resamples");
 });
 
 test("a picture whose crop moves in a transition is reported again once the transition ends", () => {

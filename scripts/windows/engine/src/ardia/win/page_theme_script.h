@@ -136,6 +136,8 @@ inline constexpr char kThemeScript[] = R"JS((() => {
     "height",
     "width",
     "background-position",
+    "background-position-x",
+    "background-position-y",
     "background-size",
     "object-position",
   ]);

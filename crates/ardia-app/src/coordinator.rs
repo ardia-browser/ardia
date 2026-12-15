@@ -111,10 +111,6 @@ struct DownloadQuitHold {
 
 static QUIT_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn quit_question_tag(attempt: u64) -> String {
-    format!("quit-question-{attempt}")
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostedWindow {
     pub window: usize,

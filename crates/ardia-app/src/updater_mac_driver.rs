@@ -128,6 +128,23 @@ define_class!(
                         }
                         return reply.call((CHOICE_DISMISS,));
                     }
+                    StagedAnswer::Ask if super::take_install_when_ready() => {
+                        super::note_installing_build(build.clone());
+                        set_pending(Some(PendingUpdate::ready(version.clone())));
+                        note_later(SwitchEvent::Installing {
+                            channel: current_channel(),
+                            version: (!version.is_empty()).then_some(version),
+                        });
+                        super::settle_now();
+                        super::notify_updates();
+                        let reply = SendChoiceReply(reply.copy());
+                        let hold =
+                            crate::update_prewarm::before_install(&build, move |outcome| {
+                                reply.answer_install(outcome);
+                            });
+                        self.ivars().pending_install.replace(Some(hold));
+                        return;
+                    }
                     StagedAnswer::Ask => {
                         crate::update_prewarm::warm_for_prompt(&build);
                         super::record_staged_ready(&build, &version, channel.as_deref());
@@ -196,6 +213,7 @@ define_class!(
         fn update_not_found(&self, error: &NSError, acknowledgement: &block2::Block<dyn Fn()>) {
             *self.ivars().check_cancel.borrow_mut() = None;
             *self.ivars().download_cancel.borrow_mut() = None;
+            super::set_install_when_ready(false);
             if pending_update().is_some_and(|pending| !pending.downloaded) {
                 set_pending(None);
             }
@@ -211,6 +229,7 @@ define_class!(
         fn updater_error(&self, error: &NSError, acknowledgement: &block2::Block<dyn Fn()>) {
             *self.ivars().check_cancel.borrow_mut() = None;
             *self.ivars().download_cancel.borrow_mut() = None;
+            super::set_install_when_ready(false);
             log::warn!("[updater] {}", error.localizedDescription());
             if pending_update().is_some_and(|pending| pending.in_progress()) {
                 set_pending(None);
@@ -312,6 +331,29 @@ define_class!(
                 .clone()
                 .or_else(|| super::staged().and_then(|staged| staged.channel));
             let version = self.active_version();
+            if super::take_install_when_ready() {
+                if let Some(previous) = self.ivars().ready_reply.borrow_mut().take() {
+                    previous.reply.call(CHOICE_DISMISS);
+                }
+                set_pending(Some(PendingUpdate::ready(version.clone())));
+                note_later(SwitchEvent::Installing {
+                    channel: current_channel(),
+                    version: (!version.is_empty()).then_some(version),
+                });
+                super::settle_now();
+                super::notify_updates();
+                let reply = SendChoiceReply(reply.copy());
+                if let Some(build) = build.as_deref() {
+                    super::note_installing_build(build.to_owned());
+                    let hold = crate::update_prewarm::before_install(build, move |outcome| {
+                        reply.answer_install(outcome);
+                    });
+                    self.ivars().pending_install.replace(Some(hold));
+                } else {
+                    reply.call(CHOICE_INSTALL);
+                }
+                return;
+            }
             if let Some(build) = build.as_deref() {
                 crate::update_prewarm::warm_for_prompt(build);
             }
@@ -365,6 +407,7 @@ define_class!(
 
         #[unsafe(method(dismissUpdateInstallation))]
         fn dismiss_installation(&self) {
+            super::set_install_when_ready(false);
             self.ivars().pending_install.clear();
             *self.ivars().ready_reply.borrow_mut() = None;
             *self.ivars().check_cancel.borrow_mut() = None;

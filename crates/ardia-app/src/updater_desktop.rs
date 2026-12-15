@@ -176,6 +176,7 @@ pub fn flush_settings(wait_at_most: Duration) {
 }
 
 pub fn channel_switched(channel: UpdateChannel) {
+    super::set_install_when_ready(false);
     drop_offer_from_another_channel(channel);
     #[cfg(windows)]
     if let Some(coordinator) = attached_coordinator().upgrade() {
@@ -338,11 +339,13 @@ pub(crate) fn deliver(
     match session {
         #[cfg(target_os = "linux")]
         Session::UpToDate { newer_than_latest } => {
+            super::set_install_when_ready(false);
             drop_offer();
             note_desktop_up_to_date(newer_than_latest);
         }
         #[cfg(windows)]
         Session::UpToDate => {
+            super::set_install_when_ready(false);
             drop_offer();
             note_desktop_up_to_date(false);
         }
@@ -380,17 +383,21 @@ pub(crate) fn deliver(
             #[cfg(windows)]
             remember_offer(channel, &ready.offer, true);
             note_desktop_ready(channel, &ready.offer.version);
-            if install_after {
+            let auto_install = super::take_install_when_ready();
+            if install_after || auto_install {
                 install_ready(backend, ready, channel);
             }
         }
-        Session::Failed(failure) => note_desktop_failed(
-            LABELS.0,
-            LABELS.2,
-            LABELS.3,
-            failure.downloading(),
-            failure.describe(),
-        ),
+        Session::Failed(failure) => {
+            super::set_install_when_ready(false);
+            note_desktop_failed(
+                LABELS.0,
+                LABELS.2,
+                LABELS.3,
+                failure.downloading(),
+                failure.describe(),
+            );
+        }
     }
     settle_now();
     notify_updates();
@@ -574,8 +581,14 @@ impl Sparkle {
                 return true;
             }
             if self.backend.busy() {
+                super::set_install_when_ready(true);
                 return true;
             }
+        }
+        #[cfg(windows)]
+        if self.backend.busy() {
+            super::set_install_when_ready(true);
+            return true;
         }
         let channel = current_channel();
         drop_offer_from_another_channel(channel);

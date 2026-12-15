@@ -228,6 +228,19 @@ thread_local! {
     static DROP_FAILURES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static HURRY_UNTIL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     static SKIP_PROBE: RefCell<Option<SkipProbe>> = const { RefCell::new(None) };
+    static INSTALL_WHEN_READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn install_when_ready() -> bool {
+    INSTALL_WHEN_READY.with(std::cell::Cell::get)
+}
+
+pub fn set_install_when_ready(on: bool) {
+    INSTALL_WHEN_READY.with(|flag| flag.set(on));
+}
+
+pub fn take_install_when_ready() -> bool {
+    INSTALL_WHEN_READY.with(|flag| flag.replace(false))
 }
 
 pub const REJECTED_UPDATE_HOLD: Duration = Duration::from_secs(8);
@@ -860,6 +873,7 @@ fn drop_staged(staged: &Staged, latest: Option<String>) {
     }
     #[cfg(target_os = "macos")]
     crate::update_prewarm::reject();
+    set_install_when_ready(false);
     STAGED_ACTION
         .with(|action| *action.borrow_mut() = Some((staged.build.clone(), StagedAction::Drop)));
     set_pending(None);
@@ -883,6 +897,7 @@ pub fn record_staged_ready(build: &str, shown: &str, channel: Option<&str>) {
 
 #[cfg(target_os = "macos")]
 fn clear_staged_for_skip(build: String) {
+    set_install_when_ready(false);
     STAGED.with(|staged| *staged.borrow_mut() = None);
     STAGED_ACTION.with(|action| *action.borrow_mut() = None);
     if !build.is_empty() {
@@ -892,7 +907,7 @@ fn clear_staged_for_skip(build: String) {
 }
 
 #[cfg(target_os = "macos")]
-fn note_installing_build(build: String) {
+pub(crate) fn note_installing_build(build: String) {
     INSTALLING.with(|installing| *installing.borrow_mut() = Some(build));
 }
 
@@ -900,6 +915,7 @@ pub fn staged_skipped_by_user(build: Option<String>) {
     log::info!("[updater] the update was skipped in the updater's window");
     #[cfg(target_os = "macos")]
     crate::update_prewarm::reject();
+    set_install_when_ready(false);
     let staged_build = STAGED.with(|staged| staged.borrow_mut().take().map(|staged| staged.build));
     STAGED_ACTION.with(|action| *action.borrow_mut() = None);
     if let Some(build) = build.or(staged_build) {
@@ -1331,6 +1347,7 @@ impl Updater {
     }
 
     fn cycle_finished(&mut self, failed: bool) {
+        set_install_when_ready(false);
         if !failed {
             DROP_FAILURES.with(|failures| failures.set(0));
             HURRY_UNTIL.with(|until| until.set(None));
@@ -1405,16 +1422,20 @@ impl Updater {
         let Some(pending) = pending_update() else {
             return;
         };
+        ardia_telemetry::counts::count("update_button_clicks");
         if pending.in_progress() {
+            set_install_when_ready(true);
+            log::info!("[updater] will install {} once ready", pending.version);
+            notify_updates();
             return;
         }
-        ardia_telemetry::counts::count("update_button_clicks");
         if self.sparkle.is_none() {
             return log::info!(
                 "[updater] install of {} asked, with no updater here",
                 pending.version
             );
         }
+        set_install_when_ready(!pending.downloaded);
         if self
             .sparkle
             .as_ref()
@@ -1523,6 +1544,7 @@ impl Updater {
         if !switched {
             return;
         }
+        set_install_when_ready(false);
         CHANNEL.with(|current| current.set(channel));
         platform::channel_switched(channel);
         if let Some(sparkle) = &self.sparkle {
@@ -1596,6 +1618,9 @@ impl Updater {
             return;
         }
         let pending = self.switch.pending();
+        if !pending_update().is_some_and(|update| update.in_progress()) {
+            set_install_when_ready(false);
+        }
         self.switch.handle(SwitchEvent::ManualCheck);
         if pending {
             notify_updates();
@@ -1779,6 +1804,7 @@ mod tests {
         ANSWERING.with(|s| *s.borrow_mut() = None);
         DROP_FAILURES.with(|f| f.set(0));
         HURRY_UNTIL.with(|u| u.set(None));
+        set_install_when_ready(false);
         clear_skip_sent(None);
         CHANNEL.with(|s| s.set(NIGHTLY));
         set_pending(None);
@@ -2504,6 +2530,52 @@ mod tests {
             let _: () = msg_send![&*driver, dismissUpdateInstallation];
         }
         assert_eq!(pending_update(), None);
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn clicking_update_while_downloading_arms_auto_install_on_ready() {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, NSObject};
+        use objc2::{AnyThread, DefinedClass, msg_send};
+
+        reset();
+        let _clean = CleanState;
+        NOTED.with(|noted| noted.borrow_mut().clear());
+        CHANNEL.with(|channel| channel.set(STABLE));
+
+        let dummy_standard: Retained<AnyObject> =
+            unsafe { Retained::cast_unchecked(msg_send![NSObject::alloc(), init]) };
+        let driver = driver::QuietDriver::new(dummy_standard);
+
+        *driver.ivars().shown_version.borrow_mut() = Some("0.2.53".into());
+        set_pending(Some(PendingUpdate::downloading("0.2.53", 42, Some(100))));
+        let mut updater = Updater::new(true, false);
+        updater.install_now();
+        assert!(install_when_ready());
+
+        let choice = std::sync::Arc::new(std::sync::atomic::AtomicIsize::new(-1));
+        let chosen = choice.clone();
+        let reply = block2::RcBlock::new(move |answer: isize| {
+            chosen.store(answer, std::sync::atomic::Ordering::SeqCst);
+        });
+        unsafe {
+            let _: () = msg_send![&*driver, showReadyToInstallAndRelaunch: &*reply];
+        }
+        assert!(!install_when_ready());
+        assert!(driver.ivars().ready_reply.borrow().is_none());
+        assert_eq!(
+            choice.load(std::sync::atomic::Ordering::SeqCst),
+            platform::CHOICE_INSTALL
+        );
+        assert_eq!(pending_update(), Some(PendingUpdate::ready("0.2.53")));
+
+        set_install_when_ready(true);
+        unsafe {
+            let _: () = msg_send![&*driver, dismissUpdateInstallation];
+        }
+        assert!(!install_when_ready());
         NOTED.with(|noted| noted.borrow_mut().clear());
     }
 }

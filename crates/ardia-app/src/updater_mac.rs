@@ -468,6 +468,19 @@ impl Sparkle {
         };
         let build = ready.build;
         let reply = ready.reply;
+        let version = self
+            .driver
+            .ivars()
+            .shown_version
+            .borrow()
+            .clone()
+            .or_else(|| pending_update().map(|pending| pending.version))
+            .filter(|version| !version.is_empty());
+        note_later(SwitchEvent::Installing {
+            channel: current_channel(),
+            version,
+        });
+        super::settle_now();
         if !build.is_empty() {
             super::note_installing_build(build.clone());
             let hold = crate::update_prewarm::before_install(&build, move |outcome| {

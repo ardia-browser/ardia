@@ -205,6 +205,12 @@ pub fn staged_answer(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InstallRequest {
+    None,
+    Pending(Option<u64>),
+}
+
 type PendingListener = Box<dyn Fn()>;
 
 thread_local! {
@@ -228,19 +234,51 @@ thread_local! {
     static DROP_FAILURES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static HURRY_UNTIL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     static SKIP_PROBE: RefCell<Option<SkipProbe>> = const { RefCell::new(None) };
-    static INSTALL_WHEN_READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static INSTALL_WHEN_READY: std::cell::Cell<InstallRequest> =
+        const { std::cell::Cell::new(InstallRequest::None) };
 }
 
 pub fn install_when_ready() -> bool {
-    INSTALL_WHEN_READY.with(std::cell::Cell::get)
+    INSTALL_WHEN_READY.with(|flag| flag.get() != InstallRequest::None)
 }
 
 pub fn set_install_when_ready(on: bool) {
-    INSTALL_WHEN_READY.with(|flag| flag.set(on));
+    if on {
+        set_install_when_ready_for(None);
+    } else {
+        clear_install_when_ready();
+    }
+}
+
+pub fn set_install_when_ready_for(session: Option<u64>) {
+    INSTALL_WHEN_READY.with(|flag| flag.set(InstallRequest::Pending(session)));
+}
+
+pub fn clear_install_when_ready() {
+    INSTALL_WHEN_READY.with(|flag| flag.set(InstallRequest::None));
+}
+
+pub fn clear_install_when_ready_for(session: Option<u64>) {
+    INSTALL_WHEN_READY.with(|flag| {
+        if flag.get() == InstallRequest::Pending(session) {
+            flag.set(InstallRequest::None);
+        }
+    });
 }
 
 pub fn take_install_when_ready() -> bool {
-    INSTALL_WHEN_READY.with(|flag| flag.replace(false))
+    take_install_when_ready_for(None)
+}
+
+pub fn take_install_when_ready_for(session: Option<u64>) -> bool {
+    INSTALL_WHEN_READY.with(|flag| {
+        if flag.get() == InstallRequest::Pending(session) {
+            flag.set(InstallRequest::None);
+            true
+        } else {
+            false
+        }
+    })
 }
 
 pub const REJECTED_UPDATE_HOLD: Duration = Duration::from_secs(8);
@@ -1346,8 +1384,8 @@ impl Updater {
         true
     }
 
-    fn cycle_finished(&mut self, failed: bool) {
-        set_install_when_ready(false);
+    fn cycle_finished(&mut self, failed: bool, session: Option<u64>) {
+        clear_install_when_ready_for(session);
         if !failed {
             DROP_FAILURES.with(|failures| failures.set(0));
             HURRY_UNTIL.with(|until| until.set(None));
@@ -1438,7 +1476,11 @@ impl Updater {
         };
         ardia_telemetry::counts::count("update_button_clicks");
         if pending.in_progress() {
-            set_install_when_ready(true);
+            let session = self
+                .sparkle
+                .as_ref()
+                .and_then(platform::Sparkle::current_session);
+            set_install_when_ready_for(session);
             log::info!("[updater] will install {} once ready", pending.version);
             notify_updates();
             return;
@@ -1449,7 +1491,15 @@ impl Updater {
                 pending.version
             );
         }
-        set_install_when_ready(!pending.downloaded);
+        if pending.downloaded {
+            clear_install_when_ready();
+        } else {
+            let session = self
+                .sparkle
+                .as_ref()
+                .and_then(platform::Sparkle::current_session);
+            set_install_when_ready_for(session);
+        }
         if self
             .sparkle
             .as_ref()
@@ -1609,14 +1659,26 @@ impl Updater {
                 "Sparkle can't check the {} channel after the switch yet",
                 channel_name(self.channel())
             );
-            self.switch.handle(SwitchEvent::Finished { failed: true });
+            self.switch.handle(SwitchEvent::Finished {
+                failed: true,
+                session: None,
+            });
         }
     }
 
     fn settle_noted(&mut self) {
         for event in NOTED.with(|noted| std::mem::take(&mut *noted.borrow_mut())) {
-            if let SwitchEvent::Finished { failed } = event {
-                self.cycle_finished(failed);
+            if let SwitchEvent::Finished { failed, session } = event {
+                let stale = session.is_some_and(|id| {
+                    self.sparkle
+                        .as_ref()
+                        .and_then(platform::Sparkle::current_session)
+                        .is_some_and(|current| current != id)
+                });
+                if stale {
+                    continue;
+                }
+                self.cycle_finished(failed, session);
             }
             self.switch.handle(event);
         }
@@ -1787,6 +1849,9 @@ mod platform {
         pub fn session_in_progress(&self) -> bool {
             false
         }
+        pub fn current_session(&self) -> Option<u64> {
+            None
+        }
         pub fn last_check_ms(&self) -> Option<f64> {
             None
         }
@@ -1888,7 +1953,10 @@ mod tests {
 
     #[test]
     fn switch_check_state_machine_resumes_and_retries() {
-        let fin = |failed| E::Finished { failed };
+        let fin = |failed| E::Finished {
+            failed,
+            session: None,
+        };
         let nf = |newer_than_latest| E::NotFound { newer_than_latest };
 
         let mut c = sw([E::Switched(NIGHTLY)]);
@@ -2094,7 +2162,7 @@ mod tests {
         drop_ans();
         stage("143", N2, Some("nightly"));
         set_pending(Some(ready(N2)));
-        up.cycle_finished(false);
+        up.cycle_finished(false, None);
         assert_eq!(staged().map(|s| s.build), Some("143".into()));
         assert!(pending_update().is_some() && !staged_action_waiting() && up.force_next);
 
@@ -2102,7 +2170,7 @@ mod tests {
         let mut up = Updater::new(true, true);
         set_pending(Some(ready(N1)));
         INSTALLING.with(|s| *s.borrow_mut() = Some("142".into()));
-        up.cycle_finished(true);
+        up.cycle_finished(true, None);
         assert!(staged().is_none() && pending_update().is_none());
 
         reset();
@@ -2110,7 +2178,7 @@ mod tests {
         reject_staged_for_test("142");
         for i in 0..9 {
             drop_ans();
-            up.cycle_finished(true);
+            up.cycle_finished(true, None);
             if i == 0 {
                 assert!(rejected_update_outstanding() && staged_action_waiting());
             }
@@ -2249,24 +2317,38 @@ mod tests {
             offer: offer.clone(),
             path: data.path().join("Updates").join("Ardia-Setup-7400.exe"),
         };
-        platform::deliver(&backend, NIGHTLY, Session::Found(offer), false);
+        let session = backend.current_session();
+        platform::deliver(&backend, NIGHTLY, session, Session::Found(offer), false);
         assert_eq!(
             pending_update(),
             Some(PendingUpdate::available("0.2.51 Nightly 4"))
         );
-        platform::deliver(&backend, NIGHTLY, Session::Ready(ready.clone()), false);
+        platform::deliver(
+            &backend,
+            NIGHTLY,
+            session,
+            Session::Ready(ready.clone()),
+            false,
+        );
         assert_eq!(
             pending_update(),
             Some(PendingUpdate::ready("0.2.51 Nightly 4"))
         );
-        platform::deliver(&backend, NIGHTLY, Session::UpToDate, false);
+        platform::deliver(&backend, NIGHTLY, session, Session::UpToDate, false);
         assert_eq!(pending_update(), None);
 
-        platform::deliver(&backend, NIGHTLY, Session::Ready(ready.clone()), false);
+        platform::deliver(
+            &backend,
+            NIGHTLY,
+            session,
+            Session::Ready(ready.clone()),
+            false,
+        );
         CHANNEL.with(|current| current.set(STABLE));
         platform::deliver(
             &backend,
             STABLE,
+            session,
             Session::Failed(crate::windows_updates::Failure::Status(503)),
             false,
         );
@@ -2275,7 +2357,7 @@ mod tests {
             None,
             "a nightly offered before the switch to Stable is gone even when Stable's check fails"
         );
-        platform::deliver(&backend, NIGHTLY, Session::Ready(ready), false);
+        platform::deliver(&backend, NIGHTLY, session, Session::Ready(ready), false);
         assert_eq!(
             pending_update(),
             None,
@@ -2315,7 +2397,13 @@ mod tests {
             path: data.path().join("Updates").join("Ardia-Setup-7500.exe"),
         };
         CHANNEL.with(|current| current.set(NIGHTLY));
-        platform::deliver(&backend, NIGHTLY, Session::Ready(newer), false);
+        platform::deliver(
+            &backend,
+            NIGHTLY,
+            backend.current_session(),
+            Session::Ready(newer),
+            false,
+        );
         let mut check = SwitchCheck::default();
         for event in NOTED.with(|noted| std::mem::take(&mut *noted.borrow_mut())) {
             check.handle(event);
@@ -2484,7 +2572,10 @@ mod tests {
             channel: STABLE,
             version: Some("0.2.53".into()),
         });
-        failed.handle(E::Finished { failed: true });
+        failed.handle(E::Finished {
+            failed: true,
+            session: None,
+        });
         assert_eq!(phase(&failed), Some(P::Failed));
 
         let mut up_to_date = SwitchCheck::default();
@@ -2699,46 +2790,56 @@ mod tests {
         assert_eq!(worker.active_session(), None);
         let (tx1, rx1) = std::sync::mpsc::channel();
         let (done1_tx, done1_rx) = std::sync::mpsc::channel();
+        let (finish1_tx, finish1_rx) = std::sync::mpsc::channel();
         let probe1 = worker.clone();
-        assert!(worker.begin(
-            "updater-session-test-1",
-            "failed",
-            move || {
-                let id = probe1.active_session();
-                tx1.send(id).unwrap();
-                done1_rx.recv().unwrap();
-                1u32
-            },
-            |_, _| {},
-            |_| {},
-        ));
+        let started1 = worker
+            .begin(
+                "updater-session-test-1",
+                "failed",
+                move || {
+                    let id = probe1.active_session();
+                    tx1.send(id).unwrap();
+                    done1_rx.recv().unwrap();
+                    1u32
+                },
+                |_, _| {},
+                move |session, _| {
+                    finish1_tx.send(session).unwrap();
+                },
+            )
+            .expect("session 1 started");
         let session1 = rx1.recv().unwrap().expect("session 1 active");
+        assert_eq!(started1, session1);
         done1_tx.send(()).unwrap();
-        while worker.busy() {
-            std::thread::yield_now();
-        }
+        assert_eq!(finish1_rx.recv().unwrap(), session1);
         assert_eq!(worker.active_session(), None);
+        assert_eq!(worker.current_session(), session1);
         let (tx2, rx2) = std::sync::mpsc::channel();
         let (done2_tx, done2_rx) = std::sync::mpsc::channel();
+        let (finish2_tx, finish2_rx) = std::sync::mpsc::channel();
         let probe2 = worker.clone();
-        assert!(worker.begin(
-            "updater-session-test-2",
-            "failed",
-            move || {
-                let id = probe2.active_session();
-                tx2.send(id).unwrap();
-                done2_rx.recv().unwrap();
-                2u32
-            },
-            |_, _| {},
-            |_| {},
-        ));
+        let started2 = worker
+            .begin(
+                "updater-session-test-2",
+                "failed",
+                move || {
+                    let id = probe2.active_session();
+                    tx2.send(id).unwrap();
+                    done2_rx.recv().unwrap();
+                    2u32
+                },
+                |_, _| {},
+                move |session, _| {
+                    finish2_tx.send(session).unwrap();
+                },
+            )
+            .expect("session 2 started");
         let session2 = rx2.recv().unwrap().expect("session 2 active");
+        assert_eq!(started2, session2);
         assert_ne!(session1, session2);
+        assert_eq!(worker.current_session(), session2);
         done2_tx.send(()).unwrap();
-        while worker.busy() {
-            std::thread::yield_now();
-        }
+        assert_eq!(finish2_rx.recv().unwrap(), session2);
         NOTED.with(|noted| noted.borrow_mut().clear());
     }
 
@@ -2908,7 +3009,7 @@ mod tests {
         });
         assert!(up.state().switch_check.is_none());
         INSTALLING.with(|slot| *slot.borrow_mut() = Some("9100".into()));
-        up.cycle_finished(true);
+        up.cycle_finished(true, None);
         assert_eq!(pending_update(), None);
         assert_eq!(phase(&up.switch), None);
 
@@ -2920,9 +3021,154 @@ mod tests {
         });
         assert_eq!(up.state().switch_check.map(|r| r.phase), Some(P::Ready));
         INSTALLING.with(|slot| *slot.borrow_mut() = Some("9100".into()));
-        up.cycle_finished(true);
+        up.cycle_finished(true, None);
         assert_eq!(pending_update(), Some(PendingUpdate::ready("0.2.54")));
         assert_eq!(phase(&up.switch), Some(P::Ready));
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cancelling_pending_install_answers_sparkle_reply_once_with_skip() {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, NSObject};
+        use objc2::{AnyThread, DefinedClass, msg_send};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+
+        reset();
+        let _clean = CleanState;
+        NOTED.with(|noted| noted.borrow_mut().clear());
+
+        let dummy_standard: Retained<AnyObject> =
+            unsafe { Retained::cast_unchecked(msg_send![NSObject::alloc(), init]) };
+        let driver = driver::QuietDriver::new(dummy_standard);
+
+        let make_reply = || {
+            let choice = Arc::new(AtomicIsize::new(-1));
+            let calls = Arc::new(AtomicUsize::new(0));
+            let c = choice.clone();
+            let n = calls.clone();
+            let block = block2::RcBlock::new(move |answer: isize| {
+                c.store(answer, Ordering::SeqCst);
+                n.fetch_add(1, Ordering::SeqCst);
+            });
+            (choice, calls, block)
+        };
+
+        CHANNEL.with(|channel| channel.set(NIGHTLY));
+        *driver.ivars().shown_build.borrow_mut() = Some("9501".into());
+        *driver.ivars().shown_version.borrow_mut() = Some("0.2.54 Nightly 1".into());
+        *driver.ivars().shown_channel.borrow_mut() = Some("nightly".into());
+        set_pending(Some(PendingUpdate::ready("0.2.54 Nightly 1")));
+
+        let (choice1, calls1, block1) = make_reply();
+        let reply1 = driver::SendChoiceReply(block1);
+        driver
+            .ivars()
+            .pending_install
+            .replace(Some(crate::update_prewarm::hold_for_test(move |outcome| {
+                reply1.answer_install(outcome);
+            })));
+        CHANNEL.with(|channel| channel.set(STABLE));
+        driver.dismiss_for_channel_switch(STABLE);
+        assert_eq!(choice1.load(Ordering::SeqCst), platform::CHOICE_SKIP);
+        assert_eq!(calls1.load(Ordering::SeqCst), 1);
+        assert_eq!(pending_update(), None);
+
+        let (choice2, calls2, block2) = make_reply();
+        let reply2 = driver::SendChoiceReply(block2);
+        driver
+            .ivars()
+            .pending_install
+            .replace(Some(crate::update_prewarm::hold_for_test(move |outcome| {
+                reply2.answer_install(outcome);
+            })));
+        let (ready_choice, ready_calls, ready_block) = make_reply();
+        *driver.ivars().ready_reply.borrow_mut() = Some(driver::ReadyReply {
+            build: "9502".into(),
+            channel: Some("nightly".into()),
+            reply: driver::SendChoiceReply(ready_block),
+        });
+        driver.dismiss_for_channel_switch(STABLE);
+        assert_eq!(choice2.load(Ordering::SeqCst), platform::CHOICE_SKIP);
+        assert_eq!(calls2.load(Ordering::SeqCst), 1);
+        assert_eq!(ready_choice.load(Ordering::SeqCst), platform::CHOICE_SKIP);
+        assert_eq!(ready_calls.load(Ordering::SeqCst), 1);
+
+        let (choice3, calls3, block3) = make_reply();
+        let reply3 = driver::SendChoiceReply(block3);
+        driver
+            .ivars()
+            .pending_install
+            .replace(Some(crate::update_prewarm::hold_for_test(move |outcome| {
+                reply3.answer_install(outcome);
+            })));
+        let (incoming_choice, incoming_calls, incoming_block) = make_reply();
+        unsafe {
+            let _: () = msg_send![&*driver, showReadyToInstallAndRelaunch: &*incoming_block];
+        }
+        assert_eq!(choice3.load(Ordering::SeqCst), platform::CHOICE_SKIP);
+        assert_eq!(calls3.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            incoming_choice.load(Ordering::SeqCst),
+            platform::CHOICE_SKIP
+        );
+        assert_eq!(incoming_calls.load(Ordering::SeqCst), 1);
+
+        let (dismissed_choice, dismissed_calls, dismissed_block) = make_reply();
+        let dismissed_reply = driver::SendChoiceReply(dismissed_block);
+        driver
+            .ivars()
+            .pending_install
+            .replace(Some(crate::update_prewarm::hold_for_test(move |outcome| {
+                dismissed_reply.answer_install(outcome);
+            })));
+        unsafe {
+            let _: () = msg_send![&*driver, dismissUpdateInstallation];
+        }
+        assert_eq!(dismissed_choice.load(Ordering::SeqCst), -1);
+        assert_eq!(dismissed_calls.load(Ordering::SeqCst), 0);
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[test]
+    fn stale_session_completion_preserves_newer_sessions_install_request() {
+        reset();
+        let _clean = CleanState;
+        NOTED.with(|noted| noted.borrow_mut().clear());
+        CHANNEL.with(|channel| channel.set(STABLE));
+
+        set_install_when_ready_for(Some(2));
+        clear_install_when_ready_for(Some(1));
+        assert!(install_when_ready());
+        clear_install_when_ready_for(None);
+        assert!(install_when_ready());
+        assert!(!take_install_when_ready_for(Some(1)));
+        assert!(install_when_ready());
+
+        let mut up = Updater::new(true, true);
+        note_later(E::Finished {
+            failed: false,
+            session: Some(1),
+        });
+        note_later(E::Finished {
+            failed: true,
+            session: Some(1),
+        });
+        up.settle_noted();
+        assert!(install_when_ready());
+
+        assert!(take_install_when_ready_for(Some(2)));
+        assert!(!install_when_ready());
+
+        set_install_when_ready_for(Some(2));
+        note_later(E::Finished {
+            failed: false,
+            session: Some(2),
+        });
+        up.settle_noted();
+        assert!(!install_when_ready());
         NOTED.with(|noted| noted.borrow_mut().clear());
     }
 }

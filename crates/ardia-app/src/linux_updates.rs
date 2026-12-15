@@ -720,6 +720,10 @@ impl Backend {
         self.worker.active_session()
     }
 
+    pub fn current_session(&self) -> u64 {
+        self.worker.current_session()
+    }
+
     pub fn ready(&self, channel: UpdateChannel) -> Option<Ready> {
         self.worker.ready(channel)
     }
@@ -759,7 +763,9 @@ impl Backend {
         fetch_package: bool,
         finish: impl FnOnce(Install, Session) + Send + 'static,
     ) -> bool {
-        self.begin_with_progress(channel, installed, fetch_package, |_, _, _| {}, finish)
+        let done = move |_, install, session| finish(install, session);
+        self.begin_with_progress(channel, installed, fetch_package, |_, _, _| {}, done)
+            .is_some()
     }
 
     pub fn begin_with_progress(
@@ -768,8 +774,8 @@ impl Backend {
         installed: String,
         fetch_package: bool,
         mut progress: impl FnMut(&Offer, u64, u64) + Send + 'static,
-        finish: impl FnOnce(Install, Session) + Send + 'static,
-    ) -> bool {
+        finish: impl FnOnce(u64, Install, Session) + Send + 'static,
+    ) -> Option<u64> {
         let me = self.clone();
         self.worker.begin(
             "linux-update",
@@ -791,15 +797,13 @@ impl Backend {
                 Session::Ready(ready) => *slot = Some((channel, ready.clone())),
                 Session::UpToDate { .. } => *slot = None,
                 Session::Found(offer) => {
-                    if slot.as_ref().is_some_and(|(from, ready)| {
+                    slot.take_if(|(from, ready)| {
                         *from != channel || ready.offer.version != offer.version
-                    }) {
-                        *slot = None;
-                    }
+                    });
                 }
                 Session::Failed(_) => {}
             },
-            move |(install, session)| finish(install, session),
+            move |session_id, (install, session)| finish(session_id, install, session),
         )
     }
 

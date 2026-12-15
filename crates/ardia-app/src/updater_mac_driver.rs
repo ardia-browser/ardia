@@ -12,7 +12,7 @@ use super::{
     pending_update, set_pending,
 };
 
-pub(crate) struct SendChoiceReply(block2::RcBlock<dyn Fn(isize)>);
+pub(crate) struct SendChoiceReply(pub(crate) block2::RcBlock<dyn Fn(isize)>);
 
 unsafe impl Send for SendChoiceReply {}
 
@@ -100,7 +100,7 @@ define_class!(
                 if user.as_bool() {
                     note_later(SwitchEvent::Switched(current_channel()));
                 }
-                self.ivars().pending_install.clear();
+                self.ivars().pending_install.reject();
                 crate::update_prewarm::reject();
                 return skip_keeping_skips(reply);
             }
@@ -115,7 +115,7 @@ define_class!(
             if stage == STAGE_INSTALLING {
                 match answer_for_staged(&build, &version, channel.as_deref(), user.as_bool()) {
                     StagedAnswer::Skip => {
-                        self.ivars().pending_install.clear();
+                        self.ivars().pending_install.reject();
                         crate::update_prewarm::reject();
                         return skip_keeping_skips(reply);
                     }
@@ -249,7 +249,10 @@ define_class!(
             if super::staged().is_none() {
                 note_later(SwitchEvent::RetireReady);
             }
-            note_later(SwitchEvent::Finished { failed: true });
+            note_later(SwitchEvent::Finished {
+                failed: true,
+                session: None,
+            });
             super::settle_now();
             super::notify_updates();
             acknowledgement.call(());
@@ -362,7 +365,7 @@ define_class!(
                 if let Some(previous) = self.ivars().ready_reply.borrow_mut().take() {
                     previous.reply.call(CHOICE_DISMISS);
                 }
-                self.ivars().pending_install.clear();
+                self.ivars().pending_install.reject();
                 crate::update_prewarm::reject();
                 super::clear_staged_for_skip(build.unwrap_or_default());
                 skip_keeping_skips(reply);
@@ -539,10 +542,11 @@ impl QuietDriver {
     }
 
     pub(crate) fn dismiss_for_channel_switch(&self, next_channel: super::UpdateChannel) {
-        if let Some(ready) = self.ivars().ready_reply.borrow_mut().take() {
+        let ready = self.ivars().ready_reply.borrow_mut().take();
+        if let Some(ready) = ready {
             if !super::on_channel(ready.channel.as_deref(), next_channel) {
                 self.ivars().superseded.set(true);
-                self.ivars().pending_install.clear();
+                self.ivars().pending_install.reject();
                 crate::update_prewarm::reject();
                 super::clear_staged_for_skip(ready.build);
                 ready.reply.skip_keeping_skips();
@@ -553,7 +557,7 @@ impl QuietDriver {
         }
         if !self.active_on_channel(next_channel) {
             self.ivars().superseded.set(true);
-            self.ivars().pending_install.clear();
+            self.ivars().pending_install.reject();
             crate::update_prewarm::reject();
             if pending_update().is_some() {
                 set_pending(None);

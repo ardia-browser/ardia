@@ -316,7 +316,10 @@ define_class!(
             let failed = error.is_some_and(|error| {
                 !(error.domain().to_string() == "SUSparkleErrorDomain" && error.code() == 1001)
             });
-            note_later(SwitchEvent::Finished { failed });
+            note_later(SwitchEvent::Finished {
+                failed,
+                session: None,
+            });
             super::settle_now();
             super::notify_updates();
         }
@@ -421,6 +424,10 @@ impl Sparkle {
     pub fn session_in_progress(&self) -> bool {
         let on: Bool = unsafe { msg_send![&*self.updater, sessionInProgress] };
         on.as_bool()
+    }
+
+    pub fn current_session(&self) -> Option<u64> {
+        None
     }
 
     pub fn last_check_ms(&self) -> Option<f64> {

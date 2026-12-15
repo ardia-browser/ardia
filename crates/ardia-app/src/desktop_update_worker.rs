@@ -143,6 +143,10 @@ impl<R, I> UpdateWorker<R, I> {
         state.running.then_some(state.session)
     }
 
+    pub(crate) fn current_session(&self) -> u64 {
+        self.0.lock().session
+    }
+
     pub(crate) fn ready(&self, channel: UpdateChannel) -> Option<R>
     where
         R: Clone,
@@ -167,6 +171,7 @@ impl<R, I> UpdateWorker<R, I> {
         &self.0
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn start(
         &self,
         thread: &'static str,
@@ -177,20 +182,37 @@ impl<R, I> UpdateWorker<R, I> {
         R: Send + 'static,
         I: Send + 'static,
     {
-        {
+        self.start_session(thread, failure, move |_| run())
+            .is_some()
+    }
+
+    pub(crate) fn start_session(
+        &self,
+        thread: &'static str,
+        failure: &'static str,
+        run: impl FnOnce(u64) + Send + 'static,
+    ) -> Option<u64>
+    where
+        R: Send + 'static,
+        I: Send + 'static,
+    {
+        let session = {
             let mut state = self.0.lock();
             if state.running {
-                return false;
+                return None;
             }
             state.running = true;
             state.session = state.session.wrapping_add(1);
-        }
-        if let Err(problem) = crate::counted::thread_under(thread, crate::counted::token(), run) {
+            state.session
+        };
+        if let Err(problem) =
+            crate::counted::thread_under(thread, crate::counted::token(), move || run(session))
+        {
             log::warn!("[updater] {failure}: {problem}");
             self.0.lock().running = false;
-            return false;
+            return None;
         }
-        true
+        Some(session)
     }
 
     pub(crate) fn begin<V>(
@@ -199,22 +221,22 @@ impl<R, I> UpdateWorker<R, I> {
         failure: &'static str,
         run: impl FnOnce() -> V + Send + 'static,
         update: impl FnOnce(&V, &mut Option<(UpdateChannel, R)>) + Send + 'static,
-        finish: impl FnOnce(V) + Send + 'static,
-    ) -> bool
+        finish: impl FnOnce(u64, V) + Send + 'static,
+    ) -> Option<u64>
     where
         R: Send + 'static,
         I: Send + 'static,
         V: Send + 'static,
     {
         let worker = self.clone();
-        self.start(thread, failure, move || {
+        self.start_session(thread, failure, move |session| {
             let value = run();
             {
                 let mut state = worker.0.lock();
                 state.running = false;
                 update(&value, &mut state.ready);
             }
-            finish(value);
+            finish(session, value);
         })
     }
 }

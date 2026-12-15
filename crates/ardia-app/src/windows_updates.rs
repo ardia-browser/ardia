@@ -771,10 +771,8 @@ pub fn download_with_progress(
     let path = installer_path(folder, offer);
     if matches_offer(&path, offer) {
         prune_installers(folder, &path);
-        return Ok(Ready {
-            offer: offer.clone(),
-            path,
-        });
+        let offer = offer.clone();
+        return Ok(Ready { offer, path });
     }
     let stem = format!("{INSTALLER_PREFIX}{}-", offer.build);
     prune_entries(folder, None, false, |name| {
@@ -792,10 +790,8 @@ pub fn download_with_progress(
     );
     download_signed(transport, &asset, &partial, &path, progress)?;
     prune_installers(folder, &path);
-    Ok(Ready {
-        offer: offer.clone(),
-        path,
-    })
+    let offer = offer.clone();
+    Ok(Ready { offer, path })
 }
 
 pub fn fetch_signed_file(
@@ -968,6 +964,10 @@ impl Backend {
         self.worker.active_session()
     }
 
+    pub fn current_session(&self) -> u64 {
+        self.worker.current_session()
+    }
+
     pub fn ready(&self, channel: UpdateChannel) -> Option<Ready> {
         self.worker.ready(channel)
     }
@@ -987,7 +987,9 @@ impl Backend {
         fetch_installer: bool,
         finish: impl FnOnce(Session) + Send + 'static,
     ) -> bool {
-        self.begin_with_progress(channel, fetch_installer, |_, _, _| {}, finish)
+        let done = move |_, session| finish(session);
+        self.begin_with_progress(channel, fetch_installer, |_, _, _| {}, done)
+            .is_some()
     }
 
     pub fn begin_with_progress(
@@ -995,8 +997,8 @@ impl Backend {
         channel: UpdateChannel,
         fetch_installer: bool,
         mut progress: impl FnMut(&Offer, u64, u64) + Send + 'static,
-        finish: impl FnOnce(Session) + Send + 'static,
-    ) -> bool {
+        finish: impl FnOnce(u64, Session) + Send + 'static,
+    ) -> Option<u64> {
         let me = self.clone();
         self.worker.begin(
             "windows-update",
@@ -1016,11 +1018,9 @@ impl Backend {
                 Session::Ready(ready) => *slot = Some((channel, ready.clone())),
                 Session::UpToDate => *slot = None,
                 Session::Found(offer) => {
-                    if slot.as_ref().is_some_and(|(from, ready)| {
+                    slot.take_if(|(from, ready)| {
                         *from != channel || ready.offer.build != offer.build
-                    }) {
-                        *slot = None;
-                    }
+                    });
                 }
                 Session::Failed(_) => {}
             },

@@ -76,8 +76,15 @@ pub enum SwitchEvent {
     },
     Finished {
         failed: bool,
+        session: Option<u64>,
     },
     ManualCheck,
+}
+
+impl SwitchEvent {
+    pub fn finished(failed: bool, session: Option<u64>) -> Self {
+        Self::Finished { failed, session }
+    }
 }
 
 impl SwitchCheck {
@@ -193,7 +200,7 @@ impl SwitchCheck {
                     });
                 }
             }
-            SwitchEvent::Finished { failed } => {
+            SwitchEvent::Finished { failed, .. } => {
                 if matches!(
                     self.phase,
                     Some(
@@ -420,18 +427,18 @@ pub(crate) fn desktop_progress_reporter(
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) fn note_desktop_up_to_date(newer_than_latest: bool) {
+pub(crate) fn note_desktop_up_to_date(newer_than_latest: bool, session: u64) {
     crate::updater::note_later(SwitchEvent::NotFound { newer_than_latest });
-    crate::updater::note_later(SwitchEvent::Finished { failed: false });
+    crate::updater::note_later(SwitchEvent::finished(false, Some(session)));
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) fn note_desktop_ready(channel: UpdateChannel, version: &str) {
+pub(crate) fn note_desktop_ready(channel: UpdateChannel, version: &str, session: u64) {
     crate::updater::note_later(SwitchEvent::Ready {
         channel,
         version: Some(crate::updater::display_version(version)),
     });
-    crate::updater::note_later(SwitchEvent::Finished { failed: false });
+    crate::updater::note_later(SwitchEvent::finished(false, Some(session)));
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -448,6 +455,7 @@ pub(crate) fn note_desktop_failed(
     check_count: &'static str,
     downloading: bool,
     description: String,
+    session: u64,
 ) {
     ardia_telemetry::counts::count(if downloading {
         download_count
@@ -458,5 +466,5 @@ pub(crate) fn note_desktop_failed(
     if crate::updater::pending_update().is_some_and(|pending| pending.in_progress()) {
         crate::updater::set_pending(None);
     }
-    crate::updater::note_later(SwitchEvent::Finished { failed: true });
+    crate::updater::note_later(SwitchEvent::finished(true, Some(session)));
 }

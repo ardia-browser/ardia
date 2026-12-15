@@ -328,10 +328,14 @@ fn remember_offer(
 pub(crate) fn deliver(
     backend: &Backend,
     channel: UpdateChannel,
+    session_id: u64,
     #[cfg(target_os = "linux")] install: Install,
     session: Session,
     install_after: bool,
 ) {
+    if session_id != backend.current_session() {
+        return;
+    }
     let current = current_channel();
     drop_offer_from_another_channel(current);
     if channel != current {
@@ -340,21 +344,21 @@ pub(crate) fn deliver(
             super::channel_name(channel),
             super::channel_name(current)
         );
-        note_later(SwitchEvent::Finished { failed: false });
+        note_later(SwitchEvent::finished(false, Some(session_id)));
         return settle_now();
     }
     match session {
         #[cfg(target_os = "linux")]
         Session::UpToDate { newer_than_latest } => {
-            super::set_install_when_ready(false);
+            super::clear_install_when_ready_for(Some(session_id));
             drop_offer();
-            note_desktop_up_to_date(newer_than_latest);
+            note_desktop_up_to_date(newer_than_latest, session_id);
         }
         #[cfg(windows)]
         Session::UpToDate => {
-            super::set_install_when_ready(false);
+            super::clear_install_when_ready_for(Some(session_id));
             drop_offer();
-            note_desktop_up_to_date(false);
+            note_desktop_up_to_date(false, session_id);
         }
         Session::Found(offer) => {
             #[cfg(target_os = "linux")]
@@ -369,7 +373,7 @@ pub(crate) fn deliver(
             remember_offer(channel, install.clone(), &offer, downloaded);
             #[cfg(windows)]
             remember_offer(channel, &offer, downloaded);
-            note_later(SwitchEvent::Finished { failed: false });
+            note_later(SwitchEvent::finished(false, Some(session_id)));
             #[cfg(target_os = "linux")]
             if install_after {
                 kind::show_offer(&install, &offer);
@@ -389,19 +393,20 @@ pub(crate) fn deliver(
             remember_offer(channel, install, &ready.offer, true);
             #[cfg(windows)]
             remember_offer(channel, &ready.offer, true);
-            note_desktop_ready(channel, &ready.offer.version);
-            if install_after || super::take_install_when_ready() {
+            note_desktop_ready(channel, &ready.offer.version, session_id);
+            if super::take_install_when_ready_for(Some(session_id)) || install_after {
                 install_ready(backend, ready, channel);
             }
         }
         Session::Failed(failure) => {
-            super::set_install_when_ready(false);
+            super::clear_install_when_ready_for(Some(session_id));
             note_desktop_failed(
                 LABELS.0,
                 LABELS.2,
                 LABELS.3,
                 failure.downloading(),
                 failure.describe(),
+                session_id,
             );
         }
     }
@@ -483,17 +488,11 @@ pub fn held_for_quit(
 fn finish_check(
     coordinator: &Weak<AppCoordinator>,
     backend: Backend,
-    channel: UpdateChannel,
-    #[cfg(target_os = "linux")] install: Install,
-    session: Session,
-    install_after: bool,
+    run: impl FnOnce(&Backend) + Send + 'static,
 ) {
     later_on(coordinator, Duration::ZERO, move || {
         set_default_integer(LAST_CHECK_MS_KEY, now_secs().saturating_mul(1000));
-        #[cfg(target_os = "linux")]
-        deliver(&backend, channel, install, session, install_after);
-        #[cfg(windows)]
-        deliver(&backend, channel, session, install_after);
+        run(&backend);
     });
 }
 
@@ -549,6 +548,10 @@ impl Sparkle {
         self.backend.busy()
     }
 
+    pub fn current_session(&self) -> Option<u64> {
+        Some(self.backend.current_session())
+    }
+
     pub fn last_check_ms(&self) -> Option<f64> {
         default_string(LAST_CHECK_MS_KEY).and_then(|ms| ms.parse().ok())
     }
@@ -589,10 +592,11 @@ impl Sparkle {
             kind::quit_to_relaunch();
             return true;
         }
-        if self.backend.busy() {
-            super::set_install_when_ready(true);
+        if let Some(session) = self.backend.active_session() {
+            super::set_install_when_ready_for(Some(session));
             return true;
         }
+        super::clear_install_when_ready();
         let channel = current_channel();
         drop_offer_from_another_channel(channel);
         if let Some(ready) = self.backend.ready(channel) {
@@ -603,55 +607,53 @@ impl Sparkle {
         if kind::show_found_steps(channel) {
             return true;
         }
-        self.begin(true, true);
+        if let Some(session) = self.begin(true, true) {
+            super::set_install_when_ready_for(Some(session));
+        }
         true
     }
 
-    fn begin(&self, fetch_package: bool, install_after: bool) {
+    fn begin(&self, fetch_package: bool, install_after: bool) -> Option<u64> {
         #[cfg(target_os = "linux")]
         if kind::installed_awaiting_relaunch() {
             log::info!("[updater] an installed update waits for Ardia to relaunch");
-            note_later(SwitchEvent::Finished { failed: false });
-            return;
+            note_later(SwitchEvent::finished(false, None));
+            return None;
         }
         let (backend, probe) = (self.backend.clone(), self.backend.clone());
         let coordinator = attached_coordinator();
         let channel = current_channel();
         let mut report =
             desktop_progress_reporter(coordinator.clone(), channel, move || probe.active_session());
-        let on_progress = move |offer: &updates::Offer, got, total| {
-            report(&offer.version, got, total);
-        };
+        let on_progress = move |o: &updates::Offer, got, total| report(&o.version, got, total);
         #[cfg(target_os = "linux")]
         let started = self.backend.begin_with_progress(
             channel,
             crate::cli::current_app_version(),
             fetch_package,
             on_progress,
-            move |install, session| {
-                finish_check(
-                    &coordinator,
-                    backend,
-                    channel,
-                    install,
-                    session,
-                    install_after,
-                )
+            move |id, install, s| {
+                finish_check(&coordinator, backend, move |b| {
+                    deliver(b, channel, id, install, s, install_after)
+                })
             },
         );
         #[cfg(windows)]
         let started =
             self.backend
-                .begin_with_progress(channel, fetch_package, on_progress, move |session| {
-                    finish_check(&coordinator, backend, channel, session, install_after)
+                .begin_with_progress(channel, fetch_package, on_progress, move |id, s| {
+                    finish_check(&coordinator, backend, move |b| {
+                        deliver(b, channel, id, s, install_after)
+                    })
                 });
-        if started {
+        if started.is_some() {
             ardia_telemetry::counts::count(LABELS.4);
         } else if self.backend.busy() {
             log::info!("[updater] a {} update check is already running", LABELS.0);
         } else {
-            note_later(SwitchEvent::Finished { failed: true });
+            note_later(SwitchEvent::finished(true, None));
         }
+        started
     }
 }
 
@@ -1011,6 +1013,89 @@ mod tests {
         );
         *RELAUNCH.lock() = None;
         ATTACHED.with(|attached| *attached.borrow_mut() = None);
+        set_pending(None);
+    }
+
+    #[test]
+    fn obsolete_session_deliver_does_not_clear_newer_sessions_install_request_or_pending() {
+        let _serial = RELAUNCH_TESTS.lock();
+        let lib = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let backend = backend_in(lib.path(), downloads.path());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let started = backend.begin_with_progress(
+            UpdateChannel::Stable,
+            "0.2.51".to_owned(),
+            false,
+            |_, _, _| {},
+            move |session, _, _| {
+                let _ = done_tx.send(session);
+            },
+        );
+        let session_a = started.expect("session A started");
+        assert_eq!(done_rx.recv().unwrap(), session_a);
+        let (done_b_tx, done_b_rx) = std::sync::mpsc::channel();
+        let session_b = backend
+            .begin_with_progress(
+                UpdateChannel::Stable,
+                "0.2.51".to_owned(),
+                false,
+                |_, _, _| {},
+                move |session, _, _| {
+                    let _ = done_b_tx.send(session);
+                },
+            )
+            .expect("session B started");
+        assert_eq!(done_b_rx.recv().unwrap(), session_b);
+        assert_ne!(session_a, session_b);
+        assert_eq!(backend.current_session(), session_b);
+
+        let install = Install {
+            kind: InstallKind::Managed,
+            manager: PackageManager::Rpm,
+            repositories: RpmRepositories::NONE,
+        };
+        let offer = updates::Offer {
+            version: "0.2.99".to_owned(),
+            manifest: Vec::new(),
+            signature: Vec::new(),
+            package: None,
+        };
+        let downloading = ardia_ui::host::PendingUpdate::downloading("0.2.100", 50, Some(100));
+        set_pending(Some(downloading.clone()));
+        super::super::set_install_when_ready_for(Some(session_b));
+
+        deliver(
+            &backend,
+            current_channel(),
+            session_a,
+            install.clone(),
+            Session::Found(offer),
+            false,
+        );
+        deliver(
+            &backend,
+            current_channel(),
+            session_a,
+            install.clone(),
+            Session::UpToDate {
+                newer_than_latest: false,
+            },
+            false,
+        );
+        deliver(
+            &backend,
+            current_channel(),
+            session_a,
+            install,
+            Session::Failed(updates::Failure::Status(503)),
+            false,
+        );
+        assert_eq!(super::super::pending_update(), Some(downloading));
+        assert!(super::super::install_when_ready());
+        assert!(super::super::take_install_when_ready_for(Some(session_b)));
+
+        super::super::clear_install_when_ready();
         set_pending(None);
     }
 }

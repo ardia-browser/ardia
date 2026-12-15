@@ -98,6 +98,8 @@
   "appearance.adaptiveDarkMode": ["dark websites", "dark pages", "force dark", "dark reader", "night mode", "darken websites"],
   "appearance.interfaceStyle": ["liquid glass", "glass", "classic", "flat", "translucent", "transparency", "glow", "frosted"],
   "appearance.glassTint": ["liquid glass", "tint", "strength", "intensity", "colour", "color", "glossy", "tint amount", "profile colour", "theme", "tint glass with the profile colour"],
+  "appearance.transparentWindow": ["transparent window", "transparency", "translucent", "opacity", "see-through", "wallpaper", "desktop", "compositor", "blur", "linux", "wayland"],
+  "appearance.windowTransparency": ["transparent window", "transparency", "opacity", "see-through", "wallpaper", "desktop", "compositor", "blur", "slider", "percent", "linux", "wayland"],
   "appearance.elementOutlines": ["outline", "outlines", "border", "borders", "edge", "stroke", "ring", "flat", "arc", "pinned tiles", "top apps", "address field", "clean"],
   "appearance.extendWebsiteColor": ["theme color", "tint", "colour"],
   "appearance.selectedTabGlow": ["glow", "shadow", "halo", "highlight", "selected tab", "active tab"],

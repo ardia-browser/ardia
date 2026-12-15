@@ -1455,6 +1455,9 @@ impl OnboardingWindowView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         self.backdrop
+            .set_window_transparency(self.look.window_transparency);
+        crate::window::apply_chrome_background(window, self.look.window_translucent());
+        self.backdrop
             .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         self.backdrop.fit(&self.look, window);
         let now = crate::sidebar::motion_clock::now();

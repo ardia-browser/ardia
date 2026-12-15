@@ -107,20 +107,23 @@ pub fn open_browser_window(
         ardia_theme::layout::lights::center(inset, state.settings.compact_toolbar),
     );
     let bounds = window::frame_bounds(browser.frame.as_ref(), window::DEFAULT_SIZE, cx);
-    let mut options = window::window_options(window::WindowSpec {
-        bounds,
-        class: window::WindowClass::Main,
-        title: "Ardia",
-        lights,
-        min: size(
-            px(ardia_theme::layout::MIN_WINDOW_WIDTH),
-            px(window::MIN_HEIGHT),
-        ),
-        background: target.background,
-        host_window: target.host_window,
-        resizable: true,
-        deep_color: false,
-    });
+    let mut options = window::window_options_for_transparent_chrome(
+        window::WindowSpec {
+            bounds,
+            class: window::WindowClass::Main,
+            title: "Ardia",
+            lights,
+            min: size(
+                px(ardia_theme::layout::MIN_WINDOW_WIDTH),
+                px(window::MIN_HEIGHT),
+            ),
+            background: target.background,
+            host_window: target.host_window,
+            resizable: true,
+            deep_color: false,
+        },
+        window::transparent_window_enabled(&state.settings),
+    );
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         state.settings.window_buttons,
     ));
@@ -185,22 +188,25 @@ pub fn open_little_ardia_window(
         ardia_telemetry::counts::count("little_ardia_fits_below_saved_size");
     }
     let bounds = window::frame_bounds(little.frame.as_ref(), size_points, cx);
-    let mut options = window::window_options(window::WindowSpec {
-        bounds,
-        class: window::WindowClass::Little,
-        title: little_ardia::WINDOW_TITLE,
-        lights: primitives::theme_bridge::traffic_light_origin(
-            ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
-        ),
-        min: size(
-            px(ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE[0]),
-            px(ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE[1]),
-        ),
-        background: target.background,
-        host_window: target.host_window,
-        resizable: true,
-        deep_color: false,
-    });
+    let mut options = window::window_options_for_transparent_chrome(
+        window::WindowSpec {
+            bounds,
+            class: window::WindowClass::Little,
+            title: little_ardia::WINDOW_TITLE,
+            lights: primitives::theme_bridge::traffic_light_origin(
+                ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
+            ),
+            min: size(
+                px(ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE[0]),
+                px(ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE[1]),
+            ),
+            background: target.background,
+            host_window: target.host_window,
+            resizable: true,
+            deep_color: false,
+        },
+        window::transparent_window_enabled(&state.settings),
+    );
     options.kind = window::little_ardia_kind(host.opens_as_child_popup(&target.window_id), cx);
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         state.settings.window_buttons,
@@ -310,6 +316,9 @@ pub fn open_settings_window_with_focus(
         true,
         cx,
     );
+    options.window_background = window::chrome_background_for(window::transparent_window_enabled(
+        &host.store().snapshot().settings,
+    ));
     options.show = show;
     options.focus = focus;
     options.kind = window::floating_kind_on(crate::platform::current(cx));
@@ -389,6 +398,9 @@ fn open_import(
         false,
         cx,
     );
+    options.window_background = window::chrome_background_for(window::transparent_window_enabled(
+        &host.store().snapshot().settings,
+    ));
     options.show = show;
     options.kind = window::floating_kind_on(crate::platform::current(cx));
     let handle = cx.open_window(options, move |window, cx| {
@@ -437,6 +449,9 @@ fn open_setup(
         cx,
     );
     options.focus = focus;
+    options.window_background = window::chrome_background_for(window::transparent_window_enabled(
+        &host.store().snapshot().settings,
+    ));
     if let Some(browser) = onboarding::intro_window::browser_frame(host.as_ref(), cx) {
         options.window_bounds = Some(gpui::WindowBounds::Windowed(browser.bounds));
         options.display_id = Some(browser.display);

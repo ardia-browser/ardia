@@ -391,6 +391,107 @@ fn an_inactive_browser_window_keeps_its_opaque_backdrop(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_transparent_window_preserves_alpha_and_follows_the_transparency_slider(
+    cx: &mut TestAppContext,
+) {
+    if !crate::window::transparent_window_supported() {
+        return;
+    }
+    let browser = Browser::open_with(cx, |host| {
+        appearance(host, "dark");
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("transparentWindow", true)
+                .set("windowTransparency", 0.0),
+            from_sync: false,
+        });
+    });
+    let first = painted(browser.handle, cx, browser_driver);
+    let backdrop = first.backdrop.expect("a fallback backdrop");
+    assert!(backdrop.translucent());
+    assert_eq!(backdrop.material().a, 0.0);
+    let size = frame_size(&first);
+    let image = first.image.as_ref().expect("a raster image");
+    let bytes = image.as_bytes(0).expect("one frame");
+    assert!(bytes.chunks(4).all(|pixel| pixel[3] < 255 && pixel[3] > 0));
+    let at = [size[0] / 2.0, size[1] / 2.0];
+    let shown = pixel(image, at, size);
+    let wanted = backdrop.color_at(at, size);
+    assert!(
+        (shown.a - wanted.a).abs() < 0.03,
+        "the raster keeps the backdrop's alpha: {shown:?} against {wanted:?}"
+    );
+    assert!(
+        shown.a < 0.9 && shown.a > 0.2,
+        "the dark theme's own alpha shows through: {shown:?}"
+    );
+    browser
+        .handle
+        .update(cx, |_, window, _| {
+            assert_eq!(
+                window.background_appearance(),
+                WindowBackgroundAppearance::Blurred
+            );
+        })
+        .expect("the window is open");
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("windowTransparency", 0.5),
+            from_sync: false,
+        },
+    );
+    let half = painted(browser.handle, cx, browser_driver);
+    let half_image = half.image.as_ref().expect("a raster image");
+    let half_size = frame_size(&half);
+    let half_shown = pixel(
+        half_image,
+        [half_size[0] / 2.0, half_size[1] / 2.0],
+        half_size,
+    );
+    assert!(
+        (half_shown.a - shown.a * 0.5).abs() < 0.04,
+        "50% transparency halves the backdrop's alpha: {} against {}",
+        half_shown.a,
+        shown.a
+    );
+    let card = browser.view(cx, |view| view.look().p.card.a);
+    assert!(
+        (card - 0.25).abs() < 0.03,
+        "the chrome card also follows the slider: {card}"
+    );
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("transparentWindow", false),
+            from_sync: false,
+        },
+    );
+    let off = painted(browser.handle, cx, browser_driver);
+    let off_backdrop = off.backdrop.expect("a fallback backdrop");
+    assert!(!off_backdrop.translucent());
+    let off_image = off.image.as_ref().expect("a raster image");
+    assert!(
+        off_image
+            .as_bytes(0)
+            .expect("one frame")
+            .chunks(4)
+            .all(|pixel| pixel[3] == 255)
+    );
+    browser
+        .handle
+        .update(cx, |_, window, _| {
+            assert_eq!(
+                window.background_appearance(),
+                WindowBackgroundAppearance::Opaque
+            );
+        })
+        .expect("the window is open");
+}
+
+#[gpui::test]
 fn a_browser_window_with_native_materials_paints_no_fallback(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| green_space(host, "dark"));
     browser.visual(cx).set_composites_visual_effects(true);

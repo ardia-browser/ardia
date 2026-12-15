@@ -39,6 +39,31 @@ pub const fn chrome_background_for(platform: Platform) -> WindowBackgroundAppear
     }
 }
 
+pub const fn transparent_window_supported_for(platform: Platform) -> bool {
+    PlatformProfile::for_os(platform)
+        .capabilities
+        .transparent_window()
+}
+
+pub const fn transparent_window_supported() -> bool {
+    transparent_window_supported_for(Platform::current())
+}
+
+pub const fn chrome_background_for_transparent(
+    platform: Platform,
+    transparent_window: bool,
+) -> WindowBackgroundAppearance {
+    if transparent_window && transparent_window_supported_for(platform) {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        chrome_background_for(platform)
+    }
+}
+
+pub const fn transparent_chrome_background(transparent_window: bool) -> WindowBackgroundAppearance {
+    chrome_background_for_transparent(Platform::current(), transparent_window)
+}
+
 pub const fn floating_kind_for(platform: Platform) -> WindowKind {
     match PlatformProfile::for_os(platform).chrome.floating_kind {
         FloatingWindowKind::Floating => WindowKind::Floating,

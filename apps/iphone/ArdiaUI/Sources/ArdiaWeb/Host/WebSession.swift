@@ -363,19 +363,25 @@ public final class WebSession {
     }
   }
 
-  func admitsPopup(from opener: WebTab) -> Bool {
-    guard opener.id == liveTabID else { return false }
-    return popupGate.admit(at: ProcessInfo.processInfo.systemUptime)
+  func openReportedPopup(_ url: URL, from opener: WebTab) {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard let model, opener.id == liveTabID, popupGate.hasRoom(at: now) else { return }
+    let previous = model.selectedTab?.id
+    openInNewTab(url, from: opener, background: false)
+    if model.selectedTab?.id != previous { popupGate.record(at: now) }
   }
 
   func openWindow(from opener: WebTab, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView? {
-    guard let model, admitsPopup(from: opener) else { return nil }
+    let now = ProcessInfo.processInfo.systemUptime
+    guard let model, opener.id == liveTabID, popupGate.hasRoom(at: now) else { return nil }
     var validated: ValidatedUrl?
     if let url, NavigationPolicy.isWebPage(url) {
       guard let checked = try? model.core.validateExternalUrl(url.absoluteString, source: .page) else { return nil }
       validated = checked
     }
-    guard let core = model.openWindow(validated, isPrivate: opener.isPrivate, opener: opener.id), core.isPrivate == opener.isPrivate, tabs[core.id] == nil else { return nil }
+    guard let core = model.openWindow(validated, isPrivate: opener.isPrivate, opener: opener.id) else { return nil }
+    popupGate.record(at: now)
+    guard core.isPrivate == opener.isPrivate, tabs[core.id] == nil else { return nil }
     configuration.userContentController = WKUserContentController()
     configuration.preferences = Self.preferences()
     let view = WKWebView(frame: .zero, configuration: configuration)

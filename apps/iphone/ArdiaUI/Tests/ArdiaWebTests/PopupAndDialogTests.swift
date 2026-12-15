@@ -3,17 +3,20 @@ import Testing
 @testable import ArdiaWeb
 
 @Suite struct PopupGateTests {
-  @Test func `a page opens at most three windows in ten seconds`() {
+  @Test func `pages open at most three windows in ten seconds across the session`() {
     var gate = PopupGate()
-    let admitted = [100, 100.1, 100.2, 100.3, 109.9, 110.0].map { gate.admit(at: $0) }
+    let admitted = [100, 100.1, 100.2, 100.3, 109.9, 110.0].map { now in
+      let hasRoom = gate.hasRoom(at: now)
+      if hasRoom { gate.record(at: now) }
+      return hasRoom
+    }
     #expect(admitted == [true, true, true, false, false, true])
   }
 
   @Test func `a clock that runs backwards does not keep a page blocked`() {
     var gate = PopupGate()
-    for _ in 0..<PopupGate.limit { _ = gate.admit(at: 500) }
-    let admitted = gate.admit(at: 10)
-    #expect(admitted)
+    for _ in 0..<PopupGate.limit { gate.record(at: 500) }
+    #expect(gate.hasRoom(at: 10))
   }
 }
 
@@ -48,22 +51,36 @@ import Testing
   @Test func `one question per page, and Block silences the rest of that page`() throws {
     let url = try #require(URL(string: "https://ads.example/"))
     var policy = BlockedPopupPolicy()
-    var outcomes = [policy.blocked(url, isAllowed: false), policy.blocked(url, isAllowed: false)]
+    var outcomes = [policy.blocked(url, isAllowed: false, at: 100), policy.blocked(url, isAllowed: false, at: 100)]
     policy.answered(allowed: false)
-    outcomes.append(policy.blocked(url, isAllowed: false))
+    outcomes.append(policy.blocked(url, isAllowed: false, at: 100))
     policy.documentChanged()
-    outcomes.append(policy.blocked(url, isAllowed: false))
+    outcomes.append(policy.blocked(url, isAllowed: false, at: 100))
     policy.answered(allowed: true)
-    outcomes.append(policy.blocked(url, isAllowed: false))
+    outcomes.append(policy.blocked(url, isAllowed: false, at: 100))
     #expect(outcomes == [.ask(url), .ignore, .ignore, .ask(url), .ask(url)])
+  }
+
+  @Test func `a pop-up Ardia refused is not reported as blocked, but the next blocked one is`() throws {
+    let url = try #require(URL(string: "https://ads.example/"))
+    var policy = BlockedPopupPolicy()
+    policy.refusedByArdia(at: 100)
+    var outcomes = [policy.blocked(url, isAllowed: true, at: 100.1), policy.blocked(url, isAllowed: false, at: 100.2)]
+    policy.documentChanged()
+    policy.refusedByArdia(at: 200)
+    outcomes.append(policy.blocked(url, isAllowed: false, at: 205))
+    policy.refusedByArdia(at: 300)
+    policy.documentChanged()
+    outcomes.append(policy.blocked(url, isAllowed: false, at: 300.1))
+    #expect(outcomes == [.ignore, .ask(url), .ask(url), .ask(url)])
   }
 
   @Test func `an allowed site opens without asking, even after Block on another page`() throws {
     let url = try #require(URL(string: "https://checkout.example/pay"))
     var policy = BlockedPopupPolicy()
-    _ = policy.blocked(url, isAllowed: false)
+    _ = policy.blocked(url, isAllowed: false, at: 100)
     policy.answered(allowed: false)
-    let outcome = policy.blocked(url, isAllowed: true)
+    let outcome = policy.blocked(url, isAllowed: true, at: 100)
     #expect(outcome == .open(url))
   }
 

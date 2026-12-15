@@ -675,7 +675,7 @@ extension WebTab: WKNavigationDelegate {
     case .web:
       if isMainFrame, let session {
         session.blocker.prepare(webView.configuration.userContentController, forHost: request.url?.host(), isPrivate: isPrivate)
-        webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = allowsPopups(on: request.url)
+        webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = allowsPopups(on: lastCommittedURL) && allowsPopups(on: request.url)
       }
       preferences.preferredContentMode = state.isDesktopSite ? .desktop : .mobile
       return (.allow, preferences)
@@ -714,6 +714,7 @@ extension WebTab: WKNavigationDelegate {
     isProvisional = false
     navigationCounter &+= 1
     lastCommittedURL = webView.url
+    webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = allowsPopups(on: webView.url)
     let transition = pendingTransition ?? .other
     pendingTransition = nil
     recovery.pageCommitted(host: webView.url?.host())
@@ -743,6 +744,9 @@ extension WebTab: WKNavigationDelegate {
   }
 
   public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+    if webView === self.webView {
+      webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = allowsPopups(on: lastCommittedURL)
+    }
     failed(webView, error, provisional: true)
   }
 
@@ -837,6 +841,14 @@ extension WebTab: WKUIDelegate {
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
     guard webView === self.webView, let session else { return nil }
+    let opened = window(for: navigationAction, configuration: configuration, in: session)
+    if opened == nil, navigationAction.navigationType == .other {
+      blockedPopups.refusedByArdia(at: ProcessInfo.processInfo.systemUptime)
+    }
+    return opened
+  }
+
+  private func window(for navigationAction: WKNavigationAction, configuration: WKWebViewConfiguration, in session: WebSession) -> WKWebView? {
     let url = navigationAction.request.url.flatMap { $0.absoluteString.isEmpty ? nil : $0 }
     if let url {
       switch NavigationPolicy.route(NavigationRequest(url: url, isMainFrame: true, isUserInitiated: true, isPrivate: isPrivate)) {
@@ -902,12 +914,11 @@ extension WebTab: WKUIDelegate {
     else { return }
     let origin = SitePermissionOrigin(scheme: page.scheme ?? "", host: host, port: page.port ?? 0)
     let allowed = allowsPopups(on: page)
-    switch blockedPopups.blocked(target, isAllowed: allowed) {
+    switch blockedPopups.blocked(target, isAllowed: allowed, at: ProcessInfo.processInfo.systemUptime) {
     case .ignore:
       break
     case .open(let url):
-      guard session?.admitsPopup(from: self) == true else { return }
-      session?.openInNewTab(url, from: self, background: false)
+      session?.openReportedPopup(url, from: self)
     case .ask(let url):
       let document = loginArmed.document
       handle(PageRequest(kind: .popup(destination: url.host() ?? ""), host: host) { [weak self] answer in
@@ -920,7 +931,7 @@ extension WebTab: WKUIDelegate {
         self.blockedPopups.answered(allowed: true)
         self.session?.allowPopups(from: origin, host: host, isPrivate: self.isPrivate)
         self.webView?.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        if self.session?.admitsPopup(from: self) == true { self.session?.openInNewTab(url, from: self, background: false) }
+        self.session?.openReportedPopup(url, from: self)
       })
     }
   }

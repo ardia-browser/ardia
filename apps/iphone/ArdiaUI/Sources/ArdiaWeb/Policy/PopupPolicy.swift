@@ -8,11 +8,13 @@ nonisolated public struct PopupGate: Hashable, Sendable {
 
   public init() {}
 
-  public mutating func admit(at now: TimeInterval) -> Bool {
+  public func hasRoom(at now: TimeInterval) -> Bool {
+    opened.count(where: { now - $0 < Self.window && $0 <= now }) < Self.limit
+  }
+
+  public mutating func record(at now: TimeInterval) {
     opened.removeAll { now - $0 >= Self.window || $0 > now }
-    guard opened.count < Self.limit else { return false }
     opened.append(now)
-    return true
   }
 }
 
@@ -24,10 +26,12 @@ nonisolated public struct BlockedPopupPolicy: Hashable, Sendable {
   }
 
   public static let longestReport = 4096
+  public static let refusalReportDelay: TimeInterval = 1
 
   private var document = 0
   private var asking = false
   private var declined = false
+  private var refusals: [TimeInterval] = []
 
   public init() {}
 
@@ -42,9 +46,19 @@ nonisolated public struct BlockedPopupPolicy: Hashable, Sendable {
     document &+= 1
     asking = false
     declined = false
+    refusals = []
   }
 
-  public mutating func blocked(_ target: URL, isAllowed: Bool) -> Decision {
+  public mutating func refusedByArdia(at now: TimeInterval) {
+    refusals.append(now)
+  }
+
+  public mutating func blocked(_ target: URL, isAllowed: Bool, at now: TimeInterval) -> Decision {
+    refusals.removeAll { now - $0 > Self.refusalReportDelay || $0 > now }
+    if !refusals.isEmpty {
+      refusals.removeFirst()
+      return .ignore
+    }
     if isAllowed { return .open(target) }
     guard !asking, !declined else { return .ignore }
     asking = true

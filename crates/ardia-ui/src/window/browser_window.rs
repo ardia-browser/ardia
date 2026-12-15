@@ -62,6 +62,7 @@ use crate::window::profile_pager::{PagerOutcome, ProfilePager, neighbour_backdro
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 
 mod menu_focus;
+mod popup_focus;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Destination {
@@ -148,6 +149,7 @@ pub struct BrowserWindowView {
     pub(crate) split_empty: crate::content::split_empty::SplitEmptyPanes,
     pub(crate) natives: NativeViews,
     pub(crate) popup_natives: NativeViews,
+    popup_keys: popup_focus::PopupKeys,
     pub(crate) backdrop: BackdropDriver,
     pub(crate) ui: ChromeUi,
     pub(crate) dock: Motion,
@@ -553,6 +555,7 @@ impl BrowserWindowView {
             split_empty: Default::default(),
             natives: NativeViews::default(),
             popup_natives: NativeViews::default(),
+            popup_keys: Default::default(),
             backdrop: BackdropDriver::default(),
             ui: ChromeUi {
                 profile_alpha: 1.0,
@@ -5757,7 +5760,7 @@ impl BrowserWindowView {
         self.settle_pending_page_focus(window, cx);
         let popup = self.host.extension_popup(&self.window_id);
         let popup_body = {
-            let slot = TabId::new("extension-popup");
+            let slot = TabId::new(popup_focus::EXTENSION_POPUP_SLOT);
             let handle = popup.as_ref().and_then(|popup| popup.view);
             let background = self.look.p.card;
             self.popup_natives
@@ -5775,6 +5778,7 @@ impl BrowserWindowView {
                     div().size_full().child(view).into_any_element()
                 })
         };
+        self.hand_keys_to_extension_popup(popup.as_ref(), window, cx);
         let side_panel_body = {
             let slot = TabId::new("extension-side-panel");
             let handle = side_panel

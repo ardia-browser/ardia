@@ -32,6 +32,7 @@ mod drop_cases;
 mod email_site;
 mod escape_fresh_tab;
 mod extension_corners;
+mod extension_popup_focus;
 mod favicon_contrast;
 mod folder_member_fade;
 mod full_screen_peek_dismiss;

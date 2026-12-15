@@ -12,6 +12,7 @@ use crate::coordinator::AppCoordinator;
 
 mod actions;
 mod changes;
+mod popup_focus;
 
 pub(crate) use actions::PendingExtension;
 

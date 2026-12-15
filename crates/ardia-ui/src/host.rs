@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use ardia_engine::{
-    AutofillPromptAction, DownloadCommand, NativeViewHandle, PasswordPromptAction, PermissionResult,
+    AutofillPromptAction, DownloadCommand, NativeViewHandle, PasswordPromptAction,
+    PermissionResult, ViewToken,
 };
 use ardia_state::new_tab_extensions::NewTabChoice;
 use ardia_state::{Action, BrowserStore, ProfileId, TabId, WindowId};
@@ -119,6 +120,7 @@ pub enum ExtensionCommand {
         pinned: bool,
     },
     ClosePopup(WindowId),
+    FocusPopup(WindowId, ViewToken),
     Remove {
         window: WindowId,
         extension_id: String,

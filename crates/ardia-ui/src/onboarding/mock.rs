@@ -15,7 +15,8 @@ pub(super) use preview_frame::PreviewFrame;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ardia_state::settings::Settings;
+use ardia_state::settings::{Settings, WindowButtons};
+use ardia_state::shortcuts::Platform;
 use ardia_theme::layout::{CARD_INSET, DEFAULT_WINDOW_CORNER_RADIUS};
 use ardia_theme::tokens::{radius, site_toolbar_roles, space};
 use ardia_theme::{
@@ -1204,26 +1205,44 @@ pub(super) fn frame_lights(scale: f32) -> Div {
         .debug_selector(|| "onboarding-preview-lights".into())
 }
 
+pub fn preview_draws_traffic_lights(platform: Platform, style: WindowButtons) -> bool {
+    platform == Platform::Mac || style == WindowButtons::TrafficLights
+}
+
 fn lights_at(scale: f32, x: f32, y: f32) -> Div {
     use gpui::px;
     const COLORS: [u32; 3] = [0xFF5F57, 0xFEBC2E, 0x28C840];
+    let shown = if preview_draws_traffic_lights(
+        crate::window::caption_buttons::platform(),
+        crate::window::caption_buttons::style(),
+    ) {
+        COLORS.len()
+    } else {
+        0
+    };
     div()
         .absolute()
         .left(px((x - 6.) * scale))
         .top(px((y - 6.) * scale))
         .w(px(52. * scale))
         .h(px(12. * scale))
-        .children(COLORS.into_iter().enumerate().map(|(i, color)| {
-            div()
-                .absolute()
-                .left(px(i as f32 * 20. * scale))
-                .top_0()
-                .size(px(12. * scale))
-                .rounded_full()
-                .bg(c(RgbaColor::hex(color)))
-                .border(px(0.5))
-                .border_color(c(RgbaColor::black(0.14)))
-        }))
+        .children(
+            COLORS
+                .into_iter()
+                .take(shown)
+                .enumerate()
+                .map(|(i, color)| {
+                    div()
+                        .absolute()
+                        .left(px(i as f32 * 20. * scale))
+                        .top_0()
+                        .size(px(12. * scale))
+                        .rounded_full()
+                        .bg(c(RgbaColor::hex(color)))
+                        .border(px(0.5))
+                        .border_color(c(RgbaColor::black(0.14)))
+                }),
+        )
 }
 
 fn favicon(k: Kit, t: Tab, size: f32) -> AnyElement {
@@ -3665,6 +3684,30 @@ fn links(k: Kit, phase: f32, opts: &SceneOpts, little: bool) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_preview_draws_traffic_lights_only_where_the_window_wears_them() {
+        assert!(preview_draws_traffic_lights(
+            Platform::Mac,
+            WindowButtons::Native
+        ));
+        assert!(preview_draws_traffic_lights(
+            Platform::Linux,
+            WindowButtons::TrafficLights
+        ));
+        assert!(!preview_draws_traffic_lights(
+            Platform::Linux,
+            WindowButtons::Native
+        ));
+        assert!(!preview_draws_traffic_lights(
+            Platform::Linux,
+            WindowButtons::Hidden
+        ));
+        assert!(!preview_draws_traffic_lights(
+            Platform::Windows,
+            WindowButtons::Native
+        ));
+    }
 
     #[test]
     fn the_field_panel_grows_its_content_from_the_crumb() {

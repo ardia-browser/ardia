@@ -252,6 +252,7 @@ pub enum When {
     NoOfficialCli,
     OfficialAi,
     GlobalShortcut,
+    Haptics,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -269,6 +270,7 @@ pub struct System {
     pub official_cli_installed: bool,
     pub official_ai: bool,
     pub global_shortcut: bool,
+    pub haptics: bool,
     pub top_tabs: Option<bool>,
 }
 
@@ -334,6 +336,7 @@ impl Row {
             When::NoOfficialCli => !system.official_cli_installed,
             When::OfficialAi => system.official_ai,
             When::GlobalShortcut => system.global_shortcut,
+            When::Haptics => system.haptics,
             When::Always
             | When::Sidebar
             | When::TopTabs
@@ -384,7 +387,8 @@ impl Row {
             | When::OfficialCli
             | When::NoOfficialCli
             | When::OfficialAi
-            | When::GlobalShortcut => true,
+            | When::GlobalShortcut
+            | When::Haptics => true,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -806,7 +810,7 @@ pub const ROWS: &[Row] = &[
         .says("Permissions, autoplay, notifications and zoom.")
         .keys("camera microphone location popups cookies javascript clear site data website settings site permissions autoplay notifications zoom levels permissions"),
     row("profiles.themeColor", Profiles, "This profile", "Colour", Control::Custom(C::ProfileColour))
-        .says("Pick a theme colour and edit it: colours, intensity, blur, noise and direction.")
+        .says("Pick a theme color and edit it: colors, intensity, blur, noise and direction.")
         .keys("theme theme colour theme color color gradient custom theme custom colour edit theme reset theme intensity pass-through blur noise grain direction tint"),
     row("profiles.containers", Profiles, "Containers", "Containers", Control::Custom(C::Containers))
         .explains("Containers keep site data separate within this profile. Tabs in a container share its cookies and sign-ins.")
@@ -924,7 +928,8 @@ pub const ROWS: &[Row] = &[
         .keys("hold hover long hover rest drag drop group tab group make a group split split view side by side"),
     row("tabs.tabReorderHaptics", Tabs, "Tabs and Top Apps", "Haptic feedback when reordering tabs", Toggle("tabReorderHaptics"))
         .says("The trackpad ticks as a dragged tab moves to a new place or over another window.")
-        .keys("haptic haptics trackpad force touch tick vibration feedback drag reorder move tabs"),
+        .keys("haptic haptics trackpad force touch tick vibration feedback drag reorder move tabs")
+        .when(When::Haptics, ""),
     row("tabs.swipeBetweenTabs", Tabs, "Tabs and Top Apps", "Swipe between tabs", Toggle("swipeBetweenTabs"))
         .says("Swipe with two fingers on the address bar to change tabs.")
         .keys("swipe gesture trackpad two fingers next tab previous tab toolbar address bar scroll left right"),
@@ -1752,6 +1757,7 @@ mod tests {
             official_cli_installed: false,
             official_ai: true,
             global_shortcut: true,
+            haptics: true,
             top_tabs: None,
         }
     }
@@ -1911,6 +1917,7 @@ mod tests {
             "general.defaultBrowser",
             "general.openAtLogin",
             "tabs.littleArdiaShortcutFromAnyApp",
+            "tabs.tabReorderHaptics",
             "automations.calendarAccess",
             "automations.meetingAlert",
             "automations.countdown",

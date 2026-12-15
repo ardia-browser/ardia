@@ -1050,7 +1050,7 @@ fn address(
             progress: tab.live.progress,
             width: width.max(0.0),
             height: row.field,
-            color: field_load_color(c),
+            colors: field_load_colors(c),
             radius: row.field_radius,
         })
         .children(badges.elements(c, tab, *ink, row.field, LOCK_LEFT))
@@ -1519,22 +1519,42 @@ pub fn tabs_toggle_icon(state: &ardia_state::BrowserState, window: &str) -> Icon
     }
 }
 
-pub fn field_load_color(c: &Chrome) -> Hsla {
+pub const LOAD_HUE_STEP: f32 = 0.08;
+
+pub fn neighbour_hue(color: Hsla) -> Hsla {
+    Hsla {
+        h: (color.h + LOAD_HUE_STEP).rem_euclid(1.0),
+        ..color
+    }
+}
+
+pub fn field_load_colors(c: &Chrome) -> crate::content::load_fill::LoadColors {
+    use crate::content::load_fill::LoadColors;
     if c.look.theme.custom.is_some()
         && let Some(color) = c.look.theme.power_up_color
     {
-        return hsla(color);
+        let primary = hsla(color);
+        return LoadColors {
+            primary,
+            secondary: neighbour_hue(primary),
+        };
     }
     if c.window.profile_id.is_incognito() {
-        return c.p.accent;
+        return LoadColors::single(c.p.accent);
     }
-    let preset = c
+    let spec = c
         .state
         .profile(c.window.profile_id.as_str())
         .map_or(ardia_theme::ProfileColor::Plum, |profile| {
             profile.color.preset()
-        });
-    hsla(preset.spec().swatch)
+        })
+        .spec();
+    let primary = hsla(spec.swatch);
+    spec.palette
+        .map_or(LoadColors::single(primary), |palette| LoadColors {
+            primary,
+            secondary: hsla(palette.power_up()[2]),
+        })
 }
 
 pub const DIM: f32 = 0.5;

@@ -661,7 +661,7 @@ fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
             progress: tab.live.progress,
             width,
             height: ARC_FIELD_ROW,
-            color: crate::content::toolbar::field_load_color(c),
+            colors: crate::content::toolbar::field_load_colors(c),
             radius: row_look::chrome_radius(),
         })
         .into_any_element()

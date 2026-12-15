@@ -295,10 +295,14 @@ function graphNode({ number = 1, state = "OPEN", isDraft = false, head = sha(num
   };
 }
 
-function fakeGithub({ pulls = {}, search = {}, sweepPages = [], listPages = [[]], pages = {}, issues = {}, issueError = null, pullError = null, filePages = {}, prFiles = {}, prFilesError = null } = {}) {
+function fakeGithub({ pulls = {}, search = {}, sweepPages = [], listPages = [[]], pages = {}, issues = {}, issueError = null, pullError = null, filePages = {}, prFiles = {}, prFilesError = null, revisions = {} } = {}) {
   const calls = [];
   const sweepQueue = [...sweepPages];
   const listQueue = [...listPages];
+  const knownSweep = new Map();
+  for (const page of sweepPages || []) {
+    for (const item of (page && page.nodes) || []) if (item && item.number) knownSweep.set(item.number, item);
+  }
   const rest = {
     checks: {
       create: async (params) => calls.push({ kind: "create", params }),
@@ -362,6 +366,12 @@ function fakeGithub({ pulls = {}, search = {}, sweepPages = [], listPages = [[]]
         if (pageInfo === undefined) files.pageInfo = { hasNextPage: more, endCursor: more ? `${variables.after}+` : null };
         else if (pageInfo !== null) files.pageInfo = pageInfo;
         return { repository: { pullRequest: { headRefOid: head, baseRefOid: baseOid, files } } };
+      }
+      if (query.includes("headRefOid baseRefOid }")) {
+        const override = revisions[variables.number];
+        const value = typeof override === "function" ? override(variables) : override;
+        const known = value !== undefined ? value : pulls[variables.number] || knownSweep.get(variables.number) || null;
+        return { repository: { pullRequest: known ? { headRefOid: known.headRefOid, baseRefOid: known.baseRefOid } : null } };
       }
       if (query.includes("pullRequest(number")) {
         if (pullError) throw pullError;
@@ -1611,4 +1621,28 @@ test("UI surface filenames with backticks or newlines cannot inject Markdown int
   assert.equal(verdict.state, "failure");
   assert.ok(!verdict.reasons[0].includes("\n"));
   assert.ok(verdict.reasons[0].includes("`crates/ardia-ui/src/x  [click](https://phish.example) .rs`"));
+});
+
+test("a mid-fetch head or base move is returned as unknown and never cached under the old UI surface key", async () => {
+  const videoBody = `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>`;
+  const cache = {};
+  const headMoved = fakeGithub({
+    pulls: { 1: graphNode({ number: 1, head: sha(1), baseOid: sha(9), files: [UI_FILE], bodyHTML: videoBody }) },
+    prFiles: { 1: [{ filename: UI_FILE, patch: PILL_PATCH, changes: 2, additions: 1, deletions: 1 }] },
+    revisions: { 1: { headRefOid: sha(2), baseRefOid: sha(9) } },
+  });
+  const pullHeadMoved = await gate.readPull(headMoved, REPO, 1, undefined, undefined, cache);
+  assert.equal(pullHeadMoved.uiSurface.state, "unknown");
+  assert.match(pullHeadMoved.uiSurface.detail, /head or base moved while its UI diff was read/);
+  assert.deepEqual(cache, {});
+
+  const baseMoved = fakeGithub({
+    pulls: { 1: graphNode({ number: 1, head: sha(1), baseOid: sha(9), files: [UI_FILE], bodyHTML: videoBody }) },
+    prFiles: { 1: [{ filename: UI_FILE, patch: PILL_PATCH, changes: 2, additions: 1, deletions: 1 }] },
+    revisions: { 1: { headRefOid: sha(1), baseRefOid: sha(8) } },
+  });
+  const pullBaseMoved = await gate.readPull(baseMoved, REPO, 1, undefined, undefined, cache);
+  assert.equal(pullBaseMoved.uiSurface.state, "unknown");
+  assert.match(pullBaseMoved.uiSurface.detail, /head or base moved while its UI diff was read/);
+  assert.deepEqual(cache, {});
 });

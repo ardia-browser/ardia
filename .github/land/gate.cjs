@@ -132,6 +132,10 @@ const FILES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $afte
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid baseRefOid files(first: ${FILE_PAGE}, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { path } } } }
 }`;
 
+const PULL_REVISIONS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid baseRefOid } }
+}`;
+
 const HEAD_PULLS_QUERY = `query($owner: String!, $name: String!, $sha: GitObjectID!) {
   repository(owner: $owner, name: $name) {
     object(oid: $sha) { ... on Commit { associatedPullRequests(first: 50) { nodes { number state headRefOid } } } }
@@ -778,23 +782,38 @@ async function resolveUiSurface(github, repo, pull, uiSurfaceCache) {
     return { ...pull, uiSurface: { state: "unknown", detail: String((error && error.message) || error).slice(0, 200) } };
   }
   if (!Array.isArray(files)) return { ...pull, uiSurface: { state: "unknown", detail: "its changed files weren't read" } };
+  let verified = false;
+  if (typeof github.graphql === "function") {
+    let current;
+    try {
+      const data = await github.graphql(PULL_REVISIONS_QUERY, { owner: repo.owner, name: repo.repo, number: pull.number });
+      current = data && data.repository && data.repository.pullRequest;
+    } catch (error) {
+      return { ...pull, uiSurface: { state: "unknown", detail: String((error && error.message) || error).slice(0, 200) } };
+    }
+    if (!current || (pull.head && current.headRefOid !== pull.head) || (baseOid && current.baseRefOid !== baseOid)) {
+      return { ...pull, uiSurface: { state: "unknown", detail: "its head or base moved while its UI diff was read" } };
+    }
+    verified = true;
+  }
+  const cacheTarget = verified ? cacheKey : "";
   const result = uiSurface.analyzeFiles(files);
   if (result.state === "needs_approval") {
     const listed = result.files.slice(0, NAMED_FILES);
     const entry = { state: "needs_approval", files: listed, more: result.files.length > NAMED_FILES, signals: result.signals };
-    storeVisual(uiSurfaceCache, cacheKey, entry);
+    storeVisual(uiSurfaceCache, cacheTarget, entry);
     return { ...pull, uiSurface: entry };
   }
   if (result.state === "unknown") {
-    storeVisual(uiSurfaceCache, cacheKey, { state: "truncated", detail: result.detail });
+    storeVisual(uiSurfaceCache, cacheTarget, { state: "truncated", detail: result.detail });
     return { ...pull, uiSurface: { state: "unknown", detail: result.detail } };
   }
   if (overLimit) {
     const detail = `it changes more than ${FILE_PAGE * FILE_PAGES} files`;
-    storeVisual(uiSurfaceCache, cacheKey, { state: "overLimit", detail });
+    storeVisual(uiSurfaceCache, cacheTarget, { state: "overLimit", detail });
     return { ...pull, uiSurface: { state: "unknown", detail } };
   }
-  storeVisual(uiSurfaceCache, cacheKey, { state: result.state });
+  storeVisual(uiSurfaceCache, cacheTarget, { state: result.state });
   return { ...pull, uiSurface: { state: result.state } };
 }
 

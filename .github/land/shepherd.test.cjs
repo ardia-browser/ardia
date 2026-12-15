@@ -205,11 +205,21 @@ function node({ number = 1, updatedAt = ago(45), mergeable = "MERGEABLE", base =
   };
 }
 
-function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {} }) {
+function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {}, revisions = {} }) {
   const queries = [];
   const refShas = { "pr-board": boardBranch ? "board1" : null, ...Object.fromEntries(Object.keys(landed).map((name) => [name, "tip"])), ...refs };
   const calls = [];
   const queue = [...pages];
+  const knownNodes = new Map();
+  for (const page of pages || []) {
+    for (const item of page || []) if (item && item.number) knownNodes.set(item.number, item);
+  }
+  for (const list of Object.values(siblings || {})) {
+    for (const item of list || []) if (item && item.number) knownNodes.set(item.number, item);
+  }
+  for (const [number, item] of Object.entries(singles || {})) {
+    if (item) knownNodes.set(Number(number), item);
+  }
   const rest = {
     repos: {
       getContent: async () => {
@@ -281,6 +291,12 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
         return { repository };
       }
       if (query.includes("search(")) return { search: { nodes: stalledSearch.map((number) => ({ number })) } };
+      if (query.includes("headRefOid baseRefOid }")) {
+        const override = revisions[variables.number];
+        const value = typeof override === "function" ? override(variables) : override;
+        const known = value !== undefined ? value : knownNodes.get(variables.number) || null;
+        return { repository: { pullRequest: known ? { headRefOid: known.headRefOid, baseRefOid: known.baseRefOid } : null } };
+      }
       if (query.includes("pullRequest(number")) return { repository: { pullRequest: (variables.after && contextPages[variables.number]) || singles[variables.number] || null } };
       const page = queue.shift();
       if (!page) throw new Error("unexpected query");
@@ -568,7 +584,7 @@ test("a PR whose checks span pages has its changed files paged once per read, an
   const filePage = { headRefOid: first.headRefOid, baseRefOid: first.baseRefOid, files: { totalCount: 2, pageInfo: { hasNextPage: false, endCursor: null }, nodes: ui.map((path) => ({ path })) } };
   const github = fakeGithub({ pages: [[first]], singles: { 1: first }, contextPages: { 1: rest }, filePages: { 1: { f1: filePage } } });
   const board = await shepherd.run({ github, context, core, now: NOW, appToken: "", dryRun: true });
-  assert.deepEqual(github.queries.filter(({ query }) => query.includes("pullRequest(number") && !query.includes("headRefOid baseRefOid files(")).map(({ variables }) => variables.after), [null, "c"]);
+  assert.deepEqual(github.queries.filter(({ query }) => query.includes("pullRequest(number") && !query.includes("headRefOid baseRefOid files(") && !query.includes("headRefOid baseRefOid }")).map(({ variables }) => variables.after), [null, "c"]);
   assert.equal(github.queries.filter(({ query }) => query.includes("headRefOid baseRefOid files(")).length, 1);
   assert.match(board.prs[0].gateReasons.join("\n"), /Missing before\/after visual proof/);
   const labelled = node({ number: 1, hasNextPage: true, files: ["scripts/a.sh"], moreFiles: true, labels: ["vouch:trusted", "land", "visual-proof-waived"] });
@@ -789,4 +805,31 @@ test("the board judges UI surface sign-off as the gate does, caches it per head+
   const shared = await shepherd.run({ github: fakeGithub({ pages: [[shown]], siblings: { [shown.headRefOid]: [outside] }, prFiles: { 79: pill } }), context, core, now: NOW, appToken: "", dryRun: true });
   assert.equal(shared.prs.find((entry) => entry.number === 3).gate, "failure");
   assert.match(shared.prs.find((entry) => entry.number === 3).gateReasons.join("\n"), /#79: Needs owner UI sign-off/);
+
+  const movedMain = await shepherd.run({
+    github: fakeGithub({ pages: [[pull1]], prFiles: { 1: pill }, revisions: { 1: { headRefOid: "b".repeat(40), baseRefOid: pull1.baseRefOid } } }),
+    context,
+    core,
+    now: NOW,
+    appToken: "",
+    dryRun: true,
+  });
+  assert.equal(movedMain.prs[0].gate, "pending");
+  assert.deepEqual(movedMain.state.uiSurfaceByHead, {});
+
+  const movedSibling = await shepherd.run({
+    github: fakeGithub({
+      pages: [[shown]],
+      siblings: { [shown.headRefOid]: [outside] },
+      prFiles: { 79: pill },
+      revisions: { 79: { headRefOid: "c".repeat(40), baseRefOid: outside.baseRefOid } },
+    }),
+    context,
+    core,
+    now: NOW,
+    appToken: "",
+    dryRun: true,
+  });
+  assert.equal(movedSibling.prs.find((entry) => entry.number === 3).gate, "pending");
+  assert.deepEqual(movedSibling.state.uiSurfaceByHead, {});
 });

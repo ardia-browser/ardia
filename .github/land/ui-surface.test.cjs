@@ -216,21 +216,240 @@ test("truncated or missing patches on modified qualifying UI files fail closed a
   assert.equal(pureRename.state, "clean");
 });
 
-test("CLI checks --diff ranges cleanly in a git repository", () => {
+test("adding an img(source), .rounded(...) or .border(...) triggers its signal while moves, radius edits and border_color stay clean", () => {
+  const addedImg = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/content/toolbar.rs", patch: "@@ -1225,1 +1225,2 @@\n+        .child(img(image_source))" },
+  ]);
+  assert.equal(addedImg.state, "needs_approval");
+  assert.deepEqual(addedImg.signals, ["new_element"]);
+
+  const movedImg = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/content/toolbar.rs", patch: "@@ -1225,1 +1225,0 @@\n-        .child(img(image_source))" },
+    { filename: "crates/ardia-ui/src/content/header.rs", patch: "@@ -10,0 +10,1 @@\n+        .child(gpui::img(image_source))" },
+  ]);
+  assert.equal(movedImg.state, "clean");
+
+  const addedRounded = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/alert.rs", patch: "@@ -220,1 +220,2 @@\n+        .rounded(px(8.))" },
+  ]);
+  assert.equal(addedRounded.state, "needs_approval");
+  assert.deepEqual(addedRounded.signals, ["new_chrome_shape"]);
+
+  const addedBorder = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/alert.rs", patch: "@@ -220,1 +220,2 @@\n+        .border(px(1.))" },
+  ]);
+  assert.equal(addedBorder.state, "needs_approval");
+  assert.deepEqual(addedBorder.signals, ["new_chrome_shape"]);
+
+  const adjusted = uiSurface.analyzeFiles([
+    {
+      filename: "crates/ardia-ui/src/alert.rs",
+      patch: [
+        "@@ -220,2 +220,3 @@",
+        "-        .rounded(px(6.))",
+        "-        .border(px(1.))",
+        "+        .rounded(px(8.))",
+        "+        .border(px(2.))",
+        "+        .border_color(hsla(theme.border()))",
+      ].join("\n"),
+    },
+  ]);
+  assert.equal(adjusted.state, "clean");
+});
+
+test("Settings row keys canonicalize whitespace and catch multi-line pane-only moves without flagging copy edits", () => {
+  const wrapped = uiSurface.analyzeFiles([
+    {
+      filename: "crates/ardia-ui/src/settings/rows.rs",
+      patch: [
+        "@@ -900,1 +900,3 @@ pub const ROWS: &[Row] = &[",
+        "-    row(\"tabs.foo\", Tabs, \"General\", \"Label\", Toggle(\"foo\"))",
+        "+    row( \"tabs.foo\",",
+        "+        Tabs,",
+        "+        \"General\", \"Label\", Toggle(\"foo\"))",
+      ].join("\n"),
+    },
+  ]);
+  assert.equal(wrapped.state, "clean");
+  assert.deepEqual([...uiSurface.settingsRowKeys("row( \"tabs.foo\", Tabs,")], ["tabs.foo:Tabs"]);
+
+  const multilinePaneMove = uiSurface.analyzeFiles([
+    {
+      filename: "crates/ardia-ui/src/settings/rows.rs",
+      patch: [
+        "@@ -716,6 +716,6 @@ pub const ROWS: &[Row] = &[",
+        "     row(",
+        "         \"general.defaultBrowser\",",
+        "-        General,",
+        "+        Appearance,",
+        "         \"Default browser\",",
+        "         \"Default browser\",",
+        "         Button(\"Set Ardia as Default\", Act::Command(\"settings:makeDefaultBrowser\")),",
+      ].join("\n"),
+    },
+  ]);
+  assert.equal(multilinePaneMove.state, "needs_approval");
+  assert.deepEqual(multilinePaneMove.signals, ["settings_row_changed"]);
+  assert.deepEqual(multilinePaneMove.files, ["crates/ardia-ui/src/settings/rows.rs"]);
+
+  const multilineCopyEdit = uiSurface.analyzeFiles([
+    {
+      filename: "crates/ardia-ui/src/settings/rows.rs",
+      patch: [
+        "@@ -716,7 +716,7 @@ pub const ROWS: &[Row] = &[",
+        "     row(",
+        "         \"general.defaultBrowser\",",
+        "         General,",
+        "         \"Default browser\",",
+        "-        \"Old description\",",
+        "+        \"New description\",",
+        "         Button(\"Set Ardia as Default\", Act::Command(\"settings:makeDefaultBrowser\")),",
+      ].join("\n"),
+    },
+  ]);
+  assert.equal(multilineCopyEdit.state, "clean");
+});
+
+test("inline #[cfg(test)] modules are excluded without hiding production additions in the same file", () => {
+  const inlineTestPatch = [
+    "@@ -78,6 +78,12 @@ fn prod() {",
+    " }",
+    " ",
+    " #[cfg(test)]",
+    " mod tests {",
+    "     use super::*;",
+    "+",
+    "+    #[gpui::test]",
+    "+    fn fixture() {",
+    "+        let _ = div().rounded_full().into_any_element();",
+    "+    }",
+  ].join("\n");
+  assert.equal(
+    uiSurface.analyzeFiles([{ filename: "crates/ardia-ui/src/chrome_slot_conflicts.rs", patch: inlineTestPatch }]).state,
+    "clean",
+  );
+
+  const headerTestPatch = [
+    "@@ -90,4 +90,7 @@ mod tests {",
+    "     fn existing() {}",
+    "+    #[test]",
+    "+    fn added() { let _ = div().border_1(); }",
+  ].join("\n");
+  assert.equal(
+    uiSurface.analyzeFiles([{ filename: "crates/ardia-ui/src/chrome_slot_conflicts.rs", patch: headerTestPatch }]).state,
+    "clean",
+  );
+
+  const sourceWithTopCfgTestImport = [
+    "#[cfg(test)]",
+    "use std::collections::HashSet;",
+    "",
+    "fn render() {",
+    "    div().rounded_full()",
+    "}",
+    "",
+    "#[cfg(test)]",
+    "mod tests {",
+    "    fn a() {}",
+    "    fn b() {}",
+    "    fn c() {",
+    "        let _ = div().rounded_full();",
+    "    }",
+    "}",
+  ].join("\n");
+
+  const deepTestHunkWithContent = [
+    "@@ -11,3 +11,6 @@ fn b() {}",
+    "     fn b() {}",
+    "+    fn c() {",
+    "+        let _ = div().rounded_full();",
+    "+    }",
+  ].join("\n");
+  assert.equal(
+    uiSurface.analyzeFiles([
+      { filename: "crates/ardia-ui/src/chrome_slot_conflicts.rs", patch: deepTestHunkWithContent, content: sourceWithTopCfgTestImport },
+    ]).state,
+    "clean",
+  );
+
+  const prodAfterTopCfgTestImport = [
+    "@@ -1,6 +1,7 @@",
+    " #[cfg(test)]",
+    " use std::collections::HashSet;",
+    " ",
+    " fn render() {",
+    "+    div().rounded_full()",
+    " }",
+  ].join("\n");
+  const prodResult = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/chrome_slot_conflicts.rs", patch: prodAfterTopCfgTestImport, content: sourceWithTopCfgTestImport },
+  ]);
+  assert.equal(prodResult.state, "needs_approval");
+  assert.deepEqual(prodResult.signals, ["new_element", "new_chrome_shape"]);
+
+  const testDeleteCannotCancelProdAdd = [
+    "@@ -4,3 +4,4 @@ fn render() {",
+    "+    div()",
+    " }",
+    "@@ -8,5 +9,4 @@ #[cfg(test)]",
+    " mod tests {",
+    "-    fn old() { let _ = div(); }",
+    " }",
+  ].join("\n");
+  const mixResult = uiSurface.analyzeFiles([
+    { filename: "crates/ardia-ui/src/chrome_slot_conflicts.rs", patch: testDeleteCannotCancelProdAdd },
+  ]);
+  assert.equal(mixResult.state, "needs_approval");
+  assert.deepEqual(mixResult.signals, ["new_element"]);
+});
+
+test("CLI checks --diff ranges cleanly in a git repository, including custom diff prefixes and out-of-context inline tests", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ui-surface-test-"));
   const git = (...args) => spawnSync("git", args, { cwd: dir, encoding: "utf8" });
   try {
     git("init", "-q", "-b", "main");
     git("config", "user.email", "test@example.com");
     git("config", "user.name", "Test");
+    git("config", "diff.srcPrefix", "old/");
+    git("config", "diff.dstPrefix", "new/");
     const uiFile = path.join(dir, "crates/ardia-ui/src/omnibox/view.rs");
     fs.mkdirSync(path.dirname(uiFile), { recursive: true });
-    fs.writeFileSync(uiFile, "fn render() { div().px(px(8.0)) }\n");
+    fs.writeFileSync(
+      uiFile,
+      [
+        "fn render() { div().px(px(8.0)) }",
+        "",
+        "#[cfg(test)]",
+        "mod tests {",
+        "    fn a() {}",
+        "    fn b() {}",
+        "    fn c() {}",
+        "    fn d() {}",
+        "    fn e() {}",
+        "}",
+        "",
+      ].join("\n"),
+    );
     git("add", ".");
     git("commit", "-q", "-m", "base");
 
-    fs.writeFileSync(uiFile, "fn render() { div().px(px(10.0)) }\n");
-    git("commit", "-q", "-am", "layout tweak");
+    fs.writeFileSync(
+      uiFile,
+      [
+        "fn render() { div().px(px(10.0)) }",
+        "",
+        "#[cfg(test)]",
+        "mod tests {",
+        "    fn a() {}",
+        "    fn b() {}",
+        "    fn c() {}",
+        "    fn d() {}",
+        "    fn e() { let _ = div().rounded_full(); }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    git("commit", "-q", "-am", "layout tweak and test fixture");
     const clean = spawnSync(process.execPath, [CLI, "--diff", "HEAD~1..HEAD", "--json"], { cwd: dir, encoding: "utf8" });
     assert.equal(clean.status, 0, clean.stdout + clean.stderr);
     assert.equal(JSON.parse(clean.stdout).state, "clean");

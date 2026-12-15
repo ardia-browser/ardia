@@ -520,6 +520,10 @@ impl Bench {
                 vec![opens, closes]
             }
             "switch-profile" => {
+                assert!(
+                    profiles.len() >= 2,
+                    "switch-profile needs PROFILES of 2 or more, or it times switching to the profile already shown"
+                );
                 let samples = self.timed(phase, iters, |index| Action::SwitchProfile {
                     window: window.clone(),
                     profile: profiles[(index + 1) % profiles.len()].clone(),

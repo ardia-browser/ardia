@@ -138,6 +138,10 @@ impl IdleProfiles {
     pub fn is_empty(&self) -> bool {
         self.idle_since.is_empty() && self.shown.is_empty()
     }
+
+    pub fn has_idle(&self) -> bool {
+        !self.idle_since.is_empty()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -553,6 +557,7 @@ impl AppCoordinator {
             .unloaded
             .insert(folder);
         ardia_telemetry::counts::count("profiles_unloaded");
+        self.schedule_memory_trim();
         log::info!("an idle profile was unloaded to save memory");
         UnloadOutcome::Unloaded
     }
@@ -1258,6 +1263,8 @@ mod tests {
     #[test]
     fn unload_delay_eligibility_and_idle_tracking() {
         let mut settings = Settings::default();
+        assert_eq!(profile_unload_delay(&settings), Some(15 * 60_000));
+        settings.unload_profiles_after = UnloadProfilesAfter::Never;
         assert_eq!(profile_unload_delay(&settings), None);
         settings.unload_profiles_after = UnloadProfilesAfter::FifteenMinutes;
         assert_eq!(profile_unload_delay(&settings), Some(15 * 60_000));

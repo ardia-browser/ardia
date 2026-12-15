@@ -142,7 +142,7 @@ export function buildQueries({ version, sinceHours = DEFAULT_SINCE_HOURS }) {
     ].join(" "),
     [
       "SELECT replaceRegexpAll(properties['$exception_types'], '[\\r\\n\\t]+', ' ') AS type,",
-      "replaceRegexpAll(substring(properties['$exception_values'], 1, 120), '[\\r\\n\\t]+', ' ') AS message,",
+      "replaceRegexpAll(properties['$exception_values'], '[\\r\\n\\t]+', ' ') AS message,",
       "replaceRegexpAll(properties['source'], '[\\r\\n\\t]+', ' ') AS mechanism,",
       "count() AS crashes, uniqExact(distinct_id) AS affected_users",
       "FROM telemetry.events",
@@ -262,6 +262,45 @@ function roundPct(value) {
   return Math.round(value * 100) / 100;
 }
 
+function parseDecimalToRational(value) {
+  const match = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(String(value).trim());
+  if (!match) return null;
+  const fracPart = match[2] ?? "";
+  const exp = match[3] ? Number.parseInt(match[3], 10) : 0;
+  const digits = `${match[1]}${fracPart}`;
+  const shift = exp - fracPart.length;
+  if (shift >= 0) {
+    return { numerator: BigInt(digits) * 10n ** BigInt(shift), denominator: 1n, decimals: 0 };
+  }
+  return { numerator: BigInt(digits), denominator: 10n ** BigInt(-shift), decimals: -shift };
+}
+
+function exceedsRateThreshold(count, launches, maxRatePct) {
+  if (Number.isSafeInteger(count) && Number.isSafeInteger(launches)) {
+    const threshold = parseDecimalToRational(maxRatePct);
+    if (threshold) {
+      return BigInt(count) * 100n * threshold.denominator > threshold.numerator * BigInt(launches);
+    }
+  }
+  return (count / launches) * 100 > maxRatePct;
+}
+
+function formatAlertRatePair(rawRatePct, maxRatePct) {
+  const threshold = parseDecimalToRational(maxRatePct);
+  const startDecimals = Math.min(8, Math.max(2, threshold ? threshold.decimals : 2));
+  let chosen = startDecimals;
+  for (let decimals = startDecimals; decimals <= 8; decimals++) {
+    chosen = decimals;
+    if (Number(rawRatePct.toFixed(decimals)) > Number(maxRatePct.toFixed(decimals))) {
+      break;
+    }
+  }
+  return {
+    rateText: `${rawRatePct.toFixed(chosen)}%`,
+    thresholdText: `${maxRatePct.toFixed(chosen)}%`,
+  };
+}
+
 export function parseMetrics(sections) {
   if (!Array.isArray(sections) || sections.length !== 4) {
     throw new Error(`expected 4 telemetry query sections, got ${Array.isArray(sections) ? sections.length : typeof sections}`);
@@ -308,9 +347,11 @@ export function evaluateHealth(metrics, options) {
   } = options;
 
   const launches = metrics.launches;
-  const crashRatePct = launches > 0 ? roundPct((metrics.crashes / launches) * 100) : metrics.crashes > 0 ? 100 : 0;
-  const crashFreeLaunchRatePct = launches > 0 ? roundPct(Math.max(0, 100 - (metrics.crashes / launches) * 100)) : null;
-  const freezeRatePct = launches > 0 ? roundPct((metrics.freezes / launches) * 100) : metrics.freezes > 0 ? 100 : 0;
+  const rawCrashRatePct = launches > 0 ? (metrics.crashes / launches) * 100 : metrics.crashes > 0 ? 100 : 0;
+  const rawFreezeRatePct = launches > 0 ? (metrics.freezes / launches) * 100 : metrics.freezes > 0 ? 100 : 0;
+  const crashRatePct = roundPct(rawCrashRatePct);
+  const crashFreeLaunchRatePct = launches > 0 ? roundPct(Math.max(0, 100 - rawCrashRatePct)) : null;
+  const freezeRatePct = roundPct(rawFreezeRatePct);
 
   const reasons = [];
   let verdict = "HEALTHY";
@@ -327,13 +368,15 @@ export function evaluateHealth(metrics, options) {
       reasons.push(`0 launches observed in last ${sinceHours}h (minimum ${minLaunches} required)`);
     }
   } else {
-    if (crashRatePct > maxCrashRatePct) {
+    if (exceedsRateThreshold(metrics.crashes, launches, maxCrashRatePct)) {
       verdict = "ALERT";
-      reasons.push(`crash rate ${crashRatePct.toFixed(2)}% exceeds threshold ${maxCrashRatePct.toFixed(2)}% (${metrics.crashes} crashes across ${launches} launches)`);
+      const { rateText, thresholdText } = formatAlertRatePair(rawCrashRatePct, maxCrashRatePct);
+      reasons.push(`crash rate ${rateText} exceeds threshold ${thresholdText} (${metrics.crashes} crashes across ${launches} launches)`);
     }
-    if (freezeRatePct > maxFreezeRatePct) {
+    if (exceedsRateThreshold(metrics.freezes, launches, maxFreezeRatePct)) {
       verdict = "ALERT";
-      reasons.push(`freeze rate ${freezeRatePct.toFixed(2)}% exceeds threshold ${maxFreezeRatePct.toFixed(2)}% (${metrics.freezes} freezes across ${launches} launches)`);
+      const { rateText, thresholdText } = formatAlertRatePair(rawFreezeRatePct, maxFreezeRatePct);
+      reasons.push(`freeze rate ${rateText} exceeds threshold ${thresholdText} (${metrics.freezes} freezes across ${launches} launches)`);
     }
     if (verdict !== "ALERT" && launches < minLaunches) {
       verdict = "INSUFFICIENT_DATA";

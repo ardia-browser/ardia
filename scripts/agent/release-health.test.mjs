@@ -100,6 +100,7 @@ test("buildQueries always filters telemetry.events on event, desktop app source,
   });
   assert.ok(queries[1].includes("properties['crashed_version']"), "crash totals must attribute native crashes via crashed_version fallback");
   assert.ok(queries[2].includes("properties['crashed_version']"), "top crashes must attribute native crashes via crashed_version fallback");
+  assert.doesNotMatch(queries[2], /substring\(properties\['\$exception_values'\]/, "top crashes must not pre-truncate $exception_values JSON before decoding");
 });
 
 test("parseTelemetrySqlOutput handles multi-section output including empty sections and catches truncation", () => {
@@ -250,6 +251,84 @@ test("--json emits structured report and scrubs URLs, emails, and home paths fro
   assert.ok(message.includes("[email]"));
   assert.ok(message.includes("[home]"));
   assert.equal(sanitizeCrashText("chrome-extension://abcdef/bg.js"), "[url]");
+});
+
+test("long JSON array $exception_values decodes before scrubbing and truncating to 120 chars", async () => {
+  const longMessage = `panic in "tab_strip": ${"a".repeat(135)} tail`;
+  const encodedArray = JSON.stringify([longMessage]);
+  assert.ok(encodedArray.length > 120);
+  const decoded = sanitizeCrashText(encodedArray, 120);
+  assert.equal(decoded.length, 120);
+  assert.ok(decoded.startsWith('panic in "tab_strip": a'));
+  assert.ok(decoded.endsWith("…"));
+  assert.ok(!decoded.startsWith('["'));
+
+  const longUrlArray = JSON.stringify([`failed fetching https://private.example.com/${"x".repeat(140)} in tab`, "secondary cause"]);
+  assert.equal(sanitizeCrashText(longUrlArray, 120), "failed fetching [url] in tab, secondary cause");
+
+  const runner = async () =>
+    formatMockSections([
+      [["20", "20"]],
+      [["2", "2"]],
+      [['["panic"]', encodedArray, "onerror", "2", "2"]],
+      [["0", "0"]],
+    ]);
+  const { exitCode, stdout } = await captureCli(["--version", "0.2.52-nightly.1", "--json"], runner);
+  assert.equal(exitCode, 1);
+  const payload = JSON.parse(stdout);
+  assert.equal(payload.crashes.top[0].message, decoded);
+});
+
+test("threshold evaluation compares unrounded rates exactly without rounding or floating-point drift", () => {
+  const baseMetrics = {
+    optedInUsers: 400,
+    launches: 449,
+    crashes: 9,
+    crashAffectedUsers: 9,
+    topCrashes: [],
+    freezes: 0,
+    freezeAffectedUsers: 0,
+  };
+  const baseOptions = {
+    version: "0.2.52-nightly.4",
+    sinceHours: 24,
+    maxCrashRatePct: 2,
+    maxFreezeRatePct: 10,
+    minLaunches: 10,
+    strict: false,
+  };
+
+  const aboveCrash = evaluateHealth(baseMetrics, baseOptions);
+  assert.equal(aboveCrash.verdict, "ALERT");
+  assert.equal(aboveCrash.exitCode, 1);
+  assert.equal(aboveCrash.crashes.crashRatePct, 2);
+  assert.match(aboveCrash.reasons[0], /crash rate 2\.004% exceeds threshold 2\.000%/);
+
+  const exactCrash = evaluateHealth({ ...baseMetrics, launches: 450, crashes: 9 }, baseOptions);
+  assert.equal(exactCrash.verdict, "HEALTHY");
+  assert.equal(exactCrash.exitCode, 0);
+
+  const exactSevenPct = evaluateHealth({ ...baseMetrics, launches: 100, crashes: 7 }, { ...baseOptions, maxCrashRatePct: 7 });
+  assert.equal(exactSevenPct.verdict, "HEALTHY");
+  assert.equal(exactSevenPct.exitCode, 0);
+
+  const exactDecimalBoundary = evaluateHealth({ ...baseMetrics, launches: 10000, crashes: 29 }, { ...baseOptions, maxCrashRatePct: 0.29 });
+  assert.equal(exactDecimalBoundary.verdict, "HEALTHY");
+  assert.equal(exactDecimalBoundary.exitCode, 0);
+
+  const roundedAboveDecimalThreshold = evaluateHealth({ ...baseMetrics, launches: 201, crashes: 1 }, { ...baseOptions, maxCrashRatePct: 0.4976 });
+  assert.equal(roundedAboveDecimalThreshold.verdict, "HEALTHY");
+  assert.equal(roundedAboveDecimalThreshold.exitCode, 0);
+  assert.equal(roundedAboveDecimalThreshold.crashes.crashRatePct, 0.5);
+
+  const aboveFreeze = evaluateHealth(
+    { ...baseMetrics, launches: 449, crashes: 0, crashAffectedUsers: 0, freezes: 9, freezeAffectedUsers: 9 },
+    { ...baseOptions, maxFreezeRatePct: 2 },
+  );
+  assert.equal(aboveFreeze.verdict, "ALERT");
+  assert.equal(aboveFreeze.exitCode, 1);
+  assert.equal(aboveFreeze.freezes.freezeRatePct, 2);
+  assert.match(aboveFreeze.reasons[0], /freeze rate 2\.004% exceeds threshold 2\.000%/);
 });
 
 test("runTelemetrySql invokes the SQL script over stdin and parses multi-query sections", async (t) => {

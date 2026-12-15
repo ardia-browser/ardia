@@ -9,6 +9,15 @@ const COUNTER_DIGITS: usize = 4;
 const COUNTER_MAX: u64 = 36u64.pow(COUNTER_DIGITS as u32) - 1;
 const OLDEST_COUNTER_DIGITS: usize = 12;
 pub const MOST_CLOCK_LEAD: Millis = 30 * 86_400_000;
+pub const MOST_HELD_LEAD: Millis = 365 * 86_400_000;
+const YEAR_2026: Millis = 1_767_225_600_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lead {
+    Within,
+    HeldUntil(Millis),
+    Beyond,
+}
 
 fn base36(mut n: u64) -> String {
     if n == 0 {
@@ -142,7 +151,7 @@ impl Clock {
     }
 
     pub fn observe(&mut self, h: &str) {
-        let Some((wall, counter)) = parse_hlc(h).filter(|(wall, _)| self.within_lead(*wall)) else {
+        let Some((wall, counter)) = parse_hlc(h).filter(|_| self.lead(h) == Lead::Within) else {
             return;
         };
         let (wall, counter) = if counter > COUNTER_MAX && wall >= WALL_MAX {
@@ -158,13 +167,19 @@ impl Clock {
         }
     }
 
-    pub fn accepts(&self, h: &str) -> bool {
-        parse_hlc(h).is_some_and(|(wall, _)| self.within_lead(wall))
-    }
-
-    fn within_lead(&self, wall: u64) -> bool {
-        let horizon = (self.now)().max(0).saturating_add(MOST_CLOCK_LEAD);
-        Millis::try_from(wall).is_ok_and(|wall| wall <= horizon)
+    pub fn lead(&self, h: &str) -> Lead {
+        let Some(wall) = parse_hlc(h).and_then(|(wall, _)| Millis::try_from(wall).ok()) else {
+            return Lead::Beyond;
+        };
+        let now = (self.now)().max(0);
+        let clock_was_reset = now < YEAR_2026;
+        if wall <= now.saturating_add(MOST_CLOCK_LEAD) {
+            Lead::Within
+        } else if clock_was_reset || wall <= now.saturating_add(MOST_HELD_LEAD) {
+            Lead::HeldUntil(wall - MOST_CLOCK_LEAD)
+        } else {
+            Lead::Beyond
+        }
     }
 
     pub fn last(&self) -> Hlc {
@@ -276,13 +291,22 @@ mod tests {
     }
 
     #[test]
-    fn only_stamps_within_the_lead_are_accepted() {
+    fn a_stamp_is_accepted_held_or_skipped_by_how_far_ahead_it_is() {
         let clock = Clock::with_now("dev", None, fixed);
-        assert!(clock.accepts(&format_hlc(fixed() + MOST_CLOCK_LEAD, 0, "p")));
-        assert!(!clock.accepts(&format_hlc(fixed() + MOST_CLOCK_LEAD + 1, 0, "p")));
-        assert!(!clock.accepts("zzzzzzzzz.zzzz.p"));
-        assert!(!clock.accepts("garbage"));
-        assert!(clock.accepts(&format_hlc(0, 0, "p")));
+        let lead = |wall| clock.lead(&format_hlc(wall, 0, "p"));
+        assert_eq!(lead(0), Lead::Within);
+        assert_eq!(lead(fixed() + MOST_CLOCK_LEAD), Lead::Within);
+        assert_eq!(
+            lead(fixed() + MOST_CLOCK_LEAD + 1),
+            Lead::HeldUntil(fixed() + 1)
+        );
+        assert_eq!(
+            lead(fixed() + MOST_HELD_LEAD),
+            Lead::HeldUntil(fixed() + MOST_HELD_LEAD - MOST_CLOCK_LEAD)
+        );
+        assert_eq!(lead(fixed() + MOST_HELD_LEAD + 1), Lead::Beyond);
+        assert_eq!(clock.lead("zzzzzzzzz.zzzz.p"), Lead::Beyond);
+        assert_eq!(clock.lead("garbage"), Lead::Beyond);
     }
 
     #[test]

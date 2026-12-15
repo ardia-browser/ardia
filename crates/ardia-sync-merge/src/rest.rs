@@ -16,6 +16,7 @@ const REST_KEYS: &[&str] = &[
     "files",
     "damaged",
     "pendingSince",
+    "held",
     "seq",
     "outbox",
     "skippedOversized",
@@ -51,6 +52,7 @@ pub(crate) fn same_rest(a: &ScopeState, b: &ScopeState) -> bool {
             && a.files == b.files
             && a.damaged == b.damaged
             && a.pending_since == b.pending_since
+            && a.held == b.held
             && a.seq == b.seq
             && a.outbox == b.outbox
             && a.skipped_oversized == b.skipped_oversized
@@ -81,6 +83,8 @@ pub(crate) fn rest_value(state: &ScopeState) -> Value {
         damaged: &'a IndexMap<String, Millis>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pending_since: &'a Option<IndexMap<String, Millis>>,
+        #[serde(skip_serializing_if = "IndexMap::is_empty")]
+        held: &'a IndexMap<String, Millis>,
         seq: u64,
         outbox: &'a Vec<Op>,
         #[serde(skip_serializing_if = "IndexMap::is_empty")]
@@ -113,6 +117,7 @@ pub(crate) fn rest_value(state: &ScopeState) -> Value {
         files: &state.files,
         damaged: &state.damaged,
         pending_since: &state.pending_since,
+        held: &state.held,
         seq: state.seq,
         outbox: &state.outbox,
         skipped_oversized: &state.skipped_oversized,

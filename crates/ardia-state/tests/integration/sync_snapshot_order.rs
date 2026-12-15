@@ -131,8 +131,8 @@ fn a_snapshot_whose_write_is_already_applied_never_brings_it_back_over_a_local_r
     let mut state = holding_an_older_concurrent_write();
     let mut clock = Clock::with_now("D", None, fixed_now);
     let mut changed = IndexSet::new();
-    ingest_snapshot(&mut state, &deleted_by_b(), &mut clock, &mut changed);
-    ingest_snapshot(&mut state, &written_by_a(), &mut clock, &mut changed);
+    ingest_snapshot(&mut state, &deleted_by_b(), None, &mut clock, &mut changed);
+    ingest_snapshot(&mut state, &written_by_a(), None, &mut clock, &mut changed);
     assert_eq!(state.records["kv:k"].v, json!("vc"));
     assert!(!changed.contains("kv:k"));
 }

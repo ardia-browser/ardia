@@ -1,6 +1,6 @@
 use super::canon::{canonical, utf16_len, utf16_order};
 pub use super::canon::{log_payload, snapshot_payload};
-use super::hlc::{Clock, Hlc, Lead, MOST_CLOCK_LEAD, hlc_wall, is_hlc};
+use super::hlc::{Clock, Hlc, MOST_CLOCK_LEAD, hlc_wall, is_hlc};
 use crate::Millis;
 use crate::json::Fields;
 pub use crate::outgoing::{as_float, flush, recover_removed_outgoing};
@@ -1075,13 +1075,9 @@ fn merge_remote(
         state.runtime.stamps_refused += 1;
         return Merged::Refused;
     }
-    match clock.lead(&record.h) {
-        Lead::Within => {}
-        Lead::HeldUntil(at) => return Merged::Ahead(at),
-        Lead::Beyond => {
-            state.runtime.stamps_refused += 1;
-            return Merged::Refused;
-        }
+    if let Some(retry) = clock.held_until(&record.h) {
+        state.runtime.stamps_refused += 1;
+        return Merged::Ahead(retry);
     }
     if merge_record(state, key, record, clock) {
         Merged::Kept
@@ -1103,19 +1099,31 @@ fn merge_record(state: &mut ScopeState, key: &str, record: SyncRecord, clock: &m
     true
 }
 
+fn merged_before(h: &str, held: Option<Millis>) -> bool {
+    held.is_some_and(|retry| is_hlc(h) && hlc_wall(h) - MOST_CLOCK_LEAD < retry)
+}
+
+fn sooner(held: Option<Millis>, retry: Millis) -> Option<Millis> {
+    Some(held.map_or(retry, |first| first.min(retry)))
+}
+
 fn ingest_log(
     state: &mut ScopeState,
     file: &LogFile,
+    last_held: Option<Millis>,
     clock: &mut Clock,
     changed: &mut IndexSet<String>,
-) -> Held {
+) -> Option<Millis> {
     state.see(&file.device, file.at);
     if is_applied(state, (&file.device, file.seq)) {
-        return Held::No;
+        return None;
     }
     let mut refused = false;
-    let mut held = Held::No;
+    let mut held = None;
     for op in &file.ops {
+        if merged_before(&op.h, last_held) {
+            continue;
+        }
         let record = SyncRecord {
             h: op.h.clone(),
             v: op.v.clone(),
@@ -1127,9 +1135,9 @@ fn ingest_log(
             }
             Merged::Unchanged => {}
             Merged::Refused => refused = true,
-            Merged::Ahead(at) => {
+            Merged::Ahead(retry) => {
                 refused = true;
-                held = held.with(at);
+                held = sooner(held, retry);
             }
         }
     }
@@ -1139,38 +1147,21 @@ fn ingest_log(
     held
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Held {
-    No,
-    Until { at: Millis, records: u64 },
-}
-
-impl Held {
-    fn with(self, at: Millis) -> Held {
-        match self {
-            Held::No => Held::Until { at, records: 1 },
-            Held::Until { at: first, records } => Held::Until {
-                at: first.min(at),
-                records: records + 1,
-            },
-        }
-    }
-}
-
 pub fn ingest_snapshot(
     state: &mut ScopeState,
     file: &SnapshotFile,
+    last_held: Option<Millis>,
     clock: &mut Clock,
     changed: &mut IndexSet<String>,
-) -> Held {
+) -> Option<Millis> {
     for (device, at) in &file.seen {
         state.see(device, *at);
     }
     state.see(&file.device, file.at);
     let mut held_below: BTreeMap<String, u64> = BTreeMap::new();
-    let mut held = Held::No;
+    let mut held = None;
     for (key, record) in &file.records {
-        if is_applied(state, (&record.o.0, record.o.1)) {
+        if is_applied(state, (&record.o.0, record.o.1)) || merged_before(&record.h, last_held) {
             continue;
         }
         let merged = merge_remote(state, key, record.clone(), clock);
@@ -1180,8 +1171,8 @@ pub fn ingest_snapshot(
             }
             Merged::Unchanged => {}
             Merged::Refused | Merged::Ahead(_) => {
-                if let Merged::Ahead(at) = merged {
-                    held = held.with(at);
+                if let Merged::Ahead(retry) = merged {
+                    held = sooner(held, retry);
                 }
                 let below = record.o.1.saturating_sub(1);
                 let cap = held_below.entry(record.o.0.clone()).or_insert(below);
@@ -1612,21 +1603,6 @@ fn ingest_order(a: &(String, SyncFile, u64), b: &(String, SyncFile, u64)) -> std
     }
 }
 
-fn hold(state: &mut ScopeState, id: &str, held: Held) -> bool {
-    match held {
-        Held::No => {
-            state.held.shift_remove(id);
-            false
-        }
-        Held::Until { at, records } => {
-            if state.held.insert(id.to_owned(), at).is_none() {
-                state.runtime.stamps_refused += records;
-            }
-            true
-        }
-    }
-}
-
 pub fn pull(
     state: &mut ScopeState,
     transport: &dyn Transport,
@@ -1669,12 +1645,23 @@ pub fn pull(
     }
     parsed.sort_by(ingest_order);
     for (id, file, b) in &parsed {
+        let last_held = state.held.shift_remove(id);
+        let refused_before = state.runtime.stamps_refused;
+        let held = match file {
+            SyncFile::Snapshot(snapshot) => {
+                ingest_snapshot(state, snapshot, last_held, clock, &mut changed)
+            }
+            SyncFile::Log(log) => ingest_log(state, log, last_held, clock, &mut changed),
+        };
+        if last_held.is_some() {
+            state.runtime.stamps_refused = refused_before;
+        }
+        if let Some(retry) = held {
+            state.held.insert(id.clone(), retry);
+            continue;
+        }
         match file {
             SyncFile::Snapshot(snapshot) => {
-                let held = ingest_snapshot(state, snapshot, clock, &mut changed);
-                if hold(state, id, held) {
-                    continue;
-                }
                 state.files.insert(
                     id.clone(),
                     FileMeta {
@@ -1688,10 +1675,6 @@ pub fn pull(
                 );
             }
             SyncFile::Log(log) => {
-                let held = ingest_log(state, log, clock, &mut changed);
-                if hold(state, id, held) {
-                    continue;
-                }
                 state.files.insert(
                     id.clone(),
                     FileMeta {
@@ -2321,6 +2304,7 @@ mod rest_value_tests {
             },
         );
         state.damaged.insert("bad".into(), 300);
+        state.held.insert("s-2".into(), 350);
         state
             .pending_since
             .get_or_insert_with(IndexMap::new)
@@ -2519,11 +2503,6 @@ mod rest_value_tests {
         assert!(matches!(
             merge_remote(&mut state, "k", record(ahead, Value::from(1)), &mut clock),
             Merged::Ahead(at) if at == NOW + 86_400_000
-        ));
-        let absurd = crate::hlc::format_hlc(NOW + 366 * 86_400_000, 0, "peer");
-        assert!(matches!(
-            merge_remote(&mut state, "k", record(absurd, Value::from(1)), &mut clock),
-            Merged::Refused
         ));
         assert!(state.records.get("k").is_none());
         let near = crate::hlc::format_hlc(NOW + 60_000, 0, "peer");

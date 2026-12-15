@@ -303,6 +303,40 @@ struct CoreRuntimeTests {
 
     await runtime.close()
   }
+
+  @Test("A navigation commit's event patches the cached tabs, and stale or gapped events never serve old tabs")
+  func commitEventPatchesCache() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    _ = try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let b = try #require(try runtime.apply(.open(url: "https://b.example/", isPrivate: false, fromAnotherApp: false), nowMs: 2).selectedId)
+    var events = runtime.mobileEvents().makeAsyncIterator()
+    let outcome = try await runtime.commitNavigation(
+      CoreNavigationCommit(
+        tabId: b, navigationId: 1, url: "https://b.example/next", title: "Next", faviconUrl: nil, transition: .link, canGoBack: true,
+        canGoForward: false, committedMs: 3))
+    var carried: TabsChange?
+    while carried == nil, let event = await events.next() {
+      if case .tabsChanged(let revision, let change) = event, revision == outcome.revision { carried = change }
+    }
+    let change = try #require(carried)
+    #expect(change.upserted.map(\.title) == ["Next"])
+    let patched = try #require(runtime.cachedTabsSnapshot)
+    #expect(patched == client.tabs.snapshot())
+
+    runtime.receive(.tabsChanged(revision: change.revision, change: change))
+    #expect(runtime.cachedTabsSnapshot == patched)
+    let gapped = TabsChange(
+      revision: change.revision + 2, opened: nil, reopenedIds: [], endedPageIds: [], selectedId: change.selectedId, upserted: change.upserted,
+      removedIds: [], clearArchived: false, archivedCount: change.archivedCount, canReopen: change.canReopen)
+    runtime.receive(.tabsChanged(revision: gapped.revision, change: gapped))
+    #expect(runtime.cachedTabsSnapshot == nil)
+    #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+
+    await runtime.close()
+  }
 }
 
 extension OmniboxInput {

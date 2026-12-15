@@ -2,11 +2,16 @@ package com.ardia.android.core
 
 import com.ardia.mobile.Core
 import com.ardia.mobile.CoreConfig
+import com.ardia.mobile.CoreEvent
+import com.ardia.mobile.NavigationCommit
 import com.ardia.mobile.OpenRequest
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.TabPatch
+import com.ardia.mobile.TabsChange
+import com.ardia.mobile.Transition
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -115,5 +120,38 @@ class TabsSnapshotCacheTest {
         invalidateDuringSnapshot = true
         assertEquals(tabs.snapshot(), cache.current())
         assertNull(cache.cached)
+    }
+
+    @Test
+    fun aCommitChangePatchesTheCacheWithoutAFullRead() = runBlocking {
+        val core = Core.open(config(folder.root))
+        val tabs = core.tabs()
+        val events = core.events()
+        var snapshotReads = 0
+        val cache = TabsSnapshotCache({ tabs.revision() }, { snapshotReads += 1; tabs.snapshot() }, { action, nowMs -> tabs.apply(action, nowMs) })
+        cache.current()
+        val a = checkNotNull(cache.apply(open("https://a.example/"), 1L).first.opened).id
+        val reads = snapshotReads
+        val outcome = tabs.commitNavigation(
+            NavigationCommit(a, 1uL, "https://a.example/next", "Next", null, Transition.LINK, canGoBack = true, canGoForward = false, committedMs = 2L),
+        )
+        var carried: TabsChange? = null
+        while (carried == null) {
+            val event = checkNotNull(withTimeout(10_000) { events.next() })
+            if (event is CoreEvent.TabsChanged && event.revision == outcome.revision) carried = checkNotNull(event.change)
+        }
+        val change = checkNotNull(carried)
+        val patched = checkNotNull(cache.patch(change))
+        assertEquals(tabs.snapshot(), patched)
+        assertEquals(tabs.snapshot(), cache.current())
+        assertEquals(reads, snapshotReads)
+
+        assertNull(cache.patch(change))
+        assertEquals(patched, cache.cached)
+        assertNull(cache.patch(change.copy(revision = change.revision + 2uL)))
+        assertNull(cache.cached)
+        assertEquals(tabs.snapshot(), cache.current())
+        assertEquals(reads + 1, snapshotReads)
+        core.shutdown()
     }
 }

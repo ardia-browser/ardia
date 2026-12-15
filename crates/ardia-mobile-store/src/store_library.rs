@@ -422,7 +422,10 @@ impl Store {
                 .revision
                 .fetch_add(1, Ordering::AcqRel)
                 .saturating_add(1);
-            self.emit(StoreEvent::TabsChanged { revision });
+            self.emit(StoreEvent::TabsChanged {
+                revision,
+                change: None,
+            });
             self.emit(StoreEvent::HistoryChanged {
                 change: history::HistoryChange::Reset,
             });

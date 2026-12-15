@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ardia_mobile::{Core, CoreConfig, CoreEvent, EventStream, Space, Tabs, TabsChange, UniFfiTag};
 use ardia_mobile_store::history::Transition;
 use ardia_mobile_store::navigation::NavigationCommit;
-use ardia_mobile_store::{TabSpaces, TabsSnapshot};
+use ardia_mobile_store::{OpenRequest, TabAction, TabOrigin, TabSpaces, TabsSnapshot};
 
 struct Counting;
 
@@ -223,8 +223,8 @@ impl Client {
     fn handle(&mut self, tabs: &Tabs, event: CoreEvent) {
         let (event, bytes) = cross(event);
         self.bytes += bytes;
-        if let CoreEvent::TabsChanged { revision } = event {
-            self.sync(tabs, revision, None);
+        if let CoreEvent::TabsChanged { revision, change } = event {
+            self.sync(tabs, revision, change);
         }
     }
 
@@ -233,17 +233,17 @@ impl Client {
             .cached
             .as_ref()
             .is_some_and(|cached| cached.revision >= revision);
-        let patched = current
-            || change
+        let patched = !current
+            && change
                 .zip(self.cached.as_mut())
                 .is_some_and(|(change, cached)| patch(cached, change));
-        if !patched {
+        if !current && !patched {
             let (fresh, bytes) = cross(tabs.snapshot());
             self.bytes += bytes;
             self.full_reads += 1;
             self.cached = Some(fresh);
         }
-        if self.lists_spaces {
+        if self.lists_spaces && !patched {
             let (spaces, bytes) = cross(tabs.spaces());
             self.bytes += bytes;
             self.spaces = spaces;
@@ -297,6 +297,15 @@ fn commit_for(step: usize, ids: &[String]) -> NavigationCommit {
     }
 }
 
+fn busy(tabs: &Tabs) -> Vec<String> {
+    let open = tabs.snapshot().open;
+    open.iter()
+        .step_by((open.len() / BUSY_TABS).max(1))
+        .take(BUSY_TABS)
+        .map(|tab| tab.id.clone())
+        .collect()
+}
+
 async fn next_tabs_event(events: &EventStream) -> CoreEvent {
     loop {
         let event = events.next().await.unwrap();
@@ -348,13 +357,7 @@ async fn measure(scale: &Scale) {
         )
         .await
         .unwrap();
-    let open = tabs.snapshot().open;
-    let ids: Vec<String> = open
-        .iter()
-        .step_by((open.len() / BUSY_TABS).max(1))
-        .take(BUSY_TABS)
-        .map(|tab| tab.id.clone())
-        .collect();
+    let ids = busy(&tabs);
     let events = core.events();
     let mut ios = Client::default();
     let mut android = Client {
@@ -449,5 +452,290 @@ async fn bench_commit_navigation_to_a_current_client() {
         if only.as_deref().is_none_or(|name| name == scale.name) {
             measure(scale).await;
         }
+    }
+}
+
+fn small(tabs: usize) -> Scale {
+    Scale {
+        name: "test",
+        tabs,
+        spaces: 3,
+        visits: 200,
+        bookmarks: 20,
+    }
+}
+
+async fn tabs_events(events: &EventStream) -> Vec<CoreEvent> {
+    let mut seen = Vec::new();
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::ZERO, events.next()).await {
+        if matches!(event, CoreEvent::TabsChanged { .. }) {
+            seen.push(event);
+        }
+    }
+    seen
+}
+
+fn opening(url: &str, is_private: bool) -> TabAction {
+    TabAction::Open {
+        request: OpenRequest {
+            is_private,
+            ..OpenRequest::new(url, TabOrigin::Typed)
+        },
+    }
+}
+
+fn navigation(tab_id: &str, navigation_id: u64, url: &str, title: &str) -> NavigationCommit {
+    NavigationCommit {
+        tab_id: tab_id.to_owned(),
+        navigation_id,
+        url: url.to_owned(),
+        title: title.to_owned(),
+        favicon_url: None,
+        transition: Transition::Link,
+        can_go_back: false,
+        can_go_forward: false,
+        committed_ms: 2_000_000_000,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_navigation_commit_hands_clients_its_one_tab_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path(), &small(40)).await;
+    let tabs = core.tabs();
+    let private = tabs
+        .apply(opening("https://private.example/", true), 1)
+        .unwrap()
+        .opened
+        .unwrap();
+    let events = core.events();
+    let before = tabs.snapshot();
+    let target = before.open[17].id.clone();
+    let outcome = tabs
+        .commit_navigation(navigation(&target, 1, "https://moved.example/", "Moved"))
+        .await
+        .unwrap();
+    let after = tabs.snapshot();
+    let seen = tabs_events(&events).await;
+    let [
+        CoreEvent::TabsChanged {
+            revision,
+            change: Some(change),
+        },
+    ] = seen.as_slice()
+    else {
+        panic!("one tabs event with a change, got {seen:?}");
+    };
+    assert_eq!(*revision, outcome.revision);
+    assert_eq!(change.revision, outcome.revision);
+    assert_eq!(change.upserted, vec![after.open[17].clone()]);
+    assert_eq!(change.selected_id, after.selected_id);
+    assert_eq!(change.archived_count, after.archived_count);
+    assert_eq!(change.can_reopen, after.can_reopen);
+    assert!(change.opened.is_none() && change.removed_ids.is_empty());
+    let mut patched = before.clone();
+    assert!(patch(&mut patched, change.clone()));
+    assert_eq!(patched, after);
+
+    tabs.commit_navigation(navigation(&target, 1, "https://moved.example/", "Moved"))
+        .await
+        .unwrap();
+    assert_eq!(tabs_events(&events).await, Vec::new());
+    assert_eq!(tabs.revision(), after.revision);
+
+    let hidden = tabs
+        .commit_navigation(navigation(
+            &private.id,
+            2,
+            "https://private.example/next",
+            "Hidden",
+        ))
+        .await
+        .unwrap();
+    assert!(hidden.tab_changed);
+    assert_eq!(
+        tabs_events(&events).await,
+        vec![CoreEvent::TabsChanged {
+            revision: hidden.revision,
+            change: None,
+        }]
+    );
+    let selected = tabs
+        .apply(
+            TabAction::Select {
+                id: Some(target.clone()),
+            },
+            5,
+        )
+        .unwrap();
+    assert_eq!(
+        tabs_events(&events).await,
+        vec![CoreEvent::TabsChanged {
+            revision: selected.revision,
+            change: None,
+        }]
+    );
+
+    let mut client = Client::default();
+    client.sync(&tabs, tabs.revision(), None);
+    let other = before.open[3].id.clone();
+    tabs.commit_navigation(navigation(&target, 3, "https://first.example/", "First"))
+        .await
+        .unwrap();
+    tabs.commit_navigation(navigation(&other, 4, "https://second.example/", "Second"))
+        .await
+        .unwrap();
+    let mut seen = tabs_events(&events).await;
+    let second = seen.pop().unwrap();
+    let first = seen.pop().unwrap();
+    client.handle(&tabs, second.clone());
+    client.handle(&tabs, first.clone());
+    client.handle(&tabs, second);
+    assert_eq!(client.full_reads, 2);
+    assert_eq!(client.cached.as_ref(), Some(&tabs.snapshot()));
+    tabs.commit_navigation(navigation(&other, 5, "https://third.example/", "Third"))
+        .await
+        .unwrap();
+    let third = tabs_events(&events).await.pop().unwrap();
+    client.handle(&tabs, third.clone());
+    client.handle(&tabs, third);
+    client.handle(&tabs, first);
+    assert_eq!(client.full_reads, 2);
+    assert_eq!(client.cached.as_ref(), Some(&tabs.snapshot()));
+    core.close().await.unwrap();
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 % u64::try_from(bound).unwrap()).unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clients_patched_by_commit_changes_match_a_fresh_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path(), &small(24)).await;
+    let tabs = core.tabs();
+    let events = core.events();
+    let mut client = Client {
+        lists_spaces: true,
+        ..Client::default()
+    };
+    client.sync(&tabs, tabs.revision(), None);
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let urls = [
+        "https://a.example/",
+        "https://b.example/page",
+        "https://c.example/?q=1",
+    ];
+    let titles = ["", "Alpha", "Beta"];
+    let mut patched = 0;
+    for step in 0..400_u64 {
+        let snapshot = tabs.snapshot();
+        let live: Vec<_> = snapshot.open.iter().chain(&snapshot.privates).collect();
+        let reads = client.full_reads;
+        let mut on_open_tab = false;
+        match rng.below(10) {
+            0..=5 => {
+                let tab = live[rng.below(live.len())];
+                on_open_tab = !tab.is_private;
+                let mut commit = navigation(
+                    &tab.id,
+                    step / 3,
+                    urls[rng.below(urls.len())],
+                    titles[rng.below(titles.len())],
+                );
+                commit.favicon_url =
+                    (rng.below(3) == 0).then(|| "https://a.example/icon.png".to_owned());
+                tabs.commit_navigation(commit).await.unwrap();
+            }
+            6 => {
+                let url = urls[rng.below(urls.len())];
+                tabs.apply(opening(url, rng.below(4) == 0), 10).unwrap();
+            }
+            7 if snapshot.open.len() > 4 => {
+                let id = snapshot.open[rng.below(snapshot.open.len())].id.clone();
+                tabs.apply(TabAction::Close { id }, 11).unwrap();
+            }
+            8 => {
+                let id = snapshot.open[rng.below(snapshot.open.len())].id.clone();
+                let before = snapshot.open[rng.below(snapshot.open.len())].id.clone();
+                let action = if rng.below(2) == 0 {
+                    TabAction::Select { id: Some(id) }
+                } else {
+                    TabAction::Move {
+                        id,
+                        before: Some(before),
+                    }
+                };
+                tabs.apply(action, 12).unwrap();
+            }
+            _ => {
+                let known: Vec<String> = SPACES[..=rng.below(SPACES.len())]
+                    .iter()
+                    .map(|id| (*id).to_owned())
+                    .collect();
+                tabs.set_spaces(TabSpaces {
+                    current: known.last().cloned(),
+                    default_id: known.first().cloned(),
+                    known,
+                })
+                .unwrap();
+            }
+        }
+        for event in tabs_events(&events).await {
+            client.handle(&tabs, event);
+        }
+        assert_eq!(
+            client.cached.as_ref(),
+            Some(&tabs.snapshot()),
+            "step {step}"
+        );
+        assert_eq!(client.spaces, tabs.spaces(), "step {step}");
+        if on_open_tab {
+            assert_eq!(client.full_reads, reads, "step {step}");
+            patched += 1;
+        }
+    }
+    assert!(patched > 150, "{patched}");
+    core.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commit_reaches_a_current_client_in_one_tab_of_bytes_and_allocations() {
+    for count in [50, 400] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open(dir.path(), &small(count)).await;
+        let tabs = core.tabs();
+        let ids = busy(&tabs);
+        let events = core.events();
+        let mut client = Client::default();
+        client.sync(&tabs, tabs.revision(), None);
+        let start_bytes = client.bytes;
+        let mut allocated = 0;
+        for step in 0..40 {
+            tabs.commit_navigation(commit_for(step, &ids))
+                .await
+                .unwrap();
+            let event = next_tabs_event(&events).await;
+            let before = allocations();
+            client.handle(&tabs, event);
+            allocated += allocations() - before;
+            drain(&events).await;
+        }
+        assert_eq!(client.full_reads, 1, "{count} tabs");
+        assert_eq!(client.cached.as_ref(), Some(&tabs.snapshot()));
+        let bytes = (client.bytes - start_bytes) / 40;
+        assert!(bytes <= 512, "{count} tabs: {bytes} bytes per commit");
+        assert!(
+            allocated <= 40 * 16,
+            "{count} tabs: {allocated} allocations in 40 commits"
+        );
+        core.close().await.unwrap();
     }
 }

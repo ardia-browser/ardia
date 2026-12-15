@@ -105,7 +105,10 @@ class CoreStore private constructor(
             while (true) {
                 val event = runCatching { events.next() }.getOrNull() ?: break
                 when (event) {
-                    is CoreEvent.TabsChanged -> refreshTabs()
+                    is CoreEvent.TabsChanged -> {
+                        val patched = event.change?.let(tabsCache::patch)
+                        if (patched != null) publishSnapshot(patched) else refreshTabs()
+                    }
                     is CoreEvent.SettingsChanged -> {
                         settingState.value = readSettings()
                         if (event.keys.contains(SettingKey.SEARCH_ENGINE)) configureSearch()

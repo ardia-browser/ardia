@@ -71,6 +71,11 @@ public final class LivePageMenuSource: PageMenuSource {
     return (scene?.keyWindow?.traitCollection ?? scene?.traitCollection)?.userInterfaceStyle == .dark
   }
 
+  public var canPin: Bool {
+    guard let tab = model?.selectedTab, !tab.isPrivate, tab.url.hasPrefix("https://") || tab.url.hasPrefix("http://") else { return false }
+    return !sync.isEnabled || !isPinned(tab.url)
+  }
+
   public var facts: PageMenuFacts? {
     guard let model, let tab = model.selectedTab else { return nil }
     let info = model.pageCommands?.pageInfo

@@ -159,12 +159,24 @@ nonisolated public enum PageMenuAction: Hashable, Sendable {
 
 public protocol PageMenuSource: AnyObject, Observable {
   var facts: PageMenuFacts? { get }
+  var canPin: Bool { get }
   func perform(_ action: PageMenuAction)
   func refresh() async
 }
 
 extension PageMenuSource {
   public func refresh() async {}
+}
+
+extension PageMenuSource {
+  public var canPin: Bool {
+    guard let facts, facts.isWebPage, !facts.isPrivate else { return false }
+    switch facts.sync {
+    case .notOffered: return false
+    case .notPaired: return true
+    case .paired(_, let isPinned): return !isPinned
+    }
+  }
 }
 
 nonisolated extension EnvironmentValues {

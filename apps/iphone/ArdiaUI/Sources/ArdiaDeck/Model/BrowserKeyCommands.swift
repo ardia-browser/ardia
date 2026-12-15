@@ -35,15 +35,6 @@ public struct BrowserKeyCommands {
     deck.source.snapshot.tabs(on: side)
   }
 
-  private var pinnableFacts: PageMenuFacts? {
-    guard page != nil, let facts = pageMenu?.facts, facts.isWebPage, !facts.isPrivate else { return nil }
-    switch facts.sync {
-    case .notOffered: return nil
-    case .notPaired: return facts
-    case .paired(_, let isPinned): return isPinned ? nil : facts
-    }
-  }
-
   public var readerCommand: BrowserKeyCommand {
     .reader(isShown: page?.isReaderShown == true)
   }
@@ -65,7 +56,7 @@ public struct BrowserKeyCommands {
     case .showTab(let number): isReady && tab(number: number) != nil
     case .nextTab: neighbour(forward: true) != nil
     case .previousTab: neighbour(forward: false) != nil
-    case .pinPage: pinnableFacts != nil
+    case .pinPage: page != nil && pageMenu?.canPin == true
     case .reader: page.map { $0.isReaderAvailable || $0.isReaderShown } == true
     case .zoomIn: page?.canZoomIn == true
     case .zoomOut: page?.canZoomOut == true

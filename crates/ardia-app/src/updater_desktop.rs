@@ -1088,7 +1088,7 @@ mod tests {
             current_channel(),
             session_a,
             install,
-            Session::Failed(updates::Failure::Status(503)),
+            Session::Failed(crate::windows_updates::Failure::Status(503)),
             false,
         );
         assert_eq!(super::super::pending_update(), Some(downloading));

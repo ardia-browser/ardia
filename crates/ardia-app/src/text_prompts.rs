@@ -53,11 +53,13 @@ impl AppCoordinator {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = window;
             if self.a_person_can_see_questions() {
                 return ardia_ui::prompt_text(shown_in, cx, &prompt);
             }
-            log::info!("a hidden instance doesn't show {:?}", prompt.title);
+            log::info!(
+                "a hidden instance doesn't show {:?} in {window:?}",
+                prompt.title
+            );
             let _ = answer.send(None);
         }
         reply

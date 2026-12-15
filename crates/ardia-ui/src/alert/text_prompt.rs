@@ -1,6 +1,3 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use futures::channel::oneshot;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
@@ -25,7 +22,7 @@ pub struct TextPromptView {
     message: SharedString,
     confirm: SharedString,
     field: Entity<TextInput>,
-    typed: Rc<RefCell<Option<String>>>,
+    answer: Option<oneshot::Sender<Option<String>>>,
     p: Palette,
     _field_events: Subscription,
 }
@@ -34,7 +31,7 @@ impl TextPromptView {
     pub fn new(
         prompt: &TextPrompt,
         p: Palette,
-        typed: Rc<RefCell<Option<String>>>,
+        answer: oneshot::Sender<Option<String>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let value = prompt.value.clone();
@@ -58,7 +55,7 @@ impl TextPromptView {
             message: prompt.message.clone().into(),
             confirm: prompt.confirm.clone().into(),
             field,
-            typed,
+            answer: Some(answer),
             p,
             _field_events: field_events,
         }
@@ -69,13 +66,19 @@ impl TextPromptView {
     }
 
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
-        let text = self.field.read(cx).text().to_owned();
-        self.typed.borrow_mut().get_or_insert(text);
-        cx.emit(PromptResponse(CONFIRMED));
+        let text = entered(self.field.read(cx).text());
+        self.answer_with(text, CONFIRMED, cx);
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        cx.emit(PromptResponse(CANCELLED));
+        self.answer_with(None, CANCELLED, cx);
+    }
+
+    fn answer_with(&mut self, text: Option<String>, choice: usize, cx: &mut Context<Self>) {
+        if let Some(answer) = self.answer.take() {
+            let _ = answer.send(text);
+        }
+        cx.emit(PromptResponse(choice));
     }
 }
 
@@ -175,23 +178,15 @@ pub fn prompt_text(
     let prompt = prompt.clone();
     window.defer(cx, move |window, cx| {
         let p = super::window_palette(window, cx);
-        let typed = Rc::new(RefCell::new(None));
-        let view = cx.new(|cx| TextPromptView::new(&prompt, p, typed.clone(), cx));
-        let chosen = window.prompt_with_view(view, cx);
-        cx.foreground_executor()
-            .spawn(async move {
-                let confirmed = chosen.await == Ok(CONFIRMED);
-                let _ = answer.send(confirmed.then(|| entered(typed.take())).flatten());
-            })
-            .detach();
+        let view = cx.new(|cx| TextPromptView::new(&prompt, p, answer, cx));
+        drop(window.prompt_with_view(view, cx));
     });
     reply
 }
 
-fn entered(typed: Option<String>) -> Option<String> {
-    typed
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
+fn entered(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    (!typed.is_empty()).then(|| typed.to_owned())
 }
 
 #[cfg(test)]

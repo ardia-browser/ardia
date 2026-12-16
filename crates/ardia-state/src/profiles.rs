@@ -248,6 +248,8 @@ pub struct Profile {
         deserialize_with = "json::true_flag"
     )]
     pub sync_tabs: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggest_open_tabs: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -261,6 +263,10 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub fn suggests_open_tabs(&self) -> bool {
+        self.suggest_open_tabs.unwrap_or(true)
+    }
+
     pub fn new(
         id: ProfileId,
         name: impl Into<String>,
@@ -284,6 +290,7 @@ impl Profile {
             pinned_collapsed: None,
             share_top_apps: false,
             sync_tabs: false,
+            suggest_open_tabs: None,
             password_manager: None,
             containers,
             extra: Fields::new(),
@@ -390,6 +397,7 @@ mod tests {
         let profile: Profile = serde_json::from_value(real_profile()).unwrap();
         assert_eq!(profile.color.preset(), ProfileColor::Plum);
         assert!(profile.sync_tabs);
+        assert!(profile.suggests_open_tabs());
         assert_eq!(profile.preset_themes.as_ref().map(IndexMap::len), Some(1));
         assert_eq!(profile.extra.get("futureField"), Some(&json!({"x": 1})));
         let out = serde_json::to_value(&profile).unwrap();
@@ -398,6 +406,21 @@ mod tests {
         assert_eq!(out["syncTabs"], json!(true));
         assert!(out.get("shareTopApps").is_none());
         assert_eq!(out["createdAt"], json!(1795539679330u64));
+    }
+
+    #[test]
+    fn open_tab_suggestions_default_on_and_persist_when_disabled() {
+        let profile: Profile = serde_json::from_value(json!({"id": "p", "name": "Work"})).unwrap();
+        assert!(profile.suggests_open_tabs());
+        let mut profile = profile;
+        profile.suggest_open_tabs = Some(false);
+        let saved = serde_json::to_value(&profile).unwrap();
+        assert_eq!(saved["suggestOpenTabs"], json!(false));
+        let restored: Profile = serde_json::from_value(saved).unwrap();
+        assert!(!restored.suggests_open_tabs());
+        assert!(
+            Profile::new(ProfileId::new("p-1"), "Work", ProfileColor::Blue, 1).suggests_open_tabs()
+        );
     }
 
     #[test]

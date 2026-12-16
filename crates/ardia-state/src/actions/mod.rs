@@ -43,6 +43,7 @@ mod pin_mirror;
 mod placement;
 mod profile_moves;
 mod profile_ops;
+mod profile_patch;
 mod rearrange;
 mod reduce;
 mod reopen;
@@ -58,13 +59,14 @@ mod top_app_mirror;
 mod window_ops;
 
 use crate::omnibox::url::same_page;
-pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane, ProfilePatch};
+pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane};
 use changes::push_unique;
 pub(crate) use changes::settle_cast_popovers;
 pub use changes::{ChangeSet, Topics};
 pub use group_moves::can_move_group;
 pub use pin_homes::{away_from_home, keeps_last_page, reopens_at_pinned_url, same_address};
 use top_app_mirror::WindowRestore;
+pub use profile_patch::ProfilePatch;
 pub(crate) use window_ops::{HistoryPageLookup, parked_tab_snapshot_with};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

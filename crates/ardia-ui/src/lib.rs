@@ -34,6 +34,8 @@ pub mod profiles;
 pub mod report;
 pub mod scale;
 pub mod settings;
+#[path = "settings/search.rs"]
+mod settings_search;
 pub mod shell_widgets;
 pub mod sidebar;
 pub mod site;

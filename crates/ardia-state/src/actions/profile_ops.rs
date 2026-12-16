@@ -96,9 +96,8 @@ impl Tx<'_> {
         if let Some(share) = patch.share_top_apps {
             profile.share_top_apps = share;
         }
-        if let Some(sync_tabs) = patch.sync_tabs {
-            profile.sync_tabs = sync_tabs;
-        }
+        profile.sync_tabs = patch.sync_tabs.unwrap_or(profile.sync_tabs);
+        profile.suggest_open_tabs = patch.suggest_open_tabs.or(profile.suggest_open_tabs);
         if let Some(manager) = patch.password_manager {
             profile.password_manager = manager;
         }

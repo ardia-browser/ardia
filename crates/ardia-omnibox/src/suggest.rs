@@ -793,10 +793,9 @@ pub fn build_suggestions(
     let mut tab_of: HashMap<std::borrow::Cow<'_, str>, &TabId> = HashMap::with_capacity(tabs.len());
     let mut page_tabs: Vec<(usize, &TabId)> = Vec::new();
     let mut extra: Vec<Candidate> = Vec::new();
-    for tab in tabs
-        .iter()
-        .filter(|t| !t.url.is_empty() && Some(t.id) != options.current_tab)
-    {
+    for tab in tabs.iter().filter(|t| {
+        options.switch_to_open_tab && !t.url.is_empty() && Some(t.id) != options.current_tab
+    }) {
         let key = if route_of(tab.url).is_empty() {
             std::borrow::Cow::Borrowed(document_key(tab.url))
         } else {
@@ -1289,7 +1288,11 @@ pub fn build_suggestions(
     if let Some(guess) = &guessed {
         let row = tabs
             .iter()
-            .find(|t| Some(t.id) != options.current_tab && same_address(t.url, guess))
+            .find(|t| {
+                options.switch_to_open_tab
+                    && Some(t.id) != options.current_tab
+                    && same_address(t.url, guess)
+            })
             .map(|t| Suggestion::Page {
                 url: t.url.to_owned(),
                 title: t.custom_title.unwrap_or(t.title).to_owned(),

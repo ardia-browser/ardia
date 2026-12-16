@@ -284,6 +284,96 @@ fn little_ardia_shows_global_hook_rows(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn open_tab_suggestions_follow_the_profile_setting_in_every_command_bar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let matching = browser.new_tab(cx, "https://matching.example/page");
+    browser.new_tab(cx, "https://current.example/page");
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "matching.example");
+    let matches_open_tab = |rows: &[Suggestion], matching: &ardia_state::TabId| {
+        rows.iter()
+            .any(|row| matches!(row, Suggestion::Page { tab_id: Some(tab), .. } if tab == matching))
+    };
+    assert!(browser.view(cx, |view| matches_open_tab(
+        &view.panel.result.items,
+        &matching
+    )));
+
+    let browser = Browser::open_with(cx, |host| {
+        let profile = ardia_state::ProfileId::from(
+            host.store().snapshot().settings.default_profile_id.clone(),
+        );
+        host.dispatch(Action::UpdateProfile {
+            profile,
+            patch: ardia_state::ProfilePatch {
+                suggest_open_tabs: Some(false),
+                ..ardia_state::ProfilePatch::default()
+            },
+        });
+    });
+    let matching = browser.new_tab(cx, "https://matching.example/page");
+    browser.new_tab(cx, "https://current.example/page");
+    assert!(
+        !browser
+            .state()
+            .suggests_open_tabs(&ardia_state::ProfileId::from(
+                browser.state().settings.default_profile_id.clone()
+            ))
+    );
+
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "matching.example");
+    assert!(!browser.view(cx, |view| matches_open_tab(
+        &view.panel.result.items,
+        &matching
+    )));
+
+    browser.keys(cx, "escape");
+    browser.keys(cx, "cmd-t");
+    browser.typed(cx, "matching.example");
+    assert!(!browser.view(cx, |view| matches_open_tab(
+        &view.panel.result.items,
+        &matching
+    )));
+
+    let id = browser
+        .host
+        .open_window(WindowKind::LittleArdia, Some("https://little.example/page"))
+        .expect("a Little Ardia window");
+    let shared: Arc<dyn UiHost> = browser.host.clone();
+    let little = cx
+        .update(|cx| {
+            open_little_ardia_window(
+                shared,
+                OpenWindowTarget {
+                    window_id: id,
+                    ..OpenWindowTarget::default()
+                },
+                cx,
+            )
+        })
+        .expect("Little Ardia opens")
+        .downcast::<crate::little_ardia::LittleArdiaWindowView>()
+        .expect("a Little Ardia window");
+    little
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the window is open");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(little.into(), &crate::tests::support::chord("cmd-l"));
+    cx.run_until_parked();
+    cx.simulate_input(little.into(), "matching.example");
+    cx.run_until_parked();
+    assert!(
+        !little
+            .read_with(cx, |view, _| matches_open_tab(
+                &view.panel().result.items,
+                &matching
+            ))
+            .expect("Little Ardia is open")
+    );
+}
+
+#[gpui::test]
 fn little_ardia_enter_waits_for_a_keyword_hooks_first_row(cx: &mut TestAppContext) {
     cx.update(crate::bind_global_keybindings);
     let host = MockUiHost::fresh();

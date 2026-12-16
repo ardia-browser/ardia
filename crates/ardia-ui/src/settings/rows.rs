@@ -713,11 +713,6 @@ pub const LANGUAGES: Options = &[
     ("en", "English"),
     ("zh-Hans", "简体中文"),
 ];
-const SUGGEST: Options = &[
-    ("searchSuggestions", "Searches"),
-    ("commandBarHistory", "Pages from history"),
-];
-
 pub const ROWS: &[Row] = &[
     row("general.defaultBrowser", General, "Default browser", "Default browser", Button("Set Ardia as Default", Act::Command("settings:makeDefaultBrowser")))
         .says("Make Ardia your default browser.")
@@ -831,9 +826,9 @@ pub const ROWS: &[Row] = &[
     row("profiles.otherEngines", Profiles, "Search", "Other search engines", Link(Act::Command(crate::settings::subpages::OPEN_OTHER_ENGINES)))
         .says("Additional search engines you can set as default or search with a shortcut.")
         .keys("custom search site search keyword"),
-    row("profiles.suggestWhileTyping", Profiles, "Search", "Suggest while typing", Checklist(SUGGEST))
+    row("profiles.suggestWhileTyping", Profiles, "Search", "Suggest while typing", Checklist(crate::settings_search::SUGGEST))
         .explains("Searches and pages from your history.")
-        .keys("autocomplete show search suggestions history visited pages browsing history command bar omnibox search suggestions history suggestions"),
+        .keys("autocomplete show search suggestions history visited pages browsing history command bar omnibox suggest open tabs current profile suggestions switch hide"),
     row("profiles.showSelectionSearch", Profiles, "Search", "Search button on selected text", Toggle("showSelectionSearch"))
         .says("Shows a Search button over text you select.")
         .keys("selection selected text popover popup highlight show search button when selecting text"),
@@ -1647,7 +1642,10 @@ mod tests {
                 _ => vec![],
             };
             for key in keys {
-                assert!(settings.get(key).is_some(), "{key} is not a setting");
+                assert!(
+                    settings.get(key).is_some() || key == "suggestOpenTabs",
+                    "{key} is not a setting"
+                );
             }
         }
     }

@@ -1238,29 +1238,6 @@ pub(crate) fn setting_toggle(view: &SettingsWindowView, key: &'static str) -> An
     toggle_in(view, key, on, false, move |value| set(key, value))
 }
 
-fn checklist(
-    view: &SettingsWindowView,
-    items: Vec<(&'static str, SharedString, bool, Msg)>,
-) -> AnyElement {
-    let p = view.look.p;
-    div()
-        .mt(px(8.))
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .children(items.into_iter().map(|(key, label, on, msg)| {
-            let emit = view.emit.clone();
-            div()
-                .debug_selector(move || format!("check:{key}"))
-                .line_height(px(crate::primitives::tokens::line_height::body()))
-                .child(
-                    Checkbox::new(SharedString::from(format!("check:{key}")), on, label, &p)
-                        .on_toggle(move |_, window, cx| emit.send(msg.clone(), window, cx)),
-                )
-        }))
-        .into_any_element()
-}
-
 struct Card {
     id: SharedString,
     title: &'static str,
@@ -3511,11 +3488,16 @@ fn inline_row(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             let items = items
                 .iter()
                 .map(|(key, label)| {
-                    let on = bool_value(settings, key);
-                    (*key, rows::shown_keys(label), on, set(key, !on))
+                    let (on, message) = crate::settings_search::checklist_item(view, key);
+                    (*key, rows::shown_keys(label), on, message)
                 })
                 .collect();
-            row_shell(view, row, None, Some(checklist(view, items)), None)
+            let (control, below) = crate::settings_search::checklist(
+                view,
+                items,
+                row.id == "profiles.suggestWhileTyping",
+            );
+            row_shell(view, row, control, below, None)
         }
         Control::Button(label, action) => {
             let destructive = matches!(action, Act::DeleteProfile);

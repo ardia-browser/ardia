@@ -195,6 +195,12 @@ fn sanitized_splits(splits: IndexMap<SplitId, SplitView>, tabs: &TabMap) -> (Spl
 }
 
 impl BrowserState {
+    pub fn suggests_open_tabs(&self, profile: &ProfileId) -> bool {
+        self.profiles
+            .get(profile)
+            .is_none_or(|profile| profile.suggests_open_tabs())
+    }
+
     pub fn tab_diff_snapshot(&self) -> Self {
         static EMPTY: std::sync::LazyLock<BrowserState> =
             std::sync::LazyLock::new(BrowserState::default);

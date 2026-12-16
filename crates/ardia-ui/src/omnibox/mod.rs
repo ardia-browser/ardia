@@ -1045,8 +1045,8 @@ impl CommandPanel {
         options.current_tab = current_tab;
         options.current_url = current_tab.and(active.map(|t| t.url.as_str()));
         options.prevent_inline = prevent_inline;
-        options.bangs = bangs.as_ref();
-        options.switch_to_open_tab = true;
+        options.bangs = Some(&bangs);
+        options.switch_to_open_tab = state.suggests_open_tabs(&profile);
         options.scope = self.scope.as_ref();
         let sections = self.provider_sections();
         options.providers = &sections;

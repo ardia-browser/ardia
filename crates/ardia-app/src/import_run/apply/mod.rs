@@ -85,6 +85,7 @@ impl AppCoordinator {
         let zen = definition(&plan.source_id)
             .is_some_and(|d| d.sidebar == ardia_ui::host_data::ImportSidebar::Zen);
         let arc = family(&plan) == Family::Arc;
+        let arc_spaces = arc && self.store.snapshot().settings.spaces_enabled;
         for mut profile in read {
             if cancel.load(Ordering::Acquire) {
                 return;
@@ -164,7 +165,8 @@ impl AppCoordinator {
                                 space.name.clone()
                             };
                             let head = members[entry.partition].first().cloned();
-                            let shared = planned.shares_top_apps
+                            let shared = (planned.shares_top_apps
+                                || (arc_spaces && !planned.favorites.iter().all(Vec::is_empty)))
                                 && planned
                                     .spaces
                                     .iter()

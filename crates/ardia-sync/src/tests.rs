@@ -1411,3 +1411,67 @@ fn windows_and_linux_os_version_helpers_format_cleanly() {
     );
     assert_eq!(super::host::parse_linux_os_release("ID=custom\n"), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn folder_change_merges_into_longer_deadlines_and_parallel_decrypt_keeps_sorted_order() {
+    let folder = tmp();
+    let path = pstr(folder.path());
+    let machine = mac("Wake Merge");
+    machine.engine.turn_on(&path).unwrap();
+    assert_eq!(
+        machine.engine.watched_folder().as_deref(),
+        Some(path.as_str())
+    );
+    let now = Instant::now();
+    {
+        let mut s = machine.engine.schedule.lock();
+        s.running = true;
+        s.due = Some(now + Duration::from_secs(30));
+    }
+    machine.engine.note_folder_changed();
+    {
+        let mut s = machine.engine.schedule.lock();
+        assert_eq!(s.next_wake, super::NextWake::WatchDebounce);
+        s.finish_run(true, now, true);
+        assert_eq!(
+            s.due,
+            Some(now + Duration::from_millis(super::FOLDER_WATCH_DEBOUNCE_MS))
+        );
+    }
+    let far_due = Instant::now() + Duration::from_secs(30);
+    machine.engine.schedule.lock().due = Some(far_due);
+    machine
+        .engine
+        .exclusively(false, || machine.engine.note_folder_changed());
+    let after = machine.engine.schedule.lock();
+    assert_eq!(after.next_wake, super::NextWake::None);
+    assert!(after.due.is_some_and(|due| due < far_due));
+    drop(after);
+
+    let vault_dir = tmp();
+    let (_, vault) = vault_at(vault_dir.path(), 42);
+    vault.create_chain().unwrap();
+    let mut ids: Vec<String> = (0..12)
+        .map(|i| {
+            let id = ardia_state::sync_engine::sync_core::new_file_id().unwrap();
+            vault
+                .write_with_id("personal", format!(r#"{{"v":1,"n":{i}}}"#).as_bytes(), &id)
+                .unwrap();
+            id
+        })
+        .collect();
+    ids.sort();
+    let listing = vault
+        .read_scope("personal", &std::collections::HashSet::new())
+        .unwrap();
+    assert!(listing.damaged.is_empty() && listing.pending.is_empty());
+    assert_eq!(
+        listing
+            .files
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ids.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}

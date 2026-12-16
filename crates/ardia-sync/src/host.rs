@@ -282,6 +282,15 @@ impl SyncHost {
         self.store.snapshot()
     }
 
+    pub fn store_revision(&self) -> u64 {
+        self.store.revision()
+    }
+
+    pub fn snapshot_with_revision(&self) -> (Arc<BrowserState>, u64) {
+        let (revision, state) = self.store.current();
+        (state, revision)
+    }
+
     pub fn quitting(&self) -> bool {
         self.quitting.load(Ordering::Acquire)
     }

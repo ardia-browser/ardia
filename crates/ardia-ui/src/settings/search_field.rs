@@ -5,7 +5,7 @@ use super::{PANE_TILE, SettingsWindowView};
 use crate::primitives::controls::{KeyCap, field_metrics, search_field_box};
 use crate::primitives::text_input;
 use crate::primitives::tokens::{
-    HAIRLINE, border, capsule, line_height, space, spacing, type_size,
+    HAIRLINE, THICK_HAIRLINE, border, capsule, line_height, space, spacing, type_size,
 };
 use crate::scale::px;
 use crate::window::caption_buttons::{WindowFrame, captions, platform};
@@ -98,6 +98,7 @@ impl SettingsWindowView {
                         .border_color(p.control_border)
                         .text_size(px(type_size::badge()))
                         .line_height(px(line_height::badge()))
+                        .pl(px(THICK_HAIRLINE))
                         .pb(px(space::XXS))
                         .text_color(p.text.opacity(if p.dark { 0.76 } else { 0.58 })),
                 )

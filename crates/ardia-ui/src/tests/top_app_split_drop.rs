@@ -302,7 +302,7 @@ fn folder_scene(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, TabId) {
         .map(|url| browser.new_tab(cx, url))
         .collect();
     for tab in &members {
-        browser.set_pin(cx, &tab, Some(TabPin::TILE));
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,

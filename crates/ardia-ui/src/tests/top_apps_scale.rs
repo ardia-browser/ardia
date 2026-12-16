@@ -41,7 +41,7 @@ fn top_apps_at(
         .map(|i| browser.new_tab(cx, &format!("https://top-app-{i}.test/")))
         .collect();
     for tab in &tiles {
-        browser.set_pin(cx, &tab, Some(TabPin::Tile { folder: None }));
+        browser.set_pin(cx, tab, Some(TabPin::Tile { folder: None }));
     }
     browser.settle_rows(cx);
     (browser, tiles)

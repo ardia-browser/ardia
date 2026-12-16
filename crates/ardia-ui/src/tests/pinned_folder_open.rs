@@ -14,7 +14,7 @@ const WOBBLE: f32 = 5.0;
 fn pinned_folder(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabId> {
     let tabs: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &tabs {
-        browser.set_pin(cx, &tab, Some(TabPin::TILE));
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,
@@ -209,7 +209,7 @@ fn a_folder_emptied_while_open_closes_its_panel(cx: &mut TestAppContext) {
     click_resting(&browser, cx, "folder-tile");
     assert!(panel(&browser, cx).is_some());
     for tab in &members {
-        browser.set_pin(cx, &tab, None);
+        browser.set_pin(cx, tab, None);
     }
     browser.redraw(cx);
     assert!(panel(&browser, cx).is_none());

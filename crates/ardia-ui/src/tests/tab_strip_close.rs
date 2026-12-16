@@ -159,7 +159,7 @@ fn the_selected_strip_tab_meets_its_feet_on_one_device_pixel_at_every_interface_
             SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
         );
         for tab in &tabs {
-            browser.activate_tab(cx, &tab);
+            browser.activate_tab(cx, tab);
             browser.redraw(cx);
             let mut drawn = |name: &'static str| {
                 browser

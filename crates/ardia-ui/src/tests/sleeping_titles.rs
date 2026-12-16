@@ -306,7 +306,7 @@ fn wake(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
         .clone();
     browser.update_page(
         cx,
-        &tab,
+        tab,
         ardia_state::PageUpdate {
             url: Some(url),
             loading: Some(true),

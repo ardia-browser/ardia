@@ -195,7 +195,7 @@ impl H {
     }
 
     fn activate(&self, cx: &mut TestAppContext, tab: &TabId) {
-        self.activate_tab(cx, &tab);
+        self.activate_tab(cx, tab);
     }
 
     fn set(&self, cx: &mut TestAppContext, key: &str, value: impl Into<serde_json::Value>) {

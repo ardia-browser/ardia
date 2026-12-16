@@ -824,7 +824,7 @@ fn reselecting_a_woken_page_that_has_not_drawn_still_holds_the_outgoing_page(
 }
 
 fn switch_profile(browser: &Browser, cx: &mut TestAppContext, profile: &ardia_state::ProfileId) {
-    browser.switch_profile(cx, &profile);
+    browser.switch_profile(cx, profile);
 }
 
 #[gpui::test]

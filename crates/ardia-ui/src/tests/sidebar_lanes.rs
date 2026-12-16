@@ -35,7 +35,7 @@ fn split(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId]) {
 }
 
 fn pin_row(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.set_pin(cx, &tab, Some(TabPin::Row));
+    browser.set_pin(cx, tab, Some(TabPin::Row));
 }
 
 fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str) -> GroupId {
@@ -47,7 +47,7 @@ fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
     browser.update_group(
         cx,
-        &group,
+        group,
         ardia_state::actions::GroupPatch {
             collapsed: Some(collapsed),
             ..Default::default()
@@ -112,7 +112,7 @@ fn work_profile(browser: &Browser, cx: &mut TestAppContext) -> ProfileId {
 }
 
 fn switch_to(browser: &Browser, cx: &mut TestAppContext, profile: &ProfileId) {
-    browser.switch_profile(cx, &profile);
+    browser.switch_profile(cx, profile);
 }
 
 fn page_to(browser: &Browser, profile: &ProfileId) {

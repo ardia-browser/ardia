@@ -28,7 +28,7 @@ fn classic_strip(cx: &mut TestAppContext) -> Browser {
 fn with_favicon(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, favicon: &str) {
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             favicon: Some(Some(favicon.to_owned())),
             ..PageUpdate::default()

@@ -32,7 +32,7 @@ fn docked(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabI
     );
     let made: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &made {
-        browser.set_pin(cx, &tab, Some(TabPin::TILE));
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -495,7 +495,7 @@ fn pinned_rows_scene(browser: &Browser, cx: &mut TestAppContext) -> (Vec<TabId>,
         .map(|url| browser.new_tab(cx, url))
         .collect();
     for tab in &pinned {
-        browser.set_pin(cx, &tab, Some(TabPin::Row));
+        browser.set_pin(cx, tab, Some(TabPin::Row));
     }
     browser.new_tab(cx, "https://a.test/");
     let tab = browser.new_tab(cx, "https://row.test/");

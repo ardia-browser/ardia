@@ -127,7 +127,7 @@ fn playing_with_video(video: bool) -> NowPlaying {
 fn audible(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             audible: Some(true),
             ..PageUpdate::default()

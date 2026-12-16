@@ -33,7 +33,7 @@ fn scene(browser: &Browser, cx: &mut TestAppContext, pinned: usize) -> (Vec<TabI
         .map(|i| browser.new_tab(cx, &format!("https://p{i}.test/")))
         .collect();
     for tab in &rows {
-        browser.set_pin(cx, &tab, Some(TabPin::Row));
+        browser.set_pin(cx, tab, Some(TabPin::Row));
     }
     browser.new_tab(cx, "https://a.test/");
     browser.new_tab(cx, "https://b.test/");

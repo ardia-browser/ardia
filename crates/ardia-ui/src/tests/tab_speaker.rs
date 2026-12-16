@@ -9,7 +9,7 @@ use crate::UiHost;
 pub(super) fn audible(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             audible: Some(true),
             ..PageUpdate::default()
@@ -324,13 +324,13 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
 }
 
 fn pinned_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.set_pin(cx, &tab, Some(TabPin::TILE));
+    browser.set_pin(cx, tab, Some(TabPin::TILE));
 }
 
 fn quiet(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             audible: Some(false),
             ..PageUpdate::default()

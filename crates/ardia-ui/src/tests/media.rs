@@ -467,7 +467,7 @@ fn the_share_picker_offers_no_webkit_tab_to_share(cx: &mut TestAppContext) {
     for tab in [&asking, &chromium, &webkit] {
         browser.update_page(
             cx,
-            &tab,
+            tab,
             ardia_state::PageUpdate {
                 url: Some(
                     browser

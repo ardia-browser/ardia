@@ -429,7 +429,7 @@ fn dock_slide_rechecks_the_hold_when_the_shown_tab_changes_or_the_slide_turns_ba
         .host
         .set_resize_ack_latency(slow.clone(), Some(Duration::from_millis(450)));
     let show = |cx: &mut TestAppContext, tab: &ardia_state::TabId| {
-        browser.activate_tab(cx, &tab);
+        browser.activate_tab(cx, tab);
     };
     let width = |cx: &mut TestAppContext| {
         browser.redraw(cx);

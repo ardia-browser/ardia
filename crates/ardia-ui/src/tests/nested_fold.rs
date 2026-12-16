@@ -120,7 +120,7 @@ pub fn owner_shaped(cx: &mut TestAppContext, active: Active, inner_collapsed: bo
 pub fn set_folded(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
     browser.update_group(
         cx,
-        &group,
+        group,
         ardia_state::actions::GroupPatch {
             collapsed: Some(collapsed),
             ..Default::default()

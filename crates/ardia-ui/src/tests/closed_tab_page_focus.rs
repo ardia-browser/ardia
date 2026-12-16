@@ -36,7 +36,7 @@ fn pages_with_views(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabI
 }
 
 fn focused_on(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.activate_tab(cx, &tab);
+    browser.activate_tab(cx, tab);
     frames(browser, cx, retry_frames());
     assert!(
         page_holds_focus(browser, cx, tab),

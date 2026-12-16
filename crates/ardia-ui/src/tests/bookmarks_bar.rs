@@ -964,7 +964,7 @@ fn a_group_sent_to_the_bar_comes_back_with_its_icons_and_color(cx: &mut TestAppC
     ] {
         browser.update_group(
             cx,
-            &group,
+            group,
             GroupPatch {
                 icon: Some(Some(icon.into())),
                 color: Some(color),

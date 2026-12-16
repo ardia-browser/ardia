@@ -34,7 +34,7 @@ fn scene(cx: &mut TestAppContext, tiles: usize, balanced: bool) -> Scene {
         .map(|i| browser.new_tab(cx, &format!("https://top-app-{i}.test/")))
         .collect();
     for tab in &tile_ids {
-        browser.set_pin(cx, &tab, Some(TabPin::TILE));
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     let mut folders = Vec::new();
     let mut names = HashMap::new();

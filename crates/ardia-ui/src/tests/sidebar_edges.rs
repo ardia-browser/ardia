@@ -113,7 +113,7 @@ impl Side {
     }
 
     fn pin(&self, cx: &mut TestAppContext, tab: &TabId, pin: TabPin) {
-        self.set_pin(cx, &tab, Some(pin));
+        self.set_pin(cx, tab, Some(pin));
     }
 
     fn patch_group(&self, cx: &mut TestAppContext, group: &GroupId, patch: GroupPatch) {
@@ -177,7 +177,7 @@ impl Side {
     }
 
     fn switch_to(&self, cx: &mut TestAppContext, profile: &ProfileId) {
-        self.switch_profile(cx, &profile);
+        self.switch_profile(cx, profile);
     }
 
     fn page_to(&self, profile: &ProfileId) {

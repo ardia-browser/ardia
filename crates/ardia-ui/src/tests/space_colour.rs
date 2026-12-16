@@ -113,7 +113,7 @@ fn clicking_a_far_profile_dot_fades_through_each_profile_it_passes(cx: &mut Test
     let (browser, order) = three_profiles(cx);
     let (first, middle, far) = (order[0].clone(), order[1].clone(), order[2].clone());
     let switch_to = |profile: &ProfileId, cx: &mut TestAppContext| {
-        browser.switch_profile(cx, &profile);
+        browser.switch_profile(cx, profile);
         settle(&browser, cx);
     };
     switch_to(&middle, cx);

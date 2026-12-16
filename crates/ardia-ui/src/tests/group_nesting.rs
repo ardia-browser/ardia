@@ -66,7 +66,7 @@ fn grouping_rows_picked_across_a_nested_group_nests_the_new_group(cx: &mut TestA
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
     browser.update_group(
         cx,
-        &group,
+        group,
         ardia_state::actions::GroupPatch {
             collapsed: Some(collapsed),
             ..Default::default()

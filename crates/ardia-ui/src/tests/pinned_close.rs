@@ -65,7 +65,7 @@ fn collapsing_pinned_rows_keeps_only_the_selected_one(cx: &mut TestAppContext) {
     let first = browser.new_tab(cx, "https://first.example/");
     let second = browser.new_tab(cx, "https://second.example/");
     for tab in [&first, &second] {
-        browser.set_pin(cx, &tab, Some(TabPin::Row));
+        browser.set_pin(cx, tab, Some(TabPin::Row));
     }
     browser.activate_tab(cx, &keep);
     browser.redraw(cx);

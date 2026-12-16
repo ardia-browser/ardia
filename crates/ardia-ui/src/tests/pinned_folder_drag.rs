@@ -474,7 +474,7 @@ fn dragging_a_folder_into_and_out_of_the_pinned_section_across_collapsed_folders
 fn make_tile_folder(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabId> {
     let tabs: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &tabs {
-        browser.set_pin(cx, &tab, Some(TabPin::TILE));
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,

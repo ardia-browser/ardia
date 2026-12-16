@@ -27,7 +27,7 @@ fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
     browser.update_group(
         cx,
-        &group,
+        group,
         GroupPatch {
             collapsed: Some(collapsed),
             ..GroupPatch::default()
@@ -938,7 +938,7 @@ fn a_group_with_its_own_icon_shows_that_icon_on_its_strip_chip(cx: &mut TestAppC
     for (id, own) in [(&symbol, "symbol:book"), (&emoji, "1\u{FE0F}\u{20E3}")] {
         browser.update_group(
             cx,
-            &id,
+            id,
             GroupPatch {
                 icon: Some(Some(own.into())),
                 ..GroupPatch::default()

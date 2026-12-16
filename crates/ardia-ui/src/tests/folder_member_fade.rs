@@ -73,7 +73,7 @@ fn folder_drawing(
     for tab in &tabs {
         browser.update_page(
             cx,
-            &tab,
+            tab,
             PageUpdate {
                 favicon: Some(Some(ICON.to_owned())),
                 ..Default::default()
@@ -244,7 +244,7 @@ fn a_closed_top_app_fades_in_the_horizontal_dock(cx: &mut TestAppContext) {
         for tab in &tiles {
             browser.update_page(
                 cx,
-                &tab,
+                tab,
                 PageUpdate {
                     favicon: Some(Some(ICON.to_owned())),
                     ..Default::default()

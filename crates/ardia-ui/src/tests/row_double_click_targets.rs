@@ -196,7 +196,7 @@ fn a_click_on_the_next_pinned_tile_after_another_selects_it(cx: &mut TestAppCont
     let (browser, made) = tabs(cx, 3);
     let keep = made[2].clone();
     for tab in &made[..2] {
-        browser.set_pin(cx, &tab, Some(TabPin::TILE));
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     browser.activate_tab(cx, &keep);
     browser.redraw(cx);

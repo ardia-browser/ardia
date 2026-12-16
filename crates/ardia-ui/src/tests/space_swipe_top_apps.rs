@@ -51,7 +51,7 @@ fn fill(browser: &Browser, cx: &mut TestAppContext, name: &str, space: Space) ->
 }
 
 fn switch(browser: &Browser, cx: &mut TestAppContext, profile: &ProfileId) {
-    browser.switch_profile(cx, &profile);
+    browser.switch_profile(cx, profile);
 }
 
 fn spaces(

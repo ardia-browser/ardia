@@ -746,7 +746,7 @@ fn two_shown_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
 
 fn activate_from_outside(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Vec<TabId> {
     let before = browser.host.page_focus_asks().len();
-    browser.activate_tab(cx, &tab);
+    browser.activate_tab(cx, tab);
     frames(browser, cx, 4);
     browser.host.page_focus_asks().split_off(before)
 }

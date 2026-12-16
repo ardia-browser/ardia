@@ -122,7 +122,7 @@ fn only_a_change_of_the_windows_profile_is_reported_and_each_names_its_input(
     assert_eq!(sent[2]["via"], "wheel_lines");
 
     for tab in [&first, &second] {
-        browser.activate_tab(cx, &tab);
+        browser.activate_tab(cx, tab);
         frames(&browser, cx);
     }
     browser.activate_tab(cx, &third);

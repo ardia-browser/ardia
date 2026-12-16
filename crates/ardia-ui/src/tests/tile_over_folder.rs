@@ -22,7 +22,7 @@ fn scene(cx: &mut TestAppContext) -> Scene {
         .map(|url| browser.new_tab(cx, url))
         .collect();
     for tab in &tiles {
-        browser.set_pin(cx, &tab, Some(TabPin::TILE));
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     let inside = browser.new_tab(cx, "https://in1.test/");
     let inside_too = browser.new_tab(cx, "https://in2.test/");

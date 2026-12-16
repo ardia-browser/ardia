@@ -37,7 +37,7 @@ fn expanded_peek(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId) {
 fn page_history(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, can_go_back: bool) {
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             can_go_back: Some(can_go_back),
             ..Default::default()

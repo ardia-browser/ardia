@@ -49,7 +49,7 @@ fn user_opens_blank_tab(browser: &Browser, cx: &mut TestAppContext) -> TabId {
 fn arrives(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, url: &str) {
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             url: Some(url.into()),
             ..PageUpdate::default()

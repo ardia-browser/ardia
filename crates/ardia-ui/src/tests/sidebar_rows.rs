@@ -84,12 +84,12 @@ impl H {
 
     fn pin_tabs(&self, cx: &mut TestAppContext, tabs: &[&TabId], pin: TabPin) {
         for &tab in tabs {
-            self.set_pin(cx, &tab, Some(pin.clone()));
+            self.set_pin(cx, tab, Some(pin.clone()));
         }
     }
 
     fn activate(&self, cx: &mut TestAppContext, tab: &TabId) {
-        self.activate_tab(cx, &tab);
+        self.activate_tab(cx, tab);
     }
 
     fn send(&self, cx: &mut TestAppContext, msg: Msg) {

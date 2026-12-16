@@ -20,7 +20,7 @@ fn settle(browser: &Browser, cx: &mut TestAppContext) {
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
     browser.update_group(
         cx,
-        &group,
+        group,
         GroupPatch {
             collapsed: Some(collapsed),
             ..GroupPatch::default()

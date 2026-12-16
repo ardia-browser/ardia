@@ -243,7 +243,7 @@ fn update_page(
 }
 
 fn select_pane(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    b.activate_tab(cx, &tab);
+    b.activate_tab(cx, tab);
 }
 
 fn set_shares(b: &Browser, cx: &mut TestAppContext, tab: &TabId, sizes: Vec<f64>) {

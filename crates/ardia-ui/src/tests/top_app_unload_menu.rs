@@ -131,7 +131,7 @@ fn sleep_selected_tabs_leaves_a_loaded_top_app_to_unload(cx: &mut TestAppContext
     for (idx, tab) in [&regular, &other, &tile].iter().enumerate() {
         browser.update_page(
             cx,
-            &(*tab),
+            tab,
             ardia_state::PageUpdate {
                 engine_tab_id: Some(Some(format!("engine-{idx}"))),
                 ..Default::default()

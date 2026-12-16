@@ -110,7 +110,7 @@ fn blurred() -> ardia_theme::IconTheme {
 fn commit(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, url: &str) {
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             url: Some(url.to_owned()),
             ..Default::default()
@@ -121,7 +121,7 @@ fn commit(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, url: &str) {
 fn icon_arrives(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, icon: &str) {
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             favicon: Some(Some(icon.to_owned())),
             ..Default::default()
@@ -141,7 +141,7 @@ fn home_without_an_icon(tab: &TabId, url: &str) -> Action {
 }
 
 fn pin_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.set_pin(cx, &tab, Some(TabPin::TILE));
+    browser.set_pin(cx, tab, Some(TabPin::TILE));
     browser.host.set_icon_theme(tab.clone(), blurred());
 }
 

@@ -57,7 +57,7 @@ fn request_full_screen_as_chromium_admits_it(
     }
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             fullscreen: Some(true),
             ..PageUpdate::default()

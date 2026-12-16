@@ -291,7 +291,7 @@ fn the_other_page_draws_its_selected_row_in_its_own_profiles_colours(cx: &mut Te
     set_theme(&s.browser, cx, &home, "light");
     set_theme(&s.browser, cx, &work, "dark");
     let switch = |profile: &ProfileId, cx: &mut TestAppContext| {
-        s.browser.switch_profile(cx, &profile);
+        s.browser.switch_profile(cx, profile);
         s.browser.redraw(cx);
         s.browser.settle_rows(cx);
     };

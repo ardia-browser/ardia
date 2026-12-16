@@ -628,7 +628,7 @@ fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppCon
     for (idx, tab) in [&active, &other_a, &other_b, &pinned].iter().enumerate() {
         browser.update_page(
             cx,
-            &(*tab),
+            tab,
             ardia_state::PageUpdate {
                 engine_tab_id: Some(Some(format!("engine-{idx}"))),
                 ..Default::default()

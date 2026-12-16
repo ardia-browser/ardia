@@ -6,13 +6,13 @@ use super::support::Browser;
 use crate::mock::HostCall;
 
 fn pin(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, pin: TabPin) {
-    browser.set_pin(cx, &tab, Some(pin));
+    browser.set_pin(cx, tab, Some(pin));
 }
 
 fn browse(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, url: &str) {
     browser.update_page(
         cx,
-        &tab,
+        tab,
         PageUpdate {
             url: Some(url.to_owned()),
             loading: Some(false),

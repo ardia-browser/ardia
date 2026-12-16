@@ -474,8 +474,7 @@ use Control::{Button, Cards as CardChoice, Checklist, Link, Note, Popup, Segment
 use Custom as C;
 use Pane::{Advanced, Appearance, Automations, General, Plugins, Profiles, Shortcuts, Tabs};
 
-pub const CLI_PRIVATE_WINDOWS_LINE: &str =
-    "A program can open a private window only it can see; it closes when that program disconnects.";
+pub const CLI_PRIVATE_WINDOWS_LINE: &str = "A program can open a private window only it can see, which closes when it disconnects. It shares sign-ins with your other private windows.";
 
 pub const CONTROL_PILL_LINE: &str =
     "While a program controls Ardia, a pill at the bottom of the page shows its icon and Stop.";

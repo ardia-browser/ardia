@@ -143,7 +143,11 @@ UI update still happens.
   that asked, and that window belongs to that connection alone: every other connection still finds no such window
   (`no_window`, exactly as for an id that never existed) and lists none of its tabs, only the owner may close it with
   `windows.close`, and it closes when the owner's connection ends (`control_ops::windows::close_private_windows_of`).
-  `windows.get`, `tabs.*` and `apply` don't reach it even for its owner yet. Counted as
+  `windows.get`, `tabs.*` and `apply` don't reach it even for its owner yet. Ownership covers the window, not the
+  browsing session: every private window of a profile shares that profile's one off-the-record session in the engine,
+  so a program's private page can use sign-ins from the person's other private windows (and another admitted
+  program's), and closing it doesn't sign them out. The setting's description says so; a session per connection is
+  follow-up work (#10632). Counted as
   `usage_counts.cli_private_windows_opened`.
 - **Ids, not indexes.** Tabs, windows, groups, splits, bookmarks, downloads and profiles are named by the app's ids
   (`tabId`, `windowId`, `profileId`, …). In `apply`, `tabs.list` and `workspace`, `profile` also accepts a display name.

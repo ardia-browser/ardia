@@ -114,6 +114,12 @@ createServer(async (req, res) => {
     if (p === "/confluence/wiki/rest/api/content/search") return send(res, 200, load("confluence-search.json"));
   }
 
+  if (p.startsWith("/jira/")) {
+    if (!auth.startsWith("Basic ")) return send(res, 401, {});
+    if (p === "/jira/rest/api/3/myself") return send(res, 200, { accountId: "acc-1", displayName: "Octo Dev" });
+    if (p === "/jira/rest/api/3/search/jql") return send(res, 200, load("jira-search.json"));
+  }
+
   if (p.startsWith("/bitbucket/")) {
     if (!auth.startsWith("Basic ")) return send(res, 401, {});
     if (p === "/bitbucket/2.0/user") return send(res, 200, { account_id: "bb-1", display_name: "Octo Dev" });

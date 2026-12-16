@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ardia_state::live::{LiveCommand, LiveFolderKind, LiveSourceId};
+use ardia_state::live::{IssueSection, LiveCommand, LiveFolderKind, LiveSourceId};
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserStore, NewTab};
 use serde_json::{Value, json};
@@ -32,6 +32,52 @@ fn github_stub() -> Arc<StubTransport> {
             reply(200, json!({"data": {"nodes": [pr.clone()]}}))
         }
     }))
+}
+
+#[test]
+fn jira_connects_and_lists_issues_by_how_they_relate_to_you() {
+    let dir = tempfile::tempdir().expect("dir");
+    let issues = json!({"issues": [{"id": "1", "key": "ARD-1", "fields": {"summary": "Mine", "assignee": {"accountId": "acc-1"}, "updated": "2026-01-02T00:00:00.000+0000"}}, {"id": "2", "key": "ARD-2", "fields": {"summary": "Filed", "reporter": {"accountId": "acc-1"}, "updated": "2026-01-03T00:00:00.000+0000"}}]});
+    let transport = StubTransport::new(Box::new(move |_, url, _| {
+        if url.ends_with("/jira/rest/api/3/myself") {
+            reply(
+                200,
+                json!({"accountId": "acc-1", "displayName": "Octo Dev"}),
+            )
+        } else if url.contains("/jira/rest/api/3/search/jql?") {
+            reply(200, issues.clone())
+        } else {
+            reply(404, json!({}))
+        }
+    }));
+    let hub = hub_with(dir.path(), transport, None);
+    hub.connect(
+        LiveSourceId::Jira,
+        "token",
+        Some("me@acme.test"),
+        Some("acme.atlassian.net/"),
+    )
+    .expect("connected");
+    let live = hub.snapshot();
+    assert_eq!(live.accounts[&LiveSourceId::Jira].login, "acc-1");
+    assert_eq!(live.config.jira_site, "https://acme.atlassian.net");
+    let folder = hub.update(false, |s| {
+        s.create_folder("f1".into(), "default", LiveFolderKind::Issues, None, 1)
+    });
+    hub.refresh_folder(&folder, true);
+    let live = hub.snapshot();
+    let items = &live.items[&folder];
+    let listed: Vec<(&str, Option<IssueSection>)> = items
+        .iter()
+        .map(|it| (it.title.as_str(), it.issue.as_ref().map(|i| i.section)))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Mine", Some(IssueSection::Assigned)),
+            ("Filed", Some(IssueSection::Reported)),
+        ]
+    );
 }
 
 fn hub_with(

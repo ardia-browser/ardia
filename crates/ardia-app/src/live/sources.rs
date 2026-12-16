@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use ardia_state::live::documents::{
-    CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive, map_notion,
-    notion_search_body,
+    CONFLUENCE_CQL, DRIVE_QUERY, JIRA_FIELDS, jira_jql, map_bitbucket, map_confluence, map_drive,
+    map_jira, map_notion, notion_search_body,
 };
 use ardia_state::live::github::{
     self as gh, DETAILS_PAGE, Listing, SEARCH_AUTHORED, SEARCH_DIRECT, SEARCH_REVIEW,
@@ -131,6 +131,10 @@ impl Endpoints {
 
     pub fn confluence(&self, site: &str) -> String {
         self.pick("/confluence", site.trim_end_matches('/'))
+    }
+
+    pub fn jira(&self, site: &str) -> String {
+        self.pick("/jira", site.trim_end_matches('/'))
     }
 
     pub fn google_auth(&self) -> String {
@@ -299,6 +303,15 @@ fn base64(text: &str) -> String {
         });
     }
     out
+}
+
+pub fn site_base(site: Option<&str>) -> String {
+    let base = site.unwrap_or_default().trim().trim_end_matches('/');
+    if base.starts_with("http://") || base.starts_with("https://") {
+        base.to_owned()
+    } else {
+        format!("https://{base}")
+    }
 }
 
 pub fn basic(user: &str, secret: &str) -> String {
@@ -1520,6 +1533,38 @@ pub fn fetch_confluence(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, L
     );
     let (json, _) = net.request("GET", &url, &[("Authorization", auth)], None)?;
     Ok(map_confluence(&json, &site))
+}
+
+pub fn fetch_jira(
+    net: &Net,
+    state: &LiveState,
+    folder: &LiveFolder,
+) -> Result<Vec<LiveItem>, LiveError> {
+    let Some(jql) = jira_jql(folder.filters) else {
+        return Ok(Vec::new());
+    };
+    let site = state.config.jira_site.clone();
+    if site.is_empty() {
+        return Err(LiveError::new(
+            LiveErrorKind::NotConfigured,
+            "No Jira site connected",
+        ));
+    }
+    let auth = basic(
+        &state.config.jira_email,
+        &net.secret(state, LiveSourceId::Jira)?,
+    );
+    let url = format!(
+        "{}/rest/api/3/search/jql?maxResults=50&fields={JIRA_FIELDS}&jql={}",
+        net.endpoints.jira(&site),
+        encode(&jql)
+    );
+    let (json, _) = net.request("GET", &url, &[("Authorization", auth)], None)?;
+    let me = state
+        .accounts
+        .get(&LiveSourceId::Jira)
+        .map_or("", |a| a.login.as_str());
+    Ok(map_jira(&json, &site, me, folder.filters))
 }
 
 #[derive(Clone, Debug, PartialEq)]

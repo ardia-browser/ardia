@@ -23,15 +23,17 @@ pub enum LiveSourceId {
     Notion,
     Confluence,
     Gdrive,
+    Jira,
 }
 
 impl LiveSourceId {
-    pub const ALL: [LiveSourceId; 5] = [
+    pub const ALL: [LiveSourceId; 6] = [
         LiveSourceId::Github,
         LiveSourceId::Bitbucket,
         LiveSourceId::Notion,
         LiveSourceId::Confluence,
         LiveSourceId::Gdrive,
+        LiveSourceId::Jira,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -41,6 +43,7 @@ impl LiveSourceId {
             LiveSourceId::Notion => "notion",
             LiveSourceId::Confluence => "confluence",
             LiveSourceId::Gdrive => "gdrive",
+            LiveSourceId::Jira => "jira",
         }
     }
 
@@ -51,6 +54,7 @@ impl LiveSourceId {
             LiveSourceId::Notion => "Notion",
             LiveSourceId::Confluence => "Confluence",
             LiveSourceId::Gdrive => "Google Drive",
+            LiveSourceId::Jira => "Jira",
         }
     }
 
@@ -61,12 +65,14 @@ impl LiveSourceId {
             LiveSourceId::Notion => "https://www.notion.so",
             LiveSourceId::Confluence => "https://www.atlassian.com",
             LiveSourceId::Gdrive => "https://drive.google.com",
+            LiveSourceId::Jira => "https://www.atlassian.com/software/jira",
         }
     }
 
     pub const fn kind(self) -> LiveFolderKind {
         match self {
             LiveSourceId::Github | LiveSourceId::Bitbucket => LiveFolderKind::PullRequests,
+            LiveSourceId::Jira => LiveFolderKind::Issues,
             _ => LiveFolderKind::Documents,
         }
     }
@@ -77,6 +83,7 @@ impl LiveSourceId {
 pub enum LiveFolderKind {
     PullRequests,
     Documents,
+    Issues,
 }
 
 impl LiveFolderKind {
@@ -84,6 +91,7 @@ impl LiveFolderKind {
         match self {
             LiveFolderKind::PullRequests => 3 * 60_000,
             LiveFolderKind::Documents => 10 * 60_000,
+            LiveFolderKind::Issues => 5 * 60_000,
         }
     }
 
@@ -91,6 +99,7 @@ impl LiveFolderKind {
         match self {
             LiveFolderKind::PullRequests => "Pull Requests",
             LiveFolderKind::Documents => "Documents",
+            LiveFolderKind::Issues => "Issues",
         }
     }
 
@@ -98,6 +107,7 @@ impl LiveFolderKind {
         match self {
             LiveFolderKind::PullRequests => LiveSourceId::Github,
             LiveFolderKind::Documents => LiveSourceId::Notion,
+            LiveFolderKind::Issues => LiveSourceId::Jira,
         }
     }
 }
@@ -107,6 +117,10 @@ impl LiveFolderKind {
 pub struct LiveFilters {
     pub authored: bool,
     pub review_requests: bool,
+    #[serde(default = "yes")]
+    pub assigned: bool,
+    #[serde(default = "yes")]
+    pub watching: bool,
 }
 
 impl Default for LiveFilters {
@@ -114,6 +128,18 @@ impl Default for LiveFilters {
         LiveFilters {
             authored: true,
             review_requests: true,
+            assigned: true,
+            watching: true,
+        }
+    }
+}
+
+impl LiveFilters {
+    pub const fn shows_issues(self, section: IssueSection) -> bool {
+        match section {
+            IssueSection::Assigned => self.assigned,
+            IssueSection::Reported => self.authored,
+            IssueSection::Watching => self.watching,
         }
     }
 }
@@ -196,6 +222,46 @@ impl PullRequestSection {
             PullRequestSection::Authored => None,
             PullRequestSection::Review => Some("Review Requests"),
             PullRequestSection::Team => Some("Team Review Requests"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IssueSection {
+    Assigned,
+    Reported,
+    Watching,
+}
+
+impl IssueSection {
+    pub const ALL: [IssueSection; 3] = [
+        IssueSection::Assigned,
+        IssueSection::Reported,
+        IssueSection::Watching,
+    ];
+
+    pub const fn order(self) -> u8 {
+        match self {
+            IssueSection::Assigned => 0,
+            IssueSection::Reported => 1,
+            IssueSection::Watching => 2,
+        }
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            IssueSection::Assigned => "assigned",
+            IssueSection::Reported => "reported",
+            IssueSection::Watching => "watching",
+        }
+    }
+
+    pub const fn title(self) -> Option<&'static str> {
+        match self {
+            IssueSection::Assigned => None,
+            IssueSection::Reported => Some("Created by Me"),
+            IssueSection::Watching => Some("Watching"),
         }
     }
 }
@@ -301,6 +367,19 @@ pub struct DocumentInfo {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct IssueInfo {
+    pub key: String,
+    pub section: IssueSection,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub issue_type: String,
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LiveItem {
     pub id: String,
     pub source: LiveSourceId,
@@ -318,11 +397,20 @@ pub struct LiveItem {
     pub pr: Option<PullRequestInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc: Option<DocumentInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<IssueInfo>,
 }
 
 impl LiveItem {
     pub fn section_or_authored(&self) -> PullRequestSection {
         self.section.unwrap_or(PullRequestSection::Authored)
+    }
+
+    pub fn section_order(&self) -> u8 {
+        match &self.issue {
+            Some(issue) => issue.section.order(),
+            None => self.section_or_authored().order(),
+        }
     }
 }
 
@@ -418,6 +506,8 @@ pub struct LiveConfig {
     pub bitbucket_user: String,
     pub confluence_site: String,
     pub confluence_email: String,
+    pub jira_site: String,
+    pub jira_email: String,
     pub google_client_id: String,
 }
 
@@ -524,9 +614,12 @@ pub fn show_all_key(folder: &str, section: &str) -> String {
 }
 
 pub fn repo_key(item: &LiveItem) -> Option<String> {
-    item.pr
-        .as_ref()
-        .map(|pr| format!("{}:{}", item.source.key(), pr.repo))
+    let repo = match (&item.pr, &item.issue) {
+        (Some(pr), _) => &pr.repo,
+        (None, Some(issue)) => issue.project.as_ref()?,
+        (None, None) => return None,
+    };
+    Some(format!("{}:{repo}", item.source.key()))
 }
 
 pub fn stack_members<'a>(items: &'a [LiveItem], stack: &str) -> Vec<&'a LiveItem> {
@@ -627,6 +720,19 @@ pub fn folder_rows(
         })
         .collect(),
         LiveFolderKind::Documents => vec![("documents", None, items.iter().collect())],
+        LiveFolderKind::Issues => IssueSection::ALL
+            .into_iter()
+            .map(|s| {
+                (
+                    s.key(),
+                    s.title(),
+                    items
+                        .iter()
+                        .filter(|it| it.issue.as_ref().is_some_and(|i| i.section == s))
+                        .collect(),
+                )
+            })
+            .collect(),
     };
     let mut rows = Vec::new();
     for (section, title, members) in sections {
@@ -701,9 +807,8 @@ pub fn folder_rows(
 
 pub fn order_items(items: &mut [LiveItem]) {
     items.sort_by(|a, b| {
-        a.section_or_authored()
-            .order()
-            .cmp(&b.section_or_authored().order())
+        a.section_order()
+            .cmp(&b.section_order())
             .then(b.updated_at.cmp(&a.updated_at))
     });
 }
@@ -1315,6 +1420,7 @@ impl LiveState {
                 LiveSourceId::Confluence,
                 LiveSourceId::Gdrive,
             ],
+            LiveFolderKind::Issues => &[LiveSourceId::Jira],
         };
         wanted
             .iter()

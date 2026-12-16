@@ -73,6 +73,13 @@ fn click(
     visual.run_until_parked();
 }
 
+fn add_rule(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) {
+    handle
+        .update(cx, |view, _, cx| view.reveal("automations.linkRules", cx))
+        .expect("open");
+    click(cx, handle, "add-rule");
+}
+
 fn run(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, command: &str) {
     let command = command.to_owned();
     handle
@@ -115,6 +122,7 @@ fn the_pane_shows_the_old_sections_in_order(cx: &mut TestAppContext) {
         "account:bitbucket",
         "account:notion",
         "account:confluence",
+        "account:jira",
         "account:gdrive",
         "add-rule",
         "rules-none",
@@ -132,7 +140,7 @@ fn the_pane_shows_the_old_sections_in_order(cx: &mut TestAppContext) {
 #[gpui::test]
 fn add_rule_checks_the_site_and_saves_it(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
-    click(cx, handle, "add-rule");
+    add_rule(cx, handle);
     assert!(shows(cx, handle, "rule-save"));
     run(cx, handle, "automations:ruleKind:site");
     assert!(shows(cx, handle, "rule-text"));
@@ -163,7 +171,7 @@ fn add_rule_checks_the_site_and_saves_it(cx: &mut TestAppContext) {
 fn a_rule_menu_is_native_with_moves_off_at_the_ends(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     for site in ["github.com", "gitlab.com"] {
-        click(cx, handle, "add-rule");
+        add_rule(cx, handle);
         run(cx, handle, "automations:ruleKind:site");
         type_into(cx, handle, Field::RuleText, site);
         click(cx, handle, "rule-save");
@@ -210,7 +218,7 @@ fn a_rule_menu_is_native_with_moves_off_at_the_ends(cx: &mut TestAppContext) {
 fn the_rule_fallback_menu_keyboard_skips_moves_that_cannot_happen(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     for site in ["github.com", "gitlab.com"] {
-        click(cx, handle, "add-rule");
+        add_rule(cx, handle);
         run(cx, handle, "automations:ruleKind:site");
         type_into(cx, handle, Field::RuleText, site);
         click(cx, handle, "rule-save");

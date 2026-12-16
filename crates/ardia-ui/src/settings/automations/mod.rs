@@ -315,6 +315,7 @@ pub const BLOCK_OF: &[(&str, usize)] = &[
     ("automations.bitbucket", 6),
     ("automations.notion", 6),
     ("automations.confluence", 6),
+    ("automations.jira", 6),
     ("automations.gdrive", 6),
     ("automations.linkRules", 8),
     ("automations.testLink", 9),

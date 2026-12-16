@@ -1,7 +1,6 @@
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-use parking_lot::Mutex;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_SUCCESS, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
 };
@@ -43,9 +42,10 @@ struct MemoryWait {
 }
 
 unsafe impl Send for MemoryWait {}
+unsafe impl Sync for MemoryWait {}
 
 static LOW_MEMORY_HANDLE: OnceLock<Option<usize>> = OnceLock::new();
-static MEMORY_WAIT: OnceLock<Mutex<MemoryWait>> = OnceLock::new();
+static MEMORY_WAIT: OnceLock<MemoryWait> = OnceLock::new();
 
 fn valid_handle(handle: HANDLE) -> bool {
     !handle.is_null() && handle != INVALID_HANDLE_VALUE
@@ -112,9 +112,8 @@ unsafe extern "system" fn memory_wait_callback(
     } else {
         MemoryPressure::Normal
     };
-    if let Some(cell) = MEMORY_WAIT.get() {
-        let guard = cell.lock();
-        arm_memory_wait(&guard, pressure);
+    if let Some(wait) = MEMORY_WAIT.get() {
+        arm_memory_wait(wait, pressure);
     }
 }
 
@@ -198,10 +197,7 @@ pub fn start_notifications() -> bool {
         return false;
     }
 
-    if MEMORY_WAIT
-        .set(Mutex::new(MemoryWait { wait, low, high }))
-        .is_err()
-    {
+    if MEMORY_WAIT.set(MemoryWait { wait, low, high }).is_err() {
         unsafe { CloseThreadpoolWait(wait) };
         for active in registered {
             unsafe { PowerSettingUnregisterNotification(active) };
@@ -210,9 +206,8 @@ pub fn start_notifications() -> bool {
         return false;
     }
 
-    if let Some(cell) = MEMORY_WAIT.get() {
-        let guard = cell.lock();
-        arm_memory_wait(&guard, read().memory_pressure);
+    if let Some(wait) = MEMORY_WAIT.get() {
+        arm_memory_wait(wait, read().memory_pressure);
     }
     true
 }

@@ -466,6 +466,7 @@ pub struct Bridge {
     pub(crate) placed_slots:
         HashMap<WindowId, HashMap<EngineTabId, crate::reconcile::SlotPlacement>>,
     pub(crate) page_slot_retries: HashMap<WindowId, std::time::Instant>,
+    pub(crate) busy_adoption_retry: bool,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
     pub(crate) gpu_access: crate::gpu_access::GpuAccess,
     pub(crate) middle_click_autoscroll_kept: Option<bool>,
@@ -536,6 +537,7 @@ pub struct Bridge {
     pub popups: HashMap<WindowId, crate::extensions::PopupEntry>,
     pub popup_tabs: HashMap<EngineTabId, WindowId>,
     pub engine_made_unshown: HashSet<WindowId>,
+    pub engine_popups: HashSet<WindowId>,
     pub side_panels: HashMap<WindowId, crate::extensions::SidePanelEntry>,
     pub pin_dialogs: HashSet<WindowId>,
     pub media: crate::media::MediaState,
@@ -1676,6 +1678,10 @@ impl AppCoordinator {
         self.started.load(Ordering::Acquire)
     }
 
+    pub fn has_pending_work(&self) -> bool {
+        !self.feed.is_idle() || !self.jobs.lock().is_empty() || self.dirty.load(Ordering::Acquire)
+    }
+
     pub fn pump(&self) -> PumpReport {
         let mut report = PumpReport::default();
         if !self.side.is_owner() {
@@ -1731,10 +1737,7 @@ impl AppCoordinator {
             self.load_engine_bookmarks();
             crate::sync_engine::ui_bridge::engine(self);
         }
-        let busy = !self.feed.is_idle()
-            || !self.jobs.lock().is_empty()
-            || self.dirty.load(Ordering::Acquire);
-        if busy {
+        if self.has_pending_work() {
             self.wake();
         }
         report.refresh = self.touched.lock().drain().collect();
@@ -3446,6 +3449,10 @@ pub fn action_name(action: &Action) -> String {
 impl UiHost for AppCoordinator {
     fn store(&self) -> &Arc<BrowserStore> {
         &self.store
+    }
+
+    fn opens_as_child_popup(&self, window: &WindowId) -> bool {
+        self.bridge.lock().engine_popups.contains(window)
     }
 
     fn dispatch(&self, action: Action) {

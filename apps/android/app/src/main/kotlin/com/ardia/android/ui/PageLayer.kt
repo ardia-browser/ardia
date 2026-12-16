@@ -36,6 +36,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.Surface
+import com.ardia.android.browse.selected
 import com.ardia.android.browse.parseTone
 import com.ardia.android.reading.PinchPageHost
 import com.ardia.android.theme.LocalBarLook
@@ -88,7 +90,7 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val snapshot by browser.snapshot.collectAsState()
-    val selected by browser.selectedTab.collectAsState()
+    val selected = snapshot.selected()
     val pictureRevision by browser.pictures.revision.collectAsState()
     val reduceMotion = LocalReduceMotion.current
     val pager = rememberTabSwipeController()
@@ -305,7 +307,7 @@ fun PageLayer(browser: Browser, page: Page?) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 val settings by browser.store.settingValues.collectAsState()
                 val swipe = swipeModeOf((settings[SettingKey.SWIPE_NAVIGATION] as? SettingValue.Text)?.v1)
-                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showDeck)
+                if (page != null) key(page.id) { PinchPageHost(page, browser.reading, swipe, browser::showDeck) }
             }
         }
     }
@@ -399,9 +401,8 @@ fun BrowsingBar(
     docked: Boolean = false,
     dockProgress: Float = if (docked) 1f else 0f,
 ) {
-    val selected by browser.selectedTab.collectAsState()
-    val tab = selected ?: return
     val snapshot by browser.snapshot.collectAsState()
+    val tab = snapshot.selected() ?: return
     val settings by browser.store.settingValues.collectAsState()
     val finding by browser.finding.collectAsState()
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)

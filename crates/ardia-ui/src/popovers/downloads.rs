@@ -1428,13 +1428,22 @@ mod tests {
             0,
         );
         let window = ardia_state::WindowId::new("panel-window");
+        file_exists(&done);
+        crate::pages::download_files::settle_file_probes_now();
         assert!(!file_exists(&done));
         std::fs::write(&done.path, b"x").expect("the file");
         let mut motion = Motion::default();
         let now = Instant::now();
         motion.update(false, &state, &window, true, now);
+        file_exists(&done);
+        crate::pages::download_files::settle_file_probes_now();
         assert!(!file_exists(&done), "a closed panel doesn't look again");
         motion.update(true, &state, &window, true, now);
+        assert!(
+            !file_exists(&done),
+            "the panel opens on what it knew without waiting for the disk"
+        );
+        crate::pages::download_files::settle_file_probes_now();
         assert!(
             file_exists(&done),
             "opening the panel shows the file that arrived"

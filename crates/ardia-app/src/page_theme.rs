@@ -14,6 +14,7 @@ pub(crate) struct PageTheme {
     pub picture: u64,
     pub picture_shown: bool,
     pub picture_read: u64,
+    pub picture_reading: bool,
     pub reported: Option<RgbaColor>,
 }
 
@@ -161,6 +162,15 @@ impl AppCoordinator {
         let Some(engine) = self.engine() else {
             return;
         };
+        {
+            let mut bridge = self.bridge.lock();
+            let Some(runtime) = bridge.tab_runtime.get_mut(&tab) else {
+                return;
+            };
+            if std::mem::replace(&mut runtime.engine.theme.picture_reading, true) {
+                return;
+            }
+        }
         let reply = engine.capture_frame(engine_tab);
         let me = self.weak();
         self.spawn(async move {
@@ -178,33 +188,42 @@ impl AppCoordinator {
         generation: u64,
         frame: Option<CaptureFrame>,
     ) {
-        let Some(frame) = frame else {
-            return;
-        };
-        let color = top_band_picture_color(&frame);
-        if let Some(engine) = self.engine() {
+        let color = frame.as_ref().and_then(top_band_picture_color);
+        if let (Some(frame), Some(engine)) = (&frame, self.engine()) {
             engine.release_capture(frame.frame);
         }
-        let shown = {
+        let newer = {
             let mut bridge = self.bridge.lock();
             let bound = bridge.tabs.by_left(tab) == Some(&engine_tab);
             let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
                 return;
             };
             let theme = &mut runtime.engine.theme;
-            if !bound || !theme.picture_shown || theme.picture != generation {
+            theme.picture_reading = false;
+            if !theme.picture_shown {
                 return;
             }
-            theme.picture_read = generation;
-            color.or(theme.reported)
+            if bound && theme.picture == generation {
+                if frame.is_none() {
+                    return;
+                }
+                theme.picture_read = generation;
+                let shown = color.or(theme.reported);
+                drop(bridge);
+                self.dispatch_quietly(Action::UpdatePage {
+                    tab: tab.clone(),
+                    update: PageUpdate {
+                        theme_color: Some(shown),
+                        ..PageUpdate::default()
+                    },
+                });
+                return;
+            }
+            theme.picture
         };
-        self.dispatch_quietly(Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                theme_color: Some(shown),
-                ..PageUpdate::default()
-            },
-        });
+        if let Some(current) = self.engine_tab(tab) {
+            self.read_picture_theme(tab.clone(), current, newer);
+        }
     }
 }
 
@@ -243,6 +262,63 @@ mod tests {
         for _ in 0..=in_flight {
             assert_ne!(next_picture_generation(), in_flight);
         }
+    }
+
+    #[test]
+    fn a_capture_from_before_the_same_engine_tab_was_bound_again_leaves_the_theme_alone() {
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let tab = world.hidden[0].clone();
+        let page = world.engine_tab(&tab);
+        let window = world.app.window_of(&tab).expect("window");
+        let theme_color = || {
+            world
+                .app
+                .store()
+                .snapshot()
+                .tab(tab.as_str())
+                .expect("the tab")
+                .live
+                .theme_color
+        };
+        let picture = r##"{"color":"#1a2081","picture":true}"##;
+        world.app.note_page_theme(page, picture);
+        world.pump();
+        let old = world.app.bridge.lock().tab_runtime[&tab]
+            .engine
+            .theme
+            .picture;
+        let hero = || strip(400, 40, 200.0, |_, _| [0x03, 0x04, 0x1f]);
+
+        world.app.unbind_tab(&tab);
+        world.app.bind_tab(&tab, page, &window);
+        assert_eq!(world.engine_tab(&tab), page, "the same engine tab again");
+        world
+            .app
+            .picture_theme_arrived(&tab, page, old, Some(hero()));
+        world.pump();
+        assert_ne!(
+            theme_color(),
+            Some(RgbaColor::hex(0x03041f)),
+            "nothing reported since the rebind, so the old capture shows nothing"
+        );
+
+        world
+            .app
+            .note_page_theme(page, r##"{"color":"#445566","picture":true}"##);
+        world.pump();
+        world
+            .app
+            .picture_theme_arrived(&tab, page, old, Some(hero()));
+        world.pump();
+        assert_eq!(
+            theme_color(),
+            Some(RgbaColor::hex(0x445566)),
+            "the new document's report stands"
+        );
+        let bridge = world.app.bridge.lock();
+        let theme = &bridge.tab_runtime[&tab].engine.theme;
+        assert_ne!(theme.picture, old);
+        assert_ne!(theme.picture_read, old, "the old capture is never applied");
     }
 
     #[test]

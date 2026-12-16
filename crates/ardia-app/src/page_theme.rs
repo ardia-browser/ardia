@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use ardia_engine::{CaptureFrame, EngineTabId};
@@ -17,6 +18,12 @@ pub(crate) struct PageTheme {
 }
 
 const SHOWN_PICTURE_DELAY: Duration = Duration::from_millis(150);
+
+static APP_WIDE_PICTURE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn next_picture_generation() -> u64 {
+    APP_WIDE_PICTURE_GENERATION.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 const PROBE_Y_POINTS: f64 = 1.0;
 const UNIFORM_SPREAD: u8 = 8;
@@ -75,7 +82,7 @@ impl AppCoordinator {
         let generation = {
             let mut bridge = self.bridge.lock();
             let theme = &mut bridge.runtime_mut(&state_tab).engine.theme;
-            theme.picture = theme.picture.wrapping_add(1);
+            theme.picture = next_picture_generation();
             theme.picture_shown = picture;
             theme.reported = color;
             theme.picture
@@ -87,7 +94,7 @@ impl AppCoordinator {
 
     pub(crate) fn mark_page_theme_stale(&self, tab: &TabId) {
         if let Some(runtime) = self.bridge.lock().tab_runtime.get_mut(tab) {
-            runtime.engine.theme.picture = runtime.engine.theme.picture.wrapping_add(1);
+            runtime.engine.theme.picture = next_picture_generation();
             runtime.engine.theme.picture_shown = false;
         }
         if !cfg!(target_os = "macos") {
@@ -116,7 +123,7 @@ impl AppCoordinator {
             if !theme.picture_shown {
                 return;
             }
-            theme.picture = theme.picture.wrapping_add(1);
+            theme.picture = next_picture_generation();
             theme.picture
         };
         self.read_picture_theme(tab.clone(), engine_tab, generation);
@@ -225,6 +232,16 @@ mod tests {
             points_width,
             points_height: points_width * f64::from(height) / f64::from(width),
             bgra,
+        }
+    }
+
+    #[test]
+    fn a_tab_reset_and_bound_again_never_reuses_an_in_flight_capture_generation() {
+        let in_flight = next_picture_generation();
+        let reset = PageTheme::default();
+        assert_ne!(reset.picture, in_flight);
+        for _ in 0..=in_flight {
+            assert_ne!(next_picture_generation(), in_flight);
         }
     }
 

@@ -1,7 +1,7 @@
 use crate::content::load_fill::GLOW;
 use gpui::Hsla;
 
-pub const GLOW_CONTRAST_ON_DARK: f32 = 4.5;
+pub const GLOW_CONTRAST_ON_DARK: f32 = 7.0;
 pub const LIFT_STEP: f32 = 0.01;
 
 fn theme_rgba(color: Hsla) -> ardia_theme::RgbaColor {

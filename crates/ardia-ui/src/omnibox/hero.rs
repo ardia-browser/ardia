@@ -154,7 +154,7 @@ impl BrowserWindowView {
             return;
         }
         let outcome = match event {
-            InputEvent::Changed { deleting } => {
+            InputEvent::Changed { edit } => {
                 self.panel.extensions =
                     crate::omnibox::extension_candidates(&self.host.extensions(&self.window_id));
                 self.panel.providers = crate::omnibox::provider_queries::discover_providers(
@@ -170,7 +170,7 @@ impl BrowserWindowView {
                     );
                 }
                 self.panel
-                    .refresh(&state, &self.window_id, *deleting, Self::now(), cx);
+                    .refresh(&state, &self.window_id, *edit, Self::now(), cx);
                 self.track_suggestions();
                 self.request_remote(window, cx);
                 self.request_providers(window, cx);

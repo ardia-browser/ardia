@@ -82,11 +82,12 @@ esac
 source_pid=""
 cleanup_source() {
   if [ -n "$source_pid" ]; then
-    kill "$source_pid" 2>/dev/null || true
+    kill -TERM -- "-$source_pid" "$source_pid" 2>/dev/null || true
+    wait "$source_pid" 2>/dev/null || true
   fi
 }
 trap cleanup_source EXIT
-"$root/scripts/engine-source.sh" "$tag" "$source_archive" >/dev/null &
+perl -e 'setpgrp(0, 0); exec @ARGV' -- "$root/scripts/engine-source.sh" "$tag" "$source_archive" >/dev/null &
 source_pid=$!
 echo "==> Symbols"
 "$root/scripts/lib/pack-symbols.sh" "$work/Ardia.app/Contents/Frameworks/Chromium Framework.framework" "$out/dsyms" "$symbols_archive" "$uuids_file"

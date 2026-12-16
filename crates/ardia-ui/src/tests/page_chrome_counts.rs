@@ -235,3 +235,44 @@ fn a_lasting_load_counts_one_loading_field_show(cx: &mut TestAppContext) {
     browser.redraw(cx);
     assert_eq!(taken(&sharing)("loading_field_shows"), 0);
 }
+
+#[gpui::test]
+fn a_lasting_load_glows_over_the_page_when_minimalism_hides_the_sidebar_field(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    use_address_bar(&browser, cx, "sidebar");
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("minimalismMode", true),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+    let tab = browser.new_tab(cx, "https://slow-minimal.test/");
+    browser.redraw(cx);
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: tab.clone(),
+            update: ardia_state::actions::PageUpdate {
+                loading: Some(true),
+                progress: Some(0.4),
+                ..Default::default()
+            },
+        },
+    );
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "sidebar-field-load").is_none(),
+        "minimalism drops the sidebar field"
+    );
+    std::thread::sleep(crate::content::load_fill::LASTING_AFTER + Duration::from_millis(20));
+    browser.redraw(cx);
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "loading-glow").is_some(),
+        "the page glow carries the load when no field can"
+    );
+}

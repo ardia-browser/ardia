@@ -79,6 +79,15 @@ case "$framework" in
   "$chromium_src/"*) "$root/scripts/agent/locked" chromium --wait 500 -- "${copy[@]}" ;;
   *) "${copy[@]}" ;;
 esac
+source_pid=""
+cleanup_source() {
+  if [ -n "$source_pid" ]; then
+    kill "$source_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup_source EXIT
+"$root/scripts/engine-source.sh" "$tag" "$source_archive" >/dev/null &
+source_pid=$!
 echo "==> Symbols"
 "$root/scripts/lib/pack-symbols.sh" "$work/Ardia.app/Contents/Frameworks/Chromium Framework.framework" "$out/dsyms" "$symbols_archive" "$uuids_file"
 echo "==> Strip"
@@ -89,7 +98,10 @@ packed="$work/Ardia.app/Contents/Frameworks/Chromium Framework.framework"
 sha="$(shasum -a 256 "$archive" | awk '{ print $1 }')"
 echo "$sha  $(basename "$archive")" >"$archive.sha256"
 echo "==> Source"
-"$root/scripts/engine-source.sh" "$tag" "$source_archive" >/dev/null
+source_status=0
+wait "$source_pid" || source_status=$?
+source_pid=""
+[ "$source_status" -eq 0 ] || exit "$source_status"
 assets=("$archive" "$archive.sha256" "$symbols_archive" "$uuids_file" "$source_archive")
 line="$(printf '%s\t%s\t%s' "$tree" "$tag" "$sha")"
 

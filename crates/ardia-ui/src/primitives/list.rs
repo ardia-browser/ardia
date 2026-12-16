@@ -2,6 +2,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
@@ -12,7 +13,7 @@ use crate::look::Palette;
 use crate::primitives::controls::{ClickHandler, hover_fill_tween};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::{
-    THICK_HAIRLINE, Tween, empty_state as empty, line_height, radius, space, type_size,
+    THICK_HAIRLINE, Tween, empty_state as empty, line_height, radius, space, spacing, type_size,
 };
 
 pub fn wrapped_step(at: Option<usize>, count: usize, delta: i32) -> Option<usize> {
@@ -115,11 +116,6 @@ impl ListRow {
         self
     }
 
-    pub fn selected_tone(mut self, tone: SelectedTone) -> Self {
-        self.tone = tone;
-        self
-    }
-
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
         self
@@ -168,7 +164,7 @@ pub fn list_row_fill(selected: bool, tone: SelectedTone, p: &Palette) -> Option<
 
 impl RenderOnce for ListRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let selected = self.selected;
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| HoverMotion::new());
         let (row_state, opacity, running) = state.update(cx, |motion, _| {
@@ -196,12 +192,12 @@ impl RenderOnce for ListRow {
             .id(self.id)
             .relative()
             .when_some(self.height, |this, height| this.h(px(height)))
-            .px(px(space::M))
+            .px(px(spacing(space::M)))
             .rounded(px(radius::tile()))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(space::M))
+            .gap(px(spacing(space::M)))
             .when_some(list_row_fill(selected, self.tone, &p), |this, fill| {
                 this.bg(fill)
             })
@@ -331,7 +327,7 @@ impl ParentElement for Row {
 
 pub fn row_description(text: impl Into<SharedString>, p: &Palette) -> gpui::Div {
     div()
-        .mt(px(space::XXS))
+        .mt(px(spacing(space::XXS)))
         .text_size(px(type_size::caption()))
         .line_height(px(line_height::caption()))
         .text_color(p.text_secondary)
@@ -340,9 +336,17 @@ pub fn row_description(text: impl Into<SharedString>, p: &Palette) -> gpui::Div 
 
 pub fn row_padding(native: bool) -> (f32, f32, f32) {
     if native {
-        (row_metrics::NATIVE_MIN_HEIGHT, space::L, space::S)
+        (
+            row_metrics::NATIVE_MIN_HEIGHT,
+            spacing(space::L),
+            spacing(space::S),
+        )
     } else {
-        (row_metrics::MIN_HEIGHT, space::L, space::M)
+        (
+            row_metrics::MIN_HEIGHT,
+            spacing(space::L),
+            spacing(space::M),
+        )
     }
 }
 
@@ -352,7 +356,7 @@ impl RenderOnce for Row {
         let (min_height, pad_x, pad_y) = row_padding(self.native);
         let linked = self.on_click.is_some();
         let fill = linked.then(|| {
-            let now = Instant::now();
+            let now = motion_clock::now();
             let state = window.use_keyed_state(self.id.clone(), cx, |_, _| HoverMotion::new());
             let (opacity, running) = state.update(cx, |motion, _| {
                 motion.sync(motion.hovered, false, now);
@@ -372,7 +376,7 @@ impl RenderOnce for Row {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(space::L))
+            .gap(px(spacing(space::L)))
             .when_some(fill, |this, (state, opacity)| {
                 this.on_hover(move |hovered, _, cx| {
                     state.update(cx, |motion, cx| {
@@ -437,7 +441,9 @@ pub fn group(p: &Palette, rows: impl IntoIterator<Item = AnyElement>) -> gpui::D
         .overflow_hidden()
         .children(rows.into_iter().enumerate().map(|(index, row)| {
             div()
-                .when(index > 0, |this| this.child(divider(p, true, space::L)))
+                .when(index > 0, |this| {
+                    this.child(divider(p, true, spacing(space::L)))
+                })
                 .child(row)
         }))
 }
@@ -454,7 +460,7 @@ pub fn empty_state(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(space::M))
+        .gap(px(spacing(space::M)))
         .pb(px(empty::LIFT_BOTTOM))
         .child(
             div()

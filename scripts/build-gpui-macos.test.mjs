@@ -115,6 +115,13 @@ test("real dev packaging copies Assets.car and AppIcon-Dev.icns and sets both ic
   assert.equal(plistValue(app, "CFBundleIconName"), "AppIcon-Dev");
 });
 
+test("the bundler names the engine's Alerts helpers after the app, so the notification prompt does not say Chromium", onMac, () => {
+  const script = readFileSync(bundler, "utf8");
+  assert.match(script, /\*"Alerts\)\.app"/);
+  assert.match(script, /plutil -replace CFBundleName -string "\$app_name" "\$helper\/Contents\/Info\.plist"/);
+  assert.match(script, /plutil -replace CFBundleDisplayName -string "\$app_name" "\$helper\/Contents\/Info\.plist"/);
+});
+
 test("when actool fails, release packaging keeps the flat AppIcon.icns and drops Assets.car", onMac, (t) => {
   const { app, stderr } = realPackage(t, ["--brand", "release"], { failActool: true });
   const resources = join(app, "Contents/Resources");
@@ -145,6 +152,126 @@ test("an Intel build compiles for x86_64-apple-darwin and bundles from that targ
     assert.match(result.stdout, /rustup.* rustup-target \S+ x86_64-apple-darwin\n/, how);
     assert.match(result.stdout, /\+ cp \S*\/target\/x86_64-apple-darwin\/release\/ardia \S*\/Contents\/MacOS\/ardia/, how);
   }
+});
+
+function planShaders(t, { metal, env = {} }, ...extra) {
+  const work = mkdtempSync(join(tmpdir(), "gpui-bundle-shaders-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const bin = join(work, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "xcrun"), `#!/usr/bin/env bash\n[[ " $* " == *" metal "* ]] && exit ${metal ? 0 : 1}\nexit 1\n`);
+  chmodSync(join(bin, "xcrun"), 0o755);
+  const metadata = join(work, "metadata.json");
+  const member = (name, features, dependencies = []) => ({ name, features: Object.fromEntries(features.map((feature) => [feature, []])), dependencies: dependencies.map((dependency) => ({ name: dependency })) });
+  writeFileSync(metadata, JSON.stringify({ packages: [
+    member("ardia-app", ["default", "test-build"], ["gpui_platform", "gpui_macos"]),
+    member("gpui_macos", ["default", "runtime_shaders"], ["gpui_apple"]),
+    member("gpui_platform", ["default", "runtime_shaders"], ["gpui_macos"]),
+  ] }));
+  writeFileSync(join(bin, "cargo"), `#!/usr/bin/env bash\n[[ "$1" == metadata ]] || exit 1\ncat ${JSON.stringify(metadata)}\n`);
+  chmodSync(join(bin, "cargo"), 0o755);
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CI|GITHUB_ACTIONS|GPUI_CHECKS_|ARDIA_)/.test(name)));
+  const result = spawnSync("bash", [bundler, "--dry-run", "--no-framework", "--out", join(work, "out"), ...extra], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...clean, CARGO: join(bin, "cargo"), CARGO_TARGET_DIR: join(work, "target"), PATH: `${bin}:${process.env.PATH}`, ...env },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const cargo = result.stdout.split("\n").filter((line) => / cargo build /.test(line));
+  assert.equal(cargo.length, 1, result.stdout);
+  return { cargo: cargo[0], stderr: result.stderr };
+}
+
+const runtimeShaders = /--features gpui_macos\/runtime_shaders\\?,gpui_platform\/runtime_shaders /;
+
+test("ardia-app depends on the GPUI crates whose runtime_shaders feature the bundler turns on", () => {
+  const app = readFileSync(join(root, "crates/ardia-app/Cargo.toml"), "utf8");
+  for (const crate of ["gpui_macos", "gpui_platform"]) {
+    assert.match(app, new RegExp(`^${crate}(?:\\.workspace = true| = \\{ workspace = true)`, "m"), crate);
+    assert.match(readFileSync(join(root, "third_party/gpui", crate, "Cargo.toml"), "utf8"), /^runtime_shaders = \[/m, crate);
+  }
+});
+
+test("a dev build on a Mac without the Metal compiler builds GPUI's shaders at run time instead of failing (#8790)", onMac, (t) => {
+  const { cargo, stderr } = planShaders(t, { metal: false });
+  assert.match(cargo, runtimeShaders);
+  assert.match(stderr, /no Metal compiler/);
+});
+
+test("a Mac with the Metal compiler keeps precompiled shaders unless --runtime-shaders asks for run-time ones", onMac, (t) => {
+  assert.doesNotMatch(planShaders(t, { metal: true }).cargo, /runtime_shaders/);
+  assert.match(planShaders(t, { metal: true }, "--runtime-shaders").cargo, runtimeShaders);
+  assert.match(planShaders(t, { metal: true, env: { GPUI_CHECKS_RUNTIME_SHADERS: "1" } }).cargo, runtimeShaders);
+});
+
+test("a strict build never turns on run-time shaders by itself, so a shipped app never compiles them at launch", onMac, (t) => {
+  for (const [extra, env] of [[["--release"], {}], [["--brand", "release"], {}], [[], { CI: "1" }], [["--strict-engine"], {}]]) {
+    assert.doesNotMatch(planShaders(t, { metal: false, env }, ...extra).cargo, /runtime_shaders/, extra.join(" ") || JSON.stringify(env));
+  }
+  assert.match(planShaders(t, { metal: false }, "--release", "--runtime-shaders").cargo, runtimeShaders);
+});
+
+test("an Apple Silicon release build asks for compact unwind, so its executable keeps ~60 KB of DWARF __eh_frame instead of ~9 MB that macOS scans on a first launch (#8235)", onMac, (t) => {
+  const quiet = { RUSTFLAGS: "", CARGO_ENCODED_RUSTFLAGS: "", CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "", CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: "" };
+  const compact = "-C\\ force-unwind-tables=no\\ -C\\ llvm-args=--emit-compact-unwind-non-canonical=true";
+  const release = planShaders(t, { metal: true, env: quiet }, "--release");
+  assert.ok(release.cargo.includes(` CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=${compact} `), release.cargo);
+  assert.doesNotMatch(release.cargo, /X86_64_APPLE_DARWIN_RUSTFLAGS/);
+  assert.doesNotMatch(release.stderr, /RUSTFLAGS overrides/);
+  assert.doesNotMatch(planShaders(t, { metal: true, env: quiet }).cargo, /force-unwind-tables|compact-unwind/);
+  const kept = planShaders(t, { metal: true, env: { ...quiet, CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "-C target-cpu=apple-m1" } }, "--release");
+  assert.ok(kept.cargo.includes(` CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=-C\\ target-cpu=apple-m1\\ ${compact} `), kept.cargo);
+  for (const name of ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
+    const overridden = planShaders(t, { metal: true, env: { ...quiet, [name]: "-C debuginfo=0" } }, "--release");
+    assert.match(overridden.stderr, new RegExp(`warning: ${name} overrides the release build's compact unwind flags`), name);
+    assert.ok(!overridden.cargo.includes(` -u ${name} `), overridden.cargo);
+  }
+});
+
+test("a release build drops an exported but empty RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS, which Cargo would otherwise take as an override of the compact unwind flags (#8235)", onMac, (t) => {
+  const unset = { RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: undefined, CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: undefined };
+  const bothEmpty = planShaders(t, { metal: true, env: { ...unset, RUSTFLAGS: "", CARGO_ENCODED_RUSTFLAGS: "" } }, "--release");
+  assert.ok(bothEmpty.cargo.includes(" env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="), bothEmpty.cargo);
+  assert.doesNotMatch(bothEmpty.stderr, /overrides the release build/);
+  for (const name of ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
+    const one = planShaders(t, { metal: true, env: { ...unset, [name]: "" } }, "--release");
+    assert.ok(one.cargo.includes(` env -u ${name} CARGO_TARGET_DIR=`), one.cargo);
+    assert.doesNotMatch(one.stderr, /overrides the release build/);
+  }
+  assert.doesNotMatch(planShaders(t, { metal: true, env: unset }, "--release").cargo, / -u /);
+  assert.doesNotMatch(planShaders(t, { metal: true, env: { ...unset, RUSTFLAGS: "" } }).cargo, / -u /);
+});
+
+const shippedFloor = () => readFileSync(join(root, "version.env"), "utf8").match(/^ARDIA_MIN_MACOS=(.+)$/m)?.[1].trim();
+
+test("every Mac build compiles and links for the macOS floor releases ship, so the Swift runtime is the OS's /usr/lib/swift and not @rpath (#8687)", onMac, (t) => {
+  const floor = shippedFloor();
+  assert.ok(floor, "version.env names ARDIA_MIN_MACOS");
+  for (const [cpu, host] of [["x86_64", "arm64"], ["arm64", "arm64"], ["arm64", "x86_64"]]) {
+    const result = planBuild(t, { ARDIA_HOST_ARCH: host, MACOSX_DEPLOYMENT_TARGET: "" }, "--arch", cpu);
+    assert.equal(result.status, 0, result.stderr);
+    const cargo = result.stdout.split("\n").filter((line) => / cargo build /.test(line));
+    assert.equal(cargo.length, 1, result.stdout);
+    assert.ok(cargo[0].includes(` MACOSX_DEPLOYMENT_TARGET=${floor} cargo build `), `${cpu} on ${host}: ${cargo[0]}`);
+  }
+  const pinned = planBuild(t, { MACOSX_DEPLOYMENT_TARGET: "15.0" }, "--arch", "x86_64");
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.match(pinned.stdout, / MACOSX_DEPLOYMENT_TARGET=15\.0 cargo build /);
+});
+
+test("the bundle declares the floor it is built for, and the Swift shim targets no newer a macOS", () => {
+  const version = (text) => text.split(".").map(Number);
+  const atLeast = (a, b) => {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+    return true;
+  };
+  const floor = shippedFloor();
+  const plist = readFileSync(join(root, "crates/ardia-app/resources/Info.plist"), "utf8");
+  assert.equal(plist.match(/<key>LSMinimumSystemVersion<\/key>\s*<string>([^<]+)<\/string>/)?.[1], floor);
+  const shim = readFileSync(join(root, "crates/ardia-app/build.rs"), "utf8").match(/"\{arch\}-apple-macos([0-9.]+)"/)?.[1];
+  assert.ok(shim, "build.rs passes swiftc -target {arch}-apple-macos<version>");
+  assert.ok(atLeast(version(floor), version(shim)), `the shim targets ${shim}, newer than the ${floor} floor`);
+  assert.ok(atLeast(version(floor), [10, 14, 4]), `${floor} is below 10.14.4, where the SDK starts naming the OS Swift runtime /usr/lib/swift`);
 });
 
 test("an Apple Silicon build is unchanged: no --target, no rustup, binaries from target/release", onMac, (t) => {
@@ -207,6 +334,35 @@ test("real Intel packaging bundles x86_64 binaries and refuses arm64 ones", onMa
   const wrong = pack("arm64");
   assert.notEqual(wrong.status, 0);
   assert.match(wrong.stderr, /ardia has no x86_64 slice \(arm64\)/);
+});
+
+test("a binary that loads a library from the bundle before main() is refused before it is bundled", onMac, (t) => {
+  const work = mkdtempSync(join(tmpdir(), "gpui-premain-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const binDir = join(work, "bin");
+  const debugDir = join(work, "target", "debug");
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(debugDir, { recursive: true });
+  writeFileSync(join(debugDir, "ardia"), "stub-ardia");
+  chmodSync(join(debugDir, "ardia"), 0o755);
+  makeFakeTools(binDir);
+  const otool = (loads) =>
+    writeFileSync(join(binDir, "otool"), `#!/usr/bin/env bash\ncat <<'EOF'\n${loads}          cmd LC_RPATH\n         path @executable_path/../Frameworks (offset 12)\nEOF\n`);
+  const pack = () =>
+    spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--out", join(work, "out")], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, CARGO_TARGET_DIR: join(work, "target"), PATH: `${binDir}:${process.env.PATH}` },
+    });
+  otool("          cmd LC_LOAD_DYLIB\n         name /usr/lib/libSystem.B.dylib (offset 24)\n          cmd LC_LOAD_WEAK_DYLIB\n         name @executable_path/../Frameworks/Big.framework/Versions/A/Big (offset 24)\n");
+  const refused = pack();
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /LC_LOAD_WEAK_DYLIB @executable_path\/\.\.\/Frameworks\/Big\.framework/);
+  assert.match(refused.stderr, /loads a library from outside the OS before main\(\)/);
+  assert.equal(existsSync(join(work, "out", "Ardia.app")), false);
+  otool("          cmd LC_LOAD_DYLIB\n         name /usr/lib/libSystem.B.dylib (offset 24)\n");
+  const clean = pack();
+  assert.equal(clean.status, 0, clean.stderr);
 });
 
 test("an Apple Silicon build on an Intel Mac targets aarch64-apple-darwin, and a build without --arch stays the host's", onMac, (t) => {

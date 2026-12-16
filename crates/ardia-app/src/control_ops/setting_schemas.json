@@ -27,6 +27,15 @@
   "synced": false
  },
  {
+  "key": "restoreTabsUnloaded",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "separateDownloadFolders",
   "schema": {
    "type": "boolean"
@@ -372,15 +381,6 @@
    ]
   },
   "default": "thumbnails",
-  "writable": true,
-  "synced": true
- },
- {
-  "key": "keepTopAppsRunning",
-  "schema": {
-   "type": "boolean"
-  },
-  "default": false,
   "writable": true,
   "synced": true
  },
@@ -862,11 +862,20 @@
  {
   "key": "sidebarTextSize",
   "schema": {
-   "type": "string",
-   "enum": [
-    "default",
-    "large",
-    "larger"
+   "anyOf": [
+    {
+     "type": "string",
+     "enum": [
+      "default",
+      "large",
+      "larger"
+     ]
+    },
+    {
+     "type": "integer",
+     "minimum": 11,
+     "maximum": 20
+    }
    ]
   },
   "default": "default",
@@ -1117,7 +1126,7 @@
   "schema": {
    "type": "boolean"
   },
-  "default": false,
+  "default": true,
   "writable": false,
   "why": "cliControl is set with nothing: the ardia command can't switch its own control",
   "synced": false
@@ -1130,15 +1139,6 @@
   "default": true,
   "writable": false,
   "why": "showCliPill is set with nothing: the ardia command can't hide its own control pill",
-  "synced": true
- },
- {
-  "key": "compactCliPill",
-  "schema": {
-   "type": "boolean"
-  },
-  "default": false,
-  "writable": true,
   "synced": true
  },
  {
@@ -1174,6 +1174,16 @@
   "synced": false
  },
  {
+  "key": "copyUrlHintsShown",
+  "schema": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "default": 0,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "appearance",
   "schema": {
    "type": "string",
@@ -1184,6 +1194,27 @@
    ]
   },
   "default": "auto",
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "adaptiveDarkMode",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "adaptiveDarkModeSites",
+  "schema": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "boolean"
+   }
+  },
+  "default": {},
   "writable": true,
   "synced": true
  },
@@ -1232,6 +1263,21 @@
    ]
   },
   "default": "hover",
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "addressBarAction",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "copyLink",
+    "bookmark",
+    "share",
+    "findOnPage"
+   ]
+  },
+  "default": "copyLink",
   "writable": true,
   "synced": true
  },
@@ -1302,6 +1348,24 @@
  },
  {
   "key": "pageFrameZeroWhenTabsHidden",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "dragWindowFromAnySite",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "slidingTabHighlight",
   "schema": {
    "type": "boolean"
   },
@@ -1471,6 +1535,15 @@
  },
  {
   "key": "mouseGestures",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "middleClickAutoscroll",
   "schema": {
    "type": "boolean"
   },

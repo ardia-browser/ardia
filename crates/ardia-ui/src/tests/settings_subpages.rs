@@ -1,61 +1,20 @@
 use std::sync::Arc;
 
 use ardia_state::windows::WindowKind;
-use gpui::{Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{SharedString, TestAppContext, WindowHandle};
 use serde_json::json;
 
+use super::support::{
+    click_selector as click, default_profile as profile, open_settings as settings,
+    send_settings_command as send, shown,
+};
+use crate::UiHost;
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::settings::SettingsWindowView;
 use crate::settings::data::{SettingsCall, SettingsQuery};
 use crate::settings::rows::Pane;
 use crate::settings::subpages::{Detail, Sheet};
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
-
-fn settings(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsWindowView>) {
-    cx.update(bind_global_keybindings);
-    let host = MockUiHost::fresh();
-    host.open_window(WindowKind::Main, Some("https://example.com"))
-        .expect("a main window");
-    let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
-    cx.run_until_parked();
-    (host, handle)
-}
-
-fn click(cx: &mut TestAppContext, window: gpui::AnyWindowHandle, selector: &'static str) {
-    let mut visual = VisualTestContext::from_window(window, cx);
-    visual.run_until_parked();
-    let bounds = visual
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is on screen"));
-    visual.simulate_click(bounds.center(), Modifiers::none());
-    visual.run_until_parked();
-}
-
-fn shown(cx: &mut TestAppContext, window: gpui::AnyWindowHandle, selector: &'static str) -> bool {
-    let mut visual = VisualTestContext::from_window(window, cx);
-    visual.run_until_parked();
-    visual.debug_bounds(selector).is_some()
-}
-
-fn send(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, command: &str) {
-    let command = SharedString::from(command.to_owned());
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::Command(command), window, cx)
-        })
-        .expect("open");
-    cx.run_until_parked();
-}
-
-fn profile(host: &MockUiHost) -> ardia_state::ProfileId {
-    ardia_state::ProfileId::from(host.store().snapshot().settings.default_profile_id.clone())
-}
 
 fn detail(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> Option<Detail> {
     handle
@@ -611,6 +570,130 @@ fn content_blocking_toggles_and_filter_lists_drive_the_blocker(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn filter_lists_and_try_again_update_when_blocker_answers_on_site_topic(cx: &mut TestAppContext) {
+    use crate::host_data::HostTopics;
+    use crate::site::model::{
+        BlockerList, BlockerStats, ContentBlockerCommand, ContentBlockerView,
+    };
+
+    let (host, handle) = settings(cx);
+    host.refuse_settings("ReadUserFilters", "uBlock Origin isn't answering");
+    host.set_content_blocker(Some(ContentBlockerView {
+        stats: BlockerStats {
+            error: Some("the call timed out".into()),
+            ..BlockerStats::default()
+        },
+        ..ContentBlockerView::default()
+    }));
+    send(
+        cx,
+        handle,
+        crate::settings::general_subpages::OPEN_FILTER_LISTS,
+    );
+    assert_eq!(detail(cx, handle), Some(Detail::FilterLists));
+    assert!(shown(cx, handle.into(), "blocker-retry-button"));
+    assert!(!shown(cx, handle.into(), "check:list:easylist"));
+
+    let refreshes_before = blocker_calls(&host)
+        .iter()
+        .filter(|call| matches!(call, ContentBlockerCommand::Refresh))
+        .count();
+    host.reply_to_settings("ReadUserFilters", json!("example.com##.ad"));
+    click(cx, handle.into(), "blocker-retry-button");
+    let refreshes_after = blocker_calls(&host)
+        .iter()
+        .filter(|call| matches!(call, ContentBlockerCommand::Refresh))
+        .count();
+    assert!(refreshes_after > refreshes_before);
+
+    host.set_content_blocker(Some(ContentBlockerView {
+        enabled: true,
+        version: "1.77.4".into(),
+        lists: vec![BlockerList {
+            id: "easylist".into(),
+            title: "EasyList".into(),
+            category: "ads".into(),
+            enabled: true,
+            default_on: true,
+            filters: 70,
+            failed: false,
+        }],
+        allowed_hosts: Vec::new(),
+        stats: BlockerStats {
+            ready: true,
+            enabled: true,
+            network_filters: 70,
+            cosmetic_filters: 5,
+            error: None,
+        },
+    }));
+    host.signal().emit(HostTopics::SITE);
+
+    assert!(!shown(cx, handle.into(), "blocker-retry-button"));
+    assert!(shown(cx, handle.into(), "check:list:easylist"));
+    let loaded = handle
+        .read_with(cx, |view, _| {
+            view.sub
+                .filters_loaded
+                .as_ref()
+                .map(|(_, text)| text.clone())
+        })
+        .expect("open");
+    assert_eq!(loaded.as_deref(), Some("example.com##.ad"));
+}
+
+#[gpui::test]
+fn general_content_blocking_updates_when_initial_blocker_load_answers(cx: &mut TestAppContext) {
+    use crate::host_data::HostTopics;
+    use crate::site::model::{
+        BlockerList, BlockerStats, ContentBlockerCommand, ContentBlockerView,
+    };
+
+    let (host, handle) = settings(cx);
+    assert!(shown(cx, handle.into(), "toggle:general.blockAds"));
+    assert!(
+        blocker_calls(&host).contains(&ContentBlockerCommand::Refresh),
+        "opening General asks for blocker state"
+    );
+    let calls_before = blocker_calls(&host).len();
+    click(cx, handle.into(), "toggle:general.blockAds");
+    assert_eq!(
+        blocker_calls(&host).len(),
+        calls_before,
+        "disabled toggle does not dispatch before uBlock Origin answers"
+    );
+
+    host.set_content_blocker(Some(ContentBlockerView {
+        enabled: true,
+        version: "1.77.4".into(),
+        lists: vec![BlockerList {
+            id: "easylist".into(),
+            title: "EasyList".into(),
+            category: "ads".into(),
+            enabled: false,
+            default_on: true,
+            filters: 70,
+            failed: false,
+        }],
+        allowed_hosts: Vec::new(),
+        stats: BlockerStats {
+            ready: true,
+            enabled: true,
+            ..BlockerStats::default()
+        },
+    }));
+    host.signal().emit(HostTopics::SITE);
+    assert!(shown(cx, handle.into(), "toggle:general.blockAds"));
+    click(cx, handle.into(), "toggle:general.blockAds");
+    assert!(
+        blocker_calls(&host).contains(&ContentBlockerCommand::SetListEnabled {
+            id: "easylist".into(),
+            enabled: true,
+        })
+    );
+}
+
+#[gpui::test]
 fn crash_details_show_the_identity_and_reset_it(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     host.set_settings_value(
@@ -663,28 +746,6 @@ fn crash_details_show_a_running_watch_and_stop_it(cx: &mut TestAppContext) {
     assert!(
         crate::settings::data::watch_status(&json!({"installId": "abc-123", "watch": null}))
             .is_none()
-    );
-}
-
-#[gpui::test]
-fn allowed_programs_list_and_revoke(cx: &mut TestAppContext) {
-    let (host, handle) = settings(cx);
-    host.set_settings_value(
-        SettingsQuery::ControlApprovals,
-        json!({"approvals": [{"key": "k1", "name": "python3", "signedBy": "Not signed"}], "doorbell": true}),
-    );
-    click(cx, handle.into(), "settings-pane:Advanced");
-    handle
-        .update(cx, |view, _, cx| {
-            view.reveal("advanced.allowedPrograms", cx)
-        })
-        .expect("open");
-    cx.run_until_parked();
-    assert!(shown(cx, handle.into(), "approval:k1"));
-    send(cx, handle, "settings:sub:approval:revoke:k1");
-    assert!(
-        host.settings_calls()
-            .contains(&SettingsCall::RevokeApproval("k1".into()))
     );
 }
 
@@ -916,6 +977,41 @@ fn saving_an_edit_updates_the_opening_profiles_password(cx: &mut TestAppContext)
         })
         .collect();
     assert_eq!(updated, vec![opener]);
+}
+
+#[gpui::test]
+fn bundled_content_blocker_detail_options_open_filter_lists(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    let first = profile(&host);
+    let blocker = crate::settings::destination::BUNDLED_CONTENT_BLOCKER_ID;
+    host.set_settings_value(
+        SettingsQuery::Extensions(first.clone()),
+        json!({"extensions": [{
+            "id": blocker,
+            "name": "uBlock Origin",
+            "version": "1.77.4.43",
+            "enabled": true,
+            "location": "HELIUM_COMPONENT",
+            "optionsUrl": format!("chrome-extension://{blocker}/dashboard.html"),
+            "mayModify": true
+        }]}),
+    );
+    click(cx, handle.into(), "settings-pane:Profiles");
+    send(cx, handle, &format!("settings:profile:{first}"));
+    send(
+        cx,
+        handle,
+        &format!("settings:sub:open:extension:{blocker}"),
+    );
+    let tabs_before = host.store().snapshot().tabs.len();
+    click(cx, handle.into(), "ext-options-open");
+    cx.run_until_parked();
+    assert_eq!(host.store().snapshot().tabs.len(), tabs_before);
+    assert_eq!(
+        handle.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::General
+    );
+    assert_eq!(detail(cx, handle), Some(Detail::FilterLists));
 }
 
 #[gpui::test]

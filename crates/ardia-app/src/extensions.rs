@@ -5,10 +5,15 @@ use ardia_engine::{EngineTabId, ExtensionActionStates, ExtensionViewKind, Servic
 use ardia_state::extension_rules::ExtensionInstallSource;
 use ardia_state::{ProfileId, TabId, WindowId};
 use ardia_ui::host_data::{ExtensionItem, ExtensionList, ExtensionPopupView, HostTopics};
-use ardia_ui::primitives::favicon::decode_data_uri;
+use ardia_ui::primitives::favicon::encoded_data_uri;
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
+
+mod actions;
+mod changes;
+
+pub(crate) use actions::PendingExtension;
 
 #[derive(Default)]
 pub(crate) struct ActionRefresh {
@@ -673,7 +678,7 @@ fn flag(value: &Value, key: &str) -> bool {
 
 fn image_of(url: &str) -> Option<Arc<gpui::Image>> {
     url.starts_with("data:")
-        .then(|| decode_data_uri(url))
+        .then(|| encoded_data_uri(url))
         .flatten()
 }
 
@@ -769,6 +774,28 @@ enum ExtensionLoadStage {
 }
 
 impl crate::coordinator::Bridge {
+    fn clear_profile_action_states(
+        &mut self,
+        state: &ardia_state::BrowserState,
+        profile: &ProfileId,
+    ) {
+        for (id, runtime) in &mut self.tab_runtime {
+            if let Some(tab) = state.tab(id.as_str())
+                && (tab.profile_id == *profile
+                    || (tab.profile_id.is_incognito()
+                        && tab.profile_id.incognito_original() == *profile))
+            {
+                runtime.action_states = None;
+            }
+        }
+    }
+
+    fn clear_action_states(&mut self) {
+        for runtime in self.tab_runtime.values_mut() {
+            runtime.action_states = None;
+        }
+    }
+
     fn discard_install_notice(&mut self, folder: &str, id: &str) {
         if let Some(notices) = self.extension_install_notices.get_mut(folder) {
             notices.retain(|notice| notice.get().id != id);
@@ -988,7 +1015,7 @@ impl AppCoordinator {
     }
 
     fn tab_action_states(&self, tab: &TabId, items: &[ExtensionItem]) -> ExtensionActionStates {
-        if let Some(known) = self.bridge.lock().action_states.get(tab) {
+        if let Some(known) = self.bridge.lock().runtime(tab).action_states.as_ref() {
             return known.clone();
         }
         let ids: Vec<String> = items
@@ -1010,10 +1037,7 @@ impl AppCoordinator {
                 log::debug!("{tab} has no extension action states: {problem}");
                 ExtensionActionStates::new()
             });
-        self.bridge
-            .lock()
-            .action_states
-            .insert(tab.clone(), states.clone());
+        self.bridge.lock().runtime_mut(tab).action_states = Some(states.clone());
         states
     }
 
@@ -1056,7 +1080,7 @@ impl AppCoordinator {
         let expected_folder =
             crate::reconcile::canonical_profile_folder(&self.store().snapshot(), profile);
         let expected_gen = self.bridge.lock().profile_generation(profile);
-        let reply = services.extensions().list();
+        let reply = services.extensions().list_summary();
         let me = self.weak();
         let profile = profile.clone();
         let data_dir = self.config.data_dir.clone();
@@ -1126,7 +1150,7 @@ impl AppCoordinator {
                 }
                 bridge.extension_lists.insert(profile.clone(), items);
                 bridge.extension_lists_revision = bridge.extension_lists_revision.wrapping_add(1);
-                bridge.action_states.clear();
+                bridge.clear_profile_action_states(&current_state, &profile);
             }
             me.read_new_tab_list(&profile, listed.ok(), profile_dir, request);
             me.password_app_lists_changed();
@@ -1134,31 +1158,6 @@ impl AppCoordinator {
             #[cfg(target_os = "macos")]
             me.wake();
         });
-    }
-
-    pub(crate) fn refresh_toolbar_extensions(&self) {
-        let profiles = {
-            let mut bridge = self.bridge.lock();
-            bridge.action_states.clear();
-            bridge
-                .action_refresh
-                .mark_refreshed(std::time::Instant::now());
-            let profiles: std::collections::HashSet<_> = bridge
-                .extension_loads
-                .keys()
-                .chain(bridge.extension_lists.keys())
-                .cloned()
-                .collect();
-            if !bridge.extension_lists.is_empty() {
-                bridge.extension_lists.clear();
-                bridge.extension_lists_revision = bridge.extension_lists_revision.wrapping_add(1);
-            }
-            profiles
-        };
-        for profile in profiles {
-            self.reload_extensions(&profile);
-        }
-        self.refresh_snapshots();
     }
 
     pub(crate) fn extension_installed(&self, service: &ardia_engine::ServiceEvent) {
@@ -1183,6 +1182,7 @@ impl AppCoordinator {
         }) {
             return;
         }
+        self.extensions_changed(Some(profile));
         let mut bridge = self.bridge.lock();
         bridge.discard_install_notice(profile, id);
         if let Some((window, _)) = install_notice_window(&state, profile) {
@@ -1273,7 +1273,7 @@ impl AppCoordinator {
                 let _ = watching.await;
                 let mut result = Services::new(engine.as_ref(), &dir)
                     .extensions()
-                    .list()
+                    .list_summary()
                     .await;
                 if result.is_err() {
                     let _ = crate::counted::sleep_under(
@@ -1286,7 +1286,7 @@ impl AppCoordinator {
                     }
                     result = Services::new(engine.as_ref(), &dir)
                         .extensions()
-                        .list()
+                        .list_summary()
                         .await;
                 }
                 let Some(me) = me.upgrade() else {
@@ -1353,11 +1353,6 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn extensions_changed(&self) {
-        self.refresh_toolbar_extensions();
-        self.refresh_extension_settings();
-    }
-
     pub(crate) fn extension_actions_changed(&self) {
         self.extension_actions_changed_at(std::time::Instant::now());
     }
@@ -1366,7 +1361,7 @@ impl AppCoordinator {
         let coalesce = std::time::Duration::from_millis(150);
         let plan = {
             let mut bridge = self.bridge.lock();
-            bridge.action_states.clear();
+            bridge.clear_action_states();
             if bridge.toolbar_snapshots.is_empty() {
                 return;
             }
@@ -1400,7 +1395,7 @@ impl AppCoordinator {
             {
                 return;
             }
-            bridge.action_states.clear();
+            bridge.clear_action_states();
             !bridge.toolbar_snapshots.is_empty()
         };
         if should_refresh {
@@ -1469,8 +1464,12 @@ impl AppCoordinator {
         if same {
             return;
         }
-        let (Some(engine_tab), Some(engine)) = (self.engine_tab(tab), self.engine()) else {
-            log::debug!("{tab} has no page yet to run {extension_id}");
+        let Some(engine_tab) =
+            self.extension_action_tab(tab, || PendingExtension::Action(extension_id.to_owned()))
+        else {
+            return;
+        };
+        let Some(engine) = self.engine() else {
             return;
         };
         match engine.execute_extension_action(engine_tab, extension_id) {
@@ -1713,10 +1712,6 @@ impl AppCoordinator {
                 me.reload_extensions(&profile);
             }
         });
-    }
-
-    pub(crate) fn flip_side_panel(&self, window: &WindowId, extension_id: &str) {
-        self.flip_side_panel_on(window, self.panel_page(window), extension_id);
     }
 
     fn flip_side_panel_on(&self, window: &WindowId, page: Option<TabId>, extension_id: &str) {
@@ -2278,6 +2273,7 @@ impl AppCoordinator {
             None
         };
         let (staged, slot) = staged;
+        let folder = dir.to_owned();
         let reply = Services::new(engine.as_ref(), dir)
             .extensions()
             .install_crx(&staged.file.to_string_lossy(), tab_id);
@@ -2290,7 +2286,7 @@ impl AppCoordinator {
             };
             match installed {
                 Ok(result) if result["canceled"].as_bool() == Some(true) => {}
-                Ok(_) => me.extensions_changed(),
+                Ok(_) => me.extensions_changed(Some(&folder)),
                 Err(problem) => me.notify(
                     ardia_state::windows::ToastKind::Error,
                     format!("Couldn't add the extension: {problem}"),
@@ -2313,7 +2309,7 @@ impl AppCoordinator {
             ));
         self.signal.emit(HostTopics::EXTENSIONS);
         if accepted {
-            self.extensions_changed();
+            self.extensions_changed(None);
         }
     }
 
@@ -3237,8 +3233,10 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
     type SeenInstalls = Arc<parking_lot::Mutex<Vec<(String, Vec<u8>)>>>;
 
+    #[cfg(not(windows))]
     fn dropping_app(
         root: &std::path::Path,
     ) -> (
@@ -3276,6 +3274,7 @@ mod tests {
         (app, engine, seen)
     }
 
+    #[cfg(not(windows))]
     fn installs(engine: &ardia_engine::MockBrowserEngine) -> usize {
         engine
             .calls()
@@ -3290,6 +3289,7 @@ mod tests {
             .count()
     }
 
+    #[cfg(not(windows))]
     fn pump_until(app: &AppCoordinator, done: impl Fn() -> bool) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !done() && std::time::Instant::now() < deadline {

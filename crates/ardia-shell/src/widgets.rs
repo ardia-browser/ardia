@@ -15,6 +15,7 @@ pub const STANDARD_WIDGETS: &[&str] = &[
     "VirtualList",
     "Markdown",
     "TabViewport",
+    "TabThumbnail",
     "NativeSlot",
     "DockArea",
     "WebView",
@@ -22,6 +23,12 @@ pub const STANDARD_WIDGETS: &[&str] = &[
     "Favicon",
     "Modal",
     "Animated",
+    "PinnedTile",
+    "TabRow",
+    "StripTab",
+    "PinnedFolder",
+    "TabGroup",
+    "TabHoverCard",
 ];
 
 #[derive(Clone)]

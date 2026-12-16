@@ -171,6 +171,31 @@ class StrictApply(Fixture):
         [result] = self.run_tree([step])
         self.assertIn("isn't in the scratch tree", result.problems[0])
 
+    def two_file_step(self):
+        grown = edited(ORIGINAL, l5="line five\nadded a\nadded b\n", l30="line thirty\n")
+        f = make_patch(os.path.join(self.patches, "f.d"), "f.patch", "chrome/f.cc", ORIGINAL, grown)
+        g = make_patch(os.path.join(self.patches, "g.d"), "g.patch", "chrome/g.cc", ORIGINAL, edited(ORIGINAL, l3="x\n"))
+        both = os.path.join(self.patches, "both.patch")
+        append = "@@ -40,0 +43,1 @@\n+last line\n"
+        pathlib.Path(both).write_text(pathlib.Path(f).read_text() + append + pathlib.Path(g).read_text())
+        return FakeStep("both", both)
+
+    def test_a_missing_file_is_the_only_problem_when_the_other_hunks_land_where_their_headers_say(self):
+        self.write_tree(ORIGINAL)
+        [result] = self.run_tree([self.two_file_step()])
+        self.assertEqual(len(result.problems), 1, result.problems)
+        self.assertIn("chrome/g.cc isn't in the scratch tree", result.problems[0])
+        self.assertEqual(result.offsets, [])
+
+    def test_a_hunk_of_a_failed_step_that_lands_elsewhere_is_an_offset_not_a_problem(self):
+        self.write_tree("extra\n" + ORIGINAL)
+        [result] = self.run_tree([self.two_file_step()])
+        self.assertEqual(len(result.problems), 1, result.problems)
+        self.assertEqual([(path, number, offset) for path, number, _, offset in result.offsets],
+                         [("chrome/f.cc", 1, 1), ("chrome/f.cc", 2, 1), ("chrome/f.cc", 3, 1)])
+        failing, warned, moves = checker.judge([("linux", [result])], strict={"both"})
+        self.assertEqual((failing, warned, moves), ({}, {}, {}))
+
     def test_a_file_a_patch_deletes_must_be_in_the_base(self):
         step = self.patch("deletes", path="chrome/gone.cc", before="bye\n", after="")
         text = pathlib.Path(step.patch).read_text().replace("+++ b/chrome/gone.cc", "+++ /dev/null")
@@ -1153,8 +1178,9 @@ class Extend(unittest.TestCase):
 
     def test_the_tag_commit_is_the_peeled_commit_the_remote_lists(self):
         listed = subprocess.CompletedProcess([], 0, stdout="aaa\trefs/tags/1.2.3.4\nbbb\trefs/tags/1.2.3.4^{}\n", stderr="")
-        with mock.patch.object(packer.subprocess, "run", return_value=listed):
+        with mock.patch.object(packer.subprocess, "run", return_value=listed) as run:
             self.assertEqual(packer.tag_commit("1.2.3.4"), "bbb")
+            self.assertIn("--tags", run.call_args.args[0])
         with mock.patch.object(packer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="", stderr="")):
             with self.assertRaises(series_base.Problem):
                 packer.tag_commit("1.2.3.4")

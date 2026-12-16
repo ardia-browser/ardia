@@ -1,3 +1,5 @@
+mod devtools;
+
 use ardia_engine::TabAction;
 use ardia_state::commands::Command;
 use ardia_state::windows::WindowKind;
@@ -523,13 +525,16 @@ impl AppCoordinator {
         }
         let state = self.store().snapshot();
         let window = focused_window(&state)?;
-        let kind = state.window(window.as_str())?.kind;
-        (matches!(kind, WindowKind::Main | WindowKind::Incognito)
-            && self.gpui_window(&window).is_some())
-        .then_some(window)
+        let runs_in_view = match state.window(window.as_str())?.kind {
+            WindowKind::Main | WindowKind::Incognito => true,
+            WindowKind::LittleArdia => command == Command::CopyUrl,
+            _ => false,
+        };
+        (runs_in_view && self.gpui_window(&window).is_some()).then_some(window)
     }
 
     pub fn show_devtools_for(&self, tab: &TabId, panel: DevToolsPanel) -> Result<(), String> {
+        self.bridge.lock().runtime_mut(tab).engine.devtools_tool = None;
         if self.runs_in_webkit(tab) {
             let panel = match panel {
                 DevToolsPanel::Console => InspectorPanel::Console,
@@ -839,8 +844,7 @@ pub mod native {
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSAttributedString, NSMutableAttributedString, NSString};
 
-    pub const NORMAL_LEVEL: isize = 0;
-    pub const FLOATING_LEVEL: isize = 3;
+    pub use crate::window_roles::{FLOATING_LEVEL, NORMAL_LEVEL};
 
     fn ns_window_of(window: &mut gpui::Window) -> Option<Retained<AnyObject>> {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -853,13 +857,6 @@ pub mod native {
             let ns_window: *mut AnyObject = msg_send![view, window];
             Retained::retain(ns_window)
         }
-    }
-
-    pub fn kept_on_top(window: &mut gpui::Window) -> bool {
-        ns_window_of(window).is_some_and(|ns| {
-            let level: isize = unsafe { msg_send![&*ns, level] };
-            level == FLOATING_LEVEL
-        })
     }
 
     pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
@@ -2406,6 +2403,61 @@ mod tests {
         }
 
         #[gpui::test]
+        fn devtools_tool_step_reaches_the_engine_and_resets_on_close(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            use ardia_engine::{BrowserEngine, TabCommand, mock::MockCall};
+            use ardia_ui::DevToolsTool::{Console, Network};
+
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let (app, window, engine) = opened_with_engine(cx);
+            app.dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::NewTab {
+                    url: Some("https://devtools.example/".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+            settle(&app, cx);
+            let tab = app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .unwrap()
+                .id
+                .clone();
+            let id = app.engine_tab(&tab).unwrap();
+            let pick = |tool| app.send(ardia_ui::HostCommand::DevToolsTool(tab.clone(), tool));
+            pick(Console);
+            settle(&app, cx);
+            engine.take_calls();
+            pick(Network);
+            assert!(engine.take_calls().contains(&MockCall::Tab(
+                id,
+                TabCommand::ShowDevToolsPanel {
+                    panel: "network".into()
+                }
+            )));
+            pick(Network);
+            assert!(
+                engine
+                    .take_calls()
+                    .contains(&MockCall::Tab(id, TabCommand::CloseDevTools))
+            );
+            settle(&app, cx);
+            pick(Network);
+            settle(&app, cx);
+            engine.close_devtools(id).unwrap();
+            settle(&app, cx);
+            engine.show_devtools(id).unwrap();
+            settle(&app, cx);
+            pick(Network);
+            settle(&app, cx);
+            assert!(app.devtools_open(&tab));
+        }
+
+        #[gpui::test]
         fn menu_copy_url_copies_the_clean_link_like_the_shortcut(cx: &mut gpui::TestAppContext) {
             let (app, window) = opened(cx);
             app.dispatch_action(Action::NewTab {
@@ -2420,6 +2472,50 @@ mod tests {
             menu(&app, cx, "copyUrl");
             let copied = cx.read_from_clipboard().and_then(|item| item.text());
             assert_eq!(copied.as_deref(), Some("https://shop.example/item?id=7"));
+        }
+
+        #[gpui::test]
+        fn menu_copy_url_in_little_ardia_copies_the_clean_link_and_toasts(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            let (app, _) = opened(cx);
+            let little = app
+                .dispatch_action(Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::LittleArdia,
+                    profile: None,
+                    url: Some("https://shop.example/item?utm_source=mail&id=7".into()),
+                    frame: None,
+                })
+                .expect("a Little Ardia window")
+                .window
+                .expect("its id");
+            let host: Arc<dyn UiHost> = app.clone();
+            cx.update(|cx| {
+                ardia_ui::open_little_ardia_window(
+                    host,
+                    OpenWindowTarget {
+                        window_id: little.clone(),
+                        ..OpenWindowTarget::default()
+                    },
+                    cx,
+                )
+            })
+            .expect("Little Ardia opens");
+            settle(&app, cx);
+            assert_eq!(app.focused_window().as_ref(), Some(&little));
+            menu(&app, cx, "copyUrl");
+            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(copied.as_deref(), Some("https://shop.example/item?id=7"));
+            let state = app.store().snapshot();
+            let toasts: Vec<&str> = state
+                .window(little.as_str())
+                .expect("Little Ardia")
+                .chrome
+                .toasts
+                .iter()
+                .map(|toast| toast.message.as_str())
+                .collect();
+            assert_eq!(toasts, ["Copied a clean link without trackers"]);
         }
 
         #[gpui::test]

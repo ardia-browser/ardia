@@ -1,21 +1,17 @@
 use ardia_state::model::TabPin;
 use ardia_state::settings::BookmarksBar;
-use ardia_state::{Action, BrowserState, GroupId, TabId};
+use ardia_state::{Action, GroupId, TabId};
 use gpui::{TestAppContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, remove_default_containers, window_of};
+use crate::icon_picker::symbols::{assert_draws_own_bundled_glyph, fallback_icon};
 use crate::msg::{MenuTarget, Msg};
 use crate::popovers::context_menu::{MenuEntry, find, titles};
 use crate::popovers::menu_items::{
-    group_menu, multi_tab_menu, profile_menu, sidebar_menu, tab_or_selection,
+    GROUP_SYMBOLS, SIDEBAR_SYMBOLS, group_menu, multi_tab_menu, profile_menu, sidebar_menu,
+    tab_or_selection, with_symbols,
 };
-
-fn window_of(browser: &Browser, state: &BrowserState) -> ardia_state::windows::BrowserWindow {
-    state
-        .window(browser.window.as_str())
-        .map(|w| w.as_ref().clone())
-        .expect("window")
-}
+use crate::primitives::icons::Icon;
 
 fn tab_titles(browser: &Browser, tab: &TabId) -> Vec<String> {
     let state = browser.state();
@@ -32,6 +28,7 @@ fn submenu_titles(entries: &[MenuEntry], path: &[&str]) -> Vec<String> {
 #[gpui::test]
 fn the_tab_menu_matches_the_old_sections(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
+    remove_default_containers(&browser, cx);
     let tab = browser.active();
     assert_eq!(
         tab_titles(&browser, &tab),
@@ -40,17 +37,30 @@ fn the_tab_menu_matches_the_old_sections(cx: &mut TestAppContext) {
             "Duplicate",
             "Open in Split View",
             "Mute Tab",
+            "Mute Site",
             "-",
             "Pin Tab",
             "Move to",
             "Bookmark Tab…",
             "-",
             "Customize",
+            "Sleep Other Tabs",
             "-",
             "Close Tab",
             "Close Tabs",
         ]
     );
+    match find(
+        &tab_or_selection(
+            &browser.state(),
+            &window_of(&browser, &browser.state()),
+            &tab,
+        ),
+        &["Sleep Other Tabs"],
+    ) {
+        Some(MenuEntry::Item(item)) => assert!(!item.enabled),
+        other => panic!("sleep others: {other:?}"),
+    }
     let state = browser.state();
     let entries = tab_or_selection(&state, &window_of(&browser, &state), &tab);
     assert_eq!(
@@ -87,6 +97,7 @@ fn a_top_app_offers_its_pinned_section_and_no_split(cx: &mut TestAppContext) {
     let list = tab_titles(&browser, &tab);
     assert!(list.contains(&"Unpin from Top Apps".to_owned()));
     assert!(!list.contains(&"Open in Split View".to_owned()));
+    assert!(!list.contains(&"Sleep Other Tabs".to_owned()));
     assert!(!list.contains(&"Close Tab".to_owned()));
     let state = browser.state();
     let entries = tab_or_selection(&state, &window_of(&browser, &state), &tab);
@@ -152,6 +163,9 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
             "Pin 2 Tabs",
             "New Group with 2 Tabs",
             "Move to",
+            "-",
+            "Sleep Selected Tabs",
+            "Sleep Other Tabs",
             "-",
             "Close 2 Tabs",
             "Close Other Tabs",
@@ -284,6 +298,7 @@ fn match_site_color_picks_the_group_colour_nearest_its_page(cx: &mut TestAppCont
 #[gpui::test]
 fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
+    remove_default_containers(&browser, cx);
     let state = browser.state();
     let window = window_of(&browser, &state);
     let sidebar = sidebar_menu(&state, &window);
@@ -441,7 +456,7 @@ fn prompt_buttons_send_the_answers_the_host_understands(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn site_controls_open_more_from_the_footer(cx: &mut TestAppContext) {
+fn site_controls_show_more_in_a_native_menu(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser
         .handle
@@ -456,11 +471,12 @@ fn site_controls_open_more_from_the_footer(cx: &mut TestAppContext) {
     browser.redraw(cx);
     assert!(browser.bounds(cx, "site-share").is_some());
     assert!(browser.bounds(cx, "site-blocker").is_some());
-    assert!(browser.bounds(cx, "site-settings").is_none());
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-settings").is_some());
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-settings").is_none());
+    let more = browser.pick_from_menu(cx, "site-more", None);
+    assert!(more.iter().any(|item| item.title == "Site Settings…"));
+    assert!(
+        browser.bounds(cx, "site-controls").is_some(),
+        "the panel stays open under the menu"
+    );
 }
 
 #[gpui::test]
@@ -672,4 +688,178 @@ fn holding_option_in_the_profiles_menu_opens_a_profile_in_a_new_window(cx: &mut 
             .all(|entry| matches!(entry, MenuEntry::Item(item) if item.alternate.is_none())),
         "Little Ardia's profile menu has no new-window alternates, as before"
     );
+}
+
+#[gpui::test]
+fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let active = browser.active();
+    let other_a = browser.new_tab(cx, "https://example.org/a");
+    let other_b = browser.new_tab(cx, "https://example.net/b");
+    let pinned = browser.new_tab(cx, "https://example.com/pin");
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(TabPin::Row),
+        },
+    );
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: active.clone(),
+        },
+    );
+    for (idx, tab) in [&active, &other_a, &other_b, &pinned].iter().enumerate() {
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: (*tab).clone(),
+                update: ardia_state::PageUpdate {
+                    engine_tab_id: Some(Some(format!("engine-{idx}"))),
+                    ..Default::default()
+                },
+            },
+        );
+    }
+
+    let sleep_targets = |entries: &[MenuEntry], title: &str| -> (bool, Vec<TabId>, bool) {
+        let Some(MenuEntry::Item(item)) = find(entries, &[title]) else {
+            panic!("{title} missing");
+        };
+        let targets = item
+            .msgs
+            .iter()
+            .find_map(|msg| match msg {
+                Msg::SleepFromMenu(tabs) => Some(tabs.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let clears = item.msgs.iter().any(|msg| {
+            matches!(
+                msg,
+                Msg::Store(Action::SelectTabs { tabs, .. }) if tabs.is_empty()
+            )
+        });
+        (item.enabled, targets, clears)
+    };
+
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    let single = tab_or_selection(&state, &window, &active);
+    let (enabled, targets, _) = sleep_targets(&single, "Sleep Other Tabs");
+    assert!(enabled);
+    assert_eq!(targets, vec![other_a.clone(), other_b.clone()]);
+
+    let selected = vec![active.clone(), other_a.clone(), pinned.clone()];
+    let multi = multi_tab_menu(&state, &window, &selected);
+    let (sel_enabled, sel_targets, sel_clears) = sleep_targets(&multi, "Sleep Selected Tabs");
+    assert!(sel_enabled);
+    assert!(sel_clears);
+    assert_eq!(sel_targets, vec![other_a.clone(), pinned.clone()]);
+
+    let (other_enabled, other_targets, other_clears) = sleep_targets(&multi, "Sleep Other Tabs");
+    assert!(other_enabled);
+    assert!(other_clears);
+    assert_eq!(other_targets, vec![other_b.clone()]);
+
+    browser.act(
+        cx,
+        Action::SleepTabs {
+            tabs: vec![other_a, other_b, pinned],
+        },
+    );
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    assert!(
+        !sleep_targets(
+            &tab_or_selection(&state, &window, &active),
+            "Sleep Other Tabs"
+        )
+        .0
+    );
+    let multi = multi_tab_menu(&state, &window, &selected);
+    assert!(!sleep_targets(&multi, "Sleep Selected Tabs").0);
+    assert!(!sleep_targets(&multi, "Sleep Other Tabs").0);
+}
+
+fn drawn_and_named_glyphs(
+    entries: &[MenuEntry],
+    out: &mut Vec<(String, Option<Icon>, Option<Icon>)>,
+) {
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(item) => {
+                if let Some(symbol) = &item.symbol {
+                    out.push((symbol.to_string(), item.icon, fallback_icon(symbol)));
+                }
+            }
+            MenuEntry::Submenu(sub) => {
+                if let Some(symbol) = &sub.symbol {
+                    out.push((symbol.to_string(), sub.icon, fallback_icon(symbol)));
+                }
+                drawn_and_named_glyphs(&sub.children, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn new_tab_and_new_group_symbols_draw_their_own_bundled_glyph() {
+    for name in ["plus.app", "folder.badge.plus"] {
+        assert!(SIDEBAR_SYMBOLS.iter().any(|(_, symbol)| *symbol == name));
+        assert_draws_own_bundled_glyph(name);
+    }
+}
+
+#[gpui::test]
+fn off_macos_menu_rows_draw_the_bundled_glyph_their_symbol_names(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://example.org/b");
+    browser.act(
+        cx,
+        Action::CreateGroup {
+            tabs: vec![first.clone()],
+            name: "Work".into(),
+        },
+    );
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    let group: GroupId = state.group_of(first.as_str()).expect("grouped").id.clone();
+    let mut rows = Vec::new();
+    drawn_and_named_glyphs(
+        &with_symbols(sidebar_menu(&state, &window), SIDEBAR_SYMBOLS),
+        &mut rows,
+    );
+    drawn_and_named_glyphs(
+        &with_symbols(group_menu(&state, &window, &group, false), GROUP_SYMBOLS),
+        &mut rows,
+    );
+    drawn_and_named_glyphs(&tab_or_selection(&state, &window, &first), &mut rows);
+    drawn_and_named_glyphs(&tab_or_selection(&state, &window, &second), &mut rows);
+    browser.act(
+        cx,
+        Action::SelectTabs {
+            window: browser.window.clone(),
+            tabs: vec![first, second.clone()],
+        },
+    );
+    let state = browser.state();
+    drawn_and_named_glyphs(
+        &tab_or_selection(&state, &window_of(&browser, &state), &second),
+        &mut rows,
+    );
+    for symbol in ["plus.app", "folder.badge.plus"] {
+        assert!(
+            rows.iter().any(|(name, _, _)| name == symbol),
+            "no menu row names {symbol}"
+        );
+    }
+    let mismatched: Vec<_> = rows
+        .into_iter()
+        .filter(|(_, drawn, named)| named.is_some() && drawn != named)
+        .collect();
+    assert!(mismatched.is_empty(), "{mismatched:?}");
 }

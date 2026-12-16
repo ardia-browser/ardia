@@ -88,6 +88,8 @@ const AREAS: &[&[SocketMethod]] = &[
     super::favicons::METHODS,
     super::air_traffic::METHODS,
     super::files::METHODS,
+    super::handoff::METHODS,
+    super::challenge::METHODS,
     super::page_window_drag::METHODS,
     super::features::METHODS,
 ];
@@ -132,6 +134,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn listed_and_unlisted_methods_match_the_wire_contract() {
+        use sha2::{Digest, Sha256};
+
+        let listed = crate::control_protocol::catalog();
+        let unlisted: Vec<_> = methods()
+            .filter(|method| super::super::menus::UNLISTED.contains(&method.name))
+            .map(SocketMethod::catalog_row)
+            .collect();
+        let mut catalog = json!({ "listed": listed, "unlisted": unlisted });
+        catalog.sort_all_objects();
+        assert_eq!(
+            format!("{:x}", Sha256::digest(catalog.to_string())),
+            "ed4fadb9c32784eb8d78bf813cebd9b0472b5cab844e23530c7dfee2b5121207",
+            "review changes to the ordered socket catalog and its schemas before updating the digest"
+        );
+    }
+
+    #[test]
     fn every_method_that_asks_the_user_waits_long_enough_for_a_person_to_answer() {
         let asking: Vec<&SocketMethod> = methods()
             .filter(|m| m.description.contains("Ardia asks"))
@@ -173,5 +193,83 @@ mod tests {
                 method.name
             );
         }
+    }
+
+    fn whole_decimal_counts(run: impl FnOnce()) -> (u64, u64) {
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let _ = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
+        run();
+        let counts = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
+        let field = |name: &str| counts.get(name).and_then(Value::as_u64).unwrap_or(0);
+        (
+            field("cli_whole_decimals"),
+            field("cli_whole_decimals_unconverted"),
+        )
+    }
+
+    fn send() -> &'static SocketMethod {
+        find("devtools.send").expect("devtools.send")
+    }
+
+    #[test]
+    fn a_whole_decimal_parse_request_converted_is_never_counted_as_unconverted() {
+        let counts = whole_decimal_counts(|| {
+            let request = crate::control_protocol::parse_request(
+                br#"{"id":1,"method":"devtools.send","params":{"session":3.0,"method":"Page.reload"}}"#,
+            )
+            .expect("parsed");
+            assert_eq!(request.params["session"].as_i64(), Some(3));
+            assert!(send().checked(&request.params).is_ok());
+        });
+        assert_eq!(counts, (1, 0));
+    }
+
+    #[test]
+    fn a_whole_decimal_that_skips_parse_request_is_counted_when_its_check_accepts_it() {
+        for session in ["3.0", "1e0", "30e-1"] {
+            let params: Value = serde_json::from_str(&format!(
+                r#"{{"session":{session},"method":"Page.reload"}}"#
+            ))
+            .expect("json");
+            let counts = whole_decimal_counts(|| {
+                assert!(send().checked(&params).is_ok(), "{session}");
+                assert!(send().checked(&params).is_ok(), "{session}");
+            });
+            assert_eq!(counts, (0, 2), "{session}");
+        }
+    }
+
+    #[test]
+    fn integers_fractions_and_refused_requests_are_never_counted_as_unconverted() {
+        let counts = whole_decimal_counts(|| {
+            assert!(
+                send()
+                    .checked(&json!({ "session": 3, "method": "Page.reload" }))
+                    .is_ok()
+            );
+            assert!(
+                send()
+                    .checked(&json!({ "session": 3.5, "method": "Page.reload" }))
+                    .is_err()
+            );
+            assert!(
+                send()
+                    .checked(&json!({ "session": 0.0, "method": "Page.reload" }))
+                    .is_err()
+            );
+            assert!(
+                send()
+                    .checked(&json!({ "session": 3.0, "method": 4 }))
+                    .is_err()
+            );
+            assert!(
+                send()
+                    .checked(
+                        &json!({ "session": 3, "method": "Page.reload", "params": { "x": 1.0 } })
+                    )
+                    .is_ok()
+            );
+        });
+        assert_eq!(counts, (0, 0));
     }
 }

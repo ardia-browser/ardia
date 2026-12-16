@@ -22,7 +22,6 @@ use crate::primitives::controls::{
     IconButton, panel_triangle_glass, popover, popover_tint, popover_triangle_material,
     progress_bar, separator,
 };
-use crate::primitives::glass_states::{GlassBacking, GlassStates, stateful_glass_in};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
@@ -34,7 +33,7 @@ pub const ROW: f32 = 40.0;
 pub const FILE_ICON: f32 = 24.0;
 pub const HEADER: f32 = 24.0;
 pub const VISIBLE_ROWS: usize = 8;
-const PROGRESS_MIN: f32 = 0.03;
+pub(super) const PROGRESS_MIN: f32 = 0.03;
 const ROW_BUTTON: f32 = 24.0;
 const TEXT_BUTTON_PAD: f32 = 8.0;
 const INK_INSET: f32 = panel::INSET + 1.0;
@@ -115,16 +114,6 @@ pub fn human_bytes(bytes: f64) -> String {
     }
 }
 
-fn time_left(seconds: f64) -> String {
-    if seconds < 60.0 {
-        format!("{} sec left", seconds.round().max(1.0))
-    } else if seconds < 3600.0 {
-        format!("{} min left", (seconds / 60.0).round())
-    } else {
-        format!("{} hr left", (seconds / 3600.0).round())
-    }
-}
-
 pub fn awaits_keep(download: &Download) -> bool {
     download.state == DownloadState::Downloading && download.dangerous == Some(true)
 }
@@ -171,7 +160,9 @@ pub fn status_line(download: &Download, exists: bool) -> String {
             if download.total > 0.0 {
                 format!(
                     "{with_speed} — {}",
-                    time_left((download.total - download.received) / download.speed)
+                    crate::pages::downloads::format_duration(
+                        (download.total - download.received) / download.speed
+                    )
                 )
             } else {
                 with_speed
@@ -268,25 +259,9 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(panel::ICON_GAP))
-        .map(|this| {
-            if c.look.glass {
-                this.relative().child(stateful_glass_in(
-                    group.clone(),
-                    c.look,
-                    panel::ROW_RADIUS,
-                    if done {
-                        GlassStates::ROW
-                    } else {
-                        GlassStates::LIT_ROW
-                    },
-                    GlassBacking::Native,
-                ))
-            } else {
-                this.hover(move |style| style.bg(p.menu_hover))
-                    .when(done, |this| {
-                        this.active(move |style| style.bg(p.popover_row_pressed))
-                    })
-            }
+        .hover(move |style| style.bg(p.menu_hover))
+        .when(done, |this| {
+            this.active(move |style| style.bg(p.popover_row_pressed))
         })
         .when(done, |this| {
             this.on_click(c.emit.click(Msg::OpenDownload(download.path.clone())))
@@ -467,8 +442,8 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
 pub const MARGIN: f32 = 8.0;
 pub const ARROW_HEIGHT: f32 = 9.0;
 pub const ARROW_GAP: f32 = 1.0;
-const FALLBACK_TOP: f32 = 44.0;
-const FALLBACK_SIDEBAR_LEFT: f32 = 10.0;
+pub(super) const FALLBACK_TOP: f32 = 44.0;
+pub const FALLBACK_SIDEBAR_LEFT: f32 = 10.0;
 const FALLBACK_FOOTER_BOTTOM: f32 = ardia_theme::layout::sidebar::FOOTER_HEIGHT + 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -539,7 +514,7 @@ pub fn place(
     }
 }
 
-fn button_rect(c: &Chrome) -> Option<Rect> {
+pub(super) fn button_rect(c: &Chrome) -> Option<Rect> {
     button_rect_in(
         c.layout,
         crate::sidebar::header::downloads_in_footer(c),
@@ -587,13 +562,33 @@ pub fn arrow_clearance(has_arrow: bool) -> f32 {
 }
 
 pub fn placement_for(c: &Chrome) -> Placement {
-    place(
-        (c.layout.width, c.layout.height),
-        button_rect(c),
-        c.layout.strip.is_some(),
-        c.state.sidebar_side(c.window.id.as_str()) == ardia_state::model::SidebarSide::Right,
-        c.layout.strip.is_none() && crate::sidebar::header::downloads_in_footer(c),
+    clear_of_corner_plate(
+        place(
+            (c.layout.width, c.layout.height),
+            button_rect(c),
+            c.layout.strip.is_some(),
+            c.state.sidebar_side(c.window.id.as_str()) == ardia_state::model::SidebarSide::Right,
+            c.layout.strip.is_none() && crate::sidebar::header::downloads_in_footer(c),
+        ),
+        crate::window::caption_buttons::page_corner_plate(c.layout),
     )
+}
+
+pub fn clear_of_corner_plate(placed: Placement, plate: Option<Rect>) -> Placement {
+    let Some(top) = placed.top else {
+        return placed;
+    };
+    let lowered = crate::window::caption_buttons::top_below_corner_plate(
+        plate,
+        placed.left,
+        placed.width,
+        top - FALLBACK_SIDEBAR_LEFT,
+    ) + FALLBACK_SIDEBAR_LEFT;
+    Placement {
+        top: Some(lowered),
+        room: placed.room - (lowered - top),
+        ..placed
+    }
 }
 
 pub fn anchor(c: &Chrome) -> (f32, f32) {
@@ -917,7 +912,7 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
         closes_on_outside_press,
         popover("downloads-popover", c.look.glass, placed.width, p),
     );
-    panel
+    let panel = panel
         .debug_selector(|| "downloads-popover".into())
         .absolute()
         .left(px(placed.left + dx))
@@ -934,77 +929,79 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
         })
         .py(px(0.))
         .pt(px(PAD_TOP))
-        .pb(px(PAD_BOTTOM))
+        .pb(px(PAD_BOTTOM));
+    let header = div()
+        .h(px(HEADER))
+        .pl(px(panel::INSET))
+        .pr(px(panel::INSET - TEXT_BUTTON_PAD))
+        .flex()
+        .items_center()
         .child(
             div()
-                .h(px(HEADER))
-                .pl(px(panel::INSET))
-                .pr(px(panel::INSET - TEXT_BUTTON_PAD))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(crate::primitives::tokens::type_size::caption()))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_secondary)
-                        .child(crate::i18n::t("RECENT DOWNLOADS")),
-                )
-                .when(clearable, |this| {
-                    this.child(text_button(
-                        "downloads-clear",
-                        "Clear",
-                        p,
-                        vec![
-                            Msg::TogglePopover(Popover::Downloads),
-                            Msg::Store(Action::ClearDownloads {
-                                window: Some(c.window.id.clone()),
-                            }),
-                        ],
-                        c,
-                    ))
-                }),
+                .flex_1()
+                .text_size(px(crate::primitives::tokens::type_size::caption()))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_secondary)
+                .child(crate::i18n::t("RECENT DOWNLOADS")),
         )
-        .when(items.is_empty(), |this| {
-            this.child(
-                div()
-                    .h(px(panel::ROW_HEIGHT))
-                    .px(px(panel::INSET))
-                    .flex()
-                    .items_center()
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .text_color(p.text_secondary)
-                    .child(crate::i18n::t("No downloads yet")),
-            )
-        })
-        .when(!items.is_empty(), |this| {
-            let key = list_key(&c.window.id);
-            let handle = virtual_list::scroll_handle(key.clone());
-            let rows = virtual_list(key, &handle)
-                .items_with(revision, keys.len(), |ix| {
-                    VirtualItem::new(keys[ix].clone(), ROW)
-                })
-                .render(|ix, _| row(c, &items[ix]));
-            this.child(
-                div()
-                    .id("downloads-list")
-                    .max_h(px(list_max))
-                    .overflow_y_scroll()
-                    .track_scroll(&handle)
-                    .px(px(panel::ROW_INSET))
-                    .child(rows),
-            )
-        })
-        .child(separator(p))
-        .child(view_all(c))
-        .into_any_element()
+        .when(clearable, |this| {
+            this.child(text_button(
+                "downloads-clear",
+                "Clear",
+                p,
+                vec![
+                    Msg::TogglePopover(Popover::Downloads),
+                    Msg::Store(Action::ClearDownloads {
+                        window: Some(c.window.id.clone()),
+                    }),
+                ],
+                c,
+            ))
+        });
+    let list = if items.is_empty() {
+        div()
+            .h(px(panel::ROW_HEIGHT))
+            .px(px(panel::INSET))
+            .flex()
+            .items_center()
+            .text_size(px(crate::primitives::tokens::type_size::body()))
+            .text_color(p.text_secondary)
+            .child(crate::i18n::t("No downloads yet"))
+            .into_any_element()
+    } else {
+        let key = list_key(&c.window.id);
+        let handle = virtual_list::scroll_handle(key.clone());
+        let rows = virtual_list(key, &handle)
+            .items_with(revision, keys.len(), |ix| {
+                VirtualItem::new(keys[ix].clone(), ROW)
+            })
+            .render(|ix, _| row(c, &items[ix]));
+        div()
+            .id("downloads-list")
+            .max_h(px(list_max))
+            .overflow_y_scroll()
+            .track_scroll(&handle)
+            .px(px(panel::ROW_INSET))
+            .child(rows)
+            .into_any_element()
+    };
+    crate::chrome_surfaces::downloads(
+        c,
+        shown.held,
+        panel,
+        [
+            header.into_any_element(),
+            list,
+            separator(p).into_any_element(),
+            view_all(c),
+        ],
+    )
 }
 
-fn view_all(c: &Chrome) -> AnyElement {
-    let emit = c.emit.clone();
+pub(super) fn show_all_msg(c: &Chrome) -> Msg {
     let window = c.window.id.clone();
     let url = crate::pages::PageKind::Downloads.page().url();
-    let open = match crate::pages::plan_open(c.state, &window, crate::pages::PageKind::Downloads) {
+    match crate::pages::plan_open(c.state, &window, crate::pages::PageKind::Downloads) {
         crate::pages::OpenPlan::Activate(tab) => Msg::Store(Action::ActivateTab { tab }),
         crate::pages::OpenPlan::NavigateIn(tab) => Msg::Navigate { tab, input: url },
         crate::pages::OpenPlan::NewTab => Msg::Store(Action::NewTab {
@@ -1014,7 +1011,12 @@ fn view_all(c: &Chrome) -> AnyElement {
                 ..ardia_state::NewTab::default()
             },
         }),
-    };
+    }
+}
+
+fn view_all(c: &Chrome) -> AnyElement {
+    let emit = c.emit.clone();
+    let open = show_all_msg(c);
     let p = *c.p;
     div()
         .px(px(panel::ROW_INSET))
@@ -1030,20 +1032,8 @@ fn view_all(c: &Chrome) -> AnyElement {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .map(|this| {
-                    if c.look.glass {
-                        this.relative().child(stateful_glass_in(
-                            SharedString::new_static("downloads-view-all"),
-                            c.look,
-                            panel::ROW_RADIUS,
-                            GlassStates::ROW,
-                            GlassBacking::Native,
-                        ))
-                    } else {
-                        this.hover(move |style| style.bg(p.menu_hover))
-                            .active(move |style| style.bg(p.popover_row_pressed))
-                    }
-                })
+                .hover(move |style| style.bg(p.menu_hover))
+                .active(move |style| style.bg(p.popover_row_pressed))
                 .on_click(move |_, window, cx| {
                     emit.send(Msg::TogglePopover(Popover::Downloads), window, cx);
                     emit.send(open.clone(), window, cx);
@@ -1346,6 +1336,7 @@ mod tests {
             peek: 1.0,
             compact: false,
             full_screen: false,
+            titled_by_desktop: false,
             page_full_screen: false,
             has_sidebar: true,
             field_hidden: false,

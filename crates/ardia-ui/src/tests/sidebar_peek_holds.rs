@@ -4,19 +4,10 @@ use ardia_state::windows::Popover;
 use ardia_state::{Action, NewTab};
 use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, SteppedClock, peeking};
 use super::usage_sharing::sharing_on;
 use crate::UiHost;
 use crate::msg::Msg;
-
-fn peeking(browser: &Browser) -> bool {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .chrome
-        .sidebar_peeking
-}
 
 fn hide_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     browser.keys(cx, "cmd-s");
@@ -226,10 +217,19 @@ fn double_clicking_the_floating_sidebar_edge_resets_its_width(cx: &mut TestAppCo
     let browser = Browser::open(cx);
     drag_the_floating_edge(&browser, cx, "floating-resize-reset", "left", 9, 60.0);
     assert!(browser.state().settings.sidebar_width > 240.0);
+    double_click_the_edge(&browser, cx);
+    assert_eq!(
+        browser.state().settings.sidebar_width,
+        f64::from(ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH)
+    );
+}
+
+fn double_click_the_edge(browser: &Browser, cx: &mut TestAppContext) {
     let handle = browser
         .bounds(cx, "sidebar-resize")
-        .expect("the floating sidebar has a resize edge");
+        .expect("the sidebar has a resize edge");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_click(handle.center(), Modifiers::none());
     visual.simulate_event(gpui::MouseDownEvent {
         button: MouseButton::Left,
         position: handle.center(),
@@ -244,10 +244,70 @@ fn double_clicking_the_floating_sidebar_edge_resets_its_width(cx: &mut TestAppCo
         click_count: 2,
     });
     visual.run_until_parked();
-    assert_eq!(
-        browser.state().settings.sidebar_width,
-        f64::from(ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH)
+    browser.redraw(cx);
+}
+
+fn returns_home_to(browser: &Browser, cx: &mut TestAppContext, panel: &'static str, home: f32) {
+    assert_ne!(browser.state().settings.sidebar_width, f64::from(home));
+    double_click_the_edge(browser, cx);
+    assert_eq!(browser.state().settings.sidebar_width, f64::from(home));
+    let shown = browser.bounds(cx, panel).expect("the sidebar");
+    assert!(
+        (f32::from(shown.size.width) - home).abs() < 1.0,
+        "the sidebar shows {:?} wide after a double-click, not {home}",
+        shown.size.width
     );
+}
+
+const THEMED_WIDTH: f32 = 236.0;
+
+fn wear_a_sidebar_width() -> super::theme_layout::ThreadLook {
+    super::theme_layout::wear(serde_json::json!({"metrics": {"sidebarWidth": THEMED_WIDTH}}))
+}
+
+#[gpui::test]
+fn double_clicking_the_docked_sidebar_edge_returns_to_the_themes_width(cx: &mut TestAppContext) {
+    let _look = wear_a_sidebar_width();
+    for (side, by) in [("left", 80.0), ("right", -80.0)] {
+        let browser = Browser::open(cx);
+        put_sidebar_on(&browser, cx, side);
+        browser.redraw(cx);
+        drag_the_edge_of(&browser, cx, "sidebar", side == "right", false, by);
+        returns_home_to(&browser, cx, "sidebar", THEMED_WIDTH);
+    }
+}
+
+#[gpui::test]
+fn double_clicking_the_floating_sidebar_edge_returns_to_the_themes_width(cx: &mut TestAppContext) {
+    let _look = wear_a_sidebar_width();
+    for (side, tag, by) in [
+        ("left", "floating-resize-themed-reset-left", 60.0),
+        ("right", "floating-resize-themed-reset-right", -60.0),
+    ] {
+        let browser = Browser::open(cx);
+        drag_the_floating_edge(&browser, cx, tag, side, 9, by);
+        returns_home_to(&browser, cx, "peek-sidebar", THEMED_WIDTH);
+        assert!(peeking(&browser), "the floating sidebar stayed out");
+    }
+}
+
+#[gpui::test]
+fn double_clicking_the_sidebar_edge_without_a_theme_width_returns_to_ardias_default(
+    cx: &mut TestAppContext,
+) {
+    let _look = super::theme_layout::wear(serde_json::json!({"metrics": {"rowHeight": 30}}));
+    for (side, by) in [("left", 80.0), ("right", -80.0)] {
+        let browser = Browser::open(cx);
+        put_sidebar_on(&browser, cx, side);
+        browser.redraw(cx);
+        drag_the_edge_of(&browser, cx, "sidebar", side == "right", false, by);
+        returns_home_to(
+            &browser,
+            cx,
+            "sidebar",
+            ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH,
+        );
+    }
 }
 
 #[gpui::test]
@@ -658,21 +718,6 @@ fn the_floating_sidebar_leaves_a_peek_page_and_the_page_it_replaces_where_they_w
     }
 }
 
-struct HandClock;
-
-impl HandClock {
-    fn start() -> Self {
-        crate::sidebar::motion_clock::step_by_hand();
-        HandClock
-    }
-}
-
-impl Drop for HandClock {
-    fn drop(&mut self) {
-        crate::sidebar::motion_clock::run_freely();
-    }
-}
-
 type NativeFrame = (
     gpui::Bounds<gpui::ScaledPixels>,
     gpui::Bounds<gpui::ScaledPixels>,
@@ -769,7 +814,7 @@ fn floating_page(cx: &mut TestAppContext, side: &str) -> (Browser, Drawn) {
 
 #[gpui::test]
 fn peeking_the_floating_sidebar_never_moves_or_crops_the_page(cx: &mut TestAppContext) {
-    let _clock = HandClock::start();
+    let _clock = SteppedClock::start();
     for side in ["left", "right"] {
         let (browser, whole) = floating_page(cx, side);
         let whole_frames = native_frames(&browser, cx);

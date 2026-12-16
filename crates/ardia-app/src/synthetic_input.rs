@@ -6,6 +6,9 @@ use gpui::{
 use objc2_app_kit::NSEventType;
 use serde_json::Value;
 
+#[cfg(target_os = "macos")]
+mod native_view;
+
 pub const TEST_INPUT_ENV: &str = "ARDIA_TEST_INPUT";
 pub const MAX_STEPS: usize = 256;
 
@@ -15,6 +18,14 @@ pub const RECORDING_PILL_WINDOW: &str = "recording-pill";
 
 pub fn enabled() -> bool {
     std::env::var(TEST_INPUT_ENV).is_ok_and(|value| value == "1")
+}
+
+pub fn add_status(status: &mut Value) {
+    status["mouseGesture"] = crate::mouse_gestures::test_report();
+    #[cfg(target_os = "macos")]
+    {
+        status["cursorUpdates"] = Value::from(native_view::completed());
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +70,7 @@ pub enum Step {
     NativeKey(NativeKey),
     NativeText(NativeText),
     NativeMouse(NativeMouse),
+    CursorUpdate,
     FocusGpuiView,
 }
 
@@ -114,7 +126,11 @@ impl Step {
     pub fn goes_through_appkit_text_input(&self) -> bool {
         matches!(
             self,
-            Step::NativeKey(_) | Step::NativeText(_) | Step::NativeMouse(_) | Step::FocusGpuiView
+            Step::NativeKey(_)
+                | Step::NativeText(_)
+                | Step::NativeMouse(_)
+                | Step::CursorUpdate
+                | Step::FocusGpuiView
         )
     }
 }
@@ -218,9 +234,10 @@ impl Step {
                     PlatformInput::KeyUp(KeyUpEvent { keystroke })
                 }
             }
-            Step::NativeText(_) | Step::NativeMouse(_) | Step::FocusGpuiView => {
-                PlatformInput::ModifiersChanged(Default::default())
-            }
+            Step::NativeText(_)
+            | Step::NativeMouse(_)
+            | Step::CursorUpdate
+            | Step::FocusGpuiView => PlatformInput::ModifiersChanged(Default::default()),
         }
     }
 }
@@ -369,23 +386,26 @@ fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
                     modifiers: mods,
                 });
             }
-            if kind != "up" {
-                steps.push(Step::Down {
-                    x,
-                    y,
-                    button,
-                    clicks,
-                    modifiers: mods,
-                });
-            }
-            if kind != "down" {
-                steps.push(Step::Up {
-                    x,
-                    y,
-                    button,
-                    clicks,
-                    modifiers: mods,
-                });
+            let first = if kind == "click" { 1 } else { clicks };
+            for count in first..=clicks {
+                if kind != "up" {
+                    steps.push(Step::Down {
+                        x,
+                        y,
+                        button,
+                        clicks: count,
+                        modifiers: mods,
+                    });
+                }
+                if kind != "down" {
+                    steps.push(Step::Up {
+                        x,
+                        y,
+                        button,
+                        clicks: count,
+                        modifiers: mods,
+                    });
+                }
             }
         }
         "scroll" if action.get("native").and_then(Value::as_bool) == Some(true) => {
@@ -472,6 +492,7 @@ fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
             }));
         }
         "unmark_text" => steps.push(Step::NativeText(NativeText::Unmark)),
+        "cursorUpdate" if cfg!(target_os = "macos") => steps.push(Step::CursorUpdate),
         "focus_view" => steps.push(Step::FocusGpuiView),
         "key" | "keydown" | "keyup" => {
             let text = action
@@ -605,6 +626,7 @@ pub fn native_key_code(key: &str) -> Option<u16> {
     })
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn native_key_characters(keystroke: &Keystroke) -> Option<(String, String)> {
     let m = keystroke.modifiers;
     let special = |code: u32| char::from_u32(code).map(String::from);
@@ -986,31 +1008,8 @@ pub fn deliver_through_appkit(window_number: isize, step: &Step) -> bool {
             }
             true
         }
-        Step::FocusGpuiView => {
-            let content: *mut AnyObject = unsafe { msg_send![&*window, contentView] };
-            let mut pending = vec![content];
-            while let Some(view) = pending.pop() {
-                if view.is_null() {
-                    continue;
-                }
-                let is_gpui: Bool = unsafe { msg_send![view, isKindOfClass: class!(GPUIView)] };
-                if is_gpui.as_bool() {
-                    let made: Bool = unsafe { msg_send![&*window, makeFirstResponder: view] };
-                    return made.as_bool();
-                }
-                let subviews: Option<Retained<AnyObject>> = unsafe { msg_send![view, subviews] };
-                let Some(subviews) = subviews else {
-                    continue;
-                };
-                let count: usize = unsafe { msg_send![&*subviews, count] };
-                for index in 0..count {
-                    let child: *mut AnyObject =
-                        unsafe { msg_send![&*subviews, objectAtIndex: index] };
-                    pending.push(child);
-                }
-            }
-            false
-        }
+        Step::CursorUpdate => native_view::cursor_update(&window, window_number),
+        Step::FocusGpuiView => native_view::focus_gpui(&window),
         Step::NativeMouse(mouse) => post_native_mouse(&window, window_number, mouse),
         _ => false,
     }
@@ -1133,6 +1132,14 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cursor_updates_go_through_appkit() {
+        let steps = parse(&json!({ "type": "cursorUpdate" })).unwrap();
+        assert_eq!(steps, [Step::CursorUpdate]);
+        assert!(steps[0].goes_through_appkit_text_input());
+    }
+
     #[test]
     fn a_click_moves_then_presses_and_releases() {
         let steps = parse(&json!({ "type": "click", "x": 10, "y": 20, "mods": "cmd" })).unwrap();
@@ -1156,6 +1163,22 @@ mod tests {
             other => panic!("expected a press, got {other:?}"),
         }
         assert!(matches!(steps[2], Step::Up { clicks: 1, .. }));
+    }
+
+    #[test]
+    fn a_double_click_presses_twice_counting_up_like_a_person() {
+        let steps = parse(&json!({ "type": "click", "x": 10, "y": 20, "clicks": 2 })).unwrap();
+        let counts: Vec<(bool, usize)> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Down { clicks, .. } => Some((true, *clicks)),
+                Step::Up { clicks, .. } => Some((false, *clicks)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, [(true, 1), (false, 1), (true, 2), (false, 2)]);
+        let pressed = parse(&json!({ "type": "down", "x": 10, "y": 20, "clicks": 2 })).unwrap();
+        assert!(matches!(pressed[..], [Step::Down { clicks: 2, .. }]));
     }
 
     #[test]

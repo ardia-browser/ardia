@@ -1,17 +1,18 @@
 use crate::scale::px;
+use crate::settings::data::grouped_thousands;
+use crate::settings::subpages::{row, tagged};
 use gpui::{
     AnyElement, Context, Entity, FontWeight, Hsla, IntoElement, ParentElement, SharedString,
     Styled, Window, div, linear_color_stop, linear_gradient, prelude::*,
 };
 use serde_json::Value;
 
-use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::controls::{
     ButtonKind, Checkbox, IconButton, PushButton, Toggle, field_box,
 };
 use crate::primitives::icons::Icon;
-use crate::primitives::list::{Row, group};
+use crate::primitives::list::group;
 use crate::primitives::text_editing::Substitutions;
 use crate::primitives::text_input::{
     InputEvent, TextInput, multiline_text_field, text_field_style,
@@ -202,21 +203,9 @@ pub fn filter_list_label(id: &str, title: &str) -> String {
 pub fn filters_text(n: u64) -> String {
     format!(
         "{} {}",
-        grouped(n),
+        grouped_thousands(n),
         if n == 1 { "filter" } else { "filters" }
     )
-}
-
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (index, c) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 pub fn custom_list_text(list: &BlockerList) -> String {
@@ -243,26 +232,14 @@ pub fn version_note(blocker: &ContentBlockerView) -> String {
 pub fn rules_footnote(blocker: &ContentBlockerView) -> String {
     format!(
         "{} network and {} cosmetic rules loaded. {}",
-        grouped(blocker.stats.network_filters),
-        grouped(blocker.stats.cosmetic_filters),
+        grouped_thousands(blocker.stats.network_filters),
+        grouped_thousands(blocker.stats.cosmetic_filters),
         version_note(blocker)
     )
 }
 
 fn cmd(text: impl Into<String>) -> Msg {
     Msg::Command(SharedString::from(text.into()))
-}
-
-fn tagged(selector: String, element: impl IntoElement) -> AnyElement {
-    div()
-        .debug_selector(move || selector)
-        .child(element)
-        .into_any_element()
-}
-
-fn row(id: impl Into<SharedString>, p: &Palette) -> Row {
-    let id: SharedString = id.into();
-    Row::new(gpui::ElementId::Name(id), p).native(true)
 }
 
 fn button(view: &SettingsWindowView, id: String, label: &'static str, msg: Msg) -> PushButton {
@@ -407,16 +384,12 @@ fn frame_blocker(view: &SettingsWindowView) -> Option<&ContentBlockerView> {
 }
 
 pub fn retry_row(view: &SettingsWindowView) -> AnyElement {
-    let p = view.look.p;
-    row("blocker-retry", &p)
+    let msg = cmd(format!("{COMMAND}blocker:retry"));
+    let retry = button(view, "blocker-retry-button".into(), "Try Again", msg);
+    row("blocker-retry", &view.look.p)
         .title_line("uBlock Origin isn't answering")
         .description("Its settings show here once it responds. Pages keep the blocking they had.")
-        .child(button(
-            view,
-            "blocker-retry-button".into(),
-            "Try Again",
-            cmd(format!("{COMMAND}blocker:retry")),
-        ))
+        .child(tagged("blocker-retry-button".into(), retry))
         .into_any_element()
 }
 
@@ -1130,22 +1103,21 @@ pub fn anonymous_avatar(install_id: &str, size: f32) -> AnyElement {
     };
     let angle = identity.angle as f32;
     let (start, end) = arc_base_stops(angle);
+    let overlay = linear_gradient(
+        angle + 45.0,
+        linear_color_stop(third.opacity(0.0), 0.0),
+        linear_color_stop(*third, 1.0),
+    );
     div()
         .flex_none()
         .size(px(size))
         .rounded_full()
-        .overflow_hidden()
-        .relative()
         .bg(linear_gradient(
             angle,
             linear_color_stop(*first, start),
             linear_color_stop(*second, end),
         ))
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            angle + 45.0,
-            linear_color_stop(third.opacity(0.0), 0.0),
-            linear_color_stop(*third, 1.0),
-        )))
+        .child(div().size_full().rounded_full().bg(overlay))
         .into_any_element()
 }
 
@@ -1256,6 +1228,7 @@ pub fn crash_details_page(view: &SettingsWindowView) -> AnyElement {
     let sent = view.sub.memo.whats_sent.get((), |_| whats_sent_pieces());
     out.push(
         virtual_list("settings:whatsSent", &view.scroll)
+            .notify_owner()
             .items_with(sent.revision, sent.items.len(), |ix| sent.items[ix].clone())
             .render(|ix, _| match sent.rows[ix] {
                 SentPiece::Title(title) => wrapped(
@@ -1350,7 +1323,6 @@ pub fn reset_sheet(view: &SettingsWindowView, done: Option<String>) -> AnyElemen
     use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
     use crate::primitives::tokens::SheetSize;
     let p = view.look.p;
-    let close = view.emit.clone();
     let subtitle = match &done {
         Some(name) => data::reset_done(name),
         None => data::RESET_BODY.to_owned(),
@@ -1387,7 +1359,7 @@ pub fn reset_sheet(view: &SettingsWindowView, done: Option<String>) -> AnyElemen
         ],
     };
     Dialog::sheet("reset-id-sheet", SheetSize::S, &p)
-        .on_dismiss(move |window, cx| close.send(cmd(format!("{COMMAND}sheetClose")), window, cx))
+        .on_dismiss(view.emit.dismiss(cmd(format!("{COMMAND}sheetClose"))))
         .child(dialog_title(
             data::RESET_TITLE,
             Some(SharedString::from(subtitle)),
@@ -1516,9 +1488,13 @@ pub fn run(
         return true;
     }
     match rest {
-        "blocker:retry" => view
-            .host
-            .content_blocker_command(ContentBlockerCommand::Refresh),
+        "blocker:retry" => {
+            view.host
+                .content_blocker_command(ContentBlockerCommand::Refresh);
+            if view.sub.filters_loaded.is_none() && !view.sub.filters_busy {
+                load_user_filters(view, cx);
+            }
+        }
         "blocker:saveFilters" => save_user_filters(view, cx),
         "blocker:revertFilters" => load_user_filters(view, cx),
         "blocker:addList" => {

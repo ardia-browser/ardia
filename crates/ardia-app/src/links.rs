@@ -73,9 +73,31 @@ pub struct BatchSlots {
 }
 
 #[derive(Default)]
-pub struct LinkBatches(std::collections::HashMap<u64, BatchSlots>);
+pub struct LinkBatches {
+    waiting: std::collections::HashMap<u64, BatchSlots>,
+    undecided: usize,
+    quit_held: bool,
+}
 
 impl LinkBatches {
+    pub fn arrived(&mut self) {
+        self.undecided += 1;
+    }
+
+    pub fn undecided(&self) -> bool {
+        self.undecided > 0
+    }
+
+    pub fn hold_quit(&mut self) -> bool {
+        self.quit_held |= self.undecided();
+        self.undecided()
+    }
+
+    pub fn decided(&mut self) -> bool {
+        self.undecided = self.undecided.saturating_sub(1);
+        self.undecided == 0 && std::mem::take(&mut self.quit_held)
+    }
+
     pub fn settle(
         &mut self,
         batch: Batch,
@@ -84,7 +106,7 @@ impl LinkBatches {
         if batch.len <= 1 {
             return (link.into_iter().collect(), BatchOpened::default());
         }
-        let slots = self.0.entry(batch.id).or_default();
+        let slots = self.waiting.entry(batch.id).or_default();
         let opened = slots.opened.clone();
         slots.ready.insert(batch.index, link);
         let mut due = Vec::new();
@@ -93,7 +115,7 @@ impl LinkBatches {
             slots.next += 1;
         }
         if slots.next >= batch.len {
-            self.0.remove(&batch.id);
+            self.waiting.remove(&batch.id);
         }
         (due, opened)
     }
@@ -407,6 +429,9 @@ fn admit_app_url(given: &str) -> Option<String> {
         return None;
     }
     let admitted = match app_url_route(&url)? {
+        AppRoute::Page("plugin") => rest
+            .strip_prefix("plugin/")
+            .is_some_and(ardia_state::plugin_pages::valid_key),
         AppRoute::Page(_) | AppRoute::NewTab => true,
         AppRoute::Settings(_) => app_link_action(&url).is_some(),
         AppRoute::Engine(_) => ENGINE_PAGES_OPENED_FROM_APPS.contains(&host),
@@ -1077,6 +1102,8 @@ mod tests {
                 "example.com",
                 "search words",
                 "ardia://settings/nowhere",
+                "ardia://plugin/reading/progress?extra",
+                "ardia://plugin/reading",
                 "ardia://flags",
                 "chrome://net-internals",
                 "about:config",
@@ -1092,6 +1119,7 @@ mod tests {
                 "https://ok.test/",
                 "about:blank",
                 "ardia://history",
+                "ardia://plugin/reading/progress",
                 "chrome://version",
             ] {
                 app.open_url(admitted);

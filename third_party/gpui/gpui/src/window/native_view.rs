@@ -35,6 +35,49 @@ pub enum NativeViewInputStep {
     ScrollThrough(Bounds<Pixels>),
 }
 
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeViewDevicePlacement {
+    pub container: [i32; 4],
+    pub view: [i32; 4],
+}
+
+impl NativeViewDevicePlacement {
+    pub fn new(native_view: &PaintNativeView, subtract: fn(i32, i32) -> i32) -> Option<Self> {
+        let bounds = native_view.bounds;
+        let visible = bounds.intersect(&native_view.content_mask.bounds);
+        if visible.is_empty() {
+            return None;
+        }
+        let rect = |bounds: Bounds<ScaledPixels>| {
+            let left = bounds.origin.x.0.round() as i32;
+            let top = bounds.origin.y.0.round() as i32;
+            let right = (bounds.origin.x + bounds.size.width).0.round() as i32;
+            let bottom = (bounds.origin.y + bounds.size.height).0.round() as i32;
+            [left, top, subtract(right, left), subtract(bottom, top)]
+        };
+        let container = rect(visible);
+        if container[2] <= 0 || container[3] <= 0 {
+            return None;
+        }
+        let [x, y, width, height] = rect(bounds);
+        Some(Self {
+            container,
+            view: [
+                subtract(x, container[0]),
+                subtract(y, container[1]),
+                width.max(1),
+                height.max(1),
+            ],
+        })
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        let [left, top, width, height] = self.container;
+        x >= left && y >= top && x < left + width && y < top + height
+    }
+}
+
 impl NativeViewId {
     pub(crate) const LIQUID_GLASS: Self = Self(u64::MAX);
 }
@@ -111,9 +154,10 @@ pub(crate) struct NativeViewState {
     background: Cell<Hsla>,
     scales_by_layer: Cell<bool>,
     round_visible_clip: Cell<bool>,
+    resting_offset: Cell<Point<ScaledPixels>>,
     /// The hitbox of the occurrence that shows the view, which is the one
     /// painted first in a frame that paints the view more than once.
-    shown_hitbox: Cell<Option<HitboxId>>,
+    shown_hitbox: Cell<Option<(HitboxId, usize)>>,
     corner_radii: Cell<Corners<Pixels>>,
     hole_radii: Cell<Corners<Pixels>>,
     /// The hitbox of the element that holds the shown occurrence, which a
@@ -155,6 +199,7 @@ impl NativeView {
             background: Cell::new(Hsla::transparent_black()),
             scales_by_layer: Cell::new(false),
             round_visible_clip: Cell::new(false),
+            resting_offset: Cell::new(Point::default()),
             shown_hitbox: Cell::new(None),
             corner_radii: Cell::new(Corners::default()),
             hole_radii: Cell::new(Corners::default()),
@@ -200,6 +245,11 @@ impl NativeView {
     #[allow(missing_docs)]
     pub fn set_round_visible_clip(&self, on: bool) {
         self.0.round_visible_clip.set(on);
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_resting_offset(&self, offset: Point<ScaledPixels>) {
+        self.0.resting_offset.set(offset);
     }
 
     /// Makes key bindings for `A` apply before the view sees the key.
@@ -279,14 +329,14 @@ impl Element for NativeViewElement {
         // hitbox, which becomes the view's if a frame reuses this occurrence
         // after the first one has gone. An occurrence that is clipped away
         // paints nothing, and doesn't count as the first.
-        let is_visible = !bounds.intersect(&window.content_mask().bounds).is_empty();
-        let is_shown_elsewhere = state.shown_hitbox.get().is_some_and(|shown| {
-            window
-                .next_frame
-                .hitboxes
-                .iter()
-                .any(|hitbox| hitbox.id == shown)
-        });
+        let is_visible = !window.visible_native_view_bounds(bounds).is_empty();
+        let hitboxes = &window.next_frame.hitboxes;
+        let is_shown_elsewhere = is_visible
+            && state.shown_hitbox.get().is_some_and(|(shown, index)| {
+                hitboxes.get(index).is_some_and(|hitbox| hitbox.id == shown)
+                    || (!window.next_frame.fast_composition_input.all_fresh(hitboxes)
+                        && hitboxes.iter().any(|hitbox| hitbox.id == shown))
+            });
         let shows_view = is_visible && !is_shown_elsewhere;
         let behavior = if shows_view {
             HitboxBehavior::BlockMouse
@@ -299,17 +349,40 @@ impl Element for NativeViewElement {
         let holder = holder
             .filter(|holder| holder.bounds == hitbox.bounds)
             .map(|holder| holder.id);
-        if let Some(transform) = window.next_frame.scene.paint_transform() {
+        let transform = window.next_frame.scene.paint_transform();
+        let area = window.native_view_area();
+        if let Some(transform) = transform {
             let scale_factor = window.scale_factor();
-            let upright = upright_bounds(&transform, bounds.scale(scale_factor));
+            let layout = if area.is_some() {
+                window.snap_bounds(bounds)
+            } else {
+                bounds.scale(scale_factor)
+            };
+            let upright = upright_bounds(&transform, layout);
             hitbox.bounds = to_logical(upright, scale_factor);
-            if let Some(inserted) = window.next_frame.hitboxes.last_mut() {
-                inserted.bounds = hitbox.bounds;
+        }
+        if let Some(area) = area {
+            let visible = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+            let fitted = visible.intersect(&area);
+            if transform.is_none() && !fitted.is_empty() && visible != fitted {
+                hitbox.bounds = Bounds::from_corners(
+                    bounds.origin + (fitted.origin - visible.origin),
+                    bounds.bottom_right() - (visible.bottom_right() - fitted.bottom_right()),
+                );
             }
+            hitbox.content_mask.bounds = hitbox.content_mask.bounds.intersect(&area);
+        }
+        if (transform.is_some() || area.is_some())
+            && let Some(inserted) = window.next_frame.hitboxes.last_mut()
+        {
+            inserted.bounds = hitbox.bounds;
+            inserted.content_mask = hitbox.content_mask;
         }
         if shows_view {
             crate::fast::composition::note_native_view_placement(window);
-            state.shown_hitbox.set(Some(hitbox.id));
+            state
+                .shown_hitbox
+                .set(Some((hitbox.id, window.next_frame.hitboxes.len() - 1)));
             state.holder_hitbox.set(holder);
         }
         Some(hitbox)
@@ -356,6 +429,11 @@ impl Element for NativeViewElement {
             };
         let round_visible_clip =
             self.0.0.round_visible_clip.get() && scale == 1. && axis_scale == unscaled;
+        let resting_offset = if window.next_frame.scene.paint_transform().is_none() {
+            self.0.0.resting_offset.get()
+        } else {
+            Point::default()
+        };
         let content_mask = ContentMask {
             bounds: if round_visible_clip {
                 window.snap_bounds(hitbox.content_mask.bounds)
@@ -389,11 +467,38 @@ impl Element for NativeViewElement {
             },
             hole_corner_radii,
             round_visible_clip,
+            resting_offset,
         });
     }
 }
 
 impl Window {
+    pub(crate) fn has_native_view_handles(&self) -> bool {
+        !self.native_views.is_empty()
+    }
+
+    #[allow(missing_docs)]
+    pub fn native_view_area(&self) -> Option<Bounds<Pixels>> {
+        if self.client_corner_radii == Corners::default()
+            || self.platform_window.shapes_native_window()
+        {
+            return None;
+        }
+        Some(crate::native_view_area(
+            Bounds::new(Default::default(), self.viewport_size()),
+            self.client_corner_radii,
+        ))
+    }
+
+    #[allow(missing_docs)]
+    pub fn visible_native_view_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let Some(area) = self.native_view_area() else {
+            return bounds.intersect(&self.content_mask().bounds);
+        };
+        let (bounds, mask) = self.hitbox_geometry(bounds, self.content_mask());
+        bounds.intersect(&mask.bounds).intersect(&area)
+    }
+
     /// Tells the platform which native view, if any, the focused handle belongs to.
     pub(super) fn sync_native_view_focus(&mut self) {
         self.native_views.retain(|view| view.strong_count() > 0);
@@ -443,7 +548,7 @@ impl Window {
     /// and the element that holds it.
     pub(super) fn hit_test_native_view(&self, position: Point<Pixels>) -> Option<NativeViewId> {
         let mut see_through: Option<HitboxId> = None;
-        let drag_previews = self.rendered_frame.drag_preview_hitboxes.clone();
+        let drag_previews = &self.rendered_frame.drag_preview_hitboxes;
         for (index, hitbox) in self.rendered_frame.hitboxes.iter().enumerate().rev() {
             if drag_previews.contains(&index) {
                 continue;
@@ -662,6 +767,14 @@ impl Window {
             self.flush_pending_input(cx);
         }
         if !continues_pending && !is_reserved {
+            let mut taken = false;
+            cx.native_view_key_takers.clone().retain(|taker| {
+                taken = taken || taker(&event, self, cx);
+                true
+            });
+            if taken {
+                return true;
+            }
             // The key is left for the view like any other. Dispatching it here
             // as well would dispatch it twice when the view then leaves it.
             return false;
@@ -903,25 +1016,29 @@ fn corners_outside(
             (bottom - reach).max(top)..bottom
         };
         for y in rows {
-            let columns: Vec<i32> = if from_left {
-                (left..(left + reach).min(right)).collect()
+            let count = (0..reach.min(right - left))
+                .take_while(|offset| {
+                    let x = if from_left {
+                        left + offset
+                    } else {
+                        right - 1 - offset
+                    };
+                    !view.contains(center(x, y))
+                })
+                .count() as i32;
+            let columns = if from_left {
+                left..left + count
             } else {
-                ((right - reach).max(left)..right).rev().collect()
+                right - count..right
             };
-            let mut outside: Vec<i32> = columns
-                .into_iter()
-                .take_while(|&x| !view.contains(center(x, y)))
+            let mut outside = columns
                 .filter(|&x| window_takes_input(below, center(x, y)))
-                .collect();
-            outside.sort_unstable();
-            let mut runs: Vec<(i32, i32)> = Vec::new();
-            for x in outside {
-                match runs.last_mut() {
-                    Some((_, end)) if *end == x => *end = x + 1,
-                    _ => runs.push((x, x + 1)),
+                .peekable();
+            while let Some(start) = outside.next() {
+                let mut end = start + 1;
+                while outside.next_if_eq(&end).is_some() {
+                    end += 1;
                 }
-            }
-            for (start, end) in runs {
                 let row = Bounds {
                     origin: crate::point(px(start as f32), px(y as f32)),
                     size: crate::size(px((end - start) as f32), px(1.)),
@@ -1341,6 +1458,59 @@ mod tests {
             .update(cx, |view, window, cx| window.focus(&view.other_focus, cx))
             .unwrap();
         assert!(!platform_window.simulate_key_down_before_native_view(press("cmd-r")));
+    }
+
+    #[gpui::test]
+    fn a_key_taker_claims_only_the_keys_it_wants_before_a_native_view(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.bind_keys([
+                KeyBinding::new("cmd-r", Reserved, None),
+                KeyBinding::new("cmd-o", Ordinary, None),
+            ]);
+        });
+        let window = open_window(cx);
+        let platform_window = cx.test_window(window.into());
+        window
+            .update(cx, |view, window, cx| {
+                view.native_view.reserve_action::<Reserved>();
+                window.focus(&view.native_view.focus_handle(cx), cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let offered: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let seen = std::rc::Rc::clone(&offered);
+        let subscription = cx.update(|cx| {
+            cx.take_keys_before_native_views(move |event, _, _| {
+                seen.borrow_mut().push(event.keystroke.key.clone());
+                event.keystroke.modifiers.alt
+            })
+        });
+        let press = |keystroke: &'static str| KeyDownEvent {
+            keystroke: Keystroke::parse(keystroke).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let actions = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |view, _, _| std::mem::take(&mut view.actions))
+                .unwrap()
+        };
+
+        assert!(platform_window.simulate_key_down_before_native_view(press("cmd-alt-y")));
+        assert!(platform_window.simulate_key_down_before_native_view(press("ctrl-alt-s")));
+        assert!(!platform_window.simulate_key_down_before_native_view(press("cmd-o")));
+        assert_eq!(actions(cx), [] as [&str; 0]);
+        assert!(platform_window.simulate_key_down_before_native_view(press("cmd-r")));
+        assert_eq!(actions(cx), ["reserved"]);
+        assert_eq!(
+            *offered.borrow(),
+            ["y", "s", "o"],
+            "a reserved key never reaches the taker"
+        );
+
+        drop(subscription);
+        assert!(!platform_window.simulate_key_down_before_native_view(press("cmd-alt-y")));
+        assert_eq!(offered.borrow().len(), 3);
     }
 
     #[gpui::test]

@@ -12,22 +12,21 @@ use gpui::{
 };
 
 use crate::content::load_fill::{LoadFill, LoadFrame};
-use crate::host::UiHost;
+use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::SymbolWeight;
 use crate::msg::{Emit, Msg};
 use crate::pages::links::{OpenMode, open_mode_for, open_url};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
-    ButtonKind, MenuRow, PillButton, PushButton, glass_panel, popover, separator, shadow,
+    ButtonKind, MenuRow, PillButton, PushButton, glass_panel, popover, separator, shadow, tooltip,
 };
 use crate::primitives::favicon::{favicon_of, render_favicon};
-use crate::primitives::glass_states::{
-    GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
-};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::capsule;
 use crate::scale::px;
+use crate::window::agent_mark::agent_mark;
 use crate::window::chrome::Chrome;
+use crate::window::control_pill_hide::{HideReveal, hide_button};
 use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::motion::{Curve, Motion};
 
@@ -37,7 +36,22 @@ pub struct PageOverlay {
     pub status_at_top: bool,
     pub crashed: bool,
     pub unresponsive: bool,
+    pub handoff: Option<HandoffCard>,
+    pub agent: bool,
+    pub cursor: Option<(i32, i32)>,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandoffCard {
+    pub id: String,
+    pub site: String,
+    pub reason: String,
+    pub hint: Option<String>,
+    pub collapsed: bool,
+}
+
+pub const AGENT_CURSOR: f32 = 14.0;
+pub const AGENT_EDGE: f32 = 2.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ControlCaller {
@@ -50,7 +64,6 @@ pub struct ProgramControl {
     pub connected: bool,
     pub runs: u64,
     pub caller: Option<ControlCaller>,
-    pub compact: bool,
     pub hidden: bool,
 }
 
@@ -171,6 +184,16 @@ pub enum PaneOverlayMsg {
     },
     StopProgramControl,
     DismissControlPill,
+    ControlPillHover(bool),
+    AnswerHandoff {
+        tab: TabId,
+        id: String,
+        done: bool,
+    },
+    TakeOverHandoff {
+        tab: TabId,
+        id: String,
+    },
     Pager {
         phase: TouchPhase,
         dx: f32,
@@ -211,6 +234,8 @@ pub const NOTICE_HEIGHT: f32 = 28.0;
 pub const TAB_SWIPE_DISTANCE: f32 = 16.0;
 pub const HAIRLINE: f32 = 0.5;
 const UNRESPONSIVE_WIDTH: f32 = 320.0;
+const HANDOFF_WIDTH: f32 = 320.0;
+const HANDOFF_PILL_WIDTH: f32 = 300.0;
 const SAD_TAB_TEXT_WIDTH: f32 = 340.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -775,6 +800,7 @@ struct ControlPresence {
     reduce_motion: bool,
     hide_at: Option<Instant>,
     appear: Option<Motion>,
+    hide_button: HideReveal,
 }
 
 impl ControlPresence {
@@ -810,12 +836,17 @@ impl ControlPresence {
         } else if !self.live && self.shown.is_some() && !appear.running(now) {
             self.shown = None;
         }
+        if appear.target() <= 0.0 && !appear.running(now) {
+            self.hide_button = HideReveal::default();
+        }
         if let Some(shown) = self.shown.as_mut() {
             shown.connected = control.connected;
-            shown.compact = control.compact;
             shown.hidden = control.hidden;
         }
-        self.hide_at.is_some() || appear.running(now) || (!self.live && self.shown.is_some())
+        self.hide_at.is_some()
+            || appear.running(now)
+            || self.hide_button.running(now)
+            || (!self.live && self.shown.is_some())
     }
 
     fn dismissed(&mut self, now: Instant) {
@@ -853,7 +884,10 @@ pub struct PaneOverlays {
 }
 
 pub fn shows_empty_card(state: &BrowserState, tab: &ardia_state::tabs::Tab) -> bool {
-    state.new_tab_opens_bar() && tab.url.is_empty() && state.split_of(tab.id.as_str()).is_none()
+    state.new_tab_opens_bar()
+        && tab.url.is_empty()
+        && !tab.awaits_page_address()
+        && state.split_of(tab.id.as_str()).is_none()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -971,10 +1005,10 @@ impl PaneOverlays {
                 if matches!(mode, OpenMode::Current | OpenMode::Split) || item.url.is_empty() {
                     self.history = None;
                     match item.offset {
-                        -1 => host.go_back(menu.tab.clone()),
-                        1 => host.go_forward(menu.tab.clone()),
+                        -1 => host.send(HostCommand::GoBack(menu.tab.clone())),
+                        1 => host.send(HostCommand::GoForward(menu.tab.clone())),
                         0 => {}
-                        offset => host.go_to_offset(menu.tab.clone(), offset),
+                        offset => host.send(HostCommand::GoToOffset(menu.tab.clone(), offset)),
                     }
                 } else {
                     if mode != OpenMode::Background {
@@ -987,21 +1021,29 @@ impl PaneOverlays {
                 self.history = None;
                 return Some("showHistory");
             }
-            PaneOverlayMsg::Reload(tab) => host.recover_crashed_page(tab),
+            PaneOverlayMsg::Reload(tab) => host.send(HostCommand::RecoverCrashedPage(tab)),
             PaneOverlayMsg::StopProgramControl => host.stop_program_control(),
             PaneOverlayMsg::DismissControlPill => {
                 self.control.dismissed(now);
                 host.dismiss_control_pill();
             }
+            PaneOverlayMsg::ControlPillHover(hovered) => {
+                let reduce_motion = self.control.reduce_motion;
+                self.control.hide_button.hover(hovered, reduce_motion, now)
+            }
+            PaneOverlayMsg::AnswerHandoff { tab, id, done } => host.answer_handoff(tab, id, done),
+            PaneOverlayMsg::TakeOverHandoff { tab, id } => host.take_over_handoff(tab, id),
             PaneOverlayMsg::Pager { .. } => {}
-            PaneOverlayMsg::Unresponsive { tab, exit } => host.resolve_unresponsive(tab, exit),
+            PaneOverlayMsg::Unresponsive { tab, exit } => {
+                host.send(HostCommand::ResolveUnresponsive(tab, exit))
+            }
             PaneOverlayMsg::DropOnNewTab { tab, inputs } => {
                 let listed = state
                     .tab(tab.as_str())
                     .filter(|listed| listed.url.is_empty())?;
                 let mut urls = inputs.into_iter().filter(|input| !is_crx_input(input));
                 let first = urls.next()?;
-                host.navigate(window.clone(), tab.clone(), first);
+                host.send(HostCommand::Navigate(window.clone(), tab.clone(), first));
                 let mut previous = tab.clone();
                 for url in urls {
                     let after = host
@@ -1069,6 +1111,7 @@ impl PaneOverlays {
         if let Some(text) = self.status.text.as_ref() {
             out.push(status_bubble(
                 c,
+                tab,
                 page,
                 text,
                 self.status.at_top,
@@ -1092,10 +1135,12 @@ impl PaneOverlays {
                     control,
                     appear,
                     self.control.interactive(),
+                    self.control.hide_button.width(now),
                     self.control.reduce_motion,
                 ));
             }
         }
+        out.extend(pane_marks(c, page, tab, overlay));
         out
     }
 
@@ -1138,13 +1183,19 @@ impl PaneOverlays {
 }
 
 fn history_popover_in(c: &Chrome, menu: &HistoryMenu, page: Rect, want: f32) -> AnyElement {
-    let left = fit_left(want, page.w, HISTORY_MENU_WIDTH);
+    let left = page.x + fit_left(want, page.w, HISTORY_MENU_WIDTH);
+    let edge = crate::window::caption_buttons::page_top_clear_of_corner(
+        c.layout,
+        left,
+        HISTORY_MENU_WIDTH,
+        page.y,
+    );
     history_popover(
         c,
         menu,
-        history_rows_that_fit(page.h),
-        page.x + left,
-        page.y + panel::POPOVER_MARGIN,
+        history_rows_that_fit(page.bottom() - edge),
+        left,
+        edge + panel::POPOVER_MARGIN,
     )
 }
 
@@ -1173,36 +1224,31 @@ fn history_rows_that_fit(height: f32) -> usize {
     ((height - frame) / panel::ROW_HEIGHT).floor().max(1.0) as usize
 }
 
-fn status_bubble(c: &Chrome, page: Rect, text: &str, at_top: bool, opacity: f32) -> AnyElement {
-    let colors = window_colors(c.look.dark);
+fn status_bubble(
+    c: &Chrome,
+    tab: &TabId,
+    page: Rect,
+    text: &str,
+    at_top: bool,
+    opacity: f32,
+) -> AnyElement {
     let max_width = STATUS_MIN_WIDTH.max(page.w / 2.0);
+    let left = page.x + space::S;
+    let edge =
+        crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, max_width, page.y);
     div()
         .id("status-bubble")
         .debug_selector(|| "status-bubble".into())
         .absolute()
-        .left(px(page.x + space::S))
+        .left(px(left))
         .top(px(if at_top {
-            page.y + space::S
+            edge + space::S
         } else {
             page.y + page.h - space::S - STATUS_HEIGHT - 2.0 * HAIRLINE
         }))
         .max_w(px(max_width))
         .opacity(opacity)
-        .child(
-            hud_plate(HudShape::Tile, STATUS_HEIGHT, c.look.dark).child(
-                div()
-                    .h(px(STATUS_HEIGHT))
-                    .px(px(space::M))
-                    .flex()
-                    .items_center()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .text_color(colors.status_text)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis_middle()
-                    .child(SharedString::from(status_display(text))),
-            ),
-        )
+        .child(crate::content::slots::status(c, tab, text))
         .into_any_element()
 }
 
@@ -1270,6 +1316,261 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
                 c.emit
                     .click(Msg::PaneOverlay(PaneOverlayMsg::Reload(tab.clone()))),
             ),
+    )
+    .into_any_element()
+}
+
+fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyElement {
+    let p = c.p;
+    let answer = |done: bool| {
+        Msg::PaneOverlay(PaneOverlayMsg::AnswerHandoff {
+            tab: tab.clone(),
+            id: card.id.clone(),
+            done,
+        })
+    };
+    let cancel =
+        PushButton::new("handoff-cancel", "Cancel", p).on_click(c.emit.click(answer(false)));
+    let done = PushButton::new("handoff-done", "Done", p)
+        .kind(ButtonKind::Primary)
+        .on_click(c.emit.click(answer(true)));
+    let take_over = PushButton::new("handoff-take-over", "Take over", p).on_click(c.emit.click(
+        Msg::PaneOverlay(PaneOverlayMsg::TakeOverHandoff {
+            tab: tab.clone(),
+            id: card.id.clone(),
+        }),
+    ));
+    let width = HANDOFF_WIDTH.min((page.w - 2.0 * space::L).max(0.0));
+    let left = (page.x + page.w - width - space::L).max(page.x);
+    let edge =
+        crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
+    div()
+        .id("handoff-card")
+        .debug_selector(|| "handoff-card".into())
+        .a11y(
+            Role::Alert,
+            format!("Your turn in {}: {}", card.site, card.reason),
+        )
+        .absolute()
+        .left(px(left))
+        .top(px(edge + space::L))
+        .w(px(width))
+        .occlude()
+        .p(px(space::L))
+        .rounded(px(radius::sheet()))
+        .bg(p.popover_fill)
+        .border(px(HAIRLINE))
+        .border_color(p.popover_border)
+        .shadow(vec![shadow(p.shadow, 10.0, 48.0)])
+        .flex()
+        .flex_col()
+        .child(crate::content::web_slot::page_hole(radius::sheet()))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::S))
+                .child(icon(Icon::Shield, 14.0, p.text_secondary))
+                .child(
+                    div()
+                        .debug_selector(|| "handoff-site".into())
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(crate::primitives::tokens::type_size::title()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(SharedString::from(format!("Your turn in {}", card.site))),
+                ),
+        )
+        .child(
+            div()
+                .debug_selector(|| "handoff-reason".into())
+                .mt(px(space::S))
+                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_color(p.text)
+                .child(SharedString::from(card.reason.clone())),
+        )
+        .when_some(card.hint.clone(), |this, hint| {
+            this.child(
+                div()
+                    .debug_selector(|| "handoff-hint".into())
+                    .mt(px(space::XS))
+                    .text_size(px(crate::primitives::tokens::type_size::caption()))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(hint)),
+            )
+        })
+        .child(
+            div()
+                .mt(px(space::L))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(space::M))
+                .child(
+                    div()
+                        .debug_selector(|| "handoff-take-over".into())
+                        .child(take_over),
+                )
+                .child(
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(space::M))
+                        .child(
+                            div()
+                                .debug_selector(|| "handoff-cancel".into())
+                                .child(cancel),
+                        )
+                        .child(div().debug_selector(|| "handoff-done".into()).child(done)),
+                ),
+        )
+        .into_any_element()
+}
+
+fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyElement {
+    let p = c.p;
+    let answer = |done: bool| {
+        Msg::PaneOverlay(PaneOverlayMsg::AnswerHandoff {
+            tab: tab.clone(),
+            id: card.id.clone(),
+            done,
+        })
+    };
+    let cancel = PillButton::new("handoff-pill-cancel", "Cancel", p)
+        .chip()
+        .keyboard()
+        .height(CONTROL_STOP_HEIGHT)
+        .on_click(c.emit.click(answer(false)));
+    let done = PillButton::new("handoff-pill-done", "Done", p)
+        .chip()
+        .keyboard()
+        .height(CONTROL_STOP_HEIGHT)
+        .on_click(c.emit.click(answer(true)));
+    let width = HANDOFF_PILL_WIDTH.min((page.w - 2.0 * space::L).max(0.0));
+    let left = (page.x + page.w - width - space::L).max(page.x);
+    let edge =
+        crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
+    div()
+        .id("handoff-pill")
+        .debug_selector(|| "handoff-pill".into())
+        .a11y(
+            Role::Alert,
+            format!("Waiting for you in {}: {}", card.site, card.reason),
+        )
+        .absolute()
+        .left(px(left))
+        .top(px(edge + space::L))
+        .w(px(width))
+        .h(px(CONTROL_PILL_HEIGHT))
+        .occlude()
+        .pl(px(space::M))
+        .pr(px(space::XS))
+        .rounded(px(CONTROL_PILL_HEIGHT / 2.0))
+        .bg(p.popover_fill)
+        .border(px(HAIRLINE))
+        .border_color(p.popover_border)
+        .shadow(vec![shadow(p.shadow, 6.0, 24.0)])
+        .flex()
+        .items_center()
+        .gap(px(space::S))
+        .child(crate::content::web_slot::page_hole(
+            CONTROL_PILL_HEIGHT / 2.0,
+        ))
+        .child(icon(Icon::Shield, 12.0, p.text_secondary))
+        .child(
+            div()
+                .debug_selector(|| "handoff-pill-site".into())
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_color(p.text_secondary)
+                .child(SharedString::from(format!("Your turn in {}", card.site))),
+        )
+        .child(
+            div()
+                .debug_selector(|| "handoff-pill-cancel".into())
+                .flex_none()
+                .child(cancel),
+        )
+        .child(
+            div()
+                .debug_selector(|| "handoff-pill-done".into())
+                .flex_none()
+                .child(done),
+        )
+        .into_any_element()
+}
+
+pub fn pane_marks(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if overlay.agent {
+        out.push(agent_edge(c, page));
+    }
+    if let Some(point) = overlay.cursor {
+        out.push(agent_cursor(c, page, point));
+    }
+    if let Some(card) = overlay.handoff.as_ref() {
+        out.push(if card.collapsed {
+            handoff_pill(c, page, tab, card)
+        } else {
+            handoff_card(c, page, tab, card)
+        });
+    }
+    out
+}
+
+fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {
+    div()
+        .debug_selector(|| "agent-edge".into())
+        .absolute()
+        .left(px(page.x))
+        .top(px(page.y))
+        .w(px(page.w))
+        .h(px(page.h))
+        .child(pane_corners(
+            div()
+                .absolute()
+                .inset_0()
+                .border(px(AGENT_EDGE))
+                .border_color(c.p.accent.opacity(0.45)),
+            c,
+        ))
+        .child(edge_hole().top_0().left_0().w_full().h(px(AGENT_EDGE)))
+        .child(edge_hole().bottom_0().left_0().w_full().h(px(AGENT_EDGE)))
+        .child(edge_hole().top_0().left_0().h_full().w(px(AGENT_EDGE)))
+        .child(edge_hole().top_0().right_0().h_full().w(px(AGENT_EDGE)))
+        .into_any_element()
+}
+
+fn edge_hole() -> gpui::Div {
+    div()
+        .absolute()
+        .child(crate::content::web_slot::page_hole(0.0))
+}
+
+fn agent_cursor(c: &Chrome, page: Rect, point: (i32, i32)) -> AnyElement {
+    let x = (point.0 as f32).clamp(0.0, page.w.max(0.0));
+    let y = (point.1 as f32).clamp(0.0, page.h.max(0.0));
+    crate::content::web_slot::page_hole_shell(
+        div()
+            .debug_selector(|| "agent-cursor".into())
+            .absolute()
+            .left(px(page.x + x - AGENT_CURSOR / 2.0))
+            .top(px(page.y + y - AGENT_CURSOR / 2.0))
+            .size(px(AGENT_CURSOR))
+            .rounded_full()
+            .border(px(AGENT_EDGE))
+            .border_color(c.p.accent)
+            .bg(c.p.accent.opacity(0.25)),
+        AGENT_CURSOR / 2.0,
     )
     .into_any_element()
 }
@@ -1369,13 +1670,12 @@ fn loading_glow(c: &Chrome, page: Rect, frame: LoadFrame) -> AnyElement {
 
 fn control_pill_badge(c: &Chrome, control: &ProgramControl, line: &str) -> AnyElement {
     let p = *c.p;
-    let app_icon = control
-        .caller
-        .as_ref()
+    let caller = control.caller.as_ref();
+    let app_icon = caller
         .and_then(|caller| caller.app.as_deref())
         .and_then(|app| c.host.file_icon(app, CONTROL_DOT));
-    let badge: AnyElement = match app_icon {
-        Some(image) => div()
+    let badge: AnyElement = if let Some(image) = app_icon {
+        div()
             .debug_selector(|| "control-pill-app-icon".into())
             .size(px(CONTROL_DOT))
             .rounded(px(4.0))
@@ -1385,8 +1685,11 @@ fn control_pill_badge(c: &Chrome, control: &ProgramControl, line: &str) -> AnyEl
                     .size(px(CONTROL_DOT))
                     .object_fit(gpui::ObjectFit::Contain),
             )
-            .into_any_element(),
-        None => div()
+            .into_any_element()
+    } else if let Some(mark) = caller.and_then(|caller| agent_mark(&caller.name, p.text)) {
+        mark
+    } else {
+        div()
             .size(px(CONTROL_DOT))
             .rounded_full()
             .bg(p.text)
@@ -1398,7 +1701,7 @@ fn control_pill_badge(c: &Chrome, control: &ProgramControl, line: &str) -> AnyEl
                     .weight(SymbolWeight::Bold)
                     .centres_ink(),
             )
-            .into_any_element(),
+            .into_any_element()
     };
     div()
         .id("control-pill-icon")
@@ -1409,12 +1712,7 @@ fn control_pill_badge(c: &Chrome, control: &ProgramControl, line: &str) -> AnyEl
         .flex()
         .items_center()
         .justify_center()
-        .when(control.compact, |this| {
-            this.tooltip(crate::primitives::controls::tooltip(
-                SharedString::from(line.to_owned()),
-                &p,
-            ))
-        })
+        .tooltip(tooltip(line.to_owned().into(), &p))
         .child(badge)
         .into_any_element()
 }
@@ -1425,12 +1723,11 @@ fn control_pill(
     control: &ProgramControl,
     appear: f32,
     live: bool,
+    hide_width: f32,
     reduce_motion: bool,
 ) -> AnyElement {
-    let p = *c.p;
     let (lead, name, rest) = control_line(control.caller.as_ref());
     let line = format!("{lead}{name}{rest}");
-    let has_name = !name.is_empty();
     let stop_button = {
         let button = PillButton::new("control-pill-stop", "Stop", c.p)
             .chip()
@@ -1444,27 +1741,7 @@ fn control_pill(
             button
         }
     };
-    let hide_button = {
-        let button =
-            crate::primitives::controls::IconButton::new("control-pill-hide", Icon::XMark, c.p)
-                .size(ardia_theme::tokens::icon_button::M)
-                .capsule()
-                .color(p.text_secondary)
-                .disabled(!live)
-                .tooltip("Hide control pill", c.p);
-        if live {
-            let emit = c.emit.clone();
-            button.on_click(move |_, window, cx| {
-                emit.send(
-                    Msg::PaneOverlay(PaneOverlayMsg::DismissControlPill),
-                    window,
-                    cx,
-                )
-            })
-        } else {
-            button
-        }
-    };
+    let hover = c.emit.clone();
     let row = div()
         .id("control-pill-row")
         .a11y(Role::Alert, line.clone())
@@ -1474,66 +1751,22 @@ fn control_pill(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(if control.compact { space::S } else { space::M }))
+        .gap(px(space::S))
         .pl(px(space::S))
         .pr(px(space::XS))
         .child(control_pill_badge(c, control, &line))
-        .when(!control.compact, |this| {
-            this.child(
-                div()
-                    .debug_selector(|| "control-pill-label".into())
-                    .flex_shrink(1.0)
-                    .min_w_0()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .whitespace_nowrap()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .text_color(p.text_secondary)
-                    .when(!lead.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .flex_none()
-                                .when(!has_name, |this| {
-                                    this.font_weight(FontWeight::MEDIUM).text_color(p.text)
-                                })
-                                .child(SharedString::from(lead)),
-                        )
-                    })
-                    .when(has_name, |this| {
-                        this.child(
-                            div()
-                                .debug_selector(|| "control-pill-caller".into())
-                                .flex_shrink(1.0)
-                                .min_w_0()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
-                                .child(SharedString::from(name)),
-                        )
-                    })
-                    .child(div().flex_none().child(SharedString::from(rest))),
-            )
-        })
         .child(
             div()
                 .flex_none()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(space::XS))
                 .child(
                     div()
                         .debug_selector(|| "control-pill-stop".into())
                         .child(stop_button),
                 )
-                .child(
-                    div()
-                        .debug_selector(|| "control-pill-hide".into())
-                        .child(hide_button),
-                ),
+                .child(hide_button(c, live, hide_width)),
         );
     let slide = if reduce_motion {
         0.0
@@ -1560,6 +1793,11 @@ fn control_pill(
                 c.p,
             )
             .debug_selector(|| "control-pill-shell".into())
+            .on_hover(move |hovered, window, cx| {
+                let msg = PaneOverlayMsg::ControlPillHover(*hovered);
+                hover.send(Msg::PaneOverlay(msg), window, cx)
+            })
+            .mr(px(-hide_width))
             .min_w_0()
             .max_w_full()
             .flex()
@@ -1611,21 +1849,8 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
                     .text_size(px(crate::primitives::tokens::type_size::body()))
                     .text_color(p.text)
                     .cursor_pointer()
-                    .map(|this| {
-                        if c.look.glass {
-                            this.relative()
-                                .group(GLASS_CONTROL_GROUP)
-                                .child(stateful_glass(
-                                    c.look,
-                                    panel::ROW_RADIUS,
-                                    GlassStates::ROW,
-                                    GlassBacking::Surface,
-                                ))
-                        } else {
-                            this.hover(move |style| style.bg(p.menu_hover))
-                                .active(move |style| style.bg(p.popover_row_pressed))
-                        }
-                    })
+                    .hover(move |style| style.bg(p.menu_hover))
+                    .active(move |style| style.bg(p.popover_row_pressed))
                     .when(!item.url.is_empty(), |this| {
                         this.tooltip(crate::primitives::controls::tooltip(
                             SharedString::from(item.url.clone()),
@@ -1692,14 +1917,6 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
                 .child(
                     MenuRow::new("history-show-all", "Show Full History", &p)
                         .icon(Icon::Clock)
-                        .when(c.look.glass, |row| {
-                            row.glass_fill(stateful_glass(
-                                c.look,
-                                panel::ROW_RADIUS,
-                                GlassStates::ROW,
-                                GlassBacking::Surface,
-                            ))
-                        })
                         .on_click(
                             c.emit
                                 .click(Msg::PaneOverlay(PaneOverlayMsg::ShowFullHistory)),
@@ -1711,33 +1928,6 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
             ),
         ))
         .into_any_element()
-}
-
-pub fn pager_handler(emit: &Emit) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
-    let emit = emit.clone();
-    move |event, window, cx| {
-        let (dx, dy, precise) = match event.delta {
-            ScrollDelta::Pixels(delta) => (
-                crate::scale::points(delta.x),
-                crate::scale::points(delta.y),
-                true,
-            ),
-            ScrollDelta::Lines(lines) => (lines.x, lines.y, false),
-        };
-        if !precise && dx.abs() <= dy.abs() {
-            return;
-        }
-        emit.send(
-            Msg::PaneOverlay(PaneOverlayMsg::Pager {
-                phase: event.touch_phase,
-                dx,
-                dy,
-                precise,
-            }),
-            window,
-            cx,
-        );
-    }
 }
 
 pub fn tab_swipe_handler(
@@ -2043,7 +2233,6 @@ mod tests {
                 name: "Agent".into(),
                 app: None,
             }),
-            compact: false,
             hidden: false,
         };
         pill.sync(&on, false, start);
@@ -2389,6 +2578,7 @@ mod tests {
             peek,
             compact: false,
             full_screen: false,
+            titled_by_desktop: false,
             page_full_screen: false,
             has_sidebar: true,
             field_hidden: false,

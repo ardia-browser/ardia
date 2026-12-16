@@ -10,13 +10,17 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::coordinator::AppCoordinator;
+use crate::premain::Premain;
+pub use crate::premain::process_start_ms;
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
 const DAY_MS: i64 = 24 * HOUR_MS;
 const FIRST_MEMORY_SAMPLE: Duration = Duration::from_secs(10 * 60);
 const LAUNCH_SETTLE: Duration = Duration::from_secs(3);
-const LAUNCH_RETRY: Duration = Duration::from_secs(1);
+const LAUNCH_LIMIT: Duration =
+    Duration::from_millis(crate::launch_journey::LAUNCH_GIVE_UP_MS as u64);
+static PENDING_LAUNCH: Mutex<Option<Consent>> = Mutex::new(None);
 const MAX_PAGE_PROCESS_EVENTS: u32 = 30;
 const GONE_REASONS: [&str; 7] = [
     "abnormal",
@@ -64,6 +68,7 @@ struct Mark {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct LaunchMarks {
+    premain: Option<Premain>,
     main: Option<Mark>,
     engine: Option<Mark>,
     first_window: Option<i64>,
@@ -72,6 +77,7 @@ struct LaunchMarks {
 impl LaunchMarks {
     const fn new() -> Self {
         LaunchMarks {
+            premain: None,
             main: None,
             engine: None,
             first_window: None,
@@ -111,31 +117,16 @@ pub fn resource_usage() -> Option<Usage> {
     None
 }
 
-pub fn process_start_ms() -> Option<i64> {
-    #[cfg(target_os = "macos")]
-    {
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        let read = unsafe {
-            libc::proc_pidinfo(
-                libc::getpid(),
-                libc::PROC_PIDTBSDINFO,
-                0,
-                (&mut info as *mut libc::proc_bsdinfo).cast(),
-                size,
-            )
-        };
-        if read == size && info.pbi_start_tvsec > 0 {
-            return Some(info.pbi_start_tvsec as i64 * 1000 + info.pbi_start_tvusec as i64 / 1000);
-        }
+pub fn mark_main_entry() {
+    let mut marks = MARKS.lock();
+    if marks.main.is_some() {
+        return;
     }
-    None
-}
-
-pub fn mark_main() {
-    MARKS.lock().main.get_or_insert(Mark {
+    let usage = resource_usage();
+    marks.premain = crate::premain::sample(usage.map(|u| u.cpu_ms));
+    marks.main = Some(Mark {
         at: now_ms(),
-        usage: resource_usage(),
+        usage,
     });
 }
 
@@ -178,8 +169,17 @@ pub fn mark_first_window() {
     }
     if first && let Some(client) = ardia_telemetry::client() {
         let consent = crate::counted::token();
+        let hidden = coordinator().is_some_and(|c| c.config().background);
+        let started = std::time::Instant::now();
+        let fallback = AtomicBool::new(false);
         client.rescheduling(LAUNCH_SETTLE, move || {
-            (!send_launch(consent.as_ref())).then_some(LAUNCH_RETRY)
+            let last = fallback.swap(true, Ordering::Relaxed);
+            if !last && !hidden {
+                *PENDING_LAUNCH.lock() = consent.clone();
+            }
+            launch_step(hidden, last, started.elapsed(), |force| {
+                try_send_launch(consent.as_ref(), force)
+            })
         });
     }
 }
@@ -361,9 +361,13 @@ fn thermal_state() -> Option<&'static str> {
     None
 }
 
-pub fn freeze_context(fields: &mut Map<String, Value>) {
-    if let Some(coordinator) = coordinator() {
-        let state = coordinator.store().snapshot();
+pub const FREEZE_CONTEXT_LOCK_WAIT: Duration = Duration::from_millis(50);
+
+fn coordinator_context(coordinator: &AppCoordinator, fields: &mut Map<String, Value>) {
+    if let Some(state) = coordinator
+        .store()
+        .try_snapshot_for(FREEZE_CONTEXT_LOCK_WAIT)
+    {
         fields.insert("tabs_floor".into(), json!(tabs_floor(state.tabs.len())));
         fields.insert("windows".into(), json!(state.windows.len()));
         fields.insert(
@@ -376,10 +380,19 @@ pub fn freeze_context(fields: &mut Map<String, Value>) {
                 }
             ),
         );
-        fields.insert(
-            "sync_on".into(),
-            json!(coordinator.bridge.lock().sync_status.enabled),
-        );
+    }
+    if let Some(sync_on) = coordinator
+        .bridge
+        .try_lock_for(FREEZE_CONTEXT_LOCK_WAIT)
+        .map(|bridge| bridge.sync_status.enabled)
+    {
+        fields.insert("sync_on".into(), json!(sync_on));
+    }
+}
+
+pub fn freeze_context(fields: &mut Map<String, Value>) {
+    if let Some(coordinator) = coordinator() {
+        coordinator_context(&coordinator, fields);
     }
     fields.insert("memory_pressure".into(), json!(memory_pressure()));
     fields.insert("thermal".into(), json!(thermal_state()));
@@ -569,6 +582,7 @@ pub fn version_age_bucket(since: Option<i64>, at: i64) -> Option<&'static str> {
 
 pub struct LaunchInput {
     pub t0: i64,
+    pub premain: Option<Premain>,
     pub main: Option<(i64, Option<Usage>)>,
     pub engine: Option<(i64, Option<Usage>)>,
     pub first_window: Option<i64>,
@@ -612,6 +626,9 @@ pub fn launch_properties(input: &LaunchInput) -> Map<String, Value> {
     let mut props = Map::new();
     props.insert("launch_ms".into(), json!(ms(input.first_window)));
     props.insert("main_ms".into(), json!(ms(input.main.map(|m| m.0))));
+    let premain = crate::premain::fields(input.premain);
+    props.insert("premain_ms".into(), json!(premain.premain_ms));
+    props.insert("premain_offcpu_ms".into(), json!(premain.premain_offcpu_ms));
     props.insert("engine_ms".into(), json!(ms(input.engine.map(|m| m.0))));
     props.insert("tabs".into(), json!(input.tabs));
     props.insert("windows".into(), json!(input.windows.min(10)));
@@ -737,12 +754,35 @@ fn coordinator() -> Option<Arc<AppCoordinator>> {
     COORDINATOR.lock().as_ref().and_then(Weak::upgrade)
 }
 
-fn send_launch(consent: Option<&Consent>) -> bool {
+fn launch_step(
+    hidden: bool,
+    fallback: bool,
+    elapsed: Duration,
+    send: impl FnOnce(bool) -> bool,
+) -> Option<Duration> {
+    let force = hidden || fallback || elapsed >= LAUNCH_LIMIT;
+    let sent = send(force);
+    (!sent && !force).then(|| LAUNCH_LIMIT - elapsed)
+}
+
+pub(crate) fn launch_mark_arrived() {
+    let Some(consent) = PENDING_LAUNCH.lock().clone() else {
+        return;
+    };
+    if let Some(client) = ardia_telemetry::client() {
+        client.every(Duration::ZERO, None, move || {
+            try_send_launch(Some(&consent), false);
+        });
+    }
+}
+
+fn try_send_launch(consent: Option<&Consent>, force: bool) -> bool {
     if LAUNCH_SENT.load(Ordering::Relaxed) {
         return true;
     }
     if !still_valid(consent) {
         LAUNCH_SENT.store(true, Ordering::Relaxed);
+        PENDING_LAUNCH.lock().take();
         crate::launch_journey::end();
         return true;
     }
@@ -757,13 +797,22 @@ fn send_launch(consent: Option<&Consent>) -> bool {
     let journey = crate::launch_journey::snapshot();
     let content = ardia_ui::launch_frames::content_at();
     let usable = ardia_ui::launch_frames::usable_at();
-    if !crate::launch_journey::settled(&journey, t0, marks.first_window, content, usable, now_ms())
+    if !force
+        && !crate::launch_journey::settled(
+            &journey,
+            t0,
+            marks.first_window,
+            content,
+            usable,
+            now_ms(),
+        )
     {
         return false;
     }
     if LAUNCH_SENT.swap(true, Ordering::Relaxed) {
         return true;
     }
+    PENDING_LAUNCH.lock().take();
     crate::launch_journey::end();
     let Some(session) = client.session_start() else {
         return true;
@@ -773,6 +822,7 @@ fn send_launch(consent: Option<&Consent>) -> bool {
     let (history, oldest_visit) = state.as_deref().map(history_shape).unwrap_or_default();
     let input = LaunchInput {
         t0,
+        premain: marks.premain,
         main: marks.main.map(|m| (m.at, m.usage)),
         engine: marks.engine.map(|m| (m.at, m.usage)),
         first_window: marks.first_window,
@@ -837,22 +887,7 @@ pub fn note_toolbar_hidden(tab: &str) {
     }
 }
 
-pub fn top_apps_counts(state: &BrowserState) -> Map<String, Value> {
-    Map::from_iter([
-        ("profile_count".to_owned(), json!(state.profiles.len())),
-        (
-            "sharing_profiles".to_owned(),
-            json!(
-                state
-                    .profiles
-                    .values()
-                    .filter(|profile| profile.share_top_apps)
-                    .count()
-            ),
-        ),
-    ])
-}
-
+pub use ardia_sync::telemetry_events::{note_top_apps_sharing_synced, top_apps_counts};
 pub fn top_apps_at_launch(
     state: &BrowserState,
     saved: &str,
@@ -871,13 +906,6 @@ pub fn top_apps_at_launch(
     );
     props.insert("from_version".into(), json!(updated_from));
     props
-}
-
-pub fn note_top_apps_sharing_synced(state: &BrowserState, path: &'static str, on: bool) {
-    let mut props = top_apps_counts(state);
-    props.insert("path".into(), json!(path));
-    props.insert("on".into(), json!(on));
-    ardia_telemetry::capture("top_apps_sharing_synced", props);
 }
 
 fn send_top_apps_at_launch(coordinator: &AppCoordinator) {
@@ -904,7 +932,7 @@ fn send_top_apps_at_launch(coordinator: &AppCoordinator) {
 
 pub fn session_ending() {
     if MARKS.lock().first_window.is_some() {
-        send_launch(crate::counted::token().as_ref());
+        try_send_launch(crate::counted::token().as_ref(), false);
     }
 }
 
@@ -996,7 +1024,7 @@ pub fn tasks_of(reply: &Value) -> Vec<Task> {
     let list = reply
         .as_array()
         .or_else(|| reply["tasks"].as_array())
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
     list.iter()
         .map(|task| Task {
@@ -1013,71 +1041,8 @@ fn mb(bytes: f64) -> i64 {
     (bytes / 1_048_576.0).round() as i64
 }
 
-fn percent_of_core(percent: f64) -> f64 {
-    (percent.min(10_000.0) * 10.0).round() / 10.0
-}
-
-pub fn process_cpu_fields(tasks: &[Task]) -> Map<String, Value> {
-    let mut processes: Vec<(String, &'static str, f64)> = Vec::new();
-    for task in tasks {
-        let used = if task.cpu.is_finite() {
-            task.cpu.max(0.0)
-        } else {
-            0.0
-        };
-        let key = match task.pid.filter(|p| *p > 0) {
-            Some(pid) => format!("pid:{pid}"),
-            None => format!("task:{}", task.id),
-        };
-        let kind = match task.kind.as_str() {
-            "browser" => "browser",
-            "gpu" => "gpu",
-            "renderer" => "renderer",
-            _ => "helper",
-        };
-        match processes.iter_mut().find(|(k, _, _)| *k == key) {
-            Some(seen) => seen.2 = seen.2.max(used),
-            None => processes.push((key, kind, used)),
-        }
-    }
-    if !processes.iter().any(|(_, _, cpu)| *cpu > 0.0) {
-        return Map::new();
-    }
-    let sum = |kind: &str| {
-        processes
-            .iter()
-            .filter(|(_, k, _)| *k == kind)
-            .map(|(_, _, c)| c)
-            .sum::<f64>()
-    };
-    let renderer_max = processes
-        .iter()
-        .filter(|(_, k, _)| *k == "renderer")
-        .map(|(_, _, c)| *c)
-        .fold(0.0, f64::max);
-    Map::from_iter([
-        (
-            "browser_cpu_now_pct".to_owned(),
-            json!(percent_of_core(sum("browser"))),
-        ),
-        (
-            "gpu_cpu_now_pct".to_owned(),
-            json!(percent_of_core(sum("gpu"))),
-        ),
-        (
-            "renderer_cpu_now_pct".to_owned(),
-            json!(percent_of_core(sum("renderer"))),
-        ),
-        (
-            "renderer_cpu_now_max_pct".to_owned(),
-            json!(percent_of_core(renderer_max)),
-        ),
-        (
-            "helper_cpu_now_pct".to_owned(),
-            json!(percent_of_core(sum("helper"))),
-        ),
-    ])
-}
+mod process_cpu;
+pub use process_cpu::process_cpu_fields;
 
 pub fn memory_fields(tasks: &[Task]) -> Option<Map<String, Value>> {
     let (mut total, mut browser, mut gpu, mut renderers) = (0.0, 0.0, 0.0, 0);
@@ -1523,6 +1488,22 @@ mod tests {
     use ardia_telemetry::{ClientSession, PreviousSession};
 
     #[test]
+    fn launch_waits_only_for_marks_or_one_deadline_and_hidden_settles_immediately() {
+        let wait = launch_step(false, false, LAUNCH_SETTLE, |force| force);
+        assert_eq!(wait, Some(Duration::from_secs(27)));
+        assert_eq!(launch_step(false, false, LAUNCH_SETTLE, |_| true), None);
+        for (hidden, last) in [(true, false), (false, true)] {
+            assert_eq!(
+                launch_step(hidden, last, LAUNCH_SETTLE, |force| {
+                    assert!(force);
+                    false
+                }),
+                None
+            );
+        }
+    }
+
+    #[test]
     fn a_page_that_crashed_while_sharing_was_off_stays_uncounted_when_sharing_turns_on_before_it_is_handled()
      {
         let started = crate::telemetry::test_client::start_isolated(false);
@@ -1601,6 +1582,10 @@ mod tests {
         let t0 = 100 * DAY_MS;
         let props = launch_properties(&LaunchInput {
             t0,
+            premain: Some(Premain {
+                wall_ms: 1_900,
+                cpu_ms: Some(120),
+            }),
             main: Some((
                 t0 + 40,
                 Some(Usage {
@@ -1622,6 +1607,8 @@ mod tests {
             update_prewarm: None,
         });
         assert_eq!(props["main_ms"], 40);
+        assert_eq!(props["premain_ms"], 1_900);
+        assert_eq!(props["premain_offcpu_ms"], 1_780);
         assert_eq!(props["engine_ms"], 400);
         assert_eq!(props["launch_ms"], Value::Null);
         assert_eq!(props["windows"], 10);
@@ -1643,6 +1630,7 @@ mod tests {
         let t0 = 100 * DAY_MS;
         let mut props = launch_properties(&LaunchInput {
             t0,
+            premain: None,
             main: Some((t0 + 40, None)),
             engine: Some((t0 + 400, None)),
             first_window: Some(t0 + 900),
@@ -1662,10 +1650,13 @@ mod tests {
         });
         assert_eq!(props["update_prewarm"], "done");
         assert_eq!(props["update_prewarm_ago"], "<1m");
+        assert_eq!(props["premain_ms"], Value::Null);
+        assert_eq!(props["premain_offcpu_ms"], Value::Null);
         let future = launch_properties(&LaunchInput {
             t0,
+            premain: None,
             main: None,
-            engine: None,
+            engine: Some((t0 + 700, None)),
             first_window: None,
             tabs: 1,
             windows: 1,
@@ -1682,8 +1673,11 @@ mod tests {
             }),
         });
         assert_eq!(future["update_prewarm_ago"], Value::Null);
+        assert_eq!(future["main_ms"], Value::Null);
+        assert_eq!(future["engine_ms"], 700);
         let repeat = launch_properties(&LaunchInput {
             t0,
+            premain: None,
             main: None,
             engine: None,
             first_window: None,
@@ -1726,6 +1720,20 @@ mod tests {
         assert!(missing.is_empty(), "perf_launch lacks {missing:?}");
         assert_eq!(launch_mark_ms(t0, Some(t0 - 5)), None);
         assert_eq!(launch_mark_ms(t0, Some(t0 + 11 * MINUTE_MS)), None);
+    }
+
+    #[test]
+    fn cpu_sampling_distinguishes_task_ids_from_pids_and_keeps_the_first_kind() {
+        let tasks = tasks_of(&json!({"tasks": [
+            {"id": 1, "pid": 7, "cpu": 2, "type": "renderer"},
+            {"id": 2, "pid": 7, "cpu": 5, "type": "utility"},
+            {"id": 7, "pid": 0, "cpu": 8, "type": "utility"},
+            {"id": 7, "cpu": 12, "type": "utility"}
+        ]}));
+        let fields = process_cpu_fields(&tasks);
+        assert_eq!(fields["renderer_cpu_now_pct"], 5.0);
+        assert_eq!(fields["helper_cpu_now_pct"], 12.0);
+        assert!(tasks_of(&Value::Null).is_empty());
     }
 
     #[test]
@@ -1828,6 +1836,43 @@ mod tests {
         let mut unsampled = Map::from_iter([("freeze_thread".to_owned(), json!("main"))]);
         freeze_context(&mut unsampled);
         assert_eq!(unsampled["signature"], "none_main");
+    }
+
+    #[test]
+    fn an_ended_freeze_ahead_of_a_live_one_never_holds_it_behind_the_main_threads_lock() {
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("live-freeze-context"),
+        ));
+        let engine: Arc<dyn ardia_engine::BrowserEngine> =
+            Arc::new(ardia_engine::MockBrowserEngine::started());
+        let coordinator = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        let held = coordinator.bridge.lock();
+        let (done, gathered) = std::sync::mpsc::channel();
+        let reporter = Arc::clone(&coordinator);
+        std::thread::spawn(move || {
+            for _ended_then_live in 0..2 {
+                let mut fields = Map::new();
+                coordinator_context(&reporter, &mut fields);
+                let _ = done.send(fields);
+            }
+        });
+        for report in ["the ended report", "the live report behind it"] {
+            let fields = gathered
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or_else(|_| panic!("{report} waited on the stuck main thread's lock"));
+            assert!(fields.contains_key("tabs_floor"));
+            assert!(!fields.contains_key("sync_on"));
+        }
+        drop(held);
+        let mut free = Map::new();
+        coordinator_context(&coordinator, &mut free);
+        assert_eq!(free["sync_on"], json!(false));
     }
 
     #[test]

@@ -48,6 +48,32 @@ open or claim its issue, and update its row in the same PR.
 
 ## Getting it running
 
+### Preview a Rust desktop view
+
+Run `scripts/ui-preview.mjs --watch` from the checkout with Node 24 and the pinned Rust toolchain.
+It opens the real GPUI onboarding view on an in-memory host. It needs the usual native GPUI build
+dependencies (Xcode or Command Line Tools on macOS, X11 and Vulkan on Linux). It skips Chromium,
+the app bundle and browser profiles.
+
+```sh
+scripts/ui-preview.mjs --watch layout fresh
+scripts/ui-preview.mjs --watch browser
+scripts/ui-preview.mjs settings
+```
+
+Use `--help` for onboarding steps. An optional source such as `arc` applies the usual preset, which
+can skip questions. Use `fresh` to see the full set. Omit `--watch` for one launch.
+
+The first build prepares the cache. Keep the same checkout, `CARGO_TARGET_DIR` and compiler flags.
+With `--watch`, saving a Rust file in `crates/ardia-ui` or `crates/ardia-theme` starts an incremental
+build. A successful build restarts the preview at the requested step and source. In-window edits
+reset on restart. A failed build leaves the previous window running. Ctrl-C stops the watcher.
+
+This preview is for layout and interaction work. Use the full app for page content, plugins,
+system integrations, persistence and performance measurements.
+
+### Full app
+
 You need an Apple Silicon Mac on macOS 14 or later, Xcode, CocoaPods, Node and pnpm 12.
 
 ```sh
@@ -82,7 +108,7 @@ Where things live:
 | `apps/browser` | Repo conventions, security boundary table, and official plugins pin |
 | `packages/ardiacore` | Prebuilt engine index, fetch/strip scripts, and engine fixtures |
 | `packages/core` | Omnibox parsing and suggestions, pure TypeScript with tests |
-| `packages/core-rs`, `packages/sync`, `packages/plugin-sdk` | Shared Rust cores, iCloud sync, plugin SDK |
+| `packages/core-rs`, `packages/sync` | Shared Rust cores, iCloud sync |
 | `engine/` | Our patches to Chromium and our Chrome-side code |
 | `apps/site` | ardia.dev (Astro) |
 | `infra/<service>` | Deploy setups, one folder per service |
@@ -234,7 +260,8 @@ issue.
   screenshots, or a video when the change is about motion or timing, ideally next to Dia's. Upload them to the PR;
   don't commit them. "Tests pass" is not evidence. A change with nothing to see still has something to show: the
   failing check before and the passing one after. You don't need a local build to open the PR: push it, let CI
-  build and test it, and add screenshots or a video once you or a maintainer can build it.
+  build and test it (once a maintainer starts it, if you aren't vouched), and add screenshots or a video once you
+  or a maintainer can build it.
 - **Handle the review bots.** Greptile reviews every PR, and CodeRabbit joins once a maintainer starts it. Fix or
   answer each comment and resolve its thread.
 - **`ready` and `incomplete`.** A PR is `ready` when it has a screenshot or video, no open bot threads, no conflicts
@@ -253,8 +280,8 @@ issue.
   is `.github/VOUCHED.td`; collaborators and bots always count as vouched. Being vouched means your builds run
   without a maintainer and the 3-at-a-time limits are off, so it follows a few good pull requests, not a first one. A maintainer comments `vouch` on your issue or
   pull request (`vouch @you` on someone else's), which adds you to the list until a maintainer removes you. Until
-  then your PR carries `vouch:unvouched`, and the iOS and Android builds and CodeRabbit wait for a maintainer to
-  start them with the `run-ci` label; you don't need to push again.
+  then your PR carries `vouch:unvouched`, and every CI check (builds, tests and lint) and CodeRabbit wait until a
+  maintainer vouches for you or starts them with the `run-ci` label; you don't need to push again.
 - **Denouncing is for spam and abuse.** A maintainer does it by hand. No automation denounces anyone, and breaking a
   rule on this page never does. Apart from quiet PRs closing, it is the only thing that closes pull requests and
   issues automatically.

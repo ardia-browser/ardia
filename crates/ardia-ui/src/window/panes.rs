@@ -1,14 +1,14 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
-use ardia_state::{BrowserState, TabId};
+use ardia_state::{BrowserState, ProfileId, TabId};
 use gpui::{
-    AnyElement, App, Bounds, Context, Element, ElementId, Entity, EntityId, FocusHandle,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Render,
-    StyleRefinement, Styled, Window, div, prelude::*,
+    AnyElement, App, Bounds, Context, Element, Entity, EntityId, FocusHandle, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Render, StyleRefinement,
+    Styled, Window, div, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -16,25 +16,32 @@ use crate::look::Look;
 use crate::msg::Emit;
 use crate::primitives::text_input::TextInput;
 use crate::scale::px;
-use crate::sidebar::model::Sections;
+use crate::sidebar::model::{Sections, shared_sections_for};
 use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::parts::PaneParts;
 
 pub struct ChromeProps {
     state: Arc<BrowserState>,
+    window: Arc<BrowserWindow>,
+    sections: Rc<Sections>,
+    active: Option<Arc<Tab>>,
+    source: Rc<DragSource>,
+}
+
+pub(crate) struct DragSource {
     window: Arc<BrowserWindow>,
     look: Look,
     layout: ChromeLayout,
     emit: Emit,
     host: Arc<dyn UiHost>,
     ui: ChromeUi,
-    active: Option<Arc<Tab>>,
+    profile: Option<ProfileId>,
     rename_input: Entity<TextInput>,
-    sections: Rc<Sections>,
     toast_focus: Option<[FocusHandle; 2]>,
 }
 
-type PageDetailsVerdict = (Arc<BrowserState>, Arc<BrowserState>, bool);
+type PageDetailsVerdict = (Weak<BrowserState>, Weak<BrowserState>, bool);
 
 thread_local! {
     static PAGE_DETAILS_ONLY: RefCell<Option<PageDetailsVerdict>> = const { RefCell::new(None) };
@@ -46,7 +53,8 @@ pub(crate) fn page_details_only(before: &Arc<BrowserState>, after: &Arc<BrowserS
     }
     let known = PAGE_DETAILS_ONLY.with_borrow(|verdict| {
         verdict.as_ref().and_then(|(old, new, same)| {
-            (Arc::ptr_eq(old, before) && Arc::ptr_eq(new, after)).then_some(*same)
+            (old.as_ptr() == Arc::as_ptr(before) && new.as_ptr() == Arc::as_ptr(after))
+                .then_some(*same)
         })
     });
     if let Some(same) = known {
@@ -55,88 +63,108 @@ pub(crate) fn page_details_only(before: &Arc<BrowserState>, after: &Arc<BrowserS
     let same = before.same_apart_from_library_and_tabs(after)
         && before.tabs_differ_only_in_page_details(after);
     PAGE_DETAILS_ONLY.with_borrow_mut(|verdict| {
-        *verdict = Some((Arc::clone(before), Arc::clone(after), same));
+        *verdict = Some((Arc::downgrade(before), Arc::downgrade(after), same));
     });
     same
 }
 
-pub struct ChromeSource<'a> {
-    pub state: &'a Arc<BrowserState>,
-    pub window: &'a Arc<BrowserWindow>,
-    pub sections: &'a Rc<Sections>,
-    pub chrome: &'a Chrome<'a>,
+impl Chrome<'_> {
+    pub(crate) fn drag_source(&self) -> Rc<DragSource> {
+        Rc::clone(
+            self.drag_source
+                .get_or_init(|| Rc::new(DragSource::of(self))),
+        )
+    }
 }
 
-impl ChromeProps {
-    fn of(source: &ChromeSource) -> Self {
-        let c = source.chrome;
+impl DragSource {
+    pub(crate) fn snapshot(self: &Rc<Self>) -> ChromeProps {
+        let state = self.host.store().snapshot();
+        let key = self.window.id.as_str();
+        let sections = shared_sections_for(&state, key, self.profile.as_ref());
+        let window = Arc::clone(state.window(key).unwrap_or(&self.window));
+        let active =
+            ardia_state::auto_clean_up::active_tab_in(&state, &window.id, self.profile.as_ref())
+                .and_then(|id| state.tab(id.as_str()).cloned());
         ChromeProps {
-            state: Arc::clone(source.state),
-            window: Arc::clone(source.window),
+            state,
+            window,
+            sections,
+            active,
+            source: Rc::clone(self),
+        }
+    }
+
+    fn of(c: &Chrome) -> Self {
+        Self {
+            window: Arc::clone(c.window),
             look: c.look.clone(),
             layout: *c.layout,
             emit: c.emit.clone(),
             host: Arc::clone(c.host),
             ui: c.ui.clone(),
-            active: c.active.cloned(),
+            profile: c.sections.profile.clone(),
             rename_input: c.rename_input.clone(),
-            sections: Rc::clone(source.sections),
             toast_focus: c.toast_focus.cloned(),
         }
     }
 
-    fn matches(&self, source: &ChromeSource) -> bool {
-        let c = source.chrome;
-        Arc::ptr_eq(&self.state, source.state)
-            && Arc::ptr_eq(&self.window, source.window)
-            && Rc::ptr_eq(&self.sections, source.sections)
+    fn matches(&self, c: &Chrome) -> bool {
+        Arc::ptr_eq(&self.window, c.window)
             && self.layout == *c.layout
             && self.ui == *c.ui
+            && self.look.same(c.look)
+    }
+}
+
+impl ChromeProps {
+    fn of(c: &Chrome) -> Self {
+        Self {
+            state: Arc::clone(c.state),
+            window: Arc::clone(c.window),
+            sections: Rc::clone(c.sections),
+            active: c.active.cloned(),
+            source: Rc::new(DragSource::of(c)),
+        }
+    }
+
+    fn same_chrome(&self, c: &Chrome) -> bool {
+        Rc::ptr_eq(&self.sections, c.sections)
             && match (&self.active, c.active) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
                 _ => false,
             }
-            && self.look.same(c.look)
+            && self.source.matches(c)
     }
 
-    pub(crate) fn same_for_tab_keyed_parts(&self, other: &ChromeProps) -> bool {
-        Arc::ptr_eq(&self.window, &other.window)
-            && self.layout == other.layout
-            && self.ui == other.ui
+    fn matches(&self, c: &Chrome) -> bool {
+        Arc::ptr_eq(&self.state, c.state) && self.same_chrome(c)
+    }
+
+    pub(crate) fn same_for_parts(&self, other: &Self) -> bool {
+        self.sections.structural_generation == other.sections.structural_generation
+            && self.source.matches(&other.chrome())
             && self.active.as_ref().map(|tab| &tab.id) == other.active.as_ref().map(|tab| &tab.id)
-            && self.look.same(&other.look)
             && page_details_only(&self.state, &other.state)
     }
 
-    pub(crate) fn same_for_parts(&self, other: &ChromeProps) -> bool {
-        Arc::ptr_eq(&self.window, &other.window)
-            && Rc::ptr_eq(&self.sections, &other.sections)
-            && self.layout == other.layout
-            && self.ui == other.ui
-            && match (&self.active, &other.active) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-            && self.look.same(&other.look)
-            && self.state.same_apart_from_library(&other.state)
-    }
-
     pub fn chrome(&self) -> Chrome<'_> {
+        let source = &self.source;
         Chrome {
+            drag_source: Default::default(),
             state: &self.state,
             window: &self.window,
-            look: &self.look,
-            p: &self.look.p,
-            layout: &self.layout,
-            emit: &self.emit,
-            host: &self.host,
-            ui: &self.ui,
+            look: &source.look,
+            p: &source.look.p,
+            layout: &source.layout,
+            emit: &source.emit,
+            host: &source.host,
+            ui: &source.ui,
             active: self.active.as_ref(),
-            rename_input: &self.rename_input,
+            rename_input: &source.rename_input,
             sections: &self.sections,
-            toast_focus: self.toast_focus.as_ref(),
+            toast_focus: source.toast_focus.as_ref(),
         }
     }
 
@@ -145,11 +173,12 @@ impl ChromeProps {
         window: &mut Window,
         f: impl FnOnce(&Chrome<'_>, &mut Window) -> R,
     ) -> R {
-        let mut ui = self.ui.clone();
+        let mut ui = self.source.ui.clone();
         ui.scale_bits = window.scale_factor().to_bits();
-        ui.snapshot_epoch = window.scene_snapshot_epoch();
+        ui.snapshot_epoch = window.view_cache_epoch();
         ui.a11y_active = window.is_a11y_active();
         let chrome = Chrome {
+            drag_source: std::cell::OnceCell::from(Rc::clone(&self.source)),
             ui: &ui,
             ..self.chrome()
         };
@@ -161,44 +190,71 @@ pub trait PaneSpec: PartialEq + Clone + 'static {}
 
 impl<T: PartialEq + Clone + 'static> PaneSpec for T {}
 
+#[derive(Default)]
+struct Panes(std::collections::HashMap<EntityId, Rc<PaneParts>>);
+
+impl gpui::Global for Panes {}
+
 pub struct Pane<S: PaneSpec> {
+    parts: Rc<PaneParts>,
     props: Option<(Rc<ChromeProps>, S)>,
     draw: fn(&Chrome, &S, &mut Window, &mut App) -> AnyElement,
     renders: u64,
-    id: Option<EntityId>,
 }
 
 impl<S: PaneSpec> Pane<S> {
-    fn new(draw: fn(&Chrome, &S, &mut Window, &mut App) -> AnyElement) -> Self {
+    fn new(
+        draw: fn(&Chrome, &S, &mut Window, &mut App) -> AnyElement,
+        parts: Rc<PaneParts>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let pane = cx.entity_id();
+        cx.default_global::<Panes>()
+            .0
+            .insert(pane, Rc::clone(&parts));
+        cx.on_release(move |_, cx| {
+            if cx.has_global::<Panes>() {
+                cx.global_mut::<Panes>().0.remove(&pane);
+            }
+            take_holed(pane);
+        })
+        .detach();
         Pane {
+            parts,
             props: None,
             draw,
             renders: 0,
-            id: None,
         }
     }
 
-    fn accept(&mut self, source: &ChromeSource, spec: &S) -> bool {
-        let same = self
-            .props
-            .as_ref()
-            .is_some_and(|(props, old)| old == spec && props.matches(source));
-        if !same {
-            self.props = Some((Rc::new(ChromeProps::of(source)), spec.clone()));
+    fn accept(&mut self, source: &Chrome, spec: &S, keep_background: bool) -> bool {
+        let previous = self.props.as_ref().filter(|(_, old)| old == spec);
+        if previous.is_some_and(|(props, _)| props.matches(source)) {
+            return false;
         }
-        !same
+        let reusable = keep_background
+            && previous.is_some_and(|(props, _)| {
+                props.source.matches(source)
+                    && page_details_only(&props.state, source.state)
+                    && super::browser_window::shown_pages_unchanged(
+                        &props.state,
+                        source.state,
+                        &source.window.id,
+                    )
+            });
+        self.props = Some((Rc::new(ChromeProps::of(source)), spec.clone()));
+        !reusable
     }
 }
 
 impl<S: PaneSpec> Render for Pane<S> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = cx.entity_id();
-        self.id = Some(pane);
         self.renders += 1;
         let stamp = self.renders;
         let body = drawing_in(pane, || {
             self.props.as_ref().map(|(props, spec)| {
-                crate::window::parts::building_in(pane, props, stamp, || {
+                crate::window::parts::building_in(&self.parts, props, stamp, || {
                     props.with_window(window, |chrome, window| {
                         (self.draw)(chrome, spec, window, cx)
                     })
@@ -227,14 +283,6 @@ struct PaneScope {
 impl Element for PaneScope {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,
@@ -278,16 +326,8 @@ impl Element for PaneScope {
     }
 }
 
-impl<S: PaneSpec> Drop for Pane<S> {
-    fn drop(&mut self) {
-        if let Some(pane) = self.id {
-            crate::window::parts::forget(pane);
-            take_holed(pane);
-        }
-    }
-}
-
 pub struct PaneSlot<S: PaneSpec> {
+    parts: Rc<PaneParts>,
     entity: Entity<Pane<S>>,
     notified: bool,
     live: bool,
@@ -295,14 +335,21 @@ pub struct PaneSlot<S: PaneSpec> {
 }
 
 impl<S: PaneSpec> PaneSlot<S> {
+    #[cfg(test)]
+    pub(super) fn render_counts(&self, cx: &App) -> (u64, u64) {
+        (self.entity.read(cx).renders, self.parts.renders(cx))
+    }
+
     pub fn new<V: 'static>(
         draw: fn(&Chrome, &S, &mut Window, &mut App) -> AnyElement,
         cx: &mut Context<V>,
     ) -> Self {
-        let entity = cx.new(|_| Pane::new(draw));
-        let pane = entity.entity_id();
-        let _stir_watch = cx.observe(&entity, move |_, _, _| note_stirred(pane));
+        let parts = Rc::new(PaneParts::default());
+        let entity = cx.new(|cx| Pane::new(draw, Rc::clone(&parts), cx));
+        let watched = Rc::clone(&parts);
+        let _stir_watch = cx.observe(&entity, move |_, _, _| watched.stirred.set(true));
         PaneSlot {
+            parts,
             entity,
             notified: false,
             live: false,
@@ -325,16 +372,27 @@ impl<S: PaneSpec> PaneSlot<S> {
 
     pub fn invalidate(&mut self, cx: &mut App) {
         self.notified = true;
-        crate::window::parts::invalidate(self.entity.entity_id(), cx);
+        self.parts.invalidate(cx);
         cx.notify(self.entity.entity_id());
     }
 
-    pub fn place(&mut self, source: &ChromeSource, spec: &S, cx: &mut App) -> AnyElement {
-        let changed = self.entity.update(cx, |pane, _| pane.accept(source, spec));
+    pub fn place(&mut self, source: &Chrome, spec: &S, cx: &mut App) -> AnyElement {
+        self.place_inner(source, spec, false, cx)
+    }
+
+    fn place_inner(
+        &mut self,
+        source: &Chrome,
+        spec: &S,
+        keep_background: bool,
+        cx: &mut App,
+    ) -> AnyElement {
+        let changed = self
+            .entity
+            .update(cx, |pane, _| pane.accept(source, spec, keep_background));
         let notified = std::mem::take(&mut self.notified);
-        let live = self.live && crate::window::parts::active(self.entity.entity_id());
-        crate::window::parts::note_live(self.entity.entity_id(), live);
-        let stirred = take_stirred(self.entity.entity_id());
+        let live = self.parts.is_live(self.live);
+        let stirred = self.parts.stirred.take();
         let fresh = draws_fresh_now(self.entity.entity_id(), live, stirred, changed, notified);
         let view = if fresh {
             self.entity.clone().into_any_element()
@@ -346,18 +404,6 @@ impl<S: PaneSpec> PaneSlot<S> {
         };
         div().absolute().inset_0().child(view).into_any_element()
     }
-}
-
-thread_local! {
-    static STIRRED: RefCell<std::collections::HashSet<EntityId>> = RefCell::new(std::collections::HashSet::new());
-}
-
-pub fn note_stirred(pane: EntityId) {
-    STIRRED.with(|stirred| stirred.borrow_mut().insert(pane));
-}
-
-fn take_stirred(pane: EntityId) -> bool {
-    STIRRED.with(|stirred| stirred.borrow_mut().remove(&pane))
 }
 
 thread_local! {
@@ -402,11 +448,19 @@ thread_local! {
     static DRAWING_PANE: Cell<Option<EntityId>> = const { Cell::new(None) };
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Redraw {
     pane: Option<EntityId>,
     part: Option<EntityId>,
     keeps_parts: bool,
+}
+
+#[cfg(test)]
+pub(crate) fn in_pane_for_test<R>(pane: EntityId, f: impl FnOnce() -> R) -> R {
+    let prev = DRAWING_PANE.with(|cell| cell.replace(Some(pane)));
+    let out = f();
+    DRAWING_PANE.with(|cell| cell.set(prev));
+    out
 }
 
 pub fn redraw_here() -> Redraw {
@@ -427,14 +481,19 @@ pub fn redraw_part() -> Redraw {
 
 impl Redraw {
     pub fn run(self, window: &mut Window, cx: &mut App) {
-        if let Some(pane) = self.pane {
-            crate::window::parts::note_activity(pane);
+        let parts = self
+            .pane
+            .and_then(|pane| cx.try_global::<Panes>()?.0.get(&pane).cloned());
+        if let Some(parts) = &parts {
+            parts.note_activity();
         }
         match (self.part, self.pane) {
             (Some(part), _) => cx.notify(part),
             (None, Some(pane)) => {
-                if !self.keeps_parts {
-                    crate::window::parts::invalidate(pane, cx);
+                if !self.keeps_parts
+                    && let Some(parts) = parts
+                {
+                    parts.invalidate(cx);
                 }
                 cx.notify(pane)
             }
@@ -448,8 +507,26 @@ pub struct SidebarSpec {
     pub rect: Rect,
 }
 
-pub fn draw_sidebar(c: &Chrome, spec: &SidebarSpec, _: &mut Window, _: &mut App) -> AnyElement {
-    crate::sidebar::docked_sidebar(c, spec.rect)
+pub fn draw_sidebar(
+    c: &Chrome,
+    spec: &SidebarSpec,
+    window: &mut Window,
+    _: &mut App,
+) -> AnyElement {
+    if c.layout.sidebar.is_some() {
+        crate::sidebar::docked_sidebar(c, window, spec.rect)
+    } else {
+        crate::sidebar::sidebar_body(c, window)
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct TabStripSpec {
+    pub rect: Rect,
+}
+
+pub fn draw_tab_strip(c: &Chrome, spec: &TabStripSpec, _: &mut Window, _: &mut App) -> AnyElement {
+    crate::sidebar::tab_strip::tab_strip(&c.ink(), spec.rect)
 }
 
 #[derive(Clone, PartialEq)]
@@ -461,6 +538,17 @@ pub struct CardSpec {
     pub developer_bar: bool,
     pub collapsed_toolbar: bool,
     pub share_tab: Option<TabId>,
+}
+
+impl PaneSlot<CardSpec> {
+    pub(super) fn place_card(
+        &mut self,
+        source: &Chrome,
+        spec: &CardSpec,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.place_inner(source, spec, true, cx)
+    }
 }
 
 pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -494,7 +582,12 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
                     .top(px(toolbar_row))
                     .w(px(card.w))
                     .h(px(bookmarks_bar))
-                    .child(crate::bookmarks_bar::bookmarks_bar(c, card.w, window, cx)),
+                    .child(crate::chrome_slots::compose(
+                        crate::chrome_slots::SlotId::BookmarksBar,
+                        c.window.id.as_str(),
+                        None,
+                        || crate::bookmarks_bar::bookmarks_bar(c, card.w, window, cx),
+                    )),
             )
         })
         .when(share_bar > 0.0, |this| {

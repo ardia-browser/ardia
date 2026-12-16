@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   name-frames:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       CLICKHOUSE_URL: ${{ secrets.TELEMETRY_CLICKHOUSE_URL }}

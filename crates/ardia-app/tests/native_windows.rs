@@ -1,3 +1,5 @@
+mod common;
+
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -19,35 +21,12 @@ mod macos {
     use ardia_state::persistence::session::{LoadOptions, SessionData};
     use ardia_state::windows::WindowKind;
     use ardia_state::{BrowserState, BrowserStore, WindowId};
+    use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
-    struct Run {
-        failures: Vec<String>,
-        passed: usize,
-    }
-
-    impl Run {
-        fn check(&mut self, name: &str, ok: bool) {
-            if ok {
-                self.passed += 1;
-                eprintln!("ok   {name}");
-            } else {
-                eprintln!("FAIL {name}");
-                self.failures.push(name.to_owned());
-            }
-        }
-    }
-
-    fn pump(slice: Duration) {
-        unsafe {
-            let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
-            let until: *mut AnyObject =
-                msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: slice.as_secs_f64()];
-            let _: () = msg_send![run_loop, runUntilDate: until];
-        }
-    }
+    use crate::common::native::{Run, pump};
 
     fn window(x: f64, y: f64, w: f64, h: f64, style: usize) -> *mut AnyObject {
         unsafe {
@@ -97,7 +76,7 @@ mod macos {
         std::rc::Rc::new(|_, _, _| {})
     }
 
-    fn coordinator() -> Arc<AppCoordinator> {
+    fn unstarted_coordinator() -> Arc<AppCoordinator> {
         let store = Arc::new(BrowserStore::in_memory(
             BrowserState::from_session(
                 SessionData::fresh(LoadOptions::default()),
@@ -106,7 +85,11 @@ mod macos {
             IdGen::with_launch("native-windows"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
-        let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        AppCoordinator::new(store, engine, CoordinatorConfig::default())
+    }
+
+    fn coordinator() -> Arc<AppCoordinator> {
+        let app = unstarted_coordinator();
         app.set_waker(|| {});
         app.start();
         app.pump();
@@ -356,6 +339,24 @@ mod macos {
         builder.register()
     }
 
+    extern "C-unwind" fn always_ardia(_: *mut AnyObject, _: objc2::runtime::Sel) -> *mut AnyObject {
+        Retained::autorelease_ptr(NSString::from_str("Ardia")).cast()
+    }
+
+    fn chromium_titled_class() -> &'static objc2::runtime::AnyClass {
+        let mut builder =
+            objc2::runtime::ClassBuilder::new(c"ArdiaTestChromiumTitledWindow", class!(NSWindow))
+                .expect("a fresh class name");
+        unsafe {
+            builder.add_method(
+                objc2::sel!(accessibilityTitle),
+                always_ardia
+                    as extern "C-unwind" fn(*mut AnyObject, objc2::runtime::Sel) -> *mut AnyObject,
+            );
+        }
+        builder.register()
+    }
+
     fn inheriting_class() -> &'static objc2::runtime::AnyClass {
         objc2::runtime::ClassBuilder::new(c"ArdiaTestInheritingWindow", class!(NSWindow))
             .expect("a fresh class name")
@@ -417,6 +418,68 @@ mod macos {
         window
     }
 
+    fn window_switcher_titles(run: &mut Run) {
+        use ardia_app::window_roles::{
+            accessibility_title_of, describe_browser_window, subrole_of,
+        };
+        let name = |window: *mut AnyObject, title: &str| unsafe {
+            let _: () = msg_send![window, setTitle: &*NSString::from_str(title)];
+        };
+        let reads = |window: *mut AnyObject, title: &str| {
+            accessibility_title_of(handle(window)).as_deref() == Some(title)
+        };
+        let class = chromium_titled_class();
+        let first = shown(window_of(class));
+        let second = shown(window_of(class));
+        let little = shown(window_of(class));
+        let other = shown(window_of(class));
+        name(first, "First page");
+        name(second, "Second page");
+        name(little, "Little page");
+        name(other, "DevTools");
+        run.check(
+            "a Chromium window answers Ardia to window switchers whatever its title",
+            reads(first, "Ardia") && reads(second, "Ardia"),
+        );
+        describe_browser_window(handle(first), WindowKind::Main);
+        describe_browser_window(handle(second), WindowKind::Incognito);
+        describe_browser_window(handle(little), WindowKind::LittleArdia);
+        run.check(
+            "window switchers read each browser window's own title",
+            reads(first, "First page") && reads(second, "Second page"),
+        );
+        run.check(
+            "Little Ardia answers both its title and its floating subrole",
+            reads(little, "Little page")
+                && subrole_of(handle(little)).as_deref() == Some("AXFloatingWindow"),
+        );
+        name(first, "Moved on");
+        run.check(
+            "the title window switchers read follows the page",
+            reads(first, "Moved on") && reads(second, "Second page"),
+        );
+        name(first, "");
+        run.check(
+            "a browser window with no title keeps Chromium's answer",
+            reads(first, "Ardia"),
+        );
+        run.check(
+            "a Chromium window Ardia didn't open keeps its own answer",
+            reads(other, "Ardia"),
+        );
+        let plain = shown(window(0.0, 0.0, 700.0, 500.0, TITLED));
+        name(plain, "Plain page");
+        describe_browser_window(handle(plain), WindowKind::Main);
+        run.check(
+            "a plain AppKit browser window reads its title too",
+            reads(plain, "Plain page"),
+        );
+        for made in [first, second, little, other, plain] {
+            close(made);
+        }
+        pump(Duration::from_millis(20));
+    }
+
     fn window_manager_roles(run: &mut Run) {
         use ardia_app::window_roles::{
             STANDARD_SUBROLE, WindowRole, browser_role, float_for_window_managers, subrole_of,
@@ -446,8 +509,8 @@ mod macos {
             browser_role(WindowKind::LittleArdia).unwrap_or(WindowRole::Floating),
         );
         run.check(
-            "Little Ardia answers AXSystemFloatingWindow even when its window class answers the subrole itself",
-            subrole_of(handle(little)).as_deref() == Some("AXSystemFloatingWindow"),
+            "Little Ardia answers AXFloatingWindow even when its window class answers the subrole itself",
+            subrole_of(handle(little)).as_deref() == Some("AXFloatingWindow"),
         );
         run.check(
             "an unmarked window of that class keeps its own answer",
@@ -471,7 +534,7 @@ mod macos {
         float_for_window_managers(handle(super_marked), WindowRole::Floating);
         run.check(
             "a super-calling subclass answers its marked subrole",
-            subrole_of(handle(super_marked)).as_deref() == Some("AXSystemFloatingWindow"),
+            subrole_of(handle(super_marked)).as_deref() == Some("AXFloatingWindow"),
         );
         run.check(
             "an unmarked super-calling subclass calls through to NSWindow without recursing",
@@ -508,8 +571,8 @@ mod macos {
         );
         let placed = frame(settings);
         let moved = NSRect::new(
-            NSPoint::new(placed.origin.x + 40.0, placed.origin.y - 30.0),
-            placed.size,
+            NSPoint::new(placed.origin.x + 30.0, placed.origin.y + 10.0),
+            NSSize::new(placed.size.width - 60.0, placed.size.height - 40.0),
         );
         unsafe {
             let _: () = msg_send![settings, setFrame: moved, display: false];
@@ -835,19 +898,8 @@ mod macos {
         let drop_host = view();
         let drop_native = window(60.0, 60.0, 500.0, 400.0, TITLED);
         let dropped_with_shelf = autoreleasepool(|_| {
-            let app = coordinator();
-            let opened = app
-                .dispatch_action(Action::OpenWindow {
-                    kind: WindowKind::Main,
-                    profile: None,
-                    url: Some("https://drop-shelf.example/".into()),
-                    frame: None,
-                })
-                .expect("window")
-                .window
-                .expect("window id");
-            app.pump();
-            let engine_window = app.engine_window(&opened).expect("engine window");
+            let app = unstarted_coordinator();
+            let engine_window = ardia_engine::EngineWindowId::from_raw(43).unwrap();
             let page = view();
             app.host_engine_window(
                 engine_window,
@@ -861,8 +913,10 @@ mod macos {
                 false,
             );
             let weak = Weak::from_retained(&page);
+            assert_eq!(mac::shelf_count(), 1);
+            assert_eq!(mac::parked_count(), 1);
             app.begin_shutdown();
-            drop(app);
+            drop(Arc::try_unwrap(app).expect("the shelf fixture owns the coordinator"));
             weak
         });
         run.check(
@@ -1066,6 +1120,7 @@ mod macos {
         utility_windows(&mut run);
         restore_minimized_destination(&mut run);
         window_manager_roles(&mut run);
+        window_switcher_titles(&mut run);
         window_frames_released_on_close(&mut run);
         intro_cover(&mut run);
         hidden_page_shelves(&mut run);

@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::BarCtx;
-use crate::content::split_view::pane_rects;
+use crate::content::split_view::visible_pane_rects;
 use crate::content::toolbar::lower_pane_bar;
 use crate::pages::bookmarks::{edits, model, resolved_url, tree_row};
 use crate::primitives::controls::{ButtonKind, PushButton};
@@ -106,12 +106,12 @@ fn active_pane(c: &Chrome) -> Option<PaneBar> {
     let active = c.active?;
     let split = c.state.split_of(active.id.as_str())?;
     let page = c.layout.page();
-    let (_, rect) = pane_rects(split, page.w, page.h, c.layout.frame.split_gap)
+    let (_, rect) = visible_pane_rects(c, split, page)
         .into_iter()
         .find(|(tab, _)| *tab == active.id)?;
     Some(PaneBar {
         rect,
-        bar: lower_pane_bar(c.state, c.layout.toolbar, rect.y),
+        bar: lower_pane_bar(c, active, rect),
     })
 }
 
@@ -183,14 +183,7 @@ impl Dialog {
 
 fn input(placeholder: &'static str, text: &str, ctx: &BarCtx, cx: &mut App) -> Entity<TextInput> {
     let p = ctx.p;
-    let style = InputStyle {
-        text: p.text,
-        placeholder: p.placeholder,
-        caret: p.caret,
-        selection: p.selection,
-        font_size: crate::primitives::tokens::type_size::body(),
-        weight: FontWeight::NORMAL,
-    };
+    let style = InputStyle::palette(&p);
     let text = text.to_owned();
     cx.new(|cx| {
         let mut field = TextInput::new(placeholder, cx);
@@ -728,7 +721,7 @@ pub fn render_prompt(
         ),
     ];
     let panel = if p.glass {
-        crate::primitives::controls::glass_panel("bookmark-prompt", true, PROMPT_RADIUS, &p)
+        crate::primitives::controls::glass_panel("bookmark-prompt", p.glass, PROMPT_RADIUS, &p)
             .debug_selector(|| "bookmark-prompt".into())
             .occlude()
             .w(px(PROMPT_WIDTH))
@@ -737,11 +730,7 @@ pub fn render_prompt(
             .children(contents)
             .into_any_element()
     } else {
-        gpui::visual_effect(gpui::VisualEffectMaterial::Sheet)
-            .blending(gpui::VisualEffectBlending::WithinWindow)
-            .appearance(crate::primitives::theme_bridge::backdrop_appearance(
-                p.surface_dark,
-            ))
+        crate::primitives::controls::sheet_effect(p.surface_dark)
             .id("bookmark-prompt")
             .debug_selector(|| "bookmark-prompt".into())
             .occlude()
@@ -1137,6 +1126,7 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::split_view::pane_rects;
 
     #[test]
     fn editors_need_a_name_or_an_address() {

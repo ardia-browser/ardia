@@ -210,5 +210,6 @@ extension PageView {
         scrollView.contentOffset.y = -scrollView.adjustedContentInset.top
       }
     }
+    applyScrollEdges()
   }
 }

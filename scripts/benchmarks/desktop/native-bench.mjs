@@ -129,6 +129,10 @@
 //                                                        app's index.js and its imports)
 //   launch → first page painted             launchRun   the seed tab's first-contentful-paint (PerformanceObserver)
 //   launch → first page's first frame       launchRun   the seed tab's first requestAnimationFrame callback
+//   launch: process start → libraries       launchRun   acmark's constructor: the process's start time (proc_pidinfo) to
+//     loaded, before main() / off-CPU                   the moment dyld has mapped every image and runs initializers,
+//                                                        less its CPU time for the off-CPU share (premain.mjs); a framework
+//                                                        pulled into pre-main loading shows here, cold with --fresh-copy
 //   idle CPU / idle wakeups/s (…)           sessionRun  idle: idleWindow(), acperf rusage over the process tree --idle
 //                                                        secs apart with the channel paused, at 1 tab (--launch-settle
 //                                                        secs after the first page paints) and at 20
@@ -185,6 +189,7 @@ import { frameTable, framesLibrary, framesRun } from "./frames-phase.mjs";
 import { LOADING_FIXTURE, summary } from "./native-summary.mjs";
 import { appIdentity, copyCachedTemplate, defaultCacheDir, fileSha256, keyProblems, lookupTemplate, sourceChanged, storePair, TEMPLATE_MAX_AGE_HOURS, templateKey, cachedAgeHours } from "./template-cache.mjs";
 import { sideLaunchEnv } from "./launch-env.mjs";
+import { premainOf } from "./premain.mjs";
 import { GpuiControl, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui, socketPathProblem, writeGpuiAccess } from "./gpui-driver.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -827,6 +832,7 @@ async function launchRun(side, i) {
       js: app.jsStart - app.t0,
       firstPaint: (page?.fcp ?? NaN) - app.t0,
       firstFrame: (page?.frame ?? NaN) - app.t0,
+      ...premainOf(app.marks(), app.t0),
       load: Math.round(loadavg()[0] * 10) / 10,
     };
     if (opt.seed) r.pageTargets = (await app.cdp.targets()).length;

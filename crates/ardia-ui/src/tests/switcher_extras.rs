@@ -530,6 +530,44 @@ fn a_tab_kept_in_front_for_a_moment_gets_its_picture_taken(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn non_thumbnail_views_cancel_pending_pictures_and_skip_new_pages(cx: &mut TestAppContext) {
+    for view in ["compactList", "none"] {
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://pending.example/");
+        setting(&browser, cx, "tabSwitcherView", view);
+        cx.executor().advance_clock(tab_switcher::PICTURE_SETTLE);
+        cx.run_until_parked();
+        assert!(browser.host.remembered_pictures().is_empty(), "{view}");
+
+        browser.new_tab(cx, "https://disabled.example/");
+        cx.executor().advance_clock(tab_switcher::PICTURE_SETTLE);
+        cx.run_until_parked();
+        assert!(browser.host.remembered_pictures().is_empty(), "{view}");
+    }
+}
+
+#[gpui::test]
+fn reenabling_thumbnails_restarts_the_settle_delay_for_the_same_page(cx: &mut TestAppContext) {
+    for view in ["compactList", "none"] {
+        let browser = switching(cx, "recent", view);
+        let tab = browser.active();
+        setting(&browser, cx, "tabSwitcherView", "thumbnails");
+        let half = tab_switcher::PICTURE_SETTLE / 2;
+        cx.executor().advance_clock(half);
+        cx.run_until_parked();
+        setting(&browser, cx, "tabSwitcherView", view);
+        setting(&browser, cx, "tabSwitcherView", "thumbnails");
+
+        cx.executor().advance_clock(half);
+        cx.run_until_parked();
+        assert!(browser.host.remembered_pictures().is_empty(), "{view}");
+        cx.executor().advance_clock(half);
+        cx.run_until_parked();
+        assert_eq!(browser.host.remembered_pictures(), [tab], "{view}");
+    }
+}
+
+#[gpui::test]
 #[cfg(target_os = "macos")]
 fn the_arrow_keys_move_the_focus_like_the_old_switcher(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
@@ -706,6 +744,60 @@ fn shift_ctrl_tab_leaves_a_split_backwards_too(cx: &mut TestAppContext) {
             expected,
             "{order}: ⇧⌃Tab from a pane steps back past the split, not to its sibling"
         );
+    }
+}
+
+#[gpui::test]
+fn a_reverse_step_while_control_is_held_keeps_one_mru_switcher(cx: &mut TestAppContext) {
+    use ardia_state::model::TabLayout;
+
+    for layout in [TabLayout::Sidebar, TabLayout::Top] {
+        let browser = switching(cx, "recent", "thumbnails");
+        browser.act(
+            cx,
+            ardia_state::Action::SetTabLayout {
+                window: Some(browser.window.clone()),
+                layout,
+            },
+        );
+        assert_eq!(browser.state().tab_layout(browser.window.as_str()), layout);
+        let initial = browser.active();
+        let first = browser.new_tab(cx, "https://first.example/");
+        let middle = browser.new_tab(cx, "https://middle.example/");
+        let last = browser.new_tab(cx, "https://last.example/");
+        let clock = Clock::new();
+        for tab in [&last, &initial, &first, &middle] {
+            clock.focus(&browser, cx, tab);
+        }
+
+        let mods = |cx: &mut TestAppContext, modifiers| {
+            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            visual.simulate_modifiers_change(modifiers);
+            visual.run_until_parked();
+        };
+        let selected = || {
+            let open = open_now(&browser).expect("the visual switcher stays open");
+            open.ids[open.index].clone()
+        };
+        let control = Modifiers::control();
+        let control_shift = Modifiers {
+            shift: true,
+            ..control
+        };
+        mods(cx, control);
+        browser.keys(cx, "ctrl-tab");
+        assert_eq!(selected(), first);
+        mods(cx, control_shift);
+        browser.keys(cx, "ctrl-shift-tab");
+        assert_eq!(selected(), middle);
+        browser.keys(cx, "ctrl-shift-tab");
+        assert_eq!(selected(), last);
+        assert_eq!(browser.active(), middle);
+        mods(cx, control);
+        assert_eq!(selected(), last);
+        mods(cx, Modifiers::none());
+        assert!(open_now(&browser).is_none());
+        assert_eq!(browser.active(), last);
     }
 }
 

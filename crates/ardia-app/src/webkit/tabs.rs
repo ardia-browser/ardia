@@ -24,7 +24,7 @@ use futures::future::LocalBoxFuture;
 use super::page::{self, PageSpec};
 use super::site_sync::WebKitStoreBinding;
 use super::telemetry::{self, SiteMoveOutcome};
-use super::{WebKitEvent, WebKitSink};
+use super::{WebKitEvent, WebKitNavigation, WebKitSink};
 use crate::control_tabs::held_by_cli;
 use crate::coordinator::{AppCoordinator, ShellEffect};
 
@@ -39,8 +39,8 @@ pub const UNSAVED_DEADLINE: Duration = Duration::from_millis(1500);
 pub const SITE_MOVE_SPACING: Duration = Duration::from_millis(engines::SITE_MOVE_SPACING_MS);
 pub(crate) const HAS_OPENER: &str = r#"post("result", String(!!window.opener))"#;
 const OPENER_CHECK: Duration = Duration::from_millis(400);
-const OPENER_RETRY: Duration = Duration::from_millis(250);
-const OPENER_GIVE_UP: Duration = Duration::from_millis(4000);
+pub(crate) const OPENER_RETRY: Duration = Duration::from_millis(250);
+pub(crate) const OPENER_GIVE_UP: Duration = Duration::from_millis(4000);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenerState {
@@ -57,14 +57,22 @@ fn opener_answer(answer: Option<&serde_json::Value>) -> OpenerState {
     }
 }
 
-fn pause(delay: Duration) -> oneshot::Receiver<()> {
-    crate::counted::sleep_under("opener-check", delay)
-}
-
 type StillWanted = Rc<dyn Fn(&AppCoordinator) -> bool>;
 type Stayed = Rc<dyn Fn(&AppCoordinator)>;
 type PageIdentity = (u64, Option<u64>);
 const MODE_SWITCH_ROUNDS: u32 = 16;
+
+struct SwitchPlan {
+    engine: PageEngine,
+    navigation: Option<u64>,
+    document: Option<u64>,
+    save_rule: Option<Option<PageEngine>>,
+    unsaved: Option<LocalBoxFuture<'static, bool>>,
+    window: WindowId,
+    check_work: bool,
+    routed: Option<RoutedHere>,
+    stayed: Option<Stayed>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineOffer {
@@ -82,6 +90,18 @@ pub struct ConfirmRequest {
     pub message: String,
     pub confirm: String,
     pub cancel: String,
+    pub destructive: bool,
+}
+
+impl ConfirmRequest {
+    pub fn prompt(&self) -> ardia_ui::host::ConfirmationPrompt<'_> {
+        ardia_ui::host::confirmation_prompt(
+            self.destructive,
+            &self.message,
+            &self.confirm,
+            &self.cancel,
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,7 +170,6 @@ pub struct WebKitBook {
     probing_video: HashSet<TabId>,
     confirms: HashMap<u64, oneshot::Sender<bool>>,
     next_confirm: u64,
-    visited: HashMap<TabId, String>,
     pub(crate) applied_zoom: HashMap<TabId, f64>,
     applied_muted: HashMap<TabId, bool>,
     stores: HashMap<TabId, (String, bool)>,
@@ -288,19 +307,15 @@ impl AppCoordinator {
 
     fn webkit_spec(&self, state: &BrowserState, tab: &TabId) -> Option<PageSpec> {
         let listed = state.tab(tab.as_str())?;
-        let url = listed
-            .live
-            .navigation
-            .clone()
-            .unwrap_or_else(|| listed.url.clone());
+        let url = webkit_destination(listed).to_owned();
         let generation = page::next_generation();
         Some(PageSpec {
             tab: tab.clone(),
             profile: state.engine_profile(&listed.profile_id),
             private: listed.is_incognito(),
+            muted: webkit_silenced(state, listed),
             url,
             zoom: listed.zoom,
-            muted: listed.muted,
             inspectable: true,
             hidden_until_painted: super::retiring::hides_until_painted(
                 listed.live.peek,
@@ -394,15 +409,16 @@ impl AppCoordinator {
         self.leave_webkit_site(tab);
         self.webkit_services_closed(tab);
         let mut bridge = self.bridge.lock();
-        bridge.webkit.visited.remove(tab);
         bridge.webkit.applied_zoom.remove(tab);
         bridge.webkit.applied_muted.remove(tab);
         bridge.webkit.stores.remove(tab);
         bridge.webkit.finding.remove(tab);
-        bridge.icon_urls.remove(tab);
-        bridge.icon_themes.remove(tab);
-        bridge.favicon_pages.remove(tab);
+        bridge.webkit.reported_urls.remove(tab);
+        bridge.webkit.webkit_sites.remove(tab);
+        bridge.clear_tab_icon(tab);
+        bridge.take_theme_stale(tab);
         drop(bridge);
+        self.clear_recorded_visit(tab);
         self.mark_dirty();
     }
 
@@ -464,14 +480,7 @@ impl AppCoordinator {
         }
         {
             let mut bridge = self.bridge.lock();
-            let book = &mut bridge.webkit;
-            let open = |tab: &TabId| state.tab(tab.as_str()).is_some();
-            book.kept_for_cli.retain(open);
-            book.visits.retain(|tab, _| open(tab));
-            book.documents.retain(|tab, _| open(tab));
-            book.cooling.retain(open);
-            book.pending_moves.retain(|tab, _| open(tab));
-            book.last_moved.retain(|tab, _| open(tab));
+            retain_open_webkit_tabs(&mut bridge.webkit, state);
         }
         page::keep_copied_history(|tab| {
             state.tab(tab.as_str()).is_some()
@@ -515,8 +524,7 @@ impl AppCoordinator {
                     .applied_zoom
                     .insert(tab.clone(), listed.zoom);
             }
-            let silenced = ardia_state::mute::silenced(state, listed);
-            if muted != Some(silenced) {
+            if let Some(silenced) = webkit_mute_change(state, listed, muted) {
                 page::set_muted(&tab, silenced);
                 self.bridge
                     .lock()
@@ -678,6 +686,49 @@ impl AppCoordinator {
         })
     }
 
+    pub(crate) fn webkit_navigation_update(
+        &self,
+        tab: &TabId,
+        listed: &ardia_state::tabs::Tab,
+        nav: &WebKitNavigation,
+    ) -> (PageUpdate, bool) {
+        let mut update = PageUpdate {
+            title: Some(nav.title.clone()),
+            loading: Some(nav.loading),
+            can_go_back: Some(nav.can_go_back),
+            can_go_forward: Some(nav.can_go_forward),
+            theme_color: Some(
+                nav.theme_color
+                    .as_deref()
+                    .and_then(ardia_theme::RgbaColor::parse),
+            ),
+            ..PageUpdate::default()
+        };
+        let moved = !nav.url.is_empty()
+            && nav.url != listed.url
+            && !(nav.url != nav.committed_url
+                && crate::live::oauth::is_google_callback_address(&nav.url));
+        let blank = nav.url == "about:blank" && listed.url.is_empty();
+        let restored = listed.page.kind == ardia_state::model::PageKind::Idle
+            && !nav.committed_url.is_empty()
+            && nav.url == nav.committed_url;
+        if (moved || restored) && !blank {
+            update.url = Some(nav.url.clone());
+            self.forget_icon_left_behind(tab, &nav.url, &mut update);
+            if listed.favicon.is_some() && update.favicon.is_none() {
+                self.move_webkit_icon_with_its_document(tab, &nav.url);
+            }
+        }
+        if nav.title.is_empty() || blank {
+            update.title = None;
+        }
+        if !nav.loading {
+            update.progress = Some(0.0);
+        }
+        self.adjust_page_update(tab, &mut update);
+        (update, moved && !blank)
+    }
+
     pub(crate) fn on_webkit_event(&self, tab: TabId, generation: u64, event: WebKitEvent) {
         let state = self.store().snapshot();
         let listed = state.tab(tab.as_str()).cloned();
@@ -696,36 +747,7 @@ impl AppCoordinator {
         match event {
             WebKitEvent::Navigation(nav) => {
                 let previous = listed.url.clone();
-                let mut update = PageUpdate {
-                    title: Some(nav.title.clone()),
-                    loading: Some(nav.loading),
-                    can_go_back: Some(nav.can_go_back),
-                    can_go_forward: Some(nav.can_go_forward),
-                    theme_color: Some(
-                        nav.theme_color
-                            .as_deref()
-                            .and_then(ardia_theme::RgbaColor::parse),
-                    ),
-                    ..PageUpdate::default()
-                };
-                let moved = !nav.url.is_empty()
-                    && nav.url != listed.url
-                    && !(nav.url != nav.committed_url
-                        && crate::live::oauth::is_google_callback_address(&nav.url));
-                let blank = nav.url == "about:blank" && listed.url.is_empty();
-                let restored = listed.page.kind == ardia_state::model::PageKind::Idle
-                    && !nav.committed_url.is_empty()
-                    && nav.url == nav.committed_url;
-                if (moved || restored) && !blank {
-                    update.url = Some(nav.url.clone());
-                }
-                if nav.title.is_empty() || blank {
-                    update.title = None;
-                }
-                if !nav.loading {
-                    update.progress = Some(0.0);
-                }
-                self.adjust_page_update(&tab, &mut update);
+                let (update, moved) = self.webkit_navigation_update(&tab, &listed, &nav);
                 self.dispatch_quietly(Action::UpdatePage {
                     tab: tab.clone(),
                     update,
@@ -737,14 +759,14 @@ impl AppCoordinator {
                         &nav.committed_url,
                     );
                 }
-                self.note_webkit_visit(&tab, &nav);
+                self.note_webkit_visit(&tab, &nav, listed.live.loading && !nav.loading);
                 crate::control_events::note_webkit_navigation(
                     &self.store().snapshot(),
                     &tab,
                     &nav.committed_url,
                 );
                 self.note_webkit_page_settled(&tab, &nav.url, &nav.committed_url, nav.loading);
-                if moved && !blank {
+                if moved {
                     self.note_site_visit(&tab, PageEngine::Webkit, &nav.url);
                     self.note_webkit_site(&tab, &nav.url);
                     self.follow_site_choice(&tab, PageEngine::Webkit, &nav.url, &previous);
@@ -783,7 +805,7 @@ impl AppCoordinator {
                 self.note_document(&tab, PageEngine::Webkit);
                 self.note_document_committed_for_file_arms();
                 crate::control_events::note_webkit_commit(&tab);
-                self.bridge.lock().webkit.visited.remove(&tab);
+                self.webkit_document_committed(&tab);
                 self.webkit_services_committed(&tab);
             }
             WebKitEvent::PendingLoadEnded => self.finish_webkit_load(&tab),
@@ -801,9 +823,7 @@ impl AppCoordinator {
                     self.dispatch_quietly(Action::SetZoom { tab, zoom });
                 }
             }
-            WebKitEvent::Icons(icons) => {
-                self.favicon_for_tab(tab, icons.into_iter().next());
-            }
+            WebKitEvent::Icons(icons) => self.webkit_icons(&tab, icons),
             WebKitEvent::FindMatches(count, active) => {
                 let current = listed.live.find.clone();
                 if current.open {
@@ -899,6 +919,10 @@ impl AppCoordinator {
             WebKitEvent::UnclaimedEscape => {
                 self.handle_unclaimed_escape_in_window(listed.window_id.clone());
             }
+            WebKitEvent::PersonInput => {
+                self.person_pressed_page(&tab);
+                self.page_pressed_in(listed.window_id.clone());
+            }
             WebKitEvent::ProtectedMedia { .. } | WebKitEvent::Unsaved(_) => {}
         }
     }
@@ -943,6 +967,7 @@ impl AppCoordinator {
                 profile: Some(profile),
                 opener,
                 background,
+                by_page,
                 ..NewTab::default()
             },
         });
@@ -982,32 +1007,6 @@ impl AppCoordinator {
             None => page::drop_held(held),
         }
         self.mark_dirty();
-    }
-
-    fn note_webkit_visit(&self, tab: &TabId, nav: &super::WebKitNavigation) {
-        let web = nav.url.starts_with("https://") || nav.url.starts_with("http://");
-        if !web || nav.url != nav.committed_url || nav.title.is_empty() {
-            return;
-        }
-        let state = self.store().snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        if listed.is_incognito() {
-            return;
-        }
-        let key = format!("{}\n{}", nav.url, nav.title);
-        let fresh = self.bridge.lock().webkit.visited.get(tab) != Some(&key);
-        if !fresh {
-            return;
-        }
-        self.bridge.lock().webkit.visited.insert(tab.clone(), key);
-        self.dispatch_quietly(Action::RecordVisit {
-            profile: listed.profile_id.clone(),
-            url: nav.url.clone(),
-            title: nav.title.clone(),
-            favicon: listed.favicon.clone(),
-        });
     }
 
     pub(crate) fn note_engine_event(&self, event: &EngineEvent) {
@@ -1299,8 +1298,9 @@ impl AppCoordinator {
     ) -> LocalBoxFuture<'static, OpenerState> {
         let me = self.weak();
         let tab = tab.clone();
+        let clock = self.clock();
         async move {
-            let until = Instant::now() + OPENER_GIVE_UP;
+            let until = clock.now() + OPENER_GIVE_UP;
             loop {
                 let ask = match me.upgrade() {
                     Some(c) if still(&c) => c.evaluate_page_within(&tab, HAS_OPENER, OPENER_CHECK),
@@ -1310,10 +1310,10 @@ impl AppCoordinator {
                 if answer != OpenerState::Unknown {
                     return answer;
                 }
-                if Instant::now() + OPENER_RETRY > until {
+                if clock.now() + OPENER_RETRY > until {
                     return OpenerState::Unknown;
                 }
-                if pause(OPENER_RETRY).await.is_err() {
+                if clock.sleep("opener-check", OPENER_RETRY).await.is_err() {
                     return OpenerState::Unknown;
                 }
             }
@@ -1843,15 +1843,18 @@ impl AppCoordinator {
                 let moved = me
                     .run_switch(
                         &tab,
-                        engine,
                         &url,
-                        (navigation, document),
-                        save_rule,
-                        unsaved,
-                        window,
-                        check_work,
-                        routed,
-                        stayed,
+                        SwitchPlan {
+                            engine,
+                            navigation,
+                            document,
+                            save_rule,
+                            unsaved,
+                            window,
+                            check_work,
+                            routed,
+                            stayed,
+                        },
                     )
                     .await;
                 me.bridge.lock().webkit.switching.remove(&tab);
@@ -1861,20 +1864,18 @@ impl AppCoordinator {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn run_switch(
-        self: &Arc<Self>,
-        tab: &TabId,
-        engine: PageEngine,
-        url: &str,
-        (navigation, document): (Option<u64>, Option<u64>),
-        save_rule: Option<Option<PageEngine>>,
-        unsaved: Option<LocalBoxFuture<'static, bool>>,
-        window: WindowId,
-        check_work: bool,
-        routed: Option<RoutedHere>,
-        stayed: Option<Stayed>,
-    ) -> bool {
+    async fn run_switch(self: &Arc<Self>, tab: &TabId, url: &str, plan: SwitchPlan) -> bool {
+        let SwitchPlan {
+            engine,
+            navigation,
+            document,
+            save_rule,
+            unsaved,
+            window,
+            check_work,
+            routed,
+            stayed,
+        } = plan;
         let holds = self.mode_still_holds();
         let still: Rc<dyn Fn() -> bool> = {
             let me = Arc::downgrade(self);
@@ -2018,6 +2019,24 @@ impl AppCoordinator {
         confirm: String,
         cancel: &str,
     ) -> oneshot::Receiver<bool> {
+        self.ask_confirmation(
+            window,
+            ardia_ui::host::Confirmation {
+                title,
+                message,
+                confirm,
+                destructive: false,
+            },
+            cancel,
+        )
+    }
+
+    pub(crate) fn ask_confirmation(
+        &self,
+        window: Option<WindowId>,
+        question: ardia_ui::host::Confirmation,
+        cancel: &str,
+    ) -> oneshot::Receiver<bool> {
         let (answer, reply) = oneshot::channel();
         let id = {
             let mut bridge = self.bridge.lock();
@@ -2029,12 +2048,21 @@ impl AppCoordinator {
         self.effect(ShellEffect::Confirm(ConfirmRequest {
             id,
             window,
-            title,
-            message,
-            confirm,
+            title: question.title,
+            message: question.message,
+            confirm: question.confirm,
             cancel: cancel.to_owned(),
+            destructive: question.destructive,
         }));
         reply
+    }
+
+    pub fn unanswered_confirm(&self, id: u64) {
+        let waiting = self.bridge.lock().webkit.confirms.remove(&id);
+        if waiting.is_some() {
+            log::info!("a confirmation found no window to ask in, so it stays unanswered");
+        }
+        drop(waiting);
     }
 
     pub fn answer_confirm(&self, id: u64, confirmed: bool) {
@@ -2458,6 +2486,56 @@ mod tests {
     use ardia_state::windows::WindowKind;
 
     #[test]
+    fn a_webkit_page_leaving_its_icons_host_drops_the_icon() {
+        let session = SessionData::fresh(LoadOptions::default());
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::from_session(session, 1_795_000_000_000),
+            IdGen::with_launch("w7817"),
+        ));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.dispatch_quietly(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: Some("https://accounts.google.com/v3/signin/identifier".into()),
+            frame: None,
+        });
+        let snap = app.store().snapshot();
+        let win = snap.window_order.last().cloned().unwrap();
+        let tab = snap.active_tab(win.as_str()).unwrap().id.clone();
+        app.favicon_for_tab(tab.clone(), Some("data:image/png;base64,AAAA".into()));
+        let listed = app.store().snapshot().tab(tab.as_str()).unwrap().clone();
+        assert!(listed.favicon.is_some());
+        let navigation = |url: &str| WebKitNavigation {
+            url: url.to_owned(),
+            committed_url: url.to_owned(),
+            title: "Page".into(),
+            loading: true,
+            ..WebKitNavigation::default()
+        };
+        let (same_host, _) = app.webkit_navigation_update(
+            &tab,
+            &listed,
+            &navigation("https://accounts.google.com/v3/signin/challenge"),
+        );
+        assert_eq!(
+            same_host.favicon, None,
+            "a move within the icon's host keeps the icon"
+        );
+        let (home, moved) = app.webkit_navigation_update(
+            &tab,
+            &listed,
+            &navigation("https://calendar.google.com/calendar/u/0/r"),
+        );
+        assert!(moved);
+        assert_eq!(
+            home.favicon,
+            Some(None),
+            "a WebKit page that leaves its icon's host drops the icon, as a Chromium page does"
+        );
+    }
+
+    #[test]
     fn private_sessions_and_engine_back_entries() {
         let session = SessionData::fresh(LoadOptions::default());
         let store = Arc::new(BrowserStore::in_memory(
@@ -2510,6 +2588,84 @@ mod tests {
         assert!(!app.go_back_across_engines(&tab) && app.engine_back_of(&tab).is_none());
     }
 
+    fn asked_confirmations(app: &AppCoordinator) -> Vec<ConfirmRequest> {
+        app.take_effects()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                ShellEffect::Confirm(request) => Some(request),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn confirming_app() -> Arc<AppCoordinator> {
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::from_session(
+                SessionData::fresh(LoadOptions::default()),
+                1_795_000_000_000,
+            ),
+            IdGen::with_launch("confirms"),
+        ));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.take_effects();
+        app
+    }
+
+    #[test]
+    fn a_destructive_question_asked_by_window_id_is_critical_so_enter_cancels() {
+        let app = confirming_app();
+        let _reply = app.ask_confirmation(
+            Some(WindowId::new("w")),
+            ardia_ui::host::Confirmation {
+                title: "Delete from History?".to_owned(),
+                message: String::new(),
+                confirm: "Delete".to_owned(),
+                destructive: true,
+            },
+            "Cancel",
+        );
+        let asked = asked_confirmations(&app);
+        let [request] = asked.as_slice() else {
+            panic!("expected one confirmation, got {asked:?}");
+        };
+        assert!(request.destructive);
+        let shown = request.prompt();
+        assert_eq!(shown.level, gpui::PromptLevel::Critical);
+        assert_eq!(shown.detail, None);
+        assert_eq!(
+            shown.buttons,
+            [
+                gpui::PromptButton::ok("Delete"),
+                gpui::PromptButton::cancel("Cancel")
+            ]
+        );
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 1);
+    }
+
+    #[test]
+    fn a_page_question_stays_a_warning_that_enter_confirms() {
+        let app = confirming_app();
+        let (title, message, confirm) = confirm_for_back(PageEngine::Webkit);
+        let _reply = app.ask_confirm(Some(WindowId::new("w")), title, message.clone(), confirm);
+        let asked = asked_confirmations(&app);
+        let [request] = asked.as_slice() else {
+            panic!("expected one confirmation, got {asked:?}");
+        };
+        assert!(!request.destructive);
+        let shown = request.prompt();
+        assert_eq!(shown.level, gpui::PromptLevel::Warning);
+        assert_eq!(shown.detail, Some(message.as_str()));
+        assert_eq!(
+            shown.buttons,
+            [
+                gpui::PromptButton::ok("Go Back"),
+                gpui::PromptButton::cancel("Stay on Page")
+            ]
+        );
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 0);
+    }
+
     #[test]
     fn copy_matches_the_old_app() {
         fn strs((a, b, c): &(String, String, String)) -> (&str, &str, &str) {
@@ -2549,3 +2705,50 @@ mod tests {
         assert_eq!(key_system_of("nope"), None);
     }
 }
+
+fn webkit_destination(listed: &ardia_state::tabs::Tab) -> &str {
+    listed.live.navigation.as_deref().unwrap_or(&listed.url)
+}
+
+fn webkit_silenced(state: &BrowserState, listed: &ardia_state::tabs::Tab) -> bool {
+    ardia_state::mute::silenced_at(state, listed, webkit_destination(listed))
+}
+
+fn webkit_mute_change(
+    state: &BrowserState,
+    listed: &ardia_state::tabs::Tab,
+    applied: Option<bool>,
+) -> Option<bool> {
+    let wanted = ardia_state::mute::silenced(state, listed)
+        || listed
+            .live
+            .navigation
+            .as_deref()
+            .is_some_and(|pending| ardia_state::mute::silenced_at(state, listed, pending));
+    (applied != Some(wanted)).then_some(wanted)
+}
+
+pub(super) fn retain_open_webkit_tabs(book: &mut WebKitBook, state: &BrowserState) {
+    let open = |tab: &TabId| state.tab(tab.as_str()).is_some();
+    book.offers.retain(|tab, _| open(tab));
+    book.switching.retain(open);
+    book.moving.retain(open);
+    book.kept_for_cli.retain(open);
+    book.visits.retain(|tab, _| open(tab));
+    book.documents.retain(|tab, _| open(tab));
+    book.reported_urls.retain(|tab, _| open(tab));
+    book.probing_video.retain(open);
+    book.applied_muted.retain(|tab, _| open(tab));
+    book.stores.retain(|tab, _| open(tab));
+    book.finding.retain(|tab, _| open(tab));
+    book.engine_back.retain(|tab, _| open(tab));
+    book.real_can_go_back.retain(|tab, _| open(tab));
+    book.webkit_sites.retain(|tab, _| open(tab));
+    book.cooling.retain(open);
+    book.pending_moves.retain(|tab, _| open(tab));
+    book.last_moved.retain(|tab, _| open(tab));
+}
+
+#[cfg(test)]
+#[path = "tabs_mute_tests.rs"]
+mod mute_tests;

@@ -1,10 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
+
+mod capture_fixtures;
+mod services;
 
 use crate::BrowserEngine;
 use crate::commands::*;
@@ -14,7 +15,7 @@ use crate::policy::{
     ArmedPanel, DefaultPolicy, FileChooserAsk, FilePanelAsk, HostPolicy, NewBrowserWindow,
 };
 use crate::reply::{Reply, Responder};
-use crate::services::{SecretValue, ServiceArgs, ServiceName, parse_service_reply, wipe_value};
+use crate::services::SecretValue;
 use crate::types::*;
 
 pub type ServiceHandler = Arc<dyn Fn(&str, &Value) -> EngineResult<Value> + Send + Sync>;
@@ -28,6 +29,15 @@ pub enum MockCall {
     PageScript(Option<String>),
     Global(GlobalCommand),
     Profile(EngineProfileId, ProfileCommand),
+    ClearBrowsingData(EngineProfileId, Vec<BrowsingDataKind>),
+    ContainerClear(
+        EngineProfileId,
+        String,
+        Vec<BrowsingDataKind>,
+        Option<String>,
+    ),
+    ContainerDelete(EngineProfileId, String),
+    OpenContainerTab(EngineProfileId, Option<String>),
     Window(EngineWindowId, WindowCommand),
     Tab(EngineTabId, TabCommand),
     TabAction(EngineTabId, TabAction),
@@ -49,6 +59,9 @@ pub enum MockCall {
         peek: String,
         split: String,
         tabs_open: usize,
+    },
+    PickNativeDisplaySource {
+        window: bool,
     },
 }
 
@@ -113,6 +126,10 @@ struct MockState {
     unlistable_windows: HashSet<EngineWindowId>,
     video_upscaling: bool,
     pages_pick_display_media: bool,
+    native_display_picker: bool,
+    native_display_picks: VecDeque<Option<String>>,
+    hold_native_display_picks: bool,
+    held_native_display_picks: Vec<Responder<Option<String>>>,
     tracing: bool,
     extension_popups: BTreeMap<String, String>,
     side_panels_on_action_click: HashSet<String>,
@@ -121,6 +138,8 @@ struct MockState {
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
     refuses_popup_windows: bool,
+    refused_captures: HashSet<EngineTabId>,
+    gone_frames: HashSet<String>,
     refuses_terminate_answers: bool,
     refuses_prompt_answers: bool,
     refuses_download_answers: bool,
@@ -484,15 +503,40 @@ impl MockBrowserEngine {
             .insert(method.to_owned(), Arc::new(handler));
     }
 
-    pub fn remove_service_handler(&self, name: &str) {
-        self.services.write().remove(name);
-    }
-
     pub fn set_evaluator(
         &self,
         evaluator: impl Fn(EngineTabId, &str) -> EngineResult<Option<Value>> + Send + Sync + 'static,
     ) {
         *self.evaluator.write() = Some(Arc::new(evaluator));
+    }
+
+    pub fn set_native_display_picker(&self, enabled: bool) {
+        self.state.lock().native_display_picker = enabled;
+    }
+
+    pub fn push_native_display_pick(&self, source: Option<String>) {
+        self.state.lock().native_display_picks.push_back(source);
+    }
+
+    pub fn hold_native_display_picks(&self, hold: bool) {
+        self.state.lock().hold_native_display_picks = hold;
+    }
+
+    pub fn finish_native_display_pick(&self, source: Option<String>) -> bool {
+        let pending = {
+            let mut state = self.state.lock();
+            if state.held_native_display_picks.is_empty() {
+                None
+            } else {
+                Some(state.held_native_display_picks.remove(0))
+            }
+        };
+        if let Some(responder) = pending {
+            responder.send(Ok(source));
+            true
+        } else {
+            false
+        }
     }
 
     pub fn calls(&self) -> Vec<MockCall> {
@@ -820,6 +864,10 @@ impl MockBrowserEngine {
         Ok(())
     }
 
+    pub fn remove_frame(&self, frame: &str) {
+        self.state.lock().gone_frames.insert(frame.to_owned());
+    }
+
     pub fn refuse_popup_windows(&self, refuse: bool) {
         self.state.lock().refuses_popup_windows = refuse;
     }
@@ -844,12 +892,20 @@ impl MockBrowserEngine {
         self.bus.publish(event);
     }
 
-    pub fn offer_tab(&self, offer: TabOffer, profile: EngineProfileId) {
-        self.state
-            .lock()
-            .offers
-            .insert(offer.id.clone(), (offer.clone(), profile));
-        self.bus.publish(EngineEvent::TabOffered { offer });
+    pub fn simulate_extension_tab(
+        &self,
+        window: EngineWindowId,
+        profile: EngineProfileId,
+        url: &str,
+    ) -> EngineResult<EngineTabId> {
+        let mut events = Vec::new();
+        let tab = {
+            let mut state = self.state.lock();
+            state.window(window)?;
+            state.add_tab(window, url, profile, false, &mut events)
+        };
+        self.publish_all(events);
+        Ok(tab)
     }
 
     pub fn simulate_link_tab(
@@ -875,44 +931,6 @@ impl MockBrowserEngine {
             disposition: disposition.to_owned(),
         });
         Ok(tab)
-    }
-
-    fn run_service(
-        &self,
-        name: &str,
-        profile_dir: &str,
-        args_json: &str,
-        secret: bool,
-    ) -> EngineResult<Value> {
-        let name = ServiceName::new(name)?;
-        if name.is_secret() && !secret {
-            return Err(EngineError::bad_argument(format!(
-                "{} carries secrets: use call_service_secret",
-                name.as_str()
-            )));
-        }
-        let args = ServiceArgs::json(args_json)?;
-        let mut parsed: Value = serde_json::from_str(args.as_str())
-            .map_err(|error| EngineError::bad_argument(error.to_string()))?;
-        self.record(MockCall::Service {
-            name: name.as_str().to_owned(),
-            profile_dir: profile_dir.to_owned(),
-            args: if secret {
-                json!("<secret>")
-            } else {
-                parsed.clone()
-            },
-        });
-        let handler = self.services.read().get(name.as_str()).cloned();
-        let answer = match handler {
-            Some(handler) => handler(profile_dir, &parsed)
-                .and_then(|value| parse_service_reply(name.as_str(), Some(&value.to_string()))),
-            None => Err(EngineError::MissingService(name.as_str().to_owned())),
-        };
-        if secret {
-            wipe_value(&mut parsed);
-        }
-        answer
     }
 
     pub fn simulate_page_message(
@@ -1063,11 +1081,6 @@ impl MockBrowserEngine {
         Some(window)
     }
 
-    pub fn simulate_reserved_key(&self, chord: &KeyChord) -> bool {
-        let policy = self.policy.read().clone();
-        policy.is_reserved_key(chord)
-    }
-
     pub fn simulate_window_close_request(&self, window: EngineWindowId) -> bool {
         let policy = self.policy.read().clone();
         let close = policy.window_should_close(window);
@@ -1205,6 +1218,7 @@ impl BrowserEngine for MockBrowserEngine {
             EngineQuery::VideoUpscalingState => json!({ "enabled": state.video_upscaling }),
             EngineQuery::DesktopCaptureAudio => json!({ "system": false, "application": false }),
             EngineQuery::PagesPickDisplayMedia => json!(state.pages_pick_display_media),
+            EngineQuery::NativeDisplayPicker => json!(state.native_display_picker),
             EngineQuery::IsTracing => json!(state.tracing),
             EngineQuery::TestExternalLaunches | EngineQuery::TestChooserEvents => json!([]),
         })
@@ -1243,7 +1257,7 @@ impl BrowserEngine for MockBrowserEngine {
                 state.pages_pick_display_media = *enabled
             }
             GlobalCommand::AllowDesktopCapture { tab, .. } => {
-                state.tab(*tab)?;
+                state.grant_capture(*tab)?;
             }
             GlobalCommand::AnswerTerminate { .. } if state.refuses_terminate_answers => {
                 return Err(EngineError::failed("the engine refused the answer"));
@@ -1272,6 +1286,20 @@ impl BrowserEngine for MockBrowserEngine {
         let mut state = self.state.lock();
         let was = std::mem::replace(&mut state.tracing, false);
         Reply::ok((was && keep).then(|| "/mock/trace.json".to_owned()))
+    }
+
+    fn pick_native_display_source(&self, window: bool) -> Reply<Option<String>> {
+        let mut state = self.state.lock();
+        state
+            .calls
+            .push(MockCall::PickNativeDisplaySource { window });
+        if state.hold_native_display_picks {
+            let (responder, reply) = Reply::channel();
+            state.held_native_display_picks.push(responder);
+            return reply;
+        }
+        let next = state.native_display_picks.pop_front().flatten();
+        Reply::ok(next)
     }
 
     fn default_profile(&self) -> EngineResult<EngineProfileId> {
@@ -1380,9 +1408,6 @@ impl BrowserEngine for MockBrowserEngine {
                 ProfileFlag::CardsAutofilled => entry.info.cards_autofilled = *on,
                 ProfileFlag::PreloadPages => entry.info.preload_pages = *on,
             },
-            ProfileCommand::UnloadComponentExtension { extension_id } => {
-                entry.extensions.remove(extension_id);
-            }
             _ => {}
         }
         state.calls.push(MockCall::Profile(profile, command));
@@ -1478,6 +1503,9 @@ impl BrowserEngine for MockBrowserEngine {
         if let Err(error) = state.profile(profile) {
             return Reply::err(error);
         }
+        state
+            .calls
+            .push(MockCall::ClearBrowsingData(profile, kinds.to_vec()));
         if kinds.contains(&BrowsingDataKind::History) {
             let cutoff_all = since_ms.is_none();
             for tab in state
@@ -1492,6 +1520,38 @@ impl BrowserEngine for MockBrowserEngine {
                 tab.info.can_go_forward = false;
             }
         }
+        Reply::ok(())
+    }
+
+    fn clear_container(
+        &self,
+        profile: EngineProfileId,
+        container: &str,
+        kinds: &[BrowsingDataKind],
+        _since_ms: Option<f64>,
+        origin: Option<&str>,
+    ) -> Reply<()> {
+        let mut state = self.state.lock();
+        if let Err(error) = state.profile(profile) {
+            return Reply::err(error);
+        }
+        state.calls.push(MockCall::ContainerClear(
+            profile,
+            container.to_owned(),
+            kinds.to_vec(),
+            origin.map(str::to_owned),
+        ));
+        Reply::ok(())
+    }
+
+    fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
+        let mut state = self.state.lock();
+        if let Err(error) = state.profile(profile) {
+            return Reply::err(error);
+        }
+        state
+            .calls
+            .push(MockCall::ContainerDelete(profile, container.to_owned()));
         Reply::ok(())
     }
 
@@ -1607,6 +1667,12 @@ impl BrowserEngine for MockBrowserEngine {
             state.require_started()?;
             state.window(window)?;
             state.profile(request.profile)?;
+            if request.container.is_some() {
+                state.calls.push(MockCall::OpenContainerTab(
+                    request.profile,
+                    request.container.clone(),
+                ));
+            }
             let tab = state.add_tab(
                 window,
                 &request.url,
@@ -1670,6 +1736,7 @@ impl BrowserEngine for MockBrowserEngine {
         state_text: Option<&str>,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
         let urls: Vec<String> = match state_text {
             Some(text) => match serde_json::from_str::<Value>(text) {
@@ -1690,6 +1757,12 @@ impl BrowserEngine for MockBrowserEngine {
             let mut state = self.state.lock();
             state.window(window)?;
             state.profile(profile)?;
+            if container.is_some() {
+                state.calls.push(MockCall::OpenContainerTab(
+                    profile,
+                    container.map(str::to_owned),
+                ));
+            }
             let tab = state.add_tab(window, "", profile, foreground, &mut events);
             let entry = state.tab(tab)?;
             entry.history = urls
@@ -1718,6 +1791,7 @@ impl BrowserEngine for MockBrowserEngine {
         source: EngineTabId,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
         let mut events = Vec::new();
         let tab = {
@@ -1728,6 +1802,12 @@ impl BrowserEngine for MockBrowserEngine {
             };
             state.window(window)?;
             state.profile(profile)?;
+            if container.is_some() {
+                state.calls.push(MockCall::OpenContainerTab(
+                    profile,
+                    container.map(str::to_owned),
+                ));
+            }
             let tab = state.add_tab(window, "", profile, foreground, &mut events);
             let entry = state.tab(tab)?;
             entry.history = history;
@@ -2002,7 +2082,6 @@ impl BrowserEngine for MockBrowserEngine {
                     entry.info.zoom_factor = zoom;
                     events.push(EngineEvent::ZoomChanged { tab, zoom });
                 }
-                TabCommand::SetFrozen { frozen } => state.tab(tab)?.info.frozen = *frozen,
                 TabCommand::ResolveUnresponsive { .. } => {
                     events.push(EngineEvent::Responsive { tab })
                 }
@@ -2183,7 +2262,9 @@ impl BrowserEngine for MockBrowserEngine {
                 TabAction::ShowCastDialog => true,
                 TabAction::ShowAutofillSuggestions { .. } => false,
                 TabAction::StopCapture => std::mem::replace(&mut state.tab(tab)?.capture, false),
-                TabAction::HasLiveFrame { frame } => !frame.is_empty(),
+                TabAction::HasLiveFrame { frame } => {
+                    !frame.is_empty() && !state.gone_frames.contains(frame)
+                }
                 TabAction::ExecuteChromeCommand { command } => *command > 0,
                 TabAction::ShareThisTabInsteadFor { capturer } => {
                     let capturing = state.tab(*capturer)?.capture;
@@ -2504,6 +2585,15 @@ impl BrowserEngine for MockBrowserEngine {
         )
     }
 
+    fn call_service_raw(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Vec<u8>> {
+        let kind = crate::mock_gate::HeldKind::service(name, profile_dir, args_json);
+        let result = self.run_service(name, profile_dir, args_json, false);
+        self.gate.pass(
+            kind,
+            Reply::ready(result.map(|value| value.to_string().into_bytes())),
+        )
+    }
+
     fn call_service_secret(
         &self,
         name: &str,
@@ -2556,6 +2646,7 @@ mod tests {
                     url: "https://mail.test/".into(),
                     profile,
                     foreground: false,
+                    container: None,
                 },
             )
             .unwrap()
@@ -2687,6 +2778,7 @@ mod tests {
                     url: "https://a.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -2718,6 +2810,7 @@ mod tests {
                     url: "https://ardia.dev/start".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -2767,6 +2860,7 @@ mod tests {
                     url: "https://one.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -2805,6 +2899,7 @@ mod tests {
                     url: "https://a.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -2815,6 +2910,7 @@ mod tests {
                     url: "https://b.test/".into(),
                     profile,
                     foreground: false,
+                    container: None,
                 },
             )
             .unwrap();
@@ -2841,7 +2937,8 @@ mod tests {
                 OpenTab {
                     url: String::new(),
                     profile,
-                    foreground: true
+                    foreground: true,
+                    container: None,
                 }
             ),
             Err(EngineError::UnknownWindow(window))
@@ -2861,6 +2958,7 @@ mod tests {
                     url: "https://a.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -2888,6 +2986,7 @@ mod tests {
                     url: "https://b.test/".into(),
                     profile,
                     foreground: false,
+                    container: None,
                 },
             )
             .unwrap();
@@ -2916,6 +3015,7 @@ mod tests {
                     url: "https://w.test/".into(),
                     profile: work,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -2997,6 +3097,7 @@ mod tests {
                     url: "https://v.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -3033,7 +3134,9 @@ mod tests {
         assert!(entry.opened);
         assert_eq!(engine.can_adopt_tab(window, tab), Ok(Adoption::Busy));
         assert_eq!(engine.discard(tab), Ok(false));
-        engine.exit_pip(tab).unwrap();
+        engine
+            .tab_command(tab, TabCommand::ExitPictureInPicture)
+            .unwrap();
         assert_eq!(engine.discard(tab), Ok(true));
         assert_eq!(engine.discard(tab), Ok(false));
         let drained = events.drain();
@@ -3116,6 +3219,7 @@ mod tests {
                     url: "https://a.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -3133,6 +3237,7 @@ mod tests {
                     url: "https://p.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -3186,6 +3291,7 @@ mod tests {
                     url: "https://c.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -3235,6 +3341,7 @@ mod tests {
                     url: "https://login.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -3265,6 +3372,7 @@ mod tests {
                     url: url.into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap()

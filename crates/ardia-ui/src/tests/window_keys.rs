@@ -354,6 +354,141 @@ fn close_tab_dismisses_command_bar_and_keeps_window_when_appropriate(cx: &mut Te
 }
 
 #[gpui::test]
+fn cmd_w_on_the_last_tab_of_a_private_window_leaves_it_empty_behind_the_command_bar(
+    cx: &mut TestAppContext,
+) {
+    let private = Browser::open_kind(cx, WindowKind::Incognito, |host| {
+        patch_setting(host, "newTabOpens", "commandBar");
+    });
+    let tab = private.active();
+    assert!(private.state().leaves_empty_window(&tab));
+    private.keys(cx, "cmd-w");
+    let s = private.state();
+    assert!(s.tab(tab.as_str()).is_none());
+    assert!(s.window(private.window.as_str()).is_some());
+
+    let private = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
+    let tab = private.active();
+    assert!(!private.state().leaves_empty_window(&tab));
+    private.keys(cx, "cmd-w");
+    assert!(private.state().window(private.window.as_str()).is_none());
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LastTabClose {
+    CommandW,
+    FileMenu,
+    CloseButton,
+    MiddleClick,
+}
+
+#[derive(Debug, PartialEq)]
+struct AfterLastTab {
+    tab_gone: bool,
+    window_kept: bool,
+    lands_on_new_tab: bool,
+}
+
+fn close_the_last_tab(
+    cx: &mut TestAppContext,
+    kind: WindowKind,
+    keeps: bool,
+    route: LastTabClose,
+) -> AfterLastTab {
+    let b = Browser::open_kind(cx, kind, |host| {
+        patch_setting(host, "newTabOpens", "page");
+        host.dispatch(Action::SetLastTabKeepsWindow { keeps });
+    });
+    let tab = b.active();
+    let press = |msg: crate::msg::Msg, cx: &mut TestAppContext| {
+        b.handle
+            .update(cx, |v, w, cx| v.handle(msg, w, cx))
+            .expect("open");
+        cx.run_until_parked();
+    };
+    match route {
+        LastTabClose::CommandW => b.keys(cx, "cmd-w"),
+        LastTabClose::FileMenu => run_command(&b, cx, "closeTab"),
+        LastTabClose::CloseButton => press(crate::msg::Msg::PressTabClose(tab.clone()), cx),
+        LastTabClose::MiddleClick => {
+            press(crate::msg::Msg::MiddlePressTab(tab.clone()), cx);
+            press(
+                crate::msg::Msg::MiddleReleaseTab {
+                    tab: tab.clone(),
+                    direct_close: true,
+                },
+                cx,
+            );
+        }
+    }
+    let s = b.state();
+    let window_kept = s.window(b.window.as_str()).is_some();
+    AfterLastTab {
+        tab_gone: s.tab(tab.as_str()).is_none(),
+        window_kept,
+        lands_on_new_tab: window_kept
+            && s.active_tab(b.window.as_str())
+                .is_some_and(|t| s.is_empty_card_tab(t)),
+    }
+}
+
+#[gpui::test]
+fn every_way_of_closing_the_last_tab_keeps_the_window_when_the_engine_says_never(
+    cx: &mut TestAppContext,
+) {
+    let kept = AfterLastTab {
+        tab_gone: true,
+        window_kept: true,
+        lands_on_new_tab: true,
+    };
+    for kind in [WindowKind::Main, WindowKind::Incognito] {
+        for route in [
+            LastTabClose::CommandW,
+            LastTabClose::FileMenu,
+            LastTabClose::CloseButton,
+            LastTabClose::MiddleClick,
+        ] {
+            assert_eq!(
+                close_the_last_tab(cx, kind, true, route),
+                kept,
+                "{kind:?} {route:?} with close-window-with-last-tab set to Never"
+            );
+        }
+        for route in [LastTabClose::CommandW, LastTabClose::FileMenu] {
+            assert!(
+                !close_the_last_tab(cx, kind, false, route).window_kept,
+                "{kind:?} {route:?} closes the window under the default policy"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn little_ardia_short_command_bar_result_opens_on_click(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let little = Little::open(cx);
+    let tab = little.tab();
+    let target = "https://little-target.test/";
+    little.keys(cx, "cmd-l");
+    little.typed(cx, target);
+    little.keys(cx, "pagedown pageup");
+    crate::sidebar::motion_clock::advance(CLICK_REACH);
+    cx.executor().advance_clock(CLICK_REACH);
+    little.handle.update(cx, |_, w, _| w.refresh()).unwrap();
+    cx.run_until_parked();
+    let mut visual = VisualTestContext::from_window(little.handle.into(), cx);
+    let list = visual.debug_bounds("command-suggestions-viewport").unwrap();
+    let row = visual.debug_bounds("suggestion-0").unwrap();
+    assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+    visual.simulate_click(row.center(), Modifiers::none());
+    visual.run_until_parked();
+    assert!(!little.panel_open(cx));
+    assert!(little.host.calls().into_iter().any(|call| matches!(
+        call, HostCall::Navigate { tab: dest, input, .. } if dest == tab && input == target
+    )));
+}
+
+#[gpui::test]
 fn little_ardia_command_bar_and_escape_behaviors(cx: &mut TestAppContext) {
     let l = Little::open(cx);
     l.keys(cx, "cmd-l");

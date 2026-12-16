@@ -1,6 +1,5 @@
 use std::io::Cursor;
 use std::sync::Arc;
-use std::time::Duration;
 
 use ardia_state::actions::ProfilePatch;
 use ardia_state::downloads::{Download, DownloadState};
@@ -16,11 +15,13 @@ use gpui::{
     Size, TestAppContext, VisualTestContext, WindowAppearance, WindowHandle, point, px, size,
 };
 
-use super::support::{Browser, tab_row_selector};
+use super::a11y_scenes_onboarding as onboarding_scenes;
+use super::support::{Browser, FRAME, tab_row_selector};
 use crate::host::{AppIconChoice, LoginItemState, UpdateChannel, UpdaterState};
 use crate::host_data::{SyncStatus, SyncedProfile};
 use crate::look::Look;
 use crate::mock::MockUiHost;
+use crate::onboarding::flow::QuestionId;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes as settings_panes;
 use crate::settings::rows::Pane;
@@ -29,7 +30,6 @@ use crate::{UiHost, bind_global_keybindings, open_settings_window};
 const NORMAL_TEXT_CONTRAST: f32 = 4.5;
 const LARGE_UI_CONTRAST: f32 = 3.0;
 const BOUNDS_TOLERANCE: f32 = 1.5;
-const FRAME: Duration = Duration::from_micros(16_667);
 
 const SATURATED_THEMES: [(&str, u32, &str); 10] = [
     ("bright-green-dark", 0x5BD982, "dark"),
@@ -219,7 +219,7 @@ fn check_hover_decode_budget(
     Ok(())
 }
 
-fn encoded_png(side: u32, r: u8, g: u8, b: u8) -> Arc<Image> {
+fn patterned_image(side: u32, r: u8, g: u8, b: u8) -> image::RgbaImage {
     let mut img = image::RgbaImage::new(side, side);
     for (x, y, pixel) in img.enumerate_pixels_mut() {
         let accent = ((x ^ y) & 0x1F) as u8;
@@ -230,6 +230,11 @@ fn encoded_png(side: u32, r: u8, g: u8, b: u8) -> Arc<Image> {
             255,
         ]);
     }
+    img
+}
+
+fn encoded_png(side: u32, r: u8, g: u8, b: u8) -> Arc<Image> {
+    let img = patterned_image(side, r, g, b);
     let mut bytes = Vec::new();
     img.write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
         .expect("png encodes");
@@ -758,8 +763,8 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                     let (fitting, _) =
                         crate::sidebar::header::nav_buttons_fitting(sidebar_w, true, false);
                     assert!(
-                        !fitting.is_empty(),
-                        "expected at least one Arc nav button at {sidebar_w}pt"
+                        fitting.contains(&crate::sidebar::header::HeaderButton::Reload),
+                        "expected Reload to remain visible at {sidebar_w}pt, got {fitting:?}"
                     );
                     for button in fitting {
                         let sel = match button {
@@ -1197,6 +1202,56 @@ fn the_app_icon_picker_says_so_when_the_desktop_keeps_its_own_window_icon(cx: &m
 }
 
 #[gpui::test]
+fn onboarding_app_icon_row_keeps_its_title_and_every_icon_inside_the_card(cx: &mut TestAppContext) {
+    let (host, handle) = onboarding_scenes::onboarding_window(cx);
+    let icons = stage_rich_app_icons(&host, 14);
+    onboarding_scenes::show_question(cx, handle, QuestionId::LookMore);
+    let _ = draw_and_measure_primitives(cx, handle.into());
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    let bounds = |visual: &mut VisualTestContext, selector: &str| {
+        visual
+            .update(|window, _| window.debug_bounds(selector))
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    };
+    let card = bounds(&mut visual, "onboarding-app-icon");
+    let title = bounds(&mut visual, "onboarding-app-icon:title");
+    let bar_title = bounds(&mut visual, "onboarding-bookmarks-bar:title");
+    let bar_choice = bounds(&mut visual, "onboarding-bookmarks-bar:0");
+    let mut violations = Vec::new();
+    if title.size.height > bar_title.size.height + px(BOUNDS_TOLERANCE) {
+        violations.push(format!(
+            "App icon title wraps: {:?} tall against one line of {:?}",
+            title.size, bar_title.size
+        ));
+    }
+    if let Err(err) = check_horizontal_containment("App icon title", title, card) {
+        violations.push(err);
+    }
+    for index in 0..icons.len() {
+        let label = format!("onboarding-app-icon:{index}");
+        let icon = bounds(&mut visual, &label);
+        if let Err(err) = check_horizontal_containment(&label, icon, card) {
+            violations.push(err);
+        }
+        if icon.top() < card.top() - px(BOUNDS_TOLERANCE)
+            || icon.bottom() > card.bottom() + px(BOUNDS_TOLERANCE)
+        {
+            violations.push(format!("{label}: {icon:?} spills out of the card {card:?}"));
+        }
+    }
+    let bar_title_middle = f32::from(bar_title.center().y);
+    let bar_choice_middle = f32::from(bar_choice.center().y);
+    if (bar_title_middle - bar_choice_middle).abs() > BOUNDS_TOLERANCE
+        || bar_choice.left() < bar_title.right()
+    {
+        violations.push(format!(
+            "Bookmarks bar title {bar_title:?} and choices {bar_choice:?} left one shared line"
+        ));
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[gpui::test]
 fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
     cx: &mut TestAppContext,
 ) {
@@ -1286,9 +1341,15 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
     let mut tabs = Vec::new();
     for i in 0..8 {
         let favicon_url = format!("https://site{i}.example/favicon.png");
-        browser
-            .host
-            .set_favicon_image(&favicon_url, encoded_png(64, (i * 29) as u8, 120, 200));
+        browser.host.set_favicon_image(
+            &favicon_url,
+            crate::primitives::favicon::favicon_from_rgba(patterned_image(
+                64,
+                (i * 29) as u8,
+                120,
+                200,
+            )),
+        );
         let tab = browser.new_tab(cx, &format!("https://site{i}.example/"));
         browser.act(
             cx,

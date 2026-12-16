@@ -1,9 +1,13 @@
+pub mod engine_offer;
 pub mod steps;
+
+pub use engine_offer::{OfferedEngine, offered_engine};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::{BrowserState, Interest, ProfileId, Topics};
 use ardia_theme::layout::lights;
 use gpui::{
@@ -19,6 +23,7 @@ use crate::host_data::{
 use crate::keybindings::{Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
+use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
     ButtonKind, Checkbox, MenuRow, PopUp, PushButton, popover, spinner,
 };
@@ -84,7 +89,7 @@ pub struct ImportWindowView {
     pub(crate) safari_cookies: bool,
     pub(crate) unlocking: bool,
     pub(crate) plan_source: Option<String>,
-    pub(crate) preferred: Option<String>,
+    pub(crate) preferred: Option<PreferredSource>,
     pub(crate) first_setup: bool,
     focus: FocusHandle,
     backdrop: BackdropDriver,
@@ -100,7 +105,7 @@ impl Focusable for ImportWindowView {
 
 impl ImportWindowView {
     pub fn new(host: Arc<dyn UiHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let state = host.store().snapshot();
+        let state = crate::store_link::utility_snapshot(host.store());
         crate::scale::sync(&state, cx);
         let look = Look::new(&state, "", window.appearance());
         let store = StoreLink::new(
@@ -160,7 +165,9 @@ impl ImportWindowView {
         })
         .detach();
         cx.observe_window_activation(window, |view, window, cx| {
-            if window.is_window_active() && view.waits_for_access() {
+            if window.is_window_active()
+                && (view.waits_for_access() || view.missing_source().is_some())
+            {
                 view.host
                     .import_command(crate::host::ImportCommand::RefreshBrowsers);
                 cx.notify();
@@ -175,26 +182,20 @@ impl ImportWindowView {
             if view.stage != Stage::Choosing {
                 return;
             }
-            view.preferred = take_preferred_source(cx);
-            let found = view.browsers.as_ref().and_then(|list| {
-                let wanted = view.preferred.as_ref()?;
-                list.iter().find(|b| &b.id == wanted).cloned()
-            });
-            if let Some(browser) = found {
-                view.preferred = None;
-                view.choose(&browser);
-            }
+            let Some(wanted) = take_preferred_source(cx) else {
+                return;
+            };
+            view.preferred = Some(wanted);
+            view.follow_request();
             cx.notify();
         })
         .detach();
         view.backdrop.aim(
             view.look.backdrop(crate::window::looks_active(window)),
             false,
-            Instant::now(),
+            motion_clock::now(),
         );
-        view.backdrop.apply(window, Instant::now());
-        view.backdrop
-            .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
+        view.backdrop.apply(window, motion_clock::now());
         window.focus(&view.focus, cx);
         view
     }
@@ -219,6 +220,14 @@ impl ImportWindowView {
         self.done_ready
     }
 
+    pub fn missing_source(&self) -> Option<&str> {
+        if self.stage != Stage::Choosing {
+            return None;
+        }
+        self.browsers.as_ref()?;
+        self.preferred.as_ref().map(|wanted| wanted.name.as_str())
+    }
+
     pub fn chosen(&self) -> Option<&ImportBrowser> {
         let id = self.source.as_ref()?;
         self.browsers
@@ -240,26 +249,34 @@ impl ImportWindowView {
             self.choose(&updated);
             self.stage = Stage::Choosing;
         }
-        let preferred = self.browsers.as_ref().and_then(|list| {
-            let wanted = self.preferred.take()?;
-            list.iter().find(|b| b.id == wanted).cloned()
-        });
-        if let Some(browser) = preferred {
-            self.choose(&browser);
-            return;
-        }
+        self.follow_request();
         if self.chosen().is_none()
             && let Some(first) = self
                 .browsers
-                .as_ref()
-                .and_then(|list| {
-                    list.iter()
-                        .find(|b| b.id != SAFARI && !b.needs_full_disk_access)
-                        .or(list.first())
-                })
+                .as_deref()
+                .and_then(|list| starting_source(list, self.preferred.as_ref()))
                 .cloned()
         {
             self.choose(&first);
+        }
+    }
+
+    fn follow_request(&mut self) {
+        if self.stage != Stage::Choosing {
+            return;
+        }
+        let Some(list) = self.browsers.as_deref() else {
+            return;
+        };
+        let Some(wanted) = self.preferred.as_ref() else {
+            return;
+        };
+        match starting_source(list, Some(wanted)).cloned() {
+            Some(browser) => {
+                self.preferred = None;
+                self.choose(&browser);
+            }
+            None => self.source = None,
         }
     }
 
@@ -331,23 +348,34 @@ impl ImportWindowView {
             return;
         };
         let after_run = *after_run;
+        let answered = self.progress.take().and_then(|progress| {
+            let notice = progress.search_engine.filter(|n| !n.offered)?;
+            Some((progress.run, notice))
+        });
         self.progress = self
             .host
             .import_progress()
             .filter(|progress| Some(progress.run) != after_run);
+        if let Some((run, notice)) = answered
+            && let Some(progress) = self.progress.as_mut()
+            && progress.run == run
+            && progress.search_engine.as_ref().is_some_and(|n| n.offered)
+        {
+            progress.search_engine = Some(notice);
+        }
     }
 
     fn sync(&mut self, _: Topics, window: &mut Window, cx: &mut Context<Self>) {
-        self.state = self.host.store().snapshot();
+        self.state = crate::store_link::utility_snapshot(self.host.store());
         crate::scale::sync(&self.state, cx);
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.backdrop.aim(
                 self.look.backdrop(crate::window::looks_active(window)),
                 false,
-                Instant::now(),
+                motion_clock::now(),
             );
         }
-        self.backdrop.apply(window, Instant::now());
+        self.backdrop.apply(window, motion_clock::now());
         if self
             .target
             .as_ref()
@@ -413,11 +441,12 @@ impl ImportWindowView {
 
     fn start(&mut self, mut plan: ImportPlan) {
         plan.first_setup = self.first_setup;
+        self.preferred = None;
         self.plan_source = Some(plan.source_id.clone());
         let after_run = self.host.import_progress().map(|progress| progress.run);
         self.stage = Stage::Started {
             source: plan.source_name.clone(),
-            at: Instant::now(),
+            at: motion_clock::now(),
             after_run,
         };
         self.target_menu = false;
@@ -683,6 +712,7 @@ impl ImportWindowView {
                             .and_then(|list| list.iter().find(|b| b.id == id))
                             .cloned();
                         if let Some(browser) = found {
+                            self.preferred = None;
                             self.choose(&browser);
                         }
                     } else if let Some(path) = other.strip_prefix("import:safariFile:") {
@@ -704,7 +734,6 @@ impl ImportWindowView {
     }
 
     fn use_offered_engine(&mut self, cx: &mut Context<Self>) {
-        use crate::host_data::EngineChoice;
         let Some(progress) = self.progress.as_mut() else {
             return;
         };
@@ -712,53 +741,26 @@ impl ImportWindowView {
             return;
         };
         let settings = self.host.store().snapshot().settings.clone();
-        if settings
-            .extension_search_engines
-            .iter()
-            .any(|e| e.is_default)
-        {
-            return;
-        }
-        let mut actions = Vec::new();
-        let id = match &notice.choice {
-            EngineChoice::Known(id) => ardia_state::omnibox::engines::all_engines(
-                &settings.custom_search_engines,
-                &settings.extension_search_engines,
-                &settings.custom_search_url,
-            )
-            .iter()
-            .any(|e| &e.id == id)
-            .then(|| id.clone()),
-            EngineChoice::Custom { name, keyword, url } => {
-                let existing = settings
-                    .custom_search_engines
-                    .iter()
-                    .find(|e| &e.url == url)
-                    .map(|e| e.id.clone());
-                existing.or_else(|| {
-                    let patch = crate::settings::subpages::engine_patch_for(
-                        &settings, None, name, keyword, url,
-                    )
-                    .ok()?;
-                    let made = patch
-                        .get("customSearchEngines")
-                        .and_then(|list| list.as_array())
-                        .and_then(|list| list.last())
-                        .and_then(|e| e.get("id"))
-                        .and_then(|id| id.as_str())
-                        .map(str::to_owned);
-                    actions.push(ardia_state::Action::UpdateSettings {
-                        patch,
-                        from_sync: false,
-                    });
-                    made
-                })
+        notice.offered = false;
+        let offered = match offered_engine(&settings, &notice.choice) {
+            Ok(offered) => offered,
+            Err(reason) => {
+                notice.failure = Some(reason);
+                let _ =
+                    Msg::Count("import_search_engine_offers_failed").deliver(&*self.host, None, cx);
+                return;
             }
         };
-        let Some(id) = id else {
-            return;
-        };
-        notice.offered = false;
+        let mut actions: Vec<_> = offered
+            .added
+            .into_iter()
+            .map(|patch| ardia_state::Action::UpdateSettings {
+                patch,
+                from_sync: false,
+            })
+            .collect();
+        let id = offered.id;
+        let renamed = offered.renamed;
         if settings.search_engine == id {
             return;
         }
@@ -766,8 +768,12 @@ impl ImportWindowView {
             patch: ardia_state::settings::SettingsPatch::new().set("searchEngine", id.clone()),
             from_sync: false,
         });
-        notice.choice = EngineChoice::Known(id);
+        notice.choice = crate::host_data::EngineChoice::Known(id);
         let _ = Msg::Count("import_search_engine_offers_taken").deliver(&*self.host, None, cx);
+        if renamed {
+            let _ =
+                Msg::Count("import_search_engine_offers_renamed").deliver(&*self.host, None, cx);
+        }
         let _ = Msg::Stores(actions).deliver(&*self.host, None, cx);
     }
 
@@ -814,18 +820,73 @@ pub struct FirstSetupOpen(pub bool);
 
 impl gpui::Global for FirstSetupOpen {}
 
-pub struct PreferredSource(pub String);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreferredSource {
+    pub id: String,
+    pub name: String,
+}
 
 impl gpui::Global for PreferredSource {}
 
-pub fn request_source(browser_id: &str, cx: &mut App) {
-    cx.set_global(PreferredSource(browser_id.to_owned()));
+pub fn request_source(browser_id: &str, name: &str, cx: &mut App) {
+    cx.set_global(PreferredSource {
+        id: browser_id.to_owned(),
+        name: name.to_owned(),
+    });
 }
 
-fn take_preferred_source(cx: &mut App) -> Option<String> {
-    let id = cx.try_global::<PreferredSource>().map(|p| p.0.clone())?;
+fn take_preferred_source(cx: &mut App) -> Option<PreferredSource> {
+    let wanted = cx.try_global::<PreferredSource>().cloned()?;
     cx.remove_global::<PreferredSource>();
-    Some(id)
+    Some(wanted)
+}
+
+pub fn starting_source<'a>(
+    list: &'a [ImportBrowser],
+    requested: Option<&PreferredSource>,
+) -> Option<&'a ImportBrowser> {
+    match requested {
+        Some(wanted) => list.iter().find(|b| b.id == wanted.id),
+        None => list
+            .iter()
+            .find(|b| b.id != SAFARI && !b.needs_full_disk_access)
+            .or(list.first()),
+    }
+}
+
+pub fn missing_note(name: &str) -> String {
+    crate::i18n::tf(
+        "{name} has no data to import yet: open it once, or pick another browser.",
+        &[("name", name)],
+    )
+}
+
+fn missing_notice(name: &str, p: &crate::look::Palette) -> gpui::AnyElement {
+    let note = missing_note(name);
+    div()
+        .id("import-missing-source")
+        .a11y_raw(Role::Status, note.clone())
+        .debug_selector(|| "import-missing-source".to_owned())
+        .mb(px(space::L))
+        .px(px(space::L))
+        .py(px(space::M))
+        .rounded(px(radius::panel()))
+        .border(px(1.))
+        .border_color(p.group_stroke)
+        .bg(p.group_box)
+        .flex()
+        .items_center()
+        .gap(px(space::M))
+        .child(icon(Icon::Info, 16., p.text_secondary))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(TypeSize::Body.points()))
+                .text_color(p.text_secondary)
+                .child(SharedString::from(note)),
+        )
+        .into_any_element()
 }
 
 pub fn kind_title(browser: &ImportBrowser, kind: &str) -> &'static str {
@@ -913,13 +974,7 @@ fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyEle
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(match view.host.browser_icon(&browser.id, 32.) {
-                    Some(image) => gpui::img(image)
-                        .size(px(32.))
-                        .object_fit(gpui::ObjectFit::Contain)
-                        .into_any_element(),
-                    None => icon(Icon::Globe, 22., p.icon).into_any_element(),
-                }),
+                .child(steps::app_icon(view, &browser.id, 32.)),
         )
         .child(
             div()
@@ -958,6 +1013,9 @@ fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {
             false,
             &p,
         ))
+        .when_some(view.missing_source(), |this, name| {
+            this.child(missing_notice(name, &p))
+        })
         .child(if browsers.is_empty() {
             div()
                 .mt(px(space::XXL))
@@ -1580,7 +1638,7 @@ fn progress_body(
                 .mb(px(space::L))
                 .text_size(px(TypeSize::Small.points()))
                 .text_color(p.text_secondary)
-                .child(crate::i18n::t("Hold on while we fetch your data...")),
+                .child(crate::i18n::t("Hold on while we fetch your data…")),
         )
         .child(
             div()
@@ -1599,7 +1657,13 @@ pub fn engine_line(progress: &ImportProgress) -> Option<String> {
     } else {
         progress.source.as_str()
     };
-    Some(if notice.offered {
+    Some(if let Some(reason) = &notice.failure {
+        format!(
+            "{} couldn't switch to {}. {reason} Check Settings › Profiles.",
+            steps::APP,
+            notice.name
+        )
+    } else if notice.offered {
         format!(
             "{from} searches with {}. {} kept the search engine you chose.",
             notice.name,
@@ -1799,7 +1863,9 @@ fn footer_button(
 
 impl Render for ImportWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.backdrop.apply(window, Instant::now());
+        self.backdrop
+            .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
+        self.backdrop.apply(window, motion_clock::now());
         let p = self.look.p;
         let done = self
             .progress
@@ -1873,7 +1939,7 @@ impl Render for ImportWindowView {
                 footer_button(
                     "import-unlock",
                     if self.unlocking {
-                        "Waiting for password..."
+                        "Waiting for password…"
                     } else {
                         "Continue"
                     },
@@ -2059,6 +2125,7 @@ mod tests {
         progress.search_engine = Some(crate::host_data::EngineNotice {
             name: "DuckDuckGo".into(),
             offered: false,
+            failure: None,
             choice: crate::host_data::EngineChoice::Known("duckduckgo".into()),
         });
         assert_eq!(
@@ -2075,6 +2142,88 @@ mod tests {
             Some("Arc searches with DuckDuckGo. Ardia kept the search engine you chose.")
         );
         assert_eq!(kind_look("autofill").0, "Addresses and cards");
+    }
+
+    fn settings_with_taken_shortcuts() -> ardia_state::settings::Settings {
+        use ardia_state::omnibox::engines::CustomSearchEngine;
+        use ardia_state::omnibox::site_search::CustomSiteSearch;
+        let mut settings = ardia_state::settings::Settings::default();
+        settings.custom_site_searches.push(CustomSiteSearch {
+            id: "site-1".into(),
+            name: "Foo".into(),
+            keyword: "www.foo.example".into(),
+            url: "https://www.foo.example/search?q=%s".into(),
+            brand_color: None,
+        });
+        for (id, keyword) in [("engine-1", "bar.example"), ("engine-2", "bar.example-2")] {
+            settings.custom_search_engines.push(CustomSearchEngine {
+                id: id.into(),
+                name: "Bar".into(),
+                keyword: keyword.into(),
+                url: format!("https://{keyword}/?q=%s"),
+                brand_color: None,
+            });
+        }
+        settings
+    }
+
+    fn take_offer(name: &str, keyword: &str, url: &str) -> Option<(OfferedEngine, String)> {
+        let mut settings = settings_with_taken_shortcuts();
+        let offered = offered_engine(
+            &settings,
+            &crate::host_data::EngineChoice::Custom {
+                name: name.into(),
+                keyword: keyword.into(),
+                url: url.into(),
+            },
+        )
+        .ok()?;
+        let mut meta = ardia_state::settings::SettingsMeta::default();
+        if let Some(patch) = offered.added.as_ref() {
+            settings.apply(&mut meta, patch, false, false);
+        }
+        let added = settings
+            .custom_search_engines
+            .iter()
+            .find(|e| e.id == offered.id)?
+            .keyword
+            .clone();
+        Some((offered, added))
+    }
+
+    #[test]
+    fn an_offer_whose_shortcut_matches_a_site_search_after_www_takes_a_free_shortcut() {
+        let (offered, keyword) =
+            take_offer("Foo", "foo.example", "https://foo.example/?q=%s").unwrap();
+        assert_eq!(keyword, "foo.example-2");
+        assert!(offered.renamed);
+    }
+
+    #[test]
+    fn an_offer_whose_shortcut_another_engine_took_takes_a_free_shortcut() {
+        let (offered, keyword) =
+            take_offer("Bar", "bar.example", "https://search.bar.example/?q=%s").unwrap();
+        assert_eq!(keyword, "bar.example-3");
+        assert!(offered.renamed);
+        let (offered, keyword) = take_offer("Baz", "baz", "https://baz.example/?q=%s").unwrap();
+        assert_eq!(keyword, "baz");
+        assert!(!offered.renamed);
+    }
+
+    #[test]
+    fn an_extension_taking_over_search_blocks_an_existing_offer() {
+        let settings = ardia_state::settings::Settings::from_value(Some(&serde_json::json!({
+            "extensionSearchEngines": [{
+                "profile": "p", "extensionId": "ext", "extensionName": "Search",
+                "name": "Search", "keyword": "s", "url": "https://search.example/?q=%s",
+                "isDefault": true
+            }]
+        })));
+        let choice = crate::host_data::EngineChoice::Known("duckduckgo".into());
+        assert_eq!(
+            offered_engine(&settings, &choice).unwrap_err(),
+            "An extension controls search."
+        );
     }
 
     #[test]

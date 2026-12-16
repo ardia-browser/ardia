@@ -5,6 +5,7 @@ use ardia_state::{Action, ProfileId};
 use gpui::{TestAppContext, WindowHandle};
 use serde_json::json;
 
+use super::support::send_and_park as send;
 use crate::host::{UiHost, UtilityWindowKind};
 use crate::host_data::ExtensionItem;
 use crate::live::feed;
@@ -15,7 +16,7 @@ use crate::popovers::context_menu::{MenuEntry, MenuItem};
 use crate::popovers::extension_menus::{extension_entries, overflow_entries};
 use crate::popovers::toast::{ENGINE_VIDEO_SETTINGS_ACTION, open_settings_action};
 use crate::settings::data::SettingsQuery;
-use crate::settings::destination::EXTENSIONS_ROW;
+use crate::settings::destination::{ADDRESS_BAR_ACTION_ROW, EXTENSIONS_ROW};
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
 use crate::settings::{SettingsDestination, SettingsWindowView};
@@ -24,14 +25,6 @@ use crate::site::SitePanel;
 use crate::tests::support::Browser;
 use crate::window::chrome::Chrome;
 use crate::{OpenWindowTarget, open_browser_window, open_settings_window};
-
-fn send(browser: &Browser, cx: &mut TestAppContext, msg: Msg) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.handle(msg, window, cx))
-        .expect("open");
-    cx.run_until_parked();
-}
 
 fn open_settings_for(
     host: &Arc<MockUiHost>,
@@ -109,9 +102,7 @@ fn clicking_site_settings_in_site_controls_opens_that_sites_page_on_its_profile(
         json!({"location": {"value": "ask", "isDefault": true}}),
     );
     send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-settings").is_some());
-    browser.click(cx, "site-settings");
+    browser.pick_from_menu(cx, "site-more", Some("site-settings"));
     assert!(
         browser
             .host
@@ -143,8 +134,7 @@ fn clicking_site_settings_in_site_controls_opens_that_sites_page_on_its_profile(
         json!({"camera": {"value": "ask", "isDefault": true}}),
     );
     send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    browser.click(cx, "site-settings");
+    browser.pick_from_menu(cx, "site-more", Some("site-settings"));
     cx.run_until_parked();
     assert_eq!(
         settings
@@ -212,8 +202,7 @@ fn clicking_site_settings_from_incognito_opens_the_original_profiles_site_page(
         .clone();
     incognito.host.set_site_panel(tab, SitePanel::default());
     send(&incognito, cx, Msg::TogglePopover(Popover::SiteControls));
-    incognito.click(cx, "site-more");
-    incognito.click(cx, "site-settings");
+    incognito.pick_from_menu(cx, "site-more", Some("site-settings"));
     let settings = open_settings_for(&incognito.host, cx);
     assert_eq!(shown_profile(cx, settings), Some(work));
     assert_eq!(
@@ -253,6 +242,33 @@ fn clicking_manage_extensions_in_site_controls_reveals_that_profiles_extensions(
 }
 
 #[gpui::test]
+fn clicking_the_pencil_in_site_controls_reveals_the_address_bar_action_row(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://docs.example/guide");
+    browser.host.set_site_panel(tab, SitePanel::default());
+    send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
+    assert!(browser.bounds(cx, "site-customize-address-bar").is_some());
+    browser.click(cx, "site-customize-address-bar");
+    let settings = open_settings_for(&browser.host, cx);
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::Appearance
+    );
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        None
+    );
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.flashed()).expect("open"),
+        Some(ADDRESS_BAR_ACTION_ROW)
+    );
+}
+
+#[gpui::test]
 fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
     cx: &mut TestAppContext,
 ) {
@@ -272,8 +288,9 @@ fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
             let state = browser.state();
             let window = state.window(browser.window.as_str()).expect("window");
             let layout = view.layout.as_ref().expect("layout");
-            let sections = crate::sidebar::model::Sections::default();
+            let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
             let c = Chrome {
+                drag_source: Default::default(),
                 state: &state,
                 window,
                 active: None,
@@ -327,6 +344,66 @@ fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
     assert_eq!(
         settings.read_with(cx, |v, _| v.flashed()).expect("open"),
         Some(EXTENSIONS_ROW)
+    );
+}
+
+#[gpui::test]
+fn bundled_content_blocker_options_open_ardia_filter_lists_not_its_dashboard(
+    cx: &mut TestAppContext,
+) {
+    let (browser, _) = second_profile_browser(cx);
+    let blocker = crate::settings::destination::BUNDLED_CONTENT_BLOCKER_ID;
+    browser.host.set_extensions(vec![ExtensionItem {
+        id: blocker.into(),
+        name: "uBlock Origin".into(),
+        enabled: true,
+        options_url: Some(format!("chrome-extension://{blocker}/dashboard.html")),
+        ..ExtensionItem::default()
+    }]);
+    browser.redraw(cx);
+    let settings = open_settings_for(&browser.host, cx);
+    let tabs_before = browser.state().tabs.len();
+    let options_msgs = browser
+        .handle
+        .read_with(cx, |view, _| {
+            let state = browser.state();
+            let window = state.window(browser.window.as_str()).expect("window");
+            let layout = view.layout.as_ref().expect("layout");
+            let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
+            let c = Chrome {
+                drag_source: Default::default(),
+                state: &state,
+                window,
+                active: None,
+                look: &view.look,
+                p: &view.look.p,
+                layout,
+                emit: &view.emit,
+                host: &view.host,
+                ui: &view.ui,
+                rename_input: &view.rename_input,
+                sections: &sections,
+                toast_focus: None,
+            };
+            find_menu_item(&extension_entries(&c, blocker), "options")
+                .msgs
+                .clone()
+        })
+        .expect("open");
+    for msg in options_msgs {
+        send(&browser, cx, msg);
+    }
+    cx.run_until_parked();
+    assert_eq!(browser.state().tabs.len(), tabs_before);
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::General
+    );
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        Some(Detail::FilterLists)
     );
 }
 

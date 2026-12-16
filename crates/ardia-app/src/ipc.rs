@@ -101,7 +101,12 @@ impl AppCoordinator {
             "windows" => self.control_windows(params),
             "commands" => match crate::control_methods::params_problem("commands", params, &[]) {
                 Some(problem) => Err(problem),
-                None => Ok(crate::control_tabs::commands_listing()),
+                None => Ok(crate::control_tabs::commands_listing_with(
+                    &self
+                        .plugins_v3()
+                        .map(|manager| manager.declared_commands())
+                        .unwrap_or_default(),
+                )),
             },
             "workspace" => self.control_workspace(params),
             "apply" => self.control_apply(params),
@@ -125,11 +130,7 @@ impl AppCoordinator {
                     .map_err(|problem| ControlError::new("bad_request", problem))?;
                 let state = self.store().snapshot();
                 let window = match text(params, "window") {
-                    Some(
-                        special @ (crate::synthetic_input::SETTINGS_WINDOW
-                        | crate::synthetic_input::ONBOARDING_WINDOW
-                        | crate::synthetic_input::RECORDING_PILL_WINDOW),
-                    ) => WindowId::new(special),
+                    Some(id) if crate::shell::INPUT_WINDOWS.contains(&id) => WindowId::new(id),
                     Some(id) => state
                         .window(id)
                         .map(|w| w.id.clone())
@@ -298,7 +299,7 @@ impl AppCoordinator {
                     last_closes_window: false,
                 })
                 .map_err(|e| ControlError::new("failed", e.to_string()))?;
-                if self.bridge.lock().closing_rows.contains(&tab) {
+                if self.bridge.lock().runtime(&tab).closing {
                     return Ok(json!({ "tab": tab.as_str(), "closed": false, "asking": true }));
                 }
                 Ok(json!({ "closed": tab.as_str() }))
@@ -353,10 +354,6 @@ impl AppCoordinator {
             ));
         }
         Ok(json!({ "opened": opened }))
-    }
-
-    pub fn cap_control_waits(&self, cap: std::time::Duration) {
-        self.bridge.lock().control_wait_cap = Some(cap);
     }
 
     pub(crate) fn control_wait(&self, wait: std::time::Duration) -> std::time::Duration {
@@ -537,7 +534,7 @@ impl AppCoordinator {
             "activeTab": active,
         });
         if crate::synthetic_input::enabled() {
-            status["mouseGesture"] = crate::mouse_gestures::test_report();
+            crate::synthetic_input::add_status(&mut status);
         }
         status
     }
@@ -1588,13 +1585,22 @@ pub mod socket {
 
         fn answer(&self, request: u64, line: &[u8], peer: Option<&UnixStream>) -> bool {
             let _counting = crate::counted::carried().enter();
-            let peer_left = || peer.is_some_and(crate::control_doorbell::peer_left);
+            let peer_state = || match peer {
+                Some(stream) if crate::control_doorbell::peer_left(stream) => {
+                    if crate::control_doorbell::peer_hung_up(stream) {
+                        super::wire::Peer::Gone
+                    } else {
+                        super::wire::Peer::DoneWriting
+                    }
+                }
+                _ => super::wire::Peer::Here,
+            };
             let answer = answer_wire_line_with(
                 self.connection,
                 request,
                 line,
                 &self.coordinator,
-                Some(&peer_left),
+                Some(&peer_state),
             );
             if !self.live()
                 || !crate::control_events::write_permitted(&self.writer, &*self.permit, &answer)
@@ -1884,6 +1890,7 @@ pub mod socket {
             assert!(rest.len() < 4 << 20);
         }
 
+        #[cfg(target_os = "macos")]
         fn add_acl(path: &Path, entry: &str) {
             let added = std::process::Command::new("/bin/chmod")
                 .arg("+a")
@@ -2034,9 +2041,17 @@ pub mod socket {
             let held = take_lock(&socket).expect("initial holder");
             app.configure_control_socket(folder, Some(socket.clone()));
             assert!(!app.control_socket_healthy());
+            let note = app
+                .program_control_note()
+                .expect("explain the unavailable socket");
+            assert!(
+                note.contains("Another Ardia is serving this data folder"),
+                "{note}"
+            );
             drop(held);
             app.sync_control_server();
             assert!(app.control_socket_healthy());
+            assert_eq!(app.program_control_note(), None);
             assert!(UnixStream::connect(&socket).is_ok());
             std::fs::remove_file(&socket).expect("simulate socket lost during sleep");
             assert!(!app.control_socket_healthy());
@@ -2219,6 +2234,21 @@ pub mod socket {
                 assert!(std::time::Instant::now() < deadline, "timed out: {what}");
                 std::thread::sleep(Duration::from_millis(5));
             }
+        }
+
+        #[test]
+        fn control_socket_disabled_at_launch_explains_how_to_enable_it() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let dir = tempfile::tempdir().unwrap();
+            let folder = private_folder(&dir, "data");
+            let app = control_app(&folder, "ipc-disabled");
+            app.configure_control_socket(folder.clone(), None);
+            let note = app.program_control_note().expect("explain disabled IPC");
+            assert!(note.contains("--no-ipc"), "{note}");
+            app.configure_control_socket(folder.clone(), Some(folder.join("ArdiaControl.sock")));
+            assert!(app.control_socket_healthy());
+            assert_eq!(app.program_control_note(), None);
+            app.stop_control_socket();
         }
 
         #[test]

@@ -316,6 +316,7 @@ fn row_close_button_and_double_click_rename(cx: &mut TestAppContext) {
     b.settle_rows(cx);
     let row = b.row(cx, &tab);
     let mut v = b.visual(cx);
+    v.simulate_click(row.center(), Modifiers::none());
     v.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position: row.center(),
@@ -328,7 +329,7 @@ fn row_close_button_and_double_click_rename(cx: &mut TestAppContext) {
     let _ = b.handle.update(cx, |_, w, _| w.remove_window());
     cx.run_until_parked();
 
-    let (b, [tab]) = H::open_tabs(cx, ["https://example.org/"]);
+    let (b, [tab, next]) = H::open_tabs(cx, ["https://example.org/", "https://example.net/"]);
     b.settle_rows(cx);
     let row = b.row(cx, &tab);
     let before = b.tab_count();
@@ -338,6 +339,18 @@ fn row_close_button_and_double_click_rename(cx: &mut TestAppContext) {
     v.simulate_click(close, Modifiers::none());
     v.run_until_parked();
     assert_eq!(b.tab_count(), before - 1);
+    b.settle_rows(cx);
+    let row = b.row(cx, &next);
+    let mut v = b.visual(cx);
+    v.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: row.center(),
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    v.run_until_parked();
+    assert!(v.debug_bounds("rename-input").is_none());
 }
 
 #[gpui::test]
@@ -356,8 +369,26 @@ fn the_hover_card_waits_for_the_pointer_to_rest(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_hover_card_wears_the_sidebar_backdrop(cx: &mut TestAppContext) {
+    let (b, [tab]) = H::open_tabs(cx, ["https://example.org/"]);
+    let row = b.row(cx, &tab);
+    let mut v = b.visual(cx);
+    hover_wait(&mut v, row.center(), 2., 500);
+    advance(&mut v, 400);
+    advance(&mut v, ardia_theme::motion::HOVER_CARD_FADE_MS + 40);
+    let card = v.debug_bounds("tab-hover-card").expect("card");
+    let backdrop = v
+        .debug_bounds("hover-card-backdrop")
+        .expect("sidebar backdrop");
+    assert_eq!(backdrop, card);
+    assert!(v.debug_bounds("hover-card-pin").is_some());
+}
+
+#[gpui::test]
 fn row_drag_cancels_with_escape_or_reorders_on_release(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
     let (b, [a, mid, c]) = H::open_hosts(cx, ["a", "b", "c"]);
+    b.settle_rows(cx);
     let (from, onto) = (b.row(cx, &a), b.row(cx, &c));
     let target = onto.center() + point(px(0.), px(8.));
     let mut v = b.visual(cx);
@@ -372,6 +403,7 @@ fn row_drag_cancels_with_escape_or_reorders_on_release(cx: &mut TestAppContext) 
     let ord = b.order();
     assert_before(&ord, &[(&a, &mid), (&a, &c)]);
 
+    b.settle_rows(cx);
     b.drag(cx, from.center(), target, 2);
     let ord = b.order();
     assert_before(&ord, &[(&mid, &a), (&c, &a)]);
@@ -402,6 +434,59 @@ fn tile_letters_save_cleaned_from_sidebar_and_top_strip(cx: &mut TestAppContext)
             Some("GH")
         );
         assert!(!b.shown(cx, "tile-letters"));
+    }
+}
+
+#[gpui::test]
+fn retired_image_evicts_only_its_tile_and_keeps_panes_and_parts(cx: &mut TestAppContext) {
+    use gpui::{AppContext, Styled};
+
+    for horizontal in [false, true] {
+        let (b, _) = H::open_hosts(cx, ["first", "second", "third"]);
+        if horizontal {
+            b.keys(cx, "shift-cmd-s");
+            assert!(b.shown(cx, "tab-strip"));
+        }
+        b.settle_rows(cx);
+        let raster = || RenderImage::new([image::Frame::new(image::RgbaImage::new(2, 2))]);
+        let image = Arc::new(raster());
+        let mut probe = raster();
+        probe.id = image.id;
+        b.visual(cx).draw(
+            Point::default(),
+            gpui::size(px(16.), px(16.)).map(gpui::AvailableSpace::Definite),
+            |_, _| gpui::img(Arc::clone(&image)).size(px(16.)),
+        );
+        let root = b.handle.entity(cx).unwrap();
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(b.handle.into(), |_, window, cx| {
+                window.invalidate_view_cache(root.entity_id());
+                window.draw(cx).clear(cx);
+                (
+                    root.read(cx).pane_render_counts(cx),
+                    window.scene_snapshot_epoch(),
+                    window.has_image_atlas_entry(&probe),
+                )
+            })
+            .unwrap()
+        };
+        for _ in 0..4 {
+            draw(cx);
+        }
+        let (warm, epoch, present) = draw(cx);
+        assert!(present);
+        assert!(warm[1].0 > 0);
+        if horizontal {
+            assert!(warm[2].0 > 0);
+        } else {
+            assert!(warm[0].0 > 0 && warm[0].1 > 0);
+        }
+        drop(image);
+        let (evicting, changed, present) = draw(cx);
+        assert!(!present);
+        assert_ne!(epoch, changed);
+        assert_eq!(warm, evicting);
+        assert_eq!(draw(cx).0, warm);
     }
 }
 
@@ -789,6 +874,7 @@ fn strip_hover_card_follows_setting_timing_switching_and_press(cx: &mut TestAppC
     assert!(v.debug_bounds("strip-hover-card").is_none());
     advance(&mut v, 100);
     let card = v.debug_bounds("strip-hover-card").expect("card");
+    assert_eq!(v.debug_bounds("hover-card-backdrop"), Some(card));
     assert_eq!(
         (card.origin.x, card.origin.y, card.size.width),
         (

@@ -56,10 +56,14 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   one the user added in Settings).
 - `interfaceScale` (0.8 to 1.5 in steps of 0.05, default 1; this Mac only, not synced) is Settings › Appearance ›
   Interface size: it scales the whole app's UI, not web pages, and applies live.
-- `sidebarTextSize` (`default`, `large`, `larger`; this Mac only, not synced) and `sidebarTextContrast` (`auto`
-  follows macOS Increase Contrast, `standard`, `high`) are Settings › Appearance › Sidebar Text. Large and Larger
-  scale the sidebar's text (13 pt titles to 15 and 17), favicons and row metrics, a theme's `metrics` included; the
-  rest of the app keeps its sizes.
+- `sidebarTextSize` (`default`, `large`, `larger`, or a whole number of points from 11 to 20; this Mac only, not
+  synced) and `sidebarTextContrast` (`auto` follows macOS Increase Contrast, `standard`, `high`) are Settings ›
+  Appearance › Size and text. Default is 13 pt titles, Large 15 and Larger 17; any other size from 11 to 20 pt is a
+  custom size. A size that matches a preset is saved by its name (`17` saves as `larger`), so older builds and configs
+  keep reading it; anything else (`10`, `21`, `14.5`, `"huge"`, `null`) is refused and leaves the size as it was. The
+  size scales the sidebar's text, favicons and row metrics, a theme's `metrics` included; the rest of the app keeps
+  its sizes. Settings has a slider (Left, Right, Up, Down, Home and End step it once it has keyboard focus), a menu
+  of every size, and a reset button.
 - `shortcuts` maps a command id from the command catalog to one shortcut, written `cmd+shift+t` (modifiers
   `cmd`/`command`, `opt`/`option`/`alt`, `ctrl`/`control`, `shift`, `fn`, then one key: a character, `f1`–`f20`,
   `space`, `tab`, `return`, `escape`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`,
@@ -73,9 +77,17 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   `["mouse:5"]`, optionally followed by `"control"`, `"option"`, `"shift"`, `"command"`. It sits beside the command's
   key shortcut (setting one never takes the other), runs only on the Mac for now, and is what Settings › Shortcuts
   records when you press the middle or a side button over a shortcut field.
+- `dragWindowFromAnySite` (`false`) lets a drag on a blank part of the top 54 pt of any http or https page move the
+  window on the Mac, whatever the page frame is. Off, that works only on borderless pages and plain layout elements.
+  Links, buttons, text, images and anything the page drags or listens to for the mouse keep the press.
+- `slidingTabHighlight` (`false`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
+  tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
   (← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← Previous Tab, ↑→ Next Tab). A
   right-click that doesn't draw still opens the page's menu, on release.
+- `middleClickAutoscroll` (`false`) turns on Chromium's middle-click autoscroll on the Mac, as Chrome has on Windows
+  and Linux: press the middle button on a page, then move the pointer to scroll. The engine reads it only at launch,
+  so a change takes effect after Ardia quits and reopens.
 - `launchActions` is a list of up to 20 Ardia command ids (`"newTab"`, or `"selectTab:2"` for a variant) that the app
   runs itself, once per launch, after the session is restored and the first window is up, in the focused window: no
   CLI control and no LaunchAgent needed. `"launchActions": ["newTab"]` keeps your tabs and lands on a new tab.
@@ -92,6 +104,16 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   when macOS is set to show scroll bars Always)
   and `bookmarksImportDismissed` have no row in Settings. They keep a choice made in 0.2.46, whose Settings had
   them (the last as `hideBookmarksBarImport`); this file is the way to change them now.
+- `addressBarAction` (`"copyLink"` by default, or `"bookmark"`, `"share"`, `"findOnPage"`) is Settings ›
+  Appearance › Toolbar › Address bar quick action. It sets what the button at the end of the address bar does.
+  In Site Controls, Customize address bar shows the current choice and opens this setting.
+  `bookmark` falls back to Copy Link when `showBookmarks` is false; `share` and `findOnPage` fall back
+  to Copy Link on pages with no site origin, and `share` also off the Mac, which has the only share sheet.
+  Copy Link, Share and Find on Page act on an open Peek, as their commands do. Both layouts (toolbar and
+  sidebar address bar) follow it.
+- `copyUrlHintsShown` counts how many times the Copy URL shortcut hint has shown after copying the address from the bar. The
+  hint shows 3 times, then copying only says "Copied URL". This Mac only, not synced; set it to 3 or more to turn the hint
+  off, or 0 to see it again.
 - Unknown keys inside `settings` are reported and ignored. Other top-level keys are ignored.
 
 ### Address bar providers

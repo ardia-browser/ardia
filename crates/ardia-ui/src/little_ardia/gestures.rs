@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use ardia_theme::motion::{CubicBezier, Spring};
+use ardia_theme::motion::{CubicBezier, Spring, SpringCurve};
 
 use crate::window::swipe_overlay::{PageSwipe, SwipePhase};
 
@@ -10,12 +10,13 @@ pub const SWIPE_DISTANCE: f32 = 120.0;
 pub const SWIPE_VELOCITY: f32 = 600.0;
 pub const SWIPE_FADE_OVER: f32 = 280.0;
 pub const SWIPE_LEAVE: Duration = Duration::from_millis(140);
-pub const SETTLE_SPRING: Spring = Spring::new(0.2, 0.9);
+pub const SETTLE_SPRING: Spring = Spring::SPLIT_SIZE;
 pub const REST_DISPLACEMENT: f32 = 0.001;
 pub const SPREAD_STARTS: f32 = 0.0001;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Settle {
+    curve: SpringCurve,
     from: f32,
     to: f32,
     start: Instant,
@@ -24,7 +25,7 @@ struct Settle {
 impl Settle {
     fn value(&self, now: Instant) -> (f32, bool) {
         let t = now.saturating_duration_since(self.start).as_secs_f64();
-        let p = SETTLE_SPRING.value(t, 0.0).min(1.0) as f32;
+        let p = self.curve.value(t, 0.0).min(1.0) as f32;
         let value = self.from + (self.to - self.from) * p;
         let span = (self.to - self.from).abs().max(1e-6);
         let done = (self.to - value).abs() <= REST_DISPLACEMENT * span.max(1.0) || p >= 1.0;
@@ -77,6 +78,7 @@ impl LittleZoom {
     pub fn settle(&mut self, now: Instant) {
         let from = self.value(now);
         self.settle = ((from - 1.0).abs() > 1e-6).then_some(Settle {
+            curve: SETTLE_SPRING.snapshot(),
             from,
             to: 1.0,
             start: now,
@@ -265,6 +267,7 @@ impl LittleSwipe {
                 ardia_telemetry::counts::count("little_ardia_swipe_close_cancels");
                 let from = self.offset(now);
                 self.motion = SwipeMotion::Settling(Settle {
+                    curve: SETTLE_SPRING.snapshot(),
                     from,
                     to: 0.0,
                     start: now,
@@ -298,6 +301,21 @@ mod tests {
             dy: 0.0,
             velocity: 0.0,
         }
+    }
+
+    #[test]
+    fn settling_samples_the_curve_captured_at_release() {
+        let start = Instant::now();
+        let curve = Spring::new(1.5, 1.0).snapshot();
+        let settle = Settle {
+            curve,
+            from: 0.0,
+            to: 1.0,
+            start,
+        };
+        let (value, done) = settle.value(start + Duration::from_millis(100));
+        assert!(!done);
+        assert_eq!(value, curve.value(0.1, 0.0) as f32);
     }
 
     #[test]

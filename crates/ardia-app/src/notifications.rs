@@ -1,57 +1,43 @@
-use std::path::PathBuf;
+pub use ardia_webkit::notification::*;
 use std::sync::Arc;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RichNotification {
-    pub id: String,
-    pub title: String,
-    pub body: String,
-    pub subtitle: Option<String>,
-    pub silent: bool,
-    pub icon: Option<PathBuf>,
-    pub thread: Option<String>,
-    pub dismissible: bool,
-    pub info: Vec<(String, String)>,
-}
-
-impl RichNotification {
-    pub(crate) fn post_token(&self) -> Option<u64> {
-        self.info
-            .iter()
-            .find(|(key, _)| key == "postToken")
-            .and_then(|(_, value)| value.parse().ok())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct NotificationResponse {
-    pub id: String,
-    pub action: String,
-    pub activation_token: Option<String>,
-    pub info: Vec<(String, String)>,
-}
-
-pub type Responder = Arc<dyn Fn(NotificationResponse) + Send + Sync>;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum IconPosted {
-    #[default]
-    None,
-    Attached,
-    Copied,
-    Rejected(Option<i64>),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PostReport {
-    pub failed: bool,
-    pub error_domain: Option<String>,
-    pub error_code: Option<i64>,
-    pub icon: IconPosted,
-}
-
-pub type PostDone = Box<dyn FnOnce(PostReport) + Send>;
 pub type PostFailure = PostDone;
+
+#[cfg(any(target_os = "linux", windows))]
+pub const MAX_TITLE_BYTES: usize = 1024;
+
+#[cfg(any(target_os = "linux", windows))]
+pub const MAX_BODY_BYTES: usize = 4096;
+
+#[cfg(any(target_os = "linux", windows))]
+const MAX_PENDING: usize = 16;
+
+#[cfg(any(target_os = "linux", windows))]
+fn has_pending_capacity(count: usize) -> bool {
+    count < MAX_PENDING
+}
+
+#[cfg(any(target_os = "linux", windows))]
+pub fn cut(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+#[cfg(any(target_os = "linux", windows))]
+pub fn shown_body(note: &RichNotification) -> String {
+    let body = match note.subtitle.as_deref().filter(|s| !s.is_empty()) {
+        Some(subtitle) if note.body.is_empty() => subtitle.to_owned(),
+        Some(subtitle) => format!("{subtitle}\n{}", note.body),
+        None => note.body.clone(),
+    };
+    cut(&body, MAX_BODY_BYTES)
+}
 
 #[cfg(any(target_os = "linux", windows))]
 #[derive(Default)]
@@ -115,6 +101,10 @@ pub trait Notifier: Send + Sync {
         false
     }
     fn app_active(&self) -> bool;
+
+    fn allows_posts(&self, answer: Box<dyn FnOnce(bool) + Send>) {
+        crate::system_permissions::notifications_allowed(answer);
+    }
 
     fn post_rich(&self, note: &RichNotification) {
         self.post(&note.id, &note.title, &note.body);

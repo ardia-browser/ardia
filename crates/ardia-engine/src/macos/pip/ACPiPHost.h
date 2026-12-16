@@ -20,6 +20,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) BOOL seenByUser;
 @property(nonatomic, readonly) NSUInteger pictureInPictureSession;
 @property(nonatomic, readonly) BOOL inPictureInPicture;
+@property(nonatomic) BOOL showsDocument;
 @property(nonatomic, strong, nullable) ACPiPStamp *requestStamp;
 + (nullable instancetype)forTab:(nullable ArdiaCoreTab *)tab;
 + (nullable instancetype)existingForTab:(nullable ArdiaCoreTab *)tab;
@@ -29,11 +30,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)seekPictureInPictureBy:(double)seconds;
 - (void)noteMediaFrame:(NSString *)frame main:(BOOL)main;
 - (void)setHostShown:(BOOL)shown;
+- (void)keepBrowserKeyOnEntry:(NSWindow *)pip;
 - (void)setInPictureInPicture:(BOOL)active;
 - (void)reconsiderSight;
 - (BOOL)seenNow;
 - (BOOL)heldUntilBack;
 - (void)holdAutoPictureInPictureAfterEnd:(BOOL)appAsked;
+- (void)noteAppAsked:(BOOL)asked;
 @end
 
 @interface ACPiPLaunch : NSObject
@@ -85,13 +88,14 @@ void RefreshPinchesFromOtherApps();
 NSWindow *_Nullable GrabbedWindow();
 void VideoEntered(ACPiPSource *_Nonnull view, NSString *_Nonnull host, ACPiPStamp *_Nonnull stamp);
 void DocumentEntered(ACPiPSource *_Nonnull view, ACPiPStamp *_Nonnull stamp);
-BOOL TabRequestedActivation(ACPiPSource *_Nonnull view, BOOL *_Nonnull fromOtherApp);
+BOOL TabRequestedActivation(ACPiPSource *_Nonnull view, BOOL chromePictureInPicture, BOOL *_Nonnull fromOtherApp);
 void Install();
+void NoteAutoPictureInPicture(BOOL enabled);
 void NoteHostShown(ArdiaCoreTab *_Nullable tab, BOOL shown);
 void NoteMediaFrame(ArdiaCoreTab *_Nullable tab, NSString *_Nonnull frame, BOOL main);
 void TabChangedPictureInPicture(ArdiaCoreTab *_Nonnull tab, NSDictionary *_Nonnull state);
 ACPiPStamp *_Nonnull BeginPictureInPictureRequest(ArdiaCoreTab *_Nonnull tab);
 void EndPictureInPictureRequest(ArdiaCoreTab *_Nonnull tab, ACPiPStamp *_Nonnull stamp, BOOL awaitingEntry);
-BOOL TabRequestedActivationFor(ArdiaCoreTab *_Nonnull tab, BOOL *_Nonnull fromOtherApp);
+BOOL TabRequestedActivationFor(ArdiaCoreTab *_Nonnull tab, BOOL chromePictureInPicture, BOOL *_Nonnull fromOtherApp);
 
 }

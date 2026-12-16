@@ -21,15 +21,8 @@ pub struct PageUpdate {
     pub requested: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct GroupPatch {
-    pub name: Option<String>,
-    pub icon: Option<Option<String>>,
-    pub color: Option<Option<GroupColor>>,
-    pub collapsed: Option<bool>,
-    pub pinned: Option<bool>,
-    pub shown_tab_ids: Option<Vec<TabId>>,
-}
+mod group_patch;
+pub use group_patch::GroupPatch;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProfilePatch {
@@ -56,18 +49,8 @@ pub struct NewTab {
     pub snapshot: Option<Box<TabSnapshot>>,
     pub require_profile: Option<ProfileId>,
     pub opens_split: bool,
-}
-
-impl NewTab {
-    pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
-
-    pub fn restoring(snapshot: TabSnapshot) -> Self {
-        NewTab {
-            profile: Some(snapshot.profile_id.clone()),
-            snapshot: Some(Box::new(snapshot)),
-            ..NewTab::default()
-        }
-    }
+    pub container: Option<ContainerId>,
+    pub by_page: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +103,9 @@ pub enum Action {
     SetSidebarPeeking {
         window: WindowId,
         peeking: bool,
+    },
+    SetLastTabKeepsWindow {
+        keeps: bool,
     },
     SetTabLayout {
         window: Option<WindowId>,
@@ -174,6 +160,11 @@ pub enum Action {
     RestoreClosed {
         id: EntryId,
         window: Option<WindowId>,
+    },
+    RestoreLayout {
+        window: WindowId,
+        layout: Box<crate::saved_layout::SavedLayout>,
+        close_others: bool,
     },
     ClearRecentlyClosed {
         window: Option<WindowId>,
@@ -272,6 +263,9 @@ pub enum Action {
         tabs: Vec<TabId>,
     },
     UnloadTopApp {
+        tab: TabId,
+    },
+    PopOutTopApp {
         tab: TabId,
     },
     ForgetPages {
@@ -493,6 +487,34 @@ pub enum Action {
     DeleteProfile {
         profile: ProfileId,
     },
+    CreateContainer {
+        profile: ProfileId,
+        name: String,
+        color: ColorChoice,
+        icon: Option<String>,
+    },
+    UpdateContainer {
+        profile: ProfileId,
+        container: ContainerId,
+        name: String,
+        color: ColorChoice,
+        icon: Option<String>,
+    },
+    DeleteContainer {
+        profile: ProfileId,
+        container: ContainerId,
+    },
+    OpenInContainer {
+        profile: ProfileId,
+        container: Option<ContainerId>,
+        window: Option<WindowId>,
+        url: Option<String>,
+        new_window: bool,
+    },
+    MoveTabToContainer {
+        tab: TabId,
+        container: Option<ContainerId>,
+    },
     ReorderProfiles {
         order: Vec<ProfileId>,
     },
@@ -560,6 +582,12 @@ pub enum Action {
         window: Option<WindowId>,
     },
     RecordVisit {
+        profile: ProfileId,
+        url: String,
+        title: String,
+        favicon: Option<String>,
+    },
+    UpdateVisit {
         profile: ProfileId,
         url: String,
         title: String,

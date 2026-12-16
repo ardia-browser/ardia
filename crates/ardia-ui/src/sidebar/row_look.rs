@@ -1,12 +1,28 @@
 use ardia_state::BrowserState;
+use ardia_state::profiles::Container;
+use ardia_state::settings::ContainerIndicator;
 use ardia_state::tabs::Tab;
+use ardia_theme::FaviconLift;
 use ardia_theme::layout::sidebar;
-use gpui::{BoxShadow, Hsla, Rgba};
+use gpui::{
+    AnyElement, BoxShadow, Div, Hsla, Rgba, div, linear_color_stop, linear_gradient, prelude::*,
+};
 
+use crate::look::Look;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::shadow;
+use crate::primitives::favicon::Favicon;
 use crate::primitives::theme_bridge::hsla;
+use crate::scale::px;
 use crate::window::chrome::Chrome;
+
+mod tile_corners;
+pub use tile_corners::*;
+
+pub const CONTAINER_TINT_ALPHA: f32 = 0.14;
+pub const CONTAINER_GLOSS_ALPHA: f32 = 0.26;
+pub const CONTAINER_LINE_WIDTH: f32 = 3.0;
+pub const CONTAINER_LINE_INSET: f32 = 6.0;
 
 pub const SLEEPING_ICON_OPACITY: f32 = 0.45;
 pub const SLEEPING_TITLE_OPACITY: f32 = 0.6;
@@ -14,16 +30,8 @@ pub const CLOSE_BOX: f32 = 22.0;
 pub const CLOSE_GLYPH: f32 = 13.0;
 pub const SPACE_XXS: f32 = 2.0;
 pub const SPACE_XS: f32 = 4.0;
-pub const SPACE_S: f32 = 6.0;
 pub const SPACE_M: f32 = 8.0;
-pub const SPACE_ML: f32 = 10.0;
-pub const TILE_STATUS_SPEAKER: f32 = 9.5;
-pub const TILE_STATUS_PIP: f32 = 8.0;
-pub const TILE_STATUS_BOX: (f32, f32) = (14.0, 12.0);
-pub const TILE_STATUS_INSET: (f32, f32) = (5.0, 4.0);
-pub const TILE_STATUS_RADIUS: f32 = 4.0;
 pub const TILE_SELECTION_STROKE: f32 = 3.0;
-pub const TILE_RIM: f32 = 1.0;
 pub const SELECTED_ROW_SHADOW_Y: f32 = 0.5;
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Hsla {
@@ -131,10 +139,14 @@ pub fn sidebar_tokens(dark: bool, high_contrast: bool) -> SidebarTokens {
 }
 
 pub fn tokens_of(c: &Chrome) -> SidebarTokens {
-    let mut tokens = sidebar_tokens(c.p.dark, c.look.theme.high_contrast_text);
-    if c.look.theme.adaptive_ink && c.look.theme.custom.is_some() {
-        tokens.new_tab_label = c.p.text_secondary;
-        tokens.new_tab_icon = c.p.icon;
+    tokens_for(c.look)
+}
+
+pub fn tokens_for(look: &Look) -> SidebarTokens {
+    let mut tokens = sidebar_tokens(look.p.dark, look.theme.high_contrast_text);
+    if look.theme.adaptive_ink && look.theme.custom.is_some() {
+        tokens.new_tab_label = look.p.text_secondary;
+        tokens.new_tab_icon = look.p.icon;
     }
     tokens
 }
@@ -209,13 +221,74 @@ impl RowMarks {
         }
     }
 
-    pub fn icon_opacity(self) -> f32 {
-        if self.faded {
-            SLEEPING_ICON_OPACITY
-        } else {
-            1.0
-        }
+    pub fn icon_opacity(self, lift: &FaviconLift) -> f32 {
+        if self.faded { lift.faded_opacity } else { 1.0 }
     }
+}
+
+pub const FAVICON_CHIP_OUTSET: f32 = 1.0 / 8.0;
+pub const FAVICON_CHIP_ROUNDING: f32 = 0.25;
+pub const FAVICON_LIFTS_KEPT: usize = 1024;
+
+type LiftKey = (gpui::ImageId, [[u8; 4]; 2]);
+
+thread_local! {
+    static FAVICON_LIFTS: std::cell::RefCell<
+        crate::primitives::favicon::BoundedLru<LiftKey, FaviconLift>,
+    > = std::cell::RefCell::new(crate::primitives::favicon::BoundedLru::new(FAVICON_LIFTS_KEPT));
+}
+
+pub fn favicon_lift(look: &Look, favicon: &Favicon) -> FaviconLift {
+    favicon_lift_on(look, favicon, look.theme.window_tint)
+}
+
+pub fn surfaces_under(look: &Look, fills: &[Hsla]) -> [ardia_theme::RgbaColor; 2] {
+    look.theme.window_tint.map(|tint| {
+        fills.iter().fold(tint.opaque(), |under, fill| {
+            let fill = Rgba::from(*fill);
+            ardia_theme::RgbaColor::new(fill.r, fill.g, fill.b, fill.a).over(under)
+        })
+    })
+}
+
+pub fn favicon_lift_on(
+    look: &Look,
+    favicon: &Favicon,
+    surfaces: [ardia_theme::RgbaColor; 2],
+) -> FaviconLift {
+    let Some(image) = crate::primitives::favicon::drawn_image(favicon, &look.p) else {
+        return FaviconLift::faded(SLEEPING_ICON_OPACITY);
+    };
+    let key = (image.id, surfaces.map(|surface| surface.to_u8()));
+    if let Some(known) = FAVICON_LIFTS.with(|lifts| lifts.borrow_mut().get(&key).copied()) {
+        return known;
+    }
+    let lift = crate::primitives::favicon::favicon_tone(image)
+        .map_or(FaviconLift::faded(SLEEPING_ICON_OPACITY), |tone| {
+            ardia_theme::favicon_lift(tone, &surfaces, SLEEPING_ICON_OPACITY)
+        });
+    if lift.chip.is_some() {
+        ardia_telemetry::counts::count("favicon_contrast_chips");
+    }
+    FAVICON_LIFTS.with(|lifts| lifts.borrow_mut().insert(key, lift));
+    lift
+}
+
+pub fn favicon_chip(lift: &FaviconLift, side: f32) -> Option<AnyElement> {
+    let chip = lift.chip?;
+    let outset = side * FAVICON_CHIP_OUTSET;
+    let shown = side + 2.0 * outset;
+    Some(
+        div()
+            .debug_selector(|| "favicon-chip".into())
+            .absolute()
+            .left(px(-outset))
+            .top(px(-outset))
+            .size(px(shown))
+            .rounded(px(shown * FAVICON_CHIP_ROUNDING))
+            .bg(hsla(chip))
+            .into_any_element(),
+    )
 }
 
 pub fn closed_top_app(state: &BrowserState, tab: &Tab) -> bool {
@@ -225,10 +298,22 @@ pub fn closed_top_app(state: &BrowserState, tab: &Tab) -> bool {
 }
 
 pub fn row_marks(state: &BrowserState, tab: &Tab) -> RowMarks {
-    let unloaded = ardia_state::pin_share::is_page_unloaded(state, &tab.id);
-    let faded = (state.settings.fade_unloaded_tabs && unloaded) || closed_top_app(state, tab);
-    let sleeping = tab.page.is_asleep();
-    let dim_title = faded || (state.settings.strike_sleeping_tabs && (sleeping || unloaded));
+    marks_for(
+        &state.settings,
+        ardia_state::pin_share::is_page_unloaded(state, &tab.id),
+        tab.page.is_asleep(),
+        closed_top_app(state, tab),
+    )
+}
+
+pub fn marks_for(
+    settings: &ardia_state::settings::Settings,
+    unloaded: bool,
+    sleeping: bool,
+    closed_tile: bool,
+) -> RowMarks {
+    let faded = (settings.fade_unloaded_tabs && unloaded) || closed_tile;
+    let dim_title = faded || (settings.strike_sleeping_tabs && (sleeping || unloaded));
     RowMarks {
         faded,
         sleeping,
@@ -267,9 +352,12 @@ impl Hairline {
 }
 
 pub fn row_fill(c: &Chrome, active: bool, selected: bool) -> RowFill {
-    let p = c.p;
-    let tokens = tokens_of(c);
-    let quiet = quiet(c);
+    row_fill_for(c.look, quiet(c), active, selected)
+}
+
+pub fn row_fill_for(look: &Look, quiet: bool, active: bool, selected: bool) -> RowFill {
+    let p = &look.p;
+    let tokens = tokens_for(look);
     let hover = if quiet {
         tokens.quiet_hover
     } else {
@@ -319,13 +407,20 @@ pub fn row_fill(c: &Chrome, active: bool, selected: bool) -> RowFill {
 }
 
 pub fn selected_glow(c: &Chrome) -> Vec<BoxShadow> {
-    if quiet(c) {
+    selected_glow_for(c.look, &c.state.settings, quiet(c))
+}
+
+pub fn selected_glow_for(
+    look: &Look,
+    settings: &ardia_state::settings::Settings,
+    quiet: bool,
+) -> Vec<BoxShadow> {
+    if quiet {
         return Vec::new();
     }
     glow_shadows(
-        c.look
-            .theme
-            .selected_tab_glow(c.state.settings.selected_tab_glow.glow()),
+        look.theme
+            .selected_tab_glow(settings.selected_tab_glow.glow()),
     )
 }
 
@@ -341,29 +436,104 @@ pub fn glow_shadows(glow: ardia_theme::profile_theme::Glow) -> Vec<BoxShadow> {
     )]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContainerMark {
+    pub color: Hsla,
+    pub style: ContainerIndicator,
+}
+
+pub fn container_of<'a>(state: &'a BrowserState, tab: &Tab) -> Option<&'a Container> {
+    let id = tab.container_id.as_ref()?;
+    state
+        .profile(tab.profile_id.as_str())?
+        .containers
+        .iter()
+        .find(|container| &container.id == id)
+}
+
+pub fn container_mark(state: &BrowserState, tab: &Tab) -> Option<ContainerMark> {
+    let container = container_of(state, tab)?;
+    Some(ContainerMark {
+        color: hsla(container.color.preset().spec().swatch),
+        style: state.settings.container_indicator,
+    })
+}
+
+pub fn container_wash(mark: ContainerMark, radius: f32) -> Div {
+    container_wash_inset(mark, radius, CONTAINER_LINE_INSET)
+}
+
+pub fn container_wash_inside_border(mark: ContainerMark, radius: f32, border: f32) -> Div {
+    container_wash(mark, (radius - border).max(0.0))
+}
+
+pub fn container_wash_inset(mark: ContainerMark, radius: f32, line_inset: f32) -> Div {
+    match mark.style {
+        ContainerIndicator::Tint => div()
+            .absolute()
+            .inset_0()
+            .rounded(px(radius))
+            .bg(mark.color.opacity(CONTAINER_TINT_ALPHA)),
+        ContainerIndicator::Glossy => {
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(radius))
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(mark.color.opacity(CONTAINER_GLOSS_ALPHA), 0.),
+                    linear_color_stop(mark.color.opacity(0.), 1.),
+                ))
+        }
+        ContainerIndicator::Lines => div()
+            .absolute()
+            .left_0()
+            .top(px(line_inset))
+            .bottom(px(line_inset))
+            .w(px(CONTAINER_LINE_WIDTH))
+            .rounded_r(px(CONTAINER_LINE_WIDTH))
+            .bg(mark.color),
+    }
+}
+
 pub fn title_color(c: &Chrome, active: bool) -> Hsla {
-    if quiet(c) {
-        let tokens = tokens_of(c);
+    title_color_for(c.look, quiet(c), active)
+}
+
+pub fn title_color_for(look: &Look, quiet: bool, active: bool) -> Hsla {
+    if quiet {
+        let tokens = tokens_for(look);
         let alpha = if active {
             tokens.quiet_active_text
         } else {
             tokens.quiet_text
         };
-        c.p.text_tab.alpha(alpha)
+        look.p.text_tab.alpha(alpha)
     } else if active {
-        c.p.text_selected
+        look.p.text_selected
     } else {
-        c.p.text_tab
+        look.p.text_tab
     }
 }
 
 pub fn title_size(c: &Chrome) -> f32 {
-    c.points(if quiet(c) { 12.0 } else { 13.0 })
+    title_size_for(c.look, quiet(c))
+}
+
+pub fn title_size_for(look: &Look, quiet: bool) -> f32 {
+    look.points(if quiet { 12.0 } else { 13.0 })
+}
+
+pub fn title_line_height_for(look: &Look, quiet: bool) -> f32 {
+    look.points(if quiet { 17.0 } else { 18.0 })
 }
 
 pub fn icon_size(c: &Chrome) -> f32 {
-    c.look
-        .icon_points(if quiet(c) { 14.0 } else { sidebar::ROW_FAVICON })
+    icon_size_for(c.look, quiet(c))
+}
+
+pub fn icon_size_for(look: &Look, quiet: bool) -> f32 {
+    look.icon_points(if quiet { 14.0 } else { sidebar::ROW_FAVICON })
 }
 
 pub fn plain_tooltip(tab: &Tab) -> String {
@@ -376,10 +546,8 @@ pub fn plain_tooltip(tab: &Tab) -> String {
     }
 }
 
-thread_local! {
-    static HOVERED: std::cell::RefCell<
-        std::collections::HashMap<String, (String, crate::window::panes::Redraw)>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
+crate::window::forget::window_state! {
+    static HOVERED: std::collections::HashMap<String, (String, crate::window::panes::Redraw)>;
 }
 
 pub fn set_hovered(
@@ -413,84 +581,9 @@ pub fn set_hovered(
     }
 }
 
-thread_local! {
-    static FADES: std::cell::RefCell<std::collections::HashMap<(String, String), crate::primitives::tokens::Tween>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    HOVERED.with(|cell| crate::window::forget::drop_window_keys(&mut cell.borrow_mut(), window));
-    FADES.with(|cell| {
-        cell.borrow_mut()
-            .retain(|(owner, _), _| !crate::window::forget::owns(owner, window))
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "row_look::HOVERED",
-            HOVERED.with(|cell| crate::window::forget::count_window_keys(&cell.borrow(), window)),
-        ),
-        (
-            "row_look::FADES",
-            FADES.with(|cell| {
-                cell.borrow()
-                    .keys()
-                    .filter(|(owner, _)| crate::window::forget::owns(owner, window))
-                    .count()
-            }),
-        ),
-    ]
-}
-
-pub fn hover_fade(window_key: &str, item: &str) -> (f32, bool) {
-    let shown = is_hovered(window_key, item);
-    let now = crate::sidebar::motion_clock::now();
-    FADES.with(|cell| {
-        let mut fades = cell.borrow_mut();
-        let key = (window_key.to_owned(), item.to_owned());
-        let tween = fades
-            .entry(key.clone())
-            .or_insert_with(|| crate::primitives::tokens::Tween::at(0.0));
-        let target = if shown { 1.0 } else { 0.0 };
-        if (tween.to - target).abs() > f32::EPSILON {
-            crate::primitives::controls::hover_fill_tween(tween, shown, false, now);
-        }
-        let value = tween.value(now);
-        let running = tween.running(now);
-        if !shown && !running {
-            fades.remove(&key);
-        }
-        (value, running)
-    })
-}
-
-pub fn mix(rest: Option<Hsla>, hover: Hsla, level: f32) -> Hsla {
-    let from: Rgba = rest.unwrap_or(hover.opacity(0.0)).into();
-    let to: Rgba = hover.into();
-    let t = level.clamp(0.0, 1.0);
-    let lerp = |a: f32, b: f32| a + (b - a) * t;
-    Rgba {
-        r: lerp(from.r, to.r),
-        g: lerp(from.g, to.g),
-        b: lerp(from.b, to.b),
-        a: lerp(from.a, to.a),
-    }
-    .into()
-}
-
-pub fn drop_hover_fade(window_key: &str, item: &str) {
-    FADES.with(|cell| {
-        cell.borrow_mut()
-            .remove(&(window_key.to_owned(), item.to_owned()))
-    });
-}
-
 pub fn clear_hovered(window_key: &str) {
     HOVERED.with(|cell| {
-        crate::window::forget::drop_window_keys(&mut cell.borrow_mut(), window_key);
+        crate::window::forget::forget_in(&mut *cell.borrow_mut(), window_key);
     });
 }
 
@@ -611,6 +704,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_favicon_on_the_dark_selected_pill_is_lifted_against_the_pill_not_the_sidebar() {
+        let state = crate::mock::fresh_state();
+        let look = Look::new(&state, "missing", gpui::WindowAppearance::Dark);
+        let pixels = image::RgbaImage::from_pixel(16, 16, image::Rgba([0x30, 0x30, 0x30, 255]));
+        let image = crate::primitives::favicon::favicon_from_rgba(pixels);
+        let favicon = Favicon::Image(image);
+        let grey_sidebar = [ardia_theme::RgbaColor::hex(0x606060); 2];
+        assert_eq!(favicon_lift_on(&look, &favicon, grey_sidebar).chip, None);
+        let pill = surfaces_under(&look, &[gpui::rgb(0x141617).into()]);
+        assert_eq!(
+            pill.map(|surface| surface.to_u8()),
+            [[0x14, 0x16, 0x17, 255]; 2]
+        );
+        assert!(favicon_lift_on(&look, &favicon, pill).chip.is_some());
+    }
+
+    #[test]
     fn each_glow_setting_lights_the_selected_row_like_the_old_surface_shadow() {
         use ardia_theme::SelectedTabGlow;
         let plum = ardia_theme::profile_theme::ThemeFamily::Preset(
@@ -695,8 +805,9 @@ mod tests {
         assert_eq!(fade_only, both);
         let shown = fade_only.lifted(true);
         assert!(!shown.faded && !shown.dim_title);
-        assert_eq!(shown.icon_opacity(), 1.0);
-        assert_eq!(fade_only.icon_opacity(), SLEEPING_ICON_OPACITY);
+        let lift = FaviconLift::faded(SLEEPING_ICON_OPACITY);
+        assert_eq!(shown.icon_opacity(&lift), 1.0);
+        assert_eq!(fade_only.icon_opacity(&lift), SLEEPING_ICON_OPACITY);
         let ink = gpui::Hsla::black().opacity(0.8);
         assert!((fade_only.title_ink(ink).a - 0.8 * SLEEPING_TITLE_OPACITY).abs() < 1e-6);
         assert_eq!(shown.title_ink(ink), ink);

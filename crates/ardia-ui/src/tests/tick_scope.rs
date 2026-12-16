@@ -239,6 +239,42 @@ fn drawn_title(cx: &mut TestAppContext, browser: &Browser, tab: &TabId) -> Optio
 }
 
 #[gpui::test]
+fn opening_the_new_tab_bar_reuses_an_unchanged_sidebar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    super::support::setting(&browser, cx, "newTabOpens", "commandBar");
+    browser.redraw(cx);
+    let before = browser.view(cx, |view| view.sidebar_drawn().unwrap());
+    browser.keys(cx, "cmd-t");
+    assert!(browser.bounds(cx, "command-panel").is_some());
+    browser.view(cx, |view| {
+        assert!(view.panel().is_open());
+        assert!(std::sync::Arc::ptr_eq(
+            &before,
+            &view.sidebar_drawn().unwrap()
+        ));
+    });
+}
+
+#[gpui::test]
+fn opening_the_new_tab_bar_includes_a_pending_title_change(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    browser.redraw(cx);
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            title(&browser, &tab, "Renamed before opening");
+            view.open_panel(true, None, window, cx);
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    assert_eq!(
+        drawn_title(cx, &browser, &tab).as_deref(),
+        Some("Renamed before opening")
+    );
+}
+
+#[gpui::test]
 fn a_title_committed_while_a_progress_tick_waits_still_reaches_the_sidebar(
     cx: &mut TestAppContext,
 ) {
@@ -351,6 +387,84 @@ fn library_run(
         median(spent).as_secs_f64() * 1e6
     );
     Run { rows, sections }
+}
+
+#[gpui::test]
+fn cached_tab_rows_release_old_sections_after_page_updates(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://second.test/");
+    browser.new_tab(cx, "https://third.test/");
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(point(px(900.), px(420.)), None, Modifiers::none());
+    visual.run_until_parked();
+    browser.settle_rows(cx);
+    title(&browser, &first, "Changed first");
+    cx.run_until_parked();
+    let old = std::rc::Rc::downgrade(&crate::sidebar::model::shared_sections(
+        &browser.state(),
+        browser.window.as_str(),
+    ));
+    assert!(
+        old.strong_count() > 1,
+        "the sidebar uses the memoized sections"
+    );
+    let before = crate::sidebar::tab_row::rows_built();
+    title(&browser, &second, "Changed second");
+    cx.run_until_parked();
+    assert_eq!(crate::sidebar::tab_row::rows_built() - before, 1);
+    assert_eq!(
+        drawn_title(cx, &browser, &second).as_deref(),
+        Some("Changed second")
+    );
+    assert!(
+        old.upgrade().is_none(),
+        "the first row kept the previous tab list alive"
+    );
+}
+
+#[gpui::test]
+fn cached_tab_rows_release_cleared_history(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| {
+        host.store()
+            .dispatch(Action::RecordVisit {
+                profile: super::support::default_profile(host),
+                url: "https://visited.test/".into(),
+                title: "Visited".into(),
+                favicon: None,
+            })
+            .unwrap();
+    });
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(point(px(900.), px(420.)), None, Modifiers::none());
+    visual.run_until_parked();
+    browser.settle_rows(cx);
+    let tab = browser.active();
+    let row = super::support::tab_row(&browser, cx, &tab);
+    let profile = super::support::active_profile(&browser);
+    let history = std::sync::Arc::downgrade(browser.state().history_of(&profile).unwrap());
+    assert!(!history.upgrade().unwrap().is_empty());
+    let before = crate::sidebar::tab_row::rows_built();
+    browser.act(
+        cx,
+        Action::ClearHistory {
+            profile: profile.clone(),
+            since: None,
+            until: i64::MAX,
+        },
+    );
+    assert_eq!(super::support::tab_row(&browser, cx, &tab), row);
+    assert_eq!(crate::sidebar::tab_row::rows_built(), before);
+    assert!(browser.view(cx, |view| {
+        view.sidebar_drawn()
+            .unwrap()
+            .history_of(&profile)
+            .unwrap()
+            .is_empty()
+    }));
+    assert!(history.upgrade().is_none());
 }
 
 #[gpui::test]
@@ -586,4 +700,53 @@ fn a_redraw_after_a_skipped_change_still_leaves_the_next_tick_to_rebuild_rows(
         rows > 1,
         "rows are reused only against the state they were built from, whatever was drawn in between ({rows} rows)"
     );
+}
+
+#[test]
+fn the_page_details_comparison_lets_cleared_history_go() {
+    use std::sync::Arc;
+
+    use crate::window::panes::page_details_only;
+
+    let host = crate::mock::MockUiHost::new(Arc::new(ardia_state::BrowserStore::in_memory(
+        crate::mock::fresh_state(),
+        ardia_state::IdGen::with_launch("page-details-history"),
+    )));
+    let store = host.store();
+    let profile = store.snapshot().profile_order[0].clone();
+    let before = store.snapshot();
+    store
+        .dispatch(Action::RecordVisit {
+            profile: profile.clone(),
+            url: "https://github.com/".into(),
+            title: "GitHub".into(),
+            favicon: None,
+        })
+        .unwrap();
+    let after = store.snapshot();
+    let history = Arc::downgrade(after.history_of(&profile).unwrap());
+    store
+        .dispatch(Action::AddBookmark {
+            profile: profile.clone(),
+            parent: None,
+            title: "GitHub".into(),
+            url: "https://github.com/".into(),
+        })
+        .unwrap();
+    let marked = store.snapshot();
+    assert!(page_details_only(&before, &after));
+    assert!(page_details_only(&before, &after));
+    assert!(!page_details_only(&after, &marked));
+    assert!(!page_details_only(&after, &marked));
+    assert!(page_details_only(&before, &after));
+    drop((after, marked));
+    store
+        .dispatch(Action::ClearHistory {
+            profile: profile.clone(),
+            since: None,
+            until: i64::MAX,
+        })
+        .unwrap();
+    assert!(store.snapshot().history_of(&profile).unwrap().is_empty());
+    assert_eq!(history.strong_count(), 0);
 }

@@ -316,12 +316,26 @@ fn die_with_parent() -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
-fn die_with_parent() -> std::io::Result<()> {
-    Ok(())
+#[cfg(target_os = "macos")]
+fn mac_command(launch: &Launch<'_>) -> std::io::Result<Command> {
+    if launch.pty.is_some() {
+        return crate::spawn::pty::command(launch.program);
+    }
+    if let Some(cwd) = launch.cwd
+        && launch.program.is_relative()
+    {
+        let mut command = Command::new(std::path::absolute(cwd)?.join(launch.program));
+        command.arg0(launch.program);
+        return Ok(command);
+    }
+    Ok(Command::new(launch.program))
 }
 
 pub fn spawn(launch: &Launch<'_>) -> Result<Spawned, String> {
+    #[cfg(target_os = "macos")]
+    let mut command =
+        mac_command(launch).map_err(|error| format!("it couldn't start ({error})"))?;
+    #[cfg(not(target_os = "macos"))]
     let mut command = Command::new(launch.program);
     command.args(launch.args);
     if let Some(cwd) = launch.cwd {
@@ -344,28 +358,33 @@ pub fn spawn(launch: &Launch<'_>) -> Result<Spawned, String> {
     let child = match launch.pty {
         Some((cols, rows)) => {
             let (master, slave) = open_pty(cols, rows)?;
-            command
-                .stdin(Stdio::from(dup_file(&slave)?))
-                .stdout(Stdio::from(dup_file(&slave)?))
-                .stderr(Stdio::from(dup_file(&slave)?))
-                .env("TERM", "xterm-256color");
-            unsafe {
-                command.pre_exec(|| {
-                    die_with_parent()?;
-                    if libc::setsid() < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    if libc::ioctl(0, libc::TIOCSCTTY as _, 0) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
-            let child = crate::spawn::spawn(&mut command)
-                .map_err(|error| format!("it couldn't start ({error})"))?;
-            drop(slave);
             stdin = Some(polled(dup_file(&master)?));
             stdout = Box::new(dup_file(&master)?);
+            #[cfg(not(target_os = "macos"))]
+            {
+                command
+                    .stdout(Stdio::from(dup_file(&slave)?))
+                    .stderr(Stdio::from(dup_file(&slave)?));
+                unsafe {
+                    command.pre_exec(|| {
+                        #[cfg(target_os = "linux")]
+                        die_with_parent()?;
+                        if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+            }
+            command
+                .stdin(Stdio::from(slave))
+                .env("TERM", "xterm-256color");
+            #[cfg(target_os = "macos")]
+            let child = crate::spawn::pty::spawn(&mut command);
+            #[cfg(not(target_os = "macos"))]
+            let child = crate::spawn::spawn(&mut command);
+            let child = child.map_err(|error| format!("it couldn't start ({error})"))?;
+            drop(command);
             stderr = None;
             pty_master = Some(master);
             child
@@ -376,6 +395,7 @@ pub fn spawn(launch: &Launch<'_>) -> Result<Spawned, String> {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .process_group(0);
+            #[cfg(target_os = "linux")]
             unsafe {
                 command.pre_exec(die_with_parent);
             }
@@ -563,6 +583,107 @@ mod tests {
         false
     }
 
+    const HANG_GUARD: Duration = Duration::from_secs(20);
+
+    fn exit_status(child: &mut Child) -> std::process::ExitStatus {
+        let deadline = Instant::now() + HANG_GUARD;
+        loop {
+            if let Ok(Some(status)) = child.try_wait() {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("pid {} still runs after {HANG_GUARD:?}", child.id());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn run_without_fork(program: &str, script: &str, pty: Option<(u16, u16)>) -> Spawned {
+        thread_local! {
+            static FORKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        extern "C" fn before_fork() {
+            FORKED.set(true);
+        }
+        static REGISTER: std::sync::Once = std::sync::Once::new();
+        REGISTER.call_once(|| {
+            assert_eq!(
+                unsafe { libc::pthread_atfork(Some(before_fork), None, None) },
+                0
+            );
+        });
+        FORKED.set(false);
+        let spawned = spawn(&Launch {
+            program: Path::new(program),
+            args: &["-c".to_owned(), script.to_owned()],
+            cwd: Some(Path::new("/")),
+            env: &[("PATH".into(), "/usr/bin:/bin".into())],
+            pty,
+        })
+        .expect("sh starts");
+        if FORKED.get() {
+            spawned.tree.kill();
+            spawned.tree.wait();
+            panic!("plugin spawn called fork");
+        }
+        spawned
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pipes_start_a_process_group_without_fork() {
+        for program in ["/bin/sh", "bin/sh"] {
+            let mut spawned = run_without_fork(program, "read -r line; echo \"$line\"", None);
+            let pid = spawned.pid as libc::pid_t;
+            assert_eq!(unsafe { libc::getpgid(pid) }, pid);
+            spawned.stdin.unwrap().write_all(b"ping\n").unwrap();
+            assert_eq!(first_line(&mut spawned.stdout), "ping");
+            assert_eq!(spawned.tree.wait(), (Some(0), None));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pty_starts_a_session_with_a_controlling_terminal_without_fork() {
+        let mut spawned = run_without_fork(
+            "/bin/sh",
+            "stty -echo </dev/tty && stty size </dev/tty && read -r line && echo \"reply:$line\" >/dev/tty && stty size </dev/tty && read -r done",
+            Some((100, 30)),
+        );
+        assert_eq!(first_line(&mut spawned.stdout).trim(), "30 100");
+        let pid = spawned.pid as libc::pid_t;
+        assert_eq!(unsafe { libc::getsid(pid) }, pid);
+        let master = spawned.tree.pty.as_ref().unwrap().as_raw_fd();
+        assert_eq!(unsafe { libc::tcgetpgrp(master) }, pid);
+        spawned.tree.resize(120, 40).unwrap();
+        let mut stdin = spawned.stdin.unwrap();
+        stdin.write_all(b"ping\n").unwrap();
+        assert_eq!(first_line(&mut spawned.stdout).trim(), "reply:ping");
+        assert_eq!(first_line(&mut spawned.stdout).trim(), "40 120");
+        stdin.write_all(b"done\n").unwrap();
+        assert_eq!(spawned.tree.wait(), (Some(0), None));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pty_reports_exec_failure_before_returning_a_tree() {
+        let result = spawn(&Launch {
+            program: Path::new("/dev/null/no-such-program"),
+            args: &[],
+            cwd: None,
+            env: &[],
+            pty: Some((80, 24)),
+        });
+        let error = result.err().expect("the target cannot be executed");
+        assert!(
+            error.contains(&std::io::Error::from_raw_os_error(libc::ENOTDIR).to_string()),
+            "{error}"
+        );
+    }
+
     #[test]
     fn killing_the_tree_ends_every_grandchild_in_its_group() {
         let spawned = run("sleep 30 & sleep 30 & echo ready; wait", None);
@@ -647,14 +768,14 @@ mod tests {
             .expect("every tree has a watchdog");
         drop(lifeline);
         assert!(
-            pid_gone(grandchild),
-            "the watchdog killed the background grandchild after the browser's end of its pipe closed"
+            exit_status(&mut child).success(),
+            "the watchdog exits on its own"
         );
         let (code, signal) = spawned.tree.wait();
         assert_eq!((code, signal), (None, Some(libc::SIGKILL)));
         assert!(
-            child.wait().unwrap().success(),
-            "the watchdog exits on its own"
+            pid_gone(grandchild),
+            "the watchdog killed the background grandchild after the browser's end of its pipe closed"
         );
     }
 
@@ -664,24 +785,40 @@ mod tests {
             if !Path::new(shell).exists() {
                 continue;
             }
-            let group = Command::new("/bin/sh")
-                .arg("-c")
-                .arg("sleep 30 & sleep 30 & wait")
+            let leader = Command::new("sleep")
+                .arg("30")
                 .process_group(0)
                 .spawn()
                 .unwrap();
-            let pgid = group.id() as libc::pid_t;
+            let pgid = leader.id() as libc::pid_t;
+            let mut members = vec![leader];
+            for _ in 0..2 {
+                members.push(
+                    Command::new("sleep")
+                        .arg("30")
+                        .process_group(pgid)
+                        .spawn()
+                        .unwrap(),
+                );
+            }
             let Watchdog {
                 mut child,
                 lifeline,
             } = watchdog_in(shell, pgid).expect("the watchdog starts");
-            std::thread::sleep(Duration::from_millis(50));
             assert!(unsafe { libc::killpg(pgid, 0) } == 0, "{shell}: alive");
             drop(lifeline);
-            let mut group = group;
-            let _ = group.wait();
-            assert!(group_gone(pgid), "{shell}: the group is gone");
-            assert!(child.wait().unwrap().success(), "{shell}: kill parsed");
+            assert!(exit_status(&mut child).success(), "{shell}: kill parsed");
+            for member in &mut members {
+                assert_eq!(
+                    exit_status(member).signal(),
+                    Some(libc::SIGKILL),
+                    "{shell}: the watchdog killed every member of the group"
+                );
+            }
+            assert!(
+                unsafe { libc::killpg(pgid, 0) } != 0,
+                "{shell}: the group is gone"
+            );
         }
         assert!(watchdog_in("/bin/sh", 0).is_none());
         assert!(watchdog_in("/bin/sh", -5).is_none());

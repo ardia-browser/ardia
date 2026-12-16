@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use gpui::{
     AnyElement, App, Bounds, DragMoveEvent, ElementId, Hsla, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, canvas, div,
@@ -17,7 +18,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::press_scale;
 use crate::primitives::tokens::{
     Curve, DISABLED_OPACITY, SNAPPY, SpringPair, THICK_HAIRLINE, Tween, capsule, duration,
-    hover_fade, line_height, radius, space, swatch, type_size,
+    hover_fade, line_height, radius, space, spacing, swatch, type_size,
 };
 
 use super::*;
@@ -216,7 +217,7 @@ impl Toggle {
 
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let on = self.on;
         let look = self.look;
         let m = look.metrics();
@@ -249,7 +250,7 @@ impl RenderOnce for Toggle {
                 this.on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let next = state.update(cx, |motion, cx| {
-                        let next = motion.press(Instant::now(), asks_first);
+                        let next = motion.press(motion_clock::now(), asks_first);
                         cx.notify();
                         next
                     });
@@ -302,12 +303,41 @@ pub fn slider_value(position: f32, left: f32, width: f32, steps: Option<u32>) ->
     }
 }
 
+pub fn slider_nudged(value: f32, steps: Option<u32>, by: i32) -> f32 {
+    let step = match steps {
+        Some(steps) if steps > 0 => 1.0 / steps as f32,
+        _ => 0.1,
+    };
+    snapped((value + step * by as f32).clamp(0.0, 1.0), steps)
+}
+
+fn snapped(value: f32, steps: Option<u32>) -> f32 {
+    match steps {
+        Some(steps) if steps > 0 => (value * steps as f32).round() / steps as f32,
+        _ => value,
+    }
+}
+
+pub fn slider_key(keystroke: &gpui::Keystroke, value: f32, steps: Option<u32>) -> Option<f32> {
+    if keystroke.modifiers.modified() {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "left" | "down" => Some(slider_nudged(value, steps, -1)),
+        "right" | "up" => Some(slider_nudged(value, steps, 1)),
+        "home" => Some(0.0),
+        "end" => Some(1.0),
+        _ => None,
+    }
+}
+
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
     key: u64,
     value: f32,
     steps: Option<u32>,
+    keyboard: Option<(SharedString, SharedString)>,
     p: Palette,
     on_change: Option<ValueHandler<f32>>,
 }
@@ -323,6 +353,7 @@ impl Slider {
             key,
             value: value.clamp(0.0, 1.0),
             steps: None,
+            keyboard: None,
             p: *p,
             on_change: None,
         }
@@ -333,6 +364,15 @@ impl Slider {
         self
     }
 
+    pub fn keyboard(
+        mut self,
+        label: impl Into<SharedString>,
+        value: impl Into<SharedString>,
+    ) -> Self {
+        self.keyboard = Some((label.into(), value.into()));
+        self
+    }
+
     pub fn on_change(mut self, handler: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
@@ -340,16 +380,58 @@ impl Slider {
 }
 
 impl RenderOnce for Slider {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let track = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let steps = self.steps;
         let key = self.key;
         let knob = 16.;
+        let value = self.value;
         let recorded = Rc::clone(&track);
         let pressed = self.on_change.clone();
         let dragged = self.on_change.clone();
+        let keyed = self.on_change.clone();
+        let focus = self
+            .keyboard
+            .as_ref()
+            .map(|_| keyboard_focus(&self.id, true, window, cx));
+        let ring = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
+        let accent = self.p.form_accent;
+        let keyboard = focus.is_some();
         div()
             .id(self.id)
+            .when_some(self.keyboard, |this, (label, shown)| {
+                let nudge = |by: i32| {
+                    let handler = keyed.clone();
+                    move |_: Option<&gpui::accesskit::ActionData>,
+                          window: &mut Window,
+                          cx: &mut App| {
+                        if let Some(handler) = &handler {
+                            handler(slider_nudged(value, steps, by), window, cx);
+                        }
+                    }
+                };
+                this.a11y(Role::Slider, label)
+                    .aria_value(shown)
+                    .aria_numeric_value(f64::from(value))
+                    .aria_min_numeric_value(0.0)
+                    .aria_max_numeric_value(1.0)
+                    .on_a11y_action(gpui::accesskit::Action::Increment, nudge(1))
+                    .on_a11y_action(gpui::accesskit::Action::Decrement, nudge(-1))
+            })
+            .when_some(focus, |this, focus| {
+                let handler = keyed.clone();
+                this.track_focus(&focus).on_key_down(
+                    move |event: &gpui::KeyDownEvent, window, cx| {
+                        let Some(next) = slider_key(&event.keystroke, value, steps) else {
+                            return;
+                        };
+                        cx.stop_propagation();
+                        if let Some(handler) = &handler {
+                            handler(next, window, cx);
+                        }
+                    },
+                )
+            })
             .relative()
             .h(px(20.))
             .w_full()
@@ -389,10 +471,14 @@ impl RenderOnce for Slider {
                     .border_color(self.p.knob_border)
                     .shadow(vec![shadow(self.p.shadow.opacity(0.6), 1., 2.5)]),
             )
+            .when(ring, |this| this.child(focus_ring(accent, 10., false)))
             .on_mouse_down(
                 MouseButton::Left,
                 move |event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    if keyboard {
+                        window.prevent_default();
+                    }
                     let bounds = track.get();
                     if let Some(handler) = &pressed {
                         let value = slider_value(
@@ -455,8 +541,8 @@ impl SegmentedMotion {
         if selected == self.shown {
             return;
         }
-        let from = if self.thumb.running(now, SNAPPY) {
-            Some(self.thumb.value(now, SNAPPY))
+        let from = if self.thumb.running(now) {
+            Some(self.thumb.value(now))
         } else {
             self.slot(self.shown)
         };
@@ -521,7 +607,7 @@ impl Segmented {
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use segmented_metrics as seg;
-        let now = Instant::now();
+        let now = motion_clock::now();
         let reduce = cx.reduce_motion();
         let p = self.p;
         let selected = self.selected;
@@ -535,10 +621,7 @@ impl RenderOnce for Segmented {
         let (slots, row_left, thumb) = state.update(cx, |motion, _| {
             motion.slots.borrow_mut().resize(count, None);
             motion.sync(selected, now, reduce);
-            let thumb = motion
-                .thumb
-                .running(now, SNAPPY)
-                .then(|| motion.thumb.value(now, SNAPPY));
+            let thumb = motion.thumb.running(now).then(|| motion.thumb.value(now));
             (Rc::clone(&motion.slots), Rc::clone(&motion.row_left), thumb)
         });
         if thumb.is_some() {
@@ -624,7 +707,7 @@ impl RenderOnce for Segmented {
                                     .items_center()
                                     .justify_center()
                                     .when(image, |this| this.w(px(seg::IMAGE_WIDTH)))
-                                    .when(!image, |this| this.px(px(space::M)))
+                                    .when(!image, |this| this.px(px(spacing(space::M))))
                                     .when(fill && !image, |this| this.flex_1())
                                     .when(on && thumb.is_none(), |this| {
                                         this.rounded(px(thumb_radius)).bg(p.form_accent)
@@ -894,7 +977,7 @@ impl RenderOnce for Checkbox {
         })
         .flex()
         .items_center()
-        .gap(px(space::M))
+        .gap(px(spacing(space::M)))
         .text_size(px(type_size::body()))
         .text_color(p.text)
         .when(self.disabled, |this| {
@@ -926,7 +1009,7 @@ fn ring_check(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let now = Instant::now();
+    let now = motion_clock::now();
     let (side, glyph) = size.ring();
     let state = window.use_keyed_state(
         ElementId::NamedChild(std::sync::Arc::new(id), "ring".into()),
@@ -1162,7 +1245,7 @@ impl RenderOnce for Swatch {
                         .children(self.children),
                 );
         }
-        let now = Instant::now();
+        let now = motion_clock::now();
         let selected = self.selected;
         let state = window.use_keyed_state(self.id, cx, |_, _| SwatchMotion {
             selected,
@@ -1243,6 +1326,7 @@ pub struct PopUp {
     disabled: bool,
     native: bool,
     label: Option<SharedString>,
+    widest_of: Vec<SharedString>,
     p: Palette,
     on_click: Option<ClickHandler>,
 }
@@ -1260,9 +1344,15 @@ impl PopUp {
             disabled: false,
             native: false,
             label: None,
+            widest_of: Vec::new(),
             p: *p,
             on_click: None,
         }
+    }
+
+    pub fn widest_of(mut self, choices: Vec<SharedString>) -> Self {
+        self.widest_of = choices;
+        self
     }
 
     pub fn min_width(mut self, min_width: f32) -> Self {
@@ -1329,11 +1419,13 @@ impl RenderOnce for PopUp {
             .when_some(self.on_click.filter(|_| enabled), |this, handler| {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             });
+        let fitted = plain_width_of_widest(&self.widest_of, window);
         base.max_w(px(m::PLAIN_MAX_WIDTH))
-            .pl(px(space::S))
-            .pr(px(space::XXS))
+            .when_some(fitted, |this, width| this.min_w(px(width)))
+            .pl(px(spacing(space::S)))
+            .pr(px(spacing(space::XXS)))
             .justify_end()
-            .gap(px(space::XS))
+            .gap(px(spacing(space::XS)))
             .child(div().flex_shrink(1.).min_w_0().truncate().child(self.title))
             .child(
                 div()
@@ -1350,6 +1442,10 @@ impl RenderOnce for PopUp {
             })
             .into_any_element()
     }
+}
+
+fn plain_width_of_widest(choices: &[SharedString], window: &mut Window) -> Option<f32> {
+    super::popup_width::plain_width_of_widest(choices, window)
 }
 
 impl PopUp {
@@ -1383,9 +1479,9 @@ impl PopUp {
             .flex()
             .flex_row()
             .items_center()
-            .pl(px(space::M))
-            .pr(px(space::XS))
-            .gap(px(space::S))
+            .pl(px(spacing(space::M)))
+            .pr(px(spacing(space::XS)))
+            .gap(px(spacing(space::S)))
             .bg(fill)
             .border(px(THICK_HAIRLINE))
             .border_color(p.control_border)
@@ -1434,22 +1530,13 @@ fn pressing(
     cx: &mut App,
 ) -> (gpui::Stateful<gpui::Div>, Interaction) {
     let state = press_state(&key, window, cx);
-    let shown = resolve_interaction(&state, |_, _| false, true, window, cx);
-    (track_press(element, &state, scale, cx), shown)
+    let shown = resolve_interaction(&state, scale, |_, _| false, true, window, cx);
+    (track_press(element, &state), shown)
 }
 
 pub mod field_metrics {
     pub const TEXT_HEIGHT: f32 = 24.;
     pub const MULTILINE_HEIGHT: f32 = 96.;
-    pub const SEARCH_HEIGHT: f32 = 28.;
-    pub const SEARCH_GLYPH: f32 = 12.;
-    pub const SEARCH_GLYPH_BOX: f32 = 14.;
-    pub const BARE_SEARCH_GLYPH: f32 = 13.;
-    pub const BARE_SEARCH_GLYPH_BOX: f32 = 16.;
-    pub const CLEAR_GLYPH: f32 = 12.;
-    pub const CLEAR_DISC: f32 = 10.;
-    pub const CLEAR_CROSS: f32 = 6.;
-    pub const CLEAR_GLYPH_BOX: f32 = 16.;
 }
 
 pub fn field_box(p: &Palette) -> gpui::Div {
@@ -1467,7 +1554,7 @@ pub fn field_box(p: &Palette) -> gpui::Div {
 pub fn text_field_box(p: &Palette, invalid: bool) -> gpui::Div {
     div()
         .h(px(field_metrics::TEXT_HEIGHT))
-        .px(px(space::M))
+        .px(px(spacing(space::M)))
         .rounded(px(radius::control()))
         .bg(p.field)
         .border(px(THICK_HAIRLINE))
@@ -1485,116 +1572,9 @@ pub fn text_field_box(p: &Palette, invalid: bool) -> gpui::Div {
 pub fn multiline_field_box(p: &Palette, invalid: bool) -> gpui::Div {
     text_field_box(p, invalid)
         .h(px(field_metrics::MULTILINE_HEIGHT))
-        .py(px(space::M))
+        .py(px(spacing(space::M)))
         .items_start()
         .line_height(px(line_height::PROSE_BODY))
-}
-
-pub fn search_field_box(p: &Palette) -> gpui::Div {
-    div()
-        .h(px(field_metrics::SEARCH_HEIGHT))
-        .px(px(space::M))
-        .gap(px(space::XS))
-        .rounded(px(radius::tile()))
-        .bg(p.field)
-        .border(px(THICK_HAIRLINE))
-        .border_color(p.field_border)
-        .flex()
-        .flex_row()
-        .items_center()
-        .text_size(px(type_size::body()))
-        .text_color(p.text)
-        .child(
-            div()
-                .flex_none()
-                .size(px(field_metrics::SEARCH_GLYPH_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(
-                    Icon::Search,
-                    field_metrics::SEARCH_GLYPH,
-                    p.text_secondary,
-                )),
-        )
-}
-
-pub fn bare_search_field(p: &Palette) -> gpui::Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(space::S))
-        .text_size(px(type_size::title()))
-        .text_color(p.text)
-        .child(
-            div()
-                .flex_none()
-                .size(px(field_metrics::BARE_SEARCH_GLYPH_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(
-                    Icon::Search,
-                    field_metrics::BARE_SEARCH_GLYPH,
-                    p.text_secondary,
-                )),
-        )
-}
-
-pub fn search_clear_button(
-    id: impl Into<ElementId>,
-    p: &Palette,
-    on_clear: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    SearchClear {
-        id: id.into(),
-        p: *p,
-        on_clear: Rc::new(on_clear),
-    }
-}
-
-#[derive(IntoElement)]
-struct SearchClear {
-    id: ElementId,
-    p: Palette,
-    on_clear: ClickHandler,
-}
-
-impl RenderOnce for SearchClear {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = self.p;
-        let key = press_key(&self.id, "clear");
-        let (element, shown) =
-            pressing(div().id(self.id), key, Some(press_scale::ICON), window, cx);
-        let on_clear = self.on_clear;
-        element
-            .flex_none()
-            .size(px(field_metrics::CLEAR_GLYPH_BOX))
-            .flex()
-            .items_center()
-            .justify_center()
-            .tooltip(tooltip("Clear".into(), &p))
-            .on_click(move |event, window, cx| on_clear(event, window, cx))
-            .child(press_scaled(
-                div()
-                    .size(px(field_metrics::CLEAR_GLYPH_BOX))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .size(px(field_metrics::CLEAR_DISC))
-                            .rounded(px(capsule(field_metrics::CLEAR_DISC)))
-                            .bg(p.text_tertiary)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Icon::XMark, field_metrics::CLEAR_CROSS, p.field)),
-                    ),
-                shown.scale,
-            ))
-    }
 }
 
 pub fn hover_fill_tween(tween: &mut Tween, shown: bool, instant: bool, now: Instant) {

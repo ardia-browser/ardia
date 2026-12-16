@@ -1,3 +1,6 @@
+mod session_tabs;
+mod tab_batch;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +18,8 @@ use crate::import_readers::chromium_search_engine::{EngineMatch, ImportedSearchE
 use crate::import_readers::dia_tabs::DiaTabsResult;
 use crate::import_readers::extensions::{self, ExtensionGroup, ImportedExtension};
 use crate::import_readers::{
-    Credential, HistoryEntry, ImportedFavicon, ImportedTab, PinNode, SpaceSuggestion,
+    Credential, HistoryEntry, ImportedFavicon, ImportedTab, ImportedTabGroup, PinNode,
+    SpaceSuggestion,
 };
 use ardia_ui::host_data::ImportBrowserProfile;
 
@@ -47,6 +51,7 @@ pub struct ReadProfile {
     pub cookies: Option<Result<Vec<Cookie>, String>>,
     pub cards: Option<Result<Vec<crate::import_readers::ImportedCard>, String>>,
     pub tabs: Option<Result<Vec<ImportedTab>, String>>,
+    pub tab_groups: Vec<ImportedTabGroup>,
     pub spaces: Option<Result<Vec<SpaceSuggestion>, String>>,
     pub favorites: Option<Result<Vec<ImportedTab>, String>>,
     pub extensions: Option<Vec<ImportedExtension>>,
@@ -154,6 +159,7 @@ fn spaces_wanted(plan: &ImportPlan, all: Vec<SpaceSuggestion>) -> Vec<SpaceSugge
         .collect()
 }
 
+#[cfg(target_os = "macos")]
 fn dia_spaces_wanted(plan: &ImportPlan, all: Vec<SpaceSuggestion>) -> Vec<SpaceSuggestion> {
     all.into_iter()
         .map(|mut space| {
@@ -190,6 +196,20 @@ fn wants(plan: &ImportPlan, kind: &str) -> bool {
     plan.kinds.iter().any(|k| k == kind)
 }
 
+fn if_present<T>(
+    present: impl Fn() -> bool,
+    read: impl FnOnce() -> Result<T, String>,
+) -> Option<Result<T, String>> {
+    if !present() {
+        return None;
+    }
+    let found = read();
+    if found.is_err() && !present() {
+        return None;
+    }
+    Some(found)
+}
+
 pub fn needs_unlock(plan: &ImportPlan) -> bool {
     plan.kinds
         .iter()
@@ -212,11 +232,13 @@ fn read_safari(plan: &ImportPlan, home: Option<&Path>) -> Result<ReadProfile, St
     let history = data.history();
     Ok(ReadProfile {
         name: String::new(),
-        bookmarks: wants(plan, "bookmarks").then(|| {
-            data.bookmarks
-                .clone()
-                .ok_or_else(|| "No Safari bookmarks".to_owned())
-        }),
+        bookmarks: wants(plan, "bookmarks")
+            .then(|| match (&data.bookmarks, &data.bookmarks_problem) {
+                (Some(tree), _) => Some(Ok(tree.clone())),
+                (None, Some(problem)) => Some(Err(problem.clone())),
+                (None, None) => None,
+            })
+            .flatten(),
         history: wants(plan, "history").then_some(Ok(history)),
         passwords: (wants(plan, "passwords") && plan.source_id == SAFARI_EXPORT)
             .then_some(Ok(data.credentials)),
@@ -272,29 +294,37 @@ fn decrypted<T>(
 
 fn read_secrets(
     plan: &ImportPlan,
-    profile: &Path,
+    profile: &ImportBrowserProfile,
     key: &Result<crate::import_readers::chromium_secrets::Key, String>,
     cancel: &AtomicBool,
     read: &mut ReadProfile,
 ) {
     use crate::import_readers::chromium_secrets;
+    let path = Path::new(&profile.path);
     let now = ardia_state::store::now_ms() as f64;
     let browser = plan.source_name.clone();
+    let has = |kind: &str| crate::import::chromium_reads(path, kind);
     if wants(plan, "passwords") && !cancel.load(Ordering::Acquire) {
-        let found = match key {
-            Ok(key) => chromium_secrets::logins(profile, key, cancel)
-                .and_then(|outcome| decrypted(outcome, "password", &browser, read)),
-            Err(problem) => Err(problem.clone()),
-        };
-        read.passwords = Some(found);
+        let found = if_present(
+            || has("passwords"),
+            || match key {
+                Ok(key) => chromium_secrets::logins(path, key, cancel)
+                    .and_then(|outcome| decrypted(outcome, "password", &browser, read)),
+                Err(problem) => Err(problem.clone()),
+            },
+        );
+        read.passwords = found;
     }
     if wants(plan, "cookies") && !cancel.load(Ordering::Acquire) {
-        let found = match key {
-            Ok(key) => chromium_secrets::cookies(profile, key, now, cancel)
-                .and_then(|outcome| decrypted(outcome, "cookie", &browser, read)),
-            Err(problem) => Err(problem.clone()),
-        };
-        read.cookies = Some(found);
+        let found = if_present(
+            || has("cookies"),
+            || match key {
+                Ok(key) => chromium_secrets::cookies(path, key, now, cancel)
+                    .and_then(|outcome| decrypted(outcome, "cookie", &browser, read)),
+                Err(problem) => Err(problem.clone()),
+            },
+        );
+        read.cookies = found;
     }
 }
 
@@ -306,7 +336,13 @@ fn read_autofill(
     read: &mut ReadProfile,
 ) {
     use crate::import_readers::chromium_autofill;
-    let found = match chromium_autofill::load(profile, key, cancel) {
+    let Some(found) = if_present(
+        || crate::import::chromium_reads(profile, "autofill"),
+        || chromium_autofill::load(profile, key, cancel),
+    ) else {
+        return;
+    };
+    let found = match found {
         Ok(outcome) => {
             if outcome.locked_cards > 0 {
                 read.notes.push(format!(
@@ -340,6 +376,12 @@ fn read_autofill(
     read.autofill = Some(found);
 }
 
+fn zen_session_failure(dir: &Path, problem: String) -> Option<Result<Vec<ImportedTab>, String>> {
+    let gone = problem == crate::import_readers::zen::NO_SESSION
+        || (dir.is_dir() && crate::import_readers::zen::session_files(dir).is_empty());
+    (!gone).then_some(Err(problem))
+}
+
 fn read_firefox(
     plan: &ImportPlan,
     profile: &ImportBrowserProfile,
@@ -348,15 +390,16 @@ fn read_firefox(
     use crate::import_readers::{favicons, firefox, firefox_logins, zen};
     let dir = PathBuf::from(&profile.path);
     let places = dir.join("places.sqlite");
+    let has = |kind: &str| crate::import::firefox_reads(&dir, kind);
     let mut read = ReadProfile {
         name: profile.name.clone(),
         ..ReadProfile::default()
     };
     if wants(plan, "bookmarks") {
-        read.bookmarks = Some(firefox::bookmarks(&places));
+        read.bookmarks = if_present(|| has("bookmarks"), || firefox::bookmarks(&places));
     }
     if wants(plan, "history") {
-        read.history = Some(firefox::history(&places));
+        read.history = if_present(|| has("history"), || firefox::history(&places));
     }
     if cancel.load(Ordering::Acquire) {
         return read;
@@ -384,17 +427,26 @@ fn read_firefox(
                 Vec::new()
             }));
         }
+        Some(Err(problem)) if wants(plan, "tabs") && !has("tabs") => {
+            read.tabs = zen_session_failure(&dir, problem);
+        }
         _ if wants(plan, "tabs") => {
-            read.tabs = Some(firefox::load_session(&dir).map(|session| session.tabs));
+            read.tabs = if_present(
+                || has("tabs"),
+                || firefox::load_session(&dir).map(|session| session.tabs),
+            );
         }
         _ => {}
     }
     if wants(plan, "passwords") {
-        read.passwords = Some(firefox_logins::logins(&dir, ""));
+        read.passwords = if_present(|| has("passwords"), || firefox_logins::logins(&dir, ""));
     }
     if wants(plan, "cookies") {
-        let found = firefox::cookies(&dir, ardia_state::store::now_ms() as f64);
-        if let Ok(outcome) = &found
+        let found = if_present(
+            || has("cookies"),
+            || firefox::cookies(&dir, ardia_state::store::now_ms() as f64),
+        );
+        if let Some(Ok(outcome)) = &found
             && outcome.skipped > 0
         {
             read.notes.push(format!(
@@ -402,7 +454,7 @@ fn read_firefox(
                 plural(outcome.skipped, "cookie")
             ));
         }
-        read.cookies = Some(found.map(|outcome| outcome.items));
+        read.cookies = found.map(|found| found.map(|outcome| outcome.items));
     }
     let pages = read_pages(&read);
     let known = favicons::session_icons(&session_icons, &pages);
@@ -453,6 +505,7 @@ fn read_chromium(
     asks: bool,
 ) -> ReadProfile {
     let path = PathBuf::from(&profile.path);
+    let has = |kind: &str| crate::import::chromium_reads(&path, kind);
     let mut read = ReadProfile {
         name: profile.name.clone(),
         default_profile: profile.is_default,
@@ -467,9 +520,14 @@ fn read_chromium(
         && !app_kinds.contains(&"tabs")
         && !locked_tabs
     {
-        read.tabs = Some(
-            crate::import_readers::chromium_sessions::load(&path, tabs_key)
-                .map(|session| session.tabs),
+        read.tabs = if_present(
+            || has("tabs"),
+            || {
+                crate::import_readers::chromium_sessions::load(&path, tabs_key).map(|session| {
+                    read.tab_groups = session.groups;
+                    session.tabs
+                })
+            },
         );
     }
     if dia_source(plan, asks) {
@@ -510,18 +568,24 @@ fn read_chromium(
     }
     read.dia.apple_script = !app_kinds.is_empty() && (!reads_file || read.dia.unreadable);
     if wants(plan, "bookmarks") {
-        read.bookmarks = Some(read_source(&ImportSource::ChromiumProfile {
-            label: plan.source_name.clone(),
-            path: path.clone(),
-        }));
+        read.bookmarks = if_present(
+            || has("bookmarks"),
+            || {
+                read_source(&ImportSource::ChromiumProfile {
+                    label: plan.source_name.clone(),
+                    path: path.clone(),
+                })
+            },
+        );
     }
     if cancel.load(Ordering::Acquire) {
         return read;
     }
     if wants(plan, "history") {
-        read.history = Some(crate::import_readers::chromium_history::read_cancellable(
-            &path, cancel,
-        ));
+        read.history = if_present(
+            || has("history"),
+            || crate::import_readers::chromium_history::read_cancellable(&path, cancel),
+        );
     }
     if cancel.load(Ordering::Acquire) {
         return read;
@@ -588,14 +652,14 @@ fn read_arc_extras(
         })
         .unwrap_or_default();
     if wants(plan, "linkRules") {
-        read.arc_routing = Some(
-            arc_sidebar::bounded_read(
-                &folder.join(arc_extras::ROUTING_FILE),
-                &folder,
-                arc_extras::ROUTING_BYTES,
-            )
-            .ok_or_else(|| "No readable Arc Air Traffic Control rules".to_owned())
-            .and_then(|data| arc_extras::routing(&data, &names)),
+        let file = folder.join(arc_extras::ROUTING_FILE);
+        read.arc_routing = if_present(
+            || !crate::import_readers::confirmed_absent(&file),
+            || {
+                arc_sidebar::bounded_read(&file, &folder, arc_extras::ROUTING_BYTES)
+                    .ok_or_else(|| "No readable Arc Air Traffic Control rules".to_owned())
+                    .and_then(|data| arc_extras::routing(&data, &names))
+            },
         );
     }
     if wants(plan, "archive") {
@@ -693,7 +757,7 @@ pub fn read_plan_reading(
         }
         read.color = None;
         if let Some(key) = &key {
-            read_secrets(plan, Path::new(&profile.path), key, cancel, &mut read);
+            read_secrets(plan, profile, key, cancel, &mut read);
         }
         if wants(plan, "autofill") && !cancel.load(Ordering::Acquire) {
             read_autofill(plan, Path::new(&profile.path), tabs_key, cancel, &mut read);
@@ -849,6 +913,14 @@ pub fn run_without_unlocking(coordinator: &AppCoordinator, mut plan: ImportPlan)
     run_locked(coordinator, plan, locked);
 }
 
+fn start_stages(stages: &mut [ardia_ui::host_data::ImportStage]) {
+    for stage in stages {
+        if stage.state == StageState::Waiting {
+            stage.state = StageState::Running;
+        }
+    }
+}
+
 fn run_locked(coordinator: &AppCoordinator, plan: ImportPlan, locked: Vec<String>) {
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(previous) = coordinator
@@ -884,11 +956,7 @@ fn run_locked(coordinator: &AppCoordinator, plan: ImportPlan, locked: Vec<String
     let run = coordinator.begin_import(&plan.source_name, stages);
     coordinator.update_import(run, |progress| {
         progress.preparing = plan.profiles.len().max(1);
-        for stage in &mut progress.stages {
-            if stage.state == StageState::Waiting {
-                stage.state = StageState::Running;
-            }
-        }
+        start_stages(&mut progress.stages);
         if nothing_to_read {
             progress.finished = true;
         }
@@ -1189,8 +1257,6 @@ impl std::fmt::Debug for UnlockedKeys {
     }
 }
 
-pub const UNLOCK_DENIED: &str = "macOS didn't allow access to the keychain item";
-
 fn main_window_for(
     state: &ardia_state::BrowserState,
     profile: &ProfileId,
@@ -1434,6 +1500,7 @@ impl AppCoordinator {
             let notice = (!same).then_some(EngineNotice {
                 name,
                 offered: true,
+                failure: None,
                 choice,
             });
             return (outcome, notice, false);
@@ -1455,6 +1522,7 @@ impl AppCoordinator {
         let notice = (!same).then_some(EngineNotice {
             name,
             offered: false,
+            failure: None,
             choice: EngineChoice::Known(id),
         });
         (outcome, notice, !same)
@@ -1468,20 +1536,16 @@ impl AppCoordinator {
             return Some(id.clone());
         };
         let settings = self.store.snapshot().settings.clone();
-        let patch =
-            ardia_ui::settings::subpages::engine_patch_for(&settings, None, name, keyword, url)
+        let offered =
+            ardia_ui::import::engine_offer::offered_custom_engine(&settings, name, keyword, url)
                 .ok()?;
-        self.dispatch_quietly(ardia_state::Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        })?;
-        self.store
-            .snapshot()
-            .settings
-            .custom_search_engines
-            .iter()
-            .find(|e| &e.url == url && &e.keyword == keyword)
-            .map(|e| e.id.clone())
+        if let Some(patch) = offered.added {
+            self.dispatch_quietly(ardia_state::Action::UpdateSettings {
+                patch,
+                from_sync: false,
+            })?;
+        }
+        Some(offered.id)
     }
 
     fn infer_search_engine(&self, id: &str) {
@@ -1617,206 +1681,6 @@ impl AppCoordinator {
             ardia_telemetry::capture_for("password_import", props, consent.as_ref());
             (saved as usize, problems)
         }))
-    }
-
-    fn import_window(&self, profile: &ProfileId) -> Option<ardia_state::WindowId> {
-        let state = self.store.snapshot();
-        main_window_for(&state, profile).or_else(|| {
-            self.dispatch_quietly(ardia_state::Action::OpenWindow {
-                kind: ardia_state::windows::WindowKind::Main,
-                profile: Some(profile.clone()),
-                url: None,
-                frame: None,
-            })
-            .and_then(|outcome| outcome.window)
-        })
-    }
-
-    pub(crate) fn import_tab_list(
-        &self,
-        profile: &ProfileId,
-        tabs: &[IncomingTab],
-        group: Option<&str>,
-        pinned_group: bool,
-    ) -> Vec<ardia_state::TabId> {
-        self.import_tab_list_after(profile, tabs, group, pinned_group, None)
-    }
-
-    pub(crate) fn import_tab_list_after(
-        &self,
-        profile: &ProfileId,
-        tabs: &[IncomingTab],
-        group: Option<&str>,
-        pinned_group: bool,
-        after: Option<&ardia_state::TabId>,
-    ) -> Vec<ardia_state::TabId> {
-        let state = self.store.snapshot();
-        let page = |url: &str| url.split('#').next().unwrap_or(url).to_owned();
-        let mut pinned: HashSet<String> = HashSet::new();
-        let mut open: HashSet<String> = HashSet::new();
-        let pinned_groups: HashSet<&ardia_state::TabId> = state
-            .groups
-            .values()
-            .filter(|g| g.pinned)
-            .flat_map(|g| g.tab_ids.iter())
-            .collect();
-        for tab in state.tabs.values().filter(|t| &t.profile_id == profile) {
-            if tab.pin.is_some() || pinned_groups.contains(&tab.id) {
-                pinned.insert(page(&tab.url));
-            } else {
-                open.insert(page(&tab.url));
-            }
-        }
-        let mut usable: Vec<(&IncomingTab, bool)> = Vec::new();
-        let mut at = 0;
-        while at < tabs.len() {
-            let split = tabs[at].split_id.as_ref();
-            let mut end = at + 1;
-            while split.is_some() && end < tabs.len() && tabs[end].split_id.as_ref() == split {
-                end += 1;
-            }
-            let unit: Vec<&IncomingTab> = tabs[at..end]
-                .iter()
-                .filter(|t| crate::import_readers::is_web_url(&t.url))
-                .collect();
-            at = end;
-            if unit.len() < 2 {
-                for tab in unit {
-                    let seen = if tab.pin.is_some() || pinned_group {
-                        &mut pinned
-                    } else {
-                        &mut open
-                    };
-                    if seen.insert(page(&tab.url)) {
-                        usable.push((tab, false));
-                    }
-                }
-                continue;
-            }
-            let seen = if unit[0].pin.is_some() || pinned_group {
-                &mut pinned
-            } else {
-                &mut open
-            };
-            if unit.iter().all(|t| seen.contains(&page(&t.url))) {
-                continue;
-            }
-            for tab in &unit {
-                seen.insert(page(&tab.url));
-            }
-            usable.extend(unit.into_iter().map(|tab| (tab, true)));
-        }
-        if usable.is_empty() {
-            return Vec::new();
-        }
-        let Some(window) = self.import_window(profile) else {
-            return Vec::new();
-        };
-        let mut made = Vec::new();
-        let mut loose = Vec::new();
-        let mut panes: Vec<(String, Vec<ardia_state::TabId>)> = Vec::new();
-        let mut after_tab = after.cloned();
-        for (tab, in_split) in usable {
-            let Ok(snapshot) = serde_json::from_value::<ardia_state::tabs::TabSnapshot>(json!({
-                "url": tab.url,
-                "title": tab.title,
-                "customTitle": tab.custom_title,
-                "pinnedUrl": tab.pin.is_some().then_some(&tab.url),
-                "profileId": profile.as_str(),
-            })) else {
-                continue;
-            };
-            let mut new_tab = ardia_state::actions::NewTab::restoring(snapshot);
-            new_tab.background = true;
-            new_tab.pin = tab.pin.clone();
-            if tab.pin.is_none() {
-                new_tab.after = after_tab.clone();
-            } else if tab.pin == Some(ardia_state::model::TabPin::Row) {
-                if let Some(prev) = after_tab.as_ref() {
-                    new_tab.after = Some(prev.clone());
-                } else {
-                    let snap = self.store.snapshot();
-                    let pinned_members = ardia_state::groups::pinned_group_members(&snap.groups);
-                    new_tab.index = snap.windows.get(&window).map(|w| {
-                        w.tab_ids
-                            .iter()
-                            .rposition(|id| {
-                                snap.tabs
-                                    .get(id)
-                                    .is_some_and(|t| t.is_pinned() || pinned_members.contains(id))
-                            })
-                            .map_or(0, |i| i + 1)
-                    });
-                }
-            }
-            let Some(id) = self
-                .dispatch_quietly(ardia_state::Action::NewTab {
-                    window: window.clone(),
-                    tab: new_tab,
-                })
-                .and_then(|outcome| outcome.tab)
-            else {
-                continue;
-            };
-            if tab.pin.is_none() || tab.pin == Some(ardia_state::model::TabPin::Row) {
-                after_tab = Some(id.clone());
-            }
-            if tab.pin.is_none() {
-                loose.push(id.clone());
-            }
-            if let Some(split) = tab.split_id.as_ref().filter(|_| in_split) {
-                match panes.iter_mut().find(|(key, _)| key == split) {
-                    Some((_, ids)) => ids.push(id.clone()),
-                    None => panes.push((split.clone(), vec![id.clone()])),
-                }
-            }
-            made.push(id);
-        }
-        if !made.is_empty() {
-            let _ = self.dispatch_quietly(ardia_state::Action::SleepTabs { tabs: made.clone() });
-        }
-        if let Some(name) = group
-            && !loose.is_empty()
-        {
-            let _ = self.dispatch_quietly(ardia_state::Action::GroupTabs {
-                tabs: loose,
-                name: name.to_owned(),
-                pinned: pinned_group,
-            });
-        }
-        for (_, ids) in panes {
-            for chunk in ids.chunks(ardia_state::splits::MAX_SPLIT_PANES) {
-                if chunk.len() >= 2 {
-                    let _ = self.dispatch_quietly(ardia_state::Action::SplitTabs {
-                        tabs: chunk.to_vec(),
-                        orientation: ardia_state::model::Orientation::Horizontal,
-                    });
-                }
-            }
-        }
-        made
-    }
-
-    fn import_tabs(&self, profile: &ProfileId, tabs: &[ImportedTab]) -> usize {
-        let (pinned, open): (Vec<&ImportedTab>, Vec<&ImportedTab>) =
-            tabs.iter().partition(|t| t.pinned);
-        let incoming = |list: Vec<&ImportedTab>, pin: Option<ardia_state::model::TabPin>| {
-            list.into_iter()
-                .map(|t| IncomingTab::from_tab(t, pin.clone()))
-                .collect::<Vec<_>>()
-        };
-        let mut count = self
-            .import_tab_list(
-                profile,
-                &incoming(pinned, Some(ardia_state::model::TabPin::TILE)),
-                None,
-                false,
-            )
-            .len();
-        count += self
-            .import_tab_list(profile, &incoming(open, None), Some("Imported"), false)
-            .len();
-        count
     }
 
     pub(crate) fn import_space(
@@ -2492,6 +2356,10 @@ impl AppCoordinator {
             if let Some(tabs) = profile.tabs {
                 let tally = tallies.entry("tabs").or_default();
                 match tabs {
+                    Ok(tabs) if family(&plan) == Family::Chromium && !profile.dia.source => {
+                        tally.done +=
+                            self.import_chromium_windows(&destination, &tabs, &profile.tab_groups);
+                    }
                     Ok(tabs) => tally.done += self.import_tabs(&destination, &tabs),
                     Err(problem) => tally.problems.push(problem),
                 }
@@ -2798,6 +2666,25 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_is_read_for_the_files_it_has_now() {
+        let empty = tempfile::tempdir().unwrap();
+        let mut plan = chrome_plan(&["bookmarks", "history"]);
+        plan.profiles[0].kinds = vec!["bookmarks".into()];
+        plan.profiles.push(ImportBrowserProfile {
+            id: "Profile 1".into(),
+            name: "Other".into(),
+            path: empty.path().display().to_string(),
+            kinds: vec!["extensions".into()],
+            ..Default::default()
+        });
+        let read = read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+        assert_eq!(read.len(), 2);
+        assert!(read[1].bookmarks.is_none() && read[1].history.is_none());
+        assert!(read[0].bookmarks.as_ref().is_some_and(Result::is_ok));
+        assert!(read[0].history.is_some());
+    }
+
+    #[test]
     fn encrypted_kinds_ask_to_unlock() {
         assert!(needs_unlock(&chrome_plan(&["bookmarks", "passwords"])));
         assert!(needs_unlock(&chrome_plan(&["cookies"])));
@@ -2888,6 +2775,7 @@ mod tests {
                 data: plan.kinds.clone(),
             }),
         );
+        app.update_import(run, |progress| start_stages(&mut progress.stages));
         let cancel = Arc::new(AtomicBool::new(false));
         app.apply_import(run, &cancel, plan, Ok(read), consent);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -3071,6 +2959,144 @@ mod tests {
     }
 
     #[test]
+    fn chrome_import_skips_empty_windows_and_respects_tab_sharing() {
+        for shared in [false, true] {
+            let app = coordinator(|_| {});
+            app.dispatch_quietly(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("shareTabsAcrossWindows", shared),
+                from_sync: false,
+            })
+            .unwrap();
+            let tabs = [
+                "chrome://newtab/",
+                "https://a.example/",
+                "file:///local",
+                "https://b.example/",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(window_index, url)| ImportedTab {
+                window_index,
+                url: url.to_owned(),
+                ..ImportedTab::default()
+            })
+            .collect();
+            apply(
+                &app,
+                chrome_plan(&["tabs"]),
+                vec![ReadProfile {
+                    tabs: Some(Ok(tabs)),
+                    ..ReadProfile::default()
+                }],
+            );
+            assert_eq!(
+                app.store().snapshot().window_order.len(),
+                if shared { 1 } else { 2 }
+            );
+            assert_eq!(
+                app.import_progress().unwrap().stage("tabs").unwrap().done,
+                2
+            );
+        }
+    }
+
+    #[test]
+    fn chrome_selects_the_mirrored_pin_in_the_new_window() {
+        let app = coordinator(|_| {});
+        let tabs = (0..2)
+            .flat_map(|window_index| {
+                [
+                    ImportedTab {
+                        window_index,
+                        url: "https://pin.example/".into(),
+                        pinned: true,
+                        active: window_index == 1,
+                        ..ImportedTab::default()
+                    },
+                    ImportedTab {
+                        window_index,
+                        url: format!("https://example.com/{window_index}"),
+                        active: window_index == 0,
+                        ..ImportedTab::default()
+                    },
+                ]
+            })
+            .collect();
+        apply(
+            &app,
+            chrome_plan(&["tabs"]),
+            vec![ReadProfile {
+                tabs: Some(Ok(tabs)),
+                ..ReadProfile::default()
+            }],
+        );
+        let state = app.store().snapshot();
+        assert_eq!(state.window_order.len(), 2);
+        let window = &state.windows[&state.window_order[1]];
+        assert_eq!(window.tab_ids.len(), 2);
+        let active = &window.active_tab_ids[&window.profile_id];
+        assert_eq!(state.tabs[active].url, "https://pin.example/");
+        assert!(state.tabs[active].is_pinned());
+        assert_eq!(
+            app.import_progress().unwrap().stage("tabs").unwrap().done,
+            3
+        );
+    }
+
+    #[test]
+    fn chrome_import_keeps_a_hundred_tabs_in_five_windows() {
+        let app = coordinator(|_| {});
+        let original = main_window(&app);
+        let tabs = (0..5)
+            .flat_map(|window_index| {
+                (0..20).map(move |index| ImportedTab {
+                    url: if index == 0 {
+                        "https://shared.example/".into()
+                    } else {
+                        format!("https://example.com/{window_index}/{index}")
+                    },
+                    window_index,
+                    active: index == 7,
+                    ..ImportedTab::default()
+                })
+            })
+            .collect::<Vec<_>>();
+        for _ in 0..2 {
+            apply(
+                &app,
+                chrome_plan(&["tabs"]),
+                vec![ReadProfile {
+                    tabs: Some(Ok(tabs.clone())),
+                    ..ReadProfile::default()
+                }],
+            );
+            let state = app.store().snapshot();
+            assert_eq!(state.window_order.len(), 5);
+            assert_eq!(state.window_order[0], original);
+            for (index, id) in state.window_order.iter().enumerate() {
+                let window = &state.windows[id];
+                let urls = window
+                    .tab_ids
+                    .iter()
+                    .map(|id| state.tabs[id].url.as_str())
+                    .filter(|url| !url.is_empty())
+                    .collect::<Vec<_>>();
+                let expected = &tabs[index * 20..][..20];
+                assert_eq!(
+                    urls,
+                    expected.iter().map(|t| t.url.as_str()).collect::<Vec<_>>()
+                );
+                if index != 0 {
+                    assert_eq!(window.tab_ids.len(), 20);
+                    let active = &window.active_tab_ids[&window.profile_id];
+                    assert_eq!(state.tabs[active].url, expected[7].url);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn chromium_sessions_bring_open_tabs() {
         let plan = chrome_plan(&["tabs"]);
         let read = read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
@@ -3085,7 +3111,110 @@ mod tests {
             .cloned()
             .unwrap();
         assert_eq!(stage.state, StageState::Done);
-        assert!(stage.done > 0);
+        assert_eq!(stage.done, 5);
+        let state = app.store().snapshot();
+        assert_eq!(state.window_order.len(), 2);
+        assert_eq!(state.groups.len(), 1);
+        let group = state.groups.values().next().unwrap();
+        assert_eq!(group.name, "Research");
+        assert_eq!(group.color, Some(ardia_state::groups::GroupColor::Green));
+        assert!(group.collapsed);
+        assert_eq!(group.window_id, state.window_order[0]);
+        assert_eq!(group.tab_ids.len(), 1);
+        assert_eq!(
+            state.tabs[&group.tab_ids[0]].url,
+            "https://docs.example.com/"
+        );
+    }
+
+    #[test]
+    fn chrome_reimport_extends_the_same_group_in_its_original_window() {
+        let app = coordinator(|_| {});
+        let read = |count| ReadProfile {
+            tabs: Some(Ok((0..count)
+                .map(|index| ImportedTab {
+                    url: format!("https://example.com/{index}"),
+                    group_id: Some(if index == 0 { "a" } else { "b" }.into()),
+                    window_index: if index == 0 { 0 } else { 1 },
+                    ..ImportedTab::default()
+                })
+                .collect())),
+            tab_groups: ["a", "b"]
+                .map(|id| ImportedTabGroup {
+                    id: id.into(),
+                    title: "Work".into(),
+                    color: "blue".into(),
+                    collapsed: false,
+                })
+                .into(),
+            ..ReadProfile::default()
+        };
+        apply(&app, chrome_plan(&["tabs"]), vec![read(2)]);
+        let before = app.store().snapshot();
+        let original = before
+            .groups
+            .values()
+            .find(|g| before.tabs[&g.tab_ids[0]].url.ends_with("/1"))
+            .unwrap();
+        for _ in 0..2 {
+            apply(&app, chrome_plan(&["tabs"]), vec![read(3)]);
+            let state = app.store().snapshot();
+            assert_eq!(state.groups.len(), 2);
+            assert_eq!(state.window_order.len(), 2);
+            let group = &state.groups[&original.id];
+            assert_eq!(group.window_id, original.window_id);
+            assert_eq!(group.tab_ids.len(), 2);
+            assert_eq!(group.tab_ids[0], original.tab_ids[0]);
+            assert_eq!(state.tabs[&group.tab_ids[1]].url, "https://example.com/2");
+        }
+    }
+
+    #[test]
+    fn chrome_groups_keep_loose_tabs_in_place_and_do_not_merge_by_name() {
+        let app = coordinator(|_| {});
+        let tabs = [None, Some("a"), Some("a"), None, Some("b"), None]
+            .into_iter()
+            .enumerate()
+            .map(|(index, group)| ImportedTab {
+                url: format!("https://example.com/{index}"),
+                group_id: group.map(str::to_owned),
+                ..ImportedTab::default()
+            })
+            .collect::<Vec<_>>();
+        let read = || ReadProfile {
+            tabs: Some(Ok(tabs.clone())),
+            tab_groups: ["a", "b"]
+                .map(|id| ImportedTabGroup {
+                    id: id.to_owned(),
+                    title: "Work".into(),
+                    color: "blue".into(),
+                    collapsed: false,
+                })
+                .into(),
+            ..ReadProfile::default()
+        };
+        for _ in 0..2 {
+            apply(&app, chrome_plan(&["tabs"]), vec![read()]);
+            let state = app.store().snapshot();
+            assert_eq!(state.window_order.len(), 1);
+            let window = &state.windows[&state.window_order[0]];
+            let ids = window
+                .tab_ids
+                .iter()
+                .filter(|id| !state.tabs[*id].url.is_empty())
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_eq!(ids.len(), tabs.len());
+            for (id, tab) in ids.iter().zip(&tabs) {
+                assert_eq!(state.tabs[id].url, tab.url);
+            }
+            assert_eq!(state.groups.len(), 2);
+            for members in [&ids[1..3], &ids[4..5]] {
+                assert!(state.groups.values().any(|group| group.name == "Work"
+                    && group.tab_ids == members
+                    && !group.collapsed));
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -3196,6 +3325,7 @@ mod tests {
         assert!(refused[0].tabs.as_ref().unwrap().is_err());
     }
 
+    #[cfg(target_os = "macos")]
     fn dia_plan(kinds: &[&str], without_key: bool) -> ImportPlan {
         ImportPlan {
             source_id: "dia".into(),
@@ -3381,7 +3511,7 @@ mod tests {
             if app.held_confirmations() > 0 {
                 asked += app.held_confirmations();
                 while_asked(app);
-                app.answer_held_confirmations(false);
+                app.answer_held_confirmations(cfg!(target_os = "linux"));
                 app.hold_confirmations();
             }
             app.pump();
@@ -3637,6 +3767,63 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn watched_folder_import_delivers_once() {
+        use crate::plugins::v3::host::browser::{TabEvent, TabWatch};
+        use std::sync::atomic::AtomicUsize;
+
+        let app = coordinator(|_| {});
+        let store = app.store();
+        let state = store.snapshot();
+        let profile = state.last_active_profile();
+        let mut watch = TabWatch::default();
+        watch.prime(&state, false);
+        let watch = parking_lot::Mutex::new(watch);
+        let counts = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
+        let observed = counts.clone();
+        let _subscription = store.subscribe(
+            ardia_state::Interest::Topics(ardia_state::Topics::ALL),
+            move |update| {
+                observed.0.fetch_add(1, Ordering::Relaxed);
+                let events = watch.lock().changes(&update.state, false);
+                observed.1.fetch_add(
+                    events
+                        .iter()
+                        .filter(|e| matches!(e, TabEvent::Opened(_)))
+                        .count(),
+                    Ordering::Relaxed,
+                );
+            },
+        );
+        let folder = PinNode {
+            title: "Root".into(),
+            children: (0..5)
+                .map(|i| PinNode {
+                    title: format!("Folder {i}"),
+                    children: (0..200)
+                        .map(|j| PinNode {
+                            title: format!("Link {j}"),
+                            url: Some(format!("https://example.org/{i}/{j}")),
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let result = app.import_folder_tree(&profile, &folder, true, &mut 0);
+        assert_eq!(result, (1000, 6));
+        assert_eq!(counts.1.load(Ordering::Relaxed), 1000);
+        assert_eq!(counts.0.load(Ordering::Relaxed), 1);
+        let state = store.snapshot();
+        let root = state.groups.values().find(|g| g.name == "Root").unwrap();
+        assert_eq!(root.tab_ids.len(), 1000);
+        assert!(state.groups.values().all(|g| g.pinned
+            && g.collapsed
+            && (g.id == root.id || g.parent_id.as_ref() == Some(&root.id))));
     }
 
     #[test]
@@ -3902,5 +4089,504 @@ mod tests {
             app.import_progress().unwrap().notes,
             vec!["left behind".to_owned()]
         );
+    }
+
+    const EVERY_CHROMIUM_FILE_KIND: [&str; 7] = [
+        "bookmarks",
+        "history",
+        "tabs",
+        "passwords",
+        "cookies",
+        "autofill",
+        "extensions",
+    ];
+
+    fn chrome_fixture_key() -> crate::import_readers::chromium_secrets::Key {
+        let secrets: Value =
+            serde_json::from_slice(&std::fs::read(fixture("secrets.json")).unwrap()).unwrap();
+        crate::import_readers::chromium_secrets::derive_key(
+            secrets["chromiumSafeStorageSecret"]
+                .as_str()
+                .unwrap()
+                .as_bytes(),
+        )
+    }
+
+    fn chrome_user_data(root: &Path, full: bool, bare: usize) -> Vec<ImportBrowserProfile> {
+        let source = fixture("home/Library/Application Support/Google/Chrome/Default");
+        if full {
+            crate::import_readers::copy_tree(&source, &root.join("Default"));
+        }
+        for n in 1..=bare {
+            let dir = root.join(format!("Profile {n}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::copy(source.join("Preferences"), dir.join("Preferences")).unwrap();
+        }
+        let chrome = crate::import::definition("chrome").unwrap();
+        crate::import::chromium_profiles(chrome, root)
+    }
+
+    fn chrome_plan_for(profiles: Vec<ImportBrowserProfile>, kinds: &[&str]) -> ImportPlan {
+        ImportPlan {
+            source_id: "chrome".into(),
+            source_name: "Chrome".into(),
+            profiles,
+            kinds: kinds.iter().map(|k| (*k).to_owned()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn read_chrome(plan: &ImportPlan) -> Vec<ReadProfile> {
+        read_plan_with(
+            plan,
+            None,
+            &AtomicBool::new(false),
+            Some(chrome_fixture_key()),
+        )
+        .unwrap()
+    }
+
+    fn kinds_read(read: &ReadProfile) -> Vec<(&'static str, Option<bool>)> {
+        vec![
+            ("bookmarks", read.bookmarks.as_ref().map(Result::is_ok)),
+            ("history", read.history.as_ref().map(Result::is_ok)),
+            ("tabs", read.tabs.as_ref().map(Result::is_ok)),
+            ("passwords", read.passwords.as_ref().map(Result::is_ok)),
+            ("cookies", read.cookies.as_ref().map(Result::is_ok)),
+            ("autofill", read.autofill.as_ref().map(Result::is_ok)),
+        ]
+    }
+
+    fn stage_states(app: &AppCoordinator) -> Vec<(String, StageState)> {
+        app.import_progress()
+            .unwrap()
+            .stages
+            .iter()
+            .map(|stage| (stage.key.clone(), stage.state.clone()))
+            .collect()
+    }
+
+    fn history_lands() -> Arc<AppCoordinator> {
+        coordinator(|engine| {
+            engine.set_service_handler("ac_history_import", |_, _| Ok(json!({ "ok": true })));
+        })
+    }
+
+    #[test]
+    fn profiles_without_a_kinds_files_are_skipped_while_the_full_profile_reads_everything() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles = chrome_user_data(root.path(), true, 2);
+        assert_eq!(profiles.len(), 3);
+        let plan = chrome_plan_for(profiles, &EVERY_CHROMIUM_FILE_KIND);
+        let read = read_chrome(&plan);
+        assert_eq!(read.len(), 3);
+        let full = read.iter().find(|r| r.name == "Default").unwrap();
+        for (kind, found) in kinds_read(full) {
+            assert_eq!(found, Some(true), "the full profile reads {kind}");
+        }
+        for bare in read.iter().filter(|r| r.name != "Default") {
+            for (kind, found) in kinds_read(bare) {
+                assert_eq!(found, None, "{} has no {kind} to read", bare.name);
+            }
+            assert!(bare.extensions.is_some());
+        }
+    }
+
+    #[test]
+    fn a_selected_profile_without_bookmarks_or_history_leaves_those_stages_done() {
+        let root = tempfile::tempdir().unwrap();
+        let plan = chrome_plan_for(
+            chrome_user_data(root.path(), true, 1),
+            &["bookmarks", "history", "tabs", "extensions"],
+        );
+        let read = read_chrome(&plan);
+        let app = history_lands();
+        apply(&app, plan, read);
+        for (kind, state) in stage_states(&app) {
+            assert_eq!(state, StageState::Done, "{kind} isn't failed");
+        }
+        let progress = app.import_progress().unwrap();
+        assert!(progress.stage("bookmarks").unwrap().done > 0);
+        assert!(progress.stage("history").unwrap().done > 0);
+        assert!(progress.stage("tabs").unwrap().done > 0);
+    }
+
+    #[test]
+    fn every_selected_profile_without_a_kind_imports_nothing_and_fails_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let plan = chrome_plan_for(
+            chrome_user_data(root.path(), false, 2),
+            &EVERY_CHROMIUM_FILE_KIND,
+        );
+        let read = read_chrome(&plan);
+        assert_eq!(read.len(), 2);
+        for profile in &read {
+            for (kind, found) in kinds_read(profile) {
+                assert_eq!(found, None, "{} has no {kind} to read", profile.name);
+            }
+        }
+        let app = coordinator(|_| {});
+        apply(&app, plan, read);
+        for (kind, state) in stage_states(&app) {
+            assert_eq!(state, StageState::Done, "{kind} isn't failed");
+        }
+        let progress = app.import_progress().unwrap();
+        assert!(
+            progress
+                .stages
+                .iter()
+                .filter(|stage| stage.key != "extensions")
+                .all(|stage| stage.done == 0)
+        );
+    }
+
+    #[test]
+    fn a_profile_with_corrupt_files_still_fails_beside_one_without_them() {
+        let root = tempfile::tempdir().unwrap();
+        chrome_user_data(root.path(), true, 2);
+        let broken = root.path().join("Profile 2");
+        std::fs::write(broken.join("Bookmarks"), b"{not json").unwrap();
+        std::fs::write(broken.join("History"), b"not a database").unwrap();
+        std::fs::write(broken.join("Login Data"), b"not a database").unwrap();
+        std::fs::write(broken.join("Cookies"), b"not a database").unwrap();
+        std::fs::write(broken.join("Web Data"), b"not a database").unwrap();
+        let chrome = crate::import::definition("chrome").unwrap();
+        let mut profiles = crate::import::chromium_profiles(chrome, root.path());
+        profiles.retain(|p| p.id != "Default");
+        let plan = chrome_plan_for(profiles, &EVERY_CHROMIUM_FILE_KIND);
+        let read = read_chrome(&plan);
+        let broken_name = plan
+            .profiles
+            .iter()
+            .find(|p| p.id == "Profile 2")
+            .map(|p| p.name.clone())
+            .unwrap();
+        let bare = read.iter().find(|r| r.name != broken_name).unwrap();
+        for (kind, found) in kinds_read(bare) {
+            assert_eq!(found, None, "the bare profile has no {kind} to read");
+        }
+        let corrupt = read.iter().find(|r| r.name == broken_name).unwrap();
+        for (kind, found) in kinds_read(corrupt) {
+            if kind != "tabs" {
+                assert_eq!(found, Some(false), "a corrupt {kind} file still fails");
+            }
+        }
+        let app = history_lands();
+        apply(&app, plan, read);
+        let failed: Vec<String> = stage_states(&app)
+            .into_iter()
+            .filter(|(_, state)| matches!(state, StageState::Failed(_)))
+            .map(|(kind, _)| kind)
+            .collect();
+        assert_eq!(
+            failed,
+            ["bookmarks", "history", "passwords", "cookies", "autofill"]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn safari_without_a_bookmarks_file_skips_bookmarks_and_a_corrupt_one_fails() {
+        let home = tempfile::tempdir().unwrap();
+        let safari = home.path().join("Library/Safari");
+        std::fs::create_dir_all(&safari).unwrap();
+        std::fs::copy(
+            fixture("home/Library/Safari/History.db"),
+            safari.join("History.db"),
+        )
+        .unwrap();
+        let plan = ImportPlan {
+            source_id: SAFARI.into(),
+            source_name: "Safari".into(),
+            kinds: vec!["bookmarks".into(), "history".into()],
+            ..ImportPlan::default()
+        };
+        let read = read_plan(&plan, Some(home.path()), &AtomicBool::new(false)).unwrap();
+        assert!(read[0].bookmarks.is_none());
+        assert!(read[0].history.as_ref().is_some_and(Result::is_ok));
+        std::fs::write(safari.join("Bookmarks.plist"), b"not a plist").unwrap();
+        let read = read_plan(&plan, Some(home.path()), &AtomicBool::new(false)).unwrap();
+        assert!(read[0].bookmarks.as_ref().is_some_and(Result::is_err));
+    }
+
+    #[test]
+    fn a_selected_profile_whose_folder_is_gone_still_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let mut profiles = chrome_user_data(root.path(), true, 0);
+        profiles.push(ImportBrowserProfile {
+            id: "Profile 9".into(),
+            name: "Unmounted".into(),
+            path: root.path().join("Profile 9").display().to_string(),
+            ..ImportBrowserProfile::default()
+        });
+        let plan = chrome_plan_for(profiles, &["bookmarks", "history"]);
+        let read = read_chrome(&plan);
+        let gone = read.iter().find(|r| r.name == "Unmounted").unwrap();
+        assert!(gone.bookmarks.as_ref().is_some_and(Result::is_err));
+        assert!(gone.history.as_ref().is_some_and(Result::is_err));
+        let app = history_lands();
+        apply(&app, plan, read);
+        let progress = app.import_progress().unwrap();
+        for kind in ["bookmarks", "history"] {
+            let stage = progress.stage(kind).unwrap();
+            assert!(matches!(stage.state, StageState::Failed(_)), "{kind} fails");
+            assert!(stage.done > 0, "the other profile's {kind} still land");
+        }
+    }
+
+    #[cfg(unix)]
+    fn locked(dir: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let shut = std::fs::read_dir(dir).is_err();
+        if !shut {
+            eprintln!(
+                "skipped: {} stays readable with no permissions (running as root?)",
+                dir.display()
+            );
+        }
+        shut
+    }
+
+    #[cfg(unix)]
+    fn unlock(dir: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_confirmed_missing_file_counts_as_absent() {
+        let root = tempfile::tempdir().unwrap();
+        let shut = root.path().join("shut");
+        std::fs::create_dir_all(&shut).unwrap();
+        std::fs::write(shut.join("Bookmarks"), b"{}").unwrap();
+        assert!(crate::import_readers::confirmed_absent(
+            &root.path().join("missing")
+        ));
+        assert!(!crate::import_readers::confirmed_absent(
+            &shut.join("Bookmarks")
+        ));
+        if !locked(&shut) {
+            unlock(&shut);
+            return;
+        }
+        let unreadable = !crate::import_readers::confirmed_absent(&shut.join("Bookmarks"));
+        unlock(&shut);
+        assert!(unreadable);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn arc_rules_that_cant_be_inspected_fail_instead_of_being_skipped() {
+        use crate::import_readers::arc_extras::ROUTING_FILE;
+        let root = tempfile::tempdir().unwrap();
+        let arc = root.path().join("Arc");
+        std::fs::create_dir_all(&arc).unwrap();
+        std::fs::copy(
+            fixture("home/Library/Application Support/Arc").join(ROUTING_FILE),
+            arc.join(ROUTING_FILE),
+        )
+        .unwrap();
+        let mut plan = arc_plan(&[]);
+        plan.profiles[0].path = arc.join("User Data/Default").display().to_string();
+        plan.kinds = vec!["linkRules".into()];
+        let mut found = ReadProfile::default();
+        read_arc_extras(&plan, None, None, &mut found);
+        assert!(found.arc_routing.as_ref().is_some_and(Result::is_ok));
+        if !locked(&arc) {
+            unlock(&arc);
+            return;
+        }
+        let mut locked_out = ReadProfile::default();
+        read_arc_extras(&plan, None, None, &mut locked_out);
+        unlock(&arc);
+        assert!(locked_out.arc_routing.as_ref().is_some_and(Result::is_err));
+        std::fs::remove_file(arc.join(ROUTING_FILE)).unwrap();
+        let mut gone = ReadProfile::default();
+        read_arc_extras(&plan, None, None, &mut gone);
+        assert!(gone.arc_routing.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_sessions_folder_fails_tabs_instead_of_skipping_them() {
+        let root = tempfile::tempdir().unwrap();
+        chrome_user_data(root.path(), true, 0);
+        let sessions = root.path().join("Default/Sessions");
+        if !locked(&sessions) {
+            unlock(&sessions);
+            return;
+        }
+        let chrome = crate::import::definition("chrome").unwrap();
+        let profiles = crate::import::chromium_profiles(chrome, root.path());
+        let listed = profiles[0].kinds.contains(&"tabs".to_owned());
+        let read = read_chrome(&chrome_plan_for(profiles, &["tabs"]));
+        unlock(&sessions);
+        assert!(listed);
+        let problem = read[0].tabs.as_ref().unwrap().as_ref().unwrap_err();
+        assert!(problem.contains("Sessions"), "{problem}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn web_data_that_cant_be_inspected_fails_autofill_instead_of_reading_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("Default");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("Web Data"), b"").unwrap();
+        if !locked(&profile) {
+            unlock(&profile);
+            return;
+        }
+        let has = crate::import::chromium_has(&profile, "autofill");
+        let loaded =
+            crate::import_readers::chromium_autofill::load(&profile, None, &AtomicBool::new(false));
+        unlock(&profile);
+        assert!(has);
+        let problem = loaded.err().unwrap();
+        assert_ne!(
+            problem,
+            crate::import_readers::chromium_autofill::NO_AUTOFILL
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_firefox_session_store_fails_tabs_instead_of_skipping_them() {
+        let profile = tempfile::tempdir().unwrap();
+        let backups = profile.path().join("sessionstore-backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::write(backups.join("recovery.jsonlz4"), b"").unwrap();
+        if !locked(&backups) {
+            unlock(&backups);
+            return;
+        }
+        let has = crate::import::firefox_has(profile.path(), "tabs");
+        let loaded = crate::import_readers::firefox::load_session(profile.path());
+        unlock(&backups);
+        assert!(has);
+        let problem = loaded.err().unwrap();
+        assert!(problem.contains("sessionstore-backups"), "{problem}");
+    }
+
+    #[test]
+    fn a_file_that_appeared_after_the_picker_listed_the_profile_is_still_read() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles = chrome_user_data(root.path(), false, 1);
+        assert_eq!(profiles[0].kinds, vec!["extensions".to_owned()]);
+        let source = fixture("home/Library/Application Support/Google/Chrome/Default");
+        let work = root.path().join("Profile 1");
+        for file in ["Bookmarks", "History"] {
+            std::fs::copy(source.join(file), work.join(file)).unwrap();
+        }
+        let read = read_chrome(&chrome_plan_for(profiles, &["bookmarks", "history"]));
+        assert!(read[0].bookmarks.as_ref().is_some_and(Result::is_ok));
+        assert!(read[0].history.as_ref().is_some_and(Result::is_ok));
+    }
+
+    #[test]
+    fn a_zen_session_replaced_mid_read_is_no_session_but_a_corrupt_one_fails() {
+        let profile = tempfile::tempdir().unwrap();
+        let problem = || "zen-sessions.jsonlz4: No such file or directory".to_owned();
+        assert_eq!(zen_session_failure(profile.path(), problem()), None);
+        std::fs::write(profile.path().join("zen-sessions.jsonlz4"), b"corrupt").unwrap();
+        assert_eq!(
+            zen_session_failure(profile.path(), problem()),
+            Some(Err(problem()))
+        );
+        let gone = profile.path().join("gone");
+        assert_eq!(zen_session_failure(&gone, problem()), Some(Err(problem())));
+        assert_eq!(
+            zen_session_failure(
+                profile.path(),
+                crate::import_readers::zen::NO_SESSION.to_owned()
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_corrupt_zen_session_fails_tabs_when_firefox_has_none() {
+        let profile = tempfile::tempdir().unwrap();
+        std::fs::write(
+            profile.path().join("zen-sessions.jsonlz4"),
+            b"not a session",
+        )
+        .unwrap();
+        let plan = ImportPlan {
+            source_id: "zen".into(),
+            source_name: "Zen".into(),
+            profiles: vec![ImportBrowserProfile {
+                id: "zen1234.Default".into(),
+                name: "Default".into(),
+                path: profile.path().display().to_string(),
+                ..ImportBrowserProfile::default()
+            }],
+            kinds: vec!["tabs".into(), "spaces".into(), "pinnedTabs".into()],
+            ..Default::default()
+        };
+        let read = read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+        assert!(read[0].tabs.as_ref().is_some_and(Result::is_err));
+        std::fs::remove_file(profile.path().join("zen-sessions.jsonlz4")).unwrap();
+        let read = read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+        assert!(read[0].tabs.is_none());
+    }
+
+    #[test]
+    fn a_file_gone_between_the_check_and_the_read_skips_the_kind() {
+        let present = std::cell::Cell::new(true);
+        let gone = if_present(
+            || present.get(),
+            || {
+                present.set(false);
+                Err::<(), _>("Bookmarks not found".to_owned())
+            },
+        );
+        assert!(gone.is_none());
+        let broken = if_present(|| true, || Err::<(), _>("Bookmarks is corrupt".to_owned()));
+        assert_eq!(broken, Some(Err("Bookmarks is corrupt".to_owned())));
+        assert_eq!(if_present(|| false, || Ok::<_, String>(1)), None);
+        assert_eq!(if_present(|| true, || Ok::<_, String>(1)), Some(Ok(1)));
+    }
+
+    #[test]
+    fn a_firefox_profile_without_places_cookies_or_a_session_is_skipped_for_them() {
+        let root = fixture("home/Library/Application Support/Firefox");
+        let firefox = crate::import::definition("firefox").unwrap();
+        let profiles = crate::import::firefox_profiles(firefox, &root);
+        assert_eq!(profiles.len(), 2);
+        let plan = ImportPlan {
+            source_id: "firefox".into(),
+            source_name: "Firefox".into(),
+            profiles,
+            kinds: ["bookmarks", "history", "tabs", "passwords", "cookies"]
+                .iter()
+                .map(|k| (*k).to_owned())
+                .collect(),
+            ..Default::default()
+        };
+        let read = read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+        let named = |default: bool| {
+            let name = &plan
+                .profiles
+                .iter()
+                .find(|p| p.is_default == default)
+                .unwrap()
+                .name;
+            read.iter().find(|r| &r.name == name).unwrap()
+        };
+        let work = named(false);
+        for (kind, found) in kinds_read(work) {
+            match kind {
+                "passwords" => assert!(found.is_some(), "the work profile reads passwords"),
+                _ => assert_eq!(found, None, "the work profile has no {kind} to read"),
+            }
+        }
+        for (kind, found) in kinds_read(named(true)) {
+            if kind != "autofill" {
+                assert_eq!(found, Some(true), "the default profile reads {kind}");
+            }
+        }
     }
 }

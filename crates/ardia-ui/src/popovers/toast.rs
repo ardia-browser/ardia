@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
@@ -14,21 +14,23 @@ use gpui::{
 };
 
 use crate::msg::Msg;
+use crate::popovers::toast_keys::{self, keycap_chars};
 use crate::popovers::toast_motion::{self, IconMotion, Pose};
-use crate::primitives::a11y::Accessible;
+use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::icons::{Icon, IconElement, symbol_icon};
 use crate::primitives::sheets::{
     TOAST_ICON, TOAST_ICON_BOX, chip_button, chip_button_focusable, toast_capsule,
     toast_card_lines as sheet_toast, toast_glyph,
 };
-use crate::primitives::tokens::{Curve, duration, toast_layout};
+use crate::primitives::tokens::{Curve, duration, space, toast_layout};
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::window_colors;
 
+pub use ardia_state::windows::{TOAST_ACTION_MS, next_toast_id};
 pub const TOAST_MS: i64 = 2_600;
-pub const TOAST_ACTION_MS: i64 = 4_000;
+
 pub const NEW_TAB_ACTION: &str = ardia_state::windows::NEW_TAB_TOAST_ACTION;
 pub const NEW_TAB_TITLE: &str = "New Tab Created";
 pub const NEW_TAB_LABEL: &str = "New tab opened. Go to the new tab.";
@@ -46,6 +48,9 @@ pub const OPEN_SETTINGS_ACTION: &str = "openSettings";
 pub const ENGINE_VIDEO_SETTINGS_ACTION: &str = "engineVideoSettings";
 pub const BUSY_TAB_ACTION: &str = "busyTab:";
 pub const CAPTURE_SAVE_ACTION: &str = "captureSave:";
+pub const SHORTCUT_HINT_ACTION: &str = "shortcutHint:";
+pub const COPY_URL_HINT: &str = "Copy links faster by pressing";
+pub const SHORTCUT_HINT_ICON: &str = "lightbulb.fill";
 
 pub fn open_settings_action(section: &str) -> String {
     format!("{OPEN_SETTINGS_ACTION}:{section}")
@@ -130,8 +135,6 @@ fn action_title(toast: &Toast, action: &str) -> &'static str {
         "Open"
     }
 }
-
-static NEXT_TOAST: AtomicU64 = AtomicU64::new(1);
 
 pub const UNDO_CLEAR_ACTION: &str = ardia_state::windows::UNDO_CLEAR_TOAST_ACTION;
 
@@ -259,18 +262,40 @@ pub fn copied(message: impl Into<String>, now: i64) -> Toast {
     shown
 }
 
+pub fn shortcut_hint(message: impl Into<String>, keys: &str, now: i64) -> Toast {
+    let mut shown = toast(
+        message,
+        ToastKind::Info,
+        Some(&format!("{SHORTCUT_HINT_ACTION}{keys}")),
+        now,
+    );
+    shown.icon = Some(SHORTCUT_HINT_ICON.to_owned());
+    shown
+}
+
+pub fn hinted_keys(toast: &Toast) -> Option<&str> {
+    toast
+        .action
+        .as_deref()?
+        .strip_prefix(SHORTCUT_HINT_ACTION)
+        .filter(|keys| !keys.is_empty())
+}
+
+pub fn copy_url_hint(state: &BrowserState, now: i64) -> Option<Toast> {
+    let keys = crate::keybindings::hint(state, ardia_state::commands::Command::CopyUrl.id())?;
+    Some(shortcut_hint(crate::i18n::t(COPY_URL_HINT), &keys, now))
+}
+
 pub fn icon_motion(toast: &Toast) -> Option<IconMotion> {
     if opened_tab(toast).is_some() {
         Some(IconMotion::NewTab)
+    } else if hinted_keys(toast).is_some() {
+        Some(IconMotion::Idea)
     } else if toast.icon.as_deref() == Some(COPIED_ICON) {
         Some(IconMotion::Copied)
     } else {
         None
     }
-}
-
-pub fn next_toast_id() -> u64 {
-    NEXT_TOAST.fetch_add(1, Ordering::Relaxed)
 }
 
 pub fn toast(message: impl Into<String>, kind: ToastKind, action: Option<&str>, now: i64) -> Toast {
@@ -501,13 +526,11 @@ impl ToastTimers {
         let Some(toast) = toasts.iter().find(|toast| toast.id == id) else {
             return;
         };
-        let armed = self.armed.remove(&id);
+        self.armed.remove(&id);
         let deadline = hold.deadline(&stack.as_shown(toast));
         let now = motion_clock::now_ms();
         let deadline = match deadline {
-            Some(deadline) if deadline <= now || armed.is_some_and(|armed| deadline <= armed) => {
-                deadline
-            }
+            Some(deadline) if deadline <= now => deadline,
             _ => {
                 stack.stop_leaving(id);
                 self.schedule(state, host, &window, &toasts, hold, stack, on_deadline, cx);
@@ -523,13 +546,24 @@ impl ToastTimers {
         }
         stack.start_leaving(toast, deadline, now);
         self.armed.insert(id, deadline);
-        let leave = Duration::from_millis(toast_motion::LEAVE_MS as u64);
+        self.arm_leave(window, id, toast_motion::LEAVE_MS, on_left, cx);
+        cx.notify();
+    }
+
+    fn arm_leave<V: 'static>(
+        &mut self,
+        window: ardia_state::WindowId,
+        id: u64,
+        after_ms: i64,
+        on_left: fn(&mut V, ardia_state::WindowId, u64, &mut gpui::Context<V>),
+        cx: &mut gpui::Context<V>,
+    ) {
+        let leave = Duration::from_millis(after_ms.max(0) as u64);
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(leave).await;
             let _ = this.update(cx, |view, cx| on_left(view, window, id, cx));
         });
         self.timers.insert(id, task);
-        cx.notify();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -542,6 +576,7 @@ impl ToastTimers {
         hold: &mut ToastHold,
         stack: &mut ToastStack,
         on_deadline: fn(&mut V, ardia_state::WindowId, u64, &mut gpui::Context<V>),
+        on_left: fn(&mut V, ardia_state::WindowId, u64, &mut gpui::Context<V>),
         cx: &mut gpui::Context<V>,
     ) {
         self.timers.remove(&id);
@@ -554,7 +589,12 @@ impl ToastTimers {
         let Some(toast) = toasts.iter().find(|toast| toast.id == id) else {
             return;
         };
-        if stack.leave_still_due(toast, hold) {
+        if let Some(started) = stack.leave_start_for(toast, hold) {
+            let left = started + toast_motion::LEAVE_MS - motion_clock::now_ms();
+            if left > 0 {
+                self.arm_leave(window, id, left, on_left, cx);
+                return;
+            }
             host.dispatch(ardia_state::Action::DismissToast { window, id });
         } else {
             stack.stop_leaving(id);
@@ -650,10 +690,6 @@ pub fn toast_opacity_now(
     toast_pose_now(toast, hold, now, false, leave_start).opacity
 }
 
-pub fn toast_moving(toast: &Toast, now: i64, leave_start: Option<i64>) -> bool {
-    toast_moving_late(toast, 0, now, leave_start)
-}
-
 pub fn toast_moving_late(toast: &Toast, late: i64, now: i64, leave_start: Option<i64>) -> bool {
     let age = (now - toast.created_at - late) as f32;
     age < toast_motion::ARRIVE_MS
@@ -671,7 +707,7 @@ fn chips(c: &Chrome, toast: &Toast, focusable: bool) -> Vec<AnyElement> {
     let buttons: Vec<(&'static str, String)> = toast
         .action
         .clone()
-        .filter(|_| opened_tab(toast).is_none())
+        .filter(|_| opened_tab(toast).is_none() && hinted_keys(toast).is_none())
         .map(|action| {
             let pair = toast_buttons(&action);
             if pair.is_empty() {
@@ -734,10 +770,6 @@ fn chips(c: &Chrome, toast: &Toast, focusable: bool) -> Vec<AnyElement> {
         .collect()
 }
 
-pub fn icon_age(toast: &Toast, now: i64) -> Duration {
-    Duration::from_millis((now - toast.created_at).max(0) as u64)
-}
-
 pub fn capsule_chars(room: Option<f32>) -> usize {
     let text = crate::primitives::sheets::toast_width(room, false)
         - toast_layout::CAPSULE_ICON_INSET
@@ -750,11 +782,12 @@ pub fn capsule_chars(room: Option<f32>) -> usize {
 pub fn fits_capsule(toast: &Toast, room: Option<f32>) -> bool {
     toast.kind != ToastKind::Error
         && !toast.message.contains('\n')
-        && toast.message.chars().count() <= capsule_chars(room)
+        && toast.message.chars().count() + hinted_keys(toast).map_or(0, keycap_chars)
+            <= capsule_chars(room)
         && toast
             .action
             .as_deref()
-            .is_none_or(|_| opened_tab(toast).is_some())
+            .is_none_or(|_| opened_tab(toast).is_some() || hinted_keys(toast).is_some())
 }
 
 fn toast_glyph_of(
@@ -788,6 +821,7 @@ pub fn toast_icon_frame(
     let layers = match motion {
         IconMotion::Copied => copied_layers(symbol, fallback, color, age),
         IconMotion::NewTab => new_tab_layers(symbol, fallback, color, age),
+        IconMotion::Idea => idea_layers(symbol, fallback, color, age),
     };
     div()
         .relative()
@@ -839,6 +873,20 @@ fn copied_layers(symbol: SharedString, fallback: Icon, color: Hsla, age: f32) ->
     vec![
         layer(glyph),
         burst(move |window, drawn| toast_motion::paint_copied_dots(window, drawn, age, color)),
+    ]
+}
+
+fn idea_layers(symbol: SharedString, fallback: Icon, color: Hsla, age: f32) -> Vec<AnyElement> {
+    let frame = toast_motion::idea_frame(age);
+    vec![
+        toast_glyph(symbol_icon(symbol, fallback, TOAST_ICON, color))
+            .absolute()
+            .left_0()
+            .top_0()
+            .when(frame.opacity() < 1.0, |bulb| bulb.opacity(frame.opacity()))
+            .when(frame.scale() < 1.0, |bulb| bulb.scale(frame.scale()))
+            .into_any_element(),
+        burst(move |window, drawn| toast_motion::paint_idea_rays(window, drawn, age, color)),
     ]
 }
 
@@ -910,6 +958,17 @@ fn toast_card(
     let glyph = toast_glyph_of(c, toast, late, still, now);
     let opened = opened_tab(toast).map(str::to_owned);
     let pressed_hover = window_colors(c.look.dark).notice_hover;
+    let keys = hinted_keys(toast);
+    let mut keycap = keys.map(|keys| {
+        div()
+            .flex_none()
+            .debug_selector(|| "toast-keys".into())
+            .child(crate::primitives::controls::KeyCap::new(
+                keys.to_owned(),
+                &p,
+            ))
+            .into_any_element()
+    });
     let card = if fits_capsule(toast, Some(room)) {
         toast_capsule(
             &p,
@@ -918,16 +977,19 @@ fn toast_card(
             Some(room),
             opened.as_ref().map(|_| pressed_hover),
         )
+        .children(keycap)
     } else {
+        let (title, stack_keys) = toast_keys::title_beside_keys(title, keys, &mut keycap, room);
         sheet_toast(
             &p,
-            SharedString::from(title),
+            title,
             detail,
             glyph,
             Some(room),
-            actions,
+            actions.into_iter().chain(keycap).collect(),
             lines,
         )
+        .when(stack_keys, |card| card.py(px(space::XXS)))
     };
     let emit = c.emit.clone();
     card.id(SharedString::from(format!("toast:{id}")))
@@ -946,6 +1008,10 @@ fn toast_card(
                 )
             })
         })
+        .when_some(
+            keys.map(|keys| format!("{} {keys}", toast.message)),
+            |card, label| card.a11y_raw(Role::Status, label),
+        )
         .when_some(opened, |card, tab| {
             let command = SharedString::from(format!("{NEW_TAB_ACTION}{tab}"));
             card.a11y_button(NEW_TAB_LABEL)
@@ -999,16 +1065,8 @@ impl Shift {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum StackAnchor {
-    #[default]
-    Top,
-    Bottom,
-}
-
 #[derive(Debug, Default)]
 pub struct ToastStack {
-    anchor: StackAnchor,
     shown: Vec<u64>,
     shifts: HashMap<u64, Shift>,
     clocks: HashMap<u64, MotionClock>,
@@ -1041,13 +1099,6 @@ struct MotionClock {
 pub const MAX_FRAME_STEP_MS: i64 = 34;
 
 impl ToastStack {
-    pub fn bottom() -> Self {
-        Self {
-            anchor: StackAnchor::Bottom,
-            ..Self::default()
-        }
-    }
-
     pub fn note_painted(&mut self, shown: &[&Toast], now_ms: i64, still: bool) -> Vec<u64> {
         self.frame_ms = now_ms;
         self.clocks.retain(|id, clock| {
@@ -1236,30 +1287,14 @@ impl ToastStack {
     ) -> bool {
         if ids != self.shown.as_slice() {
             let mut lifts = Vec::new();
-            match self.anchor {
-                StackAnchor::Top => {
-                    let mut lift = 0.0;
-                    for id in &self.shown {
-                        if ids.contains(id) {
-                            if lift > 0.0 {
-                                lifts.push((*id, lift));
-                            }
-                        } else {
-                            lift += height(*id).map_or(0.0, |h| h + toast_layout::STACK_GAP);
-                        }
+            let mut lift = 0.0;
+            for id in &self.shown {
+                if ids.contains(id) {
+                    if lift > 0.0 {
+                        lifts.push((*id, lift));
                     }
-                }
-                StackAnchor::Bottom => {
-                    let mut drop = 0.0;
-                    for id in self.shown.iter().rev() {
-                        if ids.contains(id) {
-                            if drop > 0.0 {
-                                lifts.push((*id, -drop));
-                            }
-                        } else {
-                            drop += height(*id).map_or(0.0, |h| h + toast_layout::STACK_GAP);
-                        }
-                    }
+                } else {
+                    lift += height(*id).map_or(0.0, |h| h + toast_layout::STACK_GAP);
                 }
             }
             if !still {
@@ -1267,18 +1302,16 @@ impl ToastStack {
                     let from = self.offset(id, now) + delta;
                     self.shifts.insert(id, Shift { from, at: now });
                 }
-                if self.anchor == StackAnchor::Top {
-                    let sliding = ids
-                        .iter()
-                        .rev()
-                        .find(|id| self.shown.contains(id))
-                        .and_then(|id| self.shifts.get(id))
-                        .filter(|shift| shift.running(now))
-                        .copied();
-                    if let Some(shift) = sliding {
-                        for id in ids.iter().filter(|id| !self.shown.contains(id)) {
-                            self.shifts.insert(*id, shift);
-                        }
+                let sliding = ids
+                    .iter()
+                    .rev()
+                    .find(|id| self.shown.contains(id))
+                    .and_then(|id| self.shifts.get(id))
+                    .filter(|shift| shift.running(now))
+                    .copied();
+                if let Some(shift) = sliding {
+                    for id in ids.iter().filter(|id| !self.shown.contains(id)) {
+                        self.shifts.insert(*id, shift);
                     }
                 }
             }
@@ -1294,26 +1327,32 @@ impl ToastStack {
     }
 }
 
-pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<AnyElement> {
-    toasts_anchored(c, page, None, stack)
+pub fn stack_top(
+    layout: &crate::window::layout::ChromeLayout,
+    page: Rect,
+    shown: &[&Toast],
+) -> f32 {
+    let widest = shown
+        .iter()
+        .map(|toast| crate::primitives::sheets::toast_width(Some(page.w), has_two_buttons(toast)))
+        .fold(0.0, f32::max);
+    let edge = crate::window::caption_buttons::page_top_clear_of_corner(
+        layout,
+        page.x + (page.w - widest) / 2.0,
+        widest,
+        page.y,
+    );
+    let gap = if edge > page.y {
+        panel::POPOVER_MARGIN
+            .max(toast_motion::ARRIVE_DROP)
+            .max(toast_motion::LEAVE_RISE)
+    } else {
+        panel::POPOVER_MARGIN
+    };
+    edge + gap
 }
 
-pub fn toasts_bottom(
-    c: &Chrome,
-    page: Rect,
-    viewport_height: f32,
-    stack: &ToastStack,
-) -> Option<AnyElement> {
-    let bottom_inset = (viewport_height - (page.y + page.h)).max(0.0) + panel::POPOVER_MARGIN;
-    toasts_anchored(c, page, Some(bottom_inset), stack)
-}
-
-fn toasts_anchored(
-    c: &Chrome,
-    page: Rect,
-    bottom_inset: Option<f32>,
-    stack: &ToastStack,
-) -> Option<AnyElement> {
+pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Stateful<gpui::Div>> {
     let shown: Vec<&Toast> = shown_toasts(c.state, c.window).collect();
     if shown.is_empty() {
         return None;
@@ -1322,6 +1361,7 @@ fn toasts_anchored(
     let still = motion_clock::still();
     let now = motion_clock::now();
     let now_ms = stack.frame_ms();
+    let top = stack_top(c.layout, page, &shown);
     Some(
         div()
             .id("toasts")
@@ -1329,10 +1369,7 @@ fn toasts_anchored(
             .absolute()
             .left(px(page.x))
             .w(px(page.w))
-            .when_some(bottom_inset, |this, inset| this.bottom(px(inset)))
-            .when(bottom_inset.is_none(), |this| {
-                this.top(px(page.y + panel::POPOVER_MARGIN))
-            })
+            .top(px(top))
             .flex()
             .flex_col()
             .items_center()
@@ -1358,14 +1395,19 @@ fn toasts_anchored(
                     ))
                     .child(measure(toast.id))
                     .into_any_element()
-            }))
-            .into_any_element(),
+            })),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl ToastTimers {
+        pub(crate) fn pending(&self) -> usize {
+            self.timers.len()
+        }
+    }
 
     fn timed(id: u64, created_at: i64, expires_at: i64, action: Option<&str>) -> Toast {
         Toast {
@@ -1765,50 +1807,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bottom_anchored_toast_that_leaves_lets_the_ones_above_slide_down() {
-        let start = Instant::now();
-        let mut stack = ToastStack::bottom();
-        let height = |_| Some(32.0);
-        let slot = 32.0 + toast_layout::STACK_GAP;
-        assert!(!stack.sync_with(&[1, 2, 3], false, start, height));
-        assert!(stack.sync_with(&[1, 3], false, start, height));
-        assert_eq!(stack.offset(3, start), 0.0, "the one below stays put");
-        assert_eq!(stack.offset(1, start), -slot, "the one above slides down");
-        let mid = start + STACK_SLIDE / 2;
-        assert!(stack.offset(1, mid) < 0.0 && stack.offset(1, mid) > -slot);
-        let settled = start + STACK_SLIDE;
-        assert!(!stack.sync_with(&[1, 3], false, settled, height));
-        assert_eq!(stack.offset(1, settled), 0.0);
-
-        let mut bottom_removed = ToastStack::bottom();
-        bottom_removed.sync_with(&[1, 2, 3], false, start, height);
-        assert!(bottom_removed.sync_with(&[1, 2], false, start, height));
-        assert_eq!(bottom_removed.offset(1, start), -slot);
-        assert_eq!(bottom_removed.offset(2, start), -slot);
-
-        let mut top_removed = ToastStack::bottom();
-        top_removed.sync_with(&[1, 2, 3], false, start, height);
-        assert!(!top_removed.sync_with(&[2, 3], false, start, height));
-        assert_eq!(top_removed.offset(2, start), 0.0);
-        assert_eq!(top_removed.offset(3, start), 0.0);
-
-        let mut newcomer = ToastStack::bottom();
-        newcomer.sync_with(&[1, 2], false, start, height);
-        assert!(newcomer.sync_with(&[1], false, start, height));
-        assert!(newcomer.sync_with(&[1, 3], false, mid, height));
-        assert_eq!(
-            newcomer.offset(3, mid),
-            0.0,
-            "a newcomer at the bottom stays anchored at the bottom"
-        );
-
-        let mut reduced = ToastStack::bottom();
-        reduced.sync_with(&[1, 2], true, start, height);
-        assert!(!reduced.sync_with(&[1], true, start, height));
-        assert_eq!(reduced.offset(1, start), 0.0);
-    }
-
-    #[test]
     fn copied_and_new_tab_toasts_celebrate_and_the_new_tab_toast_is_pressed_whole() {
         let tab = TabId::new("tab-9");
         let opened = new_tab_toast(&tab, 1_000);
@@ -1927,6 +1925,28 @@ mod tests {
         );
         assert!(fits_capsule(&copied("Copied", 0), Some(320.0)));
         assert_eq!(capsule_chars(Some(10.0)), 0);
+    }
+
+    #[test]
+    fn a_shortcut_hint_is_a_capsule_until_its_keycap_runs_out_of_room() {
+        let hint = shortcut_hint(COPY_URL_HINT, "⇧⌘C", 0);
+        assert_eq!(hinted_keys(&hint), Some("⇧⌘C"));
+        assert_eq!(hint.icon.as_deref(), Some(SHORTCUT_HINT_ICON));
+        assert!(Icon::from_symbol(SHORTCUT_HINT_ICON).is_some());
+        assert_eq!(icon_motion(&hint), Some(IconMotion::Idea));
+        assert_eq!(hint.kind, ToastKind::Info);
+        assert!(toast_buttons(hint.action.as_deref().expect("keys")).is_empty());
+        assert!(fits_capsule(&hint, None));
+        let text_alone = toast(COPY_URL_HINT, ToastKind::Info, None, 0);
+        let room = (0..500).map(|step| step as f32 * 2.0).find(|room| {
+            fits_capsule(&text_alone, Some(*room)) && !fits_capsule(&hint, Some(*room))
+        });
+        assert!(
+            room.is_some(),
+            "the keycap's width counts against the capsule's room"
+        );
+        assert_eq!(hinted_keys(&shortcut_hint(COPY_URL_HINT, "", 0)), None);
+        assert_eq!(hinted_keys(&copied("Copied Current URL", 0)), None);
     }
 
     #[test]

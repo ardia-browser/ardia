@@ -102,6 +102,7 @@ test("HostPill constrains AddressMenuTrigger, button, and host text inside the p
     "../../platform/lab": { isLabBuild: false },
     "../../state/app/haptics": { haptics: { barPress: () => undefined } },
     "../../state/app/launchFlags": { launchArguments: () => ({ pillHold: false }) },
+    "../../state/browse/hooks": { usePageInsecure: () => false },
     "../../state/page/hooks": { usePageBusy: () => false },
     "../ui": {
       capsule: (h: number) => h / 2,
@@ -152,6 +153,7 @@ test("HostPill constrains AddressMenuTrigger, button, and host text inside the p
     },
     "./NotSecureLock": { NotSecureLock: Symbol("NotSecureLock") },
     "./DownloadIndicator": { DownloadIndicator: Symbol("DownloadIndicator") },
+    "./BarGlass": { BarGlass: ChromeSurface },
     "./barReturn": {
       useBarReturn: () => ({
         centreGlass: { shown: true, shownMs: 0 },

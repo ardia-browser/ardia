@@ -23,7 +23,7 @@ void InstallMenuMonitor() {
                                                   handler:^NSEvent *(NSEvent *event) {
                                                     ArdiaPiPController *controller =
                                                         event.window ? [ArdiaPiPController forWindow:event.window] : nil;
-                                                    if (!controller) return event;
+                                                    if (!controller.acceptsInput) return event;
                                                     [NSMenu popUpContextMenu:[controller menu] withEvent:event forView:controller.overlay];
                                                     return nil;
                                                   }];
@@ -90,6 +90,7 @@ void InstallDragMonitor() {
                                                     if (event.type == NSEventTypeLeftMouseDown) {
                                                       NSWindow *window = event.window;
                                                       ArdiaPiPController *pressed = window ? [ArdiaPiPController forWindow:window] : nil;
+                                                      if (pressed && !pressed.acceptsInput) return nil;
                                                       const BOOL followsCentreClick = ardia_pip_click::TakeCentreClick(gCentreClick, window.windowNumber);
                                                       if ([ArdiaPiPZoom beginEdgeResize:window event:event]) {
                                                         NotePress(window, event, @"edge resize");
@@ -117,6 +118,10 @@ void InstallDragMonitor() {
                                                     }
                                                     ArdiaPiPController *dragged = gDragged;
                                                     if (!dragged) return event;
+                                                    if (!dragged.acceptsInput) {
+                                                      gDragged = nil;
+                                                      return nil;
+                                                    }
                                                     NoteGrabTravel(event);
                                                     if (event.type == NSEventTypeLeftMouseUp) {
                                                       gDragged = nil;
@@ -200,6 +205,7 @@ bool Attach(ACPiPSource *view, NSString *host, ACPiPStamp *stamp) {
     [controller roundCorners];
     JoinFullScreenSpaces(window);
     PreventActivation(window);
+    [view keepBrowserKeyOnEntry:window];
     if (fresh) NoteGesture(@"video window=%ld size=%.0fx%.0f", (long)window.windowNumber, NSWidth(window.frame), NSHeight(window.frame));
     if (fresh) [view emit:@"pictureInPicture" payload:[stamp onto:@{@"kind" : @"video", @"active" : @YES, @"fullScreenSpaces" : @(JoinsFullScreenSpaces(window)), @"leftApp" : @(view.leftAppInPictureInPicture), @"leftTab" : @(!view.seenByUser)}]];
     if (ardia_host::Background()) {
@@ -331,9 +337,14 @@ void RefreshPinchesFromOtherApps() {
 
 BOOL FollowsPinchesFromOtherApps() { return gOtherAppPinchMonitor != nil; }
 
+void CancelPressOn(NSWindow *window) {
+  if (gDragged.window == window) gDragged = nil;
+  if (gCentreClick.window == window.windowNumber) gCentreClick = {};
+}
+
 NSWindow *GrabbedWindow() { return gDragged.window; }
 
-BOOL TabRequestedActivation(ACPiPSource *view, BOOL *fromOtherApp) {
+BOOL TabRequestedActivation(ACPiPSource *view, BOOL chromePictureInPicture, BOOL *fromOtherApp) {
   *fromOtherApp = NO;
   for (NSWindow *window in NSApp.windows)
     if ([ArdiaPiPController forWindow:window].view == view && window.visible) {
@@ -343,7 +354,10 @@ BOOL TabRequestedActivation(ACPiPSource *view, BOOL *fromOtherApp) {
       *fromOtherApp = ActivateApp(@"Back to Tab (Chrome's button)");
       return YES;
     }
-  return NO;
+  if (!chromePictureInPicture || !view.showsDocument) return NO;
+  NoteGesture(@"Back to Tab from the document window");
+  *fromOtherApp = ActivateApp(@"Back to Tab (document window)");
+  return YES;
 }
 
 namespace {
@@ -369,6 +383,8 @@ void LookForDocumentWindow(__weak ACPiPSource *weakView, NSUInteger session, ACP
   if (strongView && found) {
     NoteGesture(@"document window=%ld size=%.0fx%.0f", (long)found.windowNumber, NSWidth(found.frame), NSHeight(found.frame));
     JoinFullScreenSpaces(found);
+    PreventActivation(found);
+    [strongView keepBrowserKeyOnEntry:found];
     InstallZoomMonitor();
     [strongView emit:@"pictureInPicture" payload:[stamp onto:@{@"kind" : @"document", @"active" : @YES, @"fullScreenSpaces" : @(JoinsFullScreenSpaces(found)), @"leftApp" : @(strongView.leftAppInPictureInPicture), @"leftTab" : @(!strongView.seenByUser)}]];
   }

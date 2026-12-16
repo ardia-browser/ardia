@@ -1,8 +1,8 @@
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::engines::{
-    PROTECTED_VIDEO_SITES, RECOMMENDED_ENGINE, default_engine, engine_mode_footer, engine_name,
-    rule_site_from_input, site_label, streaming_sites_description, with_website_engine,
+    RECOMMENDED_ENGINE, default_engine, engine_mode_footer, engine_name, rule_site_from_input,
+    site_label, streaming_sites_description, with_website_engine,
 };
 use ardia_state::model::PageEngine;
 use ardia_state::settings::{EngineMode, Settings, SettingsPatch};
@@ -12,14 +12,12 @@ use gpui::{
 };
 
 use crate::msg::Msg;
-use crate::primitives::controls::{
-    ButtonKind, IconButton, MenuRow, PushButton, Segmented, popover,
-};
+use crate::primitives::controls::{ButtonKind, IconButton, PushButton, Segmented};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::{Row, group};
 use crate::primitives::tokens::{line_height, space, type_size};
 use crate::settings::SettingsWindowView;
-use crate::settings::panes::{self, POPUP_HEIGHT, PopupItem};
+use crate::settings::panes::{self, PopupItem};
 use crate::settings::subpages::{self, COMMAND, Sheet};
 
 pub const PREFIX: &str = "engines:";
@@ -29,7 +27,7 @@ pub const PASSKEYS_WAITING: &str = "WebKit pages can't use passkeys until Apple 
 pub const PASSKEYS_AUTHORIZED: &str =
     "Websites can use the passkeys saved on this Mac, in WebKit and Chromium pages.";
 pub const RULE_ERROR: &str = "Enter a website address, like netflix.com.";
-pub const RULE_SUBTITLE: &str = "A rule matches the site's address exactly: its scheme, host and port. Subdomains need their own rule.";
+pub const RULE_SUBTITLE: &str = "Rules cover the site and its subdomains on the same scheme and port. The most specific rule wins.";
 pub const SHOWN_STREAMING_SITES: usize = 5;
 pub const LIMIT_LABEL_WIDTH: f32 = 176.0;
 pub const PAGE_ENGINE_MIN_WIDTH: f32 = 190.0;
@@ -269,7 +267,6 @@ fn engine_popup(
     min_width: f32,
     pick: impl Fn(PageEngine) -> Msg,
 ) -> AnyElement {
-    let p = view.look.p;
     let label = options
         .iter()
         .find(|(engine, _)| *engine == current)
@@ -285,65 +282,7 @@ fn engine_popup(
             msgs: vec![pick(*engine)],
         })
         .collect();
-    let open = view.menu.as_ref() == Some(&id);
-    let selector = id.clone();
-    let menu_selector = id.clone();
-    div()
-        .relative()
-        .child(
-            div()
-                .debug_selector(move || format!("popup:{selector}"))
-                .child(
-                    crate::primitives::controls::PopUp::new(
-                        SharedString::from(format!("popup:{id}")),
-                        label,
-                        &p,
-                    )
-                    .min_width(min_width)
-                    .native(true)
-                    .on_click(crate::primitives::pop_up_menu::opener(
-                        &view.host,
-                        &view.emit,
-                        panes::pop_up_choices(&items),
-                        Msg::Command(panes::menu_command(&id)),
-                    )),
-                ),
-        )
-        .when(open, |this| {
-            let width = min_width.max(160.);
-            this.child(
-                gpui::deferred(
-                    popover(
-                        SharedString::from(format!("popup-menu:{id}")),
-                        p.glass,
-                        width,
-                        &p,
-                    )
-                    .debug_selector(move || format!("popup-menu:{menu_selector}"))
-                    .absolute()
-                    .top(px(POPUP_HEIGHT + 2.))
-                    .right_0()
-                    .children(items.into_iter().enumerate().map(|(index, item)| {
-                        let emit = view.emit.clone();
-                        let msgs = item.msgs;
-                        MenuRow::new(
-                            SharedString::from(format!("popup-item:{id}:{index}")),
-                            item.label,
-                            &p,
-                        )
-                        .checked(item.checked)
-                        .on_click(move |_, window, cx| {
-                            emit.send(Msg::CloseOverlays, window, cx);
-                            for msg in &msgs {
-                                emit.send(msg.clone(), window, cx);
-                            }
-                        })
-                    })),
-                )
-                .with_priority(2),
-            )
-        })
-        .into_any_element()
+    panes::popup(view, &id, label, min_width, false, items)
 }
 
 fn controls(children: Vec<AnyElement>) -> AnyElement {
@@ -659,11 +598,6 @@ fn done_button(view: &SettingsWindowView, id: &'static str) -> AnyElement {
     )
 }
 
-fn dismiss(view: &SettingsWindowView) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let close = view.emit.clone();
-    move |window, cx| close.send(close_msg(), window, cx)
-}
-
 pub fn rule_sheet(
     view: &SettingsWindowView,
     site: Option<&str>,
@@ -683,7 +617,7 @@ pub fn rule_sheet(
         )
     });
     Dialog::sheet("engine-rule-sheet", SheetSize::M, &p)
-        .on_dismiss(dismiss(view))
+        .on_dismiss(view.emit.dismiss(close_msg()))
         .child(dialog_title(
             if site.is_some() {
                 "Edit Rule"
@@ -837,14 +771,6 @@ pub fn passkey_button(access: PasskeyAccess) -> Option<&'static str> {
     }
 }
 
-pub fn passkey_description(entitled: bool) -> &'static str {
-    if entitled {
-        PASSKEYS_AUTHORIZED
-    } else {
-        PASSKEYS_WAITING
-    }
-}
-
 pub fn passkey_row(
     view: &SettingsWindowView,
     id: &'static str,
@@ -897,7 +823,7 @@ pub fn differ_sheet(view: &SettingsWindowView) -> AnyElement {
         ),
     ];
     Dialog::sheet("engines-differ-sheet", SheetSize::L, &p)
-        .on_dismiss(dismiss(view))
+        .on_dismiss(view.emit.dismiss(close_msg()))
         .child(dialog_title(
             "How engines differ",
             Some(SharedString::new_static(
@@ -973,7 +899,7 @@ pub fn limits_sheet(view: &SettingsWindowView) -> AnyElement {
             }))
     });
     Dialog::sheet("webkit-limits-sheet", SheetSize::L, &p)
-        .on_dismiss(dismiss(view))
+        .on_dismiss(view.emit.dismiss(close_msg()))
         .child(dialog_title(ABOUT_ENGINES_TITLE, None, None, &p))
         .child(
             div()
@@ -1001,10 +927,6 @@ pub fn limits_sheet(view: &SettingsWindowView) -> AnyElement {
             &p,
         ))
         .into_any_element()
-}
-
-pub fn protected_video_sites() -> &'static [&'static str] {
-    PROTECTED_VIDEO_SITES
 }
 
 #[cfg(test)]
@@ -1097,7 +1019,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Chromium (recommended)", "WebKit"]
         );
-        assert_eq!(passkey_description(false), PASSKEYS_WAITING);
         let access = |status| PasskeyAccess {
             entitled: true,
             status,
@@ -1127,6 +1048,6 @@ mod tests {
         );
         assert_eq!(passkey_button(access(PasskeyStatus::Authorized)), None);
         assert_eq!(passkey_button(PasskeyAccess::default()), None);
-        assert_eq!(protected_video_sites().len(), 33);
+        assert_eq!(ardia_state::engines::PROTECTED_VIDEO_SITES.len(), 33);
     }
 }

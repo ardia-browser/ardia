@@ -1,9 +1,7 @@
-use std::ffi::OsString;
-use std::sync::Arc;
+use std::{ffi::OsString, sync::Arc};
 
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
-use ardia_state::persistence::documents;
-use ardia_state::persistence::session::{LoadOptions, SessionSource};
+use ardia_state::persistence::{documents, session::SessionSource};
 use ardia_state::{BrowserStore, DataDir};
 use futures::channel::mpsc::unbounded;
 
@@ -13,10 +11,10 @@ use crate::policy::AppPolicy;
 use crate::shell::{self, ShellMode};
 
 pub fn run(args: impl IntoIterator<Item = OsString>) -> i32 {
+    crate::telemetry_events::mark_main_entry();
     if cli::prewarm_only(&|name| std::env::var(name).ok()) {
         return 0;
     }
-    crate::telemetry_events::mark_main();
     crate::launch_journey::watch_appkit();
     crate::logging::init();
     #[cfg(target_os = "macos")]
@@ -122,10 +120,7 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
         );
         BrowserStore::open(
             dir,
-            LoadOptions {
-                restore_session: crate::config_settings::launch_restore_session(&config_dir),
-                ..LoadOptions::default()
-            },
+            crate::config_settings::launch_load_options(&config_dir),
         )?
     };
     if let SessionSource::Backup { age_days, .. } = &report.source {
@@ -662,7 +657,7 @@ pub fn hosted_coordinator(
     );
     engine.set_policy(Arc::new(AppPolicy::new(coordinator.weak(), reserved)));
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
-    coordinator.queue_urls(config.open_urls.clone());
+    coordinator.take_launch(&config.switches, config.open_urls.clone());
     let once_owned: Owned = {
         let coordinator = coordinator.clone();
         let config = config.clone();
@@ -673,7 +668,7 @@ pub fn hosted_coordinator(
                 config.scratch,
                 owner_writes.has_saved_session,
             );
-            let mut kept: Vec<Box<dyn std::any::Any>> = vec![
+            let kept: Vec<Box<dyn std::any::Any>> = vec![
                 Box::new(crate::telemetry::watch_store(&store)),
                 Box::new(crate::telemetry_snapshot::start(&store, &config.data_dir)),
             ];
@@ -681,7 +676,7 @@ pub fn hosted_coordinator(
             crate::telemetry::started(&coordinator);
             #[cfg(target_os = "macos")]
             crate::gpu_access::start(&coordinator, &config);
-            kept.push(Box::new(crate::auto_clean_up::start(&store)));
+            crate::auto_clean_up::start(&coordinator);
             owner_writes.run(&coordinator);
             coordinator.start_plugins(&config.data_dir, config.scratch);
             coordinator.start_user_scripts(&config.data_dir);
@@ -705,6 +700,7 @@ fn run_standalone(
         ardia_engine::macos::platform::install_background_guard()?;
     }
     if !engine.is_started() {
+        crate::content_blocker::migrate_legacy_storage(&config.chromium_data_dir());
         engine.run_with_args(&config.launch_options().to_args())?;
     }
     if let Some(adoption) = adoption
@@ -744,7 +740,7 @@ fn run_standalone(
     owner_writes.run(&coordinator);
     engine.set_policy(Arc::new(AppPolicy::new(coordinator.weak(), Vec::new())));
     crate::telemetry::started(&coordinator);
-    let _clean_up = crate::auto_clean_up::start(coordinator.store());
+    crate::auto_clean_up::start(&coordinator);
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
     coordinator.queue_urls(config.open_urls.clone());
     coordinator.start_plugins(&config.data_dir, config.scratch);
@@ -823,6 +819,7 @@ mod chromium {
     use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
     use super::{HostedBoot, Owned, main_queue};
+    use crate::adopt::holds_engine_lock;
     use crate::cli::LaunchConfig;
     use crate::coordinator::AppCoordinator;
     use crate::hosted_input::GpuiInputRoutes;
@@ -974,9 +971,7 @@ mod chromium {
             let config = config.clone();
             let engine_for_profile = engine.clone();
             engine.on_profile_acquired(move |user_data_dir| {
-                if let Err(problem) =
-                    crate::adopt::holds_engine_lock(&config.data_dir, user_data_dir)
-                {
+                if let Err(problem) = holds_engine_lock(&config.data_dir, user_data_dir) {
                     *acquired.borrow_mut() = Acquired::Foreign(problem);
                     return PROFILE_REFUSED_EXIT;
                 }
@@ -991,6 +986,7 @@ mod chromium {
                 match own_profile(&config, &engine_for_profile) {
                     Ok((coordinator, booted)) => {
                         crate::native_messaging::sync_at_launch(user_data_dir);
+                        crate::content_blocker::migrate_legacy_storage(user_data_dir);
                         let drained = coordinator.clone();
                         engine_for_profile.on_shutdown_will_begin(|session_ending| {
                             super::arm_shutdown_watchdog(super::drain_budget(session_ending));
@@ -1008,8 +1004,9 @@ mod chromium {
                 }
             });
         }
+        gpui_platform::prewarm_metal();
         crate::launch_journey::mark_chromium();
-        let exit = engine.launch(&config.launch_options());
+        let exit = engine.launch(&crate::middle_click_autoscroll::launch_options(&config));
         let outcome = std::mem::replace(&mut *acquired.borrow_mut(), Acquired::Waiting);
         let (coordinator, booted) = match outcome {
             Acquired::Owned(coordinator, booted) => (coordinator, booted),

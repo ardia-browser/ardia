@@ -981,6 +981,7 @@ impl WindowButtonLayout {
             s: &str,
             seen_buttons: &mut [bool; MAX_BUTTONS_PER_SIDE],
             unrecognized: &mut Vec<String>,
+            recognized_any: &mut bool,
         ) -> [Option<WindowButton>; MAX_BUTTONS_PER_SIDE] {
             let mut result = [None; MAX_BUTTONS_PER_SIDE];
             let mut i = 0;
@@ -993,12 +994,17 @@ impl WindowButtonLayout {
                     "minimize" => Some(WindowButton::Minimize),
                     "maximize" => Some(WindowButton::Maximize),
                     "close" => Some(WindowButton::Close),
+                    "appmenu" | "menu" | "icon" | "spacer" => {
+                        *recognized_any = true;
+                        None
+                    }
                     other => {
                         unrecognized.push(other.to_string());
                         None
                     }
                 };
                 if let Some(button) = button {
+                    *recognized_any = true;
                     if seen_buttons[button.index()] {
                         continue;
                     }
@@ -1015,15 +1021,23 @@ impl WindowButtonLayout {
         let (left_str, right_str) = layout_string.split_once(':').unwrap_or(("", layout_string));
         let mut unrecognized = Vec::new();
         let mut seen_buttons = [false; MAX_BUTTONS_PER_SIDE];
+        let mut recognized_any = false;
         let layout = Self {
-            left: parse_side(left_str, &mut seen_buttons, &mut unrecognized),
-            right: parse_side(right_str, &mut seen_buttons, &mut unrecognized),
+            left: parse_side(
+                left_str,
+                &mut seen_buttons,
+                &mut unrecognized,
+                &mut recognized_any,
+            ),
+            right: parse_side(
+                right_str,
+                &mut seen_buttons,
+                &mut unrecognized,
+                &mut recognized_any,
+            ),
         };
 
-        if !unrecognized.is_empty()
-            && layout.left.iter().all(Option::is_none)
-            && layout.right.iter().all(Option::is_none)
-        {
+        if !unrecognized.is_empty() && !recognized_any {
             bail!(
                 "button layout string {:?} contains no valid buttons (unrecognized: {})",
                 layout_string,
@@ -1638,6 +1652,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     fn set_client_inset(&self, _inset: Pixels) {}
     fn set_client_corner_radii(&self, _radii: Corners<Pixels>) {}
+    fn shapes_native_window(&self) -> bool {
+        false
+    }
     fn gpu_specs(&self) -> Option<GpuSpecs>;
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
@@ -2083,6 +2100,11 @@ pub trait PlatformAtlas {
         0
     }
 
+    #[allow(missing_docs)]
+    fn full_clear_generation(&self) -> u64 {
+        self.eviction_generation()
+    }
+
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
     fn contains(&self, _key: &AtlasKey) -> bool {
         false
@@ -2114,6 +2136,7 @@ pub trait AtlasBackend {
 pub struct AtlasState<Backend> {
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
     evictions: u64,
+    full_clears: u64,
     pub backend: Backend,
 }
 
@@ -2122,6 +2145,7 @@ impl<Backend> AtlasState<Backend> {
         Self {
             tiles_by_key: FxHashMap::default(),
             evictions: 0,
+            full_clears: 0,
             backend,
         }
     }
@@ -2134,7 +2158,12 @@ impl<Backend> AtlasState<Backend> {
         self.evictions
     }
 
+    pub fn full_clear_generation(&self) -> u64 {
+        self.full_clears
+    }
+
     pub fn clear(&mut self, reset_backend: impl FnOnce(&mut Backend)) {
+        self.full_clears = self.full_clears.wrapping_add(1);
         if !self.tiles_by_key.is_empty() {
             self.evictions = self.evictions.wrapping_add(1);
         }
@@ -2232,6 +2261,10 @@ impl PlatformAtlas for HeadlessAtlas {
 
     fn eviction_generation(&self) -> u64 {
         self.0.lock().eviction_generation()
+    }
+
+    fn full_clear_generation(&self) -> u64 {
+        self.0.lock().full_clear_generation()
     }
 
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -3891,6 +3924,12 @@ pub(crate) fn decode_webp_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
     }
 }
 
+impl Drop for Image {
+    fn drop(&mut self) {
+        crate::assets::IMAGE_DROPS.push(hash(self));
+    }
+}
+
 impl Hash for Image {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.id);
@@ -4272,12 +4311,16 @@ mod atlas_tests {
 
         state.remove(&key);
         state.remove(&key);
+        assert_eq!(state.eviction_generation(), 1);
+        assert_eq!(state.full_clear_generation(), 0);
         assert!(!state.contains(&key));
         assert!(state.contains(&other_key));
         assert_eq!(state.backend.removed_tiles, vec![tile]);
 
         let mut reset_calls = 0;
         state.clear(|_| reset_calls += 1);
+        assert_eq!(state.eviction_generation(), 2);
+        assert_eq!(state.full_clear_generation(), 1);
         assert_eq!(reset_calls, 1);
         assert!(!state.contains(&other_key));
         assert_eq!(state.backend.removed_tiles, vec![tile]);
@@ -4524,6 +4567,97 @@ mod tests {
     #[test]
     fn test_window_button_layout_parse_all_invalid() {
         assert!(WindowButtonLayout::parse("asdfghjkl").is_err());
+        assert!(WindowButtonLayout::parse("foo,bar:baz").is_err());
+        assert!(WindowButtonLayout::parse("Close:Minimize").is_err());
+    }
+
+    #[test]
+    fn test_window_button_layout_parse_gtk_non_button_tokens_list_no_buttons() {
+        for case in [
+            "appmenu:",
+            ":appmenu",
+            "menu:icon",
+            "icon",
+            "spacer",
+            "appmenu,spacer:icon,menu",
+            " appmenu : ",
+            "appmenu,foo:",
+        ] {
+            let layout = WindowButtonLayout::parse(case)
+                .unwrap_or_else(|error| panic!("{case:?} lists GTK tokens: {error}"));
+            assert_eq!(layout.left, [None, None, None], "{case:?}");
+            assert_eq!(layout.right, [None, None, None], "{case:?}");
+            assert_eq!(layout.format(), ":", "{case:?}");
+        }
+    }
+
+    #[test]
+    fn test_window_button_layout_parse_gtk_non_button_tokens_keep_button_slots() {
+        let layout = WindowButtonLayout::parse("spacer:close").unwrap();
+        assert_eq!(layout.left, [None, None, None]);
+        assert_eq!(layout.right, [Some(WindowButton::Close), None, None]);
+
+        let layout = WindowButtonLayout::parse("appmenu:close").unwrap();
+        assert_eq!(layout.format(), ":close");
+
+        let layout = WindowButtonLayout::parse("menu:close").unwrap();
+        assert_eq!(layout.format(), ":close");
+
+        let layout = WindowButtonLayout::parse("icon,close,spacer,minimize:menu").unwrap();
+        assert_eq!(layout.format(), "close,minimize:");
+
+        let layout =
+            WindowButtonLayout::parse("close,spacer:appmenu,minimize,spacer,maximize").unwrap();
+        assert_eq!(
+            layout.left,
+            [Some(WindowButton::Close), None, None],
+            "a spacer takes no button slot"
+        );
+        assert_eq!(
+            layout.right,
+            [
+                Some(WindowButton::Minimize),
+                Some(WindowButton::Maximize),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn test_window_button_layout_parse_keeps_each_side_in_the_desktop_order() {
+        for (case, left, right) in [
+            (
+                "close,minimize:",
+                vec![WindowButton::Close, WindowButton::Minimize],
+                vec![],
+            ),
+            (
+                ":close,maximize,minimize",
+                vec![],
+                vec![
+                    WindowButton::Close,
+                    WindowButton::Maximize,
+                    WindowButton::Minimize,
+                ],
+            ),
+            (
+                "close:minimize,maximize",
+                vec![WindowButton::Close],
+                vec![WindowButton::Minimize, WindowButton::Maximize],
+            ),
+        ] {
+            let layout = WindowButtonLayout::parse(case).unwrap();
+            assert_eq!(
+                layout.left.iter().flatten().copied().collect::<Vec<_>>(),
+                left,
+                "{case:?}"
+            );
+            assert_eq!(
+                layout.right.iter().flatten().copied().collect::<Vec<_>>(),
+                right,
+                "{case:?}"
+            );
+        }
     }
 }
 

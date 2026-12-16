@@ -1,5 +1,6 @@
 import { frameRows } from "./frames-phase.mjs";
 import { median } from "./median.mjs";
+import { PREMAIN_ROW_NAMES } from "./premain.mjs";
 
 
 export const LOADING_FIXTURE = "/hang?id=load";
@@ -31,6 +32,8 @@ export function summary(res) {
   add("launch → JS running", res.launch.map((r) => r.js), "ms");
   add("launch → first page painted", res.launch.map((r) => r.firstPaint), "ms");
   add("launch → first page's first frame", res.launch.map((r) => r.firstFrame), "ms");
+  add(PREMAIN_ROW_NAMES.premain, res.launch.map((r) => r.premain), "ms");
+  add(PREMAIN_ROW_NAMES.offCpu, res.launch.map((r) => r.premainOffCpu), "ms");
   const P = res.profiles ?? [];
   if (P.length) {
     const of = `${P[0].profiles} profiles, ${P[0].visits} opened`;

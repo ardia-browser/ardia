@@ -3,7 +3,7 @@ use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window,
 use super::{PANE_TILE, SettingsWindowView};
 use crate::primitives::controls::{KeyCap, field_metrics, search_field_box};
 use crate::primitives::text_input;
-use crate::primitives::tokens::{HAIRLINE, border, line_height, space, spacing};
+use crate::primitives::tokens::{HAIRLINE, border, capsule, line_height, space, spacing};
 use crate::scale::px;
 use crate::window::caption_buttons::{WindowFrame, captions, platform};
 
@@ -94,19 +94,30 @@ impl SettingsWindowView {
             });
         let icon_inset = (PANE_TILE - space::L) / 2.;
         let column = spacing(space::M) + icon_inset;
-        search_field_box(&self.search, &p)
+        let field = search_field_box(&self.search, &p)
             .pl(px(column - border::FIELD))
             .gap(px(column))
             .pr(px(space::S))
-            .when(self.look.glass, |field| {
-                field.bg(p.url_pill).glass_surface(
-                    crate::primitives::glass::GlassRole::Command.style(p.glass_panel_tint),
-                )
-            })
+            .when(self.look.glass, |field| field.bg(p.url_pill))
             .id("settings-search")
             .occlude()
             .debug_selector(|| "settings-search".into())
-            .children(hint)
+            .children(hint);
+        if !self.look.glass {
+            return field.into_any_element();
+        }
+        div()
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(capsule(field_metrics::TEXT_HEIGHT)))
+                    .glass_surface(
+                        crate::primitives::glass::GlassRole::Command.style(p.glass_panel_tint),
+                    ),
+            )
+            .child(field)
             .into_any_element()
     }
 }

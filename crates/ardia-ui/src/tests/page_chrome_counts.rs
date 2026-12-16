@@ -252,10 +252,11 @@ fn a_lasting_load_glows_over_the_page_when_minimalism_hides_the_sidebar_field(
     browser.redraw(cx);
     let tab = browser.new_tab(cx, "https://slow-minimal.test/");
     browser.redraw(cx);
+    crate::sidebar::motion_clock::step_by_hand();
     browser.act(
         cx,
         Action::UpdatePage {
-            tab: tab.clone(),
+            tab,
             update: ardia_state::actions::PageUpdate {
                 loading: Some(true),
                 progress: Some(0.4),
@@ -268,11 +269,14 @@ fn a_lasting_load_glows_over_the_page_when_minimalism_hides_the_sidebar_field(
         browser.bounds(cx, "sidebar-field-load").is_none(),
         "minimalism drops the sidebar field"
     );
-    std::thread::sleep(crate::content::load_fill::LASTING_AFTER + Duration::from_millis(20));
+    crate::sidebar::motion_clock::advance(
+        crate::content::load_fill::LASTING_AFTER + Duration::from_millis(20),
+    );
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "loading-glow").is_some(),
         "the page glow carries the load when no field can"
     );
+    crate::sidebar::motion_clock::run_freely();
 }

@@ -9,8 +9,12 @@ fn theme_rgba(color: Hsla) -> ardia_theme::RgbaColor {
     ardia_theme::RgbaColor::new(rgb.r, rgb.g, rgb.b, rgb.a)
 }
 
+fn opaque(color: Hsla) -> Hsla {
+    Hsla { a: 1.0, ..color }
+}
+
 pub fn glow_contrast(color: Hsla, backdrop: Hsla) -> f32 {
-    let ground = theme_rgba(backdrop.opacity(1.0));
+    let ground = theme_rgba(opaque(backdrop));
     let peak = GLOW.last().map_or(1.0, |stop| stop.1);
     theme_rgba(color.opacity(peak))
         .over(ground)
@@ -18,7 +22,7 @@ pub fn glow_contrast(color: Hsla, backdrop: Hsla) -> f32 {
 }
 
 pub fn legible_on(color: Hsla, backdrop: Hsla) -> Hsla {
-    if theme_rgba(backdrop.opacity(1.0)).is_light() {
+    if theme_rgba(opaque(backdrop)).is_light() {
         return color;
     }
     let mut lifted = color;
@@ -59,6 +63,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_translucent_ground_is_judged_as_its_opaque_colour() {
+        let plum = swatch(ardia_theme::ProfileColor::Plum);
+        let dark = ground(0x121212);
+        let half = dark.opacity(0.5);
+        assert_eq!(glow_contrast(plum, half), glow_contrast(plum, dark));
+        assert_eq!(legible_on(plum, half), legible_on(plum, dark));
+    }
+
+    #[test]
+    fn mid_grey_grounds_lift_to_the_brightest_ink_the_glow_can_carry() {
+        let plum = swatch(ardia_theme::ProfileColor::Plum);
+        let mid = ground(0x707070);
+        let lifted = legible_on(plum, mid);
+        assert_eq!(lifted.l, 1.0);
+        assert!(glow_contrast(lifted, mid) > glow_contrast(plum, mid));
+        let dark_ink = Hsla { l: 0.0, ..plum };
+        assert!(glow_contrast(lifted, mid) >= glow_contrast(dark_ink, mid));
     }
 
     #[test]

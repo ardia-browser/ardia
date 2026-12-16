@@ -134,8 +134,8 @@ impl Desk {
             .store()
             .snapshot()
             .window_order
-            .clone()
-            .into_iter()
+            .iter()
+            .cloned()
             .collect();
         self.engine
             .simulate_new_browser(None, NewBrowserKind::Popup)

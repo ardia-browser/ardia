@@ -1136,6 +1136,10 @@ impl X11Window {
 }
 
 impl X11WindowStatePtr {
+    pub(crate) fn kept_on_top(&self) -> bool {
+        self.state.try_borrow().is_ok_and(|state| state.kept_on_top)
+    }
+
     pub fn should_close(&self) -> bool {
         let mut cb = self.callbacks.borrow_mut();
         if let Some(mut should_close) = cb.should_close.take() {
@@ -1991,22 +1995,29 @@ impl PlatformWindow for X11Window {
     }
 
     fn set_keep_on_top(&self, on: bool) -> bool {
-        let (mapped, above) = {
+        let (mapped, above, client) = {
             let mut state = self.0.state.borrow_mut();
             state.kept_on_top = on;
-            (state.mapped_by_client, state.atoms._NET_WM_STATE_ABOVE)
+            (
+                state.mapped_by_client,
+                state.atoms._NET_WM_STATE_ABOVE,
+                state.client.get_client(),
+            )
         };
-        if !mapped {
-            return true;
+        let asked = !mapped
+            || self
+                .set_wm_hints(
+                    || "X11 SendEvent to keep a window on top failed.",
+                    keep_on_top_hint(on),
+                    above,
+                    xproto::AtomEnum::NONE.into(),
+                )
+                .log_err()
+                .is_some();
+        if let Some(client) = client {
+            client.lift_family();
         }
-        self.set_wm_hints(
-            || "X11 SendEvent to keep a window on top failed.",
-            keep_on_top_hint(on),
-            above,
-            xproto::AtomEnum::NONE.into(),
-        )
-        .log_err()
-        .is_some()
+        asked
     }
 
     fn is_kept_on_top(&self) -> bool {

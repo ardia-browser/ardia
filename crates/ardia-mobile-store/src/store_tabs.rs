@@ -372,18 +372,20 @@ impl Store {
         {
             check_id(id)?;
         }
-        if self.tabs.write().set_spaces(spaces) {
-            let revision = self
-                .revision
+        let revision = {
+            let mut data = self.tabs.write();
+            if !data.set_spaces(spaces) {
+                return Ok(self.revision.load(Ordering::Acquire));
+            }
+            self.revision
                 .fetch_add(1, Ordering::AcqRel)
-                .saturating_add(1);
-            self.emit(StoreEvent::TabsChanged {
-                revision,
-                change: None,
-            });
-            return Ok(revision);
-        }
-        Ok(self.revision.load(Ordering::Acquire))
+                .saturating_add(1)
+        };
+        self.emit(StoreEvent::TabsChanged {
+            revision,
+            change: None,
+        });
+        Ok(revision)
     }
 
     #[must_use]

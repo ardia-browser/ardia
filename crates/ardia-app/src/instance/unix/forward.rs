@@ -10,16 +10,17 @@ pub(in crate::instance) fn window(
     wait: Duration,
     queue: Option<&std::path::Path>,
     who: &str,
-) -> i32 {
+) -> Result<i32, String> {
     let private = window == LaunchWindow::Private;
     let mut app = match RunningArdia::connect(&config.socket_path(), wait) {
         Ok(app) => app,
         Err(problem) => {
             if !private && let Some(code) = super::leave_for_later(config, queue, who) {
-                return code;
+                return Ok(code);
             }
-            eprintln!("Couldn't ask the running Ardia to open a window: {problem}");
-            return 1;
+            return Err(format!(
+                "Couldn't ask the running Ardia to open a window: {problem}"
+            ));
         }
     };
     let mut remaining = config.open_urls.as_slice();
@@ -27,31 +28,33 @@ pub(in crate::instance) fn window(
     loop {
         let (urls, rest) = remaining.split_at(remaining.len().min(LAUNCH_URLS));
         let params = serde_json::json!({ "private": private, "urls": urls });
-        match app.ask(opened, crate::control_protocol::OPEN_WINDOW, params) {
-            Ok(Reply::Answered(result)) => {
-                let Some(links) = result["links"]
-                    .as_u64()
-                    .filter(|&n| result["opened"] == true && n <= urls.len() as u64)
-                else {
-                    eprintln!("Ardia didn't confirm opening the window.");
-                    return 1;
-                };
-                opened += links as usize;
-                if links != urls.len() as u64 {
-                    eprintln!("Ardia opened {opened} of {} links.", config.open_urls.len());
-                    return 1;
-                }
-                if rest.is_empty() {
-                    return 0;
-                }
-                remaining = rest;
-                continue;
+        let result = match app.ask(opened, crate::control_protocol::OPEN_WINDOW, params) {
+            Ok(Reply::Answered(result)) => result,
+            Ok(Reply::Refused { message, .. }) => {
+                return Err(format!("Ardia refused the window: {message}"));
             }
-            Ok(Reply::Refused { message, .. }) => eprintln!("Ardia refused the window: {message}"),
-            Ok(Reply::Later) => eprintln!("Ardia didn't confirm opening the window in time."),
-            Err(problem) => eprintln!("Couldn't confirm the window opened: {problem}"),
+            Ok(Reply::Later) => {
+                return Err("Ardia didn't confirm opening the window in time.".into());
+            }
+            Err(problem) => return Err(format!("Couldn't confirm the window opened: {problem}")),
+        };
+        let Some(links) = result["links"]
+            .as_u64()
+            .filter(|&n| result["opened"] == true && n <= urls.len() as u64)
+        else {
+            return Err("Ardia didn't confirm opening the window.".into());
+        };
+        opened += links as usize;
+        if links != urls.len() as u64 {
+            return Err(format!(
+                "Ardia opened {opened} of {} links.",
+                config.open_urls.len()
+            ));
         }
-        return 1;
+        if rest.is_empty() {
+            return Ok(0);
+        }
+        remaining = rest;
     }
 }
 

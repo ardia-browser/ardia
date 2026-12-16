@@ -162,7 +162,10 @@ pub fn hand_off_with(
         if cfg!(target_os = "macos")
             && let Some(window) = crate::launch_open::launch_window_switch(&config.switches)
         {
-            return platform::window(config, window, wait, queue, &who);
+            return platform::window(config, window, wait, queue, &who).unwrap_or_else(|message| {
+                eprintln!("{message}");
+                1
+            });
         }
         let asked = config.open_urls.len();
         let mut deliveries = vec![LinkDelivery::Pending; asked];

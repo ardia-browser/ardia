@@ -1,13 +1,15 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ardia_state::actions::{Action, GroupPatch, NewTab, Outcome};
+use ardia_state::actions::{Action, GroupPatch, Outcome};
 use ardia_state::groups::{self, GroupColor, TabGroup};
 use ardia_state::model::TabPin;
-use ardia_state::{BrowserState, ContainerId, GroupId, ProfileId, TabId, WindowId};
+use ardia_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
 use crate::control_apply_closes as closes;
+
+mod open_tabs;
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
 use crate::control_ops::{NO_GROUP_ICON, NO_ROW_ICON, Op, result_ref};
 use crate::control_workspace::{
@@ -1239,47 +1241,6 @@ impl<'a> Runner<'a> {
         for id in ids {
             self.place_tab(id, p);
         }
-    }
-
-    fn open_tabs(
-        &self,
-        urls: &[String],
-        to: &Space,
-        container: Option<&ContainerId>,
-        created: &mut Vec<TabId>,
-    ) -> Done<Vec<TabId>> {
-        let mut ids = Vec::new();
-        for url in urls {
-            let made = self
-                .act(Action::NewTab {
-                    window: to.window.clone(),
-                    tab: NewTab {
-                        url: Some(url.clone()).filter(|u| !u.is_empty()),
-                        profile: Some(to.profile.clone()),
-                        background: true,
-                        after: ids.last().cloned(),
-                        container: container.cloned(),
-                        ..NewTab::default()
-                    },
-                })
-                .and_then(|o| o.tab);
-            let Some(id) = made else {
-                let shown = if url.is_empty() {
-                    "A New Tab"
-                } else {
-                    url.as_str()
-                };
-                return Err(err(
-                    "refused",
-                    format!(
-                        "{shown} didn't open: a tab.opening rule cancelled it, or Ardia refused it."
-                    ),
-                ));
-            };
-            ids.push(id.clone());
-            created.push(id);
-        }
-        Ok(ids)
     }
 
     fn undo_open(&self, ids: &[TabId], problem: OpError, touched: Changed) -> OpError {

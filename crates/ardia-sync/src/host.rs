@@ -77,7 +77,7 @@ pub(crate) fn os_label() -> Option<String> {
                 .to_owned();
             return (!text.is_empty()).then(|| format!("{OS_NAME} {text}"));
         }
-        return None;
+        None
     }
     #[cfg(windows)]
     {

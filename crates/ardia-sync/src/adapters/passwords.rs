@@ -1163,8 +1163,16 @@ mod tests {
         a.cycle(&transport);
         b.cycle(&transport);
         a.cycle(&transport);
-        assert!(a.logins.lock().contains(&login("https://b.com", "bob", "secret-b")));
-        assert!(b.logins.lock().contains(&login("https://a.com", "ann", "secret-a")));
+        assert!(
+            a.logins
+                .lock()
+                .contains(&login("https://b.com", "bob", "secret-b"))
+        );
+        assert!(
+            b.logins
+                .lock()
+                .contains(&login("https://a.com", "ann", "secret-a"))
+        );
         let record = &a.scope.records["pws:https://a.com\nann"].v;
         assert!(record["s"].as_str().is_some() && record.get("p").is_none());
         assert!(
@@ -1181,7 +1189,10 @@ mod tests {
             a.called("ac_passwords_remove_synced") && !a.called("ac_passwords_remove"),
             "a synced deletion removes only copies that still hold the synced password"
         );
-        assert_eq!(a.scope.records["pw:https://c.com\ncat"].v["p"], json!("plain"));
+        assert_eq!(
+            a.scope.records["pw:https://c.com\ncat"].v["p"],
+            json!("plain")
+        );
         assert!(
             transport
                 .all_ops()
@@ -1299,14 +1310,22 @@ mod tests {
             "a login listed as passwordless is not published as a deletion"
         );
         assert!(!a.scope.records[&key].v.is_null());
-        assert!(b.logins.lock().contains(&ann), "the other device keeps the login");
+        assert!(
+            b.logins.lock().contains(&ann),
+            "the other device keeps the login"
+        );
         assert!(
             b.logins.lock().iter().any(|(_, u, _)| u == "cat"),
             "one passwordless login does not stop the other logins from syncing"
         );
 
         let previous = a.scope.records[&key].v.clone();
-        b.logins.lock().iter_mut().find(|(_, u, _)| u == "ann").unwrap().2 = "changed-on-b".into();
+        b.logins
+            .lock()
+            .iter_mut()
+            .find(|(_, u, _)| u == "ann")
+            .unwrap()
+            .2 = "changed-on-b".into();
         b.cycle(&transport);
         a.cycle(&transport);
         assert_ne!(a.scope.records[&key].v, previous);

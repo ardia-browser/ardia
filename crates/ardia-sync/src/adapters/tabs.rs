@@ -1104,7 +1104,12 @@ mod tests {
         sent_to_mac(&mut visible, &key_d, "https://d.example/", 400);
         sent_to_mac(&mut visible, &key_e, "https://e.example/", 500);
         cx.host.fail_on_call.store(2, Ordering::Release);
-        assert!(!apply_at(&mut adapter, &visible, &key_set([&key_d, &key_e]), 3000));
+        assert!(!apply_at(
+            &mut adapter,
+            &visible,
+            &key_set([&key_d, &key_e]),
+            3000
+        ));
         visible.shift_remove(&key_e);
         assert!(apply_at(&mut adapter, &visible, &IndexSet::new(), 4000));
         let key_f = format!("{SEND}fresh-f");
@@ -1140,13 +1145,23 @@ mod tests {
         sent_to_mac(&mut visible, &key_a, "https://a.example/", 100);
         sent_to_mac(&mut visible, &key_b, "https://b.example/", 200);
         cx.host.fail_on_call.store(2, Ordering::Release);
-        assert!(!apply_at(&mut adapter, &visible, &key_set([&key_a, &key_b]), 1000));
+        assert!(!apply_at(
+            &mut adapter,
+            &visible,
+            &key_set([&key_a, &key_b]),
+            1000
+        ));
 
         visible.insert(
             key_other.clone(),
             phone_send("https://other.example/", "mac-b", 300).to_value(),
         );
-        assert!(apply_at(&mut adapter, &visible, &key_set([&key_other]), 2000));
+        assert!(apply_at(
+            &mut adapter,
+            &visible,
+            &key_set([&key_other]),
+            2000
+        ));
 
         assert!(apply_at(&mut adapter, &visible, &key_set([&key_b]), 3000));
         assert_eq!(

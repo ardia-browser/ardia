@@ -77,7 +77,8 @@ pub(crate) fn mac_switcher_command(
     #[cfg(not(target_os = "macos"))]
     let map = state.shortcut_map(Platform::Mac);
     match map.command_for(&pressed)? {
-        command @ (SWITCHER_FORWARD | SWITCHER_BACKWARD) => Some(command),
+        SWITCHER_FORWARD => Some(SWITCHER_FORWARD),
+        SWITCHER_BACKWARD => Some(SWITCHER_BACKWARD),
         _ => None,
     }
 }

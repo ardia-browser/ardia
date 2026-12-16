@@ -543,6 +543,11 @@ impl Manager {
         if !effective.enabled {
             return Err("it's turned off or asks for new access".into());
         }
+        if launch_pin.is_some()
+            && let Err(problem) = self.write_book(|book| book.refresh_official_approved(&manifest))
+        {
+            log::warn!(target: "ardia_app::plugins::v3", "{id}: couldn't refresh official approval: {problem}");
+        }
         let storage_dir = host::storage::storage_dir(&self.config.data_dir, id);
         std::fs::create_dir_all(&storage_dir).map_err(|error| {
             format!("Couldn't create the plugin's storage folder. Check its permissions. {error}")

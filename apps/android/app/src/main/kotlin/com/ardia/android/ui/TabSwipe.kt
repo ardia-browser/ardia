@@ -554,19 +554,21 @@ suspend fun awaitWebViewDrawn(shownPage: StateFlow<Page?>, tabId: String) {
             val state = page.state.value
             if (state.failure != null) break
             val web = page.view.value as? WebView
-            if (web == null || !web.canDrawPage()) {
+            if (web == null || !web.canDrawPage(state.isLoading)) {
                 withFrameNanos {}
                 continue
             }
             fun stillCurrent() = shownPage.value === page && page.view.value === web &&
-                page.state.value.navigationGeneration == state.navigationGeneration && web.canDrawPage()
+                page.state.value.navigationGeneration == state.navigationGeneration &&
+                web.canDrawPage(page.state.value.isLoading)
 
             if (web.awaitVisualState() && stillCurrent() && web.awaitFrameCommit() && stillCurrent()) break
         }
     }
 }
 
-private fun WebView.canDrawPage() = isAttachedToWindow && isShown && width > 0 && height > 0 && contentHeight > 0
+private fun WebView.canDrawPage(isLoading: Boolean) =
+    isAttachedToWindow && isShown && width > 0 && height > 0 && (contentHeight > 0 || !isLoading)
 
 private suspend fun WebView.awaitVisualState(): Boolean = withTimeoutOrNull(600L) {
     suspendCancellableCoroutine { cont ->

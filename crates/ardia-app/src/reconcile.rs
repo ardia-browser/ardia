@@ -1141,20 +1141,19 @@ impl AppCoordinator {
         if std::mem::replace(&mut self.bridge.lock().busy_adoption_retry, true) {
             return;
         }
-        let started = self.later_under(
-            "ardia-busy-adoption-retry",
-            crate::counted::token(),
-            BUSY_ADOPTION_RETRY,
-            |coordinator| {
+        let wait = self
+            .clock()
+            .sleep("ardia-busy-adoption-retry", BUSY_ADOPTION_RETRY);
+        let me = self.weak();
+        self.spawn_under(crate::counted::token(), async move {
+            let _ = wait.await;
+            if let Some(coordinator) = me.upgrade() {
                 coordinator.bridge.lock().busy_adoption_retry = false;
                 if !coordinator.is_shutting_down() {
                     coordinator.mark_dirty();
                 }
-            },
-        );
-        if !started {
-            self.bridge.lock().busy_adoption_retry = false;
-        }
+            }
+        });
     }
 
     fn schedule_page_slot_retry(&self, window: &WindowId, at: Instant, now: Instant) {
@@ -3360,6 +3359,16 @@ mod little_frame_tests {
             assert!(app.bridge.lock().busy_adoption_retry);
         };
 
+        let now = Arc::new(parking_lot::Mutex::new(Instant::now()));
+        let reading = now.clone();
+        app.set_clock(move || *reading.lock());
+        let pass_retry = |app: &AppCoordinator| {
+            *now.lock() += BUSY_ADOPTION_RETRY;
+            app.clock().moved();
+            app.poll_parked();
+            settle(app);
+        };
+
         engine.force_adoption(page, Some(Adoption::Busy));
         app.dispatch_action(Action::MoveTab {
             tab: tab.clone(),
@@ -3378,6 +3387,8 @@ mod little_frame_tests {
             Some(page),
             "the page moves once the Browser can take it, without reloading"
         );
+        pass_retry(&app);
+        assert!(!app.bridge.lock().busy_adoption_retry);
 
         engine.force_adoption(page, Some(Adoption::Busy));
         app.dispatch_action(Action::MoveTab {
@@ -3388,11 +3399,12 @@ mod little_frame_tests {
         .unwrap();
         busy_pump(&app);
         engine.force_adoption(page, None);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !engine.window_tabs(home).contains(&page) && Instant::now() < deadline {
-            settle(&app);
-            std::thread::yield_now();
-        }
+        settle(&app);
+        assert!(
+            !engine.window_tabs(home).contains(&page),
+            "nothing retries before the retry is due"
+        );
+        pass_retry(&app);
         assert!(
             engine.window_tabs(home).contains(&page),
             "the retry timer finishes the move when no readiness event comes"

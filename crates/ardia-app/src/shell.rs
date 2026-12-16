@@ -2874,6 +2874,7 @@ mod tests {
         }
         app.take_effects();
         let (sender, wakes) = futures::channel::mpsc::unbounded();
+        let backlog = sender.clone();
         app.set_waker(move || {
             let _ = sender.unbounded_send(());
         });
@@ -2894,13 +2895,24 @@ mod tests {
             other_turn.load(Ordering::SeqCst) && first < BUSY_JOBS,
             "a pump that ends busy yields before pumping again, so other main-thread work runs ({first} busy jobs ran first)"
         );
-        cx.executor().advance_clock(super::pump::PLATFORM_TURN);
-        cx.run_until_parked();
-        let second = runs.load(Ordering::SeqCst);
-        assert!(
-            second > first && second - first < BUSY_JOBS,
-            "the next turn pumps once more and yields again ({first} then {second})"
-        );
+        let first_backlog = backlog.len();
+        let mut before = first;
+        for _ in 0..3 {
+            cx.executor().advance_clock(super::pump::PLATFORM_TURN);
+            cx.run_until_parked();
+            let after = runs.load(Ordering::SeqCst);
+            assert!(
+                after > before && after - before < BUSY_JOBS,
+                "each turn pumps once more and yields again ({before} then {after})"
+            );
+            assert!(
+                backlog.len() <= first_backlog,
+                "busy turns drain the wakes they already served ({} queued, {first_backlog} after the first turn)",
+                backlog.len()
+            );
+            before = after;
+        }
+        drop(backlog);
         app.set_waker(|| {});
         runs.store(BUSY_JOBS, Ordering::SeqCst);
         cx.executor().advance_clock(super::pump::PLATFORM_TURN);

@@ -14,6 +14,7 @@ pub(super) async fn keep_pumping(
     loop {
         if cx.update(|cx| shell.run_pump(cx)) || shell.coordinator.has_pending_work() {
             cx.background_executor().timer(PLATFORM_TURN).await;
+            while wakes.try_recv().is_ok() {}
             continue;
         }
         #[cfg(target_os = "macos")]

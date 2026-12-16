@@ -171,8 +171,12 @@ impl Little {
         cx.run_until_parked();
     }
 
+    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
+        VisualTestContext::from_window(self.handle.into(), cx)
+    }
+
     fn bounds(&self, cx: &mut TestAppContext, selector: &'static str) -> Option<Bounds<Pixels>> {
-        let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
+        let mut visual = self.visual(cx);
         visual.run_until_parked();
         visual.debug_bounds(selector)
     }
@@ -185,7 +189,7 @@ impl Little {
     fn click(&self, cx: &mut TestAppContext, selector: &'static str) {
         cx.executor().advance_clock(CLICK_REACH);
         let bounds = self.drawn(cx, selector);
-        let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
+        let mut visual = self.visual(cx);
         visual.simulate_click(bounds.center(), gpui::Modifiers::none());
         visual.run_until_parked();
     }
@@ -330,7 +334,7 @@ fn little_ardia_draws_every_page_prompt_the_browser_window_draws(cx: &mut TestAp
 fn a_long_device_list_keeps_its_buttons_inside_a_short_little_ardia(cx: &mut TestAppContext) {
     let little = Little::open(cx);
     let resize = |cx: &mut TestAppContext, width: f32, height: f32| {
-        let visual = VisualTestContext::from_window(little.handle.into(), cx);
+        let visual = little.visual(cx);
         visual.simulate_resize(size(px(width), px(height)));
         visual.run_until_parked();
     };
@@ -369,7 +373,7 @@ fn every_page_prompt_and_its_buttons_fit_a_little_ardia_at_the_largest_interface
         from_sync: false,
     });
     let [min_width, min_height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
-    let visual = VisualTestContext::from_window(little.handle.into(), cx);
+    let visual = little.visual(cx);
     visual.simulate_resize(size(px(min_width), px(min_height)));
     visual.run_until_parked();
     little.ask(cx, every_page_prompt());

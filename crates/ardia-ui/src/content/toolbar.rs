@@ -1559,7 +1559,7 @@ pub fn field_load_color(c: &Chrome) -> Hsla {
 }
 
 pub fn field_load_color_on(c: &Chrome, backdrop: Hsla) -> Hsla {
-    crate::content::load_fill::legible_on(field_load_color(c), backdrop)
+    crate::content::load_color::legible_on(field_load_color(c), backdrop)
 }
 
 pub const DIM: f32 = 0.5;

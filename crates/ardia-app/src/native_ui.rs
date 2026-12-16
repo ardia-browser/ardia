@@ -356,12 +356,6 @@ pub enum Trashed {
     Moved { landed: Option<std::path::PathBuf> },
 }
 
-impl Trashed {
-    pub fn moved(&self) -> bool {
-        matches!(self, Trashed::Moved { .. })
-    }
-}
-
 pub type MoveToTrash = fn(&str) -> Trashed;
 
 #[cfg(test)]

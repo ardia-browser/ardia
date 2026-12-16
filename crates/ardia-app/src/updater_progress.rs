@@ -81,12 +81,6 @@ pub enum SwitchEvent {
     ManualCheck,
 }
 
-impl SwitchEvent {
-    pub fn finished(failed: bool, session: Option<u64>) -> Self {
-        Self::Finished { failed, session }
-    }
-}
-
 impl SwitchCheck {
     pub fn pending(&self) -> bool {
         matches!(

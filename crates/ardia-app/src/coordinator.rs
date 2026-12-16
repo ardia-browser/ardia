@@ -1473,6 +1473,10 @@ impl AppCoordinator {
         self.menu_revision.load(Ordering::Acquire)
     }
 
+    pub fn reconcile_runs(&self) -> u64 {
+        self.reconcile_runs.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn note_menu_change(&self) {
         self.menu_revision.fetch_add(1, Ordering::AcqRel);
     }

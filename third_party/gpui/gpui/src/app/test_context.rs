@@ -700,6 +700,11 @@ impl TestAppContext {
             });
     }
 
+    #[allow(missing_docs)]
+    pub fn native_titlebar_visible(&self, window: AnyWindowHandle) -> bool {
+        self.test_window(window).native_titlebar_visible()
+    }
+
     /// Returns the native view that mouse input at `position` in `window` reaches, if any.
     pub fn hit_test_native_view(
         &self,

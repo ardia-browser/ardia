@@ -1,4 +1,3 @@
-pub(crate) mod app_icon_previews;
 pub mod automations;
 mod confirmations;
 pub mod containers;
@@ -214,7 +213,6 @@ pub struct SettingsWindowView {
     pub(crate) menu_active: Option<usize>,
     menu_return: Option<FocusHandle>,
     pub(crate) system: rows::System,
-    pub(crate) app_icons: app_icon_previews::AppIconPreviews,
     pub(crate) login: Option<crate::host::LoginItemState>,
     pub(crate) menu: Option<SharedString>,
     pub(crate) profile: Option<ardia_state::ProfileId>,
@@ -433,7 +431,6 @@ impl SettingsWindowView {
             menu_active: None,
             menu_return: None,
             system: rows::System::default(),
-            app_icons: app_icon_previews::AppIconPreviews::default(),
             login: None,
             menu: None,
             profile: requested.as_ref().and_then(|d| d.profile.clone()),
@@ -788,6 +785,10 @@ impl SettingsWindowView {
             self.sync_theme_key_look(cx);
             cx.notify();
         }
+    }
+
+    pub(crate) fn app_icons(&self) -> Vec<crate::host::AppIconChoice> {
+        self.host.app_icons()
     }
 
     pub fn detail(&self) -> Option<&subpages::Detail> {

@@ -1249,10 +1249,6 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn app_icon_preview_stamp(&self) -> u64 {
-        0
-    }
-
     fn about(&self) -> Option<AboutInfo> {
         None
     }

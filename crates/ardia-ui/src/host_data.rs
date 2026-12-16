@@ -780,11 +780,18 @@ pub struct ExtensionListing {
     pub targets: Vec<ExtensionTarget>,
     pub left_out: Vec<LeftOutExtension>,
     pub store_opened: bool,
+    pub store_tabs: Vec<(ProfileId, String, TabId)>,
 }
 
 impl ExtensionListing {
     pub fn listed_count(&self) -> usize {
         self.targets.iter().map(|t| t.extensions.len()).sum()
+    }
+
+    pub fn store_page_open(&self, profile: &ProfileId, url: &str) -> bool {
+        self.store_tabs
+            .iter()
+            .any(|(owner, opened, _)| owner == profile && opened == url)
     }
 }
 

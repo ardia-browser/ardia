@@ -490,6 +490,8 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                         let host = view.host.clone();
                         let profile = profile.clone();
                         let url = extension.web_store_url.clone();
+                        let opened = listing.store_page_open(&profile, &url);
+                        let extension_id = extension.id.clone();
                         div()
                             .flex()
                             .items_center()
@@ -513,9 +515,12 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                             )
                             .child(
                                 div()
+                                    .when(opened, |this| {
+                                        this.debug_selector(move || format!("import-store-opened:{extension_id}"))
+                                    })
                                     .id(SharedString::from(format!("import-store:{}", extension.id)))
                                     .text_size(px(TypeSize::Small.points()))
-                                    .text_color(p.accent)
+                                    .text_color(if opened { p.text_secondary } else { p.accent })
                                     .cursor_pointer()
                                     .on_click(move |_, _, _| {
                                         host.import_command(
@@ -525,7 +530,11 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                                             },
                                         );
                                     })
-                                    .child(crate::i18n::t("Store Page")),
+                                    .child(if opened {
+                                        crate::i18n::t("Opened")
+                                    } else {
+                                        crate::i18n::t("Store Page")
+                                    }),
                             )
                     }))
             }))

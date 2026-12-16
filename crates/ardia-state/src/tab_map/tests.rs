@@ -257,6 +257,61 @@ proptest! {
 }
 
 #[test]
+fn iterators_hand_over_between_ends_at_every_split() {
+    for len in [
+        1,
+        CHUNK_LEN - 1,
+        CHUNK_LEN,
+        CHUNK_LEN + 1,
+        2 * CHUNK_LEN + 1,
+    ] {
+        let reference: Reference = (0..len).map(|key| (id(key), tab(key, 0))).collect();
+        let map: TabMap = reference
+            .iter()
+            .map(|(key, tab)| (key.clone(), Arc::clone(tab)))
+            .collect();
+        for taken in 0..=len {
+            let left = len - taken;
+            let mut values = map.values();
+            let mut iter = map.iter();
+            for _ in 0..taken {
+                values.next_back();
+                iter.next_back();
+            }
+            let front: Vec<&Arc<Tab>> = values.by_ref().collect();
+            assert_eq!(front.len(), left, "len {len} taken {taken}");
+            assert!(
+                front
+                    .iter()
+                    .zip(reference.values())
+                    .all(|(a, b)| Arc::ptr_eq(a, b))
+            );
+            assert!(values.next().is_none() && values.next_back().is_none());
+            assert!(iter.map(|(key, _)| key).eq(reference.keys().take(left)));
+            let mut values = map.values();
+            let mut iter = map.iter();
+            for _ in 0..taken {
+                values.next();
+                iter.next();
+            }
+            let back: Vec<&Arc<Tab>> = values.by_ref().rev().collect();
+            assert_eq!(back.len(), left, "len {len} taken {taken}");
+            assert!(
+                back.iter()
+                    .zip(reference.values().rev())
+                    .all(|(a, b)| Arc::ptr_eq(a, b))
+            );
+            assert!(values.next().is_none() && values.next_back().is_none());
+            assert!(
+                iter.rev()
+                    .map(|(key, _)| key)
+                    .eq(reference.keys().rev().take(left))
+            );
+        }
+    }
+}
+
+#[test]
 fn equality_ignores_order_like_index_map() {
     let forward: TabMap = (0..70).map(|key| (id(key), tab(key, 0))).collect();
     let backward: TabMap = forward

@@ -4127,6 +4127,10 @@ impl UiHost for AppCoordinator {
         Some(crate::app_icon_choice::current().to_owned())
     }
 
+    fn app_icon_preview_stamp(&self) -> u64 {
+        crate::app_icon_theme::active_theme_bits()
+    }
+
     fn set_app_icon(&self, id: String) {
         crate::app_icon_choice::set(&id, true);
         #[cfg(not(target_os = "macos"))]

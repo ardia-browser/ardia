@@ -2550,72 +2550,77 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
         .flex_wrap()
         .gap_x(px(6.))
         .gap_y(px(10.))
-        .children(view.app_icons().iter().map(|choice| {
-            let selected = current.as_deref() == Some(choice.id.as_str());
-            let label = SharedString::from(if choice.flat {
-                format!("{}, painted", choice.name)
-            } else {
-                choice.name.clone()
-            });
-            let id = choice.id.clone();
-            crate::primitives::controls::PushButton::choice(
-                SharedString::from(format!("app-icon:{id}")),
-                label.clone(),
-                selected,
-            )
-            .debug_selector({
-                let id = id.clone();
-                move || format!("app-icon:{id}")
-            })
-            .w(px(APP_ICON_COLUMN))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(space::M))
-            .tooltip(crate::primitives::controls::tooltip(label, &p))
-            .on_click(view.emit.click(Msg::Command(SharedString::from(format!(
-                "settings:appIcon:{id}"
-            )))))
-            .child(
-                div()
-                    .size(px(APP_ICON_CARD))
-                    .rounded(px(radius::sheet()))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border(px(if selected { 2. } else { 1. }))
-                    .border_color(if selected {
-                        p.form_accent
+        .children(
+            view.app_icons
+                .from_host(view.host.as_ref())
+                .iter()
+                .map(|choice| {
+                    let selected = current.as_deref() == Some(choice.id.as_str());
+                    let label = SharedString::from(if choice.flat {
+                        format!("{}, painted", choice.name)
                     } else {
-                        p.group_stroke
+                        choice.name.clone()
+                    });
+                    let id = choice.id.clone();
+                    crate::primitives::controls::PushButton::choice(
+                        SharedString::from(format!("app-icon:{id}")),
+                        label.clone(),
+                        selected,
+                    )
+                    .debug_selector({
+                        let id = id.clone();
+                        move || format!("app-icon:{id}")
                     })
-                    .when(!selected, |this| {
-                        this.hover(move |style| style.bg(hover_fill))
-                    })
-                    .children(
-                        choice
-                            .preview
-                            .clone()
-                            .map(|image| gpui::img(image).size(px(APP_ICON_SIZE))),
-                    ),
-            )
-            .child(
-                div()
+                    .w(px(APP_ICON_COLUMN))
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .gap(px(space::XS))
-                    .when(selected, |this| {
-                        this.child(icon(Icon::CheckCircleFill, 12., p.form_accent))
-                    })
+                    .gap(px(space::M))
+                    .tooltip(crate::primitives::controls::tooltip(label, &p))
+                    .on_click(view.emit.click(Msg::Command(SharedString::from(format!(
+                        "settings:appIcon:{id}"
+                    )))))
                     .child(
                         div()
-                            .text_size(px(crate::primitives::tokens::type_size::small()))
-                            .text_color(if selected { p.text } else { p.text_secondary })
-                            .truncate()
-                            .child(choice.name.clone()),
-                    ),
-            )
-        }));
+                            .size(px(APP_ICON_CARD))
+                            .rounded(px(radius::sheet()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border(px(if selected { 2. } else { 1. }))
+                            .border_color(if selected {
+                                p.form_accent
+                            } else {
+                                p.group_stroke
+                            })
+                            .when(!selected, |this| {
+                                this.hover(move |style| style.bg(hover_fill))
+                            })
+                            .children(
+                                choice
+                                    .preview
+                                    .clone()
+                                    .map(|image| gpui::img(image).size(px(APP_ICON_SIZE))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(space::XS))
+                            .when(selected, |this| {
+                                this.child(icon(Icon::CheckCircleFill, 12., p.form_accent))
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(crate::primitives::tokens::type_size::small()))
+                                    .text_color(if selected { p.text } else { p.text_secondary })
+                                    .truncate()
+                                    .child(choice.name.clone()),
+                            ),
+                    )
+                }),
+        );
     let picker = div()
         .flex()
         .flex_col()

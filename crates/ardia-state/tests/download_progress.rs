@@ -536,6 +536,29 @@ fn a_close_while_saves_are_held_reports_held_back_progress_as_unsaved() {
     assert_eq!(store.download_history_writes(), started);
 }
 
+#[test]
+fn a_row_whose_extra_repeats_a_field_writes_that_field_once() {
+    let mut row = saved_row(1);
+    row.extra
+        .insert("url".into(), json!("https://extra.example/kept"));
+    let mut list = DownloadList::default();
+    list.upsert(row);
+    let dir = tempfile::tempdir().unwrap();
+    documents::save_downloads(&DataDir::new(dir.path()), &list)
+        .unwrap()
+        .unwrap();
+    let written = std::fs::read_to_string(dir.path().join(documents::DOWNLOADS)).unwrap();
+    assert_eq!(written.matches("\"url\"").count(), 1, "{written}");
+    assert!(written.contains("https://extra.example/kept"), "{written}");
+    let old_writer = serde_json::to_string(&ardia_state::persistence::versioned(
+        json!({ "downloads": list.saved() }),
+        "version",
+        documents::DOWNLOADS_VERSION,
+    ))
+    .unwrap();
+    assert_eq!(written, old_writer);
+}
+
 fn persists(state: &BrowserState, download: Download) -> (bool, bool) {
     let ids = IdGen::with_launch("persists");
     let (_, out) = state
@@ -1075,16 +1098,29 @@ mod differential {
         serde_json::from_value(row).unwrap()
     }
 
+    fn repeat_fields_in_extra(row: &mut Download, repeats: u8) {
+        let mut plain = row.clone();
+        plain.extra.clear();
+        let written = serde_json::to_value(&plain).unwrap();
+        for (i, key) in written.as_object().unwrap().keys().enumerate() {
+            if repeats == 2 || (repeats == 1 && key == "url") {
+                row.extra.insert(key.clone(), json!(format!("extra {i}")));
+            }
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
 
         #[test]
         fn saved_download_history_bytes_match_the_value_tree_writer(
-            rows in proptest::collection::vec((0u8..4, any::<bool>(), any::<bool>(), 0u8..4), 0..12),
+            rows in proptest::collection::vec((0u8..4, any::<bool>(), any::<bool>(), 0u8..4, 0u8..3), 0..12),
         ) {
             let mut list = DownloadList::default();
-            for (i, (state, private, whole, extras)) in rows.into_iter().enumerate() {
-                list.upsert(varied_row(i, state, private, whole, extras));
+            for (i, (state, private, whole, extras, repeats)) in rows.into_iter().enumerate() {
+                let mut row = varied_row(i, state, private, whole, extras);
+                repeat_fields_in_extra(&mut row, repeats);
+                list.upsert(row);
             }
             let expected = serde_json::to_vec(&ardia_state::persistence::versioned(
                 json!({ "downloads": list.saved() }),

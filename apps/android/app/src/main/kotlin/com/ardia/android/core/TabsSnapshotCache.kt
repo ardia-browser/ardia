@@ -51,7 +51,7 @@ internal class TabsSnapshotCache internal constructor(
         val existing = cachedTabs ?: return null
         if (existing.revision >= change.revision) return null
         cacheGeneration += 1L
-        val next = if (existing.privates.isEmpty()) applyDelta(change, existing) else null
+        val next = applyDelta(change, existing)
         cachedTabs = next
         next
     }

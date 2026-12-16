@@ -49,6 +49,20 @@ pub use services::{DownloadCommand, SecretValue, ServiceName, Services};
 pub use types::*;
 
 pub const PAGE_SCRIPT: &str = include_str!("page_script.js");
+pub fn page_script_block(start: &str, end: &str) -> &'static str {
+    let line_start = |at: usize| {
+        PAGE_SCRIPT[..at]
+            .rfind('\n')
+            .map_or(0, |newline| newline + 1)
+    };
+    let Some(from) = PAGE_SCRIPT.find(start).map(line_start) else {
+        return "";
+    };
+    let to = PAGE_SCRIPT[from..]
+        .find(end)
+        .map_or(from, |at| line_start(from + at));
+    &PAGE_SCRIPT[from..to]
+}
 
 pub const KEPT_ALREADY_ASLEEP: i32 = -1;
 pub const KEPT_SLEPT_PAST_SOFT_KEEPS: i32 = 200;
@@ -691,6 +705,18 @@ mod tests {
                 .any(|line| line.trim_start().starts_with("//"))
         );
         assert!(!PAGE_SCRIPT.contains("/*"));
+    }
+
+    #[test]
+    fn page_script_blocks_run_from_the_start_line_up_to_the_end_line() {
+        let kit = page_script_block(
+            "const fieldProviderKit = (env) => {",
+            "const nativeMutationObserver",
+        );
+        assert!(kit.starts_with("  const fieldProviderKit = (env) => {\n"));
+        assert!(kit.ends_with("    };\n  };\n"));
+        assert_eq!(page_script_block("no such start", "return receive;"), "");
+        assert_eq!(page_script_block("(function (post) {", "no such end"), "");
     }
 
     #[test]

@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.ardia.design.ArdiaSymbols
 
 internal class MenuItems {
     private val groups = mutableListOf<MutableList<@Composable (MenuItemShapes) -> Unit>>()
@@ -37,7 +38,15 @@ internal class MenuItems {
             if (selected == null) {
                 DropdownMenuItem(onClick = onClick, text = text, shape = shapes.shape, leadingIcon = leadingIcon, enabled = enabled)
             } else {
-                SelectableDropdownMenuItem(selected = selected, onClick = onClick, text = text, shapes = shapes, leadingIcon = leadingIcon, enabled = enabled)
+                SelectableDropdownMenuItem(
+                    selected = selected,
+                    onClick = onClick,
+                    text = text,
+                    shapes = shapes,
+                    leadingIcon = leadingIcon,
+                    selectedLeadingIcon = { Symbol(ArdiaSymbols.checkmark, size = 18.dp) },
+                    enabled = enabled,
+                )
             }
         }
     }

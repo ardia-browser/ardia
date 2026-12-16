@@ -76,17 +76,12 @@ pub fn tooltip_reveal_after(last_shown: Option<Instant>, now: Instant) -> Durati
 }
 
 pub fn native_tooltip_colors(dark: bool) -> (Hsla, Hsla) {
-    if dark {
-        (
-            gpui::rgb(NATIVE_TOOLTIP_FILL_DARK).into(),
-            gpui::rgb(NATIVE_TOOLTIP_TEXT_DARK).into(),
-        )
+    let (fill, text) = if dark {
+        (NATIVE_TOOLTIP_FILL_DARK, NATIVE_TOOLTIP_TEXT_DARK)
     } else {
-        (
-            gpui::rgb(NATIVE_TOOLTIP_FILL_LIGHT).into(),
-            gpui::rgb(NATIVE_TOOLTIP_TEXT_LIGHT).into(),
-        )
-    }
+        (NATIVE_TOOLTIP_FILL_LIGHT, NATIVE_TOOLTIP_TEXT_LIGHT)
+    };
+    (gpui::rgb(fill).into(), gpui::rgb(text).into())
 }
 
 pub struct TooltipView {

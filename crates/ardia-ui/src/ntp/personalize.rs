@@ -97,6 +97,7 @@ pub struct PersonalizeCorner {
     dark: bool,
     app_dark: bool,
     follows_app: bool,
+    keeps_light: bool,
     p: Palette,
     emit: Emit,
 }
@@ -125,6 +126,7 @@ impl PersonalizeCorner {
             dark: c.look.dark,
             app_dark: c.look.app_dark(c.state),
             follows_app: c.state.settings.spaces_follow_appearance,
+            keeps_light: c.state.settings.spaces_keep_light_colors,
             p: *c.p,
             emit: c.emit.clone(),
         }
@@ -391,10 +393,11 @@ fn theme_editor(
     } else {
         LookSource::Own
     };
-    let edits_dark = corner
-        .stored
-        .as_ref()
-        .is_some_and(|stored| stored.requested_dark(corner.app_dark, source));
+    let edits_dark = corner.stored.as_ref().is_some_and(|stored| {
+        stored
+            .colors(corner.app_dark, source, corner.keeps_light)
+            .requested_dark
+    });
     let theme = match corner.stored.as_ref() {
         Some(stored) if stored.dark.is_some() => stored.resolved(edits_dark),
         Some(stored) => stored.clone(),
@@ -487,8 +490,10 @@ fn theme_editor(
                             };
                             let system_dark = crate::look::system_dark(window.appearance());
                             let app_dark = state.app_dark(system_dark);
-                            let edits_dark =
-                                stored.is_some_and(|s| s.requested_dark(app_dark, source));
+                            let keeps_light = state.settings.spaces_keep_light_colors;
+                            let edits_dark = stored.is_some_and(|s| {
+                                s.colors(app_dark, source, keeps_light).requested_dark
+                            });
                             let current = match stored {
                                 Some(s) if s.dark.is_some() => s.resolved(edits_dark),
                                 Some(s) => s.clone(),

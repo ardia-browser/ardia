@@ -689,6 +689,14 @@ fn write_behind_commits_persist_after_flush_without_id_collisions() {
 
 #[test]
 fn a_snapshot_never_pairs_new_spaces_with_the_revision_before_them() {
+    struct StopReaders<'a>(&'a AtomicBool);
+
+    impl Drop for StopReaders<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let store = open_store(dir.path());
     let spaces = |current: &str| TabSpaces {
@@ -698,24 +706,37 @@ fn a_snapshot_never_pairs_new_spaces_with_the_revision_before_them() {
     };
     let start = store.revision();
     let done = AtomicBool::new(false);
-    let torn: usize = std::thread::scope(|scope| {
-        let readers: Vec<_> = (0..3)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut torn = 0_usize;
-                    while !done.load(Ordering::Acquire) {
-                        let snapshot = store.snapshot();
-                        let calls = snapshot.revision - start;
-                        let on_b = snapshot.spaces.current.as_deref() == Some("space-b");
-                        if on_b != (calls > 0 && calls.is_multiple_of(2)) {
-                            torn += 1;
-                        }
-                    }
-                    torn
-                })
-            })
-            .collect();
-        for call in 0..20_000_u32 {
+    let check_snapshot = || {
+        let snapshot = store.snapshot();
+        let calls = snapshot.revision - start;
+        let expected = if calls.is_multiple_of(2) {
+            "space-b"
+        } else {
+            "space-a"
+        };
+        assert_eq!(
+            snapshot.spaces.current.as_deref(),
+            Some(expected),
+            "after {calls} writes"
+        );
+        calls
+    };
+    store.set_spaces(spaces("space-a")).unwrap();
+    std::thread::scope(|scope| {
+        let done = &done;
+        let _stop = StopReaders(done);
+        for _ in 0..3 {
+            let (ready, observed) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                assert_eq!(check_snapshot(), 1);
+                ready.send(()).unwrap();
+                while !done.load(Ordering::Acquire) {
+                    check_snapshot();
+                }
+            });
+            observed.recv().unwrap();
+        }
+        for call in 1..20_000_u32 {
             let current = if call.is_multiple_of(2) {
                 "space-a"
             } else {
@@ -723,12 +744,6 @@ fn a_snapshot_never_pairs_new_spaces_with_the_revision_before_them() {
             };
             store.set_spaces(spaces(current)).unwrap();
         }
-        done.store(true, Ordering::Release);
-        readers
-            .into_iter()
-            .map(|reader| reader.join().unwrap())
-            .sum()
     });
     assert_eq!(store.revision(), start + 20_000);
-    assert_eq!(torn, 0);
 }

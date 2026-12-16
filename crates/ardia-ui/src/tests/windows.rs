@@ -1222,6 +1222,18 @@ fn little_ardia_offers_keep_window_on_top_where_the_desktop_has_no_menu_bar(
 
 #[test]
 fn keep_window_on_top_shows_whether_little_ardia_is_pinned() {
+    use crate::little_ardia::KeepOnTopButton;
+    assert_eq!(KeepOnTopButton::shown(false, true), KeepOnTopButton::Hidden);
+    assert_eq!(
+        KeepOnTopButton::shown(false, false),
+        KeepOnTopButton::Hidden
+    );
+    assert_eq!(KeepOnTopButton::shown(true, true), KeepOnTopButton::Pinned);
+    assert_eq!(
+        KeepOnTopButton::shown(true, false),
+        KeepOnTopButton::Unpinned
+    );
+    assert_eq!(KeepOnTopButton::default(), KeepOnTopButton::Hidden);
     let pinned = crate::little_ardia::keep_on_top_button(true);
     let loose = crate::little_ardia::keep_on_top_button(false);
     assert_eq!(pinned.glyph, crate::primitives::icons::Icon::PinFill);
@@ -2028,7 +2040,9 @@ fn opened_kind<V: 'static>(w: &mut Win<'_, V>) -> gpui::WindowKind {
 }
 
 #[gpui::test]
-fn settings_import_and_little_ardia_float_over_the_browser_on_linux(cx: &mut TestAppContext) {
+fn settings_import_and_alerts_float_over_the_browser_on_linux_while_little_ardia_stays_regular(
+    cx: &mut TestAppContext,
+) {
     let floating = if cfg!(target_os = "linux") {
         gpui::WindowKind::Floating
     } else {
@@ -2048,7 +2062,11 @@ fn settings_import_and_little_ardia_float_over_the_browser_on_linux(cx: &mut Tes
     }
     {
         let (mut little, _) = open_little(cx, |_| {});
-        assert_eq!(opened_kind(&mut little), floating, "Little Ardia");
+        assert_eq!(
+            opened_kind(&mut little),
+            gpui::WindowKind::Normal,
+            "Little Ardia is a regular window that Keep Window on Top pins, not a dialog of the browser window"
+        );
     }
     {
         let mut onboarding = Win::onboarding(cx, |_| {});

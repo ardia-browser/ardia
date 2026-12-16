@@ -124,7 +124,6 @@ impl Desk {
                 .expect("Settings is open");
             crate::window_roles::restack_utilities(&self.app, cx);
         });
-        settle(&self.app, cx);
         handle
     }
 
@@ -191,6 +190,11 @@ fn settings_rises_with_a_kept_on_top_little_ardia_and_settles_back_once_it_is_re
     );
     assert_eq!(toggle(&desk, cx), Some(true));
     assert!(kept_on_top(settings, cx));
+    cx.update(|cx| {
+        settings
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("Settings is open");
+    });
 }
 
 #[gpui::test]

@@ -394,3 +394,35 @@ fn a_split_conflict_still_applies_the_group_title_color_and_collapse() {
     assert_eq!(mirrored.color, Some(ardia_state::groups::GroupColor::Red));
     assert!(!mirrored.collapsed);
 }
+
+#[test]
+fn a_reordered_group_moves_after_a_split_held_pane_rejoins() {
+    let _scope = ControlScope::isolated();
+    let h = Harness::new("reorder");
+    let anchor = h.open_active("https://anchor.example/");
+    let left = h.open_active("https://left.example/");
+    let right = h.open_active("https://right.example/");
+    h.act(Action::SplitTabs {
+        tabs: vec![left.clone(), right.clone()],
+        orientation: ardia_state::model::Orientation::Horizontal,
+    });
+    let (c, l, r) = (
+        session(&h, &anchor),
+        session(&h, &left),
+        session(&h, &right),
+    );
+    let token = Some("token");
+    strip(&h, &[(c, None), (l, token), (r, token)], agents());
+    strip(&h, &[(c, None), (l, None), (r, token)], agents());
+    let split = h.state().split_of(left.as_str()).unwrap().id.clone();
+    h.act(Action::Unsplit { split });
+    strip(&h, &[(c, None), (r, token), (l, token)], agents());
+    let state = h.state();
+    let order = &state.window(h.window().as_str()).unwrap().tab_ids;
+    let at = |id: &TabId| order.iter().position(|t| t == id).unwrap();
+    assert!(at(&right) < at(&left), "{order:?}");
+    assert_eq!(
+        state.group_of(left.as_str()).unwrap().tab_ids,
+        [right, left]
+    );
+}

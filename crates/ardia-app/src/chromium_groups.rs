@@ -51,12 +51,12 @@ struct Seen {
     pending: Option<Strip>,
 }
 
-#[derive(PartialEq)]
 struct Group {
     window: WindowId,
     profile: ProfileId,
     visuals: Visuals,
     members: Vec<TabId>,
+    held: Vec<TabId>,
     before: Option<TabId>,
     whole_strip: bool,
 }
@@ -66,6 +66,14 @@ impl Group {
         self.window == other.window
             && self.profile == other.profile
             && self.visuals.id == other.visuals.id
+    }
+
+    fn synced_as(&self, other: &Self) -> bool {
+        self.matches(other)
+            && self.visuals == other.visuals
+            && self.members == other.members
+            && self.before == other.before
+            && self.whole_strip == other.whole_strip
     }
 }
 
@@ -112,6 +120,7 @@ impl Strip {
                     profile: profile.clone(),
                     visuals: visuals.clone(),
                     members: Vec::new(),
+                    held: Vec::new(),
                     before,
                     whole_strip: false,
                 });
@@ -256,9 +265,9 @@ impl AppCoordinator {
             let (groups, pending) = strip.resolve(&key, &state, &sync.sessions);
             let mut previous = sync.strips.remove(&key).unwrap_or_default();
             for group in &mut previous.groups {
-                group
-                    .members
-                    .retain(|id| sync.sessions.by_left(id).is_some());
+                let sessions = &sync.sessions;
+                group.members.retain(|id| sessions.by_left(id).is_some());
+                group.held.retain(|id| sessions.by_left(id).is_some());
             }
             (groups, pending, previous.groups)
         };
@@ -270,6 +279,7 @@ impl AppCoordinator {
             let leaving: Vec<_> = old
                 .members
                 .iter()
+                .chain(&old.held)
                 .filter(|id| {
                     current.is_none_or(|g| !g.members.contains(id))
                         && current.is_none_or(|g| !split_partly_named(&state, id, &g.members))
@@ -288,8 +298,9 @@ impl AppCoordinator {
         }
         for group in &mut groups {
             let old = previous.iter().find(|g| g.matches(group));
-            if old != Some(&*group) {
-                group.members = self.apply_chromium_group(group, old);
+            match old {
+                Some(old) if old.synced_as(group) => group.held.clone_from(&old.held),
+                _ => (group.members, group.held) = self.apply_chromium_group(group, old),
             }
         }
         if pending || !groups.is_empty() {
@@ -303,7 +314,7 @@ impl AppCoordinator {
         }
     }
 
-    fn apply_chromium_group(&self, group: &Group, old: Option<&Group>) -> Vec<TabId> {
+    fn apply_chromium_group(&self, group: &Group, old: Option<&Group>) -> (Vec<TabId>, Vec<TabId>) {
         let state = self.store().snapshot();
         let visuals = &group.visuals;
         let existing = state.groups.values().find(|g| {
@@ -325,11 +336,11 @@ impl AppCoordinator {
             members.push(id.clone());
         }
         if members.is_empty() && existing.is_none() {
-            return Vec::new();
+            return Default::default();
         }
         let group_id = if let Some(existing) = existing {
             if existing.pinned {
-                return Vec::new();
+                return Default::default();
             }
             if !joining.is_empty() {
                 self.dispatch_quietly(Action::AddToGroup {
@@ -346,7 +357,7 @@ impl AppCoordinator {
                 })
                 .and_then(|out| out.group)
             else {
-                return Vec::new();
+                return Default::default();
             };
             id
         };
@@ -389,11 +400,12 @@ impl AppCoordinator {
                 });
             }
         }
-        let tracked = group
-            .members
-            .iter()
-            .chain(old.iter().flat_map(|g| &g.members));
-        in_group(&self.store().snapshot(), tracked, &group_id)
+        let after = self.store().snapshot();
+        let synced = in_group(&after, group.members.iter(), &group_id);
+        let earlier = old.iter().flat_map(|g| g.members.iter().chain(&g.held));
+        let mut held = in_group(&after, earlier, &group_id);
+        held.retain(|id| !synced.contains(id));
+        (synced, held)
     }
 }
 

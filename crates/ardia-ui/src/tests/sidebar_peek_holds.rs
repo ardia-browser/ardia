@@ -560,6 +560,103 @@ fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppCo
         "the floating sidebar closes once the pointer leaves the window"
     );
 }
+
+#[gpui::test]
+fn leaving_the_window_across_the_sidebar_outer_edge_holds_before_closing(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let page = browser.bounds(cx, "page").expect("the page").center();
+    hide_sidebar(&browser, cx);
+    move_to(&browser, cx, page);
+    move_to(&browser, cx, point(px(1.), page.y));
+    assert!(peeking(&browser));
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.peek.snap(1.0);
+            window.refresh();
+            cx.notify();
+        })
+        .expect("open");
+    browser.redraw(cx);
+
+    let outer = point(px(2.), page.y);
+    move_to(&browser, cx, outer);
+    browser.redraw(cx);
+
+    crate::sidebar::motion_clock::step_by_hand();
+    VisualTestContext::from_window(browser.handle.into(), cx).simulate_event(
+        gpui::MouseExitEvent {
+            position: outer,
+            ..Default::default()
+        },
+    );
+    let step = Duration::from_millis(100);
+    for _ in 0..4 {
+        crate::sidebar::motion_clock::advance(step);
+        cx.executor().advance_clock(step);
+        browser.redraw(cx);
+    }
+    let still_open = peeking(&browser);
+
+    move_to(&browser, cx, point(px(10.), page.y));
+    for _ in 0..12 {
+        crate::sidebar::motion_clock::advance(step);
+        cx.executor().advance_clock(step);
+        browser.redraw(cx);
+    }
+    let stayed_after_return = peeking(&browser);
+
+    VisualTestContext::from_window(browser.handle.into(), cx).simulate_event(
+        gpui::MouseExitEvent {
+            position: outer,
+            ..Default::default()
+        },
+    );
+    move_to(&browser, cx, page);
+    browser.redraw(cx);
+    let closed_on_page = !peeking(&browser);
+
+    move_to(&browser, cx, point(px(1.), page.y));
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.peek.snap(1.0);
+            window.refresh();
+            cx.notify();
+        })
+        .expect("open");
+    browser.redraw(cx);
+    VisualTestContext::from_window(browser.handle.into(), cx).simulate_event(
+        gpui::MouseExitEvent {
+            position: outer,
+            ..Default::default()
+        },
+    );
+    for _ in 0..12 {
+        crate::sidebar::motion_clock::advance(step);
+        cx.executor().advance_clock(step);
+        browser.redraw(cx);
+    }
+    let closed_after_grace = !peeking(&browser);
+    crate::sidebar::motion_clock::run_freely();
+
+    assert!(
+        still_open,
+        "exiting past the sidebar outer edge holds it open"
+    );
+    assert!(
+        stayed_after_return,
+        "returning to the sidebar cancels the outside-edge close"
+    );
+    assert!(
+        closed_on_page,
+        "re-entering the window outside the sidebar closes it immediately"
+    );
+    assert!(
+        closed_after_grace,
+        "leaving the pointer outside past the grace period closes the sidebar"
+    );
+}
 type PageSlotFrames = Vec<(ardia_state::TabId, ardia_engine::Rect)>;
 
 fn split_slots_as_the_floating_sidebar_covers_a_pane(

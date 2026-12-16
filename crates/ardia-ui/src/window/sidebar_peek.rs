@@ -47,6 +47,8 @@ impl SidebarEdge {
         let activation = cx.observe_window_activation(window, |view, window, cx| {
             if window.is_window_active() {
                 view.sidebar_edge_focus_gained(window, cx);
+            } else {
+                view.sidebar_edge_focus_lost(window, cx);
             }
         });
         SidebarEdge {
@@ -248,6 +250,19 @@ impl BrowserWindowView {
         self.apply_sidebar_edge(outcome, window, cx);
     }
 
+    pub(crate) fn sidebar_edge_exit_outside(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui.edge = false;
+        let outcome = self
+            .sidebar_edge
+            .peek
+            .strip_exit_outside(crate::sidebar::motion_clock::now());
+        self.apply_sidebar_edge(outcome, window, cx);
+    }
+
     pub(crate) fn sidebar_peek_hover(
         &mut self,
         hovered: bool,
@@ -326,6 +341,14 @@ impl BrowserWindowView {
         if self.sidebar_edge.peek.gate.focus_gained(enabled) {
             self.update_peek(window, cx);
         }
+    }
+
+    fn sidebar_edge_focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let outcome = self
+            .sidebar_edge
+            .peek
+            .window_deactivated(crate::sidebar::motion_clock::now());
+        self.apply_sidebar_edge(outcome, window, cx);
     }
 
     fn apply_sidebar_edge(
@@ -472,12 +495,17 @@ impl BrowserWindowView {
             == ardia_state::shortcuts::Platform::Linux
             && layout.frame.inset < pointer.band
             && self.sidebar_edge_enabled();
+        let view = cx.entity().downgrade();
         Some(edge_watch(
             &self.emit,
             pointer,
             self.sidebar_edge.peek.strip_over,
             !self.sidebar_edge.peek.arm.armed,
+            self.sidebar_edge.peek.holding_outside_edge(),
             cover_page,
+            move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.sidebar_edge_exit_outside(window, cx));
+            },
         ))
     }
 

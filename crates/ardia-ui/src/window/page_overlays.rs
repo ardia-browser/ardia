@@ -1618,7 +1618,7 @@ fn loading_glow(c: &Chrome, page: Rect, frame: LoadFrame) -> AnyElement {
         .and_then(|tab| {
             ardia_state::adaptive_dark::page_tint(c.state, tab, c.look.app_dark(c.state))
         })
-        .map_or(c.p.card, crate::primitives::theme_bridge::hsla);
+        .map(crate::primitives::theme_bridge::hsla);
     div()
         .id("loading-glow")
         .a11y(Role::ProgressIndicator, "Loading page")
@@ -1630,7 +1630,10 @@ fn loading_glow(c: &Chrome, page: Rect, frame: LoadFrame) -> AnyElement {
         .h(px(height))
         .child(edge_layers(
             frame,
-            crate::content::toolbar::field_load_color_on(c, page_ground),
+            crate::content::load_color::legible_on_known(
+                crate::content::toolbar::field_load_color(c),
+                page_ground,
+            ),
             width,
             height,
             &centred_fade(LOADING_GLOW_EDGE_SHARE),

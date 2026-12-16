@@ -32,6 +32,10 @@ pub fn legible_on(color: Hsla, backdrop: Hsla) -> Hsla {
     lifted
 }
 
+pub fn legible_on_known(color: Hsla, backdrop: Option<Hsla>) -> Hsla {
+    backdrop.map_or(color, |backdrop| legible_on(color, backdrop))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,6 +87,15 @@ mod tests {
         assert!(glow_contrast(lifted, mid) > glow_contrast(plum, mid));
         let dark_ink = Hsla { l: 0.0, ..plum };
         assert!(glow_contrast(lifted, mid) >= glow_contrast(dark_ink, mid));
+    }
+
+    #[test]
+    fn an_unknown_ground_keeps_the_profile_colour_and_a_known_dark_one_lifts_it() {
+        let plum = swatch(ardia_theme::ProfileColor::Plum);
+        assert_eq!(legible_on_known(plum, None), plum);
+        let dark = ground(0x121212);
+        assert_eq!(legible_on_known(plum, Some(dark)), legible_on(plum, dark));
+        assert!(legible_on_known(plum, Some(dark)).l > plum.l);
     }
 
     #[test]

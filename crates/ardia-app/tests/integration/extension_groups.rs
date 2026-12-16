@@ -1,9 +1,16 @@
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ardia_app::CoordinatorConfig;
 use ardia_app::control_scope::ControlScope;
-use ardia_engine::{BrowserEngine, abi::decode_service_event, mock::MockCall};
+use ardia_engine::{
+    BrowserEngine, EngineError, MockBrowserEngine, abi::decode_service_event, mock::MockCall,
+};
 use ardia_state::{Action, TabId};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-use crate::common::Harness;
+use crate::common::{Harness, fresh_store};
 
 fn strip(h: &Harness, tabs: &[(i32, Option<&str>)], groups: Value) {
     let tabs: Vec<_> = tabs
@@ -234,4 +241,113 @@ fn extension_groups_reuse_restored_tokens_and_keep_unrelated_tabs_in_place() {
     assert_eq!(state.groups.len(), 1);
     assert_eq!(state.groups[&restored].name, "Agents");
     assert_eq!(state.window(h.window().as_str()).unwrap().tab_ids, order);
+}
+
+fn watch_calls(h: &Harness) -> usize {
+    h.engine
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, MockCall::Service { name, .. } if name == "ac_tabs_watch"))
+        .count()
+}
+
+#[test]
+fn a_failed_strip_watch_retries_until_the_engine_answers_but_never_for_a_missing_service() {
+    let _scope = ControlScope::isolated();
+    let now = Arc::new(Mutex::new(Instant::now()));
+    let failures = Arc::new(Mutex::new(2_usize));
+    let reading = Arc::clone(&now);
+    let left = Arc::clone(&failures);
+    let h = Harness::prepared(
+        fresh_store("retry"),
+        MockBrowserEngine::started(),
+        CoordinatorConfig::default(),
+        move |h| {
+            h.app.set_clock(move || *reading.lock());
+            h.engine.set_service_handler("ac_tabs_watch", move |_, _| {
+                let mut left = left.lock();
+                if *left == 0 {
+                    return Ok(json!({}));
+                }
+                *left -= 1;
+                Err(EngineError::Failed("busy".into()))
+            });
+        },
+    );
+    let advance = |by: Duration| {
+        *now.lock() += by;
+        let reading = Arc::clone(&now);
+        h.app.set_clock(move || *reading.lock());
+        h.pump();
+    };
+    assert_eq!(watch_calls(&h), 1);
+    advance(Duration::from_secs(1));
+    assert_eq!(watch_calls(&h), 2);
+    advance(Duration::from_secs(4));
+    assert_eq!(watch_calls(&h), 3);
+    assert_eq!(*failures.lock(), 0);
+    advance(Duration::from_secs(60));
+    assert_eq!(watch_calls(&h), 3);
+
+    let missing = Harness::new("missing");
+    let held = Arc::new(Mutex::new(Instant::now()));
+    let reading = Arc::clone(&held);
+    missing.app.set_clock(move || *reading.lock());
+    assert_eq!(watch_calls(&missing), 1);
+    *held.lock() += Duration::from_secs(60);
+    let reading = Arc::clone(&held);
+    missing.app.set_clock(move || *reading.lock());
+    missing.pump();
+    assert_eq!(watch_calls(&missing), 1);
+}
+
+#[test]
+fn a_tab_held_by_a_local_group_joins_the_extension_group_once_it_leaves() {
+    let _scope = ControlScope::isolated();
+    let h = Harness::new("held");
+    let one = h.open_active("https://one.example/");
+    let two = h.open_active("https://two.example/");
+    let a = session(&h, &one);
+    let b = session(&h, &two);
+    let local = h
+        .act(Action::CreateGroup {
+            tabs: vec![one.clone()],
+            name: "Mine".into(),
+        })
+        .group
+        .unwrap();
+    let both = [(a, Some("token")), (b, Some("token"))];
+    strip(&h, &both, agents());
+    assert_eq!(h.state().group_of(one.as_str()).unwrap().id, local);
+    let mirrored = h.state().group_of(two.as_str()).unwrap().id.clone();
+    assert_ne!(mirrored, local);
+    h.act(Action::RemoveFromGroups {
+        tabs: vec![one.clone()],
+    });
+    strip(&h, &both, agents());
+    assert_eq!(h.state().group_of(one.as_str()).unwrap().id, mirrored);
+}
+
+#[test]
+fn extension_groups_move_split_panes_only_when_the_strip_names_every_pane() {
+    let _scope = ControlScope::isolated();
+    let h = Harness::new("split");
+    let left = h.open_active("https://left.example/");
+    let right = h.open_active("https://right.example/");
+    h.act(Action::SplitTabs {
+        tabs: vec![left.clone(), right.clone()],
+        orientation: ardia_state::model::Orientation::Horizontal,
+    });
+    let l = session(&h, &left);
+    let r = session(&h, &right);
+    strip(&h, &[(l, Some("token")), (r, None)], agents());
+    assert!(h.state().groups.is_empty());
+    strip(&h, &[(l, Some("token")), (r, Some("token"))], agents());
+    let group = h.state().group_of(left.as_str()).unwrap().id.clone();
+    assert_eq!(h.state().group_of(right.as_str()).unwrap().id, group);
+    strip(&h, &[(l, None), (r, Some("token"))], agents());
+    assert_eq!(h.state().group_of(left.as_str()).unwrap().id, group);
+    assert_eq!(h.state().group_of(right.as_str()).unwrap().id, group);
+    strip(&h, &[(l, None), (r, None)], json!([]));
+    assert!(h.state().groups.is_empty());
 }

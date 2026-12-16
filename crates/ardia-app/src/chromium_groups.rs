@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
-use ardia_engine::{EngineTabId, ServiceEvent, TabInfo};
+use ardia_engine::{EngineError, EngineTabId, ServiceEvent, TabInfo};
 use ardia_state::groups::GroupColor;
-use ardia_state::{Action, BrowserState, GroupPatch, ProfileId, TabId, WindowId};
+use ardia_state::{Action, BrowserState, GroupId, GroupPatch, ProfileId, TabId, WindowId};
 use serde::Deserialize;
 
 use crate::coordinator::AppCoordinator;
@@ -129,22 +130,48 @@ impl Strip {
 
 impl AppCoordinator {
     pub(crate) fn watch_chromium_groups(&self, profile: &ProfileId) {
+        self.start_chromium_group_watch(profile.clone(), 0);
+    }
+
+    fn start_chromium_group_watch(&self, profile: ProfileId, attempt: usize) {
         if profile.is_incognito() || self.bridge.lock().chromium_groups.watching {
             return;
         }
-        let Some(path) = self.service_profile_dir(profile) else {
-            return;
-        };
         let Some(engine) = self.engine() else { return };
-        self.bridge.lock().chromium_groups.watching = true;
-        let reply = engine.call_service("ac_tabs_watch", &path, "{}");
+        let path = self.service_profile_dir(&profile);
+        let reply = match path {
+            Some(path) => {
+                if std::mem::replace(&mut self.bridge.lock().chromium_groups.watching, true) {
+                    return;
+                }
+                Some(engine.call_service("ac_tabs_watch", &path, "{}"))
+            }
+            None => None,
+        };
         let weak = self.weak();
+        let clock = self.clock();
         self.spawn(async move {
-            if let Err(problem) = reply.await {
+            if let Some(reply) = reply {
+                let problem = match reply.await {
+                    Ok(_) => return,
+                    Err(problem) => problem,
+                };
                 if let Some(app) = weak.upgrade() {
                     app.bridge.lock().chromium_groups.watching = false;
                 }
                 log::debug!("couldn't watch Chromium tab groups: {problem}");
+                if engine_lacks_service(&problem) {
+                    return;
+                }
+            }
+            let Some(&delay) = WATCH_RETRIES.get(attempt) else {
+                return;
+            };
+            if clock.sleep("chromium-group-watch", delay).await.is_err() {
+                return;
+            }
+            if let Some(app) = weak.upgrade() {
+                app.start_chromium_group_watch(profile, attempt + 1);
             }
         });
     }
@@ -223,7 +250,7 @@ impl AppCoordinator {
 
     fn apply_strip(&self, key: StripKey, strip: Strip) {
         let state = self.store().snapshot();
-        let (groups, pending, previous) = {
+        let (mut groups, pending, previous) = {
             let mut bridge = self.bridge.lock();
             let sync = &mut bridge.chromium_groups;
             let (groups, pending) = strip.resolve(&key, &state, &sync.sessions);
@@ -245,6 +272,7 @@ impl AppCoordinator {
                 .iter()
                 .filter(|id| {
                     current.is_none_or(|g| !g.members.contains(id))
+                        && current.is_none_or(|g| !split_partly_named(&state, id, &g.members))
                         && state.group_of(id.as_str()).is_some_and(|g| {
                             g.window_id == old.window
                                 && g.profile_id == old.profile
@@ -258,10 +286,10 @@ impl AppCoordinator {
                 self.dispatch_quietly(Action::RemoveFromGroups { tabs: leaving });
             }
         }
-        for group in &groups {
+        for group in &mut groups {
             let old = previous.iter().find(|g| g.matches(group));
-            if old != Some(group) {
-                self.apply_chromium_group(group, old);
+            if old != Some(&*group) {
+                group.members = self.apply_chromium_group(group, old);
             }
         }
         if pending || !groups.is_empty() {
@@ -275,7 +303,7 @@ impl AppCoordinator {
         }
     }
 
-    fn apply_chromium_group(&self, group: &Group, old: Option<&Group>) {
+    fn apply_chromium_group(&self, group: &Group, old: Option<&Group>) -> Vec<TabId> {
         let state = self.store().snapshot();
         let visuals = &group.visuals;
         let existing = state.groups.values().find(|g| {
@@ -286,6 +314,9 @@ impl AppCoordinator {
         let mut members = Vec::with_capacity(group.members.len());
         let mut joining = Vec::new();
         for id in &group.members {
+            if !split_named(&state, id, &group.members) {
+                continue;
+            }
             match state.group_of(id.as_str()) {
                 Some(g) if existing.is_none_or(|e| e.id != g.id) => continue,
                 None if existing.is_some() => joining.push(id.clone()),
@@ -294,11 +325,11 @@ impl AppCoordinator {
             members.push(id.clone());
         }
         if members.is_empty() {
-            return;
+            return existing.map_or_else(Vec::new, |g| in_group(&state, &group.members, &g.id));
         }
-        let id = if let Some(existing) = existing {
+        let group_id = if let Some(existing) = existing {
             if existing.pinned {
-                return;
+                return Vec::new();
             }
             if !joining.is_empty() {
                 self.dispatch_quietly(Action::AddToGroup {
@@ -315,14 +346,14 @@ impl AppCoordinator {
                 })
                 .and_then(|out| out.group)
             else {
-                return;
+                return Vec::new();
             };
             id
         };
         let last = old.filter(|_| existing.is_some()).map(|g| &g.visuals);
         if last != Some(visuals) {
             self.dispatch_quietly(Action::UpdateGroup {
-                group: id,
+                group: group_id.clone(),
                 patch: GroupPatch {
                     chromium_group_id: existing.is_none().then(|| visuals.id.clone()),
                     name: last
@@ -350,16 +381,50 @@ impl AppCoordinator {
             } else {
                 group.before.as_ref()
             };
-            if in_position(&window.tab_ids, &members, before) {
-                return;
+            if !in_position(&window.tab_ids, &members, before) {
+                self.dispatch_quietly(Action::MoveTabs {
+                    tabs: members,
+                    window: group.window.clone(),
+                    before: before.cloned(),
+                });
             }
-            self.dispatch_quietly(Action::MoveTabs {
-                tabs: members,
-                window: group.window.clone(),
-                before: before.cloned(),
-            });
         }
+        in_group(&self.store().snapshot(), &group.members, &group_id)
     }
+}
+
+const WATCH_RETRIES: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(4),
+    Duration::from_secs(16),
+];
+
+fn engine_lacks_service(problem: &EngineError) -> bool {
+    match problem {
+        EngineError::MissingService(_) => true,
+        EngineError::Service { message, .. } => message == "unknown engine service",
+        _ => false,
+    }
+}
+
+fn in_group(state: &BrowserState, named: &[TabId], group: &GroupId) -> Vec<TabId> {
+    named
+        .iter()
+        .filter(|id| state.group_of(id.as_str()).is_some_and(|g| &g.id == group))
+        .cloned()
+        .collect()
+}
+
+fn split_named(state: &BrowserState, tab: &TabId, named: &[TabId]) -> bool {
+    state
+        .split_of(tab.as_str())
+        .is_none_or(|split| split.tab_ids().iter().all(|pane| named.contains(pane)))
+}
+
+fn split_partly_named(state: &BrowserState, tab: &TabId, named: &[TabId]) -> bool {
+    state
+        .split_of(tab.as_str())
+        .is_some_and(|split| split.tab_ids().iter().any(|pane| named.contains(pane)))
 }
 
 fn in_position(order: &[TabId], members: &[TabId], before: Option<&TabId>) -> bool {

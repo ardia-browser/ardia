@@ -66,7 +66,10 @@ impl SettingsWindowView {
     }
 
     pub(super) fn search_field(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let p = self.look.p;
+        let mut p = self.look.p;
+        if self.look.glass {
+            p.field = p.url_pill;
+        }
         let hint =
             (self.query.is_empty() && self.can_focus_search_with_slash(window, cx)).then(|| {
                 crate::primitives::controls::PushButton::press_target(
@@ -80,6 +83,7 @@ impl SettingsWindowView {
                 .debug_selector(|| "settings-search-hint".into())
                 .flex_none()
                 .size(px(space::XXL))
+                .mr(px(space::XS - space::ML))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -94,13 +98,10 @@ impl SettingsWindowView {
                         .text_color(p.text.opacity(if p.dark { 0.76 } else { 0.58 })),
                 )
             });
-        let icon_inset = (PANE_TILE - space::L) / 2.;
-        let column = spacing(space::M) + icon_inset;
+        let label_start = spacing(space::M) * 2. + PANE_TILE;
+        let icon_end = border::FIELD + space::ML + space::L;
         let field = search_field_box(&self.search, &p)
-            .pl(px(column - border::FIELD))
-            .gap(px(column))
-            .pr(px(space::XS))
-            .when(self.look.glass, |field| field.bg(p.url_pill))
+            .gap(px(label_start - icon_end))
             .id("settings-search")
             .occlude()
             .debug_selector(|| "settings-search".into())

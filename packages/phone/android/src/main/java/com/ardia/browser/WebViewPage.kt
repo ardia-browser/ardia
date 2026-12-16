@@ -181,6 +181,7 @@ internal class WebViewPage(
     private var touchReleasedAt = Long.MIN_VALUE
     private var lastScrolledAt = 0L
     private var bottomCheckPending = false
+    private var footerClearanceDp = 0f
     private val mutableScrollRevision = MutableStateFlow(0L)
     override val scrollRevision: StateFlow<Long> = mutableScrollRevision
     private var toneCopies = 0
@@ -1474,11 +1475,17 @@ internal class WebViewPage(
         mainHandler.removeCallbacks(clearHistoryNavigationRunnable)
     }
 
+    override fun setFooterClearance(dp: Float) {
+        if (footerClearanceDp == dp) return
+        footerClearanceDp = dp
+        if (ErrorPages.takesFromPage(failedUrl)) webView?.let(::readPageLook)
+    }
+
     private fun readPageLook(web: WebView) {
         val url = web.url ?: return
         if (!BrowserUrl.isWeb(url)) return
         val generation = mutableState.value.navigationGeneration
-        web.evaluateJavascript(engine.scripts.pageLook) { raw ->
+        web.evaluateJavascript("${engine.scripts.pageLook}($footerClearanceDp)") { raw ->
             if (web !== webView || web.url != url || mutableState.value.navigationGeneration != generation) return@evaluateJavascript
             val look = PageScripts.decodeEvaluationResult(raw)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@evaluateJavascript
             fun text(key: String): String? = if (look.isNull(key)) null else look.optString(key).ifEmpty { null }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -230,6 +229,15 @@ private fun BrowsingScaffold(
     var lastTrayColor by remember { mutableStateOf(trayColor) }
     if (docked) lastTrayColor = trayColor
     val background = (if (docked) trayColor else lastTrayColor) ?: trayScheme.surface
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    val navigation = WindowInsets.navigationBars
+    val navigationBottom by remember(density, ime, navigation) {
+        derivedStateOf { if (ime.getBottom(density) > 0) 0 else navigation.getBottom(density) }
+    }
+    val expandedHeight = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, Surface.Browsing, false)
+    val clearance = expandedHeight.value + navigationBottom / density.density
+    LaunchedEffect(page, clearance) { page?.setFooterClearance(clearance) }
     val dockProgress by animateFloatAsState(
         targetValue = if (docked) 1f else 0f,
         animationSpec = when {
@@ -243,7 +251,7 @@ private fun BrowsingScaffold(
         modifier = Modifier
             .fillMaxSize()
             .then(if (docked) Modifier.background(background) else Modifier)
-            .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars))
+            .windowInsetsPadding(ime)
             .onSizeChanged { pager.width = it.width.toFloat() },
         content = {
             Box(Modifier.fillMaxSize()) { content() }

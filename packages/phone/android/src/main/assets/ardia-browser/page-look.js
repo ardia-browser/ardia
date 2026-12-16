@@ -1,4 +1,4 @@
-(() => {
+((clearanceDp) => {
   const links = [...document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"], link[rel="shortcut icon"]')];
   const scored = links.filter(l => l.href).map(l => {
     const rel = (l.getAttribute('rel') || '').toLowerCase();
@@ -190,14 +190,14 @@
     window.removeEventListener('scroll', padStyle.ardiaMatchFooter);
     window.removeEventListener('resize', padStyle.ardiaMatchFooter);
   }
-  if (!bottomBar && !viewportLocked && body) {
+  if (clearanceDp > 0 && !bottomBar && !viewportLocked && body) {
     const existing = parseFloat(getComputedStyle(body).paddingBottom || '0') || 0;
     const base = Number(body.dataset.ardiaBasePad ?? existing);
     body.dataset.ardiaBasePad = String(base);
     const scale = window.visualViewport?.scale;
-    const clearance = Math.round(96 / (scale > 0 && scale < 1 ? scale : 1));
+    const clearance = Math.ceil(clearanceDp / (scale > 0 && scale < 1 ? scale : 1));
     const total = Math.round(base + clearance);
-    const rule = `body{height:auto !important;min-height:100% !important;padding-bottom:${total}px !important;}`;
+    const rule = `body{padding-bottom:${total}px !important;}`;
     if (!padStyle) {
       padStyle = document.createElement('style');
       padStyle.id = padId;
@@ -243,4 +243,4 @@
     if (body) delete body.dataset.ardiaBasePad;
   }
   return JSON.stringify({ icon: scored.length ? scored[0].href : null, theme: meta ? resolve(meta.getAttribute('content')) : null, background, content, bottomBar, bottomBarColor });
-})()
+})

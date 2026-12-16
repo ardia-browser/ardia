@@ -4,9 +4,11 @@ import { getEventListeners } from "node:events";
 import test from "node:test";
 import vm from "node:vm";
 
-const script = readFileSync(new URL("../../../packages/phone/android/src/main/assets/ardia-browser/page-look.js", import.meta.url), "utf8");
+const pageLook = readFileSync(new URL("../../../packages/phone/android/src/main/assets/ardia-browser/page-look.js", import.meta.url), "utf8");
+const withClearance = dp => `${pageLook}(${dp})`;
+const script = withClearance(92);
 
-test("end clearance follows the full-width footer without accumulating padding or listeners", () => {
+test("changing native clearance preserves body sizing without accumulating padding or footer listeners", () => {
   const root = { clientWidth: 400, scrollHeight: 1800, scrollTop: 0 };
   const body = {
     innerText: "Results",
@@ -25,24 +27,25 @@ test("end clearance follows the full-width footer without accumulating padding o
     querySelectorAll: () => [],
     getElementById: () => style,
     createElement: () => ({ isConnected: true, remove: () => { style = null; } }),
-    elementsFromPoint: (_, y) => y === 698 ? [footer, body] : [body],
+    elementsFromPoint: (_, y) => y === 636 ? [footer, body] : [body],
   };
   const window = {
     innerWidth: 400, innerHeight: 800,
     addEventListener: listeners.addEventListener.bind(listeners),
     removeEventListener: listeners.removeEventListener.bind(listeners),
   };
-  const inspect = () => vm.runInNewContext(script, { window, document, getComputedStyle: node => node });
-  inspect();
-  inspect();
+  const inspect = clearance => vm.runInNewContext(withClearance(clearance), { window, document, getComputedStyle: node => node });
+  inspect(92);
+  assert.equal(style.textContent, "body{padding-bottom:96px !important;}");
+  inspect(158);
   assert.equal(getEventListeners(listeners, "scroll").length, 1);
-  assert.match(style.textContent, /padding-bottom:100px/);
+  assert.match(style.textContent, /padding-bottom:162px/);
   assert.doesNotMatch(style.textContent, /box-shadow/);
   root.scrollTop = 1000;
   listeners.dispatchEvent(new Event("scroll"));
-  assert.match(style.textContent, /inset 0 -96px 0 rgb\(20, 22, 25\)/);
+  assert.match(style.textContent, /inset 0 -158px 0 rgb\(20, 22, 25\)/);
   root.scrollHeight = 800;
-  inspect();
+  inspect(158);
   assert.equal(getEventListeners(listeners, "scroll").length, 0);
   assert.equal(getEventListeners(listeners, "resize").length, 0);
   assert.equal(style, null);
@@ -205,7 +208,7 @@ test("watcher rechecks on page growth and resize, and clearance scales for deskt
   scheduled();
   assert.equal(messages.pop(), "bottomControlsChanged");
   inspect();
-  assert.equal(style.textContent, "body{height:auto !important;min-height:100% !important;padding-bottom:240px !important;}");
+  assert.equal(style.textContent, "body{padding-bottom:230px !important;}");
   docEl.scrollHeight = 800;
   window.dispatchEvent(new Event("resize"));
   scheduled();

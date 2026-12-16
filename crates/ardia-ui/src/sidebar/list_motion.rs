@@ -415,6 +415,27 @@ pub fn row_rect(window: &str, tab: &TabId) -> Option<(f32, f32, f32)> {
     })
 }
 
+pub(super) fn row_at(
+    window: &str,
+    pointer: Point<Pixels>,
+    height: Pixels,
+    accepts: impl Fn(&TabId) -> bool,
+) -> Option<(TabId, Bounds<Pixels>)> {
+    let current = pass(window);
+    PLACES.with(|places| {
+        places.borrow().iter().find_map(|((key, tab), place)| {
+            if key != window || place.pass == 0 || place.pass != current {
+                return None;
+            }
+            let row = Bounds::new(
+                point(Pixels::from(place.left), Pixels::from(place.drawn_top())),
+                gpui::size(Pixels::from(place.width), height),
+            );
+            (row.contains(&pointer) && accepts(tab)).then(|| (tab.clone(), row))
+        })
+    })
+}
+
 pub fn row_origin_since(window: &str, tab: &TabId, pass: u64) -> Option<Point<f32>> {
     PLACES.with(|places| {
         let places = places.borrow();

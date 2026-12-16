@@ -3,8 +3,10 @@ use ardia_theme::tokens::SHADE;
 mod drag_snapshot;
 mod insets;
 mod slots;
+mod tab_drop;
 use drag_snapshot::DragGeometry;
 use slots::{strip_body, tab_chip_tucked};
+use tab_drop::{compact_tab_drop_preview, strip_tab_drop_preview};
 
 pub use insets::{full_screen_menu_right, strip_left, strip_right};
 
@@ -38,6 +40,7 @@ use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{space, type_size};
 use crate::sidebar::pinned_grid::click;
 use crate::sidebar::row_look;
+use crate::sidebar::strip_drag;
 use crate::sidebar::strip_layout::*;
 use crate::sidebar::tab_row::{drag_payload, plain_press, row_id, tab_press_target};
 use crate::window::chrome::{Chrome, TabDrag, TabDragGhost, tab_title};
@@ -809,7 +812,8 @@ fn local_commit(
     cx: &mut gpui::App,
 ) -> bool {
     let now = crate::sidebar::motion_clock::now();
-    let Some(drop) = crate::sidebar::strip_drag::take_local_drop(window_id, now) else {
+    let pointer = crate::scale::logical_point(window.mouse_position());
+    let Some(drop) = strip_drag::take_local_drop(window_id, now, Some(pointer)) else {
         return false;
     };
     let in_multi_split = drop.from_split.len() > 1;
@@ -883,16 +887,32 @@ fn local_commit(
             if !tabs.contains(&drop.tab) {
                 tabs.push(drop.tab.clone());
             }
-            emit.send(
+            let before = if drop.spatial {
+                drop.slots
+                    .iter()
+                    .skip_while(|slot| !slot.tabs.contains(&target))
+                    .skip(1)
+                    .flat_map(|slot| &slot.tabs)
+                    .find(|tab| *tab != &drop.tab)
+                    .cloned()
+            } else {
+                Some(target)
+            };
+            let place = if drop.spatial {
+                Msg::Store(Action::MoveTabs {
+                    tabs: vec![drop.tab],
+                    window: window_id.clone(),
+                    before,
+                })
+            } else {
                 Msg::DropTab {
                     tab: drop.tab,
-                    before: Some(target),
+                    before,
                     group: None,
                     pin: Some(false),
-                },
-                window,
-                cx,
-            );
+                }
+            };
+            emit.send(place, window, cx);
             emit.send(
                 Msg::Store(Action::CreateGroup {
                     tabs,
@@ -1577,6 +1597,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let now = crate::sidebar::motion_clock::now();
     let split_look = crate::sidebar::strip_drag::split_preview(&c.window.id, &tab.id, width, now);
     let group_hold = crate::sidebar::strip_drag::group_preview(&c.window.id, &tab.id, now);
+    let inline = strip_drag::inline_tab_drop(&c.window.id, &tab.id);
     let drag_icon = if tab
         .pin
         .as_ref()
@@ -1590,7 +1611,8 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let row = press_handlers_in(c, tab, row, None, payload)
         .when_some(split_look.as_ref(), |this, look| {
             this.opacity(1.0 - look.shown)
-        });
+        })
+        .when(inline.is_some(), |this| this.opacity(0.0));
     let paint_active = active
         && !crate::sidebar::active_indicator::strip_gliding_to(c.window.id.as_str(), &tab.id);
     chip_shell(row_id("strip", tab.id.as_str()), width)
@@ -1607,6 +1629,14 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
         })
         .when_some(group_hold, |this, (shown, _)| {
             this.child(strip_group_drop_ring(c, shown))
+        })
+        .when_some(inline.as_ref(), |this, drop| {
+            this.child(
+                strip_tab_drop_preview(c, tab, width, drop, active)
+                    .absolute()
+                    .left_0()
+                    .top(px(ITEM_TOP)),
+            )
         })
         .into_any_element()
 }
@@ -2758,7 +2788,8 @@ impl Render for DockGhost {
         window: &mut gpui::Window,
         _: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
-        let hidden = crate::sidebar::dock_drag::ghost_hidden(&self.window);
+        let hidden = crate::sidebar::dock_drag::ghost_hidden(&self.window)
+            || strip_drag::tab_drop_preview(&self.window_id).is_some();
         if crate::sidebar::dock_drag::active(&self.window) {
             window.request_animation_frame();
         }
@@ -3603,6 +3634,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let drag_geometry = DragGeometry {
         origin_x: frame.origin + left + dock_span(dock) - scrolled,
         strip_bottom,
+        viewport: (frame.origin + left, frame.origin + left + page_width),
         reduced_motion: still,
         default_width: layout.widths.chip,
     };
@@ -4235,6 +4267,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                     .opacity(glow),
             )
         })
+        .children(compact_tab_drop_preview(c))
         .into_any_element()
 }
 

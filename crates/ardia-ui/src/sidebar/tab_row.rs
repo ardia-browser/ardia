@@ -28,7 +28,7 @@ use crate::primitives::tokens::space;
 use crate::primitives::unread::unread_count;
 use crate::sidebar::away_title;
 use crate::sidebar::drag::{self, DragKind, DropContext, DropSpot, Ghost, RowTarget};
-use crate::sidebar::drag_motion;
+use crate::sidebar::drag_motion::{self, Slide, TabDropZone, TabDropZones};
 use crate::sidebar::hover_card;
 use crate::sidebar::list_motion;
 use crate::sidebar::row_look::{self, RowFill};
@@ -1046,6 +1046,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     let marks = row_look::shown_marks(c.state, tab, active, hovered);
     let lift = row_look::favicon_lift(c.look, &favicon);
     let drops = DropContext::new(c);
+    let tab_drop = drag::tab_drop_zone(c, &tab.id);
     let split_half = drag::split_half(c, &tab.id);
     let row = div()
         .id(row_id("tab", tab.id.as_str()))
@@ -1105,7 +1106,8 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     } else {
         Vec::new()
     };
-    let row = paint_row(row, fill, glow, !renaming, Some(hovered))
+    let split_drop = matches!(tab_drop, Some((TabDropZone::Split(_), _, _)));
+    let row = paint_row(row, fill, glow, !renaming, Some(hovered || split_drop))
         .when_some(container, |this, mark| {
             this.child(
                 row_look::container_wash(mark, row_look::chrome_radius()).debug_selector({
@@ -1133,33 +1135,152 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         row.child(group_drop_ring(c, shown))
             .when(moving, |d| d.child(frame_pump()))
     });
-    let row = hover_card::attach(row, c, tab).map(|this| match split_half {
-        None => this
-            .child(icon_slot(c, tab, active, &favicon, marks, lift))
-            .children(pip_button(c, tab))
-            .children(speaker(c, tab))
-            .child(title_element_with(c, tab, active, title.clone(), marks))
-            .child(close_slot(c, tab, active, renaming, hovered)),
-        Some(look) => this
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(TITLE_GAP))
-                    .opacity(1.0 - look.shown)
-                    .child(icon_slot(c, tab, active, &favicon, marks, lift))
-                    .children(pip_button(c, tab))
-                    .children(speaker(c, tab))
-                    .child(title_element_with(c, tab, active, title, marks))
-                    .child(close_slot(c, tab, active, renaming, hovered)),
-            )
-            .child(split_preview(c, tab, look, active))
-            .when(look.moving, |d| d.child(frame_pump())),
+    let row = hover_card::attach(row, c, tab).map(|this| {
+        if let Some((TabDropZone::Split(half), zones, slide)) = tab_drop {
+            let dragged = drag::live_drag(c.window.id.as_str());
+            return this
+                .child(tab_drop_folder(c, tab, false))
+                .child(tab_drop_split(
+                    c,
+                    tab,
+                    dragged.as_ref(),
+                    Some(half),
+                    zones,
+                    sidebar::row_height(),
+                    slide,
+                ));
+        }
+        match split_half {
+            None => this
+                .child(if tab_drop.is_some() {
+                    tab_drop_folder(c, tab, true)
+                } else {
+                    icon_slot(c, tab, active, &favicon, marks, lift)
+                })
+                .children(pip_button(c, tab))
+                .children(speaker(c, tab))
+                .child(title_element_with(c, tab, active, title.clone(), marks))
+                .child(close_slot(c, tab, active, renaming, hovered)),
+            Some(look) => this
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(TITLE_GAP))
+                        .opacity(1.0 - look.shown)
+                        .child(icon_slot(c, tab, active, &favicon, marks, lift))
+                        .children(pip_button(c, tab))
+                        .children(speaker(c, tab))
+                        .child(title_element_with(c, tab, active, title, marks))
+                        .child(close_slot(c, tab, active, renaming, hovered)),
+                )
+                .child(split_preview(c, tab, look, active))
+                .when(look.moving, |d| d.child(frame_pump())),
+        }
     });
     row_wrapper(c, tab, row.into_any_element())
+}
+
+pub(super) fn tab_drop_split(
+    c: &Chrome,
+    target: &Tab,
+    dragged: Option<&TabId>,
+    half: Option<drag::SplitHalf>,
+    zones: TabDropZones,
+    height: f32,
+    slide: Option<Slide>,
+) -> AnyElement {
+    let dragged = dragged
+        .and_then(|id| c.state.tab(id.as_str()))
+        .map(Arc::as_ref);
+    let tones = drag::split_pane_tones(c, c.is_active(&target.id));
+    let now = motion_clock::now();
+    let slide = slide.filter(|_| !motion_clock::still());
+    let to_left = slide.map_or_else(
+        || {
+            if half == Some(drag::SplitHalf::Left) {
+                1.0
+            } else {
+                0.0
+            }
+        },
+        |slide| slide.value(now),
+    );
+    let left = zones.bounds(TabDropZone::Split(drag::SplitHalf::Left));
+    let right = zones.bounds(TabDropZone::Split(drag::SplitHalf::Right));
+    let gap = px(PANE_GAP);
+    let place = |at: f32, pane: gpui::Div| {
+        pane.absolute()
+            .left(left.left() + (right.left() - left.left()) * at + gap / 2.0)
+            .top(px(PANE_INSET))
+            .w((left.size.width - gap).max(Pixels::ZERO))
+            .flex_none()
+    };
+    let backdrop = |side, at| {
+        let (fill, selector) = if half == Some(side) {
+            (
+                tones.hover,
+                match side {
+                    drag::SplitHalf::Left => "tab-drop-split-left",
+                    drag::SplitHalf::Right => "tab-drop-split-right",
+                },
+            )
+        } else {
+            (tones.rest, "tab-drop-split-rest")
+        };
+        place(
+            at,
+            split_preview_shell(height)
+                .bg(fill)
+                .debug_selector(move || selector.into()),
+        )
+    };
+    div()
+        .absolute()
+        .inset_0()
+        .child(backdrop(drag::SplitHalf::Left, 0.0))
+        .child(backdrop(drag::SplitHalf::Right, 1.0))
+        .child(place(
+            to_left,
+            split_preview_pane(c, Some(target), c.p.text_tab, height)
+                .debug_selector(|| "tab-drop-split-target".into()),
+        ))
+        .child(place(
+            1.0 - to_left,
+            split_preview_pane(c, dragged, c.p.text_tab, height)
+                .debug_selector(|| "tab-drop-split-dragged".into()),
+        ))
+        .when(slide.is_some_and(|slide| slide.moving(now)), |d| {
+            d.child(frame_pump())
+        })
+        .into_any_element()
+}
+
+pub(super) fn tab_drop_folder(c: &Chrome, tab: &Tab, open: bool) -> AnyElement {
+    div()
+        .debug_selector(move || {
+            if open {
+                "tab-drop-folder-open".into()
+            } else {
+                "tab-drop-folder-closed".into()
+            }
+        })
+        .size(px(row_look::icon_size(c)))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(super::group_list::sidebar_folder(
+            row_id("tab-drop-folder", tab.id.as_str()),
+            c.look,
+            c.state.settings.folder_style,
+            None,
+            open,
+        ))
+        .into_any_element()
 }
 
 pub const PANE_INSET: f32 = ardia_theme::tokens::space::XS;
@@ -1209,53 +1330,42 @@ pub fn group_drop_ring(c: &Chrome, shown: f32) -> AnyElement {
         .into_any_element()
 }
 
-pub fn split_preview(c: &Chrome, tab: &Tab, look: drag::PreviewLook, active: bool) -> AnyElement {
-    let half = look.half;
-    let (rest, empty) = drag::active_pane_tones(c);
+fn split_preview_shell(row_height: f32) -> gpui::Div {
     let corner = (row_look::chrome_radius() - PANE_INSET).max(0.0);
-    let height = sidebar::row_height() - PANE_INSET * 2.0;
-    let pane = div()
-        .flex_1()
-        .min_w_0()
-        .h(px(height))
-        .rounded(px(corner))
-        .bg(rest)
+    let height = row_height - PANE_INSET * 2.0;
+    div().flex_1().min_w_0().h(px(height)).rounded(px(corner))
+}
+
+fn split_preview_pane(
+    c: &Chrome,
+    tab: Option<&Tab>,
+    ink: gpui::Hsla,
+    row_height: f32,
+) -> gpui::Div {
+    split_preview_shell(row_height)
         .pl(px(space::S))
         .pr(px(space::XXS))
         .flex()
         .items_center()
         .gap(px(space::XS))
-        .child(render_favicon(
-            &c.favicon(tab),
-            c.look.icon_points(14.),
-            c.p,
-        ))
-        .child(fade_label(tab_title(tab), c.p.text_tab, c.points(12.)));
-    let dragged =
-        drag::live_drag(c.window.id.as_str()).and_then(|id| c.state.tab(id.as_str()).cloned());
-    let slot = div()
-        .flex_1()
-        .min_w_0()
-        .h(px(height))
-        .rounded(px(corner))
-        .bg(empty)
-        .pl(px(space::S))
-        .pr(px(space::XXS))
-        .flex()
-        .items_center()
-        .gap(px(space::XS))
-        .when_some(dragged, |d, moving| {
+        .when_some(tab, |d, tab| {
             d.child(render_favicon(
-                &c.favicon(&moving),
+                &c.favicon(tab),
                 c.look.icon_points(14.),
                 c.p,
             ))
-            .child(fade_label(
-                tab_title(&moving),
-                c.p.text_selected,
-                c.points(12.),
-            ))
-        });
+            .child(fade_label(tab_title(tab), ink, c.points(12.)))
+        })
+}
+
+pub fn split_preview(c: &Chrome, tab: &Tab, look: drag::PreviewLook, active: bool) -> AnyElement {
+    let half = look.half;
+    let (rest, empty) = drag::active_pane_tones(c);
+    let height = sidebar::row_height();
+    let pane = split_preview_pane(c, Some(tab), c.p.text_tab, height).bg(rest);
+    let dragged = drag::live_drag(c.window.id.as_str());
+    let dragged = dragged.as_ref().and_then(|id| c.state.tab(id.as_str()));
+    let slot = split_preview_pane(c, dragged.map(Arc::as_ref), c.p.text_selected, height).bg(empty);
     let frame = div()
         .absolute()
         .inset_0()

@@ -478,6 +478,7 @@ pub struct Bridge {
     pub tab_switches: HashMap<WindowId, TabSwitchTicket>,
     pub tab_switch_generation: u64,
     pub strip_follow: crate::strip_follow::StripFollow,
+    pub(crate) chromium_groups: crate::chromium_groups::ChromiumGroups,
     pub window_profiles: HashMap<WindowId, ProfileId>,
     pub profile_switch_refocus: HashMap<WindowId, (ProfileId, TabId)>,
     pub default_page_zoom: HashMap<(EngineProfileId, u64), u64>,
@@ -716,14 +717,16 @@ impl std::fmt::Debug for AppCoordinator {
 }
 
 fn event_needs_reconcile(event: &ardia_engine::EngineEvent) -> bool {
-    !matches!(
-        event,
-        ardia_engine::EngineEvent::PageScroll { .. }
-            | ardia_engine::EngineEvent::PageOverscroll { .. }
-            | ardia_engine::EngineEvent::StatusText { .. }
-            | ardia_engine::EngineEvent::ProgressChanged { .. }
-            | ardia_engine::EngineEvent::PageMessage { .. }
-    )
+    use ardia_engine::EngineEvent;
+    match event {
+        EngineEvent::PageScroll { .. }
+        | EngineEvent::PageOverscroll { .. }
+        | EngineEvent::StatusText { .. }
+        | EngineEvent::ProgressChanged { .. }
+        | EngineEvent::PageMessage { .. } => false,
+        EngineEvent::Service(service) => !service.is_tab_strip(),
+        _ => true,
+    }
 }
 
 fn noop_poll(task: &mut LocalTask) -> Poll<()> {
@@ -1468,6 +1471,10 @@ impl AppCoordinator {
 
     pub fn menu_revision(&self) -> u64 {
         self.menu_revision.load(Ordering::Acquire)
+    }
+
+    pub fn reconcile_runs(&self) -> u64 {
+        self.reconcile_runs.load(Ordering::Relaxed)
     }
 
     pub(crate) fn note_menu_change(&self) {
@@ -5109,6 +5116,15 @@ impl UiHost for AppCoordinator {
         if let Some(manager) = self.plugins_v3() {
             manager.cancel_official_install(&name);
         }
+    }
+
+    fn official_install_progress(
+        &self,
+        name: String,
+    ) -> Option<ardia_ui::host::OfficialInstallPhase> {
+        self.plugins_v3()
+            .filter(|manager| manager.installing_official(&name))
+            .map(|_| ardia_ui::host::OfficialInstallPhase::Installing)
     }
 
     fn linked_programs(&self, plugin: String) -> Vec<ardia_ui::host::LinkedProgram> {

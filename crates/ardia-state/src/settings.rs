@@ -467,6 +467,7 @@ settings! {
     show_cli_pill: "showCliPill" => bool = true, any, true;
     show_bookmarks: "showBookmarks" => bool = true, any, true;
     bookmarks_bar: "bookmarksBar" => BookmarksBar = BookmarksBar::Never, any, true;
+    show_closed_groups_in_bookmarks_bar: "showClosedGroupsInBookmarksBar" => bool = true, any, true;
     bookmarks_import_dismissed: "bookmarksImportDismissed" => bool = false, any, false;
     copy_url_hints_shown: "copyUrlHintsShown" => u32 = 0, any, false;
     appearance: "appearance" => Appearance = Appearance::Auto, any, true;

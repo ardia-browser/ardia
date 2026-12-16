@@ -11,6 +11,7 @@ pub mod automation_rules;
 pub mod bookmarks;
 pub mod clean_up;
 pub mod closed;
+mod closed_bar;
 pub mod commands;
 pub mod control_scope;
 pub mod ctrl_tab_keys;

@@ -2348,5 +2348,8 @@
  "Removes it and the access you gave it. Its data stays.": "移除它以及你授予它的访问权限。其数据会保留。",
  "It's deleted from Ardia's plugins folder along with the access you gave it. Its data stays.": "它将从 Ardia 的插件文件夹中删除，你授予它的访问权限也会一并移除。其数据会保留。",
  "Needs attention": "需要处理",
- "No special access: it only keeps its own data": "无特殊访问权限：它只保存自己的数据"
+ "No special access: it only keeps its own data": "无特殊访问权限：它只保存自己的数据",
+ "Click a group to reopen it. Turning this off hides them from the bar, not from History.": "点击群组即可重新打开。关闭此选项会将其从书签栏隐藏，但不会从历史记录中删除。",
+ "Show closed groups in bookmarks bar": "在书签栏中显示已关闭的标签组",
+ "Turn on the bookmarks bar to use this": "启用书签栏以使用此功能"
 }

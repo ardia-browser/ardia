@@ -1165,6 +1165,15 @@
   "synced": true
  },
  {
+  "key": "showClosedGroupsInBookmarksBar",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "bookmarksImportDismissed",
   "schema": {
    "type": "boolean"

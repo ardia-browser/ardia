@@ -59,8 +59,8 @@ pub fn render(
     at: Point<Pixels>,
     glass: bool,
     p: &Palette,
-    alternate: bool,
-    expanded: bool,
+    (alternate, expanded): (bool, bool),
+    max_height: Option<Pixels>,
     on_choice: OnChoice,
     on_close: OnClose,
     on_toggle: OnToggle,
@@ -86,6 +86,18 @@ pub fn render(
             }
         }
     }
+    let rows = if let Some(height) = max_height {
+        vec![
+            div()
+                .id("bookmark-popup-scroll")
+                .max_h(height)
+                .overflow_y_scroll()
+                .children(rows)
+                .into_any_element(),
+        ]
+    } else {
+        rows
+    };
     let close = on_close.clone();
     deferred(
         anchored()

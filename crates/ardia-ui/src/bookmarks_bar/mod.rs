@@ -1,3 +1,4 @@
+mod closed_groups;
 pub mod dialog;
 pub mod fit;
 pub mod groups;
@@ -15,8 +16,8 @@ use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
 use ardia_state::settings::{BookmarksBar as BarMode, SettingsPatch};
-use ardia_state::windows::{BrowserWindow, Popover};
-use ardia_state::{Action, BookmarkId, BrowserState, ProfileId, TabId, WindowId};
+use ardia_state::windows::{BrowserWindow, Popover, WindowKind};
+use ardia_state::{Action, BookmarkId, BrowserState, EntryId, ProfileId, TabId, WindowId};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, ClickEvent, Entity, Global, Hsla,
     IntoElement, Modifiers, MouseButton, ParentElement, Pixels, Render, RenderOnce, SharedString,
@@ -91,6 +92,7 @@ pub struct BarUi {
     pub appear: HashMap<String, Instant>,
     pub closing: Vec<(Panel, Instant)>,
     pub menu_lists: HashMap<String, MenuListCache>,
+    pub closed_groups_overflow: Option<fit::Rect>,
 }
 
 pub fn appear_key(panel: &Panel) -> String {
@@ -158,6 +160,7 @@ impl BarUi {
             appear: HashMap::new(),
             closing: Vec::new(),
             menu_lists: HashMap::new(),
+            closed_groups_overflow: None,
         }
     }
 
@@ -252,6 +255,7 @@ impl BarUi {
     }
 
     pub fn close_all(&mut self, outside: bool) {
+        self.closed_groups_overflow = None;
         if outside && let Some(root) = self.panels.iter().find(|p| p.level == 0) {
             self.last_closed = Some((root.key.clone(), motion_clock::now()));
         }
@@ -300,7 +304,7 @@ pub fn escape(window: &WindowId, cx: &mut App) -> bool {
         return false;
     };
     ui.update(cx, |ui, cx| {
-        if ui.panels.is_empty() {
+        if ui.panels.is_empty() && ui.closed_groups_overflow.is_none() {
             return false;
         }
         ui.close_all(false);
@@ -957,6 +961,8 @@ fn text_width(text: &str, window: &mut Window) -> f32 {
 pub struct BarView {
     ctx: BarCtx,
     tree: Option<Arc<BookmarkTree>>,
+    closed: Vec<(EntryId, String)>,
+    closed_groups_overflow: Option<fit::Rect>,
     width: f32,
     ink: ToolbarInk,
     top_radius: f32,
@@ -968,8 +974,11 @@ pub fn bookmarks_bar(c: &Chrome, width: f32, window: &Window, cx: &mut App) -> A
     let ctx = BarCtx::of(c, cx);
     let edge = SidebarEdge::of(c.layout);
     ctx.ui.update(cx, |ui, _| ui.sidebar_edge = edge);
+    let closed_groups_overflow = ctx.ui.read(cx).closed_groups_overflow;
     BarView {
         tree: c.state.bookmarks_of(&ctx.profile).cloned(),
+        closed: closed_groups::titles(c),
+        closed_groups_overflow,
         import_dismissed: c.state.settings.bookmarks_import_dismissed,
         ink: ink(c),
         top_radius: fit::top_radius(c.layout),
@@ -1002,16 +1011,8 @@ impl RenderOnce for BarView {
             .map(|p| p.parent.clone());
         let spot = ui.spot.clone();
         let dragging = ui.dragging.clone();
-        let other_width = if has_other {
-            1.0 + 12.0
-                + fit::chip_width(
-                    Some(text_width(crate::i18n::t("Other Bookmarks"), window)),
-                    fit::ICON_BOX,
-                )
-        } else {
-            0.0
-        };
-        let room = (self.width - fit::PADDING * 2.0 - other_width).max(0.0);
+        let (room, lane, closed_overflow) = self.fit_lanes(has_other, window);
+        self.dismiss_empty_overflow(closed_overflow, cx);
         let children: Vec<BookmarkId> = tree.children(bar_root.as_str()).to_vec();
         let mut items: Vec<Item> = Vec::new();
         let mut used = 0.0;
@@ -1225,6 +1226,8 @@ impl RenderOnce for BarView {
                     },
                 ))
         });
+        let [closed_lane, closed_overflow_button, closed_groups_popup] =
+            self.render_closed_groups(lane, closed_overflow, window);
         let other = has_other.then(|| {
             let opener = ctx.clone();
             let root = other_root.clone();
@@ -1348,7 +1351,10 @@ impl RenderOnce for BarView {
                         )
                     }),
             )
+            .children(closed_lane)
+            .children(closed_overflow_button)
             .children(other)
+            .children(closed_groups_popup)
             .into_any_element()
     }
 }

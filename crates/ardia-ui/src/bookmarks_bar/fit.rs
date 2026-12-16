@@ -20,6 +20,8 @@ pub fn text() -> f32 {
 pub const MENU_WIDTH: f32 = 260.0;
 pub const MENU_ROW: f32 = 28.0;
 pub const OVERFLOW_WIDTH: f32 = 28.0;
+pub const CLOSED_GROUPS_FRACTION: f32 = 0.4;
+pub const CLOSED_GAP: f32 = 4.0;
 pub const DIVIDER_HEIGHT: f32 = 14.0;
 pub const DROP_LINE: f32 = 2.0;
 pub const DROP_LINE_INSET: f32 = 4.0;
@@ -63,6 +65,26 @@ pub fn top_radius(layout: &ChromeLayout) -> f32 {
     } else {
         layout.frame.radius
     }
+}
+
+pub fn closed_group_fit(widths: &[f32], room: f32) -> (usize, bool) {
+    let total = widths.iter().sum::<f32>() + CLOSED_GAP * widths.len().saturating_sub(1) as f32;
+    let overflowing = total > room;
+    let chips_room = if overflowing {
+        (room - OVERFLOW_WIDTH - CLOSED_GAP).max(0.0)
+    } else {
+        room
+    };
+    let mut used = 0.0;
+    let mut shown = 0;
+    for width in widths {
+        if used + width > chips_room {
+            break;
+        }
+        used += width + CLOSED_GAP;
+        shown += 1;
+    }
+    (shown, overflowing)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -405,6 +427,14 @@ mod tests {
             chip_width(Some(40.0), FAVICON),
             8.0 + 14.0 + 6.0 + 40.0 + 8.0
         );
+    }
+
+    #[test]
+    fn closed_group_overflow_reserves_a_chevron_and_keeps_remaining_groups_counted() {
+        assert_eq!(closed_group_fit(&[50.0, 50.0, 50.0], 100.0), (1, true));
+        assert_eq!(closed_group_fit(&[50.0, 50.0], 200.0), (2, false));
+        assert_eq!(closed_group_fit(&[50.0], 20.0), (0, true));
+        assert_eq!(closed_group_fit(&[], 160.0), (0, false));
     }
 
     #[test]

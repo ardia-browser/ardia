@@ -1408,8 +1408,8 @@ pub fn surface(case: &str, layout: &str) -> Surface {
             "empty split pane closes" => {
                 Surface::Missing("old strip SplitChip has no per-pane close button")
             }
-            "group on hover" | "group ring hands over to split" => {
-                Surface::Missing("old strip has no hold-to-group")
+            "drop on the folder target" | "move from the folder target to right split" => {
+                Surface::Missing("these motion cases use the sidebar row geometry")
             }
             "hover sidebar peek" | "sidebar close" | "sidebar open" | "pin" | "unpin" => {
                 Surface::Missing("top layout has no sidebar")

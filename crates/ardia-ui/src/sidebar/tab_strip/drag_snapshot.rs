@@ -5,6 +5,7 @@ use crate::sidebar::strip_drag::{SlotKind, StripSlot, StripSnapshot};
 pub(super) struct DragGeometry {
     pub(super) origin_x: f32,
     pub(super) strip_bottom: f32,
+    pub(super) viewport: (f32, f32),
     pub(super) reduced_motion: bool,
     pub(super) default_width: f32,
 }
@@ -16,6 +17,8 @@ impl DragGeometry {
         entries: &[Entry],
         slots: &[Slot],
     ) -> StripSnapshot {
+        let loose =
+            |id: &ardia_state::TabId| state.tab(id.as_str()).is_some_and(|tab| tab.pin.is_none());
         let strip_slots: Vec<StripSlot> = entries
             .iter()
             .filter(|e| !matches!(e, Entry::Dock(_)))
@@ -52,6 +55,11 @@ impl DragGeometry {
                     left: slot.left,
                     width: slot.width,
                     tabs: slot.tabs.clone(),
+                    ordinary: match &kind {
+                        SlotKind::Tab(id) => loose(id),
+                        SlotKind::Split { panes, .. } => panes.iter().all(loose),
+                        SlotKind::Group { .. } => false,
+                    },
                     kind,
                 })
             })
@@ -60,6 +68,7 @@ impl DragGeometry {
         StripSnapshot {
             origin_x: self.origin_x,
             strip_bottom: self.strip_bottom,
+            viewport: self.viewport.0..self.viewport.1,
             hold_groups: state.settings.tab_hold == ardia_state::settings::TabHold::Group,
             reduced_motion: self.reduced_motion,
             default_width: self.default_width,

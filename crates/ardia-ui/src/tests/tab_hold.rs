@@ -12,12 +12,11 @@ use gpui::{
 use super::support::{Browser, CLICK_REACH, SteppedClock, creep, dot_selector, release, tab_row};
 use crate::host::UiHost as _;
 use crate::sidebar::drag::{
-    DropSpot, SPLIT_HOLD_DEBOUNCE_MS, SPLIT_STAGE_DEBOUNCE_MS, live_drag, split_row_key, with_drag,
+    DropSpot, SPLIT_HOLD_DEBOUNCE_MS, SPLIT_STAGE_DEBOUNCE_MS, SplitHalf, live_drag, split_row_key,
+    with_drag,
 };
+use crate::sidebar::drag_motion::tab_drop::TAB_DROP_DWELL_MS;
 use crate::sidebar::drag_profiles::PROFILE_HOLD_DEBOUNCE_MS;
-
-const STAGE_DELTA_MS: u64 = SPLIT_STAGE_DEBOUNCE_MS - SPLIT_HOLD_DEBOUNCE_MS;
-const WANDER_STEP_MS: u64 = 40;
 
 fn sel(prefix: &str, id: &str) -> &'static str {
     Box::leak(format!("{prefix}:{id}").into_boxed_str())
@@ -29,6 +28,10 @@ fn down(by: f32) -> Point<Pixels> {
 
 fn right_side(b: Bounds<Pixels>) -> Point<Pixels> {
     point(b.origin.x + b.size.width * 0.75, b.center().y)
+}
+
+fn left_side(b: Bounds<Pixels>) -> Point<Pixels> {
+    point(b.origin.x + b.size.width * 0.35, b.center().y)
 }
 
 fn at(order: &[TabId], tab: &TabId) -> usize {
@@ -81,19 +84,12 @@ impl Drag {
         self.wait(on, SPLIT_HOLD_DEBOUNCE_MS + 40, 1.0);
     }
 
-    fn hold_split(&mut self, on: Point<Pixels>) {
-        self.wait(on, STAGE_DELTA_MS + 40, 2.0);
-    }
-
-    fn wander(&mut self, on: Point<Pixels>, ms: u64) {
-        for step in 1..=ms.div_ceil(WANDER_STEP_MS) {
-            self.move_to(on + point(px(if step % 2 == 0 { -8. } else { 8. }), px(0.)));
-            self.pass(WANDER_STEP_MS);
-        }
-    }
-
     fn idle(&mut self, ms: u64) {
         self.pass(ms);
+    }
+
+    fn reveal_tab_zones(&mut self) {
+        self.pass(TAB_DROP_DWELL_MS + 10);
     }
 
     fn drop_at(&mut self, p: Point<Pixels>) {
@@ -159,6 +155,12 @@ impl<'a> Hold<'a> {
 
     fn row(&mut self, tab: &TabId) -> Bounds<Pixels> {
         tab_row(&self.b, self.cx, tab)
+    }
+
+    fn favicon(&mut self, tab: &TabId) -> Point<Pixels> {
+        self.bounds(sel("tab-icon", tab.as_str()))
+            .expect("tab icon")
+            .center()
     }
 
     fn chip(&mut self, tab: &TabId) -> Bounds<Pixels> {
@@ -285,24 +287,6 @@ impl<'a> Hold<'a> {
         self.step_frame(160);
         d
     }
-
-    fn advance_to_split(&mut self, target: &TabId) {
-        self.step_frame(SPLIT_HOLD_DEBOUNCE_MS + 10);
-        self.step_frame(STAGE_DELTA_MS + 10);
-        assert!(with_drag(self.window.as_str(), |s| {
-            matches!(&s.aim.spot, Some(DropSpot::Split(id, _)) if id == target)
-        }));
-    }
-}
-
-fn assert_child_group(h: &Hold<'_>, target: &TabId, parent: &GroupId, tabs: &[TabId]) -> GroupId {
-    let state = h.state();
-    let child = state.group_of(target.as_str()).expect("group");
-    assert_eq!(
-        (child.parent_id.as_ref(), child.tab_ids.as_slice()),
-        (Some(parent), tabs)
-    );
-    child.id.clone()
 }
 
 #[gpui::test]
@@ -310,10 +294,11 @@ fn holding_tabs_groups_or_reorders_and_handles_active_and_pinned_rows(cx: &mut T
     let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 4);
     let active = h.active();
-    let (from, onto) = (h.row(&t[3]).center(), h.row(&t[1]).center());
+    let (from, onto) = (h.row(&t[3]).center(), h.favicon(&t[1]));
     let win = h.window.as_str().to_owned();
-    h.hold_drop_pts(from, down(12.), onto, |v| {
-        assert!(v.debug_bounds("group-drop-ring").is_some());
+    h.drag_pts(from, down(-12.), onto, |d| {
+        d.reveal_tab_zones();
+        assert!(d.0.debug_bounds("tab-drop-folder-open").is_some());
         assert!(with_drag(&win, |s| s.aim.preview.is_none()));
     });
     let state = h.state();
@@ -327,14 +312,17 @@ fn holding_tabs_groups_or_reorders_and_handles_active_and_pinned_rows(cx: &mut T
     let (mut h, t) = Hold::open(cx, 3);
     h.b.act(h.cx, Action::ActivateTab { tab: t[2].clone() });
     h.b.redraw(h.cx);
-    h.hold_drop(&t[2], &t[0]);
+    let (from, onto) = (h.row(&t[2]).center(), h.favicon(&t[0]));
+    h.drag_pts(from, down(-12.), onto, Drag::reveal_tab_zones);
     assert_eq!(h.group_tabs(&t[0]), Some(vec![t[0].clone(), t[2].clone()]));
     assert_eq!(h.active(), t[2]);
 
     let (mut h, t) = Hold::open(cx, 4);
-    let (from, onto) = (h.row(&t[3]).center(), h.row(&t[1]).center());
+    let (from, row) = (h.row(&t[3]).center(), h.row(&t[1]));
+    let onto = point(row.center().x, row.top() + px(2.));
     h.drag_pts(from, down(12.), onto, |d| {
-        assert!(d.0.debug_bounds("group-drop-ring").is_none());
+        assert!(d.0.debug_bounds("tab-drop-folder-open").is_none());
+        assert!(d.0.debug_bounds("tab-drop-folder-closed").is_none());
     });
     assert!(h.group_id(&t[3]).is_none() && h.group_id(&t[1]).is_none() && h.order() != t);
 
@@ -383,10 +371,9 @@ fn holding_with_splits_groups_whole_splits_or_opens_a_split(cx: &mut TestAppCont
     let (mut h, t) = Hold::open(cx, 3);
     h.b.hold_makes(h.cx, "split");
     let (from, right) = (h.row(&t[2]).center(), right_side(h.row(&t[0])));
-    let win = h.window.as_str().to_owned();
-    h.hold_drop_pts(from, down(-12.), right, |v| {
-        assert!(v.debug_bounds("group-drop-ring").is_none());
-        assert!(with_drag(&win, |s| s.aim.preview.is_some()));
+    h.drag_pts(from, down(-12.), right, |d| {
+        d.reveal_tab_zones();
+        assert!(d.0.debug_bounds("tab-drop-split-right").is_some());
     });
     assert!(h.group_id(&t[0]).is_none());
     assert_eq!(h.panes(&t[0]), Some(vec![t[0].clone(), t[2].clone()]));
@@ -456,12 +443,40 @@ fn dragging_or_holding_one_pane_chip_moves_only_that_pane(cx: &mut TestAppContex
 
     let (mut h, t) = Hold::open(cx, 4);
     h.split(&t[1..4]);
-    let (from, onto) = (h.chip(&t[3]).center(), h.row(&t[0]).center());
-    h.hold_drop_pts(from, down(-14.), onto, |v| {
-        assert!(v.debug_bounds("group-drop-ring").is_some());
-    });
+    let (from, onto) = (h.chip(&t[3]).center(), h.favicon(&t[0]));
+    let mut d = h.drag();
+    d.lift(from, down(-14.));
+    d.glide(onto);
+    d.reveal_tab_zones();
+    assert!(d.0.debug_bounds("tab-drop-folder-open").is_some());
+    assert!(d.0.debug_bounds("group-drop-ring").is_none());
+    d.drop_at(onto);
     assert_eq!(h.group_tabs(&t[0]), Some(vec![t[0].clone(), t[3].clone()]));
     assert_eq!(h.panes(&t[1]), Some(t[1..3].to_vec()));
+
+    for (half, expected) in [(SplitHalf::Left, [3, 0]), (SplitHalf::Right, [0, 3])] {
+        let (mut h, t) = Hold::open(cx, 4);
+        h.split(&t[1..4]);
+        let (from, row) = (h.chip(&t[3]).center(), h.row(&t[0]));
+        let at = match half {
+            SplitHalf::Left => left_side(row),
+            SplitHalf::Right => right_side(row),
+        };
+        let mut d = h.drag();
+        d.lift(from, down(-14.));
+        d.glide(at);
+        d.reveal_tab_zones();
+        d.move_to(at);
+        assert_eq!(h.spot(), Some(DropSpot::Split(t[0].clone(), half)));
+        assert!(d.0.debug_bounds("tab-drop-split-dragged").is_some());
+        assert!(h.panes(&t[0]).is_none());
+        d.drop_at(at);
+        assert_eq!(
+            h.panes(&t[0]),
+            Some(expected.map(|i| t[i].clone()).to_vec())
+        );
+        assert_eq!(h.panes(&t[1]), Some(t[1..3].to_vec()));
+    }
 
     let (mut h, t) = Hold::open(cx, 3);
     h.split(&t[1..3]);
@@ -558,99 +573,193 @@ fn clicking_and_option_dragging_a_pane_chip_follow_modifiers(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn holding_a_tab_on_a_grouped_row_nests_across_sources_and_depths(cx: &mut TestAppContext) {
+fn dropping_on_the_folder_of_a_grouped_tab_joins_that_group(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let (mut h, t) = Hold::open(cx, 4);
-    let parent = h.group(&t[0..2]);
-    h.hold_drop(&t[3], &t[0]);
-    let child_id = assert_child_group(&h, &t[0], &parent, &[t[0].clone(), t[3].clone()]);
-    assert_ne!(child_id, parent);
-    let state = h.state();
-    assert!(!state.groups[&child_id].collapsed && h.group_id(&t[1]) == Some(parent.clone()));
-    assert_eq!(
-        state.groups[&parent].tab_ids,
-        vec![t[0].clone(), t[3].clone(), t[1].clone()]
-    );
-
-    let (mut h, t) = Hold::open(cx, 4);
-    let parent = h.group(&t[0..3]);
-    h.hold_drop(&t[2], &t[0]);
-    assert_child_group(&h, &t[0], &parent, &[t[0].clone(), t[2].clone()]);
-    assert_eq!(h.group_id(&t[1]), Some(parent));
+    for (grouped, source, expected) in [(0..2, 3, [0, 3, 1]), (0..3, 2, [0, 2, 1])] {
+        let (mut h, t) = Hold::open(cx, 4);
+        let group = h.group(&t[grouped]);
+        let (from, onto) = (h.row(&t[source]).center(), h.favicon(&t[0]));
+        h.drag_pts(from, down(-12.), onto, Drag::reveal_tab_zones);
+        let state = h.state();
+        assert_eq!(
+            state.groups[&group].tab_ids,
+            expected.map(|i| t[i].clone()).to_vec()
+        );
+        assert!(state.groups.values().all(|g| g.parent_id.is_none()));
+    }
 
     let (mut h, t) = Hold::open(cx, 4);
     let (first, second) = (h.group(&t[0..2]), h.group(&t[2..4]));
-    h.hold_drop(&t[3], &t[0]);
-    assert_child_group(&h, &t[0], &first, &[t[0].clone(), t[3].clone()]);
-    assert_eq!(h.state().groups[&second].tab_ids, vec![t[2].clone()]);
-
-    let (mut h, t) = Hold::open(cx, 4);
-    let parent = h.group(&t[0..3]);
-    h.hold_drop(&t[1], &t[0]);
-    let middle = h.group_id(&t[0]).expect("nested");
-    assert_ne!(middle, parent);
-    h.b.settle_rows(h.cx);
-    h.hold_drop(&t[2], &t[0]);
-    assert_child_group(&h, &t[0], &middle, &[t[0].clone(), t[2].clone()]);
-    assert_eq!(h.state().groups[&middle].parent_id, Some(parent));
-
-    let (mut h, t) = Hold::open(cx, 4);
-    let parent = h.group(&t[0..2]);
-    h.hold_drop(&t[3], &t[0]);
-    let child = h.group_id(&t[0]).expect("nested");
-    h.b.act(
-        h.cx,
-        Action::Ungroup {
-            group: parent.clone(),
-        },
-    );
+    let (from, onto) = (h.row(&t[3]).center(), h.favicon(&t[0]));
+    h.drag_pts(from, down(-12.), onto, Drag::reveal_tab_zones);
     let state = h.state();
-    assert!(!state.groups.contains_key(&parent) && h.group_id(&t[1]).is_none());
-    let kept = &state.groups[&child];
     assert_eq!(
-        (&kept.parent_id, &kept.tab_ids),
-        (&None, &vec![t[0].clone(), t[3].clone()])
+        state.groups[&first].tab_ids,
+        vec![t[0].clone(), t[3].clone(), t[1].clone()]
     );
-}
+    assert_eq!(state.groups[&second].tab_ids, vec![t[2].clone()]);
 
-#[gpui::test]
-fn holding_past_the_group_stage_hands_over_to_a_split_and_leaving_disarms_it(
-    cx: &mut TestAppContext,
-) {
-    let _clock = SteppedClock::start();
-    let (mut h, t) = Hold::open(cx, 3);
-    let (from, right) = (h.row(&t[2]).center(), right_side(h.row(&t[0])));
+    let (mut h, t) = Hold::open(cx, 4);
+    h.group(&t[0..2]);
+    let (from, row) = (h.row(&t[3]).center(), h.row(&t[1]));
     let mut d = h.drag();
     d.lift(from, down(-12.));
-    d.rest(right);
-    assert!(d.0.debug_bounds("group-drop-ring").is_some());
-    d.hold_split(right);
-    let (preview, ring) = with_drag(h.window.as_str(), |s| {
-        (
-            s.aim.preview.as_ref().map(|p| p.tab.clone()),
-            s.aim.group_preview.as_ref().map(|p| p.shown.target_value()),
-        )
-    });
-    assert_eq!((preview, ring), (Some(t[0].clone()), Some(0.0)));
-    d.drop_at(right + point(px(2.), px(0.)));
-    assert!(h.group_id(&t[0]).is_none());
-    assert_eq!(h.panes(&t[0]), Some(vec![t[0].clone(), t[2].clone()]));
-
-    let (mut h, t) = Hold::open(cx, 3);
-    let onto = h.row(&t[0]);
-    let (mut d, center) = h.start_hold(&t[2], &t[0]);
-    d.wait(center, SPLIT_HOLD_DEBOUNCE_MS + 40, 1.0);
-    d.hold_split(center);
-    assert!(h.splits());
-    let off = point(onto.center().x, onto.origin.y + px(3.));
-    d.glide(off);
-    assert!(!h.splits() && !h.groups());
-    d.drop_at(off);
-    assert!(h.panes(&t[2]).is_none() && h.group_id(&t[2]).is_none());
+    d.glide(h.favicon(&t[1]));
+    d.reveal_tab_zones();
+    assert_eq!(h.spot(), Some(DropSpot::Group(t[1].clone())));
+    assert!(d.0.debug_bounds("tab-drop-folder-open").is_some());
+    assert!(d.0.debug_bounds("group-drop-ring").is_none());
+    for (half, panes) in [(SplitHalf::Left, [3, 1]), (SplitHalf::Right, [1, 3])] {
+        let at = match half {
+            SplitHalf::Left => left_side(row),
+            SplitHalf::Right => right_side(row),
+        };
+        d.move_to(at);
+        assert_eq!(h.spot(), Some(DropSpot::Split(t[1].clone(), half)));
+        if half == SplitHalf::Right {
+            d.drop_at(at);
+            assert_eq!(h.panes(&t[1]), Some(panes.map(|i| t[i].clone()).to_vec()));
+        }
+    }
 }
 
 #[gpui::test]
-fn the_owners_hold_under_a_split_or_pinned_rows_makes_a_group(cx: &mut TestAppContext) {
+fn dragging_across_tab_zones_highlights_and_commits_the_release_zone(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for release_zone in 0..3 {
+        let (mut h, t) = Hold::open(cx, 4);
+        if release_zone == 0 {
+            h.b.hold_makes(h.cx, "split");
+        }
+        let target = &t[0];
+        let source = &t[3];
+        let from = h.row(source).center();
+        let original = h.row(target);
+        let favicon = h.favicon(target);
+        let mut d = h.drag();
+        d.lift(from, down(-12.));
+        d.move_to(favicon);
+        d.idle(TAB_DROP_DWELL_MS - 1);
+        assert!(!h.groups() && !h.splits());
+        d.idle(11);
+        let zones = [
+            (
+                favicon,
+                DropSpot::Group(target.clone()),
+                "tab-drop-folder-open",
+            ),
+            (
+                left_side(original),
+                DropSpot::Split(target.clone(), SplitHalf::Left),
+                "tab-drop-split-left",
+            ),
+            (
+                right_side(original),
+                DropSpot::Split(target.clone(), SplitHalf::Right),
+                "tab-drop-split-right",
+            ),
+        ];
+        for (index, (at, spot, selector)) in zones.iter().enumerate() {
+            d.move_to(*at);
+            assert_eq!(h.spot().as_ref(), Some(spot));
+            assert_eq!(h.row(target), original);
+            assert!(d.0.debug_bounds("group-drop-ring").is_none());
+            let mut preview = d.0.debug_bounds(selector).expect("drop preview");
+            if index == 2 {
+                let dragged =
+                    d.0.debug_bounds("tab-drop-split-dragged")
+                        .expect("dragged pane");
+                assert!(dragged.left() < preview.left());
+                d.idle(120);
+                h.step_frame(16);
+                preview = d.0.debug_bounds(selector).expect("drop preview");
+            }
+            let other_pane = d.0.debug_bounds("tab-drop-split-target");
+            match spot {
+                DropSpot::Split(_, SplitHalf::Left) => {
+                    assert!(preview.right() <= other_pane.expect("target pane").left());
+                }
+                DropSpot::Split(_, SplitHalf::Right) => {
+                    assert!(other_pane.expect("target pane").right() <= preview.left());
+                }
+                _ => assert!(other_pane.is_none()),
+            }
+            let folder = if index == 0 {
+                "tab-drop-folder-open"
+            } else {
+                "tab-drop-folder-closed"
+            };
+            assert_eq!(d.0.debug_bounds(folder).expect("folder").center(), favicon);
+            assert!(h.group_id(target).is_none() && h.panes(target).is_none());
+        }
+        if release_zone == 2 {
+            d.move_to(favicon);
+            d.idle(SPLIT_STAGE_DEBOUNCE_MS + 40);
+            assert!(h.groups());
+            d.move_to(zones[1].0);
+            d.move_to(zones[2].0);
+            let dragged =
+                d.0.debug_bounds("tab-drop-split-dragged")
+                    .expect("dragged pane");
+            let right =
+                d.0.debug_bounds("tab-drop-split-right")
+                    .expect("right highlight");
+            assert!(dragged.left() < right.left());
+        }
+        d.drop_at(zones[release_zone].0);
+        let expected_panes = match release_zone {
+            1 => Some(vec![source.clone(), target.clone()]),
+            2 => Some(vec![target.clone(), source.clone()]),
+            _ => None,
+        };
+        assert_eq!(h.panes(target), expected_panes);
+        assert_eq!(
+            h.group_tabs(target),
+            (release_zone == 0).then(|| vec![target.clone(), source.clone()]),
+        );
+    }
+}
+
+#[gpui::test]
+fn the_top_strip_groups_ordinary_tabs_in_target_then_dragged_order(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (mut h, t) = Hold::open(cx, 4);
+    h.act_settle(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("tabLayout", "top"),
+        from_sync: false,
+    });
+    let (source, target) = (&t[0], &t[2]);
+    h.act_settle(Action::ActivateTab {
+        tab: source.clone(),
+    });
+    let from = h
+        .bounds(sel("strip-tab", source.as_str()))
+        .expect("source chip")
+        .center();
+    let onto = h
+        .bounds(sel("strip-tab", target.as_str()))
+        .expect("target chip");
+    let folder = crate::scale::px(
+        crate::sidebar::strip_layout::CHIP_PAD_LEFT + crate::sidebar::strip_layout::FAVICON / 2.0,
+    );
+    let at = point(onto.left() + folder, onto.center().y);
+    let mut d = h.drag();
+    d.lift(from, point(px(12.0), px(0.0)));
+    d.glide(at);
+    assert!(d.0.debug_bounds("strip-tab-drop-preview").is_none());
+    d.reveal_tab_zones();
+    assert!(d.0.debug_bounds("tab-drop-folder-open").is_some());
+    assert!(d.0.debug_bounds("strip-group-drop-ring").is_none());
+    assert!(h.group_id(target).is_none());
+    d.drop_at(at);
+    assert_eq!(
+        h.group_tabs(target),
+        Some(vec![target.clone(), source.clone()])
+    );
+}
+
+#[gpui::test]
+fn dropping_on_the_folder_under_a_split_or_pinned_rows_makes_a_group(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     for pinned in [false, true] {
         let (mut h, t) = Hold::open(cx, 6);
@@ -662,17 +771,14 @@ fn the_owners_hold_under_a_split_or_pinned_rows_makes_a_group(cx: &mut TestAppCo
             });
         }
         h.act_settle(Action::ActivateTab { tab: t[5].clone() });
-        let (from, onto) = (h.row(&t[3]).center(), h.row(&t[4]).center());
+        let (from, onto) = (h.row(&t[3]).center(), h.favicon(&t[4]));
         let mut d = h.drag();
         d.lift(from, down(12.));
         d.glide(onto);
         let held = h.spot();
-        for _ in 0..12 {
-            h.step_frame(16);
-        }
-        let at = h.row(&t[4]).center();
+        d.reveal_tab_zones();
+        let at = point(onto.x, h.row(&t[4]).center().y);
         d.glide(at);
-        d.rest(at);
         assert!(h.groups(), "pinned={pinned}, before rest: {held:?}");
         d.drop_at(at + point(px(1.), px(0.)));
         assert_eq!(h.group_tabs(&t[4]), Some(vec![t[4].clone(), t[3].clone()]));
@@ -683,21 +789,27 @@ fn the_owners_hold_under_a_split_or_pinned_rows_makes_a_group(cx: &mut TestAppCo
 fn trackpad_slip_creep_and_pinned_group_tail_drops_work(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 4);
+    h.group(&t[0..2]);
     let (from, onto) = (h.row(&t[3]).center(), h.row(&t[1]));
     let mut d = h.drag();
     d.lift(from, down(12.));
-    d.rest(onto.center());
-    assert!(d.0.debug_bounds("group-drop-ring").is_some());
+    d.glide(h.favicon(&t[1]));
+    d.reveal_tab_zones();
+    assert!(d.0.debug_bounds("tab-drop-folder-open").is_some());
     let slipped = point(onto.center().x, onto.origin.y + onto.size.height * 0.82);
     d.move_to(slipped);
     d.drop_at(slipped);
-    assert_eq!(h.group_tabs(&t[1]), Some(vec![t[1].clone(), t[3].clone()]));
+    assert_eq!(
+        h.group_tabs(&t[1]),
+        Some(vec![t[0].clone(), t[1].clone(), t[3].clone()])
+    );
 
     let (mut h, t) = Hold::open(cx, 5);
-    let (from, next) = (h.row(&t[1]).center(), h.row(&t[2]).center());
+    let (from, next) = (h.favicon(&t[1]), h.favicon(&t[2]));
     let mut d = h.drag();
     d.creep_from(from, next);
-    d.rest(next);
+    d.glide(next);
+    d.reveal_tab_zones();
     assert!(h.groups());
     d.drop_at(next + point(px(1.), px(0.)));
     assert_eq!(h.group_tabs(&t[2]), Some(vec![t[2].clone(), t[1].clone()]));
@@ -754,7 +866,8 @@ fn a_held_rows_new_group_draws_its_last_frame_unclipped_with_no_more_input(
         }
     };
     frames(&mut h, 4);
-    h.hold_drop(&t[4], &t[1]);
+    let (from, onto) = (h.row(&t[4]).center(), h.favicon(&t[1]));
+    h.drag_pts(from, down(-12.), onto, Drag::reveal_tab_zones);
     assert_eq!(h.group_tabs(&t[1]), Some(vec![t[1].clone(), t[4].clone()]));
     frames(&mut h, 60);
     let held = h.row(&t[4]);
@@ -781,57 +894,25 @@ fn a_held_rows_new_group_draws_its_last_frame_unclipped_with_no_more_input(
 }
 
 #[gpui::test]
-fn holding_on_a_row_reaches_group_then_split_across_pointer_behaviors(cx: &mut TestAppContext) {
+fn a_grouped_row_offers_the_zones_without_a_hold(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    for mode in ["moving", "still", "idle"] {
-        let (mut h, t) = Hold::open(cx, 3);
-        let (mut d, on) = h.start_hold(&t[2], &t[0]);
-        match mode {
-            "moving" => d.wander(on, SPLIT_HOLD_DEBOUNCE_MS + 60),
-            "still" => d.wait(on, SPLIT_HOLD_DEBOUNCE_MS + 40, 1.0),
-            "idle" => d.idle(SPLIT_HOLD_DEBOUNCE_MS + 40),
-            _ => unreachable!(),
-        }
-        assert!(h.groups(), "{mode}: {:?}", h.spot());
-        match mode {
-            "moving" => d.wander(on, SPLIT_STAGE_DEBOUNCE_MS),
-            "still" => d.hold_split(on),
-            "idle" => d.idle(STAGE_DELTA_MS + 40),
-            _ => unreachable!(),
-        }
-        assert!(h.splits(), "{mode}: {:?}", h.spot());
-        d.drop_at(on);
-        if mode == "moving" {
-            assert_eq!(h.panes(&t[0]).map(|p| p.len()), Some(2));
-        }
-    }
-
-    let (mut h, t) = Hold::open(cx, 3);
-    let (mut d, on) = h.start_hold(&t[2], &t[0]);
-    d.wander(on, SPLIT_STAGE_DEBOUNCE_MS + 60);
-    assert!(h.splits());
-    for step in 0..6 {
-        d.wait(on, 250, 1.0 + (step % 2) as f32);
-        for _ in 0..4 {
-            h.step_frame(16);
-        }
-        assert!(h.splits(), "{:?}", h.spot());
-    }
-    d.drop_at(on);
-
     let (mut h, t) = Hold::open(cx, 4);
+    h.group(&t[0..2]);
+    let (folder, right) = (h.favicon(&t[0]), right_side(h.row(&t[0])));
+    let (mut d, on) = h.start_hold(&t[3], &t[0]);
+    d.reveal_tab_zones();
+    assert!(h.splits(), "{on:?} {:?}", h.spot());
+    d.move_to(folder);
+    assert!(h.groups());
+    d.move_to(right);
+    assert!(h.splits());
+    d.idle(SPLIT_STAGE_DEBOUNCE_MS + 100);
+    assert!(h.splits());
     let away = h.row(&t[2]);
     let away = point(away.center().x, away.origin.y + px(2.));
-    let (mut d, on) = h.start_hold(&t[3], &t[0]);
-    d.wander(on, SPLIT_STAGE_DEBOUNCE_MS + 60);
-    assert!(h.splits());
     d.glide(away);
     assert!(!h.splits() && !h.groups());
-    d.glide(on);
-    assert!(!h.splits() && !h.groups());
-    d.wait(on, SPLIT_HOLD_DEBOUNCE_MS + 40, 1.0);
-    assert!(h.groups());
-    d.drop_at(on);
+    d.drop_at(away);
 }
 
 #[gpui::test]
@@ -847,7 +928,8 @@ fn split_drag_aim_preview_and_drag_out_preserve_first_row_geometry(cx: &mut Test
     assert!(!h.groups() && !h.splits());
     let at = point(at.x, h.row(&target).center().y);
     d.glide(at);
-    h.advance_to_split(&target);
+    d.reveal_tab_zones();
+    assert!(h.splits());
     d.drop_at(at);
     assert!(h.panes(&target).is_some());
 
@@ -857,7 +939,8 @@ fn split_drag_aim_preview_and_drag_out_preserve_first_row_geometry(cx: &mut Test
     let mut d = h.begin_split_drag(&source);
     let at = right_side(target_row);
     d.glide(at);
-    h.advance_to_split(&target);
+    d.reveal_tab_zones();
+    assert!(h.splits());
     h.step_frame(160);
     let preview_top = h.row(&target).top();
     d.drop_at(at);

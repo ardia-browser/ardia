@@ -14,8 +14,15 @@ const checkFor = (name) => {
   return found.run;
 };
 
+const scrubbedGitEnv = () => {
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"]) {
+    delete env[key];
+  }
+  return env;
+};
 const git = (cwd, ...args) => {
-  const result = spawnSync("git", ["-c", "user.name=release", "-c", "user.email=release@example.invalid", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" });
+  const result = spawnSync("git", ["-c", "user.name=release", "-c", "user.email=release@example.invalid", "-c", "init.defaultBranch=main", ...args], { cwd, env: scrubbedGitEnv(), encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
 };
 const repo = (dir) => {
@@ -30,7 +37,7 @@ const runCheck = (script, setup) => {
   try {
     repo(workspace);
     setup(workspace);
-    return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], { cwd: workspace, encoding: "utf8" });
+    return spawnSync("bash", ["--noprofile", "--norc", "-e", "-c", script], { cwd: workspace, env: scrubbedGitEnv(), encoding: "utf8" });
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

@@ -207,12 +207,28 @@
     window.removeEventListener('scroll', padStyle.ardiaMatchFooter);
     window.removeEventListener('resize', padStyle.ardiaMatchFooter);
   }
-  if (clearanceDp > 0 && !bottomBar && !viewportLocked && body) {
+  const needsClearance = clearanceDp > 0 && !bottomBar && !viewportLocked && body;
+  const scale = window.visualViewport?.scale;
+  const clearance = Math.ceil(clearanceDp / (scale > 0 && scale < 1 ? scale : 1));
+  const overflowing = needsClearance && body.scrollHeight > body.clientHeight + 1;
+  let spacer = body?.ardiaBottomSpacer;
+  if (overflowing) {
+    if (!spacer) {
+      spacer = document.createElement('div');
+      body.ardiaBottomSpacer = spacer;
+      spacer.setAttribute('aria-hidden', 'true');
+      spacer.style.cssText = 'all:initial;display:block;clear:both;flex:none;pointer-events:none;';
+    }
+    if (spacer.style.height !== clearance + 'px') spacer.style.height = clearance + 'px';
+    if (body.lastElementChild !== spacer) body.appendChild(spacer);
+  } else {
+    spacer?.remove();
+    if (body) delete body.ardiaBottomSpacer;
+  }
+  if (needsClearance && !overflowing) {
     const existing = parseFloat(getComputedStyle(body).paddingBottom || '0') || 0;
     const base = Number(body.dataset.ardiaBasePad ?? existing);
     body.dataset.ardiaBasePad = String(base);
-    const scale = window.visualViewport?.scale;
-    const clearance = Math.ceil(clearanceDp / (scale > 0 && scale < 1 ? scale : 1));
     const total = Math.round(base + clearance);
     const rule = `body{padding-bottom:${total}px !important;}`;
     if (!padStyle) {

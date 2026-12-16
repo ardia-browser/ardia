@@ -49,6 +49,22 @@ test("changing native clearance preserves body sizing without accumulating paddi
   assert.equal(getEventListeners(listeners, "scroll").length, 0);
   assert.equal(getEventListeners(listeners, "resize").length, 0);
   assert.equal(style, null);
+  root.scrollHeight = 1800;
+  body.clientHeight = 800;
+  body.scrollHeight = 1800;
+  body.appendChild = node => { body.lastElementChild = node; };
+  document.createElement = () => ({
+    style: {}, setAttribute() {}, remove() { body.lastElementChild = null; },
+  });
+  inspect(92);
+  const spacer = body.lastElementChild;
+  assert.equal(spacer.style.height, "92px");
+  assert.equal(style, null);
+  inspect(158);
+  assert.equal(body.lastElementChild, spacer);
+  assert.equal(spacer.style.height, "158px");
+  inspect(0);
+  assert.equal(body.lastElementChild, null);
 });
 
 test("dismissing and reopening a popup rechecks docking without a navigation", () => {

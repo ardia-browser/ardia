@@ -205,7 +205,7 @@ mod tests {
         use super::*;
         use crate::coordinator::{CoordinatorConfig, ShellEffect};
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
-        use ardia_state::{BrowserStore, WindowId};
+        use ardia_state::WindowId;
         use std::sync::Arc;
 
         fn app(background: bool) -> Arc<AppCoordinator> {

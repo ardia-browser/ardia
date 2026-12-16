@@ -59,7 +59,7 @@ fn allocations() -> u64 {
     ALLOCATIONS.with(Cell::get)
 }
 
-const START: f64 = 1_795_624_452_665.0;
+const START: f64 = common::T0 as f64;
 const NOW: Millis = 1_795_656_501_578;
 const TOTAL: f64 = 600_000_000.0;
 const MB: f64 = 1_048_576.0;
@@ -179,15 +179,7 @@ fn world(scale: &Scale) -> World {
     let mut w = World::new();
     let mut profiles = vec![w.default_profile()];
     for p in 1..scale.profiles {
-        profiles.push(
-            w.act(Action::CreateProfile {
-                name: format!("Profile {p}"),
-                color: None,
-                icon: None,
-            })
-            .profile
-            .unwrap(),
-        );
+        profiles.push(w.create_profile(&format!("Profile {p}")));
     }
     for (p, profile) in profiles.iter().enumerate() {
         let window = w

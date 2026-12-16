@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use ardia_state::actions::Action;
 use ardia_state::commands::{Command, InLittleArdia, Scope};
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, EntryId, TabId, WindowId};
+use ardia_state::{BrowserState, EntryId, ProfileId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
 use crate::coordinator::AppCoordinator;
@@ -201,6 +201,37 @@ pub fn decision(command: Command) -> Decision {
         return Decision::LeftOutSetting;
     }
     listed
+}
+
+pub(crate) fn control_profile(
+    state: &BrowserState,
+    given: &str,
+) -> Result<ProfileId, ControlError> {
+    let id = ProfileId::new(given);
+    let missing = || ControlError::new("no_window", format!("There's no profile {given}."));
+    if id.is_incognito() || given.is_empty() {
+        return Err(missing());
+    }
+    if state.profile(given).is_some() {
+        return Ok(id);
+    }
+    let name = given.to_lowercase();
+    let mut matches = state
+        .profiles
+        .values()
+        .filter(|p| !p.id.is_incognito() && p.name.to_lowercase() == name);
+    let first = matches.next().ok_or_else(missing)?;
+    if let Some(second) = matches.next() {
+        return Err(ControlError::new(
+            "bad_request",
+            format!(
+                "Multiple profiles match {given}. Use a profile ID such as {} or {}.",
+                first.id.as_str(),
+                second.id.as_str()
+            ),
+        ));
+    }
+    Ok(first.id.clone())
 }
 
 pub(crate) fn eligible_kind(state: &BrowserState, window: &str) -> Option<&'static str> {
@@ -773,6 +804,37 @@ fn own_file(_: &str) -> Option<Map<String, Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_profile_name_requires_a_unique_public_match_and_ids_win() {
+        use ardia_state::profiles::Profile;
+        use std::sync::Arc;
+        let mut state = BrowserState::default();
+        let mut add = |id: &str, name: &str| {
+            let mut profile = Profile::default_profile();
+            profile.id = ProfileId::new(id);
+            profile.name = name.to_owned();
+            Arc::make_mut(&mut state.profiles).insert(profile.id.clone(), Arc::new(profile));
+        };
+        add("profile-a", "Office");
+        add("profile-b", "Work");
+        add("profile-c", "work");
+        add("profile-d", "profile-a");
+        add("incognito:w-1@profile-a", "Office");
+        assert_eq!(
+            control_profile(&state, "OFFICE").unwrap().as_str(),
+            "profile-a"
+        );
+        assert_eq!(
+            control_profile(&state, "profile-a").unwrap().as_str(),
+            "profile-a"
+        );
+        let error = control_profile(&state, "Work").unwrap_err();
+        assert_eq!(error.code, "bad_request");
+        assert!(error.message.contains("profile-b") && error.message.contains("profile-c"));
+        assert!(control_profile(&state, "incognito:w-1@profile-a").is_err());
+        assert!(control_profile(&state, "unknown").is_err());
+    }
 
     #[test]
     fn run_back_and_forward_meet_the_shared_folder_guard_and_eval_command_meets_the_run_policy() {

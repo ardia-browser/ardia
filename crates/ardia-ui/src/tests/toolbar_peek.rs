@@ -35,7 +35,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
             .set("hideToolbarWhileScrolling", true)
             .set("compactToolbar", compact),
     );
-    let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
+    let full = browser.drawn(cx, "toolbar");
     browser.host.scroll_toolbar_down(&tab);
     browser.redraw(cx);
     with_motion(&browser.window, |motion| {
@@ -44,7 +44,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
     });
     browser.redraw(cx);
 
-    let page = browser.bounds(cx, "page").expect("the page");
+    let page = browser.drawn(cx, "page");
     assert_eq!(page.top(), full.top() + px(STRIP_HEIGHT));
     assert!(browser.bounds(cx, "toolbar").is_none());
     let overlap = point(full.center().x, (page.top() + full.bottom()) / 2.0);
@@ -133,10 +133,8 @@ fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
     )
     .expect("a bookmark");
     browser.redraw(cx);
-    let toolbar = browser.bounds(cx, "toolbar").expect("the full toolbar");
-    let bookmarks = browser
-        .bounds(cx, "bookmarks-bar")
-        .expect("the bookmarks bar");
+    let toolbar = browser.drawn(cx, "toolbar");
+    let bookmarks = browser.drawn(cx, "bookmarks-bar");
     browser.host.scroll_toolbar_down(&browser.active());
     browser.redraw(cx);
     with_motion(&browser.window, |motion| {
@@ -145,14 +143,10 @@ fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
     browser.redraw(cx);
 
     assert!(browser.bounds(cx, "toolbar").is_none());
-    let collapsed = browser
-        .bounds(cx, "toolbar-collapsed")
-        .expect("the collapsed toolbar");
+    let collapsed = browser.drawn(cx, "toolbar-collapsed");
     assert_eq!(collapsed.size.height, px(STRIP_HEIGHT));
     assert_eq!(collapsed.top(), toolbar.top());
-    let shrunk_bookmarks = browser
-        .bounds(cx, "bookmarks-bar")
-        .expect("the bookmarks bar");
+    let shrunk_bookmarks = browser.drawn(cx, "bookmarks-bar");
     assert_eq!(shrunk_bookmarks.top(), collapsed.bottom());
     assert_eq!(shrunk_bookmarks.size, bookmarks.size);
 }
@@ -165,7 +159,7 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
         cx,
         SettingsPatch::new().set("hideToolbarWhileScrolling", true),
     );
-    let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
+    let full = browser.drawn(cx, "toolbar");
     let tab = browser.active();
     for _ in 0..2 {
         browser.host.scroll_toolbar_down(&tab);
@@ -182,7 +176,7 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
         }
         assert!(frames > 0, "the collapse asks for its own frames");
         assert_settled(&browser, cx);
-        let page = browser.bounds(cx, "page").expect("the page");
+        let page = browser.drawn(cx, "page");
         assert_eq!(page.top(), full.top() + px(STRIP_HEIGHT));
         assert!(browser.bounds(cx, "toolbar").is_none());
 
@@ -232,13 +226,7 @@ struct PageFrame {
 }
 
 fn page_frame(browser: &Browser, cx: &mut TestAppContext) -> PageFrame {
-    let held = f32::from(
-        browser
-            .bounds(cx, "page-held")
-            .expect("the held page")
-            .size
-            .height,
-    );
+    let held = f32::from(browser.drawn(cx, "page-held").size.height);
     cx.update_window(browser.handle.into(), |_, window, _| {
         let scale = window.scale_factor();
         let scene = window.rendered_scene().flatten_groups();
@@ -299,7 +287,7 @@ fn the_page_keeps_one_size_while_the_toolbar_glides(cx: &mut TestAppContext) {
         cx,
         SettingsPatch::new().set("hideToolbarWhileScrolling", true),
     );
-    let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
+    let full = browser.drawn(cx, "toolbar");
     let shown = page_frame(&browser, cx);
     let card_bottom = shown.shown_bottom;
     let travel = f32::from(full.size.height) - STRIP_HEIGHT;
@@ -407,7 +395,7 @@ fn the_floating_command_bar_leaves_a_scroll_compacted_toolbar_and_page_still(
                         .set("hideToolbarWhileScrolling", true)
                         .set("compactToolbar", compact),
                 );
-                let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
+                let full = browser.drawn(cx, "toolbar");
                 browser.host.scroll_toolbar_down(&tab);
                 browser.redraw(cx);
                 with_motion(&browser.window, |motion| {
@@ -415,7 +403,7 @@ fn the_floating_command_bar_leaves_a_scroll_compacted_toolbar_and_page_still(
                     motion.start = None;
                 });
                 browser.redraw(cx);
-                let page = browser.bounds(cx, "page").expect("the page");
+                let page = browser.drawn(cx, "page");
                 assert_eq!(page.top(), full.top() + px(STRIP_HEIGHT), "{case}");
 
                 browser.keys(cx, keys);

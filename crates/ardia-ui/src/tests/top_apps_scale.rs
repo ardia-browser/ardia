@@ -71,12 +71,10 @@ fn misplaced_widths(
         );
         let inner = width - 2.0 * sidebar::INSET;
         let (columns, _) = pin_grid(tiles.len(), inner, settings.balanced_top_apps);
-        let grid = browser
-            .bounds(cx, "pinned-grid")
-            .expect("the Top Apps grid");
+        let grid = browser.drawn(cx, "pinned-grid");
         let bounds: Vec<Bounds<Pixels>> = tiles
             .iter()
-            .map(|tab| browser.bounds(cx, selector("tile", tab)).expect("a tile"))
+            .map(|tab| browser.drawn(cx, selector("tile", tab)))
             .collect();
         let rows_match = bounds.iter().enumerate().all(|(i, a)| {
             bounds
@@ -179,7 +177,7 @@ fn drawn_scale(backing: f32) -> DeviceScale {
 fn tile_bounds(browser: &Browser, cx: &mut TestAppContext, tiles: &[TabId]) -> Vec<Bounds<Pixels>> {
     tiles
         .iter()
-        .map(|tab| browser.bounds(cx, selector("tile", tab)).expect("a tile"))
+        .map(|tab| browser.drawn(cx, selector("tile", tab)))
         .collect()
 }
 
@@ -195,9 +193,7 @@ fn tile_hit_testing_splits_each_drawn_tile_at_its_drawn_middle(cx: &mut TestAppC
         balanced,
         drawn_scale(1.0),
     );
-    let grid = browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid");
+    let grid = browser.drawn(cx, "pinned-grid");
     let mut wrong = Vec::new();
     for (i, tile) in tile_bounds(&browser, cx, &tiles).iter().enumerate() {
         let centre = tile.center();
@@ -231,10 +227,7 @@ fn a_tab_dragged_over_top_apps_previews_at_the_drawn_tile_width(cx: &mut TestApp
     resize_sidebar(&browser, cx, 348.0);
     let row = browser.new_tab(cx, "https://dragged-row.test/");
     browser.settle_rows(cx);
-    let from = browser
-        .bounds(cx, selector("tab-row", &row))
-        .expect("the row")
-        .center();
+    let from = browser.drawn(cx, selector("tab-row", &row)).center();
     let over = tile_bounds(&browser, cx, &tiles)[2].center();
     let window = browser.window.as_str().to_owned();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);

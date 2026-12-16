@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use super::a11y_scenes_onboarding as onboarding_scenes;
+use super::support::settings_window;
 use super::support::{Browser, FRAME, tab_row_selector};
 use crate::host::{AppIconChoice, LoginItemState, UpdateChannel, UpdaterState};
 use crate::host_data::{SyncStatus, SyncedProfile};
@@ -25,7 +26,7 @@ use crate::onboarding::flow::QuestionId;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes as settings_panes;
 use crate::settings::rows::Pane;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 const NORMAL_TEXT_CONTRAST: f32 = 4.5;
 const LARGE_UI_CONTRAST: f32 = 3.0;
@@ -336,11 +337,7 @@ fn open_settings_at(
         .expect("main window");
     stage_rich_settings_host(&host, appearance, theme);
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings window")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let handle = settings_window(cx, shared);
     let visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(width), px(height)));
     visual.run_until_parked();

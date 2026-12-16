@@ -202,7 +202,7 @@ fn the_coach_card_moves_only_when_the_motion_clock_does(cx: &mut TestAppContext)
     take_tour(&browser, cx);
     cx.update(|cx| tour::step(1, cx));
     browser.redraw(cx);
-    let aimed = browser.bounds(cx, "tour-next").expect("Next is on screen");
+    let aimed = browser.drawn(cx, "tour-next");
     for _ in 0..8 {
         browser.redraw(cx);
     }

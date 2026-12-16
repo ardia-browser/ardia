@@ -230,9 +230,7 @@ fn restored_tabs_stay_in_both_switcher_orders_but_unloaded_pins_and_hidden_items
 }
 
 fn wheel(browser: &Browser, cx: &mut TestAppContext, dx: f32, dy: f32) {
-    let panel = browser
-        .bounds(cx, "tab-switcher")
-        .expect("the switcher shows");
+    let panel = browser.drawn(cx, "tab-switcher");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_event(ScrollEvent {
         position: panel.center(),

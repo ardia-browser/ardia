@@ -29,7 +29,7 @@ fn history_urls(browser: &Browser) -> Vec<String> {
 }
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
-    let bounds = browser.bounds(cx, selector).expect("on screen");
+    let bounds = browser.drawn(cx, selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(bounds.center(), None, Modifiers::none());
     visual.run_until_parked();
@@ -96,7 +96,7 @@ fn the_row_menu_removes_one_page_without_asking(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     visit(&browser, cx, "https://menu.example/", "Menu");
     open_history(&browser, cx);
-    let row = browser.bounds(cx, "history-link-0").expect("a row");
+    let row = browser.drawn(cx, "history-link-0");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
@@ -218,7 +218,7 @@ fn native_row_menus_run_the_chosen_item(cx: &mut TestAppContext) {
     visit(&browser, cx, "https://native.example/", "Native");
     open_history(&browser, cx);
     browser.host.set_menu_pick(Some(Some("remove".to_owned())));
-    let row = browser.bounds(cx, "history-link-0").expect("a row");
+    let row = browser.drawn(cx, "history-link-0");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
@@ -331,10 +331,8 @@ fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mu
     browser.upsert_download(cx, download);
     let page = browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
-    let card = browser.bounds(cx, "download-card").expect("the card");
-    let row = browser
-        .bounds(cx, Box::leak(format!("tab-row:{page}").into_boxed_str()))
-        .expect("the page's row");
+    let card = browser.drawn(cx, "download-card");
+    let row = browser.drawn(cx, Box::leak(format!("tab-row:{page}").into_boxed_str()));
     let tabs_before = browser.state().tabs.len();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(card.center(), MouseButton::Left, Modifiers::none());

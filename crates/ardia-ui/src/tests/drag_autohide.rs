@@ -47,12 +47,8 @@ fn still_a_sidebar_drag(visual: &mut VisualTestContext, window: &str, step: &str
 #[gpui::test]
 fn a_row_dragged_inside_the_auto_hidden_sidebar_stays_a_sidebar_drag(cx: &mut TestAppContext) {
     let (browser, tabs) = peeking_sidebar(cx);
-    let from = browser
-        .bounds(cx, row_selector(&tabs[0]))
-        .expect("the first row shows in the floating sidebar");
-    let onto = browser
-        .bounds(cx, row_selector(&tabs[2]))
-        .expect("the third row shows in the floating sidebar");
+    let from = browser.drawn(cx, row_selector(&tabs[0]));
+    let onto = browser.drawn(cx, row_selector(&tabs[2]));
     let window = browser.window.as_str().to_owned();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
@@ -88,10 +84,8 @@ fn a_row_dragged_inside_the_auto_hidden_sidebar_stays_a_sidebar_drag(cx: &mut Te
 fn once_the_floating_sidebar_closes_mid_drag_its_old_band_is_page_again(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     let (browser, tabs) = peeking_sidebar(cx);
-    let from = browser
-        .bounds(cx, row_selector(&tabs[0]))
-        .expect("the first row shows in the floating sidebar");
-    let page = browser.bounds(cx, "page").expect("the page");
+    let from = browser.drawn(cx, row_selector(&tabs[0]));
+    let page = browser.drawn(cx, "page");
     let window = browser.window.as_str().to_owned();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
@@ -149,10 +143,8 @@ fn a_pane_dragged_over_the_floating_sidebar_aims_no_pane_under_it(cx: &mut TestA
     );
     browser.act(cx, ardia_state::Action::ActivateTab { tab: right.clone() });
     reveal_floating_sidebar(&browser, cx);
-    let page = browser.bounds(cx, "split-view").expect("the split");
-    let sidebar = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar");
+    let page = browser.drawn(cx, "split-view");
+    let sidebar = browser.drawn(cx, "peek-sidebar");
     let over_sidebar = point(sidebar.center().x, page.center().y);
     assert!(
         page.contains(&over_sidebar),

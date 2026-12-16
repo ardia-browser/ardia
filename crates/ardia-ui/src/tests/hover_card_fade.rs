@@ -99,7 +99,7 @@ fn the_hover_card_fades_in_and_out_as_one_layer(cx: &mut TestAppContext) {
     browser.settle_rows(cx);
     let row_selector: &'static str =
         Box::leak(format!("tab-row:{}", first.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, row_selector).expect("the row");
+    let row = browser.drawn(cx, row_selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
@@ -274,7 +274,7 @@ fn the_hover_cards_tiles_stay_native_glass_on_the_card_through_the_whole_fade(
     browser.settle_rows(cx);
     let row_selector: &'static str =
         Box::leak(format!("tab-row:{}", first.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, row_selector).expect("the row");
+    let row = browser.drawn(cx, row_selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();

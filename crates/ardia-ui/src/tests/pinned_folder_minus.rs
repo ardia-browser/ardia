@@ -41,10 +41,7 @@ fn pinned_folder(cx: &mut TestAppContext) -> Folder {
 impl Folder {
     fn press_minus(&self, cx: &mut TestAppContext) {
         self.browser.settle_rows(cx);
-        let header = self
-            .browser
-            .bounds(cx, "group-header")
-            .expect("the folder header is on screen");
+        let header = self.browser.drawn(cx, "group-header");
         let mut visual = VisualTestContext::from_window(self.browser.handle.into(), cx);
         visual.simulate_mouse_move(header.center(), None, Modifiers::none());
         visual.run_until_parked();
@@ -187,10 +184,7 @@ fn a_reopened_top_strip_group_comes_to_rest_on_the_stepped_clock_before_its_minu
         !f.browser.strip_moving(),
         "stepping the clock brings the reopened group to rest"
     );
-    let aimed = f
-        .browser
-        .bounds(cx, "strip-group-close")
-        .expect("the reopened group shows its minus");
+    let aimed = f.browser.drawn(cx, "strip-group-close");
     motion_clock::advance(crate::sidebar::strip_motion::TOGGLE * 10);
     f.browser.redraw(cx);
     assert_eq!(

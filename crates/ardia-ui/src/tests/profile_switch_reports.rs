@@ -99,7 +99,7 @@ fn only_a_change_of_the_windows_profile_is_reported_and_each_names_its_input(
     assert_eq!(sent[1]["via"], "switcher");
 
     browser.settle_rows(cx);
-    let over = browser.bounds(cx, "sidebar").expect("the sidebar").center();
+    let over = browser.drawn(cx, "sidebar").center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(over, None, Modifiers::none());
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(700));

@@ -13,7 +13,7 @@ fn row(tab: &TabId) -> &'static str {
 }
 
 fn drag_to_split(browser: &Browser, cx: &mut TestAppContext, from_tab: &TabId, onto_tab: &TabId) {
-    let from = browser.bounds(cx, row(from_tab)).expect("source row");
+    let from = browser.drawn(cx, row(from_tab));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
@@ -22,7 +22,7 @@ fn drag_to_split(browser: &Browser, cx: &mut TestAppContext, from_tab: &TabId, o
         Modifiers::none(),
     );
     visual.run_until_parked();
-    let onto = browser.bounds(cx, row(onto_tab)).expect("target row");
+    let onto = browser.drawn(cx, row(onto_tab));
     let target = point(onto.origin.x + onto.size.width * 0.25, onto.center().y);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     for _ in 0..2 {

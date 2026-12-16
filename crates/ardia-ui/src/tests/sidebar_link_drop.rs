@@ -116,9 +116,7 @@ fn assert_saved_in_background(browser: &Browser, shown: &TabId, tabs_before: usi
 }
 
 fn empty_sidebar_point(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
-    let empty = browser
-        .bounds(cx, "sidebar-empty")
-        .expect("the sidebar has empty space below its rows");
+    let empty = browser.drawn(cx, "sidebar-empty");
     assert!(
         empty.size.height > px(8.),
         "the empty area is tall enough to drop on"
@@ -149,9 +147,7 @@ fn a_link_dropped_on_the_empty_sidebar_is_saved_in_the_background_at_the_end(
 fn a_link_dropped_on_a_tab_row_is_saved_in_the_background(cx: &mut TestAppContext) {
     let (browser, first) = two_tabs_first_shown(cx);
     let before = browser.tab_count();
-    let row = browser
-        .bounds(cx, selector("tab-row", &first))
-        .expect("the shown tab's row");
+    let row = browser.drawn(cx, selector("tab-row", &first));
     drop_link_at(&browser, cx, row.center());
     assert_saved_in_background(&browser, &first, before, false);
 }
@@ -171,7 +167,7 @@ fn a_link_dropped_on_the_new_tab_row_follows_the_new_tab_position_in_the_backgro
         browser.redraw(cx);
         browser.settle_rows(cx);
         let before = browser.tab_count();
-        let row = browser.bounds(cx, "new-tab-row").expect("the New Tab row");
+        let row = browser.drawn(cx, "new-tab-row");
         drop_link_at(&browser, cx, row.center());
         assert_saved_in_background(&browser, &first, before, position == "bottom");
         if position == "top" {
@@ -203,9 +199,7 @@ fn a_link_dropped_on_the_floating_sidebar_is_saved_in_the_background(cx: &mut Te
     });
     browser.redraw(cx);
     assert!(peeking(&browser), "the floating sidebar is out");
-    let panel = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar");
+    let panel = browser.drawn(cx, "peek-sidebar");
     let before = browser.tab_count();
     let at = empty_sidebar_point(&browser, cx);
     assert!(
@@ -221,9 +215,7 @@ fn a_link_dropped_on_the_horizontal_tab_strip_is_saved_in_the_background(cx: &mu
     let (browser, first) = two_tabs_first_shown(cx);
     browser.keys(cx, "shift-cmd-s");
     browser.redraw(cx);
-    let strip_tab = browser
-        .bounds(cx, selector("strip-tab", &first))
-        .expect("the strip shows the tab");
+    let strip_tab = browser.drawn(cx, selector("strip-tab", &first));
     let before = browser.tab_count();
     drop_link_at(
         &browser,
@@ -267,12 +259,8 @@ fn dropped_pin(browser: &Browser) -> Option<TabPin> {
 fn a_link_dropped_on_the_top_apps_grid_is_pinned_there_in_the_background(cx: &mut TestAppContext) {
     let (browser, first, _) = pinned_beside_shown(cx, TabPin::TILE);
     let before = browser.tab_count();
-    let row = browser
-        .bounds(cx, selector("tab-row", &first))
-        .expect("the shown tab's row");
-    let grid = browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid");
+    let row = browser.drawn(cx, selector("tab-row", &first));
+    let grid = browser.drawn(cx, "pinned-grid");
     enter_link_at(&browser, cx, row.center());
     assert!(
         row_spot_held(&browser),
@@ -301,9 +289,7 @@ fn a_link_dropped_on_the_top_apps_grid_is_pinned_there_in_the_background(cx: &mu
 fn a_link_dropped_on_a_pinned_row_is_pinned_in_the_background(cx: &mut TestAppContext) {
     let (browser, first, pinned) = pinned_beside_shown(cx, TabPin::Row);
     let before = browser.tab_count();
-    let row = browser
-        .bounds(cx, selector("tab-row", &pinned))
-        .expect("the pinned row");
+    let row = browser.drawn(cx, selector("tab-row", &pinned));
     drop_link_at(&browser, cx, row.center());
     assert_saved_in_background(&browser, &first, before, false);
     assert_eq!(

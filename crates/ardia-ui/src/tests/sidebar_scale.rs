@@ -359,12 +359,8 @@ fn top_strip_400_tabs_culls_with_merged_spacers_and_matches_exact_layout(cx: &mu
         f32::from(mid_summary.spacers[0].size.width),
         f32::from(mid_summary.spacers[1].size.width)
     );
-    let mid_bounds = browser
-        .bounds(cx, selector("strip-tab", mid_tab.as_str()))
-        .expect("active middle tab is rendered");
-    let next_bounds = browser
-        .bounds(cx, selector("strip-tab", tabs[201].as_str()))
-        .expect("neighbour tab is rendered");
+    let mid_bounds = browser.drawn(cx, selector("strip-tab", mid_tab.as_str()));
+    let next_bounds = browser.drawn(cx, selector("strip-tab", tabs[201].as_str()));
     let gap = f32::from(next_bounds.origin.x)
         - (f32::from(mid_bounds.origin.x) + f32::from(mid_bounds.size.width));
     assert!(
@@ -459,12 +455,8 @@ fn tab_switcher_400_tabs_virtualizes_cards_and_rows_and_commits_scrolled_pick(
     let moved = tab_switcher::peek(browser.window.as_str()).expect("switcher still open");
     assert_eq!(moved.index, 200);
     let target_id = moved.ids[200].clone();
-    let target_bounds = browser
-        .bounds(cx, selector("switcher-card", target_id.as_str()))
-        .expect("scrolled target card is mounted");
-    let prev_bounds = browser
-        .bounds(cx, selector("switcher-card", moved.ids[199].as_str()))
-        .expect("previous card is mounted");
+    let target_bounds = browser.drawn(cx, selector("switcher-card", target_id.as_str()));
+    let prev_bounds = browser.drawn(cx, selector("switcher-card", moved.ids[199].as_str()));
     let target_center = f32::from(target_bounds.center().x);
     let prev_center = f32::from(prev_bounds.center().x);
     assert!(
@@ -515,9 +507,7 @@ fn tab_switcher_400_tabs_virtualizes_cards_and_rows_and_commits_scrolled_pick(
     );
     let list_frame = median_frame(cx, browser.handle.into());
     let list_target = list_open.ids[list_open.index].clone();
-    let _row_bounds = browser
-        .bounds(cx, selector("switcher-row", list_target.as_str()))
-        .expect("focused row is mounted");
+    let _row_bounds = browser.drawn(cx, selector("switcher-row", list_target.as_str()));
     browser.click(cx, selector("switcher-row", list_target.as_str()));
     assert!(!tab_switcher::is_open(browser.window.as_str()));
     assert_eq!(browser.active(), list_target);

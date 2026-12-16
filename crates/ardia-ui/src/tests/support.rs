@@ -421,6 +421,11 @@ impl Browser {
         visual.debug_bounds(selector)
     }
 
+    pub fn drawn(&self, cx: &mut TestAppContext, selector: &'static str) -> Bounds<Pixels> {
+        self.bounds(cx, selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
     pub fn open_peek_fully(&self, cx: &mut TestAppContext) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while self.view(cx, |view| view.peek_motion.motion().phase())
@@ -739,13 +744,19 @@ pub fn open_settings(
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     (host, handle)
+}
+
+pub fn settings_window(
+    cx: &mut TestAppContext,
+    host: Arc<dyn UiHost>,
+) -> WindowHandle<SettingsWindowView> {
+    cx.update(|cx| open_settings_window(host, cx))
+        .expect("settings open")
+        .downcast::<SettingsWindowView>()
+        .expect("a settings window")
 }
 
 pub fn order(browser: &Browser) -> Vec<TabId> {

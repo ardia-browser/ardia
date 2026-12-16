@@ -108,9 +108,7 @@ fn painted_hole(
 }
 
 fn popup_body(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
-    let card = browser
-        .bounds(cx, "extension-popup")
-        .expect("the popup shows");
+    let card = browser.drawn(cx, "extension-popup");
     let border = px(0.5);
     Bounds::from_corners(
         point(card.left() + border, card.top() + border),
@@ -136,7 +134,7 @@ fn the_extension_popup_receives_clicks_over_the_new_tab_search_box(cx: &mut Test
             .set_extension_popup(browser.window.clone(), Some(popup((480.0, 500.0))));
         settle(&browser, cx);
         assert!(browser.view(cx, |view| view.panel.is_hero()));
-        let search = browser.bounds(cx, "command-panel").expect("New Tab search");
+        let search = browser.drawn(cx, "command-panel");
         let body = popup_body(&browser, cx);
         assert!(body.intersects(&search));
         let overlap = body.intersect(&search).center();
@@ -192,9 +190,7 @@ fn an_extension_side_panel_clips_its_page_to_the_card_bottom_corners(cx: &mut Te
         view.chrome_layout().expect("laid out").frame.radius
     });
     assert!(radius > 2.0, "the default page frame rounds its card");
-    let card = browser
-        .bounds(cx, "extension-side-panel")
-        .expect("the side panel shows");
+    let card = browser.drawn(cx, "extension-side-panel");
     let header = px(crate::popovers::side_panel::HEADER + 0.5);
     let body = Bounds::from_corners(
         point(card.left(), card.top() + header),
@@ -361,9 +357,7 @@ fn popup_body_fills(
     browser: &Browser,
     cx: &mut TestAppContext,
 ) -> Vec<(Hsla, Bounds<ScaledPixels>)> {
-    let card = browser
-        .bounds(cx, "extension-popup")
-        .expect("the popup shows");
+    let card = browser.drawn(cx, "extension-popup");
     let body = popup_body(browser, cx);
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();

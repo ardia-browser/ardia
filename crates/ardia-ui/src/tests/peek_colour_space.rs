@@ -51,9 +51,7 @@ fn colour_spaces(browser: &Browser, cx: &mut TestAppContext) -> Spaces {
     visual.run_until_parked();
     browser.update(cx, |view, _, _| view.peek.snap(1.0));
     browser.redraw(cx);
-    let panel = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the pointer at the edge brings out the hover sidebar");
+    let panel = browser.drawn(cx, "peek-sidebar");
     let window = browser.view(cx, |view| {
         view.backdrop
             .shown()

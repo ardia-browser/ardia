@@ -171,7 +171,7 @@ fn right_clicking_update_in_the_footer_keeps_the_new_tab_menu(cx: &mut TestAppCo
     );
     browser.host.set_pending_update(ready());
     browser.redraw(cx);
-    let at = browser.bounds(cx, "update-button").expect("shown").center();
+    let at = browser.drawn(cx, "update-button").center();
     assert!(browser.bounds(cx, "sidebar-footer").unwrap().contains(&at));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
@@ -187,7 +187,7 @@ fn right_clicking_update_does_not_open_the_window_menu(cx: &mut TestAppContext) 
     let browser = Browser::open(cx);
     browser.host.set_pending_update(ready());
     browser.redraw(cx);
-    let at = browser.bounds(cx, "update-button").expect("shown").center();
+    let at = browser.drawn(cx, "update-button").center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -228,7 +228,7 @@ fn clicking_the_update_button_installs_in_every_stage_with_constant_width(cx: &m
     for stage in stages {
         browser.host.set_pending_update(Some(stage.clone()));
         browser.redraw(cx);
-        let button = browser.bounds(cx, "update-button").expect("shown");
+        let button = browser.drawn(cx, "update-button");
         assert!(browser.bounds(cx, "update-button-progress").is_some());
         if let Some(width) = expected_width {
             assert!(
@@ -276,7 +276,7 @@ fn the_update_button_uses_liquid_glass_when_enabled_and_solid_when_classic(
             browser.redraw(cx);
             crate::sidebar::motion_clock::advance(crate::sidebar::update_button::APPEAR);
             browser.redraw(cx);
-            let button = browser.bounds(cx, "update-button").expect("shown");
+            let button = browser.drawn(cx, "update-button");
             let glass_regions = cx
                 .update_window(browser.handle.into(), |_, window, cx| {
                     window.refresh();
@@ -303,7 +303,7 @@ fn the_update_button_uses_liquid_glass_when_enabled_and_solid_when_classic(
                     .set("interfaceStyle", "classic"),
             );
             browser.redraw(cx);
-            let button = browser.bounds(cx, "update-button").expect("shown");
+            let button = browser.drawn(cx, "update-button");
             let classic_regions = cx
                 .update_window(browser.handle.into(), |_, window, cx| {
                     window.refresh();
@@ -353,7 +353,7 @@ fn the_update_button_runs_field_load_fill_and_sweeps_cleanly_into_ready(cx: &mut
     browser.redraw(cx);
     crate::sidebar::motion_clock::advance(crate::sidebar::update_button::APPEAR);
     browser.redraw(cx);
-    let button = browser.bounds(cx, "update-button").expect("shown");
+    let button = browser.drawn(cx, "update-button");
     let at_rest = quads_in(&browser, cx, button);
     assert!(at_rest > 0, "expected settled button quads");
 
@@ -481,10 +481,8 @@ fn the_update_button_shares_a_narrow_sidebar_with_downloads(cx: &mut TestAppCont
                 );
                 let label = format!("sidebar width={width} address={address} update={update:?}");
                 check(&browser, cx, &label);
-                let button = browser.bounds(cx, "update-button").expect("shown");
-                let sidebar = browser
-                    .bounds(cx, "sidebar")
-                    .expect("the sidebar is docked");
+                let button = browser.drawn(cx, "update-button");
+                let sidebar = browser.drawn(cx, "sidebar");
                 assert!(
                     button.origin.x >= sidebar.origin.x
                         && button.origin.x + button.size.width
@@ -492,9 +490,8 @@ fn the_update_button_shares_a_narrow_sidebar_with_downloads(cx: &mut TestAppCont
                     "{label}: {button:?} leaves the sidebar {sidebar:?}"
                 );
                 for id in browser.state().profile_order.iter() {
-                    let dot = browser
-                        .bounds(cx, Box::leak(format!("profile-dot:{id}").into_boxed_str()))
-                        .expect("every profile shows its dot");
+                    let dot =
+                        browser.drawn(cx, Box::leak(format!("profile-dot:{id}").into_boxed_str()));
                     assert!(
                         !overlaps(dot, button)
                             && dot.origin.x + dot.size.width

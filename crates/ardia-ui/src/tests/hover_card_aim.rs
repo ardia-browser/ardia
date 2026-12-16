@@ -69,7 +69,7 @@ fn a_card_stays_while_the_pointer_heads_for_it_through_the_row_below(cx: &mut Te
     browser.settle_rows(cx);
     let row_selector: &'static str =
         Box::leak(format!("tab-row:{}", first.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, row_selector).expect("the row");
+    let row = browser.drawn(cx, row_selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
@@ -137,8 +137,8 @@ fn a_hold_that_is_overtaken_never_cancels_the_next_rows_hover(cx: &mut TestAppCo
     let selector = |tab: &ardia_state::TabId| -> &'static str {
         Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str())
     };
-    let row = browser.bounds(cx, selector(&first)).expect("the row");
-    let far = browser.bounds(cx, selector(&third)).expect("the third row");
+    let row = browser.drawn(cx, selector(&first));
+    let far = browser.drawn(cx, selector(&third));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
@@ -236,10 +236,10 @@ fn clicking_the_page_while_a_tab_hover_card_is_open_dismisses_it_immediately(
     let browser = Browser::open(cx);
     let tab = browser.new_tab(cx, "https://example.org/");
     browser.settle_rows(cx);
-    let page = browser.bounds(cx, "page").expect("the page").center();
+    let page = browser.drawn(cx, "page").center();
     let row_selector: &'static str =
         Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, row_selector).expect("the row");
+    let row = browser.drawn(cx, row_selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();

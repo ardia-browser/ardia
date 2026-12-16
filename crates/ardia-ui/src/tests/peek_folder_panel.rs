@@ -79,7 +79,7 @@ impl PeekedFolder {
     }
 
     fn peek_with_pointer(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        let page = self.browser.bounds(cx, "page").expect("the page");
+        let page = self.browser.drawn(cx, "page");
         let mut visual = self.visual(cx);
         let width = visual.update(|window, _| window.viewport_size().width);
         let edge_x = if self.trailing() {
@@ -179,7 +179,7 @@ fn onto_the_panel_keeps_both_open(cx: &mut TestAppContext, side: &str) {
     let mut visual = folder.peek_with_pointer(cx);
     let far = rest_on_the_panel(&folder, &mut visual, side);
 
-    let page = folder.browser.bounds(cx, "page").expect("the page");
+    let page = folder.browser.drawn(cx, "page");
     glide(&mut visual, far, page.center());
     frames(&mut visual, 60);
     assert!(
@@ -270,7 +270,7 @@ fn onto_the_tab_card_keeps_both_open(cx: &mut TestAppContext, side: &str) {
         "{side}: the tab's card stays up while the pointer rests on it"
     );
 
-    let page = folder.browser.bounds(cx, "page").expect("the page");
+    let page = folder.browser.drawn(cx, "page");
     let mut visual = folder.visual(cx);
     glide(&mut visual, far, page.center());
     frames(&mut visual, 60);

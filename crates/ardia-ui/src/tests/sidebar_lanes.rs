@@ -157,10 +157,8 @@ fn a_split_row_beside_a_pinned_pane_drags_only_its_own_panes(cx: &mut TestAppCon
     pin_row(&browser, cx, &c);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let from = browser
-        .bounds(cx, split_row(&browser, &a))
-        .expect("the split row");
-    let onto = browser.bounds(cx, row(&d)).expect("row d");
+    let from = browser.drawn(cx, split_row(&browser, &a));
+    let onto = browser.drawn(cx, row(&d));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     lift_at(&mut visual, from.center());
     let target = onto.center() + point(px(0.), px(8.));
@@ -182,7 +180,7 @@ fn shift_clicking_a_selected_row_keeps_the_range(cx: &mut TestAppContext) {
     let c = browser.new_tab(cx, "https://c.test/");
     browser.select_tabs(cx, vec![a, b.clone(), c]);
     browser.redraw(cx);
-    let at = browser.bounds(cx, row(&b)).expect("row b").center();
+    let at = browser.drawn(cx, row(&b)).center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::shift());
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::shift());
@@ -207,10 +205,8 @@ fn a_tab_rested_on_a_pinned_split_row_joins_it_pinned(cx: &mut TestAppContext) {
     pin_row(&browser, cx, &p);
     pin_row(&browser, cx, &q);
     split(&browser, cx, &[&p, &q]);
-    let from = browser.bounds(cx, row(&c)).expect("row c");
-    let onto = browser
-        .bounds(cx, split_row(&browser, &p))
-        .expect("the pinned split row");
+    let from = browser.drawn(cx, row(&c));
+    let onto = browser.drawn(cx, split_row(&browser, &p));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     lift_at(&mut visual, from.center());
     let target = point(onto.origin.x + onto.size.width * 0.75, onto.center().y);
@@ -237,8 +233,8 @@ fn a_tab_split_onto_a_pinned_row_takes_the_rows_lane(cx: &mut TestAppContext) {
     pin_row(&browser, cx, &p);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let from = browser.bounds(cx, row(&c)).expect("row c");
-    let onto = browser.bounds(cx, row(&p)).expect("the pinned row");
+    let from = browser.drawn(cx, row(&c));
+    let onto = browser.drawn(cx, row(&p));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     lift_at(&mut visual, from.center());
     let target = point(onto.origin.x + onto.size.width * 0.25, onto.center().y);
@@ -269,9 +265,9 @@ fn the_outgoing_profiles_collapsed_group_takes_no_drop(cx: &mut TestAppContext) 
     let work = work_profile(&browser, cx);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let header = browser.bounds(cx, "group-header").expect("the header");
-    let from = browser.bounds(cx, row(&d)).expect("row d");
-    let neutral = browser.bounds(cx, row(&e)).expect("row e").center();
+    let header = browser.drawn(cx, "group-header");
+    let from = browser.drawn(cx, row(&d));
+    let neutral = browser.drawn(cx, row(&e)).center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     lift_at(&mut visual, from.center());
     move_to(&mut visual, neutral, 2);
@@ -313,7 +309,7 @@ fn a_group_header_drops_its_hover_after_the_list_scrolls_it_away(cx: &mut TestAp
     }
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let header = browser.bounds(cx, "group-header").expect("the header");
+    let header = browser.drawn(cx, "group-header");
     let key = crate::sidebar::group_list::header_hover_key(g.as_str());
     let hovered = |visual: &mut VisualTestContext| {
         visual.update(|window, cx| {
@@ -356,8 +352,8 @@ fn a_selection_dropped_on_a_collapsed_group_moves_in_together(cx: &mut TestAppCo
     browser.select_tabs(cx, vec![a.clone(), b.clone()]);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let header = browser.bounds(cx, "group-header").expect("the header");
-    let from = browser.bounds(cx, row(&a)).expect("row a");
+    let header = browser.drawn(cx, "group-header");
+    let from = browser.drawn(cx, row(&a));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     lift_at(&mut visual, from.center());
     move_to(&mut visual, header.center(), 3);
@@ -392,7 +388,7 @@ fn a_drag_that_pages_to_another_profile_aims_without_a_new_move(cx: &mut TestApp
     let d = browser.new_tab(cx, "https://d.test/");
     browser.new_tab(cx, "https://e.test/");
     let (work, _) = work_with_pinned_row(&browser, cx);
-    let from = browser.bounds(cx, row(&d)).expect("row d");
+    let from = browser.drawn(cx, row(&d));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     lift_at(&mut visual, from.center());
     let resting = from.center() + point(px(0.), px(12.));
@@ -422,12 +418,12 @@ fn a_tab_dropped_among_another_profiles_pinned_rows_is_pinned_there(cx: &mut Tes
     let d = browser.new_tab(cx, "https://d.test/");
     browser.new_tab(cx, "https://e.test/");
     let (work, pinned) = work_with_pinned_row(&browser, cx);
-    let from = browser.bounds(cx, row(&d)).expect("row d");
+    let from = browser.drawn(cx, row(&d));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     lift_at(&mut visual, from.center());
     page_to(&browser, &work);
     wait_out_paging(&browser, cx);
-    let onto = browser.bounds(cx, row(&pinned)).expect("the pinned row");
+    let onto = browser.drawn(cx, row(&pinned));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     let target = onto.center() - point(px(0.), px(4.));
     move_to(&mut visual, target, 3);
@@ -450,10 +446,8 @@ fn a_full_split_refusal_shows_the_source_row_once_the_ghost_lands(cx: &mut TestA
     let c = browser.new_tab(cx, "https://c.test/");
     let d = browser.new_tab(cx, "https://d.test/");
     split(&browser, cx, &[&a, &b, &c]);
-    let from = browser.bounds(cx, row(&d)).expect("row d");
-    let onto = browser
-        .bounds(cx, split_row(&browser, &a))
-        .expect("the split row");
+    let from = browser.drawn(cx, row(&d));
+    let onto = browser.drawn(cx, split_row(&browser, &a));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     lift_at(&mut visual, from.center());
     let target = point(onto.origin.x + onto.size.width * 0.25, onto.center().y);
@@ -543,14 +537,12 @@ fn a_top_app_held_on_another_profiles_tab_moves_there_without_a_split(cx: &mut T
     switch_to(&browser, cx, &home);
     browser.redraw(cx);
     wait_out_paging(&browser, cx);
-    let tile = browser
-        .bounds(cx, selector("tile", top_app.as_str()))
-        .expect("the Top App tile");
+    let tile = browser.drawn(cx, selector("tile", top_app.as_str()));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     lift_at(&mut visual, tile.center());
     page_to(&browser, &work);
     wait_out_paging(&browser, cx);
-    let onto = browser.bounds(cx, row(&target)).expect("the work tab");
+    let onto = browser.drawn(cx, row(&target));
     let right = point(onto.origin.x + onto.size.width * 0.75, onto.center().y);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     rest_on(&mut visual, right);

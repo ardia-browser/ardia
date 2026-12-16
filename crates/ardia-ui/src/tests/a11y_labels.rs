@@ -7,10 +7,11 @@ use gpui::accesskit::{Action as A11yAction, NodeId, Role};
 use gpui::{AnyWindowHandle, TestAppContext};
 
 use super::support::Browser;
+use super::support::settings_window;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 #[derive(Clone, Debug)]
 struct Spoken {
@@ -112,11 +113,7 @@ fn settings(
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }
@@ -649,9 +646,7 @@ fn enter_on_a_focused_back_row_keeps_the_app_menu_open_and_focused(cx: &mut Test
 fn hovering_a_row_after_another_took_focus_runs_the_hovered_row(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     open_app_menu_with_settings_focused(&browser, cx);
-    let print = browser
-        .bounds(cx, "menu-print")
-        .expect("the app menu lists Print");
+    let print = browser.drawn(cx, "menu-print");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(print.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();

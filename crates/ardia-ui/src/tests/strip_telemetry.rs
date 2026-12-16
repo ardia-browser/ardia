@@ -113,7 +113,7 @@ fn a_strip_pick_after_a_wheel_scroll_counts_as_a_pick_after_scroll(cx: &mut Test
     }
     browser.redraw(cx);
     let shown = |browser: &Browser, cx: &mut TestAppContext| {
-        let strip = browser.bounds(cx, "tab-strip").expect("the strip");
+        let strip = browser.drawn(cx, "tab-strip");
         let (from, to) = (strip.left() + px(120.), strip.right() - px(240.));
         tabs.iter()
             .filter(|t| **t != browser.active())

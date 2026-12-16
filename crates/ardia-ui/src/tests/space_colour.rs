@@ -120,7 +120,7 @@ fn clicking_a_far_profile_dot_fades_through_each_profile_it_passes(cx: &mut Test
     let middle_colour = top(&browser, cx);
     switch_to(&first, cx);
     let selector: &'static str = Box::leak(format!("profile-dot:{far}").into_boxed_str());
-    let dot = browser.bounds(cx, selector).expect("the far profile's dot");
+    let dot = browser.drawn(cx, selector);
     let trace = film(&browser, cx, |browser, cx| {
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.simulate_click(dot.center(), Modifiers::none());

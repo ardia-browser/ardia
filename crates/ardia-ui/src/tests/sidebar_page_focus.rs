@@ -115,9 +115,7 @@ fn a_double_click_rename_takes_the_typing(cx: &mut TestAppContext) {
     browser.redraw(cx);
     browser.settle_rows(cx);
     cx.executor().advance_clock(CLICK_REACH);
-    let row = browser
-        .bounds(cx, row_selector(&tab))
-        .expect("the row is on screen");
+    let row = browser.drawn(cx, row_selector(&tab));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     for click_count in 1..=2 {
         visual.simulate_event(gpui::MouseDownEvent {
@@ -155,9 +153,7 @@ fn a_press_away_from_a_rename_commits_it(cx: &mut TestAppContext) {
     browser.redraw(cx);
     browser.settle_rows(cx);
     cx.executor().advance_clock(CLICK_REACH);
-    let row = browser
-        .bounds(cx, row_selector(&tab))
-        .expect("the row is on screen");
+    let row = browser.drawn(cx, row_selector(&tab));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     for click_count in 1..=2 {
         visual.simulate_event(gpui::MouseDownEvent {
@@ -259,9 +255,7 @@ fn open_tab_rename(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.redraw(cx);
     browser.settle_rows(cx);
     cx.executor().advance_clock(CLICK_REACH);
-    let row = browser
-        .bounds(cx, row_selector(tab))
-        .expect("the tab's row is on screen");
+    let row = browser.drawn(cx, row_selector(tab));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     for click_count in 1..=2 {
         visual.simulate_event(gpui::MouseDownEvent {

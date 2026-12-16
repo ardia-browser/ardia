@@ -17,9 +17,7 @@ fn title_and_close(
     cx: &mut TestAppContext,
     tab: &TabId,
 ) -> (Bounds<Pixels>, Option<Bounds<Pixels>>) {
-    let title = browser
-        .bounds(cx, selector("strip-title", tab))
-        .expect("the chip's title");
+    let title = browser.drawn(cx, selector("strip-title", tab));
     (title, browser.bounds(cx, selector("strip-close", tab)))
 }
 
@@ -35,11 +33,7 @@ fn interrupted_close_drops_the_sliding_strip_chip_at_once(cx: &mut TestAppContex
     motion_clock::advance(strip_motion::SLIDE);
     browser.redraw(cx);
 
-    let chip = |cx: &mut TestAppContext, tab: &TabId| {
-        browser
-            .bounds(cx, selector("strip-tab", tab))
-            .expect("chip")
-    };
+    let chip = |cx: &mut TestAppContext, tab: &TabId| browser.drawn(cx, selector("strip-tab", tab));
     let center = chip(cx, &b).center();
     hover(&browser, cx, center);
     browser.settle_strip(cx);
@@ -76,9 +70,7 @@ fn a_hovered_strip_tab_clips_its_title_before_the_close_button(cx: &mut TestAppC
     );
     let other = browser.new_tab(cx, "https://example.net/");
     for shown in [tab, other] {
-        let chip = browser
-            .bounds(cx, selector("strip-tab", &shown))
-            .expect("the strip chip");
+        let chip = browser.drawn(cx, selector("strip-tab", &shown));
         let (resting, resting_close) = title_and_close(&browser, cx, &shown);
         hover(&browser, cx, chip.center());
         let (title, close) = title_and_close(&browser, cx, &shown);
@@ -113,9 +105,7 @@ fn a_double_click_that_selects_a_strip_tab_does_not_close_it(cx: &mut TestAppCon
     let second = browser.new_tab(cx, "https://example.net/second");
     browser.settle_strip(cx);
     assert_eq!(browser.active(), second);
-    let chip = browser
-        .bounds(cx, selector("strip-tab", &first))
-        .expect("the strip chip");
+    let chip = browser.drawn(cx, selector("strip-tab", &first));
     hover(&browser, cx, chip.center());
     let (_, close) = title_and_close(&browser, cx, &first);
     let at = close
@@ -140,9 +130,7 @@ fn a_double_click_that_selects_a_strip_tab_does_not_close_it(cx: &mut TestAppCon
         browser.state().tab(first.as_str()).is_some(),
         "the second click of the double click closed the tab it selected"
     );
-    let other = browser
-        .bounds(cx, selector("strip-tab", &second))
-        .expect("the other chip");
+    let other = browser.drawn(cx, selector("strip-tab", &second));
     hover(&browser, cx, other.center());
     let close = title_and_close(&browser, cx, &second)
         .1

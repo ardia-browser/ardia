@@ -29,9 +29,7 @@ fn peek_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Material {
         view.peek.snap(shown);
     });
     browser.redraw(cx);
-    let panel = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the hover sidebar");
+    let panel = browser.drawn(cx, "peek-sidebar");
     let fill = browser.bounds(cx, "peek-sidebar-fill").is_some();
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
@@ -163,9 +161,7 @@ fn pinned_glass_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Ve
         view.peek.snap(shown);
     });
     browser.redraw(cx);
-    let panel = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the hover sidebar");
+    let panel = browser.drawn(cx, "peek-sidebar");
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);

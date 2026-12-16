@@ -72,19 +72,17 @@ fn the_preview_highlight_follows_mouse_moves_across_card_gaps(cx: &mut TestAppCo
 
     let browser = browser_with_tabs(cx);
     open(&browser, cx);
-    let panel = browser.bounds(cx, "tab-switcher").expect("the switcher");
+    let panel = browser.drawn(cx, "tab-switcher");
     let current = || peek(browser.window.as_str()).expect("the switcher");
     let initial = current().index;
     let first = (initial + 1) % current().ids.len();
     let second = if first == 0 { 1 } else { first - 1 };
     let card_bounds = |cx: &mut TestAppContext, index: usize| {
         let id = current().ids[index].clone();
-        browser
-            .bounds(
-                cx,
-                Box::leak(format!("switcher-card:{id}").into_boxed_str()),
-            )
-            .expect("the card")
+        browser.drawn(
+            cx,
+            Box::leak(format!("switcher-card:{id}").into_boxed_str()),
+        )
     };
     let exposed_point = |cx: &mut TestAppContext, index: usize| {
         let b = card_bounds(cx, index);
@@ -154,12 +152,10 @@ fn a_mouse_move_before_the_repaint_after_a_row_closes_picks_the_card_under_it(
         ids[closing + 2].clone(),
     );
     let exposed_shoulder = |cx: &mut TestAppContext, id: &ardia_state::TabId, right_side: bool| {
-        let b = browser
-            .bounds(
-                cx,
-                Box::leak(format!("switcher-card:{id}").into_boxed_str()),
-            )
-            .expect("the card");
+        let b = browser.drawn(
+            cx,
+            Box::leak(format!("switcher-card:{id}").into_boxed_str()),
+        );
         let x = if right_side {
             b.right() - px(42.0)
         } else {
@@ -217,7 +213,7 @@ fn escape_or_a_click_outside_closes_the_switcher_without_switching(cx: &mut Test
     assert_eq!(browser.active(), before);
 
     open(&browser, cx);
-    let panel = browser.bounds(cx, "tab-switcher").expect("the switcher");
+    let panel = browser.drawn(cx, "tab-switcher");
     let outside = point(panel.origin.x, panel.origin.y - px(40.));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_click(outside, gpui::Modifiers::none());
@@ -642,7 +638,7 @@ fn a_click_on_the_page_before_the_panel_is_drawn_cancels_the_switch(cx: &mut Tes
         attached,
         "the page's native view is attached, so the press lands on it"
     );
-    let page = browser.bounds(cx, "page").expect("the page");
+    let page = browser.drawn(cx, "page");
     let key = browser.window.as_str().to_owned();
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("a keystroke"), cx);
@@ -708,8 +704,8 @@ fn tab_switcher_pill_matches_active_card_width(cx: &mut TestAppContext) {
         .and_then(|open| open.chosen().cloned())
         .unwrap_or(active_before);
     let card_selector: &'static str = Box::leak(format!("switcher-card:{chosen}").into_boxed_str());
-    let card = browser.bounds(cx, card_selector).expect("active deck card");
-    let pill = browser.bounds(cx, "switcher-pill").expect("capsule pill");
+    let card = browser.drawn(cx, card_selector);
+    let pill = browser.drawn(cx, "switcher-pill");
     assert!(
         (f32::from(pill.size.width) - f32::from(card.size.width)).abs() < 0.5,
         "pill width {:?} should match active card width {:?}",
@@ -789,7 +785,7 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
         browser.redraw(cx);
     }
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let (classic_glass_matches, themed_quad_matches, fallback_grain_sprites) = cx
         .update_window(browser.handle.into(), |_, window, cx| {
             window.refresh();
@@ -939,7 +935,7 @@ fn deck_wheel_scrolls_to_last_tab_and_does_not_snap_back_from_tail(cx: &mut Test
     );
     browser.redraw(cx);
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let total = crate::sidebar::tab_switcher::peek(&key)
         .expect("open")
         .ids
@@ -1015,7 +1011,7 @@ fn deck_wheel_reaches_cards_past_the_depth_window_when_the_old_strip_would_fit(
     );
     browser.redraw(cx);
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let total = crate::sidebar::tab_switcher::peek(&key)
         .expect("open")
         .ids
@@ -1076,7 +1072,7 @@ fn open_deck_by_hand(
 }
 
 fn deck_scroll(browser: &Browser, cx: &mut TestAppContext, delta: gpui::ScrollDelta) {
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_event(gpui::ScrollEvent {
         position: panel.center(),
@@ -1153,12 +1149,10 @@ fn card_bounds_of(
     index: usize,
 ) -> gpui::Bounds<gpui::Pixels> {
     let id = crate::sidebar::tab_switcher::peek(key).expect("open").ids[index].clone();
-    browser
-        .bounds(
-            cx,
-            Box::leak(format!("switcher-card:{id}").into_boxed_str()),
-        )
-        .expect("the card is on stage")
+    browser.drawn(
+        cx,
+        Box::leak(format!("switcher-card:{id}").into_boxed_str()),
+    )
 }
 
 #[gpui::test]
@@ -1319,7 +1313,7 @@ fn closing_an_earlier_tab_after_wheel_scrub_clears_stale_scrub_focus(cx: &mut Te
     );
     browser.redraw(cx);
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     for _ in 0..4 {
         visual.simulate_event(ScrollEvent {
@@ -1468,8 +1462,8 @@ fn two_tab_deck_pill_aligns_with_selected_card(cx: &mut TestAppContext) {
         .and_then(|open| open.chosen().cloned())
         .expect("chosen tab");
     let card_selector: &'static str = Box::leak(format!("switcher-card:{chosen}").into_boxed_str());
-    let card = browser.bounds(cx, card_selector).expect("active pair card");
-    let pill = browser.bounds(cx, "switcher-pill").expect("pair pill");
+    let card = browser.drawn(cx, card_selector);
+    let pill = browser.drawn(cx, "switcher-pill");
     assert!(
         (f32::from(pill.origin.x) - f32::from(card.origin.x)).abs() < 0.5,
         "pair pill origin {:?} should align with selected card {:?}",
@@ -1508,7 +1502,7 @@ fn idle_pause_between_continuous_scrolls_discards_fractional_scrub(cx: &mut Test
     );
     browser.redraw(cx);
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let start_index = crate::sidebar::tab_switcher::peek(&key)
         .expect("open")
         .index;

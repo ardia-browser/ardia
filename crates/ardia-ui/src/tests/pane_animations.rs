@@ -6,7 +6,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px}
 use super::support::{Browser, SteppedClock, outlast_page_focus_wait, rebuilds_per_frame};
 
 fn pointer_on_the_page(browser: &Browser, cx: &mut TestAppContext) {
-    let page = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let page = browser.drawn(cx, "sidebar");
     let away = point(page.right() + px(300.), page.center().y);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(away, None, Modifiers::none());
@@ -66,7 +66,7 @@ fn a_fold_away_from_the_pointer_rebuilds_only_the_rows_it_moves(cx: &mut TestApp
 #[gpui::test]
 fn a_clicked_fold_rebuilds_only_the_rows_it_moves(cx: &mut TestAppContext) {
     let (browser, _, _) = bottom_group(cx);
-    let header = browser.bounds(cx, "group-header").expect("the header");
+    let header = browser.drawn(cx, "group-header");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(header.center(), None, Modifiers::none());
     visual.run_until_parked();
@@ -91,7 +91,7 @@ fn long_list_with_the_active_row_out_of_view(cx: &mut TestAppContext) -> (Browse
     browser.activate_tab(cx, &tabs[39]);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
+    let list = browser.drawn(cx, "sidebar-list");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     for _ in 0..4 {
         visual.simulate_event(gpui::ScrollEvent {

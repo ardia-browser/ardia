@@ -91,10 +91,7 @@ fn middle(browser: &Browser, cx: &mut TestAppContext) -> Pixels {
 }
 
 fn sidebar_right(browser: &Browser, cx: &mut TestAppContext) -> Pixels {
-    browser
-        .bounds(cx, "sidebar-header")
-        .expect("the sidebar header is drawn")
-        .right()
+    browser.drawn(cx, "sidebar-header").right()
 }
 
 #[gpui::test]
@@ -422,7 +419,7 @@ fn linux_header_menu_keeps_inside_the_sidebar_beside_profile_and_downloads(
             for style in ["hidden", "trafficLights"] {
                 set(&browser, cx, "windowButtons", style);
                 let case = format!("{width} pt, {side}, {style}, downloads {downloads}");
-                let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+                let sidebar = browser.drawn(cx, "sidebar");
                 let menu = browser
                     .bounds(cx, "app-menu")
                     .unwrap_or_else(|| panic!("{case}: the menu is drawn"));
@@ -460,7 +457,7 @@ fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext
         set(&browser, cx, "sidebarSide", side);
         for style in ["hidden", "native"] {
             set(&browser, cx, "windowButtons", style);
-            let button = browser.bounds(cx, "app-menu").expect("the menu button");
+            let button = browser.drawn(cx, "app-menu");
             browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
             cx.run_until_parked();
             let mut anchor = None;
@@ -966,9 +963,7 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
     let _desktop = DesktopLayout::of(&[B::Close, B::Minimize, B::Maximize], &[]);
     browser.redraw(cx);
     let offset = |browser: &Browser, cx: &mut TestAppContext| {
-        let header = browser
-            .bounds(cx, "sidebar-header")
-            .expect("the sidebar header is drawn");
+        let header = browser.drawn(cx, "sidebar-header");
         let name = browser
             .bounds(cx, "profile-indicator")
             .or_else(|| browser.bounds(cx, "profile-indicator-icon"))
@@ -976,9 +971,7 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
         name.left() - header.left()
     };
     let docked = offset(&browser, cx);
-    let maximize = browser
-        .bounds(cx, "caption-maximize")
-        .expect("the left buttons are drawn");
+    let maximize = browser.drawn(cx, "caption-maximize");
     let name = browser
         .bounds(cx, "profile-indicator")
         .or_else(|| browser.bounds(cx, "profile-indicator-icon"))
@@ -1026,7 +1019,7 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
         let _desktop = DesktopLayout::of(&[B::Close, B::Minimize, B::Maximize], &[]);
         browser.redraw(cx);
         let case = format!("160 pt {side} sidebar, close,minimize,maximize:");
-        let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+        let sidebar = browser.drawn(cx, "sidebar");
         assert_eq!(
             f32::from(sidebar.size.width) / crate::scale::current(),
             ardia_theme::layout::SIDEBAR_MIN_WIDTH,
@@ -1597,7 +1590,7 @@ fn linux_traffic_lights_and_hover_marks_center_across_layouts(cx: &mut TestAppCo
         ("sidebar", lights::ARC_CENTER),
     ] {
         set(&browser, cx, "addressBar", address_bar);
-        let peek = browser.bounds(cx, "peek-sidebar").expect("peek sidebar");
+        let peek = browser.drawn(cx, "peek-sidebar");
         let scale = crate::scale::current();
         let expected = [
             f32::from(peek.left()) / scale + local_expected[0],

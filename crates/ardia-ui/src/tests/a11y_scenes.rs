@@ -371,7 +371,7 @@ pub fn hover_card(cx: &mut TestAppContext) -> Vec<Node> {
     browser.settle_rows(cx);
     let selector: &'static str =
         Box::leak(format!("tab-row:{}", sleeper.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, selector).expect("the row");
+    let row = browser.drawn(cx, selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();

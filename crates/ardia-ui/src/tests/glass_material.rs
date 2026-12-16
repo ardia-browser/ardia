@@ -285,12 +285,12 @@ fn sliding_profiles_keep_distinct_glass_groups_and_stationary_viewport_clips(
     browser.settle_rows(cx);
     browser.redraw(cx);
 
-    let pages_bounds = browser.bounds(cx, "sidebar-pages").expect("sidebar-pages");
+    let pages_bounds = browser.drawn(cx, "sidebar-pages");
     let home_group = crate::primitives::glass::pinned_grid_glass_group(home.as_str());
     let work_group = crate::primitives::glass::pinned_grid_glass_group(work.as_str());
     assert_ne!(home_group, work_group);
 
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let sidebar = browser.drawn(cx, "sidebar");
     let at = sidebar.center();
     let swipe_event = |dx: f32, gesture_phase: gpui::ScrollPhase| gpui::ScrollEvent {
         position: at,

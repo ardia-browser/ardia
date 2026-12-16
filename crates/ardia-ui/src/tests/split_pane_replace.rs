@@ -51,7 +51,7 @@ fn pane_middle(
     slot: usize,
     of: usize,
 ) -> Point<Pixels> {
-    let page = browser.bounds(cx, "split-view").expect("the split");
+    let page = browser.drawn(cx, "split-view");
     let share = page.size.width / of as f32;
     point(
         page.origin.x + share * slot as f32 + share / 2.0,
@@ -101,8 +101,7 @@ fn hover_row_over(
 
 fn chip(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Point<Pixels> {
     browser
-        .bounds(cx, Box::leak(format!("split-pane:{tab}").into_boxed_str()))
-        .expect("the pane chip")
+        .drawn(cx, Box::leak(format!("split-pane:{tab}").into_boxed_str()))
         .center()
 }
 
@@ -174,7 +173,7 @@ fn a_sidebar_tab_dropped_on_the_first_pane_takes_that_pane(cx: &mut TestAppConte
     let (windows_before, tabs_before) = (windows(&browser), browser.tab_count());
     let middle = pane_middle(&browser, cx, 0, 2);
     let preview = hover_row_over(&browser, cx, &loose, middle).expect("a drop highlight");
-    let page = browser.bounds(cx, "split-view").expect("the split");
+    let page = browser.drawn(cx, "split-view");
     assert!(
         preview.size.width > page.size.width / 2.0 - px(40.)
             && preview.right() < page.center().x + px(8.),
@@ -229,7 +228,7 @@ fn a_full_split_takes_a_sidebar_tab_on_a_pane_and_still_rejects_new_panes(cx: &m
     } = split_with_a_loose_tab(cx, ardia_state::splits::MAX_SPLIT_PANES);
     let full = panes(&browser, &left);
     let windows_before = windows(&browser);
-    let page = browser.bounds(cx, "split-view").expect("the split");
+    let page = browser.drawn(cx, "split-view");
     let edge = point(page.origin.x + px(8.), page.center().y);
     let preview = hover_row_over(&browser, cx, &loose, edge).expect("a drop highlight");
     assert!(
@@ -493,10 +492,8 @@ fn a_release_on_a_full_split_divider_neither_replaces_nor_tears_off(cx: &mut Tes
     } = split_with_a_loose_tab(cx, ardia_state::splits::MAX_SPLIT_PANES);
     let full = panes(&browser, &left);
     let (windows_before, tabs_before) = (windows(&browser), browser.tab_count());
-    let handle = browser
-        .bounds(cx, "split-handle-0")
-        .expect("the first divider");
-    let page = browser.bounds(cx, "split-view").expect("the split");
+    let handle = browser.drawn(cx, "split-handle-0");
+    let page = browser.drawn(cx, "split-view");
     let divider = point(handle.center().x, page.center().y);
     hover_row_over(&browser, cx, &loose, divider);
     release_at(&browser, cx, divider);
@@ -576,9 +573,7 @@ fn picks(sharing: &crate::tests::sharing::Sharing) -> u64 {
 }
 
 fn strip_chip(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Bounds<Pixels> {
-    browser
-        .bounds(cx, Box::leak(format!("strip-tab:{tab}").into_boxed_str()))
-        .expect("the strip chip")
+    browser.drawn(cx, Box::leak(format!("strip-tab:{tab}").into_boxed_str()))
 }
 
 #[gpui::test]

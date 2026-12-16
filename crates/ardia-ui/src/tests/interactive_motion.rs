@@ -49,7 +49,7 @@ fn a_profile_switch_from_the_keyboard_slides_on_interactive_frames(cx: &mut Test
 #[gpui::test]
 fn a_released_partial_sidebar_swipe_settles_on_interactive_frames(cx: &mut TestAppContext) {
     let (browser, home, _) = with_work_profile(cx);
-    let at = browser.bounds(cx, "sidebar").expect("the sidebar").center();
+    let at = browser.drawn(cx, "sidebar").center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     let swipe = |dx: f32, phase, step: u64| gpui::ScrollEvent {
         position: at,
@@ -144,7 +144,7 @@ fn dock_slide_resizes_the_native_page_with_the_card(cx: &mut TestAppContext) {
             );
             last_width = width;
         }
-        let page = browser.bounds(cx, "page").expect("page clip");
+        let page = browser.drawn(cx, "page");
         let (covered, exposed) = if side == SidebarSide::Left {
             (page.left() - px(5.0), page.left() + px(5.0))
         } else {
@@ -993,7 +993,7 @@ impl<'a> PanelProbe<'a> {
     }
 
     fn hit_edge(&self, cx: &mut TestAppContext, right: bool, top: bool, case: &str) {
-        let b = self.0.bounds(cx, "page").expect("page");
+        let b = self.0.drawn(cx, "page");
         let w = self.0.handle.into();
         let h = |x, y| cx.hit_test_native_view(w, point(x, y)).is_some();
         let d = if right { 1.0 } else { -1.0 };

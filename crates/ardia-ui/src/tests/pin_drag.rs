@@ -330,12 +330,10 @@ fn a_split_row_dropped_on_the_tiles_is_not_pinned_as_tiles(cx: &mut TestAppConte
         .expect("a split")
         .id
         .clone();
-    let row = browser
-        .bounds(
-            cx,
-            Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
-        )
-        .expect("the split row");
+    let row = browser.drawn(
+        cx,
+        Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
+    );
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
@@ -468,12 +466,10 @@ fn a_split_row_released_on_a_tile_spot_still_pins_nothing(cx: &mut TestAppContex
         .expect("a split")
         .id
         .clone();
-    let row = browser
-        .bounds(
-            cx,
-            Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
-        )
-        .expect("the split row");
+    let row = browser.drawn(
+        cx,
+        Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
+    );
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
@@ -709,12 +705,10 @@ fn a_split_row_dropped_on_the_bookmarks_bar_bookmarks_every_pane(cx: &mut TestAp
         .expect("a split")
         .id
         .clone();
-    let row = browser
-        .bounds(
-            cx,
-            Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
-        )
-        .expect("the split row");
+    let row = browser.drawn(
+        cx,
+        Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
+    );
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     press_and_lift(&mut visual, row.center());
     let aim = |v: &mut VisualTestContext| {

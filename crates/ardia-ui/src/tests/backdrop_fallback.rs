@@ -10,12 +10,13 @@ use gpui::{
 };
 
 use super::support::Browser;
+use super::support::settings_window;
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::window::backdrop::BackdropDriver;
 use crate::window::backdrop_fallback::FallbackBackdrop;
-use crate::{OpenWindowTarget, UiHost, open_little_ardia_window, open_settings_window};
+use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
 
 const GREEN: Rgba = Rgba {
     r: 0.239,
@@ -277,11 +278,7 @@ fn settings(
         .expect("a main window");
     prepare(&host);
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     handle
         .update(cx, |_, window, _| window.activate_window())
         .expect("open");

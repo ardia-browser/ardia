@@ -35,10 +35,8 @@ fn the_bookmarks_page_lists_the_bar_beside_the_folder_tree(cx: &mut TestAppConte
     seed(&browser);
     browser.new_tab(cx, "ardia://bookmarks");
     assert!(browser.bounds(cx, "bookmarks-page").is_some());
-    let tree = browser
-        .bounds(cx, "bookmarks-tree")
-        .expect("the folder tree");
-    let list = browser.bounds(cx, "bookmarks-list").expect("the list");
+    let tree = browser.drawn(cx, "bookmarks-tree");
+    let list = browser.drawn(cx, "bookmarks-list");
     assert!(tree.right() <= list.left(), "the tree sits beside the list");
     assert!(browser.bounds(cx, "bookmark-row:Alpha").is_some());
     assert!(browser.bounds(cx, "bookmark-row:Work").is_some());

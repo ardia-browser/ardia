@@ -169,7 +169,7 @@ fn a_peek_button_pressed_while_the_card_is_pinched_is_counted(cx: &mut TestAppCo
     assert_eq!(sharing.take_one("peek_chrome_presses_mid_gesture"), 0);
     browser.settle_peek(cx);
     open_peek(&browser, cx);
-    let card = browser.bounds(cx, "peek-card").expect("a card");
+    let card = browser.drawn(cx, "peek-card");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     pinch(&mut visual, card.center(), gpui::TouchPhase::Started);
     assert!(browser.view(cx, |view| view.peek_motion.motion().mid_gesture()));

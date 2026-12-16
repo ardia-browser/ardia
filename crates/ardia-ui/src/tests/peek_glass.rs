@@ -70,7 +70,7 @@ fn glass_in(browser: &Browser, cx: &mut TestAppContext, area: Bounds<Pixels>) ->
 }
 
 fn tiles(browser: &Browser, cx: &mut TestAppContext, panel: &'static str) -> Glass {
-    let area = browser.bounds(cx, panel).expect("the sidebar");
+    let area = browser.drawn(cx, panel);
     let tiles = Bounds {
         size: gpui::size(area.size.width, Pixels::from(140.0)),
         ..area
@@ -116,9 +116,7 @@ fn chips_rest_on_the_card(
     let panel = browser
         .bounds(cx, card)
         .unwrap_or_else(|| panic!("{label}: the {card} is shown"));
-    let chip = browser
-        .bounds(cx, "command-add")
-        .expect("the Open a tab chip");
+    let chip = browser.drawn(cx, "command-add");
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -219,7 +217,7 @@ fn command_t_on_a_new_tab_page_draws_one_search_box_with_native_chips(cx: &mut T
             browser.view(cx, |view| view.panel.is_hero()),
             "{label}: the hero box takes the typing"
         );
-        let hero = browser.bounds(cx, "ntp-bar").expect("the hero box");
+        let hero = browser.drawn(cx, "ntp-bar");
         let glass = glass_in(&browser, cx, hero);
         let chips = cx
             .update_window(browser.handle.into(), |_, window, _| {

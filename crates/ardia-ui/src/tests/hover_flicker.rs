@@ -527,10 +527,10 @@ fn run_case(cx: &mut TestAppContext, case: Case) {
     let (field_center, target) = hover_field_and_find(&browser, cx, bar.field, target_selector);
     let close = match case.close {
         CloseAt::Target => target,
-        CloseAt::Copy => browser.bounds(cx, bar.copy).expect("copy").center(),
+        CloseAt::Copy => browser.drawn(cx, bar.copy).center(),
         CloseAt::FieldLeft => {
             let (x, y) = bar.field_left;
-            browser.bounds(cx, bar.field).expect("field").origin + point(px(x), px(y))
+            browser.drawn(cx, bar.field).origin + point(px(x), px(y))
         }
         CloseAt::FieldCenter => field_center,
     };
@@ -749,7 +749,7 @@ fn clicking_outside_search_bar_to_close_popover_collapses_cleanly_without_stuck_
 
         let (mode, button) = (bar.setting, bar.site_controls);
         let (_, btn_center) = hover_field_and_find(&browser, cx, bar.field, button);
-        let outside = browser.bounds(cx, "content-card").expect("content-card");
+        let outside = browser.drawn(cx, "content-card");
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.simulate_click(btn_center, Modifiers::none());
         visual.run_until_parked();

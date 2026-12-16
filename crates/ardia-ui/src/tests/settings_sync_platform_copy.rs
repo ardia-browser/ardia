@@ -1,6 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::a11y_scenes::{settings_window, tree};
+use super::support::settings_window;
 use crate::platform_copy::mac_only_words_in;
 use crate::settings::sync_sheets;
 use crate::sync_api::{FolderInfo, SyncAnswer};

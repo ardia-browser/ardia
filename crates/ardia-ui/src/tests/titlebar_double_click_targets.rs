@@ -589,10 +589,7 @@ fn right_click_without_a_window_menu_keeps_the_sidebar_new_tab_menu(cx: &mut Tes
         (&LAYOUTS[2], "arc-sidebar-toggle", true),
     ] {
         let browser = open(cx, layout);
-        let at = browser
-            .bounds(cx, selector)
-            .expect("visible toggle")
-            .center();
+        let at = browser.drawn(cx, selector).center();
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.set_window_controls(gpui::WindowControls {
             window_menu: false,
@@ -621,7 +618,7 @@ fn right_clicking_the_app_menu_on_the_strip_or_floating_sidebar_keeps_new_tab(
             super::support::float_the_sidebar(&browser, cx);
             assert!(browser.bounds(cx, "peek-sidebar").is_some());
         }
-        let at = browser.bounds(cx, "app-menu").expect("app menu").center();
+        let at = browser.drawn(cx, "app-menu").center();
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
         visual.run_until_parked();
@@ -710,7 +707,7 @@ fn right_clicking_contributed_toolbar_controls_keeps_the_window_menu_closed(
         browser.redraw(cx);
         for (slot, _) in controls {
             let selector = slot.as_str();
-            let bounds = browser.bounds(cx, selector).expect(selector);
+            let bounds = browser.drawn(cx, selector);
             let edge = bounds.bottom_right() - point(px(EDGE), px(EDGE));
             let left = point(bounds.left(), bounds.center().y);
             for at in [bounds.center(), edge, left] {

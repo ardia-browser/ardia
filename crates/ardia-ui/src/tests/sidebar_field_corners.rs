@@ -7,9 +7,7 @@ use crate::content::toolbar::sidebar_field_row;
 
 fn field_corners(cx: &mut TestAppContext, browser: &Browser) -> Vec<f32> {
     browser.redraw(cx);
-    let field = browser
-        .bounds(cx, "arc-address")
-        .expect("the sidebar field");
+    let field = browser.drawn(cx, "arc-address");
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);

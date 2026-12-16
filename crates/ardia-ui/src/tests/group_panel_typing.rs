@@ -99,10 +99,7 @@ impl Folded {
     }
 
     fn header(&self, cx: &mut TestAppContext) -> Point<Pixels> {
-        self.browser
-            .bounds(cx, "group-header")
-            .expect("the header")
-            .center()
+        self.browser.drawn(cx, "group-header").center()
     }
 
     fn hover_header(&self, cx: &mut TestAppContext) -> VisualTestContext {
@@ -788,11 +785,7 @@ fn opening_the_group_under_its_panel_puts_the_panel_away(cx: &mut TestAppContext
 fn leaving_the_panel_onto_the_page_dismisses_it_and_returns_focus(cx: &mut TestAppContext) {
     let folded = Folded::with_focused_page(cx);
     let header = folded.header(cx);
-    let page = folded
-        .browser
-        .bounds(cx, "page")
-        .expect("the page")
-        .center();
+    let page = folded.browser.drawn(cx, "page").center();
     let mut visual = folded.hover_header(cx);
     let panel = visual.debug_bounds("group-panel").expect("panel").center();
     glide(&mut visual, header, panel);
@@ -822,11 +815,7 @@ fn leaving_the_panel_onto_the_page_dismisses_it_and_returns_focus(cx: &mut TestA
 #[gpui::test]
 fn clicking_the_page_while_the_panel_is_open_dismisses_it_immediately(cx: &mut TestAppContext) {
     let folded = Folded::with_focused_page(cx);
-    let page = folded
-        .browser
-        .bounds(cx, "page")
-        .expect("the page")
-        .center();
+    let page = folded.browser.drawn(cx, "page").center();
     let mut visual = folded.hover_header(cx);
     assert!(folded.shown(), "the panel is open");
     assert!(

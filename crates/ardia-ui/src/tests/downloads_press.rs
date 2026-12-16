@@ -57,7 +57,7 @@ fn a_press_on_the_page_goes_through_the_downloads_panel_and_closes_it(cx: &mut T
         None,
     );
     open_downloads_as_a_download_does(&browser, cx);
-    let page = browser.bounds(cx, "page").expect("the page is laid out");
+    let page = browser.drawn(cx, "page");
     assert!(
         cx.hit_test_native_view(browser.handle.into(), page.center())
             .is_some(),
@@ -117,9 +117,7 @@ fn a_right_press_that_closed_the_panel_does_not_swallow_the_next_click_on_the_bu
 ) {
     let browser = Browser::open(cx);
     open_downloads_as_a_download_does(&browser, cx);
-    let button = browser
-        .bounds(cx, "downloads-button")
-        .expect("the Downloads button shows");
+    let button = browser.drawn(cx, "downloads-button");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(button.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(button.center(), MouseButton::Right, Modifiers::none());
@@ -134,10 +132,8 @@ fn a_right_press_that_closed_the_panel_does_not_swallow_the_next_click_on_the_bu
 fn a_press_on_the_button_that_slid_off_does_not_swallow_the_next_click(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     open_downloads_as_a_download_does(&browser, cx);
-    let button = browser
-        .bounds(cx, "downloads-button")
-        .expect("the Downloads button shows");
-    let page = browser.bounds(cx, "page").expect("the page is laid out");
+    let button = browser.drawn(cx, "downloads-button");
+    let page = browser.drawn(cx, "page");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_up(page.center(), MouseButton::Left, Modifiers::none());
@@ -172,9 +168,7 @@ fn opening_downloads_in_arc_sidebar_keeps_page_focus_and_passes_clicks_through(
     let tab = browser.new_tab(cx, "https://images.example/");
     attach_and_focus_page(&browser, cx, &tab);
     open_downloads_as_a_download_does(&browser, cx);
-    let panel = browser
-        .bounds(cx, "downloads-popover")
-        .expect("the Downloads panel shows");
+    let panel = browser.drawn(cx, "downloads-popover");
     assert!(
         f32::from(panel.origin.y) > 300.0,
         "in ArcSidebar the Downloads panel opens in the bottom-left corner"
@@ -183,7 +177,7 @@ fn opening_downloads_in_arc_sidebar_keeps_page_focus_and_passes_clicks_through(
         page_holds_focus(&browser, cx, &tab),
         "auto-opening Downloads must not steal focus from the page"
     );
-    let page = browser.bounds(cx, "page").expect("the page is laid out");
+    let page = browser.drawn(cx, "page");
     assert!(
         cx.hit_test_native_view(browser.handle.into(), page.center())
             .is_some(),
@@ -205,9 +199,7 @@ fn clicking_inside_downloads_keeps_it_open_and_escape_closes_it_when_window_focu
     let tab = browser.new_tab(cx, "https://images.example/");
     attach_and_focus_page(&browser, cx, &tab);
     open_downloads_as_a_download_does(&browser, cx);
-    let panel = browser
-        .bounds(cx, "downloads-popover")
-        .expect("the Downloads panel shows");
+    let panel = browser.drawn(cx, "downloads-popover");
     let header_point = gpui::point(
         panel.origin.x + gpui::px(24.0),
         panel.origin.y + gpui::px(14.0),
@@ -238,9 +230,7 @@ fn a_press_outside_a_download_row_menu_closes_only_the_menu(cx: &mut TestAppCont
     let browser = Browser::open(cx);
     let _tab = browser.new_tab(cx, "https://images.example/");
     open_downloads_as_a_download_does(&browser, cx);
-    let panel = browser
-        .bounds(cx, "downloads-popover")
-        .expect("the Downloads panel shows");
+    let panel = browser.drawn(cx, "downloads-popover");
     let menu_at = gpui::point(
         panel.origin.x + panel.size.width - gpui::px(8.0),
         panel.origin.y + gpui::px(40.0),
@@ -253,7 +243,7 @@ fn a_press_outside_a_download_row_menu_closes_only_the_menu(cx: &mut TestAppCont
         );
     });
     browser.redraw(cx);
-    let page = browser.bounds(cx, "page").expect("the page is laid out");
+    let page = browser.drawn(cx, "page");
     let _ = sharing.taken();
     press(&browser, cx, page.center());
     let menu_open = browser.update(cx, |view, _, _| view.ui.menu.is_some());
@@ -303,7 +293,7 @@ fn a_press_on_the_close_confirmation_dialog_keeps_the_downloads_panel_open(
         0,
         "pressing the close-confirmation dialog is not a press-through close of Downloads"
     );
-    let page = browser.bounds(cx, "page").expect("the page is laid out");
+    let page = browser.drawn(cx, "page");
     press(&browser, cx, page.center());
     assert_eq!(popover(&browser), None);
     assert_eq!(sharing.take_one("downloads_panel_press_closes"), 1);

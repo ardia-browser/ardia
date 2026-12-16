@@ -209,9 +209,7 @@ fn hover_close(
 ) -> gpui::Bounds<gpui::Pixels> {
     let pane = chip(browser, cx, tab);
     hover(browser, cx, pane.center());
-    let close = browser
-        .bounds(cx, selector("split-pane-close", tab.as_str()))
-        .expect("the hovered pane shows Close");
+    let close = browser.drawn(cx, selector("split-pane-close", tab.as_str()));
     assert!(
         close.left() >= pane.left() && close.right() <= pane.right(),
         "Close {close:?} spills out of {pane:?}"
@@ -393,9 +391,7 @@ fn a_dragged_split_row_ghost_shows_its_panes_not_a_count(cx: &mut TestAppContext
         .split_of(t[1].as_str())
         .map(|s| s.id.clone())
         .expect("a split");
-    let r = browser
-        .bounds(cx, selector("split-row", id.as_str()))
-        .expect("the split row");
+    let r = browser.drawn(cx, selector("split-row", id.as_str()));
     let onto = row(&browser, cx, &t[3]);
     let edge = point(r.center().x, r.bottom() - px(1.));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);

@@ -150,7 +150,7 @@ impl H {
     }
 
     fn rect(&self, cx: &mut TestAppContext, sel: &'static str) -> Bounds<Pixels> {
-        self.bounds(cx, sel).expect(sel)
+        self.drawn(cx, sel)
     }
 
     fn has_call(&self, call: &HostCall) -> bool {
@@ -1116,11 +1116,11 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     browser.redraw(cx);
     browser.redraw(cx);
 
-    let sidebar = browser.bounds(cx, "sidebar").expect("docked sidebar");
+    let sidebar = browser.drawn(cx, "sidebar");
     let tile_selector: &'static str =
         Box::leak(format!("tile:{}", calendar.as_str()).into_boxed_str());
-    let tile = browser.bounds(cx, tile_selector).expect("calendar tile");
-    let docked = browser.bounds(cx, "meeting-alert").expect("calendar alert");
+    let tile = browser.drawn(cx, tile_selector);
+    let docked = browser.drawn(cx, "meeting-alert");
     assert_eq!(
         docked.left() - sidebar.right(),
         px(crate::sidebar::hover_card::GAP)
@@ -1142,14 +1142,10 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     motion_clock::run_freely();
     assert!(browser.bounds(cx, "sidebar").is_none());
 
-    let content = browser.bounds(cx, "content-card").expect("page card");
-    let alert = browser.bounds(cx, "meeting-alert").expect("calendar alert");
-    let close = browser
-        .bounds(cx, "meeting-alert-ignore")
-        .expect("ignore button");
-    let view = browser
-        .bounds(cx, "meeting-alert-view")
-        .expect("view event button");
+    let content = browser.drawn(cx, "content-card");
+    let alert = browser.drawn(cx, "meeting-alert");
+    let close = browser.drawn(cx, "meeting-alert-ignore");
+    let view = browser.drawn(cx, "meeting-alert-view");
     let edge = browser
         .bounds(cx, "caption-corner-plate")
         .map_or(content.top(), |plate| plate.bottom());
@@ -1192,9 +1188,9 @@ fn with_top_tabs_and_no_calendar_tile_the_alert_sits_below_the_toolbar_in_the_pa
     assert!(browser.bounds(cx, "tab-strip").is_some());
     assert!(browser.bounds(cx, "sidebar").is_none());
 
-    let content = browser.bounds(cx, "content-card").expect("page card");
-    let toolbar = browser.bounds(cx, "toolbar").expect("toolbar");
-    let alert = browser.bounds(cx, "meeting-alert").expect("calendar alert");
+    let content = browser.drawn(cx, "content-card");
+    let toolbar = browser.drawn(cx, "toolbar");
+    let alert = browser.drawn(cx, "meeting-alert");
     assert_eq!(alert.top() - toolbar.bottom(), px(8.));
     assert_eq!(content.right() - alert.right(), px(8.));
 }

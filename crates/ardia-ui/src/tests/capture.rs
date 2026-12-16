@@ -134,9 +134,7 @@ fn a_drag_over_the_page_copies_that_area_in_page_points(cx: &mut TestAppContext)
     let mut visual = visual(&browser, cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
-    let selection = browser
-        .bounds(cx, "capture-selection")
-        .expect("the dragged area is drawn");
+    let selection = browser.drawn(cx, "capture-selection");
     assert_eq!(selection.size, gpui::size(px(200.0), px(100.0)));
     assert!(browser.bounds(cx, "capture-size").is_some());
     visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());

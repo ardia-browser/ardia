@@ -3,11 +3,12 @@ use std::sync::Arc;
 use ardia_state::windows::WindowKind;
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 
+use super::support::settings_window;
 use crate::host::{OfficialPlugin, OfficialPluginState};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::rows::{self, Pane};
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 const MAC_ONLY_ROWS: [&str; 7] = [
     "tabs.littleArdiaShortcutFromAnyApp",
@@ -52,11 +53,7 @@ fn settings_on(
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }

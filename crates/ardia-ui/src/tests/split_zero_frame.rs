@@ -59,7 +59,7 @@ fn assert_flush_right_and_bottom(
     selector: &'static str,
 ) {
     let (width, height) = window_size(browser, cx);
-    let [_, _, right, bottom] = edges(browser.bounds(cx, selector).expect(selector));
+    let [_, _, right, bottom] = edges(browser.drawn(cx, selector));
     assert_eq!(
         (right, bottom),
         (width, height),
@@ -143,10 +143,8 @@ fn the_separator_sits_in_the_gap(cx: &mut TestAppContext, orientation: Orientati
     let browser = frameless(cx);
     split(&browser, cx, orientation);
     let vertical = orientation == Orientation::Horizontal;
-    let line = browser.bounds(cx, SEPARATOR).expect("the hairline");
-    let handle = browser
-        .bounds(cx, "split-handle-0")
-        .expect("the divider stays draggable");
+    let line = browser.drawn(cx, SEPARATOR);
+    let handle = browser.drawn(cx, "split-handle-0");
     let [lx, ly, lr, lb] = edges(line);
     let [hx, hy, hr, hb] = edges(handle);
     let [gx, gy, gr, gb] = [
@@ -155,7 +153,7 @@ fn the_separator_sits_in_the_gap(cx: &mut TestAppContext, orientation: Orientati
         hr - HANDLE_SLOP,
         hb - HANDLE_SLOP,
     ];
-    let [sx, sy, sr, sb] = edges(browser.bounds(cx, "split-view").expect("the split"));
+    let [sx, sy, sr, sb] = edges(browser.drawn(cx, "split-view"));
     if vertical {
         assert_eq!((ly, lb), (sy, sb), "the hairline runs the full height");
         assert!(lx >= gx && lr <= gr, "the hairline sits in the gap");
@@ -256,9 +254,7 @@ fn three_panes_keep_their_hairlines_clear_at_110_percent_on_a_125_display(cx: &m
         let mut panes: Vec<[f32; 4]> = tabs
             .iter()
             .map(|tab| {
-                let bounds = browser
-                    .bounds(cx, leaked(format!("pane:{tab}")))
-                    .expect("each pane is laid out");
+                let bounds = browser.drawn(cx, leaked(format!("pane:{tab}")));
                 edges(bounds).map(|edge| (edge * 1.25).round())
             })
             .collect();
@@ -324,8 +320,8 @@ fn dragging_the_divider_over_the_hairline_resizes_the_split_and_moves_the_hairli
     let browser = frameless(cx);
     let first = split(&browser, cx, Orientation::Horizontal);
     let before = first_share(&browser, &first);
-    let line = browser.bounds(cx, SEPARATOR).expect("the hairline");
-    let handle = browser.bounds(cx, "split-handle-0").expect("the divider");
+    let line = browser.drawn(cx, SEPARATOR);
+    let handle = browser.drawn(cx, "split-handle-0");
     let start: Point<Pixels> = line.center();
     let end = point(start.x + gpui::px(90.0), start.y);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -344,8 +340,8 @@ fn dragging_the_divider_over_the_hairline_resizes_the_split_and_moves_the_hairli
         first_share(&browser, &first) > before,
         "a press on the hairline grabs the divider under it"
     );
-    let moved = browser.bounds(cx, SEPARATOR).expect("the hairline");
-    let moved_handle = browser.bounds(cx, "split-handle-0").expect("the divider");
+    let moved = browser.drawn(cx, SEPARATOR);
+    let moved_handle = browser.drawn(cx, "split-handle-0");
     let travel = f32::from(moved.center().x - line.center().x);
     let handle_travel = f32::from(moved_handle.center().x - handle.center().x);
     assert!(travel > 0.0, "the hairline moves with the drag: {travel}");

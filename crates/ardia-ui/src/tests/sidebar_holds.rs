@@ -101,9 +101,9 @@ fn narrow_sidebar_keeps_pinned_extensions_reachable(cx: &mut TestAppContext) {
     );
     browser.redraw(cx);
     point_at(&browser, cx, "arc-address-actions");
-    let button = browser.bounds(cx, "toolbar-action:fixture").expect("pin");
-    let field = browser.bounds(cx, "arc-address").expect("field");
-    let url = browser.bounds(cx, "arc-address-text").expect("URL");
+    let button = browser.drawn(cx, "toolbar-action:fixture");
+    let field = browser.drawn(cx, "arc-address");
+    let url = browser.drawn(cx, "arc-address-text");
     assert!(button.right() <= field.right() && button.left() >= url.right());
     assert!(url.size.width >= gpui::px(50.0));
     browser.click(cx, "toolbar-action:fixture");
@@ -152,8 +152,8 @@ fn sidebar_pins_fit_beside_the_address_at_regular_widths(cx: &mut TestAppContext
                     assert!(browser.bounds(cx, "sidebar-field-extensions").is_none());
                     point_at(&browser, cx, "arc-address-actions");
                 }
-                let field = browser.bounds(cx, "arc-address").expect("field");
-                let url = browser.bounds(cx, "arc-address-text").expect("URL");
+                let field = browser.drawn(cx, "arc-address");
+                let url = browser.drawn(cx, "arc-address-text");
                 assert!(url.size.width >= gpui::px(26.0));
                 assert!(
                     browser.bounds(cx, "toolbar-extensions").is_none(),
@@ -164,7 +164,7 @@ fn sidebar_pins_fit_beside_the_address_at_regular_widths(cx: &mut TestAppContext
                     .into_iter()
                     .take(count)
                 {
-                    let pin = browser.bounds(cx, id).expect(id);
+                    let pin = browser.drawn(cx, id);
                     assert!(pin.left() >= end && pin.right() <= field.right());
                     end = pin.right();
                 }
@@ -206,12 +206,10 @@ fn narrow_toolbar_keeps_page_controls_inside_the_field_beside_a_pin(cx: &mut Tes
             gpui::px(600.0),
         ));
         browser.redraw(cx);
-        let field = browser.bounds(cx, "url-field").expect("address");
-        let pin = browser.bounds(cx, "toolbar-action:fixture").expect("pin");
-        let site = browser
-            .bounds(cx, "url-site-controls")
-            .expect("site controls");
-        let trailing = browser.bounds(cx, last).expect(last);
+        let field = browser.drawn(cx, "url-field");
+        let pin = browser.drawn(cx, "toolbar-action:fixture");
+        let site = browser.drawn(cx, "url-site-controls");
+        let trailing = browser.drawn(cx, last);
         let first = browser
             .bounds(cx, "url-copy")
             .or_else(|| browser.bounds(cx, "url-bookmark"))
@@ -245,8 +243,8 @@ fn pinned_toolbar(cx: &mut TestAppContext, width: f32) -> Browser {
 }
 
 fn toolbar_room(browser: &Browser, cx: &mut TestAppContext) -> gpui::Pixels {
-    let bar = browser.bounds(cx, "toolbar").expect("toolbar");
-    let corner = browser.bounds(cx, "caption-corner").expect("captions");
+    let bar = browser.drawn(cx, "toolbar");
+    let corner = browser.drawn(cx, "caption-corner");
     corner.left() - gpui::px(crate::window::caption_buttons::CORNER_GAP) - bar.left()
 }
 
@@ -260,9 +258,9 @@ fn narrow_toolbar_keeps_pins_clear_of_native_window_buttons(cx: &mut TestAppCont
     {
         let _drawn = Drawn::on(platform, buttons);
         let browser = pinned_toolbar(cx, ardia_theme::layout::MIN_WINDOW_WIDTH);
-        let pin = browser.bounds(cx, "toolbar-action:fixture").expect(case);
-        let field = browser.bounds(cx, "url-field").expect(case);
-        let toggle = browser.bounds(cx, "toolbar-sidebar").expect(case);
+        let pin = browser.drawn(cx, "toolbar-action:fixture");
+        let field = browser.drawn(cx, "url-field");
+        let toggle = browser.drawn(cx, "toolbar-sidebar");
         assert!(
             toggle.right() <= field.left() && field.right() <= pin.left(),
             "{case}"
@@ -656,7 +654,7 @@ fn sidebar_address_field_keeps_url_clickable_on_left_and_reveals_capped_actions_
     browser.new_tab(cx, "https://github.com/ardia-browser/ardia");
     browser.redraw(cx);
 
-    let field = browser.bounds(cx, "arc-address").expect("arc-address");
+    let field = browser.drawn(cx, "arc-address");
     let url_left = gpui::point(field.origin.x + gpui::px(24.0), field.center().y);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(url_left, None, Modifiers::none());
@@ -702,9 +700,7 @@ fn sidebar_address_field_keeps_url_clickable_on_left_and_reveals_capped_actions_
         browser.bounds(cx, "toolbar-action:a").is_none(),
         "default 190 pt sidebar keeps at most one extension/overflow slot"
     );
-    let text = browser
-        .bounds(cx, "arc-address-text")
-        .expect("arc-address-text");
+    let text = browser.drawn(cx, "arc-address-text");
     assert!(
         f32::from(text.size.width) >= 82.0,
         "URL text keeps at least the reserved floor even with actions open: got {:?}",

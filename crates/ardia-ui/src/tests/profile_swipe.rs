@@ -40,7 +40,7 @@ fn two_profiles(cx: &mut TestAppContext) -> TwoProfiles {
 }
 
 fn hold_mid_swipe(browser: &Browser, cx: &mut TestAppContext) {
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let sidebar = browser.drawn(cx, "sidebar");
     let at = sidebar.center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
@@ -146,10 +146,8 @@ fn the_selected_row_pill_stays_away_while_a_page_redraws_mid_swipe(cx: &mut Test
     crate::sidebar::motion_clock::step_by_hand();
     let _clock = SteppedClock;
     let (browser, selected) = top_apps_over_a_collapsed_pinned_row(cx);
-    let row = browser
-        .bounds(cx, row_selector(&selected))
-        .expect("the selected row");
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
+    let row = browser.drawn(cx, row_selector(&selected));
+    let list = browser.drawn(cx, "sidebar-list");
     assert!(
         row.top() >= list.top() && row.bottom() <= list.bottom(),
         "the selected row {row:?} shows inside its list {list:?}"
@@ -197,14 +195,8 @@ fn a_selected_rows_glow_crosses_the_seam_between_swiping_pages(cx: &mut TestAppC
         .cloned()
         .expect("work");
     hold_mid_swipe(&s.browser, cx);
-    let outgoing = s
-        .browser
-        .bounds(cx, row_selector(&s.home_active))
-        .expect("the outgoing row");
-    let incoming = s
-        .browser
-        .bounds(cx, row_selector(&s.work_active))
-        .expect("the incoming row");
+    let outgoing = s.browser.drawn(cx, row_selector(&s.home_active));
+    let incoming = s.browser.drawn(cx, row_selector(&s.work_active));
     frame(&s.browser, cx);
     let clip_of = |profile: &ProfileId| {
         crate::sidebar::scroll_edge::handle(&format!("{}:{profile}", s.browser.window)).bounds()
@@ -337,7 +329,7 @@ fn top_strip_profiles(cx: &mut TestAppContext, extra_tabs: usize) -> (Browser, P
 }
 
 fn swipe_over_strip(browser: &Browser, cx: &mut TestAppContext, dx: f32) {
-    let strip = browser.bounds(cx, "tab-strip").expect("the strip");
+    let strip = browser.drawn(cx, "tab-strip");
     let at = strip.center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());

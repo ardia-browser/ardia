@@ -21,10 +21,7 @@ fn with_tile(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
 }
 
 fn right_click_tile(browser: &Browser, cx: &mut TestAppContext, tile: &TabId) {
-    let at = browser
-        .bounds(cx, tile_icon(tile))
-        .expect("the Top App is on screen")
-        .center();
+    let at = browser.drawn(cx, tile_icon(tile)).center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());

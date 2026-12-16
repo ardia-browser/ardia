@@ -69,7 +69,7 @@ fn covers(hole: &PageHole, page: Rect) -> bool {
 }
 
 fn card_bar_is_cut(browser: &Browser, cx: &mut TestAppContext, holes: &[PageHole]) -> bool {
-    let card = browser.bounds(cx, "peek-card").expect("the Peek card");
+    let card = browser.drawn(cx, "peek-card");
     let x = f64::from(f32::from(card.origin.x)) + 30.0;
     let y = f64::from(f32::from(card.origin.y)) + 12.0;
     holes.iter().any(|hole| {
@@ -149,7 +149,7 @@ fn a_press_on_the_shaded_page_closes_the_peek(cx: &mut TestAppContext) {
     let browser = slotted(cx, true);
     let (source, _) = open_peek(&browser, cx);
     let page = page_of(&browser, &source);
-    let card = browser.bounds(cx, "peek-card").expect("the Peek card");
+    let card = browser.drawn(cx, "peek-card");
     let at = gpui::point(
         gpui::px(((page.x as f32) + f32::from(card.origin.x)) / 2.0),
         gpui::px(f32::from(card.origin.y) + f32::from(card.size.height) / 2.0),

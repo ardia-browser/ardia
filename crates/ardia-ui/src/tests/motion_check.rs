@@ -238,7 +238,7 @@ impl Stage {
     }
 
     fn center(&self, cx: &mut Cx, name: &'static str) -> Pt {
-        self.browser.bounds(cx, name).expect(name).center()
+        self.browser.drawn(cx, name).center()
     }
 
     fn drag_onto_row(&self, cx: &mut Cx, from: Pt, nudge_y: f32, row_ix: usize) {

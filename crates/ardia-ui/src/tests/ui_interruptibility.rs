@@ -91,7 +91,7 @@ fn hover_row_until_card(
     tab: &TabId,
 ) -> (Bounds<Pixels>, Bounds<Pixels>) {
     let selector: &'static str = Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, selector).expect("the tab row");
+    let row = browser.drawn(cx, selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
@@ -196,7 +196,7 @@ fn strip_hover_fade_in_interrupted_by_press_never_jumps_to_full_opacity(cx: &mut
     browser.keys(cx, "shift-cmd-s");
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
-    let chip = browser.bounds(cx, chip_selector).expect("the chip");
+    let chip = browser.drawn(cx, chip_selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
@@ -326,7 +326,7 @@ fn hover_card_is_interrupted_immediately_on_profile_swipe(cx: &mut TestAppContex
 fn pending_hover_card_timer_is_cancelled_by_profile_swipe(cx: &mut TestAppContext) {
     let (browser, tab, _home, _work) = two_profile_browser(cx);
     let selector: &'static str = Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, selector).expect("the tab row");
+    let row = browser.drawn(cx, selector);
     let at = row.center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
@@ -441,7 +441,7 @@ fn strip_hover_is_interrupted_immediately_by_profile_switch_and_popover(cx: &mut
     browser.keys(cx, "shift-cmd-s");
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
-    let chip = browser.bounds(cx, chip_selector).expect("strip chip");
+    let chip = browser.drawn(cx, chip_selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();

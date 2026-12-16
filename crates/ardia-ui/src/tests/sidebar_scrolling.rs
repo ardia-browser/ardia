@@ -23,7 +23,7 @@ fn an_overflowing_tab_list_scrolls_by_wheel_and_draws_no_scroll_bar(cx: &mut Tes
         f32::from(handle.max_offset().y) > 0.0,
         "forty tabs overflow the sidebar"
     );
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
+    let list = browser.drawn(cx, "sidebar-list");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_event(gpui::ScrollEvent {
         position: list.center(),
@@ -86,9 +86,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
         Some(active.clone()),
     );
     browser.redraw(cx);
-    let before = browser
-        .bounds(cx, "folder-panel-members")
-        .expect("the folder list");
+    let before = browser.drawn(cx, "folder-panel-members");
     let handle = scroll_edge::handle(&folders::panel_scroll_key(&browser.window));
     let room_before = f32::from(handle.max_offset().y);
     let profile = browser.profile();
@@ -119,9 +117,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
                 "a reopened folder panel starts at the top"
             );
         }
-        let list = browser
-            .bounds(cx, "folder-panel-members")
-            .expect("the resized folder list");
+        let list = browser.drawn(cx, "folder-panel-members");
         assert!(
             f32::from(list.bottom()) <= 460.0 - folders::PANEL_GAP,
             "the folder list stays inside the live window (reopened={reopened}): {list:?}"
@@ -129,7 +125,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
         assert!(list.size.height < before.size.height);
         assert!(f32::from(handle.max_offset().y) > room_before);
         if !reopened {
-            let hidden = browser.bounds(cx, last_member).expect("the last member");
+            let hidden = browser.drawn(cx, last_member);
             assert!(
                 hidden.top() >= list.bottom(),
                 "the last member starts below the shortened list: {hidden:?} {list:?}"
@@ -149,7 +145,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
             });
             visual.run_until_parked();
             browser.redraw(cx);
-            let shown = browser.bounds(cx, last_member).expect("the last member");
+            let shown = browser.drawn(cx, last_member);
             assert!(
                 shown.top() >= list.top() - px(0.5) && shown.bottom() <= list.bottom() + px(0.5),
                 "the wheel scrolls the panel to its last member: {shown:?} in {list:?}"
@@ -166,9 +162,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
         window.resize(gpui::size(px(1000.0), px(600.0)));
     });
     browser.redraw(cx);
-    let expanded = browser
-        .bounds(cx, "folder-panel-members")
-        .expect("the expanded folder list");
+    let expanded = browser.drawn(cx, "folder-panel-members");
     assert!((f32::from(expanded.size.height - before.size.height)).abs() < 0.5);
     folders::close_folder_panel();
 }
@@ -226,7 +220,7 @@ fn open_collapsed_group_panel(
     ));
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
-    let header = browser.bounds(cx, "group-header").expect("the header");
+    let header = browser.drawn(cx, "group-header");
     visual.simulate_mouse_move(header.center(), None, Modifiers::none());
     visual.executor().advance_clock(Duration::from_millis(
         ardia_theme::motion::HOVER_CARD_DELAY_MS + 100,
@@ -323,7 +317,7 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
     };
     let height = 900.0;
     resize(cx, height);
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
+    let list = browser.drawn(cx, "sidebar-list");
     let rows = handle.bounds_for_item(0).expect("the rows");
     let spare = f32::from(list.bottom() - rows.bottom());
     resize(cx, height - spare + 18.0);
@@ -332,7 +326,7 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
         overflow > 0.0 && overflow <= 12.0,
         "the list barely overflows, by {overflow}"
     );
-    let undocked = browser.bounds(cx, "sidebar-list").expect("the list");
+    let undocked = browser.drawn(cx, "sidebar-list");
     for delta in [-50.0, 50.0] {
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.simulate_event(gpui::ScrollEvent {
@@ -344,6 +338,6 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
         browser.redraw(cx);
         browser.redraw(cx);
     }
-    let after = browser.bounds(cx, "sidebar-list").expect("the list");
+    let after = browser.drawn(cx, "sidebar-list");
     assert_eq!(after.size.height, undocked.size.height, "New Tab docked");
 }

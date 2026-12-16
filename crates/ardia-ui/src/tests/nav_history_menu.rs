@@ -172,7 +172,7 @@ fn a_history_click_paints_then_retires_the_handoff_in_both_layouts(cx: &mut Test
         browser.click(cx, back);
         cx.executor().advance_clock(HANDOFF / 4);
         browser.redraw(cx);
-        let in_flight = browser.bounds(cx, incoming).expect("the incoming glyph");
+        let in_flight = browser.drawn(cx, incoming);
         assert!(
             in_flight.center().x > browser.bounds(cx, back).expect("Back").center().x,
             "{name}: the incoming chevron starts to the right of centre"
@@ -592,7 +592,7 @@ fn the_history_menu_moves_in_to_stay_inside_the_window(cx: &mut TestAppContext) 
         visual.run_until_parked();
         browser.redraw(cx);
         let width = window_width(&browser, cx);
-        let at = browser.bounds(cx, button).expect("the button is on screen");
+        let at = browser.drawn(cx, button);
         let want = under_button(crate::scale::points(at.center().x));
         assert!(
             want > width - HISTORY_MENU_WIDTH - space::M,
@@ -600,7 +600,7 @@ fn the_history_menu_moves_in_to_stay_inside_the_window(cx: &mut TestAppContext) 
         );
         right_click(&browser, cx, button);
         assert_menu_hangs_under(&browser, cx, "near the window's edge", button);
-        let menu = browser.bounds(cx, "history-menu").expect("the menu");
+        let menu = browser.drawn(cx, "history-menu");
         let right = crate::scale::points(menu.origin.x + menu.size.width);
         assert!(
             (right - (width - space::M)).abs() < 0.5,
@@ -675,7 +675,7 @@ fn a_history_menu_opened_mid_slide_follows_the_floating_sidebar_in(cx: &mut Test
 #[gpui::test]
 fn a_history_menu_closes_when_the_window_resizes_before_it_draws(cx: &mut TestAppContext) {
     let browser = with_history_both_ways(cx, &[("addressBar", "sidebar")]);
-    let back = browser.bounds(cx, "arc-back").expect("Back");
+    let back = browser.drawn(cx, "arc-back");
     let points = crate::scale::points;
     let anchor = crate::window::layout::Rect::new(
         points(back.origin.x),

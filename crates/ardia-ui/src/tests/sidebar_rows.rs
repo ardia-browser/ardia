@@ -1126,7 +1126,7 @@ fn pinned_tiles_are_painted_with_continuous_corners(cx: &mut TestAppContext) {
         },
     );
     browser.settle_rows(cx);
-    let tile = browser.bounds(cx, sel("tile", &tab)).expect("the tile");
+    let tile = browser.drawn(cx, sel("tile", &tab));
     let (quads, scale) = browser.update(cx, |_, window, _| {
         (window.painted_quads(), window.scale_factor())
     });

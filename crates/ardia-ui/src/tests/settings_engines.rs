@@ -7,6 +7,7 @@ use ardia_state::windows::WindowKind;
 use gpui::{TestAppContext, WindowHandle};
 use serde_json::json;
 
+use super::support::settings_window;
 use super::support::{
     Browser, click_selector as click, send_settings_command as send, sheet, shown,
 };
@@ -16,7 +17,7 @@ use crate::settings::engines::{RULE_ERROR, blocking_off};
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Sheet;
 use crate::site::model::ContentBlockerView;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 fn settings_with(
     cx: &mut TestAppContext,
@@ -28,11 +29,7 @@ fn settings_with(
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     (host, handle)
 }

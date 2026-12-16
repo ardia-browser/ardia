@@ -187,9 +187,7 @@ fn hover_mini_player(cx: &mut TestAppContext, video: bool) -> (Browser, TabId) {
         crate::media::mini_player::now_ms(),
     );
     settle(cx, browser.handle.into());
-    let tile = browser
-        .bounds(cx, leaked(format!("tile:{}", music.as_str())))
-        .expect("the tile");
+    let tile = browser.drawn(cx, leaked(format!("tile:{}", music.as_str())));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(tile.center(), None, Modifiers::none());
     visual.run_until_parked();

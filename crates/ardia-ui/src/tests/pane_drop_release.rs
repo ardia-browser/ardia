@@ -14,9 +14,7 @@ fn drag_row_and_release_unframed(
     over: Point<Pixels>,
     release_at: Point<Pixels>,
 ) {
-    let row = browser
-        .bounds(cx, selector("tab-row", tab))
-        .expect("the row");
+    let row = browser.drawn(cx, selector("tab-row", tab));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     cx.update_window(browser.handle.into(), |_, window, cx| {
@@ -52,7 +50,7 @@ fn a_tab_released_on_the_page_before_its_first_drag_frame_still_splits(cx: &mut 
     let first = browser.active();
     let other = browser.new_tab(cx, "https://other.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first });
-    let page = browser.bounds(cx, "page").expect("the page");
+    let page = browser.drawn(cx, "page");
     let edge = point(page.origin.x + px(24.), page.center().y);
     drag_row_and_release_unframed(&browser, cx, &other, edge, edge);
     assert!(
@@ -67,7 +65,7 @@ fn a_tab_dropped_before_the_first_drag_frame_lands_where_it_is_released(cx: &mut
     let first = browser.active();
     let other = browser.new_tab(cx, "https://other.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first.clone() });
-    let page = browser.bounds(cx, "page").expect("the page");
+    let page = browser.drawn(cx, "page");
     let over = point(page.origin.x + px(24.), page.center().y);
     let release_at = point(page.origin.x + page.size.width - px(24.), page.center().y);
     drag_row_and_release_unframed(&browser, cx, &other, over, release_at);
@@ -92,7 +90,7 @@ fn a_tab_released_outside_every_target_before_its_first_drag_frame_is_cancelled(
     let other = browser.new_tab(cx, "https://other.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first.clone() });
     let tabs_before = browser.tab_count();
-    let page = browser.bounds(cx, "page").expect("the page");
+    let page = browser.drawn(cx, "page");
     let over = point(page.origin.x + px(24.), page.center().y);
     let outside = point(page.origin.x + page.size.width + px(400.), page.center().y);
     drag_row_and_release_unframed(&browser, cx, &other, over, outside);
@@ -250,8 +248,8 @@ fn release_on_toast(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels>
         },
     );
     browser.redraw(cx);
-    let page = browser.bounds(cx, "page").expect("the page");
-    let toast = browser.bounds(cx, "toast").expect("the toast");
+    let page = browser.drawn(cx, "page");
+    let toast = browser.drawn(cx, "toast");
     let release = toast.center();
     assert!(toast.contains(&release) && page.contains(&release));
     release
@@ -365,7 +363,7 @@ fn quick_drop_on_a_live_page_splits_and_idle_clicks_still_reach_it(cx: &mut Test
         None,
     );
     browser.redraw(cx);
-    let page = browser.bounds(cx, "page").expect("the page");
+    let page = browser.drawn(cx, "page");
     let edge = point(page.origin.x + px(24.), page.center().y);
     assert!(
         cx.hit_test_native_view(browser.handle.into(), edge)
@@ -385,7 +383,7 @@ fn an_unframed_drop_at_the_excluded_right_edge_does_not_split(cx: &mut TestAppCo
     let first = browser.active();
     let other = browser.new_tab(cx, "https://other.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first });
-    let page = browser.bounds(cx, "page").expect("the page");
+    let page = browser.drawn(cx, "page");
     let inside = point(page.right() - px(24.), page.center().y);
     let outside = point(page.right(), page.center().y);
     assert!(!page.contains(&outside));
@@ -798,9 +796,7 @@ fn floating_sidebar_split_aim_and_preview_begin_at_the_exposed_page_edge(cx: &mu
         Modifiers::none(),
     );
     visual.run_until_parked();
-    let preview = browser
-        .bounds(cx, "pane-drop-preview")
-        .expect("the page edge beside the sidebar offers a split");
+    let preview = browser.drawn(cx, "pane-drop-preview");
     assert!(preview.left() >= sidebar.right(), "{preview:?} {sidebar:?}");
     super::support::release(&mut visual, near);
     let state = browser.state();

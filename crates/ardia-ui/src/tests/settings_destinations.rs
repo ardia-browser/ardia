@@ -6,6 +6,7 @@ use gpui::{TestAppContext, WindowHandle};
 use serde_json::json;
 
 use super::support::send_and_park as send;
+use super::support::settings_window;
 use crate::host::{UiHost, UtilityWindowKind};
 use crate::host_data::ExtensionItem;
 use crate::live::feed;
@@ -24,18 +25,14 @@ use crate::sidebar::live_folders::LiveCommand;
 use crate::site::SitePanel;
 use crate::tests::support::Browser;
 use crate::window::chrome::Chrome;
-use crate::{OpenWindowTarget, open_browser_window, open_settings_window};
+use crate::{OpenWindowTarget, open_browser_window};
 
 fn open_settings_for(
     host: &Arc<MockUiHost>,
     cx: &mut TestAppContext,
 ) -> WindowHandle<SettingsWindowView> {
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings opens")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }

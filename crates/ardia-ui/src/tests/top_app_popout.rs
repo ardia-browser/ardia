@@ -158,9 +158,7 @@ fn at_home_and_unloaded_tiles_never_spawn_duplicates(cx: &mut TestAppContext) {
 fn releasing_outside_a_tile_does_not_pop_it_out(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = away(&browser, cx);
-    let tile = browser
-        .bounds(cx, tab_selector("tile", &tab))
-        .expect("tile");
+    let tile = browser.drawn(cx, tab_selector("tile", &tab));
     let primary = crate::keybindings::primary_modifiers();
     let before = browser.state();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);

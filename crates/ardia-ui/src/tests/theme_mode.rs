@@ -207,7 +207,7 @@ fn renaming_a_sidebar_row_types_in_the_sidebar_ink(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| seed(host, "dark", "dark"));
     let tab = browser.new_tab(cx, "https://example.org/");
     let selector: &'static str = Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, selector).expect("the row");
+    let row = browser.drawn(cx, selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_click(row.center(), Modifiers::none());
     visual.simulate_event(gpui::MouseDownEvent {

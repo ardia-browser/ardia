@@ -92,7 +92,7 @@ fn the_selected_row_pill_counts_each_showing_and_each_press(cx: &mut TestAppCont
     browser.activate_tab(cx, &tabs[39]);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
+    let list = browser.drawn(cx, "sidebar-list");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     for _ in 0..4 {
         visual.simulate_event(gpui::ScrollEvent {

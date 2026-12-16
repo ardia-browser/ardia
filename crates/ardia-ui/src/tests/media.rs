@@ -83,8 +83,8 @@ fn the_sidebar_player_has_room_above_it_with_new_tab_at_the_top(cx: &mut TestApp
     browser.activate_tab(cx, &first);
     browser.redraw(cx);
 
-    let list = browser.bounds(cx, "sidebar-list").expect("sidebar list");
-    let card = browser.bounds(cx, "sidebar-player").expect("media card");
+    let list = browser.drawn(cx, "sidebar-list");
+    let card = browser.drawn(cx, "sidebar-player");
     let gap = crate::scale::points(card.top() - list.bottom());
     assert!((gap - crate::media::sidebar_player::SLOT_PAD).abs() < 0.5);
 }
@@ -377,8 +377,8 @@ fn the_share_bar_says_who_sees_what_on_one_line(cx: &mut TestAppContext) {
     share_into(&browser, cx, &tab, &capturer);
     std::thread::sleep(std::time::Duration::from_millis(200));
     browser.redraw(cx);
-    let bar = browser.bounds(cx, "share-bar").expect("the share bar");
-    let label = browser.bounds(cx, "share-bar-label").expect("its label");
+    let bar = browser.drawn(cx, "share-bar");
+    let label = browser.drawn(cx, "share-bar-label");
     assert!(
         label.size.height < gpui::px(24.),
         "the label wraps onto several lines: {label:?}"
@@ -505,9 +505,7 @@ fn the_share_picker_offers_no_webkit_tab_to_share(cx: &mut TestAppContext) {
 }
 
 fn click_share_segment(browser: &Browser, cx: &mut TestAppContext, index: usize) {
-    let strip = browser
-        .bounds(cx, "share-segments")
-        .expect("share-segments");
+    let strip = browser.drawn(cx, "share-segments");
     let third = strip.size.width / 3.0;
     let point = gpui::point(
         strip.origin.x + third * (index as f32 + 0.5),
@@ -671,7 +669,7 @@ fn the_sidebar_players_glass_shadow_is_not_cut_at_the_card(cx: &mut TestAppConte
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
     browser.activate_tab(cx, &first);
     browser.redraw(cx);
-    let card = browser.bounds(cx, "sidebar-player").expect("the player");
+    let card = browser.drawn(cx, "sidebar-player");
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -732,15 +730,11 @@ fn the_sidebar_players_close_button_sits_concentric_in_the_cards_corner(cx: &mut
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
     browser.activate_tab(cx, &first);
     browser.redraw(cx);
-    let card = browser.bounds(cx, "sidebar-player").expect("the player");
-    let close = browser
-        .bounds(cx, "sidebar-player-close")
-        .expect("the close button");
+    let card = browser.drawn(cx, "sidebar-player");
+    let close = browser.drawn(cx, "sidebar-player-close");
     let top = f32::from(close.origin.y - card.origin.y);
     let right = f32::from((card.origin.x + card.size.width) - (close.origin.x + close.size.width));
-    let slot = browser
-        .bounds(cx, "sidebar-player-close-slot")
-        .expect("the close button's slot");
+    let slot = browser.drawn(cx, "sidebar-player-close-slot");
     assert!(
         close.origin.x >= slot.origin.x,
         "the close button stays inside its slot, clear of the title: {close:?} in {slot:?}"
@@ -874,9 +868,7 @@ fn a_pinned_calls_hover_player_shows_mute_not_pause_or_skips(cx: &mut TestAppCon
         crate::media::mini_player::now_ms(),
     );
     browser.settle_rows(cx);
-    let tile = browser
-        .bounds(cx, leaked(format!("tile:{}", meet.as_str())))
-        .expect("the tile");
+    let tile = browser.drawn(cx, leaked(format!("tile:{}", meet.as_str())));
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(tile.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -985,7 +977,7 @@ fn the_shared_cards_glass_stays_one_native_view_through_a_space_swipe(cx: &mut T
     let id = resting[0];
     assert!(position().abs() < 1e-3);
 
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let sidebar = browser.drawn(cx, "sidebar");
     let at = sidebar.center();
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
@@ -1043,12 +1035,8 @@ fn card_and_room(
     browser: &Browser,
     cx: &mut TestAppContext,
 ) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
-    let card = browser
-        .bounds(cx, "sidebar-player")
-        .expect("the shared card");
-    let room = browser
-        .bounds(cx, "sidebar-player-room")
-        .expect("the page's room for the card");
+    let card = browser.drawn(cx, "sidebar-player");
+    let room = browser.drawn(cx, "sidebar-player-room");
     (card, room)
 }
 
@@ -1090,7 +1078,7 @@ fn moving_new_tab_to_the_top_moves_the_docked_shared_card_on_that_same_frame(
     browser.settle_rows(cx);
     browser.redraw(cx);
     let (card, room) = card_and_room(&browser, cx);
-    let new_tab = browser.bounds(cx, "new-tab-row").expect("the new tab row");
+    let new_tab = browser.drawn(cx, "new-tab-row");
     assert!(
         new_tab.top() >= card.bottom(),
         "the new tab row is docked under the card: {new_tab:?} under {card:?}"

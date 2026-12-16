@@ -96,7 +96,7 @@ fn glide(w: &World, cx: &mut TestAppContext, collapsed: bool) -> Vec<String> {
     let after = key("strip-tab", w.tabs[3].as_str());
     let fill = key("strip-group-fill", w.work.as_str());
     let pill = |cx: &mut TestAppContext| {
-        let b = w.browser.bounds(cx, fill).expect("the group fill");
+        let b = w.browser.drawn(cx, fill);
         (f32::from(b.origin.x), width(b))
     };
     let (_, from) = pill(cx);
@@ -160,7 +160,7 @@ fn folding_members_clip_at_the_groups_tail_not_its_edge(cx: &mut TestAppContext)
     let mut clipped = 0;
     for n in 0..8 {
         frame(&w.browser, cx);
-        let pill = w.browser.bounds(cx, fill).expect("the group fill");
+        let pill = w.browser.drawn(cx, fill);
         let tail = f32::from(pill.origin.x) + width(pill)
             - (crate::sidebar::strip_layout::TAIL_EXPANDED - 2.25);
         if let Some(clip) = w.browser.bounds(cx, last) {
@@ -250,12 +250,8 @@ fn a_nested_group_shows_as_a_folder_chip_inside_its_root_group(cx: &mut TestAppC
         motion_clock::step_by_hand();
         settle(&browser, cx);
         motion_clock::run_freely();
-        let chip = browser
-            .bounds(cx, key("strip-folder", inner.as_str()))
-            .expect("the folder holding the open tab stays shown");
-        let shown = browser
-            .bounds(cx, key("strip-tab", tabs[3].as_str()))
-            .expect("the open tab two levels down shows beside its folder");
+        let chip = browser.drawn(cx, key("strip-folder", inner.as_str()));
+        let shown = browser.drawn(cx, key("strip-tab", tabs[3].as_str()));
         assert!(
             shown.origin.x > chip.origin.x,
             "collapsed={collapsed}: the open tab sits after its folder chip"
@@ -371,7 +367,7 @@ fn a_strip_group_fold_keeps_asking_for_frames_until_it_lands(cx: &mut TestAppCon
         .map(width)
         .expect("the group fill");
     let chip = key("strip-group", w.work.as_str());
-    let at = w.browser.bounds(cx, chip).expect("the group chip").center();
+    let at = w.browser.drawn(cx, chip).center();
     let mut visual = VisualTestContext::from_window(w.browser.handle.into(), cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
@@ -611,8 +607,7 @@ fn the_tab_shown_beside_a_folder_chip_does_not_drag(cx: &mut TestAppContext) {
     d.browser.redraw(cx);
     let start = d
         .browser
-        .bounds(cx, key("strip-tab", d.g[2].as_str()))
-        .expect("the folder shows its open tab")
+        .drawn(cx, key("strip-tab", d.g[2].as_str()))
         .center();
     let mut visual = VisualTestContext::from_window(d.browser.handle.into(), cx);
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());

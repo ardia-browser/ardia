@@ -219,9 +219,7 @@ fn a_sidebar_address_bar_anchors_the_native_popover_on_its_button(cx: &mut TestA
 #[gpui::test]
 fn a_toolbar_address_bar_anchors_the_native_popover_on_its_button(cx: &mut TestAppContext) {
     let browser = open_with_visible_buttons(cx, "toolbar", 1.5);
-    let button = browser
-        .bounds(cx, "url-site-controls")
-        .expect("site button");
+    let button = browser.drawn(cx, "url-site-controls");
     toggle_site_controls(&browser, cx);
     assert_close(anchor_of(&browser), button);
 }

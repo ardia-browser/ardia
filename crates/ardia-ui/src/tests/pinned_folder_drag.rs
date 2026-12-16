@@ -409,10 +409,7 @@ fn dragging_a_pinned_split_row_above_a_collapsed_pinned_folder_keeps_it_pinned(
         .clone();
     let split_sel: &'static str =
         Box::leak(format!("split-row:{}", split_id.as_str()).into_boxed_str());
-    let from = browser
-        .bounds(cx, split_sel)
-        .expect("the pinned split row")
-        .center();
+    let from = browser.drawn(cx, split_sel).center();
     let target = group_header_top(&browser, &folder);
     let aimed = drag_to(&browser, cx, from, target);
     assert_eq!(
@@ -506,10 +503,7 @@ fn dragging_a_tile_folder_above_a_collapsed_unpinned_folder_leaves_its_tabs_outs
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = make_group(&browser, cx, &[&initial, &t[0]], "Collapsed", false, true);
-    let from = browser
-        .bounds(cx, "folder-tile")
-        .expect("the tile folder")
-        .center();
+    let from = browser.drawn(cx, "folder-tile").center();
     let target = group_header_center(&browser, &folder);
     let aimed = drag_to(&browser, cx, from, target);
     assert_eq!(
@@ -558,10 +552,7 @@ fn dragging_a_tile_folder_above_a_nested_collapsed_folder_places_its_tabs_in_the
     browser.settle_rows(cx);
     let outer = make_group(&browser, cx, &[&t[0], &t[1], &t[2]], "Outer", false, false);
     let inner = make_group(&browser, cx, &[&t[0], &t[1]], "Inner", false, true);
-    let from = browser
-        .bounds(cx, "folder-tile")
-        .expect("the tile folder")
-        .center();
+    let from = browser.drawn(cx, "folder-tile").center();
     let target = group_header_bottom(&browser, &inner);
     let aimed = drag_to(&browser, cx, from, target);
     assert_eq!(
@@ -696,10 +687,7 @@ fn dragging_an_unpinned_split_row_beside_a_collapsed_unpinned_folder_keeps_the_s
         .clone();
     let split_sel: &'static str =
         Box::leak(format!("split-row:{}", split_id.as_str()).into_boxed_str());
-    let from = browser
-        .bounds(cx, split_sel)
-        .expect("the unpinned split row")
-        .center();
+    let from = browser.drawn(cx, split_sel).center();
     let target_above = group_header_top(&browser, &folder);
     let aimed_above = drag_to(&browser, cx, from, target_above);
     let state = browser.state();
@@ -726,10 +714,7 @@ fn dragging_an_unpinned_split_row_beside_a_collapsed_unpinned_folder_keeps_the_s
         at(&ord, &t[2]) < at(&ord, &t[0]) && at(&ord, &t[3]) < at(&ord, &t[0]),
         "unpinned split lands ahead of collapsed unpinned folder: {ord:?}"
     );
-    let from_above = browser
-        .bounds(cx, split_sel)
-        .expect("the moved split row")
-        .center();
+    let from_above = browser.drawn(cx, split_sel).center();
     let target_below = group_header_bottom(&browser, &folder);
     let aimed_below = drag_to_drawn_header_bottom(&browser, cx, from_above, target_below);
     let state = browser.state();
@@ -789,10 +774,7 @@ fn dragging_a_tile_folder_to_lower_edge_of_collapsed_folder_with_active_tab_keep
             .is_some(),
         "active tab remains visible under collapsed folder"
     );
-    let from = browser
-        .bounds(cx, "folder-tile")
-        .expect("the tile folder")
-        .center();
+    let from = browser.drawn(cx, "folder-tile").center();
     let below = tab_row(&browser, cx, &t[2]).center();
     let lower_edge = group_header_bottom(&browser, &folder);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -921,10 +903,7 @@ fn dragging_first_split_in_expanded_folder_to_folder_top_edge_places_it_above_fo
         .clone();
     let split_sel: &'static str =
         Box::leak(format!("split-row:{}", split_id.as_str()).into_boxed_str());
-    let from = browser
-        .bounds(cx, split_sel)
-        .expect("the split row")
-        .center();
+    let from = browser.drawn(cx, split_sel).center();
     let target = group_header_top(&browser, &folder);
     let aimed = drag_to(&browser, cx, from, target);
     assert_eq!(

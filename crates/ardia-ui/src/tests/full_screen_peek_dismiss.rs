@@ -65,7 +65,7 @@ fn enter_page_full_screen(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn middle(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
-    browser.bounds(cx, "page").expect("the page").center()
+    browser.drawn(cx, "page").center()
 }
 
 fn reveal_at_edge(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
@@ -203,12 +203,8 @@ fn the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video_drawn_as
 ) {
     draw_as(Some(platform));
     let (browser, edge) = full_screen_video_with_peek(cx, true, true);
-    let button = browser
-        .bounds(cx, "arc-sidebar-toggle")
-        .expect("the floating sidebar shows its hide button");
-    let sidebar = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("floating sidebar");
+    let button = browser.drawn(cx, "arc-sidebar-toggle");
+    let sidebar = browser.drawn(cx, "peek-sidebar");
     assert!(sidebar.contains(&button.center()));
     move_to(&browser, cx, button.center());
     browser.click(cx, "arc-sidebar-toggle");

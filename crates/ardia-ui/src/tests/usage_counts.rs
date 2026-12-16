@@ -75,10 +75,7 @@ fn a_loading_page_keeps_the_stop_breathing_clock_running(cx: &mut TestAppContext
 fn middle_click_reload(browser: &Browser, cx: &mut TestAppContext, modifiers: gpui::Modifiers) {
     cx.executor().advance_clock(super::support::CLICK_REACH);
     browser.redraw(cx);
-    let at = browser
-        .bounds(cx, "toolbar-reload")
-        .expect("reload shows")
-        .center();
+    let at = browser.drawn(cx, "toolbar-reload").center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Middle, modifiers);
     visual.simulate_mouse_up(at, gpui::MouseButton::Middle, modifiers);
@@ -164,7 +161,7 @@ fn press_first_card(browser: &Browser, cx: &mut TestAppContext) {
     let open = crate::sidebar::tab_switcher::peek(browser.window.as_str()).expect("switcher open");
     let first_id = open.ids[0].clone();
     let selector: &'static str = Box::leak(format!("switcher-card:{first_id}").into_boxed_str());
-    let card = browser.bounds(cx, selector).expect("first card shows");
+    let card = browser.drawn(cx, selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_click(card.center(), gpui::Modifiers::none());
     visual.run_until_parked();

@@ -46,9 +46,7 @@ fn renaming(browser: &Browser, cx: &mut TestAppContext) -> Option<RenameTarget> 
 fn close_of(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Bounds<Pixels> {
     let row = tab_row(browser, cx, tab);
     hover(browser, cx, row.center());
-    let close = browser
-        .bounds(cx, "row-close")
-        .expect("the hovered row shows its close button");
+    let close = browser.drawn(cx, "row-close");
     assert!(
         row.contains(&close.center()),
         "the close button sits on {tab:?}"
@@ -203,12 +201,8 @@ fn a_click_on_the_next_pinned_tile_after_another_selects_it(cx: &mut TestAppCont
     browser.activate_tab(cx, &keep);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let first = browser
-        .bounds(cx, tab_selector("tile", &made[0]))
-        .expect("the first tile");
-    let second = browser
-        .bounds(cx, tab_selector("tile", &made[1]))
-        .expect("the second tile");
+    let first = browser.drawn(cx, tab_selector("tile", &made[0]));
+    let second = browser.drawn(cx, tab_selector("tile", &made[1]));
     press(&browser, cx, first.center(), 1);
     assert_eq!(browser.active(), made[0]);
     press(&browser, cx, second.center(), 2);
@@ -229,9 +223,7 @@ fn closing_a_tab_then_clicking_the_empty_sidebar_opens_no_tab(cx: &mut TestAppCo
     cx.executor().advance_clock(RAPID_SECOND_CLICK);
     browser.settle_rows(cx);
     let before = browser.tab_count();
-    let empty = browser
-        .bounds(cx, "sidebar-empty")
-        .expect("the empty sidebar area");
+    let empty = browser.drawn(cx, "sidebar-empty");
     press(
         &browser,
         cx,
@@ -249,9 +241,7 @@ fn closing_a_tab_then_clicking_the_empty_sidebar_opens_no_tab(cx: &mut TestAppCo
 fn a_double_click_on_the_empty_sidebar_still_opens_a_tab(cx: &mut TestAppContext) {
     let (browser, _) = tabs(cx, 1);
     let before = browser.tab_count();
-    let empty = browser
-        .bounds(cx, "sidebar-empty")
-        .expect("the empty sidebar area");
+    let empty = browser.drawn(cx, "sidebar-empty");
     let at = point(empty.center().x, empty.top() + px(4.));
     press(&browser, cx, at, 1);
     press(&browser, cx, at, 2);
@@ -278,12 +268,8 @@ fn a_click_on_the_next_bookmark_row_selects_it_and_only_its_own_double_click_ope
         .expect("a bookmark");
     }
     browser.new_tab(cx, "ardia://bookmarks");
-    let alpha = browser
-        .bounds(cx, "bookmark-row:Alpha")
-        .expect("the Alpha row");
-    let beta = browser
-        .bounds(cx, "bookmark-row:Beta")
-        .expect("the Beta row");
+    let alpha = browser.drawn(cx, "bookmark-row:Alpha");
+    let beta = browser.drawn(cx, "bookmark-row:Beta");
     press(&browser, cx, alpha.center(), 1);
     press(&browser, cx, beta.center(), 2);
     assert!(

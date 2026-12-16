@@ -27,10 +27,7 @@ fn shown_page(cx: &mut TestAppContext) -> (Browser, TabId) {
 }
 
 fn empty_sidebar(browser: &Browser, cx: &mut TestAppContext) -> gpui::Point<gpui::Pixels> {
-    browser
-        .bounds(cx, "sidebar-empty")
-        .expect("the sidebar has empty space below its rows")
-        .center()
+    browser.drawn(cx, "sidebar-empty").center()
 }
 
 fn press(

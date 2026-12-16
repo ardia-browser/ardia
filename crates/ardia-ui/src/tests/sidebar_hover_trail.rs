@@ -62,12 +62,8 @@ fn a_tab_row_drops_its_hover_fill_on_the_frame_the_pointer_leaves(cx: &mut TestA
     let second = browser.new_tab(cx, "https://example.net/");
     browser.new_tab(cx, "https://example.com/");
     browser.settle_rows(cx);
-    let first_row = browser
-        .bounds(cx, row_selector(&first))
-        .expect("the first row");
-    let second_row = browser
-        .bounds(cx, row_selector(&second))
-        .expect("the second row");
+    let first_row = browser.drawn(cx, row_selector(&first));
+    let second_row = browser.drawn(cx, row_selector(&second));
     assert_eq!(fill_on(&browser, cx, first_row), None, "rows rest unfilled");
 
     let mut v = VisualTestContext::from_window(browser.handle.into(), cx);

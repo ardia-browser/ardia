@@ -320,7 +320,7 @@ fn group_chevron_turns_all_the_way_on_plain_frames(cx: &mut TestAppContext) {
         }
         b.settle(cx);
 
-        let at = b.bounds(cx, "group-header").expect("header").center();
+        let at = b.drawn(cx, "group-header").center();
         let mut v = b.visual(cx);
         v.simulate_mouse_move(at, None, Modifiers::none());
         v.run_until_parked();
@@ -415,7 +415,7 @@ fn split_rows_over_top_apps_full_split_limit_and_scrolled_selected_pill(cx: &mut
     }
     b.activate_tab(cx, &c);
     b.settle(cx);
-    let list = b.bounds(cx, "sidebar-list").expect("list");
+    let list = b.drawn(cx, "sidebar-list");
     b.scroll(cx, list.center(), -1500., 4);
     b.scroll(cx, list.center(), 1500., 2);
     b.next_frames(cx, crate::sidebar::selected_pill::SETTLE_MS + 350);
@@ -446,7 +446,7 @@ fn a_group_header_scrolled_far_out_of_the_list_lets_its_hover_go(cx: &mut TestAp
         .expect("outside");
     b.activate_tab(cx, &outside);
     b.settle(cx);
-    let header = b.bounds(cx, "group-header").expect("header");
+    let header = b.drawn(cx, "group-header");
     let key = group_list::header_hover_key(g.as_str());
     let hovered = |cx: &mut TestAppContext| {
         b.visual(cx)
@@ -575,7 +575,7 @@ fn cross_profile_group_and_folded_group_drops(cx: &mut TestAppContext) {
                 b.tabs(cx, ["w1", "w2", "w3"]),
             )
         });
-        let header = b.bounds(cx, "group-header").expect("group").center();
+        let header = b.drawn(cx, "group-header").center();
         let target = if pinned { &p2 } else { &w3 };
         let aimed = b.drag_and_drop_in_work(cx, header, &work, |b, cx| {
             let row = b.row(cx, target);
@@ -616,7 +616,7 @@ fn cross_profile_group_and_folded_group_drops(cx: &mut TestAppContext) {
     });
     let from = b.row(cx, &d).center();
     b.drag_and_drop_in_work(cx, from, &work, |b, cx| {
-        b.bounds(cx, "group-header").expect("folded").center()
+        b.drawn(cx, "group-header").center()
     });
     let s = b.state();
     assert_eq!(s.tab(d.as_str()).map(|t| t.profile_id.clone()), Some(work));
@@ -672,7 +672,7 @@ fn a_cancelled_drag_over_the_bookmarks_bar_leaves_no_spot_for_the_next_page_drop
     b.settle(cx);
     assert!(b.bounds(cx, "bookmarks-bar").is_none());
     let r2 = b.row(cx, &t2).center();
-    let page = b.bounds(cx, "content-card").expect("page");
+    let page = b.drawn(cx, "content-card");
     let on_page = point(page.center().x, page.bottom() - px(80.));
     let mut v = b.start_drag(cx, r2, point(px(12.), px(0.)));
     drag_over(&mut v, on_page, 3);

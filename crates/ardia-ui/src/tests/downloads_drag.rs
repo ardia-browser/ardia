@@ -52,10 +52,7 @@ fn add(browser: &Browser, cx: &mut TestAppContext, download: Download) {
 }
 
 fn button(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
-    browser
-        .bounds(cx, "downloads-button")
-        .expect("the Downloads button shows")
-        .center()
+    browser.drawn(cx, "downloads-button").center()
 }
 
 fn press_and_move_off_button(browser: &Browser, cx: &mut TestAppContext) -> Option<PathBuf> {
@@ -311,7 +308,7 @@ fn a_check_that_lands_after_its_drag_ended_leaves_the_next_drag_alone(cx: &mut T
     );
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
-    let card = browser.bounds(cx, "download-card").expect("the card");
+    let card = browser.drawn(cx, "download-card");
     std::fs::remove_file(&file).expect("delete");
     let away = gpui::point(card.center().x + gpui::px(40.), card.center().y);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);

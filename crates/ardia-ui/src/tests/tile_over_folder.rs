@@ -98,13 +98,8 @@ fn a_tile_carried_down_onto_a_folder_header_opens_a_row_gap_and_turns_into_a_row
         group,
     } = scene(cx);
     let window = browser.window.as_str().to_owned();
-    let header = browser
-        .bounds(cx, "group-header")
-        .expect("the folder header");
-    let from = browser
-        .bounds(cx, selector("tile", tile.as_str()))
-        .expect("the tile")
-        .center();
+    let header = browser.drawn(cx, "group-header");
+    let from = browser.drawn(cx, selector("tile", tile.as_str())).center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());

@@ -118,7 +118,7 @@ fn the_strip_hover_card_fades_as_one_layer(cx: &mut TestAppContext) {
     browser.keys(cx, "shift-cmd-s");
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
-    let chip = browser.bounds(cx, chip_selector).expect("the chip");
+    let chip = browser.drawn(cx, chip_selector);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();

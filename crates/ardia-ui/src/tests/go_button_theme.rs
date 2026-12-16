@@ -43,9 +43,7 @@ fn seed(host: &MockUiHost, appearance: &str, vivid: [f32; 3]) {
 }
 
 fn go_fill(browser: &Browser, cx: &mut TestAppContext) -> Hsla {
-    let bounds = browser
-        .bounds(cx, "command-go")
-        .expect("the Go button is laid out");
+    let bounds = browser.drawn(cx, "command-go");
     let visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.run_until_parked();
     let (quads, scale) = browser.update(cx, |_, window, _| {

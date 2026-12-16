@@ -44,9 +44,7 @@ fn scene(browser: &Browser, cx: &mut TestAppContext, pinned: usize) -> (Vec<TabI
 }
 
 fn line(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
-    browser
-        .bounds(cx, "clear-divider")
-        .expect("the dashed line between the pinned rows and the list")
+    browser.drawn(cx, "clear-divider")
 }
 
 fn lift(visual: &mut VisualTestContext, from: Point<Pixels>) {
@@ -91,10 +89,7 @@ fn sweep(
 }
 
 fn drag_row(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, path: &[Point<Pixels>]) {
-    let from = browser
-        .bounds(cx, selector("tab-row", tab))
-        .expect("the dragged row")
-        .center();
+    let from = browser.drawn(cx, selector("tab-row", tab)).center();
     sweep(browser, cx, from, path);
 }
 
@@ -190,10 +185,7 @@ fn list_top_hysteresis(cx: &mut TestAppContext, pinned: usize) {
     let (rows, tab) = scene(&browser, cx, pinned);
     let line = line(&browser, cx);
     let edge = line.bottom();
-    let from = browser
-        .bounds(cx, selector("tab-row", &tab))
-        .expect("the dragged row")
-        .center();
+    let from = browser.drawn(cx, selector("tab-row", &tab)).center();
     let around: Vec<Point<Pixels>> = [8., 5., 1., -1., -5., -7., -5., 1., 5., 7.]
         .iter()
         .map(|dy| at_y(line, edge + px(*dy)))
@@ -242,11 +234,7 @@ fn released_at(
     let mut path = Vec::new();
     if from_pins {
         let pins = rows.last().map_or(line.center().y - px(2.), |last| {
-            browser
-                .bounds(cx, selector("tab-row", last))
-                .expect("the last pinned row")
-                .bottom()
-                - px(3.)
+            browser.drawn(cx, selector("tab-row", last)).bottom() - px(3.)
         });
         path.push(at_y(line, pins));
     }
@@ -359,7 +347,7 @@ fn group_released(cx: &mut TestAppContext, dy: f32) -> bool {
     let browser = Browser::open(cx);
     let group = group_scene(&browser, cx);
     let line = line(&browser, cx);
-    let header = browser.bounds(cx, "group-header").expect("the header");
+    let header = browser.drawn(cx, "group-header");
     sweep(
         &browser,
         cx,

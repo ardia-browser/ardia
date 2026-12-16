@@ -103,8 +103,8 @@ fn clicking_a_resting_folder_opens_closes_and_reopens_its_panel(cx: &mut TestApp
     assert!(panel(&browser, cx).is_none());
     click_resting(&browser, cx, "folder-tile");
     let shown = panel(&browser, cx).expect("the first click opens the panel");
-    let tile = browser.bounds(cx, "folder-tile").expect("the folder");
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let tile = browser.drawn(cx, "folder-tile");
+    let sidebar = browser.drawn(cx, "sidebar");
     assert_eq!(
         shown.top(),
         tile.bottom() + px(crate::sidebar::folders::PANEL_GAP),
@@ -161,7 +161,7 @@ fn a_press_outside_the_open_panel_closes_it(cx: &mut TestAppContext) {
     let (browser, _, _) = resting_folder(cx, &["https://a.example/", "https://b.example/"]);
     click_resting(&browser, cx, "folder-tile");
     assert!(panel(&browser, cx).is_some());
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let sidebar = browser.drawn(cx, "sidebar");
     let away = point(
         sidebar.right() + px(200.),
         sidebar.top() + sidebar.size.height / 2.,
@@ -292,9 +292,7 @@ fn a_tab_held_over_a_closed_folder_drops_in_without_opening_it(cx: &mut TestAppC
     let (browser, members, _) = resting_folder(cx, &["https://a.example/", "https://b.example/"]);
     let row_tab = browser.new_tab(cx, "https://row.example/");
     browser.settle_rows(cx);
-    let row = browser
-        .bounds(cx, leak(format!("tab-row:{}", row_tab.as_str())))
-        .expect("the row");
+    let row = browser.drawn(cx, leak(format!("tab-row:{}", row_tab.as_str())));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
@@ -401,8 +399,8 @@ fn the_panel_sits_under_its_tile_with_the_address_bar_in_the_sidebar_and_glass_o
     browser.activate_tab(cx, &outside);
     wobbly_click(&browser, cx, "folder-tile");
     let shown = panel(&browser, cx).expect("the panel opens");
-    let tile = browser.bounds(cx, "folder-tile").expect("the folder");
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let tile = browser.drawn(cx, "folder-tile");
+    let sidebar = browser.drawn(cx, "sidebar");
     assert_eq!(
         shown.top(),
         tile.bottom() + px(crate::sidebar::folders::PANEL_GAP)

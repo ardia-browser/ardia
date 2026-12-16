@@ -10,6 +10,7 @@ use gpui::{
     TestAppContext, VisualTestContext, Window, div, prelude::*, px,
 };
 
+use super::support::settings_window;
 use super::support::{Browser, SteppedClock};
 use crate::host::UiHost;
 use crate::keybindings::{command_bindings, fixed_bindings};
@@ -18,11 +19,11 @@ use crate::primitives::controls::{
     Checkbox, IconButton, PillButton, PopUp, PushButton, StepperButton, TextButton, Toggle,
 };
 use crate::primitives::icons::Icon;
+use crate::settings::SettingsDestination;
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
-use crate::settings::{SettingsDestination, SettingsWindowView};
 use crate::sidebar::dock_drag;
-use crate::{BrowserWindowView, OpenWindowTarget, open_browser_window, open_settings_window};
+use crate::{BrowserWindowView, OpenWindowTarget, open_browser_window};
 
 fn dark_palette() -> Palette {
     let state = ardia_state::BrowserState::from_session(
@@ -388,11 +389,7 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 ) {
     let browser = Browser::open(cx);
     let shared: Arc<dyn UiHost> = browser.host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings opens")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
 
     handle
@@ -597,11 +594,7 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 fn settings_sections_arrive_and_default_keybindings_build_cleanly(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let shared: Arc<dyn UiHost> = browser.host;
-    let handle = cx
-        .update(|cx| open_settings_window(Arc::clone(&shared), cx))
-        .expect("settings opens")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let handle = settings_window(cx, Arc::clone(&shared));
     cx.run_until_parked();
 
     for (section, expected_pane, expected_detail) in [
@@ -979,12 +972,8 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
                 "arc hidden address field ({side}) falls back to header indicator: {selectors:?}"
             );
             assert_eq!(ax_count, 1, "arc hidden address field ({side}) AX count");
-            let toggle = browser
-                .bounds(cx, "arc-sidebar-toggle")
-                .expect("arc-sidebar-toggle should render");
-            let indicator = browser
-                .bounds(cx, selectors[0])
-                .expect("header indicator should render");
+            let toggle = browser.drawn(cx, "arc-sidebar-toggle");
+            let indicator = browser.drawn(cx, selectors[0]);
             assert!(
                 indicator.left() >= toggle.right(),
                 "header indicator ({side}) {indicator:?} must not overlap sidebar toggle {toggle:?}"
@@ -1084,9 +1073,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "fully open left Arc peek hands incognito cue to sidebar address field"
     );
     assert_eq!(ax_count, 1, "full left Arc peek AX count");
-    let peek_badge = browser
-        .bounds(cx, "arc-address-incognito")
-        .expect("arc-address-incognito bounds");
+    let peek_badge = browser.drawn(cx, "arc-address-incognito");
     assert!(
         f32::from(peek_badge.left()) >= 0.0,
         "handed-off arc-address-incognito {peek_badge:?} must be fully on screen"
@@ -1155,12 +1142,8 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
     cx.run_until_parked();
     browser.redraw(cx);
 
-    let hint = browser
-        .bounds(cx, "suggestion-hint-0")
-        .expect("Tab-to-Search hint should remain rendered");
-    let remove = browser
-        .bounds(cx, "suggestion-remove-0")
-        .expect("Remove from History button should remain rendered");
+    let hint = browser.drawn(cx, "suggestion-hint-0");
+    let remove = browser.drawn(cx, "suggestion-remove-0");
     assert!(
         hint.size.width > gpui::px(0.0) && remove.size.width > gpui::px(0.0),
         "hint {hint:?} and remove {remove:?} must both have non-zero width"
@@ -1245,10 +1228,8 @@ fn the_sidebar_button_keeps_a_full_plate_clear_of_back_at_190pt(cx: &mut TestApp
             .set("addressBar", "sidebar")
             .set("sidebarWidth", 190),
     );
-    let toggle = browser
-        .bounds(cx, "arc-sidebar-toggle")
-        .expect("the sidebar button renders");
-    let back = browser.bounds(cx, "arc-back").expect("back renders");
+    let toggle = browser.drawn(cx, "arc-sidebar-toggle");
+    let back = browser.drawn(cx, "arc-back");
     assert_eq!(
         toggle.size.width,
         px(crate::sidebar::header::TOOLS_PLATE),
@@ -1297,10 +1278,8 @@ fn the_incognito_icon_stays_in_a_160pt_sidebar_when_a_theme_hides_the_address_fi
             ),
     );
     browser.redraw(cx);
-    let toggle = browser
-        .bounds(cx, "arc-sidebar-toggle")
-        .expect("the sidebar button renders");
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar renders");
+    let toggle = browser.drawn(cx, "arc-sidebar-toggle");
+    let sidebar = browser.drawn(cx, "sidebar");
     let indicator = browser
         .bounds(cx, "profile-indicator-icon")
         .or_else(|| browser.bounds(cx, "profile-indicator"))
@@ -1398,7 +1377,7 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
             browser.redraw(cx);
             let case = format!("docked {width}pt toggle={show_toggle}");
             let reload = assert_header_clear(&browser, cx, "sidebar", &case);
-            let sidebar = browser.bounds(cx, "sidebar").expect("sidebar");
+            let sidebar = browser.drawn(cx, "sidebar");
             assert!(
                 reload.left() >= sidebar.left() + px(77.75),
                 "{case}: arc-reload {reload:?} clears macOS traffic lights in {sidebar:?}"

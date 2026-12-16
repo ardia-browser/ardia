@@ -679,7 +679,7 @@ fn find_in_inactive_split_pane_and_background_tab(cx: &mut TestAppContext) {
     );
     cx.executor().advance_clock(CLICK_REACH);
     b.redraw(cx);
-    let bar = b.bounds(cx, "find-bar-pane").expect("pane bar");
+    let bar = b.drawn(cx, "find-bar-pane");
     let close = gpui::point(
         bar.right() - crate::scale::px(17.),
         bar.top() + crate::scale::px(crate::content::find_bar::FIND_HEIGHT / 2.),

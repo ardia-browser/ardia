@@ -6,6 +6,7 @@ use ardia_state::windows::{Popover, WindowKind};
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::support::Browser;
+use super::support::settings_window;
 use crate::host_data::{
     CastDevice, CastDeviceKind, CastDeviceState, CastPanel, ExtensionItem, ExtensionPopupView,
     StageState, SyncFolderState, SyncStatus,
@@ -15,7 +16,7 @@ use crate::mock::{HostCall, MockUiHost};
 use crate::msg::{MenuTarget, Msg};
 use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
-use crate::{UiHost, bind_global_keybindings, open_import_window, open_settings_window};
+use crate::{UiHost, bind_global_keybindings, open_import_window};
 
 fn extension(id: &str, name: &str, pinned: bool) -> ExtensionItem {
     ExtensionItem {
@@ -128,22 +129,14 @@ fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppCon
         });
     });
     browser.click(cx, "toolbar-extensions");
-    let bravo = browser
-        .bounds(cx, "menu-extension:b")
-        .expect("bravo is listed");
-    let alpha = browser
-        .bounds(cx, "menu-extension:a")
-        .expect("alpha is listed");
+    let bravo = browser.drawn(cx, "menu-extension:b");
+    let alpha = browser.drawn(cx, "menu-extension:a");
     assert!(
         bravo.origin.y < alpha.origin.y,
         "the menu keeps the extension order"
     );
-    let unpinned = browser
-        .bounds(cx, "menu-extension:b:image")
-        .expect("unpinned logo");
-    let pinned = browser
-        .bounds(cx, "menu-extension:a:image")
-        .expect("pinned logo");
+    let unpinned = browser.drawn(cx, "menu-extension:b:image");
+    let pinned = browser.drawn(cx, "menu-extension:a:image");
     assert_eq!(unpinned.origin.x, pinned.origin.x);
     assert!(browser.bounds(cx, "menu-extension:c:image").is_none());
     let [bravo, alpha, charlie] = [
@@ -151,7 +144,7 @@ fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppCon
         "menu-extension:a:title",
         "menu-extension:c:title",
     ]
-    .map(|key| browser.bounds(cx, key).expect("name"));
+    .map(|key| browser.drawn(cx, key));
     assert!(alpha.left() > pinned.right());
     assert_eq!(bravo.left(), alpha.left());
     assert_eq!(charlie.left(), alpha.left());
@@ -264,18 +257,14 @@ fn an_extension_popup_waits_for_its_size_and_closes_on_escape(cx: &mut TestAppCo
         .set_extension_popup(browser.window.clone(), Some(popup(false)));
     cx.run_until_parked();
     browser.redraw(cx);
-    let hidden = browser
-        .bounds(cx, "extension-popup")
-        .expect("the popup is laid out");
+    let hidden = browser.drawn(cx, "extension-popup");
     assert_eq!(hidden.size.width, gpui::px(26.0));
     browser
         .host
         .set_extension_popup(browser.window.clone(), Some(popup(true)));
     cx.run_until_parked();
     browser.redraw(cx);
-    let shown = browser
-        .bounds(cx, "extension-popup")
-        .expect("the popup shows");
+    let shown = browser.drawn(cx, "extension-popup");
     assert_eq!(shown.size.width, gpui::px(801.0));
     assert_eq!(shown.size.height, gpui::px(301.0));
     browser.keys(cx, "escape");
@@ -489,11 +478,7 @@ fn the_general_pane_shows_the_old_sync_section(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     host.open_window(WindowKind::Main, Some("https://example.com"));
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     assert!(host.calls().contains(&HostCall::RefreshSync));
     assert_eq!(
@@ -529,7 +514,7 @@ fn interface_size_is_a_pop_up_of_steps_that_resizes_the_chrome_live(cx: &mut Tes
         .host
         .set_cast_panel(tab.clone(), Some(cast_panel(&tab, vec![sink("tv", 2)])));
     show(&browser, cx, Some(Popover::Cast(tab, 7)));
-    let before = browser.bounds(cx, "cast-popover").expect("shown");
+    let before = browser.drawn(cx, "cast-popover");
     assert_eq!(before.size.width, gpui::px(340.0));
     browser.patch(
         cx,
@@ -537,9 +522,9 @@ fn interface_size_is_a_pop_up_of_steps_that_resizes_the_chrome_live(cx: &mut Tes
     );
     browser.redraw(cx);
     assert_eq!(crate::scale::current(), 1.25);
-    let after = browser.bounds(cx, "cast-popover").expect("shown");
+    let after = browser.drawn(cx, "cast-popover");
     assert_eq!(after.size.width, gpui::px(425.0));
-    let card = browser.bounds(cx, "content-card").expect("the card");
+    let card = browser.drawn(cx, "content-card");
     let viewport = browser.update(cx, |_, window, _| window.viewport_size());
     assert!(card.origin.x + card.size.width <= viewport.width + gpui::px(0.5));
     browser.patch(
@@ -549,11 +534,7 @@ fn interface_size_is_a_pop_up_of_steps_that_resizes_the_chrome_live(cx: &mut Tes
     browser.redraw(cx);
     assert_eq!(crate::scale::current(), 1.0);
     let shared: Arc<dyn UiHost> = browser.host.clone();
-    let settings = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let settings = settings_window(cx, shared);
     settings
         .update(cx, |view, _, cx| {
             view.select(Pane::Appearance, cx);
@@ -615,11 +596,7 @@ fn interface_size_menu_in(
 ) {
     let browser = Browser::open(cx);
     let shared: Arc<dyn UiHost> = browser.host.clone();
-    let settings = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let settings = settings_window(cx, shared);
     VisualTestContext::from_window(settings.into(), cx)
         .simulate_resize(gpui::size(gpui::px(720.0), gpui::px(height)));
     settings
@@ -807,11 +784,7 @@ fn selector(name: String) -> &'static str {
 
 fn assert_fallback_menu_fits(cx: &mut TestAppContext, row: &'static str, id: &str) {
     let shared: Arc<dyn UiHost> = Browser::open(cx).host;
-    let settings = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let settings = settings_window(cx, shared);
     VisualTestContext::from_window(settings.into(), cx)
         .simulate_resize(gpui::size(gpui::px(720.0), gpui::px(480.0)));
     settings
@@ -1016,9 +989,7 @@ fn a_recent_device_tab_opens_through_the_checked_sync_action(cx: &mut TestAppCon
     browser.host.set_sync_status(status);
     let tabs_before = browser.state().tabs.len();
     menu(&browser, cx, MenuTarget::SidebarOverflow);
-    let bounds = browser
-        .bounds(cx, "menu-synced")
-        .expect("the device submenu");
+    let bounds = browser.drawn(cx, "menu-synced");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();

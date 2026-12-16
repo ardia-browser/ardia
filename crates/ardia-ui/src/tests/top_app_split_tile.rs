@@ -52,21 +52,17 @@ fn two_top_apps_in_a_split_draw_as_one_card_with_the_tiles_where_they_were(
         ],
     );
     let tile = |browser: &Browser, cx: &mut TestAppContext, tab: &TabId| {
-        browser
-            .bounds(cx, selector("tile", tab.as_str()))
-            .expect("a tile")
+        browser.drawn(cx, selector("tile", tab.as_str()))
     };
     let before: Vec<_> = tiles.iter().map(|tab| tile(&browser, cx, tab)).collect();
     let card = split(&browser, cx, &[&tiles[1], &tiles[2]]);
-    let frame = browser.bounds(cx, card).expect("one card for the split");
+    let frame = browser.drawn(cx, card);
     let after: Vec<_> = tiles.iter().map(|tab| tile(&browser, cx, tab)).collect();
     assert_eq!(after, before, "joining moves no tile");
     assert_eq!(frame.left(), after[1].left());
     assert_eq!(frame.right(), after[2].right());
     assert!(after[0].right() < frame.left(), "Mail stays its own tile");
-    let divider = browser
-        .bounds(cx, "tile-split-divider")
-        .expect("a divider between the panes");
+    let divider = browser.drawn(cx, "tile-split-divider");
     assert_eq!(divider.left(), after[1].right());
     assert_eq!(divider.size.width, px(sidebar::PINNED_TILE_GAP));
 }
@@ -84,7 +80,7 @@ fn the_split_card_stays_lit_whichever_pane_has_focus(cx: &mut TestAppContext) {
         ],
     );
     let card = split(&browser, cx, &[&tiles[1], &tiles[2]]);
-    let frame = browser.bounds(cx, card).expect("one card for the split");
+    let frame = browser.drawn(cx, card);
     for pane in [&tiles[1], &tiles[2], &tiles[1]] {
         focus(&browser, cx, pane);
         assert_eq!(

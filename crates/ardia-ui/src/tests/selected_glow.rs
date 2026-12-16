@@ -78,7 +78,7 @@ fn a_lifted_row_casts_the_old_apps_ghost_shadow_and_nothing_cuts_its_tail(cx: &m
     browser.activate_tab(cx, &held);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let row = browser.bounds(cx, selector(&held)).expect("the row");
+    let row = browser.drawn(cx, selector(&held));
     let from = row.center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
@@ -159,7 +159,7 @@ fn the_resting_selected_glow_reaches_its_full_tail_over_a_folded_group(cx: &mut 
     browser.activate_tab(cx, &active);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let row = browser.bounds(cx, selector(&active)).expect("the row");
+    let row = browser.drawn(cx, selector(&active));
     let glow = shadows_around(cx, &browser, |s, scale| {
         s.color.l > 0.99
             && (s.shape_bounds.origin.y.0 / scale - f32::from(row.origin.y)).abs() < 1.0

@@ -80,9 +80,7 @@ fn pressing_any_eight_px_frame_edge_with_collapsed_sidebar_starts_a_window_drag(
         );
     }
 
-    let card = browser
-        .bounds(cx, "content-card")
-        .expect("content-card is present");
+    let card = browser.drawn(cx, "content-card");
     press_left(&browser, cx, card.center());
     assert_eq!(
         sharing.taken("window_drags_native"),
@@ -108,9 +106,7 @@ fn docked_sidebar_header_outer_edge_drags_while_buttons_and_resize_handle_do_not
     );
     let _ = sharing.taken("window_drags_native");
 
-    let header = browser
-        .bounds(cx, "sidebar-header")
-        .expect("sidebar-header is present");
+    let header = browser.drawn(cx, "sidebar-header");
     assert_eq!(f32::from(header.origin.x), 0.0);
     press_left(
         &browser,
@@ -123,9 +119,7 @@ fn docked_sidebar_header_outer_edge_drags_while_buttons_and_resize_handle_do_not
         "pressing the outer 10px edge of sidebar-header should drag"
     );
 
-    let top_frame = browser
-        .bounds(cx, "window-frame-drag-top")
-        .expect("top frame strip above card is present");
+    let top_frame = browser.drawn(cx, "window-frame-drag-top");
     press_left(
         &browser,
         cx,
@@ -133,9 +127,7 @@ fn docked_sidebar_header_outer_edge_drags_while_buttons_and_resize_handle_do_not
     );
     assert_eq!(sharing.taken("window_drags_native"), 1);
 
-    let resize = browser
-        .bounds(cx, "sidebar-resize")
-        .expect("sidebar-resize is present");
+    let resize = browser.drawn(cx, "sidebar-resize");
     press_left(&browser, cx, resize.center());
     assert_eq!(
         sharing.taken("window_drags_native"),
@@ -143,9 +135,7 @@ fn docked_sidebar_header_outer_edge_drags_while_buttons_and_resize_handle_do_not
         "pressing the sidebar resize handle must not start a window drag"
     );
 
-    let toggle = browser
-        .bounds(cx, "arc-sidebar-toggle")
-        .expect("arc-sidebar-toggle is present");
+    let toggle = browser.drawn(cx, "arc-sidebar-toggle");
     press_left(&browser, cx, toggle.center());
     assert_eq!(
         sharing.taken("window_drags_native"),
@@ -607,7 +597,7 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
         );
     }
     for selector in ["resize-edge-top", "resize-edge-bottom"] {
-        let grip = browser.bounds(cx, selector).expect("drawn");
+        let grip = browser.drawn(cx, selector);
         assert_eq!(
             grip.right(),
             size.width,
@@ -966,9 +956,7 @@ fn a_main_window_address_press_released_off_the_field_does_not_lend_its_origin_t
     for surface in [AddressSurface::ToolbarField, AddressSurface::SidebarField] {
         let browser = surface.open(cx);
         let field = surface.field(&browser, cx);
-        let card = browser
-            .bounds(cx, "content-card")
-            .expect("the page card is drawn");
+        let card = browser.drawn(cx, "content-card");
         let _ = sharing.taken("window_drags_native");
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
 
@@ -1035,9 +1023,7 @@ fn an_address_press_whose_release_was_lost_never_moves_the_window_from_a_later_p
     for surface in [AddressSurface::ToolbarField, AddressSurface::SidebarField] {
         let browser = surface.open(cx);
         let field = surface.field(&browser, cx);
-        let card = browser
-            .bounds(cx, "content-card")
-            .expect("the page card is drawn");
+        let card = browser.drawn(cx, "content-card");
         let _ = sharing.taken("window_drags_native");
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         press_then_drag_elsewhere_without_a_release(&mut visual, field, card.center());

@@ -13,10 +13,11 @@ use gpui::{
 };
 
 use super::support::bounds;
+use super::support::settings_window;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::tests::support::Browser;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 fn click_at(v: &mut VisualTestContext, pos: Point<Pixels>) {
     v.simulate_click(pos, Modifiers::none());
@@ -45,11 +46,7 @@ fn open_settings(
     scroll_y: Option<f32>,
 ) -> (WindowHandle<SettingsWindowView>, VisualTestContext) {
     let shared: Arc<dyn UiHost> = host.clone();
-    let h = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let h = settings_window(cx, shared);
     cx.run_until_parked();
     let mut v = VisualTestContext::from_window(h.into(), cx);
     if profiles {
@@ -1071,7 +1068,7 @@ fn floating_sidebar_holds_active_vibrancy_during_theme_key_look_hold(cx: &mut Te
 
     let peek_state = |cx: &mut TestAppContext| {
         browser.redraw(cx);
-        let p = browser.bounds(cx, "peek-sidebar").expect("peek");
+        let p = browser.drawn(cx, "peek-sidebar");
         cx.update_window(browser.handle.into(), |_, w, cx| {
             w.refresh();
             w.draw(cx).clear(cx);

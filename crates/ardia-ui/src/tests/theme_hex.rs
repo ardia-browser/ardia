@@ -10,19 +10,15 @@ use gpui::{
     px,
 };
 
-use crate::settings::SettingsWindowView;
+use super::support::settings_window;
+use crate::UiHost;
 use crate::tests::support::{Browser, chord};
-use crate::{UiHost, open_settings_window};
 
 const SETTINGS_HEX: &str = "settings-theme-hex";
 
 fn open_settings_editor(browser: &Browser, cx: &mut TestAppContext) -> VisualTestContext {
     let shared: Arc<dyn UiHost> = browser.host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.update(|window, _| window.activate_window());

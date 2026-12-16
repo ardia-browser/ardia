@@ -145,7 +145,7 @@ fn the_peeked_sidebar_keeps_the_pointer_over_a_page(
     let browser = compact_over_a_page(cx, side, page_frame, address_bar);
     let trailing = side == "right";
     let (width, height) = window_size(&browser, cx);
-    let page = browser.bounds(cx, "page").expect("the page").center();
+    let page = browser.drawn(cx, "page").center();
     let edge_x = if trailing { width - 1.0 } else { 1.0 };
     let edge = point(px(edge_x), page.y);
     let case = format!("{side} sidebar, page frame {page_frame}, address bar in the {address_bar}");
@@ -258,7 +258,7 @@ fn reveal_from_tiled_page(cx: &mut TestAppContext, side: &str, frame: u32) {
     );
     browser.redraw(cx);
     let (width, _) = window_size(&browser, cx);
-    let page = browser.bounds(cx, "page").expect("page");
+    let page = browser.drawn(cx, "page");
     let from_edge = |distance| {
         let x = if side == "right" {
             width - distance

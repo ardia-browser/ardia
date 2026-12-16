@@ -385,8 +385,7 @@ fn only_a_top_app_trades_the_live_page_icon_for_its_pinned_sites(cx: &mut TestAp
 
 fn dragged_icon(browser: &Browser, cx: &mut TestAppContext, selector: &str) -> Favicon {
     let at = browser
-        .bounds(cx, Box::leak(selector.to_owned().into_boxed_str()))
-        .expect("the tile is drawn")
+        .drawn(cx, Box::leak(selector.to_owned().into_boxed_str()))
         .center();
     let below = gpui::point(at.x, at.y + gpui::px(120.));
     cx.update_window(browser.handle.into(), |_, window, cx| {

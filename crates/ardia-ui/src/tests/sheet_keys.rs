@@ -5,11 +5,12 @@ use ardia_state::windows::WindowKind;
 use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, WindowHandle};
 
 use super::support::Browser;
+use super::support::settings_window;
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::profiles::layer::PeopleMsg;
 use crate::settings::SettingsWindowView;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &'static str) {
     let keystroke = gpui::Keystroke::parse(key).expect("a key");
@@ -36,11 +37,7 @@ fn open_settings(
     cx.update(bind_global_keybindings);
     host.open_window(WindowKind::Main, Some("https://example.com"));
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }

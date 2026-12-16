@@ -6,6 +6,7 @@ use gpui::{
     VisualTestContext, WindowHandle, px, size,
 };
 
+use super::support::settings_window;
 use crate::host_data::{SyncDevice, SyncStatus, SyncedProfile};
 use crate::mock::{HostCall, MockUiHost};
 use crate::msg::Msg;
@@ -14,7 +15,7 @@ use crate::sync_api::{
     DeviceKind, FolderInfo, PhraseProblem, RemoteProfile, SyncAction, SyncAnswer, SyncEngineView,
     SyncState, SyncedDevice,
 };
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 fn open(cx: &mut TestAppContext, host: &Arc<MockUiHost>) -> WindowHandle<SettingsWindowView> {
     host.open_window(WindowKind::Main, Some("https://example.com"));
@@ -27,11 +28,7 @@ fn open_settings(
 ) -> WindowHandle<SettingsWindowView> {
     cx.update(bind_global_keybindings);
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }

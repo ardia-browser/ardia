@@ -38,9 +38,7 @@ fn control_pill_renders_app_icon_and_handles_stop_and_hide(cx: &mut TestAppConte
     frames(&browser, cx, 400);
 
     assert!(browser.bounds(cx, "control-pill").is_some());
-    let icon = browser
-        .bounds(cx, "control-pill-app-icon")
-        .expect("app icon bounds");
+    let icon = browser.drawn(cx, "control-pill-app-icon");
     assert!(icon.size.width > px(0.0) && icon.size.height > px(0.0));
 
     let icon_drawn = cx
@@ -57,12 +55,8 @@ fn control_pill_renders_app_icon_and_handles_stop_and_hide(cx: &mut TestAppConte
         .expect("window is open");
     assert!(icon_drawn, "decoded 1x1 png paints inside app icon bounds");
 
-    let stop = browser
-        .bounds(cx, "control-pill-stop")
-        .expect("stop button bounds");
-    let hide = browser
-        .bounds(cx, "control-pill-hide")
-        .expect("hide button bounds");
+    let stop = browser.drawn(cx, "control-pill-stop");
+    let hide = browser.drawn(cx, "control-pill-hide");
     assert!(stop.right() <= hide.left());
     assert_eq!(hide.size.width, px(0.0), "hidden until the pointer comes");
 
@@ -107,9 +101,7 @@ fn control_pill_is_only_an_icon_stop_and_hide_whatever_the_caller_name(cx: &mut 
         });
     });
     frames(&browser, cx, 400);
-    let wide_shell = browser
-        .bounds(cx, "control-pill-shell")
-        .expect("wide shell bounds");
+    let wide_shell = browser.drawn(cx, "control-pill-shell");
 
     VisualTestContext::from_window(browser.handle.into(), cx)
         .simulate_resize(size(px(520.0), px(600.0)));
@@ -117,21 +109,11 @@ fn control_pill_is_only_an_icon_stop_and_hide_whatever_the_caller_name(cx: &mut 
 
     assert!(browser.bounds(cx, "control-pill-label").is_none());
     assert!(browser.bounds(cx, "control-pill-caller").is_none());
-    let pill = browser
-        .bounds(cx, "control-pill")
-        .expect("control pill bounds");
-    let shell = browser
-        .bounds(cx, "control-pill-shell")
-        .expect("control pill shell bounds");
-    let icon = browser
-        .bounds(cx, "control-pill-icon")
-        .expect("control pill icon bounds");
-    let stop = browser
-        .bounds(cx, "control-pill-stop")
-        .expect("stop button bounds");
-    let hide = browser
-        .bounds(cx, "control-pill-hide")
-        .expect("hide button bounds");
+    let pill = browser.drawn(cx, "control-pill");
+    let shell = browser.drawn(cx, "control-pill-shell");
+    let icon = browser.drawn(cx, "control-pill-icon");
+    let stop = browser.drawn(cx, "control-pill-stop");
+    let hide = browser.drawn(cx, "control-pill-hide");
 
     assert_eq!(shell.size.width, wide_shell.size.width);
     assert!(shell.size.width < px(160.0), "{:?}", shell.size);
@@ -255,7 +237,7 @@ fn the_hide_button_slides_out_past_stop_while_the_pointer_is_on_the_pill(cx: &mu
         });
     });
     frames(&browser, cx, 400);
-    let bounds = |cx: &mut TestAppContext, name| browser.bounds(cx, name).expect(name);
+    let bounds = |cx: &mut TestAppContext, name| browser.drawn(cx, name);
     let move_to = |cx: &mut TestAppContext, at| {
         hover(
             &mut VisualTestContext::from_window(browser.handle.into(), cx),

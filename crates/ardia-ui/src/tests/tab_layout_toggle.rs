@@ -7,12 +7,12 @@ use ardia_state::windows::WindowKind;
 use gpui::{SharedString, TestAppContext};
 
 use super::support::Browser;
+use super::support::settings_window;
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::popovers::context_menu::{MenuEntry, find};
-use crate::settings::SettingsWindowView;
 use crate::sidebar::app_menu::app_menu;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 const TOGGLE: &str = "toggleTabLayout";
 
@@ -144,11 +144,7 @@ fn settings_shortcuts_list_the_layout_toggle_and_other_hidden_menu_commands(
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
         .read_with(cx, |view, _| {

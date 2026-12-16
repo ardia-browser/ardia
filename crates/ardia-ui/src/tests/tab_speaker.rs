@@ -164,12 +164,8 @@ fn a_narrow_strip_chips_speaker_badge_mutes_without_selecting(cx: &mut TestAppCo
         &playing,
         &shown,
     );
-    let chip = browser
-        .bounds(cx, selector("strip-tab", &playing))
-        .expect("the narrow chip");
-    let badge = browser
-        .bounds(cx, selector("strip-badge-mute", &playing))
-        .expect("the speaker badge");
+    let chip = browser.drawn(cx, selector("strip-tab", &playing));
+    let badge = browser.drawn(cx, selector("strip-badge-mute", &playing));
     assert!(
         !badge.contains(&chip.center()),
         "the badge {badge:?} covers the chip's centre {:?}",
@@ -226,9 +222,7 @@ fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut 
     browser.activate_tab(cx, &shown);
     browser.settle_rows(cx);
     audible(&browser, cx, &playing);
-    let pane = browser
-        .bounds(cx, selector("split-pane", &playing))
-        .expect("the tabs share a Split View row");
+    let pane = browser.drawn(cx, selector("split-pane", &playing));
     let icon = crate::sidebar::tab_row::PANE_ICON;
     let shape = crate::sidebar::tab_row::split_pane_shape();
     assert!(
@@ -242,20 +236,14 @@ fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut 
     visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let resting = browser
-        .bounds(cx, selector("pane-mute", &playing))
-        .expect("the resting pane shows its speaker");
+    let resting = browser.drawn(cx, selector("pane-mute", &playing));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(resting.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let hovered = browser
-        .bounds(cx, selector("pane-mute", &playing))
-        .expect("the hovered pane keeps its speaker");
+    let hovered = browser.drawn(cx, selector("pane-mute", &playing));
     assert_eq!(hovered, resting, "hovering the pane moved its speaker");
-    let close = browser
-        .bounds(cx, selector("split-pane-close", &playing))
-        .expect("the hovered pane shows its close button");
+    let close = browser.drawn(cx, selector("split-pane-close", &playing));
     assert!(
         hovered.right() <= close.left(),
         "{hovered:?} runs under {close:?}"
@@ -307,7 +295,7 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
         let pane = browser
             .bounds(cx, selector("split-pane", &playing))
             .unwrap();
-        let rest = browser.bounds(cx, speaker).expect("a stationary speaker");
+        let rest = browser.drawn(cx, speaker);
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.simulate_mouse_move(rest.center(), None, Modifiers::none());
         visual.run_until_parked();
@@ -561,19 +549,13 @@ fn a_hovered_strip_chip_keeps_its_speaker_and_close_button_apart(cx: &mut TestAp
     let playing = browser.active();
     let shown = browser.new_tab(cx, "https://example.net/");
     audible(&browser, cx, &playing);
-    let chip = browser
-        .bounds(cx, selector("strip-tab", &playing))
-        .expect("the strip chip");
+    let chip = browser.drawn(cx, selector("strip-tab", &playing));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let speaker = browser
-        .bounds(cx, selector("strip-mute", &playing))
-        .expect("the speaker stays while hovered");
-    let close = browser
-        .bounds(cx, selector("strip-close", &playing))
-        .expect("the hovered chip shows its close button");
+    let speaker = browser.drawn(cx, selector("strip-mute", &playing));
+    let close = browser.drawn(cx, selector("strip-close", &playing));
     assert!(
         speaker.right() <= close.left(),
         "the speaker {speaker:?} runs under the close button {close:?}"
@@ -610,12 +592,8 @@ fn a_hovered_rows_close_button_still_closes_a_playing_tab(cx: &mut TestAppContex
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let speaker = browser
-        .bounds(cx, selector("row-mute", &playing))
-        .expect("the speaker");
-    let close = browser
-        .bounds(cx, "row-close")
-        .expect("the hovered row's close button");
+    let speaker = browser.drawn(cx, selector("row-mute", &playing));
+    let close = browser.drawn(cx, "row-close");
     assert!(speaker.right() <= close.left());
     browser.click(cx, "row-close");
     assert!(browser.state().tab(playing.as_str()).is_none());
@@ -641,12 +619,8 @@ fn a_top_app_folders_speaker_badge_clears_the_folder_badge_and_mutes(cx: &mut Te
     browser.activate_tab(cx, &playing);
     audible(&browser, cx, &playing);
     let mute = selector("tile-mute", &playing);
-    let speaker = browser
-        .bounds(cx, mute)
-        .expect("the folder's stand-in tile shows its speaker");
-    let folder = browser
-        .bounds(cx, "folder-badge")
-        .expect("the folder's stand-in tile shows its folder badge");
+    let speaker = browser.drawn(cx, mute);
+    let folder = browser.drawn(cx, "folder-badge");
     assert!(
         !speaker.intersects(&folder),
         "speaker {speaker:?} overlaps folder badge {folder:?}"

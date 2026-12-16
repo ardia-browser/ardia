@@ -80,7 +80,7 @@ fn switching_to_a_cold_page_keeps_the_outgoing_page_up_until_the_new_one_draws(
         "the outgoing page stays up over the new one until the new one draws"
     );
 
-    let page = browser.bounds(cx, "page").expect("the page slot");
+    let page = browser.drawn(cx, "page");
     let middle = page.center();
     assert_eq!(
         cx.hit_test_native_view(browser.handle.into(), middle),
@@ -140,7 +140,7 @@ fn a_stalled_switch_releases_the_engine_and_restores_input_without_display_ticks
     let window = browser.handle.into();
     let mut visual = gpui::VisualTestContext::from_window(window, cx);
     let old_title = visual.window_title();
-    let middle = browser.bounds(cx, "page").expect("page").center();
+    let middle = browser.drawn(cx, "page").center();
     let _ = browser.host.take_finished_tab_switches();
     browser.host.set_page_frame(second.clone(), cold(21));
     browser.activate_tab(cx, &second);
@@ -164,7 +164,7 @@ fn a_stalled_switch_releases_the_engine_and_restores_input_without_display_ticks
 fn a_stalled_switch_shows_a_ready_page_without_display_ticks(cx: &mut TestAppContext) {
     let (browser, _, second) = two_pages(cx);
     let target = view_id(&browser, cx, &second);
-    let middle = browser.bounds(cx, "page").expect("page").center();
+    let middle = browser.drawn(cx, "page").center();
     browser.host.set_page_frame(second.clone(), cold(21));
     browser.activate_tab(cx, &second);
     browser.host.set_page_frame(second, drawn(22));
@@ -180,7 +180,7 @@ fn a_stalled_switch_shows_a_ready_page_without_display_ticks(cx: &mut TestAppCon
 fn a_second_switch_to_the_same_tab_cancels_the_old_deadline(cx: &mut TestAppContext) {
     let (browser, first, second) = two_pages(cx);
     let target = view_id(&browser, cx, &second);
-    let middle = browser.bounds(cx, "page").expect("page").center();
+    let middle = browser.drawn(cx, "page").center();
     let window = browser.handle.into();
     browser.host.set_page_frame(second.clone(), cold(21));
     browser.activate_tab(cx, &second);

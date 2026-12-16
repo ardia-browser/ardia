@@ -67,10 +67,8 @@ fn drag_the_edge_of(
     press_outside: bool,
     by: f32,
 ) {
-    let bounds = browser.bounds(cx, panel).expect("the sidebar");
-    let handle = browser
-        .bounds(cx, "sidebar-resize")
-        .expect("the sidebar has a resize edge");
+    let bounds = browser.drawn(cx, panel);
+    let handle = browser.drawn(cx, "sidebar-resize");
     let edge = if trailing {
         bounds.origin.x
     } else {
@@ -103,7 +101,7 @@ fn drag_the_edge_of(
         (after - before - f64::from(grew)).abs() < 1.0,
         "dragging the edge by {by} took the width from {before} to {after}"
     );
-    let resized = browser.bounds(cx, panel).expect("the sidebar");
+    let resized = browser.drawn(cx, panel);
     assert!((f32::from(resized.size.width) - after as f32).abs() < 1.0);
 }
 
@@ -131,9 +129,7 @@ fn drag_the_floating_edge(
     hide_sidebar(browser, cx);
     peek_out(browser, cx);
     let trailing = side == "right";
-    let panel = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar");
+    let panel = browser.drawn(cx, "peek-sidebar");
     let (edge, outward) = if trailing {
         (panel.origin.x, -1.0)
     } else {
@@ -207,9 +203,7 @@ fn double_clicking_the_floating_sidebar_edge_resets_its_width(cx: &mut TestAppCo
 }
 
 fn double_click_the_edge(browser: &Browser, cx: &mut TestAppContext) {
-    let handle = browser
-        .bounds(cx, "sidebar-resize")
-        .expect("the sidebar has a resize edge");
+    let handle = browser.drawn(cx, "sidebar-resize");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_click(handle.center(), Modifiers::none());
     visual.simulate_event(gpui::MouseDownEvent {
@@ -233,7 +227,7 @@ fn returns_home_to(browser: &Browser, cx: &mut TestAppContext, panel: &'static s
     assert_ne!(browser.state().settings.sidebar_width, f64::from(home));
     double_click_the_edge(browser, cx);
     assert_eq!(browser.state().settings.sidebar_width, f64::from(home));
-    let shown = browser.bounds(cx, panel).expect("the sidebar");
+    let shown = browser.drawn(cx, panel);
     assert!(
         (f32::from(shown.size.width) - home).abs() < 1.0,
         "the sidebar shows {:?} wide after a double-click, not {home}",
@@ -401,10 +395,8 @@ fn the_revealed_sidebar_sits_above_an_open_peek(cx: &mut TestAppContext) {
     browser.redraw(cx);
     assert!(peeking(&browser));
     let row_selector: &'static str = format!("tab-row:{}", other.as_str()).leak();
-    let row = browser
-        .bounds(cx, row_selector)
-        .expect("the other tab's row in the revealed sidebar");
-    let overlay = browser.bounds(cx, "peek-overlay").expect("the Peek");
+    let row = browser.drawn(cx, row_selector);
+    let overlay = browser.drawn(cx, "peek-overlay");
     let inside = gpui::point(row.right() - crate::scale::px(12.), row.center().y);
     assert!(
         overlay.contains(&inside),
@@ -438,7 +430,7 @@ fn move_to(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pix
 #[gpui::test]
 fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    let page = browser.bounds(cx, "page").expect("the page").center();
+    let page = browser.drawn(cx, "page").center();
     hide_sidebar(&browser, cx);
     assert!(browser.bounds(cx, "sidebar").is_none());
     move_to(&browser, cx, page);
@@ -453,10 +445,7 @@ fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppCo
         cx.notify();
     });
     browser.redraw(cx);
-    let inside = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar")
-        .center();
+    let inside = browser.drawn(cx, "peek-sidebar").center();
     move_to(&browser, cx, inside);
     browser.redraw(cx);
     assert!(
@@ -534,10 +523,8 @@ fn split_slots_as_the_floating_sidebar_covers_a_pane(
     browser.redraw(cx);
     let before = browser.host.measured_page_slots();
     peek_out(&browser, cx);
-    let sidebar = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar");
-    let split = browser.bounds(cx, "split-view").expect("the split");
+    let sidebar = browser.drawn(cx, "peek-sidebar");
+    let split = browser.drawn(cx, "split-view");
     (before, browser.host.measured_page_slots(), sidebar, split)
 }
 

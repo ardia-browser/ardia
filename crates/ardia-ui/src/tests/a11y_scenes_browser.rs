@@ -216,7 +216,7 @@ pub fn selected_pill(cx: &mut TestAppContext) -> Vec<Node> {
     browser.activate_tab(cx, &chosen);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
+    let list = browser.drawn(cx, "sidebar-list");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     for _ in 0..4 {
         visual.simulate_event(gpui::ScrollEvent {

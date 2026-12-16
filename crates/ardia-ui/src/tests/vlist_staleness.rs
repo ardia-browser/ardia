@@ -6,15 +6,15 @@ use ardia_state::windows::Popover;
 use ardia_state::{Action, DownloadId};
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
 
+use super::support::settings_window;
 use super::support::{Browser, active_profile as profile};
 use crate::UiHost;
+use crate::bind_global_keybindings;
 use crate::mock::MockUiHost;
 use crate::pages::bookmarks::edits;
 use crate::pages::downloads::CARD_HEIGHT;
 use crate::primitives::virtual_list;
-use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
-use crate::{bind_global_keybindings, open_settings_window};
 
 fn sample_download(id: &str, name: &str, state: DownloadState) -> Download {
     Download {
@@ -90,9 +90,7 @@ fn bookmarks_page_virtual_lists_skip_rebuilds_and_track_mutations(cx: &mut TestA
             .any(|k| k.as_ref() == beta.as_str())
     );
 
-    let page = browser
-        .bounds(cx, "bookmarks-page")
-        .expect("bookmarks page");
+    let page = browser.drawn(cx, "bookmarks-page");
     let search_point = point(page.center().x, page.top() + px(26.));
     {
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -246,11 +244,7 @@ fn settings_virtual_lists_skip_rebuilds_and_invalidate_on_filter_changes(cx: &mu
     cx.update(bind_global_keybindings);
     let host = MockUiHost::fresh();
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
 
     handle

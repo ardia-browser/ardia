@@ -160,10 +160,7 @@ struct Lifted {
 }
 
 fn lift(scene: &Scene, cx: &mut TestAppContext) -> Lifted {
-    let grid = scene
-        .browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid");
+    let grid = scene.browser.drawn(cx, "pinned-grid");
     let kyrra = header_top(&scene.browser, &scene.folders[0]);
     let last_folder = header_top(&scene.browser, &scene.folders[2]);
     let from = tab_row(&scene.browser, cx, &scene.dragged).center();
@@ -500,7 +497,7 @@ fn seventh_slot(scene: &Scene, cx: &mut TestAppContext) -> Point<Pixels> {
     let tile = |cx: &mut TestAppContext, i: usize| {
         let selector: &'static str =
             Box::leak(format!("tile:{}", scene.tiles[i].as_str()).into_boxed_str());
-        scene.browser.bounds(cx, selector).expect("a Top App tile")
+        scene.browser.drawn(cx, selector)
     };
     let first = tile(cx, 0);
     let below_first = tile(cx, 3);
@@ -615,18 +612,9 @@ fn a_top_app_held_over_a_collapsed_pinned_folder_keeps_its_row_face(cx: &mut Tes
     let window = scene.browser.window.as_str().to_owned();
     let selector: &'static str =
         Box::leak(format!("tile:{}", scene.tiles[5].as_str()).into_boxed_str());
-    let from = scene
-        .browser
-        .bounds(cx, selector)
-        .expect("the last Top App")
-        .center();
+    let from = scene.browser.drawn(cx, selector).center();
     let trips = header_top(&scene.browser, &scene.folders[2]);
-    let x = scene
-        .browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid")
-        .center()
-        .x;
+    let x = scene.browser.drawn(cx, "pinned-grid").center().x;
     let centre = trips
         + (ardia_theme::layout::sidebar::GROUP_BORDER
             + ardia_theme::layout::sidebar::row_height() / 2.0)
@@ -681,7 +669,7 @@ fn a_top_app_held_over_a_collapsed_pinned_folder_keeps_its_row_face(cx: &mut Tes
 fn tile_bounds(scene: &Scene, cx: &mut TestAppContext, index: usize) -> Bounds<Pixels> {
     let selector: &'static str =
         Box::leak(format!("tile:{}", scene.tiles[index].as_str()).into_boxed_str());
-    scene.browser.bounds(cx, selector).expect("a Top App tile")
+    scene.browser.drawn(cx, selector)
 }
 
 fn assert_solo_last_row(scene: &Scene, cx: &mut TestAppContext) {
@@ -727,10 +715,7 @@ fn a_top_app_dragged_out_of_a_solo_last_row_opens_the_row_gap_under_the_pointer(
     let scene = scene(cx, 7, false);
     assert_solo_last_row(&scene, cx);
     let window = scene.browser.window.as_str().to_owned();
-    let resting_grid = scene
-        .browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid");
+    let resting_grid = scene.browser.drawn(cx, "pinned-grid");
     let row = tab_row(&scene.browser, cx, &scene.today[2]);
     let mut drag = lift_tile(&scene, cx, 6);
     let at = point(drag.from.x, row.top() + px(4.));
@@ -845,10 +830,7 @@ fn a_top_app_brought_back_onto_the_spare_slot_lands_there_not_in_the_folder_abov
     let window = scene.browser.window.as_str().to_owned();
     let first = tile_bounds(&scene, cx, 0);
     let third = tile_bounds(&scene, cx, 2);
-    let grid = scene
-        .browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid");
+    let grid = scene.browser.drawn(cx, "pinned-grid");
     assert!(
         third.top() == first.top() && grid.bottom() > first.bottom() + first.size.height / 2.0,
         "three Top Apps fill the first row and the folder sits alone below: grid {grid:?}"
@@ -1252,11 +1234,7 @@ fn a_top_app_dragged_down_out_of_a_full_third_row_drops_into_kyrra_on_the_first_
     let scene = scene(cx, 7, false);
     let selector: &'static str =
         Box::leak(format!("tile:{}", scene.tiles[6].as_str()).into_boxed_str());
-    let from = scene
-        .browser
-        .bounds(cx, selector)
-        .expect("the seventh Top App")
-        .center();
+    let from = scene.browser.drawn(cx, selector).center();
     let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());

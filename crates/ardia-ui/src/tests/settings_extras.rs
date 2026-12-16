@@ -4,6 +4,7 @@ use ardia_state::windows::WindowKind;
 use gpui::Focusable;
 use gpui::{Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHandle};
 
+use super::support::settings_window;
 use super::support::{click_selector as click, send_settings_command as send, shown};
 use crate::host::{
     OfficialPlugin, OfficialPluginState, PendingUpdate, PluginCommand, PluginDetail, SwitchPhase,
@@ -14,18 +15,14 @@ use crate::msg::Msg;
 use crate::onboarding::setup_code::{self, SetupChoices};
 use crate::settings::SettingsWindowView;
 use crate::settings::subpages::Detail;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 fn settings(cx: &mut TestAppContext, host: Arc<MockUiHost>) -> WindowHandle<SettingsWindowView> {
     cx.update(bind_global_keybindings);
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }

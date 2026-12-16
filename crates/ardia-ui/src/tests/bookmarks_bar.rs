@@ -47,8 +47,8 @@ fn the_bar_shows_items_and_other_bookmarks_under_the_toolbar(cx: &mut TestAppCon
     assert!(browser.bounds(cx, "bookmarks-bar").is_none());
     seed(&browser);
     show_bar(&browser, cx);
-    let bar = browser.bounds(cx, "bookmarks-bar").expect("the bar");
-    let toolbar = browser.bounds(cx, "toolbar").expect("the toolbar");
+    let bar = browser.drawn(cx, "bookmarks-bar");
+    let toolbar = browser.drawn(cx, "toolbar");
     assert!(bar.top() >= toolbar.bottom() - gpui::px(1.));
     assert!(browser.bounds(cx, "bookmarks-bar-item:Alpha").is_some());
     assert!(browser.bounds(cx, "bookmarks-bar-item:Work").is_some());
@@ -82,8 +82,8 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
                 .set("pageFrame", 6),
         );
         browser.redraw(cx);
-        let bar = browser.bounds(cx, "bookmarks-bar").expect("bookmarks bar");
-        let card = browser.bounds(cx, "content-card").expect("page card");
+        let bar = browser.drawn(cx, "bookmarks-bar");
+        let card = browser.drawn(cx, "content-card");
         assert_eq!(bar.top() == card.top(), exposed);
         let radius = browser.view(cx, |view| view.layout.unwrap().frame.radius);
         assert!(radius > 0.0);
@@ -396,8 +396,8 @@ fn the_toolbar_star_opens_the_bookmark_dialog_to_add_and_to_edit(cx: &mut TestAp
 
 fn star_pane_left_of_middle(browser: &Browser, cx: &mut TestAppContext) -> bool {
     browser.redraw(cx);
-    let split = browser.bounds(cx, "split-view").expect("the split");
-    let star = browser.bounds(cx, "url-bookmark").expect("a pane's star");
+    let split = browser.drawn(cx, "split-view");
+    let star = browser.drawn(cx, "url-bookmark");
     star.center().x < split.center().x
 }
 
@@ -530,7 +530,7 @@ fn close_dialog(browser: &Browser, cx: &mut TestAppContext) {
 fn bookmark_from_each_pane(cx: &mut TestAppContext, orientation: ardia_state::model::Orientation) {
     use crate::bookmarks_bar::dialog::RIGHT_INSET;
     let (browser, tabs) = split_two(cx, orientation, toolbar_star());
-    let split = browser.bounds(cx, "split-view").expect("the split");
+    let split = browser.drawn(cx, "split-view");
     let mut rings = Vec::new();
     for (tab, case) in tabs.into_iter().zip(["first pane", "second pane"]) {
         let case = format!("{orientation:?} split, {case}");
@@ -581,12 +581,10 @@ fn bookmark_all_tabs_stays_at_the_window_corner_from_a_lower_split_pane(cx: &mut
         toolbar_star(),
     );
     seed(&browser);
-    let split = browser.bounds(cx, "split-view").expect("the split");
+    let split = browser.drawn(cx, "split-view");
     browser.activate_tab(cx, &lower);
     browser.redraw(cx);
-    let ring = browser
-        .bounds(cx, "split-focus-ring")
-        .expect("the lower pane's focus ring");
+    let ring = browser.drawn(cx, "split-focus-ring");
     assert!(
         ring.top() > split.top() + gpui::px(1.),
         "{case}: the lower pane is active"
@@ -731,9 +729,7 @@ fn a_sidebar_field_split_hangs_the_dialog_under_the_field_for_every_pane(cx: &mu
             .set("addressBarAction", "bookmark"),
         "address field in the sidebar",
     );
-    let field = browser
-        .bounds(cx, "arc-address")
-        .expect("the sidebar address field");
+    let field = browser.drawn(cx, "arc-address");
     for (tab, dialog) in &placed {
         let below = dialog.top() - field.bottom();
         assert!(
@@ -1128,9 +1124,7 @@ fn a_pending_hover_never_reopens_a_submenu_after_the_menu_closes(cx: &mut TestAp
     .unwrap();
     show_bar(&browser, cx);
     browser.click(cx, "bookmarks-bar-item:Work");
-    let deeper = browser
-        .bounds(cx, "bookmark-folder-row:Deeper")
-        .expect("the subfolder row");
+    let deeper = browser.drawn(cx, "bookmark-folder-row:Deeper");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(deeper.center(), None, gpui::Modifiers::none());
     let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
@@ -1160,12 +1154,8 @@ fn moving_down_onto_a_subfolder_row_still_opens_it(cx: &mut TestAppContext) {
     .unwrap();
     show_bar(&browser, cx);
     browser.click(cx, "bookmarks-bar-item:Work");
-    let inside = browser
-        .bounds(cx, "bookmark-folder-row:Inside")
-        .expect("the first row");
-    let deeper = browser
-        .bounds(cx, "bookmark-folder-row:Deeper")
-        .expect("the subfolder row below it");
+    let inside = browser.drawn(cx, "bookmark-folder-row:Inside");
+    let deeper = browser.drawn(cx, "bookmark-folder-row:Deeper");
     assert!(deeper.top() > inside.top());
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(inside.center(), None, gpui::Modifiers::none());
@@ -1243,9 +1233,7 @@ fn bar_favicons_on_a_light_site_take_the_sites_ink_in_a_dark_window(cx: &mut Tes
     let dark_tile = gpui::Background::from(crate::primitives::theme_bridge::hsla(
         ardia_theme::tokens::DARK.favicon_tile,
     ));
-    let item = browser
-        .bounds(cx, "bookmarks-bar-item:W59 Lettered")
-        .expect("the bar item");
+    let item = browser.drawn(cx, "bookmarks-bar-item:W59 Lettered");
     let tiles = tiles_in(&browser, cx, item);
     assert!(
         tiles.contains(&light_tile),
@@ -1355,9 +1343,7 @@ fn an_untitled_bar_folder_keeps_a_readable_name(cx: &mut TestAppContext) {
     let profile = profile(&browser);
     edits::add_folder_to_bar(browser.host.store(), &profile, "").unwrap();
     show_bar(&browser, cx);
-    let folder = browser
-        .bounds(cx, "bookmarks-bar-item:Untitled Folder")
-        .expect("the untitled folder is named on the bar");
+    let folder = browser.drawn(cx, "bookmarks-bar-item:Untitled Folder");
     assert!(folder.size.width > gpui::px(crate::bookmarks_bar::fit::ITEM));
     assert!(
         spoken_buttons(&browser, cx)
@@ -1493,12 +1479,8 @@ fn dragging_an_untitled_bookmark_shows_a_square_ghost_with_a_centred_favicon(
     }
     visual.run_until_parked();
     browser.redraw(cx);
-    let ghost = browser
-        .bounds(cx, "bookmarks-bar-ghost")
-        .expect("the drag shows a ghost");
-    let icon = browser
-        .bounds(cx, "bookmarks-bar-ghost-icon")
-        .expect("the ghost shows the favicon");
+    let ghost = browser.drawn(cx, "bookmarks-bar-ghost");
+    let icon = browser.drawn(cx, "bookmarks-bar-ghost-icon");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_up(
         gpui::point(from.x + gpui::px(36.), from.y + gpui::px(20.)),

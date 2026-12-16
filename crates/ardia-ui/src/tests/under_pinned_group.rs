@@ -621,11 +621,7 @@ fn the_pinned_end_gap_opens_above_a_trailing_live_folder_where_the_tab_lands(
     browser.host.set_live_folder(live, data);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let header = |cx: &mut TestAppContext| {
-        browser
-            .bounds(cx, "live-folder-header")
-            .expect("the Live Folder is drawn")
-    };
+    let header = |cx: &mut TestAppContext| browser.drawn(cx, "live-folder-header");
     let resting = header(cx);
     let pinned = row(&browser, cx, &t[0]);
     let list_top = order(&browser)

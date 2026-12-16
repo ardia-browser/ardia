@@ -504,7 +504,7 @@ fn official_update_with_changed_manifest_relinks_instead_of_looping_on_unreviewe
         matches!(
             bench.manager.programs().state("cli"),
             Some(LinkState::Linked { ref linked, ref version, .. })
-                if linked == &["ardia"] && version == "0.11.0"
+                if linked == &["ardia"] && version.starts_with("0.11.0-")
         ),
         "unexpected state: {:?}",
         bench.manager.programs().state("cli")
@@ -515,7 +515,7 @@ fn official_update_with_changed_manifest_relinks_instead_of_looping_on_unreviewe
     assert!(route.relink_programs("cli").is_ok());
     assert!(matches!(
         bench.manager.programs().state("cli"),
-        Some(LinkState::Linked { ref version, .. }) if version == "0.11.0"
+        Some(LinkState::Linked { ref version, .. }) if version.starts_with("0.11.0-")
     ));
     let expected_hash = parse(&super::official::tests::cli_manifest(
         "0.11.0",
@@ -555,7 +555,7 @@ fn startup_heals_verified_official_plugin_with_stale_approved_hash() {
         matches!(
             second.programs().state("cli"),
             Some(LinkState::Linked { ref linked, ref version, .. })
-                if linked == &["ardia"] && version == "0.11.0"
+                if linked == &["ardia"] && version.starts_with("0.11.0-")
         ),
         "unexpected state: {:?}",
         second.programs().state("cli")

@@ -47,6 +47,7 @@ fn active_ink(browser: &Browser, cx: &mut TestAppContext) -> ToolbarInk {
             host: &view.host,
             ui: &view.ui,
             rename_input: &view.rename_input,
+            panel_input: &view.rename_input,
             sections: &sections,
             toast_focus: None,
         };

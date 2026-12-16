@@ -344,7 +344,7 @@ impl GroupPanel {
                 cx.stop_propagation();
                 self.close(window, cx);
             }
-            InputEvent::Tab => {}
+            InputEvent::Tab | InputEvent::MouseDown { .. } => {}
         }
         cx.notify();
     }

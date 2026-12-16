@@ -46,6 +46,7 @@ pub const BLOCKED_POPUPS: &str = "Pop-ups blocked on this page";
 pub const LOCK_GAP: f32 = 4.0;
 pub const EXTENSION_GLYPH: f32 = 14.0;
 pub const FIELD_MIN_WIDTH: f32 = 160.0;
+const INCOGNITO_BADGE_MIN_WIDTH: f32 = 110.0;
 pub const DIVIDER: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -903,6 +904,14 @@ fn address(
     blank: bool,
 ) -> (AnyElement, PaneOverflow) {
     let c = bar.c;
+    let compact_top_app_expanded = c.state.compact_address_in(c.window.id.as_str())
+        && c.ui
+            .top_app_expansion
+            .as_ref()
+            .is_some_and(|(expanded, open, _)| *open && expanded == &tab.id);
+    if compact_top_app_expanded {
+        return div().into_any_element();
+    }
     let ink = &bar.ink;
     let row = bar.row;
     let site_open = popover_is(c, &Popover::SiteControls);
@@ -1469,6 +1478,13 @@ pub struct ToolbarPlan {
     pub field_width: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarFieldFloor {
+    Address,
+    IncognitoBadge,
+    None,
+}
+
 pub fn plan(
     row: &toolbar::ToolbarRow,
     card_width: f32,
@@ -1476,10 +1492,16 @@ pub fn plan(
     sidebar_toggle: bool,
     casting: bool,
     actions: usize,
+    field_floor: ToolbarFieldFloor,
 ) -> ToolbarPlan {
     let field_left = breadcrumb_x(sidebar_toggle) - FIELD_TEXT_LEFT;
     let alone = trailing_layout(row, 0, card_radius);
-    let room = card_width - field_left - FIELD_MIN_WIDTH - alone.items_right - alone.field_right;
+    let field_floor = match field_floor {
+        ToolbarFieldFloor::Address => FIELD_MIN_WIDTH,
+        ToolbarFieldFloor::IncognitoBadge => INCOGNITO_BADGE_MIN_WIDTH,
+        ToolbarFieldFloor::None => 0.0,
+    };
+    let room = card_width - field_left - field_floor - alone.items_right - alone.field_right;
     let needed = minimum_slots(casting, actions);
     let end = card_width - trailing_layout(row, needed, card_radius).field_right;
     let minimum = PaneBadges::default().field_min(row);
@@ -1776,6 +1798,17 @@ fn stock_pane_bar(
         pane.upper,
         pane.in_split.then_some(badges),
     );
+    let field_hidden = c.state.compact_address_in(c.window.id.as_str());
+    let incognito_badge = shows_incognito_badge(c, pane.owns_incognito);
+    let field_floor = if field_hidden {
+        if incognito_badge {
+            ToolbarFieldFloor::IncognitoBadge
+        } else {
+            ToolbarFieldFloor::None
+        }
+    } else {
+        ToolbarFieldFloor::Address
+    };
     let mut plan = plan(
         row,
         width,
@@ -1783,6 +1816,7 @@ fn stock_pane_bar(
         sidebar_toggle,
         casting,
         shown_actions,
+        field_floor,
     );
     let window_id = c.window.id.as_str();
     if !pane.in_split {
@@ -1851,6 +1885,7 @@ fn stock_pane_bar(
         .bottom_0()
         .w(px(width));
     let mut overflow = PaneOverflow::default();
+    show_field &= !field_hidden;
     if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
         let (field, field_overflow) = address(
             &bar,
@@ -1953,8 +1988,7 @@ fn stock_pane_bar(
         controls.children(reload)
     };
     controls = trailing::leading(c, tab, &plan, controls, navigation);
-    if show_field
-        && (tab.is_none() || is_new_tab_page(tab))
+    if (!show_field || tab.is_none() || is_new_tab_page(tab))
         && shows_incognito_badge(c, pane.owns_incognito)
     {
         controls = controls.child(
@@ -2331,7 +2365,15 @@ mod tests {
         assert!((alone.field_right - 6.2).abs() < 1e-4);
         let round = trailing_layout(&toolbar::REGULAR, 0, 16.0);
         assert!((round.field_right - 8.0).abs() < 1e-4);
-        let plan = plan(&toolbar::REGULAR, 1300.0, 10.0, true, false, 0);
+        let plan = plan(
+            &toolbar::REGULAR,
+            1300.0,
+            10.0,
+            true,
+            false,
+            0,
+            ToolbarFieldFloor::Address,
+        );
         assert_eq!(plan.field_left, 145.0);
         assert!((plan.field_left + plan.field_width - (1300.0 - 6.2)).abs() < 1e-3);
     }
@@ -2382,6 +2424,31 @@ mod tests {
             sidebar_field_items(&row, room(2.0), false, 1, true),
             items(false, 1, true)
         );
+    }
+
+    #[test]
+    fn a_hidden_field_gives_its_floor_back_to_the_trailing_items() {
+        let shown = plan(
+            &toolbar::REGULAR,
+            400.0,
+            10.0,
+            true,
+            false,
+            20,
+            ToolbarFieldFloor::Address,
+        );
+        let hidden = plan(
+            &toolbar::REGULAR,
+            400.0,
+            10.0,
+            true,
+            false,
+            20,
+            ToolbarFieldFloor::None,
+        );
+        assert!(hidden.items.actions > shown.items.actions);
+        assert!(hidden.field_width >= 0.0);
+        assert!(hidden.field_left + hidden.field_width <= 400.0);
     }
 
     #[test]
@@ -2445,7 +2512,15 @@ mod tests {
         assert_eq!(trailing_items(false, 0, 0).count(), 0);
         assert_eq!(items_fitting(&toolbar::REGULAR, 88.0), 3);
         assert_eq!(items_fitting(&toolbar::REGULAR, 27.0), 0);
-        let narrow = plan(&toolbar::REGULAR, 400.0, 10.0, true, false, 20);
+        let narrow = plan(
+            &toolbar::REGULAR,
+            400.0,
+            10.0,
+            true,
+            false,
+            20,
+            ToolbarFieldFloor::Address,
+        );
         assert!(narrow.field_width >= FIELD_MIN_WIDTH - 1e-3);
         assert!(narrow.items.overflow);
     }

@@ -356,6 +356,7 @@ pub enum SubmitKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputEvent {
     Changed { deleting: bool },
+    MouseDown { shift: bool },
     Submit(SubmitKind),
     Cancel,
     Up,
@@ -453,6 +454,7 @@ pub struct TextInput {
     text: String,
     text_revision: u64,
     selection: Range<usize>,
+    selection_left_extension: Pixels,
     reversed: bool,
     granularity: Step,
     inline: InlineText,
@@ -470,6 +472,7 @@ pub struct TextInput {
     spelling: Spelling,
     words: Option<std::sync::Arc<dyn editing::TextFieldServices>>,
     refused_long: bool,
+    report_mouse_down: bool,
 }
 
 #[derive(Default)]
@@ -966,6 +969,7 @@ impl TextInput {
             text: String::new(),
             text_revision: 0,
             selection: 0..0,
+            selection_left_extension: px(0.),
             reversed: false,
             granularity: Step::Character,
             inline: InlineText::None,
@@ -989,11 +993,17 @@ impl TextInput {
             spelling: Spelling::default(),
             words,
             refused_long: false,
+            report_mouse_down: false,
         }
     }
 
     pub fn set_verbatim_placeholder(&mut self, raw: bool) {
         self.options.verbatim_placeholder = raw;
+    }
+
+    pub fn set_report_mouse_down(&mut self, report: bool, cx: &mut Context<Self>) {
+        self.report_mouse_down = report;
+        cx.notify();
     }
 
     pub fn substitutions(&self) -> Substitutions {
@@ -1581,6 +1591,13 @@ impl TextInput {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.reset_text("", cx);
+    }
+
+    pub fn set_selection_left_extension(&mut self, extension: Pixels, cx: &mut Context<Self>) {
+        if self.selection_left_extension != extension {
+            self.selection_left_extension = extension;
+            cx.notify();
+        }
     }
 
     pub fn set_completion(&mut self, suffix: &str, cx: &mut Context<Self>) {
@@ -2484,6 +2501,12 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.report_mouse_down {
+            cx.emit(InputEvent::MouseDown {
+                shift: event.modifiers.shift,
+            });
+            cx.stop_propagation();
+        }
         window.focus(&self.focus, cx);
         let index = self.index_for_position(event.position);
         self.pointer.drag = PointerDrag::Idle;
@@ -3495,6 +3518,7 @@ impl Render for TextInput {
             crate::i18n::shared(self.spoken_label.clone())
         };
         let wraps = self.wraps();
+        let selection_left_extension = self.selection_left_extension;
         let line_height = if wraps {
             line_height::PROSE_BODY
         } else {
@@ -3519,6 +3543,7 @@ impl Render for TextInput {
             .cursor(CursorStyle::IBeam)
             .flex()
             .w_full()
+            .pl(selection_left_extension)
             .when(wraps, |this| this.h_full().items_start())
             .when(!wraps, |this| this.items_center().h(px(line_height)))
             .overflow_hidden();
@@ -3961,6 +3986,11 @@ impl Element for InputLine {
         if free_scroll {
             scroll = scroll.max(px(0.));
         }
+        let selection_left_extension = if input.selection.start == 0 {
+            input.selection_left_extension
+        } else {
+            px(0.)
+        };
         let selection = (!input.selection.is_empty() && !input.text.is_empty())
             .then(|| {
                 line.as_ref().map(|line| {
@@ -3969,7 +3999,8 @@ impl Element for InputLine {
                             point(
                                 bounds.left()
                                     + line.x_for_index(input.shown_offset(input.selection.start))
-                                    - scroll,
+                                    - scroll
+                                    - selection_left_extension,
                                 bounds.top(),
                             ),
                             point(

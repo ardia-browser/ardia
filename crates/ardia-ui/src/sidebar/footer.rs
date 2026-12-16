@@ -713,6 +713,7 @@ pub const BOTTOM_FIELD_BELOW: f32 = 8.0;
 
 pub fn bottom_field(c: &Chrome) -> bool {
     c.layout.sidebar_shows_address()
+        && !c.state.compact_address_in(c.window.id.as_str())
         && !c.state.minimalism_in(c.window.id.as_str())
         && !ardia_theme::theme_look::hides("addressField")
         && ardia_theme::theme_look::address_field_bottom()

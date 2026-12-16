@@ -23,6 +23,10 @@ pub struct ChromeUi {
     pub live_feed: Option<Arc<crate::sidebar::live_folders::LiveFeed>>,
     pub menu: Option<(MenuTarget, Point<Pixels>)>,
     pub rename: Option<RenameTarget>,
+    pub compact_address: Option<crate::sidebar::compact_address::CompactAddress>,
+    pub compact_top_app_click_armed: Option<TabId>,
+    pub top_app_expansion: Option<(TabId, bool, u64)>,
+    pub top_app_expansion_epoch: u64,
     pub url_hover: bool,
     pub url_buttons_hover: bool,
     pub zoom_bubble: bool,
@@ -61,6 +65,7 @@ pub struct Chrome<'a> {
     pub ui: &'a ChromeUi,
     pub active: Option<&'a Arc<Tab>>,
     pub rename_input: &'a Entity<TextInput>,
+    pub panel_input: &'a Entity<TextInput>,
     pub sections: &'a std::rc::Rc<Sections>,
     pub toast_focus: Option<&'a [gpui::FocusHandle; 2]>,
 }

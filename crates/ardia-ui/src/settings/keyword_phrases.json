@@ -55,6 +55,7 @@
   "tabs.layout": ["vertical tabs", "horizontal tabs", "top tabs", "sidebar"],
   "tabs.sidebarSide": ["right", "left", "side", "position", "flip", "mirror", "sidebar on the right", "right sidebar", "arc"],
   "tabs.autoHideTabs": ["hide tabs", "hide sidebar", "show sidebar", "toggle sidebar", "sidebar shortcut", "cmd s", "change shortcut", "hide tab bar", "tab strip", "top tabs", "focus mode", "full screen", "zen", "window edge", "slide", "one window"],
+  "tabs.addressStyle": ["tab address", "address in tab", "address in the tab", "host in tab", "compact address", "compact tabs", "tab url", "safari compact"],
   "tabs.hideToolbarWhileScrolling": ["hide toolbar", "auto hide toolbar", "toolbar hides", "address bar hides", "collapse", "compact", "scroll", "shrink", "shrinking", "address bar shrinks", "toolbar shrinks", "page shifts", "page jumps"],
   "tabs.buttons": ["toggle sidebar", "sidebar button", "hide tabs button", "show the hide tabs button", "clear unpinned tabs", "close all tabs", "clear today", "divider", "arc", "show clear button", "clear button"],
   "tabs.badges": ["unread", "badge", "badges", "bubble", "bubbles", "count", "notification", "notifications", "notis", "dot", "red", "gmail", "inbox", "messages", "arc", "show unread counts on tabs", "pinned tiles", "favorites", "indicators", "unread count", "speaker", "audio", "muted", "playing", "clean", "dia", "show tab status on top apps", "unread counts", "tab status"],

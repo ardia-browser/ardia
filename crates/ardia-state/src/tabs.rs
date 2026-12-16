@@ -255,6 +255,17 @@ fn url_label(url: &str) -> String {
     rest.strip_suffix('/').unwrap_or(rest).to_owned()
 }
 
+pub fn url_host(url: &str) -> String {
+    url_label(url)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .rsplit('@')
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 impl Tab {
     pub fn awaits_page_address(&self) -> bool {
         self.url.is_empty() && self.live.opened_by_page

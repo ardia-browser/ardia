@@ -611,6 +611,31 @@ pub fn scroll_toolbar(p: &Palette, hides: bool) -> AnyElement {
     window.overlay(text).render()
 }
 
+pub fn address_style(p: &Palette, compact: bool) -> AnyElement {
+    let look = Look::settings(p);
+    let text = div()
+        .absolute()
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap(px(GAP))
+        .px(px(PAGE_PAD))
+        .pt(px(if compact { PAGE_PAD } else { BELOW_TOOLBAR }))
+        .children(
+            PAGE_LINES
+                .into_iter()
+                .map(move |width| line(width, look.bar)),
+        )
+        .into_any_element();
+    let window = MiniWindow::new(Layout::Side, look, LARGE).bars(&SHORT_TAB_ROWS);
+    let window = if compact {
+        window.accent(1)
+    } else {
+        window.field(Field::Toolbar, true)
+    };
+    window.overlay(text).render()
+}
+
 pub fn tab_layout(p: &Palette, top: bool, right: bool) -> AnyElement {
     let rows: &[f32] = if top {
         &[1., 1., 1.]

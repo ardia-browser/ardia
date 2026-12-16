@@ -752,6 +752,7 @@
   "glassTintAmount": 0.17,
   "glassTintWithTheme": true,
   "hideToolbarWhileScrolling": false,
+  "tabAddressStyle": "separate",
   "interfaceScale": 1,
   "interfaceStyle": "glass",
   "keepActiveSites": [],

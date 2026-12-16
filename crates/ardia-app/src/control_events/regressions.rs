@@ -573,6 +573,7 @@ fn a_container_window_asks_tab_opening_as_a_new_window_s_home_page_does() {
     let _scope = ControlScope::isolated();
     let _quiet = crate::telemetry::test_client::quiet_unless_counting();
     let f = Fixture::new("container-ask");
+    f.hold_clock();
     f.subscribe(json!([]));
     f.settings(SettingsPatch::new().set("newTabUrl", "https://ask.test/home"));
     let home = ardia_state::new_tab_home::home_url(&f.app.store().snapshot().settings)

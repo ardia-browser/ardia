@@ -6,8 +6,7 @@ use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{Action, PageUpdate, SplitId, TabId};
 use gpui::accesskit::Role;
 use gpui::{
-    Focusable as _, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
-    point, px, size,
+    Focusable as _, Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px, size,
 };
 
 use super::a11y_scenes::tree;
@@ -75,7 +74,7 @@ fn move_to(
     at: Point<Pixels>,
     held: Option<MouseButton>,
 ) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, held, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -158,11 +157,11 @@ fn split_panes_with_a_toolbar_keep_their_buttons_there_and_show_no_handle(cx: &m
 
 fn click_at(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
     cx.executor().advance_clock(CLICK_REACH);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -1423,7 +1422,7 @@ fn a_drag_from_the_handle_keeps_it_and_hides_the_other_panes_handle(cx: &mut Tes
 
     hover_pane(&browser, cx, 0);
     let split = browser.drawn(cx, selector("pane-handle-split", &first));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(split.center(), MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -1435,7 +1434,7 @@ fn a_drag_from_the_handle_keeps_it_and_hides_the_other_panes_handle(cx: &mut Tes
     assert_eq!(sharing.take_one(USES), 1);
 
     browser.keys(cx, "escape");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(far, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ardia_state::Action;
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::Browser;
 
@@ -93,7 +93,7 @@ fn swipe(browser: &Browser, cx: &mut TestAppContext, selector: &'static str, dx:
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     for (phase, step) in [
         (gpui::TouchPhase::Started, dx / 2.0),

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ardia_state::{Action, TabId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, leak};
 use crate::sidebar::scroll_edge;
@@ -24,7 +24,7 @@ fn an_overflowing_tab_list_scrolls_by_wheel_and_draws_no_scroll_bar(cx: &mut Tes
         "forty tabs overflow the sidebar"
     );
     let list = browser.drawn(cx, "sidebar-list");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::ScrollEvent {
         position: list.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
@@ -135,7 +135,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
                 "the sidebar's tab list behind the panel overflows"
             );
             let sidebar_before = sidebar.offset().y;
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_mouse_move(list.center(), None, Modifiers::none());
             visual.run_until_parked();
             visual.simulate_event(gpui::ScrollEvent {
@@ -214,7 +214,7 @@ fn open_collapsed_group_panel(
             ..GroupPatch::default()
         },
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     std::thread::sleep(Duration::from_millis(
         crate::sidebar::list_motion::SLIDE_MS + 60,
     ));
@@ -251,7 +251,7 @@ fn group_panel_at_150_percent_scale_in_400pt_window_reaches_the_last_row(cx: &mu
 
     let _reset = ScaleReset;
     let (browser, _, ordered) = open_collapsed_group_panel(cx, 7, 1.5, Some((1000.0, 400.0)));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let panel = visual
         .debug_bounds("group-panel")
         .expect("the scaled group panel");
@@ -328,7 +328,7 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
     );
     let undocked = browser.drawn(cx, "sidebar-list");
     for delta in [-50.0, 50.0] {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_event(gpui::ScrollEvent {
             position: undocked.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),

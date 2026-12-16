@@ -2,7 +2,7 @@ use ardia_engine::{DevToolsLayout, Rect as EngineRect};
 use ardia_state::docks::{DockEdge, DockOp};
 use ardia_state::model::TabLayout;
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{AppContext as _, Modifiers, TestAppContext, point, px};
 use serde_json::json;
 
 use super::support::{Browser, SteppedClock, handle_of};
@@ -50,7 +50,7 @@ fn a_profile_switch_from_the_keyboard_slides_on_interactive_frames(cx: &mut Test
 fn a_released_partial_sidebar_swipe_settles_on_interactive_frames(cx: &mut TestAppContext) {
     let (browser, home, _) = with_work_profile(cx);
     let at = browser.drawn(cx, "sidebar").center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let swipe = |dx: f32, phase, step: u64| gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(dx), px(0.))),
@@ -347,7 +347,7 @@ fn dock_slide_resizes_split_viewports_with_the_card_and_follows_live_window_resi
         );
     }
     browser.split_tabs(cx, vec![first, second], Orientation::Horizontal);
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(px(1150.0), px(820.0)));
     visual.simulate_scale_factor_change(1.5);
     let widths = |cx: &mut TestAppContext| {

@@ -83,7 +83,7 @@ fn a_row_dropped_before_the_first_tile_pins_it_first(cx: &mut TestAppContext) {
     let row = bounds_of(&browser, cx, "tab-row", &tab);
     let first = bounds_of(&browser, cx, "tile", &pinned[0]);
     let at = point(first.origin.x + px(3.), first.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     hover(&mut visual, at);
     let spot = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| s.aim.spot.clone());
@@ -179,7 +179,7 @@ fn pin_drops_keep_the_original_tab_in_its_own_window(cx: &mut TestAppContext) {
                 drag.windows.insert(other.clone(), rect);
             });
         }
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         press_and_lift(&mut visual, from);
         hover(&mut visual, at);
         let covered_preview = other_window.as_ref().and_then(|window| {
@@ -222,7 +222,7 @@ fn a_row_dropped_after_the_last_tile_pins_it_last(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://row.test/");
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -242,7 +242,7 @@ fn a_row_dropped_between_two_tiles_lands_between_them(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://row.test/");
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let area = grid(&browser, &mut visual);
     hover(&mut visual, point(area.right() - px(3.), area.center().y));
@@ -265,7 +265,7 @@ fn a_row_held_on_a_tile_makes_a_folder_with_it(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://row.test/");
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let area = grid(&browser, &mut visual);
     hover(&mut visual, point(area.right() - px(3.), area.center().y));
@@ -299,7 +299,7 @@ fn a_grouped_row_dropped_on_the_tiles_pins_it_out_of_its_group(cx: &mut TestAppC
     browser.redraw(cx);
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &g2);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -334,7 +334,7 @@ fn a_split_row_dropped_on_the_tiles_is_not_pinned_as_tiles(cx: &mut TestAppConte
         cx,
         Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -368,7 +368,7 @@ fn a_full_tile_row_grows_a_new_row_for_the_dropped_tab(cx: &mut TestAppContext) 
     let tab = browser.new_tab(cx, "https://row.test/");
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let before = grid(&browser, &mut visual);
     let columns = (0..12)
         .filter(|i| {
@@ -418,7 +418,7 @@ fn the_pressed_row_becomes_active_and_stays_active_as_a_tile(cx: &mut TestAppCon
     browser.activate_tab(cx, &active);
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -433,7 +433,7 @@ fn the_pressed_row_becomes_active_and_stays_active_as_a_tile(cx: &mut TestAppCon
     browser.activate_tab(cx, &active);
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &active);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -470,7 +470,7 @@ fn a_split_row_released_on_a_tile_spot_still_pins_nothing(cx: &mut TestAppContex
         cx,
         Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -530,7 +530,7 @@ fn drag_row_to(
     aim: impl Fn(&mut VisualTestContext) -> Point<Pixels>,
 ) {
     let row = bounds_of(browser, cx, "tab-row", tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let at = aim(&mut visual);
     hover(&mut visual, at);
@@ -709,7 +709,7 @@ fn a_split_row_dropped_on_the_bookmarks_bar_bookmarks_every_pane(cx: &mut TestAp
         cx,
         Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let aim = |v: &mut VisualTestContext| {
         let bar = v.debug_bounds("bookmarks-bar").expect("the bookmarks bar");
@@ -760,7 +760,7 @@ fn a_row_dragged_straight_to_the_right_edge_of_a_middle_tile_lands_after_it(
     let row = bounds_of(&browser, cx, "tab-row", &tab);
     let second = bounds_of(&browser, cx, "tile", &pinned[1]);
     let target = point(second.right() - px(1.), second.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let from = row.center() + point(px(0.), px(-12.));
     for step in 1..=20 {

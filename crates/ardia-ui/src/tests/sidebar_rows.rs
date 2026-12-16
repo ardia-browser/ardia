@@ -157,10 +157,6 @@ impl H {
         drag_motion::row_room(self.window.as_str(), tab).is_some_and(|r| r.hidden)
     }
 
-    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.handle.into(), cx)
-    }
-
     fn drag(&self, cx: &mut TestAppContext, from: Point<Pixels>, to: Point<Pixels>, steps: usize) {
         let mut v = self.visual(cx);
         lift(&mut v, from, 12.);

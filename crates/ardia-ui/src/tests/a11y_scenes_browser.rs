@@ -6,7 +6,7 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, NewTab};
 use gpui::accesskit::{Action as A11yAction, Role};
-use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, point, px};
+use gpui::{AnyWindowHandle, TestAppContext, point, px};
 
 use super::a11y_scenes::{Node, frames, titled, tree};
 use super::support::{AnyWindow, Browser};
@@ -210,7 +210,7 @@ pub fn selected_pill(cx: &mut TestAppContext) -> Vec<Node> {
     browser.redraw(cx);
     browser.settle_rows(cx);
     let list = browser.drawn(cx, "sidebar-list");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for _ in 0..4 {
         visual.simulate_event(gpui::ScrollEvent {
             position: list.center(),
@@ -219,7 +219,7 @@ pub fn selected_pill(cx: &mut TestAppContext) -> Vec<Node> {
         });
         visual.run_until_parked();
     }
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for _ in 0..2 {
         visual.simulate_event(gpui::ScrollEvent {
             position: list.center(),

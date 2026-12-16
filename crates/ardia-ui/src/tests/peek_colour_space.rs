@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_state::actions::ProfilePatch;
 use ardia_state::{Action, ProfileId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, InWindow};
 use crate::UiHost as _;
@@ -41,11 +41,11 @@ struct Spaces {
 }
 
 fn colour_spaces(browser: &Browser, cx: &mut TestAppContext) -> Spaces {
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
+    browser.visual(cx).set_composites_visual_effects(true);
     browser.keys(cx, "cmd-s");
     browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(300.), px(400.)), None, Modifiers::none());
     visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
     visual.run_until_parked();

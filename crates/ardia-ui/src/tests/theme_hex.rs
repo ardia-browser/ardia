@@ -236,7 +236,7 @@ fn settings_hex_field_follows_the_colour_pad(cx: &mut TestAppContext) {
 fn open_personalize(browser: &Browser, cx: &mut TestAppContext) -> VisualTestContext {
     browser.keys(cx, "cmd-t");
     browser.redraw(cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let button = visual
         .debug_bounds("ntp-customize")
         .expect("Personalize button");

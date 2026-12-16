@@ -53,12 +53,12 @@ fn a_handoff_card_names_the_site_and_answers_done_and_cancel(cx: &mut TestAppCon
 
 #[gpui::test]
 fn a_handoff_card_keeps_its_buttons_inside_a_narrow_pane(cx: &mut TestAppContext) {
-    use gpui::VisualTestContext;
     let browser = Browser::open(cx);
     let tab = browser.active();
     browser.host.set_page_overlay(tab, card("h1"));
     for width in [520.0, 440.0] {
-        VisualTestContext::from_window(browser.handle.into(), cx)
+        browser
+            .visual(cx)
             .simulate_resize(size(px(width), px(600.0)));
         browser.redraw(cx);
         let window = browser.update(cx, |_, window, _| window.viewport_size());

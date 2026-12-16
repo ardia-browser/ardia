@@ -1,6 +1,6 @@
 use ardia_state::actions::NewTab;
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+use gpui::{Modifiers, TestAppContext, point};
 use serde_json::{Map, Value};
 
 use super::page_chrome_counts::{Sharing, sharing_on};
@@ -99,7 +99,7 @@ fn only_a_change_of_the_windows_profile_is_reported_and_each_names_its_input(
 
     browser.settle_rows(cx);
     let over = browser.drawn(cx, "sidebar").center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(over, None, Modifiers::none());
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(700));
     visual.simulate_event(gpui::ScrollEvent {

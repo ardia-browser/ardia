@@ -8,7 +8,7 @@ use gpui::{
     AnyWindowHandle, Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
 };
 
-use super::support::{Browser, InWindow, OpenWindow, SteppedClock, leaked};
+use super::support::{Browser, InWindow, OpenWindow, SteppedClock, leak};
 use crate::media::session::NowPlaying;
 use crate::mock::MockUiHost;
 use crate::onboarding::parts::PRESS_SCALE;
@@ -147,7 +147,7 @@ fn a_rows_speaker_badge_does_not_shrink_on_press_under_reduce_motion(cx: &mut Te
     held_still_then_shrinks_with_motion(
         cx,
         browser.handle.into(),
-        leaked(format!("row-mute:{}", playing.as_str())),
+        leak(format!("row-mute:{}", playing.as_str())),
         press_scale::ICON,
     );
 }
@@ -182,8 +182,8 @@ fn hover_mini_player(cx: &mut TestAppContext, video: bool) -> (Browser, TabId) {
         crate::media::mini_player::now_ms(),
     );
     settle(cx, browser.handle.into());
-    let tile = browser.drawn(cx, leaked(format!("tile:{}", music.as_str())));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let tile = browser.drawn(cx, leak(format!("tile:{}", music.as_str())));
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(tile.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(
@@ -225,7 +225,7 @@ fn a_mini_players_picture_in_picture_button_does_not_shrink_on_press_under_reduc
 ) {
     let _clock = SteppedClock::start();
     let (browser, music) = hover_mini_player(cx, true);
-    let pip = leaked(format!(
+    let pip = leak(format!(
         "mini:{}:{}:pip",
         browser.window.as_str(),
         music.as_str()

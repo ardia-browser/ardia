@@ -5,7 +5,7 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, ProfileId};
 use ardia_theme::RgbaColor;
 use ardia_theme::theme_file::{base_theme_here, parse_theme_file};
-use gpui::{Hsla, TestAppContext, VisualTestContext};
+use gpui::{Hsla, TestAppContext};
 
 use super::support::{Browser, FRAME};
 use crate::UiHost as _;
@@ -126,7 +126,7 @@ fn maybe_fill_of(
     let bounds = browser
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is laid out"));
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.run_until_parked();
     let (quads, scale) = browser.update(cx, |_, window, _| {
         (window.painted_quads(), window.scale_factor())

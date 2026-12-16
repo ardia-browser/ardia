@@ -1,7 +1,7 @@
 use super::support::{Browser, SteppedClock, float_the_sidebar, tab_selector, top_strip};
 use ardia_state::model::{Orientation, TabPin};
 use ardia_state::{Action, PageUpdate, TabId};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 
 const HOME: &str = "https://music.example/";
 const CURRENT: &str = "https://music.example/album/42?track=7#lyrics";
@@ -161,7 +161,7 @@ fn releasing_outside_a_tile_does_not_pop_it_out(cx: &mut TestAppContext) {
     let tile = browser.drawn(cx, tab_selector("tile", &tab));
     let primary = crate::keybindings::primary_modifiers();
     let before = browser.state();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(tile.center(), MouseButton::Left, primary);
     visual.simulate_mouse_up(
         gpui::point(gpui::px(500.), gpui::px(350.)),

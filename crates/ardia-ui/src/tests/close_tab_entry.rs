@@ -1,5 +1,5 @@
 use ardia_state::windows::Popover;
-use gpui::{TestAppContext, VisualTestContext, point, px};
+use gpui::{TestAppContext, point, px};
 
 use super::support::Browser;
 
@@ -93,7 +93,7 @@ fn the_selected_row_pill_counts_each_showing_and_each_press(cx: &mut TestAppCont
     browser.redraw(cx);
     browser.settle_rows(cx);
     let list = browser.drawn(cx, "sidebar-list");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for _ in 0..4 {
         visual.simulate_event(gpui::ScrollEvent {
             position: list.center(),

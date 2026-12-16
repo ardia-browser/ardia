@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use ardia_state::windows::Popover;
 use ardia_state::{Action, NewTab};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
 use super::support::{Browser, InWindow, SteppedClock, peeking};
 use super::usage_sharing::sharing_on;
@@ -83,7 +83,7 @@ fn drag_the_edge_of(
     let offset = if press_outside { -inward } else { inward };
     let from = point(edge + px(offset), handle.center().y);
     let to = point(from.x + px(by), from.y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(from, None, Modifiers::none());
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
@@ -204,7 +204,7 @@ fn double_clicking_the_floating_sidebar_edge_resets_its_width(cx: &mut TestAppCo
 
 fn double_click_the_edge(browser: &Browser, cx: &mut TestAppContext) {
     let handle = browser.drawn(cx, "sidebar-resize");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(handle.center(), Modifiers::none());
     visual.simulate_event(gpui::MouseDownEvent {
         button: MouseButton::Left,
@@ -422,7 +422,7 @@ fn peek_hovered(browser: &Browser, cx: &mut TestAppContext) -> bool {
 }
 
 fn move_to(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -454,12 +454,10 @@ fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppCo
     );
 
     crate::sidebar::motion_clock::step_by_hand();
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_event(
-        gpui::MouseExitEvent {
-            position: inside,
-            ..Default::default()
-        },
-    );
+    browser.visual(cx).simulate_event(gpui::MouseExitEvent {
+        position: inside,
+        ..Default::default()
+    });
     let mut rehovered = false;
     let step = Duration::from_millis(20);
     for _ in 0..60 {
@@ -492,7 +490,8 @@ fn split_slots_as_the_floating_sidebar_covers_a_pane(
 ) {
     let browser = Browser::open(cx);
     browser.host.enable_page_slots();
-    VisualTestContext::from_window(browser.handle.into(), cx)
+    browser
+        .visual(cx)
         .simulate_resize(gpui::size(px(700.0), px(600.0)));
     browser.patch(
         cx,
@@ -567,7 +566,8 @@ fn peek_pages_before_and_beside_the_floating_sidebar(
     side: &str,
 ) -> (Vec<NativeFrame>, Vec<NativeFrame>) {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx)
+    browser
+        .visual(cx)
         .simulate_resize(gpui::size(px(700.0), px(600.0)));
     browser.patch(
         cx,

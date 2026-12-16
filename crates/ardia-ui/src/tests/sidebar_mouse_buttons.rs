@@ -7,7 +7,7 @@ use ardia_state::{Action, ProfileId};
 use gpui::InputEvent;
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, Pixels, Point,
-    TestAppContext, VisualTestContext,
+    TestAppContext,
 };
 
 use super::page_chrome_counts::{sharing_on, taken};
@@ -45,7 +45,7 @@ fn press_over(
     at: Point<Pixels>,
     modifiers: Modifiers,
 ) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, modifiers);
     visual.simulate_mouse_down(at, button, modifiers);
     visual.simulate_mouse_up(at, button, modifiers);
@@ -105,7 +105,7 @@ fn the_side_buttons_slide_the_pages_like_a_swipe(cx: &mut TestAppContext) {
     let window = browser.window.as_str().to_owned();
     let sidebar = browser.drawn(cx, "sidebar");
     let at = sidebar.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.simulate_mouse_down(at, FORWARD, Modifiers::none());
     let moving = crate::sidebar::pager::with_pager(&window, |pager| pager.animating());
@@ -148,7 +148,7 @@ fn presses_faster_than_a_frame_each_take_one_step(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
     let _ = taken(&sharing);
     let at = browser.drawn(cx, "sidebar").center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     let down = MouseDownEvent {
         button: FORWARD,
@@ -230,7 +230,7 @@ fn side_buttons_page_a_hovered_floating_sidebar_without_closing_it(cx: &mut Test
     browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar").is_none());
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(page, None, Modifiers::none());
     visual.simulate_mouse_move(gpui::point(gpui::px(1.), page.y), None, Modifiers::none());
     visual.run_until_parked();
@@ -295,7 +295,7 @@ fn middle_click_closes_a_tab_only_when_released_on_the_same_tab(cx: &mut TestApp
     let t2 = browser.new_tab(cx, "https://two.test/");
     let t3 = browser.new_tab(cx, "https://three.test/");
     browser.redraw(cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.run_until_parked();
     let r2 = visual
         .update(|window, _| window.debug_bounds(&format!("tab-row:{}", t2.as_str())))
@@ -352,7 +352,7 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
     browser.redraw(cx);
     let original_width = browser.state().settings.sidebar_width;
     let handle = browser.drawn(cx, "sidebar-resize");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let start = handle.center();
     let mid = gpui::point(start.x + gpui::px(20.0), start.y);
     let dragged = gpui::point(start.x + gpui::px(60.0), start.y);

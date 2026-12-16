@@ -1,7 +1,7 @@
 use ardia_state::Action;
 use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadState};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::support::{Browser, InWindow, active_profile as profile};
 use crate::mock::HostCall;
@@ -30,7 +30,7 @@ fn history_urls(browser: &Browser) -> Vec<String> {
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
     let bounds = browser.drawn(cx, selector);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(bounds.center(), None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -97,7 +97,7 @@ fn the_row_menu_removes_one_page_without_asking(cx: &mut TestAppContext) {
     visit(&browser, cx, "https://menu.example/", "Menu");
     open_history(&browser, cx);
     let row = browser.drawn(cx, "history-link-0");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -219,7 +219,7 @@ fn native_row_menus_run_the_chosen_item(cx: &mut TestAppContext) {
     open_history(&browser, cx);
     browser.host.set_menu_pick(Some(Some("remove".to_owned())));
     let row = browser.drawn(cx, "history-link-0");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -334,7 +334,7 @@ fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mu
     let card = browser.drawn(cx, "download-card");
     let row = browser.drawn(cx, Box::leak(format!("tab-row:{page}").into_boxed_str()));
     let tabs_before = browser.state().tabs.len();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(card.center(), MouseButton::Left, Modifiers::none());
     let path = file;
     cx.in_window(browser.handle.into(), |_, window, cx| {
@@ -661,7 +661,7 @@ fn a_keyboard_toggle_keeps_focus_on_the_checkbox(cx: &mut TestAppContext) {
         .expect("Tab reaches a checkbox in the History list");
     browser.redraw(cx);
     let keystroke = gpui::Keystroke::parse("space").expect("a key");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::KeyDownEvent {
         keystroke: keystroke.clone(),
         is_held: false,
@@ -722,7 +722,7 @@ fn unchecking_the_last_row_by_keyboard_hands_focus_to_the_list(cx: &mut TestAppC
     });
     browser.redraw(cx);
     let keystroke = gpui::Keystroke::parse("space").expect("a key");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::KeyDownEvent {
         keystroke: keystroke.clone(),
         is_held: false,

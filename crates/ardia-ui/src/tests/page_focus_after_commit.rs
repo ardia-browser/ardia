@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ardia_state::model::Orientation;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, NewTab, TabId};
-use gpui::{Focusable as _, TestAppContext, VisualTestContext, point, px};
+use gpui::{Focusable as _, TestAppContext, point, px};
 
 use super::support::{
     Browser, activate, advance_frames as frames, outlast_page_focus_wait, page_holds_focus,
@@ -39,7 +39,7 @@ fn window_active(browser: &Browser, cx: &mut TestAppContext) -> bool {
 }
 
 fn deactivate(browser: &Browser, cx: &mut TestAppContext) {
-    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser.visual(cx).deactivate_window();
     assert!(
         !window_active(browser, cx),
         "the browser window resigned key"

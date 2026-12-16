@@ -1,7 +1,7 @@
 use ardia_state::model::EffectiveLayout;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, PageUpdate};
-use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, Pixels, Point, TestAppContext, point, px};
 
 use super::support::Browser;
 use crate::sidebar::edge_peek::SidebarEdgeEvent;
@@ -29,7 +29,7 @@ fn page_full_screen(browser: &Browser) -> bool {
 }
 
 fn move_to(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);

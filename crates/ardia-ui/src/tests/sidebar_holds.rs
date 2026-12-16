@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use ardia_state::Action;
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext};
 
 use super::support::Browser;
 use super::usage_sharing::sharing_on;
@@ -20,7 +20,7 @@ fn point_at(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) 
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -201,7 +201,7 @@ fn narrow_toolbar_keeps_page_controls_inside_the_field_beside_a_pin(cx: &mut Tes
         if last == "url-popups" {
             super::split_pane_handle::block_popup(&browser, &tab);
         }
-        VisualTestContext::from_window(browser.handle.into(), cx).simulate_resize(gpui::size(
+        browser.visual(cx).simulate_resize(gpui::size(
             gpui::px(ardia_theme::layout::MIN_WINDOW_WIDTH + extra),
             gpui::px(600.0),
         ));
@@ -356,7 +356,7 @@ fn folded_navigation_moves_with_prepended_controls(cx: &mut TestAppContext) {
             assert_eq!(button, viewport);
         } else if !compact {
             let at = viewport.center();
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_mouse_move(at, None, Modifiers::none());
             visual.simulate_event(super::support::swipe_event(
                 at,
@@ -656,7 +656,7 @@ fn sidebar_address_field_keeps_url_clickable_on_left_and_reveals_capped_actions_
 
     let field = browser.drawn(cx, "arc-address");
     let url_left = gpui::point(field.origin.x + gpui::px(24.0), field.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(url_left, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -707,7 +707,7 @@ fn sidebar_address_field_keeps_url_clickable_on_left_and_reveals_capped_actions_
         text.size.width
     );
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(url_left, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);

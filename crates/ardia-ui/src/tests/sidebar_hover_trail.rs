@@ -66,13 +66,13 @@ fn a_tab_row_drops_its_hover_fill_on_the_frame_the_pointer_leaves(cx: &mut TestA
     let second_row = browser.drawn(cx, row_selector(&second));
     assert_eq!(fill_on(&browser, cx, first_row), None, "rows rest unfilled");
 
-    let mut v = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut v = browser.visual(cx);
     hover(&mut v, first_row.center());
     motion_clock::advance(Duration::from_millis(400));
     repaint(&browser, cx);
     let lit = fill_on(&browser, cx, first_row).expect("the hovered row is filled");
 
-    let mut v = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut v = browser.visual(cx);
     hover(&mut v, second_row.center());
     assert_eq!(
         fill_on(&browser, cx, first_row),
@@ -85,7 +85,7 @@ fn a_tab_row_drops_its_hover_fill_on_the_frame_the_pointer_leaves(cx: &mut TestA
         "the row under the pointer fills at once"
     );
 
-    let mut v = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut v = browser.visual(cx);
     hover(
         &mut v,
         point(second_row.right() + px(400.), second_row.center().y),

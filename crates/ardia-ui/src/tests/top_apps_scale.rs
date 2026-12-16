@@ -29,7 +29,7 @@ fn top_apps_at(
     let browser = Browser::open(cx);
     cx.simulate_window_resize(browser.handle.into(), size(px(1600.0), px(1000.0)));
     cx.run_until_parked();
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_scale_factor_change(backing);
+    browser.visual(cx).simulate_scale_factor_change(backing);
     cx.run_until_parked();
     browser.patch(
         cx,
@@ -230,7 +230,7 @@ fn a_tab_dragged_over_top_apps_previews_at_the_drawn_tile_width(cx: &mut TestApp
     let from = browser.drawn(cx, selector("tab-row", &row)).center();
     let over = tile_bounds(&browser, cx, &tiles)[2].center();
     let window = browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     drag_through(&mut visual, from, over);
     let (over_tiles, target) = with_drag(&window, |s| (s.aim.over_tiles, s.tile_target));

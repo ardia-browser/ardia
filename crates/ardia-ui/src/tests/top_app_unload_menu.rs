@@ -1,6 +1,6 @@
 use ardia_state::TabId;
 use ardia_state::model::TabPin;
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::support::Browser;
 
@@ -22,7 +22,7 @@ fn with_tile(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
 
 fn right_click_tile(browser: &Browser, cx: &mut TestAppContext, tile: &TabId) {
     let at = browser.drawn(cx, tile_icon(tile)).center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     visual.run_until_parked();

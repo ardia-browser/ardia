@@ -2,7 +2,7 @@ use ardia_state::TabId;
 use gpui::AppContext as _;
 use gpui::{
     InputEvent as _, Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    TestAppContext, VisualTestContext, point, px,
+    TestAppContext, point, px,
 };
 
 use super::support::{Browser, InWindow, tab_selector as selector};
@@ -15,7 +15,7 @@ fn drag_row_and_release_unframed(
     release_at: Point<Pixels>,
 ) {
     let row = browser.drawn(cx, selector("tab-row", tab));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
@@ -129,7 +129,7 @@ fn release_on_page_after_hovering_bookmarks_splits_at_release(cx: &mut TestAppCo
     let bar = browser.bounds(cx, "bookmarks-bar").unwrap();
     let page = browser.bounds(cx, "page").unwrap();
     let edge = point(page.origin.x + px(24.), page.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     cx.update_window(browser.handle.into(), |_, window, cx| {
         for position in [edge, bar.center()] {
@@ -179,7 +179,7 @@ fn external_drag_is_not_a_tab_after_an_unframed_strip_drag(cx: &mut TestAppConte
     let page = browser.bounds(cx, "page").unwrap();
     let edge = point(page.origin.x + px(24.), page.center().y);
     let outside = point(page.right() + px(400.), page.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(tab.center(), MouseButton::Left, Modifiers::none());
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
@@ -276,7 +276,7 @@ fn framed_drop_on_occluding_overlay_does_not_split_the_page_underneath(cx: &mut 
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first });
     let release = release_on_toast(&browser, cx);
     let row = browser.bounds(cx, selector("tab-row", &other)).unwrap();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
@@ -387,7 +387,7 @@ fn an_unframed_drop_at_the_excluded_right_edge_does_not_split(cx: &mut TestAppCo
     let outside = point(page.right(), page.center().y);
     assert!(!page.contains(&outside));
     let row = browser.bounds(cx, selector("tab-row", &other)).unwrap();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     cx.update_window(browser.handle.into(), |_, window, cx| {
         assert!(
@@ -676,7 +676,7 @@ fn quick_drop_on_bookmarks_bar_does_not_split(cx: &mut TestAppContext) {
     let bar = browser.bounds(cx, "bookmarks-bar").unwrap();
     let page = browser.bounds(cx, "page").unwrap();
     let edge = point(page.origin.x + px(24.), page.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     cx.update_window(browser.handle.into(), |_, window, cx| {
         for position in [edge, bar.center()] {
@@ -740,7 +740,7 @@ fn floating_sidebar(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
 fn floating_sidebar_split_keeps_the_current_tab_until_a_click_or_drop(cx: &mut TestAppContext) {
     let (browser, first, other) = floating_sidebar(cx);
     let row = browser.bounds(cx, selector("tab-row", &other)).unwrap();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(
@@ -779,7 +779,7 @@ fn floating_sidebar_split_aim_and_preview_begin_at_the_exposed_page_edge(cx: &mu
     let sidebar = browser.bounds(cx, "peek-sidebar").unwrap();
     let near = point(sidebar.right() + px(20.), page.center().y);
     let row = browser.bounds(cx, selector("tab-row", &other)).unwrap();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
         row.center() + point(px(0.), px(16.)),
@@ -824,7 +824,7 @@ fn a_floating_sidebar_sliding_over_a_still_pointer_takes_the_split_zone_away(
     let sidebar = browser.bounds(cx, "peek-sidebar").unwrap();
     let row = browser.bounds(cx, selector("tab-row", &other)).unwrap();
     let under = point(sidebar.center().x, page.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
         row.center() + point(px(0.), px(16.)),
@@ -839,7 +839,7 @@ fn a_floating_sidebar_sliding_over_a_still_pointer_takes_the_split_zone_away(
     );
     visual.run_until_parked();
     show_floating_sidebar(&browser, cx, false);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for _ in 0..2 {
         visual.simulate_mouse_move(under, MouseButton::Left, Modifiers::none());
         visual.run_until_parked();
@@ -850,7 +850,7 @@ fn a_floating_sidebar_sliding_over_a_still_pointer_takes_the_split_zone_away(
         "with the sidebar away the page under the pointer offers a split"
     );
     show_floating_sidebar(&browser, cx, true);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.run_until_parked();
     assert!(visual.debug_bounds("peek-sidebar").is_some());
     assert_eq!(

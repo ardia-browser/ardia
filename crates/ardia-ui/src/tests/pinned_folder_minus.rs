@@ -1,5 +1,5 @@
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext};
 
 use super::support::{Browser, FRAME, SteppedClock};
 use crate::sidebar::motion_clock;
@@ -42,7 +42,7 @@ impl Folder {
     fn press_minus(&self, cx: &mut TestAppContext) {
         self.browser.settle_rows(cx);
         let header = self.browser.drawn(cx, "group-header");
-        let mut visual = VisualTestContext::from_window(self.browser.handle.into(), cx);
+        let mut visual = self.browser.visual(cx);
         visual.simulate_mouse_move(header.center(), None, Modifiers::none());
         visual.run_until_parked();
         let mut frames = 0;

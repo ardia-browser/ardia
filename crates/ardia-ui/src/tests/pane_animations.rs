@@ -1,14 +1,14 @@
 use std::time::Duration;
 
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
 use super::support::{Browser, SteppedClock, outlast_page_focus_wait, rebuilds_per_frame};
 
 fn pointer_on_the_page(browser: &Browser, cx: &mut TestAppContext) {
     let page = browser.drawn(cx, "sidebar");
     let away = point(page.right() + px(300.), page.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(away, None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -67,11 +67,11 @@ fn a_fold_away_from_the_pointer_rebuilds_only_the_rows_it_moves(cx: &mut TestApp
 fn a_clicked_fold_rebuilds_only_the_rows_it_moves(cx: &mut TestAppContext) {
     let (browser, _, _) = bottom_group(cx);
     let header = browser.drawn(cx, "group-header");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(header.center(), None, Modifiers::none());
     visual.run_until_parked();
     rebuilds_per_frame(&browser, cx, 4);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(header.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_up(header.center(), MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -92,7 +92,7 @@ fn long_list_with_the_active_row_out_of_view(cx: &mut TestAppContext) -> (Browse
     browser.redraw(cx);
     browser.settle_rows(cx);
     let list = browser.drawn(cx, "sidebar-list");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for _ in 0..4 {
         visual.simulate_event(gpui::ScrollEvent {
             position: list.center(),

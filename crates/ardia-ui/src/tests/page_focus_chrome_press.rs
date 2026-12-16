@@ -1,5 +1,5 @@
 use ardia_state::{Action, PageUpdate, TabId};
-use gpui::{Focusable as _, TestAppContext, VisualTestContext};
+use gpui::{Focusable as _, TestAppContext};
 
 use super::support::{
     Browser, advance_frames as frames, outlast_page_focus_wait, page_holds_focus,
@@ -36,7 +36,7 @@ fn press(
     at: gpui::Point<gpui::Pixels>,
     button: gpui::MouseButton,
 ) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, button, gpui::Modifiers::none());
     visual.simulate_mouse_up(at, button, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -87,13 +87,13 @@ fn a_press_on_empty_sidebar_space_leaves_keyboard_focus_on_the_page(cx: &mut Tes
 fn the_page_keeps_focus_while_a_press_on_empty_sidebar_space_is_held(cx: &mut TestAppContext) {
     let (browser, tab) = shown_page(cx);
     let at = empty_sidebar(&browser, cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Middle, gpui::Modifiers::none());
     assert!(
         page_holds_focus(&browser, cx, &tab),
         "the press itself must not blur the page, even for a moment"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(at, gpui::MouseButton::Middle, gpui::Modifiers::none());
 }
 

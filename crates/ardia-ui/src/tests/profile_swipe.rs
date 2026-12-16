@@ -1,5 +1,5 @@
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{Bounds, Modifiers, Pixels, Quad, TestAppContext, VisualTestContext};
+use gpui::{Bounds, Modifiers, Pixels, Quad, TestAppContext};
 
 use super::support::{Browser, profile_of, row_selector, swipe_event};
 
@@ -42,7 +42,7 @@ fn two_profiles(cx: &mut TestAppContext) -> TwoProfiles {
 fn hold_mid_swipe(browser: &Browser, cx: &mut TestAppContext) {
     let sidebar = browser.drawn(cx, "sidebar");
     let at = sidebar.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
     for _ in 0..8 {
@@ -59,7 +59,7 @@ fn hold_mid_swipe(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn frame(browser: &Browser, cx: &mut TestAppContext) -> (Vec<Quad>, f32) {
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.run_until_parked();
     browser.update(cx, |_, window, _| {
         (window.painted_quads(), window.scale_factor())
@@ -170,7 +170,7 @@ fn the_selected_row_pill_stays_away_while_a_page_redraws_mid_swipe(cx: &mut Test
             window.refresh();
             window.simulate_next_frame(cx)
         });
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.run_until_parked();
         if visual.debug_bounds("selected-row-pill").is_some() {
             shown += 1;
@@ -331,7 +331,7 @@ fn top_strip_profiles(cx: &mut TestAppContext, extra_tabs: usize) -> (Browser, P
 fn swipe_over_strip(browser: &Browser, cx: &mut TestAppContext, dx: f32) {
     let strip = browser.drawn(cx, "tab-strip");
     let at = strip.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
     for _ in 0..12 {

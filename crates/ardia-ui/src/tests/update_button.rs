@@ -1,6 +1,6 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px};
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, px};
 
 use super::support::{Browser, InWindow, MacGlass, SteppedClock, apply_settings as settings};
 use crate::host::PendingUpdate;
@@ -81,7 +81,7 @@ fn edge_hover(browser: &Browser, cx: &mut TestAppContext, over: bool) {
 }
 
 fn reveal(browser: &Browser, cx: &mut TestAppContext) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(gpui::point(px(400.0), px(300.0)), None, Modifiers::none());
     visual.simulate_mouse_move(gpui::point(px(400.0), px(1.0)), None, Modifiers::none());
     visual.run_until_parked();
@@ -110,7 +110,7 @@ fn settled(browser: &Browser, cx: &mut TestAppContext) -> Option<Bounds<Pixels>>
 
 fn conceal(browser: &Browser, cx: &mut TestAppContext) {
     edge_hover(browser, cx, false);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(gpui::point(px(400.0), px(300.0)), None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -173,7 +173,7 @@ fn right_clicking_update_in_the_footer_keeps_the_new_tab_menu(cx: &mut TestAppCo
     browser.redraw(cx);
     let at = browser.drawn(cx, "update-button").center();
     assert!(browser.bounds(cx, "sidebar-footer").unwrap().contains(&at));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(visual.take_window_menu(), None);
@@ -188,7 +188,7 @@ fn right_clicking_update_does_not_open_the_window_menu(cx: &mut TestAppContext) 
     browser.host.set_pending_update(ready());
     browser.redraw(cx);
     let at = browser.drawn(cx, "update-button").center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(visual.take_window_menu(), None);
@@ -261,7 +261,7 @@ fn the_update_button_uses_liquid_glass_when_enabled_and_solid_when_classic(
 ) {
     let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
     for appearance in ["dark", "light"] {
         for stage in [downloading(), ready()] {
@@ -436,7 +436,8 @@ fn the_update_button_stays_in_a_narrow_window(cx: &mut TestAppContext) {
     for layout in LAYOUTS {
         settings(&browser, cx, SettingsPatch::new().set("tabLayout", *layout));
         for width in [520.0, 760.0] {
-            VisualTestContext::from_window(browser.handle.into(), cx)
+            browser
+                .visual(cx)
                 .simulate_resize(gpui::size(px(width), px(560.0)));
             check(&browser, cx, &format!("layout={layout} width={width}"));
         }

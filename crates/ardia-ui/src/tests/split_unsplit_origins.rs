@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use ardia_state::splits::SplitSide;
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
 use super::support::{Browser, id_selector as selector};
 use crate::popovers::context_menu::{MenuEntry, MenuItem};
@@ -14,7 +14,7 @@ fn row(tab: &TabId) -> &'static str {
 
 fn drag_to_split(browser: &Browser, cx: &mut TestAppContext, from_tab: &TabId, onto_tab: &TabId) {
     let from = browser.drawn(cx, row(from_tab));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
         from.center() + point(px(0.), px(12.)),
@@ -24,7 +24,7 @@ fn drag_to_split(browser: &Browser, cx: &mut TestAppContext, from_tab: &TabId, o
     visual.run_until_parked();
     let onto = browser.drawn(cx, row(onto_tab));
     let target = point(onto.origin.x + onto.size.width * 0.25, onto.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for _ in 0..2 {
         visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::none());
         visual.run_until_parked();

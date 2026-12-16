@@ -42,7 +42,7 @@ fn grouping_rows_picked_across_a_nested_group_nests_the_new_group(cx: &mut TestA
     browser.settle_rows(cx);
     let work = group(&browser, cx, &[&a, &b, &c], "Work");
     let inner = group(&browser, cx, &[&a, &b], "Inner");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     click(&mut visual, &b, Modifiers::none());
     click(&mut visual, &c, crate::keybindings::primary_modifiers());
     browser.run(cx, "newGroupWithTabs");
@@ -148,7 +148,7 @@ fn a_loose_tab_dropped_between_a_nested_groups_rows_joins_it(cx: &mut TestAppCon
     let b = browser.drawn(cx, row(&t[1]));
     let e = browser.drawn(cx, row(&t[4]));
     let between = point(a.center().x, (a.origin.y + a.size.height + b.origin.y) / 2.);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag(&mut visual, e.center(), between);
     browser.settle_rows(cx);
     let state = browser.state();
@@ -174,7 +174,7 @@ fn a_nested_header_dragged_below_the_list_leaves_its_parent(cx: &mut TestAppCont
     let last = browser.drawn(cx, row(&t[4]));
     let header = point(a.center().x, a.origin.y - a.size.height / 2. - px(2.));
     let below = point(last.center().x, last.origin.y + last.size.height * 0.9);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag(&mut visual, header, below);
     browser.settle_rows(cx);
     let state = browser.state();
@@ -198,7 +198,7 @@ fn between_a_nested_groups_tail_and_a_loose_row_a_tab_can_land_in_the_parent(
     let tail = browser.drawn(cx, row(&t[2])).center();
     let next = browser.drawn(cx, row(&t[3])).center();
     let from = browser.drawn(cx, row(&t[4])).center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag(
         &mut visual,
         from,
@@ -241,7 +241,7 @@ fn under_a_folded_nested_group_that_ends_the_list_a_tab_can_land_in_the_parent(
     let pitch = px(ardia_theme::layout::sidebar::row_pitch());
     let mid = kept.center().y - pitch;
     let reach = kept.origin.y + kept.size.height - pitch + pitch / 2.;
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag(
         &mut visual,
         from,
@@ -273,7 +273,7 @@ fn the_primary_modifier_click_adds_a_top_strip_tab_to_the_selection(cx: &mut Tes
     browser.redraw(cx);
     let chip: &'static str = Box::leak(format!("strip-tab:{}", b.as_str()).into_boxed_str());
     let at = browser.drawn(cx, chip).center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let primary = crate::keybindings::primary_modifiers();
     visual.simulate_mouse_down(at, MouseButton::Left, primary);
     visual.simulate_mouse_up(at, MouseButton::Left, primary);

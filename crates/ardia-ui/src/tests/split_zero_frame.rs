@@ -1,11 +1,9 @@
 use ardia_state::model::Orientation;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{
-    Bounds, Hsla, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point,
-};
+use gpui::{Bounds, Hsla, Modifiers, MouseButton, Pixels, Point, TestAppContext, point};
 
-use super::support::{Browser, leaked, page_full_screen};
+use super::support::{Browser, leak, page_full_screen};
 use crate::content::split_view::HANDLE_SLOP;
 
 const SEPARATOR: &str = "split-separator-0";
@@ -231,7 +229,7 @@ fn three_panes_keep_their_hairlines_clear_at_110_percent_on_a_125_display(cx: &m
     ];
     browser.split_tabs(cx, tabs.to_vec(), Orientation::Horizontal);
     browser.activate_tab(cx, &first);
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_scale_factor_change(1.25);
+    browser.visual(cx).simulate_scale_factor_change(1.25);
     setting(&browser, cx, "interfaceScale", serde_json::json!(1.1));
     assert!((f64::from(crate::scale::current()) - 1.1).abs() < 1e-4);
     let split = browser
@@ -254,14 +252,14 @@ fn three_panes_keep_their_hairlines_clear_at_110_percent_on_a_125_display(cx: &m
         let mut panes: Vec<[f32; 4]> = tabs
             .iter()
             .map(|tab| {
-                let bounds = browser.drawn(cx, leaked(format!("pane:{tab}")));
+                let bounds = browser.drawn(cx, leak(format!("pane:{tab}")));
                 edges(bounds).map(|edge| (edge * 1.25).round())
             })
             .collect();
         panes.sort_by(|a, b| a[0].total_cmp(&b[0]));
         for index in 0..2 {
             let (quad, device) =
-                painted_quad(&browser, cx, leaked(format!("split-separator-{index}")));
+                painted_quad(&browser, cx, leak(format!("split-separator-{index}")));
             assert_eq!(device, 1.25);
             let line = [
                 quad.bounds.origin.x.0,
@@ -324,7 +322,7 @@ fn dragging_the_divider_over_the_hairline_resizes_the_split_and_moves_the_hairli
     let handle = browser.drawn(cx, "split-handle-0");
     let start: Point<Pixels> = line.center();
     let end = point(start.x + gpui::px(90.0), start.y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(start, None, Modifiers::none());
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(

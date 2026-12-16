@@ -68,7 +68,7 @@ pub fn frames(browser: &Browser, cx: &mut TestAppContext, for_ms: u64) {
         std::thread::sleep(Duration::from_millis(16));
         cx.executor().advance_clock(Duration::from_millis(16));
         browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
-        VisualTestContext::from_window(browser.handle.into(), cx).run_until_parked();
+        browser.visual(cx).run_until_parked();
     }
 }
 
@@ -363,7 +363,7 @@ pub fn hover_card(cx: &mut TestAppContext) -> Vec<Node> {
     let selector: &'static str =
         Box::leak(format!("tab-row:{}", sleeper.as_str()).into_boxed_str());
     let row = browser.drawn(cx, selector);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(

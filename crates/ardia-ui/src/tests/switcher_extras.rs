@@ -3,9 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px,
-};
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, point, px};
 
 use super::support::Browser;
 use super::usage_sharing::sharing_on;
@@ -159,7 +157,7 @@ fn nightly3_one_destination_waits_for_control_up_without_showing_a_panel(cx: &mu
         assert_eq!(browser.active(), empty);
 
         start_switching(&browser, cx);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_modifiers_change(gpui::Modifiers::none());
         visual.run_until_parked();
         assert_eq!(browser.active(), first);
@@ -206,7 +204,7 @@ fn restored_tabs_stay_in_both_switcher_orders_but_unloaded_pins_and_hidden_items
         start_switching(&browser, cx);
         let ids = open_now(&browser).expect("the switcher opens").ids;
         assert!(ids.contains(&restored) && !ids.contains(&item), "{ids:?}");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_modifiers_change(gpui::Modifiers::none());
         visual.run_until_parked();
         assert_eq!(browser.active(), restored, "{order}");
@@ -231,7 +229,7 @@ fn restored_tabs_stay_in_both_switcher_orders_but_unloaded_pins_and_hidden_items
 
 fn wheel(browser: &Browser, cx: &mut TestAppContext, dx: f32, dy: f32) {
     let panel = browser.drawn(cx, "tab-switcher");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(ScrollEvent {
         position: panel.center(),
         delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
@@ -760,7 +758,7 @@ fn a_reverse_step_while_control_is_held_keeps_one_mru_switcher(cx: &mut TestAppC
         }
 
         let mods = |cx: &mut TestAppContext, modifiers| {
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_modifiers_change(modifiers);
             visual.run_until_parked();
         };

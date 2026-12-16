@@ -94,7 +94,7 @@ impl Folded {
     }
 
     fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.browser.handle.into(), cx)
+        self.browser.visual(cx)
     }
 
     fn header(&self, cx: &mut TestAppContext) -> Point<Pixels> {

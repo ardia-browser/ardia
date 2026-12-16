@@ -2,7 +2,7 @@ use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, ProfileId};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::TestAppContext;
 
 use super::support::{Browser, popover};
 use super::usage_sharing::sharing_on;
@@ -19,7 +19,7 @@ fn toggle(browser: &Browser, cx: &mut TestAppContext, popover: Popover) {
 }
 
 fn leave(browser: &Browser, cx: &mut TestAppContext) {
-    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser.visual(cx).deactivate_window();
     cx.run_until_parked();
     browser.redraw(cx);
 }

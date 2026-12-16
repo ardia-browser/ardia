@@ -1,6 +1,6 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Bounds, Pixels, Rgba, ScaledPixels, TestAppContext, VisualTestContext};
+use gpui::{Bounds, Pixels, Rgba, ScaledPixels, TestAppContext};
 
 use super::support::MacGlass;
 use super::support::{Browser, FRAME, InWindow, settle};
@@ -14,8 +14,8 @@ struct Glass {
 
 fn open(cx: &mut TestAppContext, settings: SettingsPatch) -> Browser {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).set_composites_visual_effects(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
     browser.patch(cx, settings.set("glassTintAmount", 0.5));
     browser.redraw(cx);
@@ -337,7 +337,7 @@ fn chip_glass_and_its_shadow_cut_out_follow_the_chip_on_every_frame_of_a_sidebar
         }
         browser.keys(cx, "cmd-l");
         if !key {
-            VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+            browser.visual(cx).deactivate_window();
         }
         settle(&browser, cx);
         browser.keys(cx, "cmd-s");
@@ -351,7 +351,7 @@ fn chip_glass_and_its_shadow_cut_out_follow_the_chip_on_every_frame_of_a_sidebar
             cx.run_until_parked();
             let (scale, frame) = drawn_frame(&browser, cx, true);
             let chips = ["command-add", "command-go"].map(|chip| {
-                let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+                let mut visual = browser.visual(cx);
                 (chip, visual.debug_bounds(chip))
             });
             let (_, again) = drawn_frame(&browser, cx, false);

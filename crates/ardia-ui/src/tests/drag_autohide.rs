@@ -50,7 +50,7 @@ fn a_row_dragged_inside_the_auto_hidden_sidebar_stays_a_sidebar_drag(cx: &mut Te
     let from = browser.drawn(cx, row_selector(&tabs[0]));
     let onto = browser.drawn(cx, row_selector(&tabs[2]));
     let window = browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
         from.center() + point(px(0.), px(12.)),
@@ -87,7 +87,7 @@ fn once_the_floating_sidebar_closes_mid_drag_its_old_band_is_page_again(cx: &mut
     let from = browser.drawn(cx, row_selector(&tabs[0]));
     let page = browser.drawn(cx, "page");
     let window = browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
         from.center() + point(px(0.), px(12.)),
@@ -105,7 +105,7 @@ fn once_the_floating_sidebar_closes_mid_drag_its_old_band_is_page_again(cx: &mut
         view.peek.snap(0.0);
     });
     browser.redraw(cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     assert!(
         visual.debug_bounds("peek-sidebar").is_none(),
         "the floating sidebar closed in one update, as with Reduce Motion"
@@ -175,12 +175,12 @@ fn a_pane_dragged_over_the_floating_sidebar_aims_no_pane_under_it(cx: &mut TestA
         crate::content::pane_drag::press(right.clone(), look, &down, window, cx);
     });
     let mut preview_after_move = |to| {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
         visual.run_until_parked();
         motion_clock::advance(crate::content::split_view::DROP_PREVIEW_FADE * 2);
         browser.redraw(cx);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.debug_bounds("pane-drop-preview").is_some()
     };
     assert!(

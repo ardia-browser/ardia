@@ -2,9 +2,7 @@ use std::time::Duration;
 
 use ardia_state::model::TabPin;
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{
-    Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
-};
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px};
 
 use super::support::MacGlass;
 use super::support::leak;
@@ -57,7 +55,7 @@ fn tile_at(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) -
 }
 
 fn rest_on(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     std::thread::sleep(PANE_GOES_QUIET);
@@ -66,7 +64,7 @@ fn rest_on(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
 fn click_resting(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
     let at = tile_at(browser, cx, selector);
     rest_on(browser, cx, at);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(at, Modifiers::none());
     visual.run_until_parked();
 }
@@ -74,7 +72,7 @@ fn click_resting(browser: &Browser, cx: &mut TestAppContext, selector: &'static 
 fn wobbly_click(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
     let at = tile_at(browser, cx, selector);
     rest_on(browser, cx, at);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let moved = at + point(px(WOBBLE), px(0.));
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::none());
@@ -167,7 +165,7 @@ fn a_press_outside_the_open_panel_closes_it(cx: &mut TestAppContext) {
         sidebar.top() + sidebar.size.height / 2.,
     );
     rest_on(&browser, cx, away);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(away, Modifiers::none());
     visual.run_until_parked();
     assert!(
@@ -293,7 +291,7 @@ fn a_tab_held_over_a_closed_folder_drops_in_without_opening_it(cx: &mut TestAppC
     let row_tab = browser.new_tab(cx, "https://row.example/");
     browser.settle_rows(cx);
     let row = browser.drawn(cx, leak(format!("tab-row:{}", row_tab.as_str())));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
         row.center() + point(px(0.), px(-12.)),
@@ -347,7 +345,7 @@ fn a_folder_pressed_into_a_drag_closes_its_panel_once_it_lifts(cx: &mut TestAppC
     let (browser, _, _) = resting_folder(cx, &["https://a.example/", "https://b.example/"]);
     let at = tile_at(&browser, cx, "folder-tile");
     rest_on(&browser, cx, at);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert!(
@@ -384,7 +382,7 @@ fn the_panel_sits_under_its_tile_with_the_address_bar_in_the_sidebar_and_glass_o
         cx,
         ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
     pinned_folder(
         &browser,

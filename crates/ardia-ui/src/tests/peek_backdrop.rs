@@ -1,6 +1,6 @@
 use ardia_engine::{PageHole, Rect};
 use ardia_state::{Action, TabId};
-use gpui::{ForeignWindowShade, TestAppContext, VisualTestContext};
+use gpui::{ForeignWindowShade, TestAppContext};
 
 use super::support::Browser;
 use crate::content::peek_overlay::{SCRIM_DARK, SCRIM_LIGHT};
@@ -10,7 +10,7 @@ use crate::msg::Msg;
 fn slotted(cx: &mut TestAppContext, shades: bool) -> Browser {
     let browser = Browser::open_with(cx, |host| host.enable_page_slots());
     cx.set_shades_foreign_windows(browser.handle.into(), shades);
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(gpui::px(1150.0), gpui::px(820.0)));
     visual.simulate_scale_factor_change(1.0);
     browser.redraw(cx);
@@ -154,7 +154,7 @@ fn a_press_on_the_shaded_page_closes_the_peek(cx: &mut TestAppContext) {
         gpui::px(((page.x as f32) + f32::from(card.origin.x)) / 2.0),
         gpui::px(f32::from(card.origin.y) + f32::from(card.size.height) / 2.0),
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
     visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
     wait_until_closed(

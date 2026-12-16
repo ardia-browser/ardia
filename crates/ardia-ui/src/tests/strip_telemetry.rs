@@ -2,7 +2,7 @@ use ardia_state::actions::{NewTab, PageUpdate};
 use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, tab_selector as selector};
 use crate::UiHost;
@@ -126,7 +126,7 @@ fn a_strip_pick_after_a_wheel_scroll_counts_as_a_pick_after_scroll(cx: &mut Test
             .expect("a chip in view")
     };
     let (first, chip) = shown(&browser, cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(chip.center(), Modifiers::none());
     visual.run_until_parked();
     assert_eq!(browser.active(), first, "the press picked the tab");
@@ -140,7 +140,7 @@ fn a_strip_pick_after_a_wheel_scroll_counts_as_a_pick_after_scroll(cx: &mut Test
     assert_eq!(field(&counts, "tab_strip_scrolls"), 0, "{counts:?}");
     browser.redraw(cx);
     let (_, chip) = shown(&browser, cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::ScrollEvent {
         position: chip.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(-80.), px(0.))),
@@ -149,7 +149,7 @@ fn a_strip_pick_after_a_wheel_scroll_counts_as_a_pick_after_scroll(cx: &mut Test
     visual.run_until_parked();
     browser.redraw(cx);
     let (second, chip) = shown(&browser, cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(chip.center(), Modifiers::none());
     visual.run_until_parked();
     assert_eq!(browser.active(), second);

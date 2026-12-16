@@ -289,7 +289,7 @@ fn press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
 
 fn window_state(browser: &Browser, cx: &mut TestAppContext) -> (bool, usize) {
     let maximized = browser.update(cx, |_, window, _| window.is_maximized());
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     (maximized, visual.window_minimizes())
 }
 
@@ -595,7 +595,7 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
         closed.absent(cx, &["caption-corner-plate"]);
         if style == "native" {
             let menu = closed.at(cx, "app-menu");
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_mouse_down(
                 menu.center(),
                 gpui::MouseButton::Right,
@@ -670,7 +670,7 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
                 );
             }
         }
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_down(
             menu.center(),
             gpui::MouseButton::Right,

@@ -252,7 +252,7 @@ impl Stage {
 }
 
 pub(super) fn visual(b: &Browser, cx: &mut Cx) -> VisualTestContext {
-    VisualTestContext::from_window(b.handle.into(), cx)
+    b.visual(cx)
 }
 
 pub(super) fn with_win<T>(

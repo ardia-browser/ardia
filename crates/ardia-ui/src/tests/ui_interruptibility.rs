@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use ardia_state::windows::{Popover, Toast, ToastKind};
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{Bounds, Modifiers, Pixels, ScaledPixels, TestAppContext, VisualTestContext, point, px};
+use gpui::{Bounds, Modifiers, Pixels, ScaledPixels, TestAppContext, point, px};
 
 use super::support::{Browser, InWindow, swipe_event};
 use crate::msg::Msg;
@@ -87,7 +87,7 @@ fn hover_row_until_card(
 ) -> (Bounds<Pixels>, Bounds<Pixels>) {
     let selector: &'static str = Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
     let row = browser.drawn(cx, selector);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(
@@ -148,7 +148,7 @@ fn hover_card_fade_out_interrupted_by_rehover_never_jumps_to_zero(cx: &mut TestA
     step_ms(cx, &browser, 250);
     assert_eq!(group_alpha_for(&browser, cx, card), None);
     let key = browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(
         point(row.left() - px(4.), row.center().y),
         None,
@@ -162,7 +162,7 @@ fn hover_card_fade_out_interrupted_by_rehover_never_jumps_to_zero(cx: &mut TestA
         before > 0.1 && before < 0.9,
         "expected mid-fade-out alpha, got {before}"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
     let after = group_alpha_for(&browser, cx, card).expect("resumed fade-in opacity group");
@@ -192,7 +192,7 @@ fn strip_hover_fade_in_interrupted_by_press_never_jumps_to_full_opacity(cx: &mut
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
     let chip = browser.drawn(cx, chip_selector);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(
@@ -286,7 +286,7 @@ fn hover_card_is_interrupted_immediately_on_profile_swipe(cx: &mut TestAppContex
     assert!(browser.bounds(cx, "tab-hover-card").is_some());
 
     let at = row.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::MayBegin));
     visual.simulate_event(swipe_event(at, -20.0, gpui::ScrollPhase::Began));
     visual.simulate_event(swipe_event(at, -28.0, gpui::ScrollPhase::Changed));
@@ -323,7 +323,7 @@ fn pending_hover_card_timer_is_cancelled_by_profile_swipe(cx: &mut TestAppContex
     let selector: &'static str = Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
     let row = browser.drawn(cx, selector);
     let at = row.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(at + point(px(2.), px(0.)), None, Modifiers::none());
@@ -437,7 +437,7 @@ fn strip_hover_is_interrupted_immediately_by_profile_switch_and_popover(cx: &mut
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
     let chip = browser.drawn(cx, chip_selector);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(

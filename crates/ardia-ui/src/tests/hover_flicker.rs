@@ -4,7 +4,7 @@ use ardia_state::windows::Popover;
 use ardia_state::{Action, TabId};
 use gpui::{
     Bounds, Hsla, Modifiers, MouseButton, Pixels, PlatformInput, Point, Quad, ScaledPixels,
-    TestAppContext, VisualTestContext, point, px,
+    TestAppContext, point, px,
 };
 
 use super::support::MacGlass;
@@ -396,7 +396,7 @@ fn hover_field_and_find(
     } else {
         field_bounds.center()
     };
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(hover_at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -425,7 +425,7 @@ fn open_case_browser(cx: &mut TestAppContext, case: &Case) -> (Browser, TabId) {
             host.set_extensions((0..extensions).map(extension).collect());
         }
     });
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(case.glass);
+    browser.visual(cx).composite_mac_glass(case.glass);
     crate::look::note_liquid_glass_available(case.glass);
     setting(&browser, cx, "addressBar", case.bar.setting);
     setting(&browser, cx, "addressBarButtons", "hover");
@@ -748,7 +748,7 @@ fn clicking_outside_search_bar_to_close_popover_collapses_cleanly_without_stuck_
         let (mode, button) = (bar.setting, bar.site_controls);
         let (_, btn_center) = hover_field_and_find(&browser, cx, bar.field, button);
         let outside = browser.drawn(cx, "content-card");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_click(btn_center, Modifiers::none());
         visual.run_until_parked();
         assert_eq!(popover(&browser), Some(Popover::SiteControls));
@@ -783,7 +783,7 @@ fn escape_while_pointer_rests_on_search_bar_never_bounces(cx: &mut TestAppContex
     browser.redraw(cx);
 
     let (_, btn_center) = hover_field_and_find(&browser, cx, "arc-address", "field-site-trailing");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(btn_center, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(popover(&browser), Some(Popover::SiteControls));

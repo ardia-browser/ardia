@@ -4,7 +4,7 @@ use std::time::Duration;
 use ardia_state::{Action, ProfileId, TabId};
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::leaked;
+use super::support::leak;
 use super::support::{InWindow, MacGlass};
 use crate::UiHost;
 use crate::media::mini_player::now_ms;
@@ -268,7 +268,7 @@ fn many_sessions_cap_the_chips_and_the_stack(cx: &mut TestAppContext) {
     let shown = (0..4)
         .filter(|n| {
             browser
-                .bounds(cx, leaked(format!("sidebar-player-chip-{n}")))
+                .bounds(cx, leak(format!("sidebar-player-chip-{n}")))
                 .is_some()
         })
         .count();
@@ -304,7 +304,7 @@ fn many_sessions_cap_the_chips_and_the_stack(cx: &mut TestAppContext) {
     let rows = (0..5)
         .filter(|n| {
             browser
-                .bounds(cx, leaked(format!("sidebar-player-stack-{n}")))
+                .bounds(cx, leak(format!("sidebar-player-stack-{n}")))
                 .is_some()
         })
         .count();
@@ -964,7 +964,7 @@ fn the_open_card_drags_the_page_volume_live_and_zero_mutes_then_unmute_restores(
         browser.window.as_str(),
         profile(&browser)
     );
-    browser.click(cx, leaked(mute));
+    browser.click(cx, leak(mute));
     browser.redraw(cx);
     assert!(!tab_muted(&browser, &tab));
     assert!(
@@ -1255,7 +1255,7 @@ fn the_cards_speaker_grows_into_a_volume_pill_over_the_transport_and_folds_back(
         "no volume row below the controls"
     );
     let key = player_key(&browser);
-    let play = leaked(format!("{key}:play:true"));
+    let play = leak(format!("{key}:play:true"));
     let play_at = browser.drawn(cx, play);
     let speaker = volume_pill(&browser, cx);
     assert!(near(width(speaker), 24.0), "a lone speaker at rest");
@@ -1359,7 +1359,7 @@ fn dragging_the_pills_slider_keeps_it_open_past_its_edge_and_the_speaker_mutes_i
 
     open_volume(&browser, cx);
     let key = player_key(&browser);
-    let mute = leaked(format!("{key}:mute"));
+    let mute = leak(format!("{key}:mute"));
     browser.click(cx, mute);
     assert!(
         tab_muted(&browser, &tab),
@@ -1499,7 +1499,7 @@ fn the_transport_takes_presses_again_as_soon_as_the_pill_starts_folding(cx: &mut
     hover(&browser, cx, rest.center());
     open_volume(&browser, cx);
     let key = player_key(&browser);
-    let play = browser.drawn(cx, leaked(format!("{key}:play:true")));
+    let play = browser.drawn(cx, leak(format!("{key}:play:true")));
     let card = browser.drawn(cx, "sidebar-player");
     move_pointer(
         &browser,
@@ -1638,8 +1638,8 @@ fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
             "width {sidebar_width}: remaining time must not stay mounted over the expanded controls"
         );
 
-        let pip = browser.drawn(cx, leaked(format!("{key}:pip")));
-        let ahead = browser.drawn(cx, leaked(format!("{key}:ahead")));
+        let pip = browser.drawn(cx, leak(format!("{key}:pip")));
+        let ahead = browser.drawn(cx, leak(format!("{key}:ahead")));
         assert!(
             ahead.right() <= pip.left() + gpui::px(0.5),
             "width {sidebar_width}: ahead {ahead:?} overlaps Exit PiP {pip:?}"
@@ -1671,7 +1671,7 @@ fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
 
         move_pointer(&browser, cx, collapsed.center());
         step_frames(&browser, cx, 9);
-        let mid_pip = browser.drawn(cx, leaked(format!("{key}:pip")));
+        let mid_pip = browser.drawn(cx, leak(format!("{key}:pip")));
         move_pointer(&browser, cx, mid_pip.center());
         step_frames(&browser, cx, 16);
         let mid_nodes = super::a11y_scenes::tree(cx, browser.handle.into());
@@ -1680,7 +1680,7 @@ fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
             "width {sidebar_width}: moving onto Exit PiP mid-expand must never snap remaining time back"
         );
         let before_mid_click = pip_calls(&browser, &tab);
-        let settled_pip = browser.drawn(cx, leaked(format!("{key}:pip")));
+        let settled_pip = browser.drawn(cx, leak(format!("{key}:pip")));
         browser.click_at(cx, settled_pip.center());
         assert_eq!(
             pip_calls(&browser, &tab),
@@ -1707,10 +1707,10 @@ fn narrow_sidebar_media_controls_fit_without_overlapping_exit_pip(cx: &mut TestA
     let card = browser.drawn(cx, "sidebar-player");
     let key = player_key(&browser);
     let vol = volume_pill(&browser, cx);
-    let back = browser.drawn(cx, leaked(format!("{key}:back")));
-    let play = browser.drawn(cx, leaked(format!("{key}:play:true")));
-    let ahead = browser.drawn(cx, leaked(format!("{key}:ahead")));
-    let pip = browser.drawn(cx, leaked(format!("{key}:pip")));
+    let back = browser.drawn(cx, leak(format!("{key}:back")));
+    let play = browser.drawn(cx, leak(format!("{key}:play:true")));
+    let ahead = browser.drawn(cx, leak(format!("{key}:ahead")));
+    let pip = browser.drawn(cx, leak(format!("{key}:pip")));
 
     assert!(
         vol.left() >= card.left() + gpui::px(6.0),
@@ -1756,7 +1756,7 @@ fn toggles_sent(browser: &Browser, tab: &TabId) -> usize {
 }
 
 fn card_control(browser: &Browser, name: &str) -> &'static str {
-    leaked(format!("{}:{name}", player_key(browser)))
+    leak(format!("{}:{name}", player_key(browser)))
 }
 
 fn card_open(browser: &Browser, cx: &mut TestAppContext) -> bool {

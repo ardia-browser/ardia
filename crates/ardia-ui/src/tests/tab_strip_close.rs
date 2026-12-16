@@ -1,12 +1,12 @@
 use ardia_state::TabId;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px};
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, point, px};
 
 use super::support::{Browser, SteppedClock, tab_selector as selector, top_strip};
 use crate::sidebar::{motion_clock, strip_motion};
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -113,7 +113,7 @@ fn a_double_click_that_selects_a_strip_tab_does_not_close_it(cx: &mut TestAppCon
         .center();
     hover(&browser, cx, point(px(1.), px(400.)));
     assert!(title_and_close(&browser, cx, &first).1.is_none());
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -123,7 +123,7 @@ fn a_double_click_that_selects_a_strip_tab_does_not_close_it(cx: &mut TestAppCon
         .1
         .expect("the close button now sits under the pointer");
     assert!(close.contains(&at));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(at, Modifiers::none());
     visual.run_until_parked();
     assert!(
@@ -135,7 +135,7 @@ fn a_double_click_that_selects_a_strip_tab_does_not_close_it(cx: &mut TestAppCon
     let close = title_and_close(&browser, cx, &second)
         .1
         .expect("the other chip's close button");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(close.center(), Modifiers::none());
     visual.run_until_parked();
     assert!(

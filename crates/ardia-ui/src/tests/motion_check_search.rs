@@ -1,6 +1,6 @@
 use ardia_state::TabId;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Bounds, Pixels, Quad, TestAppContext, VisualTestContext, px, size};
+use gpui::{Bounds, Pixels, Quad, TestAppContext, px, size};
 
 use super::motion_check::{scroll_at, visual, with_win};
 use super::support::{Browser, FRAME, InWindow, SteppedClock, apply_settings, setting};
@@ -142,7 +142,7 @@ fn capture(browser: &Browser, cx: &mut TestAppContext) -> Shot {
         window.draw(cx).clear(cx);
         (window.painted_quads(), window.scale_factor())
     });
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let layout = visual.debug_bounds("command-panel");
     let field = visual.debug_bounds("command-field");
     let viewport = visual

@@ -1,6 +1,6 @@
 use ardia_state::TabId;
 use ardia_state::windows::Popover;
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::support::{InWindow, MacGlass, SteppedClock};
 use super::support::{page_holds_focus, popover};
@@ -40,7 +40,7 @@ fn open_downloads_as_a_download_does(browser: &Browser, cx: &mut TestAppContext)
 }
 
 fn press(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(at, Modifiers::none());
     visual.run_until_parked();
 }
@@ -118,7 +118,7 @@ fn a_right_press_that_closed_the_panel_does_not_swallow_the_next_click_on_the_bu
     let browser = Browser::open(cx);
     open_downloads_as_a_download_does(&browser, cx);
     let button = browser.drawn(cx, "downloads-button");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(button.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(button.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -134,7 +134,7 @@ fn a_press_on_the_button_that_slid_off_does_not_swallow_the_next_click(cx: &mut 
     open_downloads_as_a_download_does(&browser, cx);
     let button = browser.drawn(cx, "downloads-button");
     let page = browser.drawn(cx, "page");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_up(page.center(), MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -303,7 +303,7 @@ type Surface = (String, Option<[[f32; 2]; 3]>, [f32; 4]);
 
 fn downloads_surfaces(cx: &mut TestAppContext, glass: bool) -> Vec<Surface> {
     let browser = Browser::open(cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.set_composites_visual_effects(true);
     visual.composite_mac_glass(glass);
     crate::look::note_liquid_glass_available(glass);

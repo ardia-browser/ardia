@@ -3,7 +3,7 @@ use ardia_state::{Action, PageUpdate};
 use gpui::accesskit::Action as A11yAction;
 use gpui::{
     Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, PressMark,
-    TestAppContext, VisualTestContext, point, px, size,
+    TestAppContext, point, px, size,
 };
 
 use super::support::{Browser, CLICK_REACH};
@@ -240,7 +240,7 @@ fn pressable_inside(
 }
 
 fn press(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>, click_count: usize) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position: at,
@@ -258,7 +258,7 @@ fn press(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>, click_co
 }
 
 fn zooms(browser: &Browser, cx: &mut TestAppContext) -> usize {
-    VisualTestContext::from_window(browser.handle.into(), cx).titlebar_double_clicks()
+    browser.visual(cx).titlebar_double_clicks()
 }
 
 fn still_open(browser: &Browser, cx: &mut TestAppContext) -> bool {
@@ -272,8 +272,7 @@ struct DoubleClick {
 
 fn double_click(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) -> DoubleClick {
     cx.executor().advance_clock(CLICK_REACH);
-    let counter =
-        VisualTestContext::from_window(browser.handle.into(), cx).titlebar_double_click_counter();
+    let counter = browser.visual(cx).titlebar_double_click_counter();
     let before = counter();
     for click_count in [1, 2] {
         if still_open(browser, cx) {
@@ -568,7 +567,7 @@ fn right_click_on_a_titlebar_requests_a_window_menu_at_the_pointer(cx: &mut Test
         } else {
             empty_band(&browser, cx, layout)
         };
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_event(MouseDownEvent {
             button: MouseButton::Right,
             position,
@@ -590,7 +589,7 @@ fn right_click_without_a_window_menu_keeps_the_sidebar_new_tab_menu(cx: &mut Tes
     ] {
         let browser = open(cx, layout);
         let at = browser.drawn(cx, selector).center();
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.set_window_controls(gpui::WindowControls {
             window_menu: false,
             ..Default::default()
@@ -619,7 +618,7 @@ fn right_clicking_the_app_menu_on_the_strip_or_floating_sidebar_keeps_new_tab(
             assert!(browser.bounds(cx, "peek-sidebar").is_some());
         }
         let at = browser.drawn(cx, "app-menu").center();
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
         visual.run_until_parked();
         assert_eq!(visual.take_window_menu(), None);
@@ -711,7 +710,7 @@ fn right_clicking_contributed_toolbar_controls_keeps_the_window_menu_closed(
             let edge = bounds.bottom_right() - point(px(EDGE), px(EDGE));
             let left = point(bounds.left(), bounds.center().y);
             for at in [bounds.center(), edge, left] {
-                let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+                let mut visual = browser.visual(cx);
                 visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
                 visual.run_until_parked();
                 assert_eq!(
@@ -722,7 +721,7 @@ fn right_clicking_contributed_toolbar_controls_keeps_the_window_menu_closed(
             }
         }
         let at = empty_band(&browser, cx, &LAYOUTS[0]);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
         visual.run_until_parked();
         assert_eq!(visual.take_window_menu(), Some(at), "{root:?}");
@@ -750,7 +749,7 @@ fn right_clicking_top_bar_controls_does_not_open_the_window_menu(cx: &mut TestAp
         assert!(!targets.is_empty());
         for target in targets {
             let browser = open(cx, layout);
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_event(MouseDownEvent {
                 button: MouseButton::Right,
                 position: target.bounds.center(),

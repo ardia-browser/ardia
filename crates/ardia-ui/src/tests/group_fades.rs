@@ -3,8 +3,7 @@ use std::time::Duration;
 use gpui::ParentElement;
 use gpui::Styled;
 use gpui::{
-    Bounds, Context, IntoElement, Modifiers, Pixels, Render, TestAppContext, VisualTestContext,
-    Window, div, point, px,
+    Bounds, Context, IntoElement, Modifiers, Pixels, Render, TestAppContext, Window, div, point, px,
 };
 
 use super::support::{Browser, InWindow, send_msg as send};
@@ -115,7 +114,7 @@ fn the_strip_hover_card_fades_as_one_layer(cx: &mut TestAppContext) {
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
     let chip = browser.drawn(cx, chip_selector);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(

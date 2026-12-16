@@ -388,7 +388,7 @@ fn cached_tab_rows_release_old_sections_after_page_updates(cx: &mut TestAppConte
     let first = browser.active();
     let second = browser.new_tab(cx, "https://second.test/");
     browser.new_tab(cx, "https://third.test/");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(900.), px(420.)), None, Modifiers::none());
     visual.run_until_parked();
     browser.settle_rows(cx);
@@ -429,7 +429,7 @@ fn cached_tab_rows_release_cleared_history(cx: &mut TestAppContext) {
             })
             .unwrap();
     });
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(900.), px(420.)), None, Modifiers::none());
     visual.run_until_parked();
     browser.settle_rows(cx);

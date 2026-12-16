@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
+use gpui::{Bounds, Pixels, TestAppContext};
 
 use super::support::MacGlass;
 use super::support::{Browser, InWindow, near};
@@ -98,8 +98,8 @@ fn peek_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Material {
 #[gpui::test]
 fn the_hover_sidebar_fades_as_native_glass_and_rests_on_it(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).set_composites_visual_effects(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
     browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     browser.keys(cx, "cmd-s");
@@ -186,7 +186,7 @@ fn pinned_glass_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Ve
 #[gpui::test]
 fn the_hover_sidebars_pinned_tiles_stay_native_glass_while_it_fades(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
     browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     for url in ["https://example.org/", "https://example.net/"] {

@@ -4,7 +4,7 @@ use ardia_state::TabId;
 use ardia_state::model::TabPin;
 use gpui::{
     Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
-    VisualTestContext, point, px,
+    point, px,
 };
 
 use super::support::{Browser, CLICK_REACH, tab_row, tab_selector};
@@ -14,7 +14,7 @@ use crate::msg::RenameTarget;
 const RAPID_SECOND_CLICK: Duration = Duration::from_millis(240);
 
 fn press(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>, click_count: usize) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position: at,
@@ -33,7 +33,7 @@ fn press(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>, click_co
 }
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -161,7 +161,7 @@ fn a_press_on_close_that_closes_nothing_never_arms_a_rename(cx: &mut TestAppCont
     let (browser, made) = tabs(cx, 2);
     let first = &made[0];
     let close = close_of(&browser, cx, first);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position: close.center(),

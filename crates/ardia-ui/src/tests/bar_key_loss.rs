@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_state::windows::WindowKind;
 use gpui::Focusable;
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, WindowHandle};
 
 use super::support::{Browser, OpenWindow, bar_open};
 use crate::omnibox::key_loss::BarKeyLoss;
@@ -51,7 +51,7 @@ fn another_app_taking_key_keeps_the_bar_and_coming_back_gives_its_field_focus(
     let browser = Browser::open(cx);
     browser.keys(cx, "cmd-l");
     assert!(bar_open(&browser, cx));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.deactivate_window();
     cx.run_until_parked();
     assert!(
@@ -73,7 +73,7 @@ fn another_app_taking_key_keeps_the_bar_and_coming_back_gives_its_field_focus(
 fn coming_back_through_another_ardia_window_closes_the_held_bar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.keys(cx, "cmd-l");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.deactivate_window();
     cx.run_until_parked();
     assert_eq!(held(cx), vec![browser.window.clone()]);

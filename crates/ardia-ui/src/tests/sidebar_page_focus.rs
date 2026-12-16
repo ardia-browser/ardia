@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ardia_state::TabId;
-use gpui::{Focusable as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Focusable as _, Modifiers, MouseButton, TestAppContext, point, px};
 
 use super::support::{
     Browser, CLICK_REACH, FRAME, dot_selector, outlast_page_focus_wait, page_holds_focus,
@@ -57,7 +57,7 @@ fn press(
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"));
     let at = point(bounds.center().x, bounds.origin.y + px(below));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, button, Modifiers::none());
     visual.simulate_mouse_up(at, button, Modifiers::none());
     visual.run_until_parked();
@@ -116,7 +116,7 @@ fn a_double_click_rename_takes_the_typing(cx: &mut TestAppContext) {
     browser.settle_rows(cx);
     cx.executor().advance_clock(CLICK_REACH);
     let row = browser.drawn(cx, row_selector(&tab));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for click_count in 1..=2 {
         visual.simulate_event(gpui::MouseDownEvent {
             button: MouseButton::Left,
@@ -154,7 +154,7 @@ fn a_press_away_from_a_rename_commits_it(cx: &mut TestAppContext) {
     browser.settle_rows(cx);
     cx.executor().advance_clock(CLICK_REACH);
     let row = browser.drawn(cx, row_selector(&tab));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for click_count in 1..=2 {
         visual.simulate_event(gpui::MouseDownEvent {
             button: MouseButton::Left,
@@ -256,7 +256,7 @@ fn open_tab_rename(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.settle_rows(cx);
     cx.executor().advance_clock(CLICK_REACH);
     let row = browser.drawn(cx, row_selector(tab));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for click_count in 1..=2 {
         visual.simulate_event(gpui::MouseDownEvent {
             button: MouseButton::Left,

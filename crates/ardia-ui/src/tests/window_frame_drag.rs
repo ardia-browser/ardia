@@ -12,7 +12,7 @@ use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
 
 fn press_left(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Left, gpui::Modifiers::none());
     visual.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -146,7 +146,7 @@ fn docked_sidebar_header_outer_edge_drags_while_buttons_and_resize_handle_do_not
 
 fn double_click(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pixels>) {
     cx.executor().advance_clock(CLICK_REACH);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for click_count in [1, 2] {
         visual.simulate_event(gpui::MouseDownEvent {
             button: MouseButton::Left,
@@ -180,8 +180,7 @@ fn double_clicking_any_frame_edge_moves_the_window_and_never_zooms(cx: &mut Test
     let _tab = browser.new_tab(cx, "https://example.com");
     browser.redraw(cx);
     let _ = sharing.taken("window_drags_native");
-    let zooms =
-        VisualTestContext::from_window(browser.handle.into(), cx).titlebar_double_click_counter();
+    let zooms = browser.visual(cx).titlebar_double_click_counter();
 
     for selector in [
         "window-frame-drag-top",
@@ -193,7 +192,7 @@ fn double_clicking_any_frame_edge_moves_the_window_and_never_zooms(cx: &mut Test
             .bounds(cx, selector)
             .unwrap_or_else(|| panic!("{selector} should be present with an 8px frame"));
         let at = past_the_resize_edge(selector, bounds);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
         assert_eq!(
             visual.window_control_under_mouse(),
@@ -573,7 +572,7 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
         let count = |field: &str| counts.get(field).and_then(serde_json::Value::as_u64);
         assert_eq!(count("window_resizes_native"), Some(1), "{selector}");
         assert_eq!(count("window_drags_native"), None, "{selector}");
-        let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let visual = browser.visual(cx);
         assert_eq!(visual.take_window_resize_edges(), vec![edge], "{selector}");
     }
 
@@ -804,7 +803,7 @@ fn dragging_every_main_window_address_field_moves_the_window_without_opening_the
         let browser = surface.open(cx);
         let from = grab(surface.field(&browser, cx));
         let _ = sharing.taken("window_drags_native");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
 
         visual.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
         assert_eq!(
@@ -843,7 +842,7 @@ fn a_click_on_every_main_window_address_field_with_jitter_still_opens_the_bar(
         let browser = surface.open(cx);
         let from = grab(surface.field(&browser, cx));
         let _ = sharing.taken("window_drags_native");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
 
         visual.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
         travel(&mut visual, from, SLOP_JITTER);
@@ -877,7 +876,7 @@ fn dragging_the_address_field_of_a_full_screen_window_still_opens_the_bar_on_rel
         browser.redraw(cx);
         let from = grab(surface.field(&browser, cx));
         let _ = sharing.taken("window_drags_native");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
 
         visual.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
         travel(&mut visual, from, DRAG_TRAVEL / 2.0);
@@ -923,7 +922,7 @@ fn dragging_from_a_button_inside_the_address_field_never_moves_the_window(cx: &m
                 .unwrap_or_else(|| panic!("{placement}: {button} is drawn"))
                 .center();
             let _ = sharing.taken("window_drags_native");
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
             travel(&mut visual, from, DRAG_TRAVEL / 2.0);
             travel(&mut visual, from, DRAG_TRAVEL);
@@ -956,7 +955,7 @@ fn a_main_window_address_press_released_off_the_field_does_not_lend_its_origin_t
         let field = surface.field(&browser, cx);
         let card = browser.drawn(cx, "content-card");
         let _ = sharing.taken("window_drags_native");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
 
         let on_edge = point(grab(field).x, field.bottom() - px(1.0));
         let just_off = on_edge + point(px(0.0), px(SLOP_JITTER));
@@ -1023,7 +1022,7 @@ fn an_address_press_whose_release_was_lost_never_moves_the_window_from_a_later_p
         let field = surface.field(&browser, cx);
         let card = browser.drawn(cx, "content-card");
         let _ = sharing.taken("window_drags_native");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         press_then_drag_elsewhere_without_a_release(&mut visual, field, card.center());
         assert_eq!(
             sharing.taken("window_drags_native"),

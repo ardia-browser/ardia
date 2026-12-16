@@ -3,7 +3,7 @@ use std::time::Instant;
 use ardia_state::Action;
 use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, InWindow, SteppedClock};
 use crate::UiHost;
@@ -53,7 +53,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
             .is_some()
     );
 
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
+    browser.visual(cx).simulate_mouse_move(
         point(full.center().x, full.top() + px(5.0)),
         None,
         Modifiers::none(),
@@ -95,7 +95,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
             .is_some()
     );
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(overlap, None, Modifiers::none());
     assert!(with_motion(&browser.window, |motion| motion
         .leave_at

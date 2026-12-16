@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ardia_state::groups::GroupColor;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BookmarkId, GroupPatch};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::TestAppContext;
 
 use super::support::{AnyWindow, Browser, InWindow, active_profile as profile, bar_titles};
 use crate::UiHost;
@@ -196,7 +196,7 @@ fn dragging_on_the_bar_reorders(cx: &mut TestAppContext) {
     let alpha = browser.bounds(cx, "bookmarks-bar-item:Alpha").unwrap();
     let work = browser.bounds(cx, "bookmarks-bar-item:Work").unwrap();
     let to = gpui::point(work.right() - gpui::px(2.), work.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(
         alpha.center(),
         gpui::MouseButton::Left,
@@ -233,7 +233,7 @@ fn check_folder_menu_cover(cx: &mut TestAppContext, into_folder: bool) {
     let source = browser.bounds(cx, "bookmarks-bar-item:Alpha").unwrap();
     let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
     let root = cx.update(|cx| ui.read(cx).panels[0].clone());
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(
         source.center(),
         gpui::MouseButton::Left,
@@ -258,7 +258,7 @@ fn check_folder_menu_cover(cx: &mut TestAppContext, into_folder: bool) {
     } else {
         gpui::point(target.center().x, target.top() + gpui::px(2.))
     };
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     visual.run_until_parked();
     browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
@@ -306,7 +306,7 @@ fn check_folder_menu_cover(cx: &mut TestAppContext, into_folder: bool) {
         cx.update(|cx| ui.read(cx).spot.is_none()),
         "an overlay arriving without a move clears the covered folder menu's {into_folder:?} drop"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
     visual.run_until_parked();
 }
@@ -610,7 +610,7 @@ fn a_narrow_split_window_without_a_sidebar_keeps_the_dialog_on_screen(cx: &mut T
         view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
         view.dock.snap(0.0);
     });
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(gpui::px(500.0), gpui::px(640.0)));
     visual.run_until_parked();
     browser.redraw(cx);
@@ -746,7 +746,7 @@ fn point_at(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) 
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -1122,7 +1122,7 @@ fn a_pending_hover_never_reopens_a_submenu_after_the_menu_closes(cx: &mut TestAp
     show_bar(&browser, cx);
     browser.click(cx, "bookmarks-bar-item:Work");
     let deeper = browser.drawn(cx, "bookmark-folder-row:Deeper");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(deeper.center(), None, gpui::Modifiers::none());
     let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
     cx.update(|cx| ui.update(cx, |ui, _| ui.close_all(true)));
@@ -1154,7 +1154,7 @@ fn moving_down_onto_a_subfolder_row_still_opens_it(cx: &mut TestAppContext) {
     let inside = browser.drawn(cx, "bookmark-folder-row:Inside");
     let deeper = browser.drawn(cx, "bookmark-folder-row:Deeper");
     assert!(deeper.top() > inside.top());
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(inside.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(deeper.center(), None, gpui::Modifiers::none());
@@ -1398,7 +1398,7 @@ fn editing_a_bookmark_to_clear_its_name_persists_and_compacts(cx: &mut TestAppCo
     browser.new_tab(cx, "ardia://bookmarks");
     assert!(browser.bounds(cx, "bookmarks-bar-item:Solo").is_some());
     let row = browser.bounds(cx, "bookmark-row:Solo").unwrap();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::MouseDownEvent {
         button: gpui::MouseButton::Right,
         position: row.center(),
@@ -1465,7 +1465,7 @@ fn dragging_an_untitled_bookmark_shows_a_square_ghost_with_a_centred_favicon(
         .bounds(cx, "bookmarks-bar-item:https://solo.example/")
         .unwrap();
     let from = chip.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
     for step in 1..=6 {
         let at = gpui::point(from.x + gpui::px(6. * step as f32), from.y + gpui::px(20.));
@@ -1475,7 +1475,7 @@ fn dragging_an_untitled_bookmark_shows_a_square_ghost_with_a_centred_favicon(
     browser.redraw(cx);
     let ghost = browser.drawn(cx, "bookmarks-bar-ghost");
     let icon = browser.drawn(cx, "bookmarks-bar-ghost-icon");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(
         gpui::point(from.x + gpui::px(36.), from.y + gpui::px(20.)),
         gpui::MouseButton::Left,

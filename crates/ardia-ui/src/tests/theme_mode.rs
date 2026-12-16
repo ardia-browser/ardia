@@ -60,7 +60,7 @@ fn painted_fill(browser: &Browser, cx: &mut TestAppContext, selector: &'static s
     let bounds: Bounds<Pixels> = browser
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is laid out"));
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.run_until_parked();
     let (quads, scale): (Vec<Quad>, f32) = browser.update(cx, |_, window, _| {
         (window.painted_quads(), window.scale_factor())
@@ -200,7 +200,7 @@ fn renaming_a_sidebar_row_types_in_the_sidebar_ink(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://example.org/");
     let selector: &'static str = Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
     let row = browser.drawn(cx, selector);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(row.center(), Modifiers::none());
     visual.simulate_event(gpui::MouseDownEvent {
         button: MouseButton::Left,
@@ -557,7 +557,7 @@ fn close_tabs_wraps_the_warning_in_the_browser_palette(cx: &mut TestAppContext) 
             );
             (view.look.p.panel, prompt.show(window, cx, "Close 27 tabs?"))
         });
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.run_until_parked();
         let detail = visual.debug_bounds("prompt-detail").expect("warning");
         let cancel = visual.debug_bounds("prompt-action-1").expect("Cancel");

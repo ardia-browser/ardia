@@ -84,7 +84,7 @@ pub(super) fn capture_up(browser: &Browser, cx: &mut TestAppContext) -> Bounds<P
 }
 
 pub(super) fn visual(browser: &Browser, cx: &mut TestAppContext) -> VisualTestContext {
-    VisualTestContext::from_window(browser.handle.into(), cx)
+    browser.visual(cx)
 }
 
 pub(super) fn drag(

@@ -1,7 +1,7 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::TestAppContext;
 
 use super::support::MacGlass;
 use super::support::{Browser, FRAME, InWindow};
@@ -37,7 +37,7 @@ fn capture(browser: &Browser, cx: &mut TestAppContext) -> Frame {
 fn open_the_site_panel(cx: &mut TestAppContext, composites: bool) -> (Frame, Vec<Frame>) {
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://news.example/story");
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(composites);
+    browser.visual(cx).composite_mac_glass(composites);
     crate::look::note_liquid_glass_available(true);
     browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     browser.redraw(cx);
@@ -120,7 +120,7 @@ fn a_fading_panel_is_frost_where_the_window_cannot_composite_glass(cx: &mut Test
 fn an_open_glass_panel_casts_a_soft_shadow_around_its_glass(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://news.example/story");
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
     browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     browser.redraw(cx);
@@ -179,7 +179,7 @@ fn an_open_glass_panel_casts_a_soft_shadow_around_its_glass(cx: &mut TestAppCont
 
 fn pinned_tiles(cx: &mut TestAppContext, count: usize) -> Browser {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
     for index in 0..count {
         let tab = browser.new_tab(cx, &format!("https://tile{index}.example/"));
@@ -294,7 +294,7 @@ fn sliding_profiles_keep_distinct_glass_groups_and_stationary_viewport_clips(
         gesture_phase,
         ..gpui::ScrollEvent::default()
     };
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
     visual.simulate_event(swipe_event(0.0, gpui::ScrollPhase::Began));
     for _ in 0..6 {

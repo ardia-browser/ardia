@@ -300,7 +300,7 @@ fn little_ardia_draws_every_page_prompt_the_browser_window_draws(cx: &mut TestAp
     browser.host.set_site_page(tab, Some(every_page_prompt()));
     browser.redraw(cx);
     let in_browser = shown(|selector| {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.run_until_parked();
         visual.debug_bounds(selector)
     });
@@ -407,7 +407,7 @@ fn window_prompt_actions_fit_a_narrow_window_at_maximum_scale(cx: &mut TestAppCo
         from_sync: false,
     });
     let [width, height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
-    let mut visual = VisualTestContext::from_window(little.handle.into(), cx);
+    let mut visual = little.visual(cx);
     visual.simulate_resize(size(px(width), px(height)));
     visual.run_until_parked();
     let mut reply = visual.update(|window, cx| {

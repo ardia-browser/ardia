@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{PageUpdate, TabId};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::TestAppContext;
 
 use super::support::Browser;
 
@@ -83,7 +83,7 @@ fn drawn(
     cx: &mut TestAppContext,
     selector: &str,
 ) -> Option<gpui::Bounds<gpui::Pixels>> {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.run_until_parked();
     visual.update(|window, _| window.debug_bounds(selector))
 }

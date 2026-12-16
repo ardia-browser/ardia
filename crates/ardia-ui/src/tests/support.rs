@@ -476,6 +476,10 @@ impl Browser {
             .expect("the window is open")
     }
 
+    pub fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
+        VisualTestContext::from_window(self.handle.into(), cx)
+    }
+
     pub fn bounds(
         &self,
         cx: &mut TestAppContext,
@@ -785,15 +789,7 @@ pub fn id_selector(prefix: &str, id: &str) -> &'static str {
     Box::leak(format!("{prefix}:{id}").into_boxed_str())
 }
 
-pub fn key(prefix: &str, id: &str) -> &'static str {
-    Box::leak(format!("{prefix}:{id}").into_boxed_str())
-}
-
 pub fn leak(text: String) -> &'static str {
-    Box::leak(text.into_boxed_str())
-}
-
-pub fn leaked(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 

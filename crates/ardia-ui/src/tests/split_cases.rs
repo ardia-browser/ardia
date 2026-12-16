@@ -62,7 +62,7 @@ fn chip(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> gpui::Bounds
 }
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, at: Point<gpui::Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -172,7 +172,7 @@ fn pressing_a_pane_close_does_not_show_that_pane(cx: &mut TestAppContext) {
     browser.redraw(cx);
     let close = hover_close(&browser, cx, &second);
     cx.executor().advance_clock(super::support::CLICK_REACH);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(close.center(), MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(browser.active(), first, "the press alone switches nothing");
@@ -354,7 +354,7 @@ fn grouped_split_controls_follow_the_three_pane_drop_slots(cx: &mut TestAppConte
     let second = chip(&browser, cx, &panes[1]);
     let from = point(first.left() + px(2.), first.center().y);
     let to = point(second.left() + px(2.), second.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift(&mut visual, from, point(px(12.), px(0.)));
     glide(&mut visual, to);
     let width = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
@@ -391,7 +391,7 @@ fn a_dragged_split_row_ghost_shows_its_panes_not_a_count(cx: &mut TestAppContext
     let r = browser.drawn(cx, selector("split-row", id.as_str()));
     let onto = row(&browser, cx, &t[3]);
     let edge = point(r.center().x, r.bottom() - px(1.));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift(&mut visual, edge, down(14.));
     glide(&mut visual, onto.center());
     let panes = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
@@ -466,7 +466,7 @@ fn an_empty_pane_dragged_out_of_a_pinned_split_lands_in_the_list(cx: &mut TestAp
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
     let pane = chip(&browser, cx, &second);
     let onto = row(&browser, cx, &list[1]);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift(&mut visual, pane.center(), down(14.));
     let target = onto.center() + down(8.);
     glide(&mut visual, target);

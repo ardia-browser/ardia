@@ -33,7 +33,7 @@ fn drag_tile_to_page_edge(scene: &Scene, cx: &mut TestAppContext) {
     let tile = scene.browser.drawn(cx, tile_selector(&scene.top_app));
     let page = scene.browser.drawn(cx, "page");
     let edge: Point<Pixels> = point(page.origin.x + page.size.width - px(24.), page.center().y);
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     visual.simulate_mouse_down(tile.center(), MouseButton::Left, Modifiers::none());
     let steps = 24;
     for i in 1..=steps {
@@ -220,7 +220,7 @@ fn a_top_app_held_on_a_sidebar_tab_splits_a_copy_and_stays_pinned(cx: &mut TestA
     let onto = row_of(&scene.browser, cx, &scene.page);
     let x = onto.origin.x + onto.size.width * 0.75;
     let window = scene.browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     lift_to(&mut visual, tile, point(x, onto.center().y));
     let (at, missed) =
         hold_where_offered(&mut visual, &window, x, onto.center().y, Some(&scene.page));
@@ -269,7 +269,7 @@ fn a_top_app_held_on_a_sidebar_split_row_adds_a_copy_pane(cx: &mut TestAppContex
     let x = px(left + width * 0.85);
     let y = px(top + height / 2.0);
     let window = scene.browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     lift_to(&mut visual, tile, point(x, y));
     let (at, missed) = hold_where_offered(&mut visual, &window, x, y, Some(&key));
     assert_eq!(
@@ -341,7 +341,7 @@ fn a_top_apps_folder_dropped_on_the_page_edge_makes_no_split(cx: &mut TestAppCon
     let folder = browser.drawn(cx, "folder-tile").center();
     let area = browser.drawn(cx, "page");
     let edge = point(area.origin.x + area.size.width - px(24.), area.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(folder, MouseButton::Left, Modifiers::none());
     let steps = 24;
     for i in 1..=steps {
@@ -371,7 +371,7 @@ fn a_top_apps_folder_held_on_a_sidebar_tab_makes_no_split(cx: &mut TestAppContex
     let onto = row_of(&browser, cx, &page);
     let x = onto.origin.x + onto.size.width * 0.75;
     let window = browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_to(&mut visual, folder, point(x, onto.center().y));
     let (at, seen) = hold_where_offered(&mut visual, &window, x, onto.center().y, None);
     assert!(

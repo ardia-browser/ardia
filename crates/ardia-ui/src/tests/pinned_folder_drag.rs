@@ -1,7 +1,7 @@
 use ardia_state::model::TabPin;
 use ardia_state::{Action, GroupId, TabId};
 use ardia_theme::layout::sidebar;
-use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px};
 
 use super::support::{Browser, creep, order, pin_of, release, tab_row};
 use crate::sidebar::drag::{DropSpot, with_drag};
@@ -87,7 +87,7 @@ fn drag_to(
     from: Point<Pixels>,
     to: Point<Pixels>,
 ) -> Option<DropSpot> {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     let lift = if to.y < from.y {
         from + point(px(0.), px(-12.))
@@ -114,7 +114,7 @@ fn drag_to_drawn_header_bottom(
     from: Point<Pixels>,
     near: Point<Pixels>,
 ) -> Option<DropSpot> {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     let lift = from + point(px(0.), px(12.));
     visual.simulate_mouse_move(lift, MouseButton::Left, Modifiers::none());
@@ -777,7 +777,7 @@ fn dragging_a_tile_folder_to_lower_edge_of_collapsed_folder_with_active_tab_keep
     let from = browser.drawn(cx, "folder-tile").center();
     let below = tab_row(&browser, cx, &t[2]).center();
     let lower_edge = group_header_bottom(&browser, &folder);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     let lift = from + point(px(0.), px(12.));
     visual.simulate_mouse_move(lift, MouseButton::Left, Modifiers::none());

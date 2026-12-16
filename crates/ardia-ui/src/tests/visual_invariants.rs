@@ -637,7 +637,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                 }
                 seed_downloads_for_all_profiles(host);
             });
-            let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let visual = browser.visual(cx);
             visual.simulate_resize(size(px(1024.0), px(700.0)));
             visual.run_until_parked();
 
@@ -844,7 +844,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
     for i in 0..8 {
         strip_browser.new_tab(cx, &format!("https://tab{i}.example/"));
     }
-    let visual = VisualTestContext::from_window(strip_browser.handle.into(), cx);
+    let visual = strip_browser.visual(cx);
     visual.simulate_resize(size(px(900.0), px(640.0)));
     visual.run_until_parked();
     strip_browser.update(cx, |_, window, cx| {
@@ -1340,7 +1340,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
     let mut sidebar_peak = sidebar_baseline;
     for _ in 0..3 {
         for &pos in &row_centers {
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_mouse_move(pos, None, Modifiers::none());
             visual.run_until_parked();
             let count = draw_and_measure_primitives(cx, browser.handle.into());

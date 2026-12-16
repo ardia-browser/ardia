@@ -4,7 +4,7 @@ use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, DownloadId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::settings_window;
 use super::support::{Browser, InWindow, OpenWindow, active_profile as profile};
@@ -93,7 +93,7 @@ fn bookmarks_page_virtual_lists_skip_rebuilds_and_track_mutations(cx: &mut TestA
     let page = browser.drawn(cx, "bookmarks-page");
     let search_point = point(page.center().x, page.top() + px(26.));
     {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_click(search_point, Modifiers::none());
         visual.run_until_parked();
     }

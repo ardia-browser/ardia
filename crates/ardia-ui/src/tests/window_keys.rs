@@ -190,7 +190,7 @@ fn start_pane_drag(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     b.handle
         .with_view(cx, |_, w, cx| press(tab.clone(), look, &down, w, cx));
     cx.run_until_parked();
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     v.simulate_mouse_move(
         point(px(1100.), px(400.)),
         Some(MouseButton::Left),
@@ -285,7 +285,7 @@ fn the_ctrl_tab_switcher_stays_open_through_shift_and_commits_when_ctrl_goes_up(
     }
     b.activate_tab(cx, &first);
     let set_mods = |cx: &mut TestAppContext, mods: Modifiers| {
-        let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+        let mut v = b.visual(cx);
         v.simulate_modifiers_change(mods);
         v.run_until_parked();
     };
@@ -667,7 +667,7 @@ fn find_in_inactive_split_pane_and_background_tab(cx: &mut TestAppContext) {
         bar.right() - crate::scale::px(17.),
         bar.top() + crate::scale::px(crate::content::find_bar::FIND_HEIGHT / 2.),
     );
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     v.simulate_click(close, Modifiers::none());
     v.run_until_parked();
     assert!(!find_of(&b, &second).open && b.active() == first);
@@ -722,7 +722,7 @@ fn empty_pane_and_pinned_folder_panel_keys(cx: &mut TestAppContext) {
     b.typed(cx, "abc");
     b.keys(cx, "escape");
     let esc = Keystroke::parse("escape").expect("key");
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     for _ in 0..2 {
         v.simulate_event(KeyDownEvent {
             keystroke: esc.clone(),
@@ -744,7 +744,7 @@ fn empty_pane_and_pinned_folder_panel_keys(cx: &mut TestAppContext) {
     let empty = open_empty(&b, cx, SplitSide::Bottom);
     b.typed(cx, "match");
     b.redraw(cx);
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     let shown = (0..64)
         .take_while(|i| {
             v.update(|w, _| w.debug_bounds(&format!("split-empty-item-{i}")))
@@ -816,7 +816,7 @@ fn pane_drag_ends_when_released_outside_or_hidden(cx: &mut TestAppContext) {
     let b = Browser::open(cx);
     let (first, second) = split_two(&b, cx);
     start_pane_drag(&b, cx, &first);
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     release(
         &mut v,
         gpui::point(crate::scale::px(-40.), crate::scale::px(-40.)),

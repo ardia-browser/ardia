@@ -2,7 +2,7 @@ use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::space;
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::sharing::on as sharing_on;
 use super::support::{Browser, float_the_sidebar};
@@ -60,7 +60,7 @@ fn right_click(browser: &Browser, cx: &mut TestAppContext, selector: &'static st
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -72,7 +72,7 @@ fn long_press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     cx.executor().advance_clock(LONG_PRESS);
@@ -82,7 +82,7 @@ fn long_press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str
         browser.bounds(cx, "history-menu").is_some(),
         "{selector}: holding the button opens the history menu"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -265,7 +265,7 @@ fn click_sequence_zooms(
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
     cx.executor().advance_clock(super::support::CLICK_REACH);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let before = visual.titlebar_double_clicks();
     for &click_count in counts {
         visual.simulate_event(gpui::MouseDownEvent {
@@ -587,7 +587,7 @@ fn the_history_menu_moves_in_to_stay_inside_the_window(cx: &mut TestAppContext) 
     for button in ["arc-back", "arc-forward"] {
         let browser =
             with_history_both_ways(cx, &[("addressBar", "sidebar"), ("sidebarSide", "right")]);
-        let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let visual = browser.visual(cx);
         visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(600.0)));
         visual.run_until_parked();
         browser.redraw(cx);
@@ -697,7 +697,7 @@ fn a_history_menu_closes_when_the_window_resizes_before_it_draws(cx: &mut TestAp
             cx,
         )
     });
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(640.0)));
     visual.run_until_parked();
     browser.redraw(cx);
@@ -712,7 +712,7 @@ fn click_with(browser: &Browser, cx: &mut TestAppContext, selector: &'static str
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(at, mods);
     visual.run_until_parked();
 }

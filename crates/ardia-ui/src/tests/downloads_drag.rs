@@ -5,7 +5,7 @@ use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::windows::Popover;
 use gpui::{
     InputEvent as _, Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    TestAppContext, VisualTestContext,
+    TestAppContext,
 };
 
 use super::support::{InWindow, popover};
@@ -58,7 +58,7 @@ fn button(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
 fn press_and_move_off_button(browser: &Browser, cx: &mut TestAppContext) -> Option<PathBuf> {
     let at = button(browser, cx);
     let away = gpui::point(at.x + gpui::px(40.), at.y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
@@ -229,7 +229,7 @@ fn a_file_dropped_on_the_downloads_button_from_another_app_still_reaches_the_win
         download("ext", &extension, DownloadState::Finished, 1_000.0),
     );
     let at = button(&browser, cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::FileDropEvent::Entered {
         position: at,
         paths: gpui::ExternalPaths(smallvec::smallvec![extension.clone()]),
@@ -308,7 +308,7 @@ fn a_check_that_lands_after_its_drag_ended_leaves_the_next_drag_alone(cx: &mut T
     let card = browser.drawn(cx, "download-card");
     std::fs::remove_file(&file).expect("delete");
     let away = gpui::point(card.center().x + gpui::px(40.), card.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(card.center(), MouseButton::Left, Modifiers::none());
     let dragged = |cx: &mut gpui::App| {
         cx.active_drag_value::<gpui::ExternalPaths>()

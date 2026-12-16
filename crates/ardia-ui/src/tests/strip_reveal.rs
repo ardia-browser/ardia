@@ -2,7 +2,7 @@ use ardia_state::model::TabLayout;
 use ardia_state::{Action, GroupId, GroupPatch, TabId};
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::{Browser, InWindow, key};
+use super::support::{Browser, InWindow, id_selector};
 use crate::sidebar::motion_clock;
 
 const FRAME: std::time::Duration = std::time::Duration::from_micros(8_333);
@@ -35,7 +35,7 @@ fn right(b: Bounds<Pixels>) -> f32 {
 
 fn in_view(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Result<(), String> {
     let chip = browser
-        .bounds(cx, key("strip-tab", tab.as_str()))
+        .bounds(cx, id_selector("strip-tab", tab.as_str()))
         .ok_or("the selected tab is drawn")?;
     let clip = browser
         .bounds(cx, "tab-strip-clip")
@@ -123,7 +123,7 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
 ) {
     use ardia_state::model::SidebarSide;
     use ardia_state::settings::SettingsPatch;
-    use gpui::{Modifiers, VisualTestContext, point, px};
+    use gpui::{Modifiers, point, px};
     use std::time::Instant;
 
     let browser = Browser::open(cx);
@@ -147,7 +147,7 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
     assert!(browser.bounds(cx, "strip-peek").is_none());
     let toolbar = browser.drawn(cx, "toolbar");
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(200.0), px(2.0)), None, Modifiers::none());
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
         assert!(
@@ -222,11 +222,9 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
         "the peeked strip keeps the page beneath it from taking the click"
     );
     crate::sidebar::tab_strip::reset_peek(&browser.window);
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
-        point(px(400.0), px(300.0)),
-        None,
-        Modifiers::none(),
-    );
+    browser
+        .visual(cx)
+        .simulate_mouse_move(point(px(400.0), px(300.0)), None, Modifiers::none());
     browser.redraw(cx);
     assert!(browser.bounds(cx, "strip-peek").is_none());
     assert!(
@@ -261,17 +259,15 @@ fn land_the_hidden_strip(browser: &Browser, cx: &mut TestAppContext) {
 
 fn auto_hidden_top_strip_with_open_peek(cx: &mut TestAppContext) -> Browser {
     use ardia_state::settings::SettingsPatch;
-    use gpui::{Modifiers, VisualTestContext, point, px};
+    use gpui::{Modifiers, point, px};
 
     let browser = Browser::open(cx);
     browser.set_tab_layout(cx, TabLayout::Top);
     browser.patch(cx, SettingsPatch::new().set("autoHideTabs", true));
     land_the_hidden_strip(&browser, cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
-        point(px(200.0), px(2.0)),
-        None,
-        Modifiers::none(),
-    );
+    browser
+        .visual(cx)
+        .simulate_mouse_move(point(px(200.0), px(2.0)), None, Modifiers::none());
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
         assert!(
             peek.out,
@@ -288,15 +284,13 @@ fn auto_hidden_top_strip_with_open_peek(cx: &mut TestAppContext) -> Browser {
 fn leaving_the_window_through_the_top_edge_starts_closing_the_peeked_strip(
     cx: &mut TestAppContext,
 ) {
-    use gpui::{VisualTestContext, point, px};
+    use gpui::{point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_event(
-        gpui::MouseExitEvent {
-            position: point(px(200.0), px(-4.0)),
-            ..Default::default()
-        },
-    );
+    browser.visual(cx).simulate_event(gpui::MouseExitEvent {
+        position: point(px(200.0), px(-4.0)),
+        ..Default::default()
+    });
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
         assert!(
             peek.leave_at.is_some(),
@@ -314,7 +308,7 @@ fn leaving_the_window_through_the_top_edge_starts_closing_the_peeked_strip(
 #[gpui::test]
 fn page_full_screen_closes_a_peeked_strip_instead_of_bringing_it_back(cx: &mut TestAppContext) {
     use ardia_state::PageUpdate;
-    use gpui::{Modifiers, VisualTestContext, point, px};
+    use gpui::{Modifiers, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
     let tab = browser.active();
@@ -328,11 +322,9 @@ fn page_full_screen_closes_a_peeked_strip_instead_of_bringing_it_back(cx: &mut T
     browser.act(cx, full(true));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "strip-peek").is_none());
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
-        point(px(400.0), px(300.0)),
-        None,
-        Modifiers::none(),
-    );
+    browser
+        .visual(cx)
+        .simulate_mouse_move(point(px(400.0), px(300.0)), None, Modifiers::none());
     browser.act(cx, full(false));
     browser.redraw(cx);
     assert!(
@@ -364,18 +356,16 @@ fn showing_tabs_from_a_peeked_strip_lands_the_strip_at_once_instead_of_popping_t
 #[gpui::test]
 fn reduce_motion_shows_the_peeked_strip_in_place_without_sliding(cx: &mut TestAppContext) {
     use ardia_state::settings::SettingsPatch;
-    use gpui::{Modifiers, VisualTestContext, point, px};
+    use gpui::{Modifiers, point, px};
 
     cx.update(|cx| cx.set_reduce_motion(true));
     let browser = Browser::open(cx);
     browser.set_tab_layout(cx, TabLayout::Top);
     browser.patch(cx, SettingsPatch::new().set("autoHideTabs", true));
     land_the_hidden_strip(&browser, cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
-        point(px(200.0), px(2.0)),
-        None,
-        Modifiers::none(),
-    );
+    browser
+        .visual(cx)
+        .simulate_mouse_move(point(px(200.0), px(2.0)), None, Modifiers::none());
     browser.redraw(cx);
     let rest = browser
         .view(cx, |view| view.chrome_layout())
@@ -387,13 +377,13 @@ fn reduce_motion_shows_the_peeked_strip_in_place_without_sliding(cx: &mut TestAp
 
 #[gpui::test]
 fn a_drag_moving_over_a_closing_strip_does_not_reopen_it(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, MouseButton, VisualTestContext};
+    use gpui::{Modifiers, MouseButton};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
     let panel = browser.drawn(cx, "strip-peek");
     let leaving = std::time::Instant::now();
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| peek.leave(leaving));
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
+    browser.visual(cx).simulate_mouse_move(
         panel.center(),
         Some(MouseButton::Left),
         Modifiers::none(),
@@ -411,11 +401,11 @@ fn a_drag_moving_over_a_closing_strip_does_not_reopen_it(cx: &mut TestAppContext
 fn leaving_the_top_edge_into_the_margin_beside_the_strip_starts_closing_it(
     cx: &mut TestAppContext,
 ) {
-    use gpui::{Modifiers, VisualTestContext, point, px};
+    use gpui::{Modifiers, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
     let width = browser.update(cx, |_, window, _| window.viewport_size().width);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(width - px(2.0), px(2.0)), None, Modifiers::none());
     visual.simulate_mouse_move(
         point(
@@ -435,11 +425,11 @@ fn leaving_the_top_edge_into_the_margin_beside_the_strip_starts_closing_it(
 
 #[gpui::test]
 fn leaving_the_strip_up_into_the_traffic_lights_starts_closing_it(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, VisualTestContext, point, px};
+    use gpui::{Modifiers, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
     let panel = browser.drawn(cx, "strip-peek");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(
         point(panel.left() + px(20.0), panel.center().y),
         None,
@@ -489,13 +479,15 @@ fn a_pointer_resting_on_the_top_edge_keeps_the_strip_open_after_it_slides_over(
 
 #[gpui::test]
 fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut TestAppContext) {
-    use gpui::{InputEvent as _, Modifiers, MouseButton, VisualTestContext, point, px};
+    use gpui::{InputEvent as _, Modifiers, MouseButton, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
     let tab = browser.active();
-    let start = browser.drawn(cx, key("strip-tab", tab.as_str())).center();
+    let start = browser
+        .drawn(cx, id_selector("strip-tab", tab.as_str()))
+        .center();
     cx.executor().advance_clock(super::support::CLICK_REACH);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(start, None, Modifiers::none());
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
     let dragging = cx.in_window(browser.handle.into(), |_, window, cx| {
@@ -612,11 +604,11 @@ fn a_drag_out_of_the_window_past_the_top_right_edge_starts_closing_the_strip(
 
 #[gpui::test]
 fn typing_over_the_strip_then_moving_onto_the_page_starts_closing_it(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, VisualTestContext, point, px};
+    use gpui::{Modifiers, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
     let panel = browser.drawn(cx, "strip-peek");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(panel.center(), None, Modifiers::none());
     visual.simulate_keystrokes("x");
     browser.redraw(cx);
@@ -627,7 +619,7 @@ fn typing_over_the_strip_then_moving_onto_the_page_starts_closing_it(cx: &mut Te
             "typing over the strip keeps it open"
         );
     });
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(400.0), px(300.0)), None, Modifiers::none());
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
         assert!(

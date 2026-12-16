@@ -73,7 +73,7 @@ fn drag_frame(visual: &mut VisualTestContext, at: Point<Pixels>) -> (u64, Durati
 
 fn drag_down(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, step: f32) -> DragFrames {
     let from = browser.drawn(cx, selector("tab-row", tab)).center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
         from + point(px(0.), px(12.)),
@@ -181,7 +181,7 @@ fn a_row_let_go_on_the_upper_half_of_the_second_groups_header_lands_between_the_
     let two_starts = row(cx, &tabs[3]).top();
     let header = point(from.x, two_starts - (two_starts - one_ends) * 0.6);
     let window = browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     creep(&mut visual, from, header);
     let aimed = with_drag(&window, |s| s.aim.spot.clone());

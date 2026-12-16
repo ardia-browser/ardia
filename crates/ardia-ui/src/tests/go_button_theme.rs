@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ardia_state::actions::ProfilePatch;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, ProfileId};
-use gpui::{Hsla, TestAppContext, VisualTestContext};
+use gpui::{Hsla, TestAppContext};
 
 use super::support::{Browser, FRAME};
 use crate::UiHost as _;
@@ -44,7 +44,7 @@ fn seed(host: &MockUiHost, appearance: &str, vivid: [f32; 3]) {
 
 fn go_fill(browser: &Browser, cx: &mut TestAppContext) -> Hsla {
     let bounds = browser.drawn(cx, "command-go");
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.run_until_parked();
     let (quads, scale) = browser.update(cx, |_, window, _| {
         (window.painted_quads(), window.scale_factor())

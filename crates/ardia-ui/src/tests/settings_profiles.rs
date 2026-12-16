@@ -130,7 +130,7 @@ fn dual_theme(mode: &str, grain: f32, l: [f32; 3], d: [f32; 3], di: f32) -> Arc<
 fn open_personalize(b: &Browser, cx: &mut TestAppContext) -> VisualTestContext {
     b.keys(cx, "cmd-t");
     b.redraw(cx);
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     click(&mut v, "ntp-customize");
     v
 }
@@ -1016,7 +1016,7 @@ fn texture_menus_merge_live_store_and_follow_appearance_switch(cx: &mut TestAppC
         } else {
             browser.keys(cx, "cmd-t");
             browser.redraw(cx);
-            let mut v = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut v = browser.visual(cx);
             v.simulate_appearance_change(WindowAppearance::Light);
             click(&mut v, "ntp-customize");
             let b = personalize_bounds(&mut v, &browser, "texture");
@@ -1040,11 +1040,11 @@ fn floating_sidebar_holds_active_vibrancy_during_theme_key_look_hold(cx: &mut Te
         let p = first_profile(h);
         set_theme(h, &p, Some(plum_theme(1.0, ThemeTexture::Grain)));
     });
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
+    browser.visual(cx).set_composites_visual_effects(true);
     browser.keys(cx, "cmd-s");
     browser.update(cx, |v, _, _| v.dock.snap(0.0));
     browser.redraw(cx);
-    let mut bv = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut bv = browser.visual(cx);
     for x in [300., 1.] {
         bv.simulate_mouse_move(point(px(x), px(400.)), None, Modifiers::none());
     }
@@ -1053,7 +1053,7 @@ fn floating_sidebar_holds_active_vibrancy_during_theme_key_look_hold(cx: &mut Te
     browser.redraw(cx);
 
     let (_h, mut sv) = open_settings(&browser.host, cx, false, None);
-    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser.visual(cx).deactivate_window();
     cx.run_until_parked();
     sv.update(|w, _| w.activate_window());
     click(&mut sv, "settings-pane:Profiles");

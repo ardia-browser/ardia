@@ -1,7 +1,7 @@
 use ardia_state::model::{Orientation, TabLayout, TabPin};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, InWindow};
 use crate::primitives::fade_label::take_painted_labels;
@@ -286,13 +286,13 @@ fn hover(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
     let bounds = browser
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(bounds.center(), None, Modifiers::none());
     visual.run_until_parked();
 }
 
 fn unhover(browser: &Browser, cx: &mut TestAppContext) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(900.), px(600.)), None, Modifiers::none());
     visual.run_until_parked();
 }

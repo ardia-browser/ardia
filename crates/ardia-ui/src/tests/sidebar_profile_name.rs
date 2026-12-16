@@ -1,7 +1,7 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::ProfileColor;
-use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
+use gpui::{Bounds, Pixels, TestAppContext, px, size};
 
 use super::support::Browser;
 use crate::UiHost;
@@ -24,7 +24,7 @@ fn open_two_profiles(cx: &mut TestAppContext) -> Browser {
             icon: None,
         });
     });
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_resize(size(px(1200.0), px(780.0)));
     visual.run_until_parked();
     browser

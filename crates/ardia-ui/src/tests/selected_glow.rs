@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
 use super::support::{Browser, InWindow};
 
@@ -79,7 +79,7 @@ fn a_lifted_row_casts_the_old_apps_ghost_shadow_and_nothing_cuts_its_tail(cx: &m
     browser.settle_rows(cx);
     let row = browser.drawn(cx, selector(&held));
     let from = row.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     let deadline = Instant::now() + Duration::from_millis(700);
     let mut step: f32 = 0.0;
@@ -100,7 +100,7 @@ fn a_lifted_row_casts_the_old_apps_ghost_shadow_and_nothing_cuts_its_tail(cx: &m
             && s.color.a > 0.3
             && (s.shape_bounds.size.height.0 / scale - row_height).abs() < 1.0
     });
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert!(!ghost.is_empty(), "the lifted row casts a shadow");

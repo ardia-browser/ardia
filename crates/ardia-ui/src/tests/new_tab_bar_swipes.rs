@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use ardia_state::ProfileId;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, apply_settings_and_redraw as settings};
 
@@ -34,7 +34,7 @@ fn swipe_over(
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     let event = |delta: f32, phase: gpui::ScrollPhase, frame: u32| gpui::ScrollEvent {
         position: at,

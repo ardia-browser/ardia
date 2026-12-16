@@ -1,7 +1,7 @@
 use ardia_state::model::{TabPin, TileFolder};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, NewTab, PageUpdate, TabId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, SteppedClock, tab_selector as selector, top_strip};
 use crate::UiHost;
@@ -232,12 +232,12 @@ fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut 
                 + crate::sidebar::tab_row::pane_speaker_width(icon),
         "the pane {pane:?} is too narrow for the favicon, the speaker and the close button"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
     let resting = browser.drawn(cx, selector("pane-mute", &playing));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(resting.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -252,7 +252,7 @@ fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut 
         close.right() <= pane.right(),
         "{close:?} spills past {pane:?}"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(resting.center(), Modifiers::none());
     visual.run_until_parked();
     assert!(
@@ -286,7 +286,7 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
     audible(&browser, cx, &playing);
     let speaker = selector("pane-mute", &playing);
     let speaker_offset = |cx: &mut TestAppContext, width: f64| {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
         visual.run_until_parked();
         browser.patch(cx, SettingsPatch::new().set("sidebarWidth", width));
@@ -296,7 +296,7 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
             .bounds(cx, selector("split-pane", &playing))
             .unwrap();
         let rest = browser.drawn(cx, speaker);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_move(rest.center(), None, Modifiers::none());
         visual.run_until_parked();
         browser.redraw(cx);
@@ -550,7 +550,7 @@ fn a_hovered_strip_chip_keeps_its_speaker_and_close_button_apart(cx: &mut TestAp
     let shown = browser.new_tab(cx, "https://example.net/");
     audible(&browser, cx, &playing);
     let chip = browser.drawn(cx, selector("strip-tab", &playing));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -564,7 +564,7 @@ fn a_hovered_strip_chip_keeps_its_speaker_and_close_button_apart(cx: &mut TestAp
     browser.click(cx, selector("strip-mute", &playing));
     assert!(muted(&browser, &playing));
     assert!(browser.state().tab(playing.as_str()).is_some());
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -575,7 +575,7 @@ fn a_hovered_strip_chip_keeps_its_speaker_and_close_button_apart(cx: &mut TestAp
         "the close button still closes"
     );
     assert_eq!(browser.active(), shown);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -588,7 +588,7 @@ fn a_hovered_rows_close_button_still_closes_a_playing_tab(cx: &mut TestAppContex
     browser.activate_tab(cx, &playing);
     audible(&browser, cx, &playing);
     let row = super::support::tab_row(&browser, cx, &playing);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);

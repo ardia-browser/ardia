@@ -1,6 +1,6 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Hsla, TestAppContext, VisualTestContext, WindowAppearance};
+use gpui::{Hsla, TestAppContext, WindowAppearance};
 
 use super::support::{Browser, OpenWindow};
 use crate::UiHost as _;
@@ -39,7 +39,7 @@ fn the_command_bar_text_follows_a_dark_appearance_reported_after_it_opened(
     );
     let light_text = typed;
 
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_appearance_change(WindowAppearance::Dark);
     visual.run_until_parked();
     browser.typed(cx, "dark query");

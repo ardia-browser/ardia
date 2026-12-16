@@ -78,7 +78,7 @@ fn to(visual: &mut VisualTestContext, at: Point<Pixels>) {
 }
 
 fn press(browser: &Browser, cx: &mut TestAppContext, from: Point<Pixels>) -> VisualTestContext {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual
 }

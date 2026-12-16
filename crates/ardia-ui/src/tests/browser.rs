@@ -16,7 +16,7 @@ use ardia_state::{Action, DownloadId, NewTab, TabId};
 use ardia_theme::{ProfileColor, layout, tokens};
 use gpui::{
     App, BackdropAppearance, Bounds, Context, Corners, Modifiers, MouseButton, MouseDownEvent,
-    Pixels, TestAppContext, VisualTestContext, Window, point, px,
+    Pixels, TestAppContext, Window, point, px,
 };
 
 use super::support::{Browser, OpenWindow, SteppedClock, handle_of};
@@ -269,7 +269,7 @@ impl H {
 
     fn hover_divider(&self, cx: &mut TestAppContext) {
         let center = self.rect(cx, "clear-divider").center();
-        let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
+        let mut visual = self.visual(cx);
         visual.simulate_mouse_move(center, None, Modifiers::none());
         visual.run_until_parked();
     }
@@ -1700,7 +1700,7 @@ fn control_arrows_step_profiles_and_double_click_empty_opens_tab(cx: &mut TestAp
     let b = H::open(cx);
     let before = b.tab_count();
     let position = b.rect(cx, "sidebar-empty").center();
-    let mut visual = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut visual = b.visual(cx);
     visual.simulate_click(position, Modifiers::none());
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
@@ -1816,7 +1816,7 @@ fn the_rename_field_takes_option_backspace_and_line_deletes(cx: &mut TestAppCont
 fn closing_with_a_download_in_flight_asks_first(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.add_download(cx, "d-2", "big.iso", "", "");
-    let mut visual = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut visual = b.visual(cx);
     assert!(!visual.simulate_close(), "red button waits");
     visual.run_until_parked();
     let close = HostCall::CloseWindow(b.window.clone());

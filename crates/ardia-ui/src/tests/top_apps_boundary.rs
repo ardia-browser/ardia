@@ -165,7 +165,7 @@ fn lift(scene: &Scene, cx: &mut TestAppContext) -> Lifted {
     let last_folder = header_top(&scene.browser, &scene.folders[2]);
     let from = tab_row(&scene.browser, cx, &scene.dragged).center();
     let x = grid.center().x;
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -619,7 +619,7 @@ fn a_top_app_held_over_a_collapsed_pinned_folder_keeps_its_row_face(cx: &mut Tes
         + (ardia_theme::layout::sidebar::GROUP_BORDER
             + ardia_theme::layout::sidebar::row_height() / 2.0)
             * crate::scale::current();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -688,7 +688,7 @@ struct TileDrag {
 
 fn lift_tile(scene: &Scene, cx: &mut TestAppContext, index: usize) -> TileDrag {
     let from = tile_bounds(scene, cx, index).center();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -1235,7 +1235,7 @@ fn a_top_app_dragged_down_out_of_a_full_third_row_drops_into_kyrra_on_the_first_
     let selector: &'static str =
         Box::leak(format!("tile:{}", scene.tiles[6].as_str()).into_boxed_str());
     let from = scene.browser.drawn(cx, selector).center();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();

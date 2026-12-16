@@ -2,7 +2,7 @@ use ardia_state::model::TabPin;
 use ardia_state::{Action, TabId};
 use gpui::TestAppContext;
 
-use super::support::leaked;
+use super::support::leak;
 use super::support::{InWindow, MacGlass};
 use crate::media::session::{MediaAction, NowPlaying};
 use crate::mock::HostCall;
@@ -790,13 +790,11 @@ fn a_call_card_trades_pause_and_skips_for_the_tabs_mute(cx: &mut TestAppContext)
     let key = format!("sidebar-player:{}:{}", browser.window, profile);
     for gone in ["back", "ahead", "play:true", "play:false"] {
         assert!(
-            browser
-                .bounds(cx, leaked(format!("{key}:{gone}")))
-                .is_none(),
+            browser.bounds(cx, leak(format!("{key}:{gone}"))).is_none(),
             "a call has no {gone} button"
         );
     }
-    browser.click(cx, leaked(format!("{key}:call-mute")));
+    browser.click(cx, leak(format!("{key}:call-mute")));
     let state = browser.state();
     let tab = state.tab(meet.as_str()).expect("the call's tab");
     assert!(
@@ -840,15 +838,13 @@ fn a_live_stream_sharing_the_screen_keeps_its_playback_controls(cx: &mut TestApp
     let key = format!("sidebar-player:{}:{}", browser.window, profile);
     for kept in ["play:true", "play:false", "back", "ahead"] {
         assert!(
-            browser
-                .bounds(cx, leaked(format!("{key}:{kept}")))
-                .is_some(),
+            browser.bounds(cx, leak(format!("{key}:{kept}"))).is_some(),
             "a live stream keeps its {kept} button"
         );
     }
     assert!(
         browser
-            .bounds(cx, leaked(format!("{key}:call-mute")))
+            .bounds(cx, leak(format!("{key}:call-mute")))
             .is_none()
     );
 }
@@ -866,7 +862,7 @@ fn a_pinned_calls_hover_player_shows_mute_not_pause_or_skips(cx: &mut TestAppCon
         crate::media::mini_player::now_ms(),
     );
     browser.settle_rows(cx);
-    let tile = browser.drawn(cx, leaked(format!("tile:{}", meet.as_str())));
+    let tile = browser.drawn(cx, leak(format!("tile:{}", meet.as_str())));
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(tile.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -890,15 +886,13 @@ fn a_pinned_calls_hover_player_shows_mute_not_pause_or_skips(cx: &mut TestAppCon
     let key = format!("mini:{}:{}", browser.window, meet);
     assert!(
         visual
-            .debug_bounds(leaked(format!("{key}:call-mute")))
+            .debug_bounds(leak(format!("{key}:call-mute")))
             .is_some(),
         "the call's hover player offers the tab's mute"
     );
     for gone in ["back", "play", "ahead"] {
         assert!(
-            visual
-                .debug_bounds(leaked(format!("{key}:{gone}")))
-                .is_none(),
+            visual.debug_bounds(leak(format!("{key}:{gone}"))).is_none(),
             "a call's hover player has no {gone} button"
         );
     }

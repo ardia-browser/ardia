@@ -372,7 +372,7 @@ fn a_themed_space_paints_its_gradient_behind_the_chrome(cx: &mut TestAppContext)
 #[gpui::test]
 fn an_inactive_browser_window_keeps_its_opaque_backdrop(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser.visual(cx).deactivate_window();
     let painted = painted(browser.handle, cx, browser_driver);
     let backdrop = assert_fallback_under_everything(&painted, "an inactive browser window");
     assert!(
@@ -384,7 +384,7 @@ fn an_inactive_browser_window_keeps_its_opaque_backdrop(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_browser_window_with_native_materials_paints_no_fallback(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| green_space(host, "dark"));
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
+    browser.visual(cx).set_composites_visual_effects(true);
     let painted = painted(browser.handle, cx, browser_driver);
     assert_no_fallback(&painted, "a browser window on macOS");
 }
@@ -488,7 +488,7 @@ fn a_theme_without_grain_paints_no_grain(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_grainy_window_with_native_materials_leaves_the_grain_to_them(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| grainy_green_space(host, "dark", 0.8));
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
+    browser.visual(cx).set_composites_visual_effects(true);
     let painted = painted(browser.handle, cx, browser_driver);
     assert_no_fallback(&painted, "a grainy browser window on macOS");
     assert!(painted.grain.is_none());
@@ -577,12 +577,12 @@ fn panel_scene(browser: &Browser, cx: &mut TestAppContext, selector: &'static st
 }
 
 fn open_floating_sidebar(browser: &Browser, cx: &mut TestAppContext) {
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(px(1150.0), px(820.0)));
     browser.keys(cx, "cmd-s");
     browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(300.), px(400.)), None, gpui::Modifiers::none());
     visual.simulate_mouse_move(point(px(1.), px(400.)), None, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -811,7 +811,7 @@ fn the_floating_sidebar_scales_its_fallback_corner_radius_with_interface_scale(
 #[gpui::test]
 fn the_floating_sidebar_leaves_the_theme_to_native_materials(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| grainy_green_space(host, "dark", 0.8));
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
+    browser.visual(cx).set_composites_visual_effects(true);
     open_floating_sidebar(&browser, cx);
     let scene = panel_scene(&browser, cx, "peek-sidebar");
     assert!(scene.backdrop.is_none());
@@ -866,7 +866,7 @@ fn the_docked_sidebar_shows_the_window_grain_without_native_materials(cx: &mut T
 fn show_hover_card(browser: &Browser, cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://example.org/");
     let row = super::support::tab_row(browser, cx, &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
     visual.simulate_mouse_move(
         row.center() + point(px(2.), px(0.)),

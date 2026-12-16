@@ -1,7 +1,7 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use gpui::{Image, ImageFormat, TestAppContext, VisualTestContext, px, size};
+use gpui::{Image, ImageFormat, TestAppContext, px, size};
 
 use super::a11y_scenes::frames;
 use super::support::{Browser, InWindow, hover};
@@ -67,10 +67,7 @@ fn control_pill_renders_app_icon_and_handles_stop_and_hide(cx: &mut TestAppConte
             .any(|call| matches!(call, HostCall::StopProgramControl))
     );
 
-    hover(
-        &mut VisualTestContext::from_window(browser.handle.into(), cx),
-        stop.center(),
-    );
+    hover(&mut browser.visual(cx), stop.center());
     frames(&browser, cx, 300);
     browser.click(cx, "control-pill-hide");
     assert!(
@@ -101,7 +98,8 @@ fn control_pill_is_only_an_icon_stop_and_hide_whatever_the_caller_name(cx: &mut 
     frames(&browser, cx, 400);
     let wide_shell = browser.drawn(cx, "control-pill-shell");
 
-    VisualTestContext::from_window(browser.handle.into(), cx)
+    browser
+        .visual(cx)
         .simulate_resize(size(px(520.0), px(600.0)));
     frames(&browser, cx, 400);
 
@@ -233,10 +231,7 @@ fn the_hide_button_slides_out_past_stop_while_the_pointer_is_on_the_pill(cx: &mu
     frames(&browser, cx, 400);
     let bounds = |cx: &mut TestAppContext, name| browser.drawn(cx, name);
     let move_to = |cx: &mut TestAppContext, at| {
-        hover(
-            &mut VisualTestContext::from_window(browser.handle.into(), cx),
-            at,
-        );
+        hover(&mut browser.visual(cx), at);
         frames(&browser, cx, 300);
     };
     let stop = bounds(cx, "control-pill-stop");

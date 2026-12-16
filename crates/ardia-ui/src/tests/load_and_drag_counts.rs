@@ -153,7 +153,7 @@ fn press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
     let bounds = browser
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(bounds.center(), Modifiers::none());
     visual.run_until_parked();
 }
@@ -168,7 +168,7 @@ fn a_peek_button_pressed_while_the_card_is_pinched_is_counted(cx: &mut TestAppCo
     browser.settle_peek(cx);
     open_peek(&browser, cx);
     let card = browser.drawn(cx, "peek-card");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     pinch(&mut visual, card.center(), gpui::TouchPhase::Started);
     assert!(browser.view(cx, |view| view.peek_motion.motion().mid_gesture()));
     press(&browser, cx, "peek-close");

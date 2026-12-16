@@ -2,9 +2,7 @@ use std::time::Instant;
 
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{
-    Bounds, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
-};
+use gpui::{Bounds, Pixels, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 
 use super::support::{Browser, float_the_sidebar};
 use super::theme_layout::wear;
@@ -61,7 +59,7 @@ fn layout(browser: &Browser, cx: &mut TestAppContext) -> ChromeLayout {
 
 fn scroll_the_list(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
     let list = browser.drawn(cx, "sidebar-list");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-240.))),

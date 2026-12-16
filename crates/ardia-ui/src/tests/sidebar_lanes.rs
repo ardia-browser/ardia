@@ -61,7 +61,7 @@ fn frames(browser: &Browser, cx: &mut TestAppContext, for_ms: u64) {
         std::thread::sleep(Duration::from_millis(16));
         cx.executor().advance_clock(Duration::from_millis(16));
         browser.update(cx, |_, window, _| window.refresh());
-        VisualTestContext::from_window(browser.handle.into(), cx).run_until_parked();
+        browser.visual(cx).run_until_parked();
     }
 }
 
@@ -141,7 +141,7 @@ fn wait_out_paging(browser: &Browser, cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(16));
         cx.executor().advance_clock(Duration::from_millis(16));
         browser.update(cx, |_, window, _| window.refresh());
-        VisualTestContext::from_window(browser.handle.into(), cx).run_until_parked();
+        browser.visual(cx).run_until_parked();
     }
     frames(browser, cx, 100);
 }
@@ -159,7 +159,7 @@ fn a_split_row_beside_a_pinned_pane_drags_only_its_own_panes(cx: &mut TestAppCon
     browser.settle_rows(cx);
     let from = browser.drawn(cx, split_row(&browser, &a));
     let onto = browser.drawn(cx, row(&d));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_at(&mut visual, from.center());
     let target = onto.center() + point(px(0.), px(8.));
     move_to(&mut visual, target, 2);
@@ -181,7 +181,7 @@ fn shift_clicking_a_selected_row_keeps_the_range(cx: &mut TestAppContext) {
     browser.select_tabs(cx, vec![a, b.clone(), c]);
     browser.redraw(cx);
     let at = browser.drawn(cx, row(&b)).center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::shift());
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::shift());
     visual.run_until_parked();
@@ -207,7 +207,7 @@ fn a_tab_rested_on_a_pinned_split_row_joins_it_pinned(cx: &mut TestAppContext) {
     split(&browser, cx, &[&p, &q]);
     let from = browser.drawn(cx, row(&c));
     let onto = browser.drawn(cx, split_row(&browser, &p));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_at(&mut visual, from.center());
     let target = point(onto.origin.x + onto.size.width * 0.75, onto.center().y);
     rest_on(&mut visual, target);
@@ -235,7 +235,7 @@ fn a_tab_split_onto_a_pinned_row_takes_the_rows_lane(cx: &mut TestAppContext) {
     browser.settle_rows(cx);
     let from = browser.drawn(cx, row(&c));
     let onto = browser.drawn(cx, row(&p));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_at(&mut visual, from.center());
     let target = point(onto.origin.x + onto.size.width * 0.25, onto.center().y);
     rest_on(&mut visual, target);
@@ -268,11 +268,11 @@ fn the_outgoing_profiles_collapsed_group_takes_no_drop(cx: &mut TestAppContext) 
     let header = browser.drawn(cx, "group-header");
     let from = browser.drawn(cx, row(&d));
     let neutral = browser.drawn(cx, row(&e)).center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_at(&mut visual, from.center());
     move_to(&mut visual, neutral, 2);
     page_to(&browser, &work);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.run_until_parked();
     assert!(crate::sidebar::pager::paging(browser.window.as_str()));
     let over = header.center();
@@ -316,7 +316,7 @@ fn a_group_header_drops_its_hover_after_the_list_scrolls_it_away(cx: &mut TestAp
             crate::sidebar::group_list::motion::group_ui(window, cx).innermost(&key)
         })
     };
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(header.center(), None, Modifiers::none());
     visual.run_until_parked();
     assert!(hovered(&mut visual), "the header takes the hover");
@@ -330,7 +330,7 @@ fn a_group_header_drops_its_hover_after_the_list_scrolls_it_away(cx: &mut TestAp
     }
     let moved = browser.bounds(cx, "group-header");
     assert_ne!(moved, Some(header), "the list scrolled");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(
         header.center() + point(px(0.), px(3.)),
         None,
@@ -354,7 +354,7 @@ fn a_selection_dropped_on_a_collapsed_group_moves_in_together(cx: &mut TestAppCo
     browser.settle_rows(cx);
     let header = browser.drawn(cx, "group-header");
     let from = browser.drawn(cx, row(&a));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_at(&mut visual, from.center());
     move_to(&mut visual, header.center(), 3);
     visual.simulate_mouse_up(header.center(), MouseButton::Left, Modifiers::none());
@@ -389,7 +389,7 @@ fn a_drag_that_pages_to_another_profile_aims_without_a_new_move(cx: &mut TestApp
     browser.new_tab(cx, "https://e.test/");
     let (work, _) = work_with_pinned_row(&browser, cx);
     let from = browser.drawn(cx, row(&d));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_at(&mut visual, from.center());
     let resting = from.center() + point(px(0.), px(12.));
     move_to(&mut visual, resting, 1);
@@ -400,7 +400,7 @@ fn a_drag_that_pages_to_another_profile_aims_without_a_new_move(cx: &mut TestApp
         crate::sidebar::drag::with_drag(&window, |s| s.aim.spot.is_some()),
         "the drag aims at the new page under the resting pointer"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(resting, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(
@@ -419,12 +419,12 @@ fn a_tab_dropped_among_another_profiles_pinned_rows_is_pinned_there(cx: &mut Tes
     browser.new_tab(cx, "https://e.test/");
     let (work, pinned) = work_with_pinned_row(&browser, cx);
     let from = browser.drawn(cx, row(&d));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_at(&mut visual, from.center());
     page_to(&browser, &work);
     wait_out_paging(&browser, cx);
     let onto = browser.drawn(cx, row(&pinned));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let target = onto.center() - point(px(0.), px(4.));
     move_to(&mut visual, target, 3);
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
@@ -448,7 +448,7 @@ fn a_full_split_refusal_shows_the_source_row_once_the_ghost_lands(cx: &mut TestA
     split(&browser, cx, &[&a, &b, &c]);
     let from = browser.drawn(cx, row(&d));
     let onto = browser.drawn(cx, split_row(&browser, &a));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_at(&mut visual, from.center());
     let target = point(onto.origin.x + onto.size.width * 0.25, onto.center().y);
     rest_on(&mut visual, target);
@@ -538,13 +538,13 @@ fn a_top_app_held_on_another_profiles_tab_moves_there_without_a_split(cx: &mut T
     browser.redraw(cx);
     wait_out_paging(&browser, cx);
     let tile = browser.drawn(cx, selector("tile", top_app.as_str()));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_at(&mut visual, tile.center());
     page_to(&browser, &work);
     wait_out_paging(&browser, cx);
     let onto = browser.drawn(cx, row(&target));
     let right = point(onto.origin.x + onto.size.width * 0.75, onto.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     rest_on(&mut visual, right);
     let window = browser.window.as_str().to_owned();
     assert!(

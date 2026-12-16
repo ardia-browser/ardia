@@ -971,7 +971,7 @@ fn a_recent_device_tab_opens_through_the_checked_sync_action(cx: &mut TestAppCon
     let tabs_before = browser.state().tabs.len();
     menu(&browser, cx, MenuTarget::SidebarOverflow);
     let bounds = browser.drawn(cx, "menu-synced");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
     browser.click(cx, "menu-synced:D:0");

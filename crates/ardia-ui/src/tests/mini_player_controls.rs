@@ -2,11 +2,9 @@ use std::time::Duration;
 
 use ardia_state::TabId;
 use ardia_state::model::TabPin;
-use gpui::{
-    Bounds, Modifiers, Pixels, Point, ScaledPixels, TestAppContext, VisualTestContext, point, px,
-};
+use gpui::{Bounds, Modifiers, Pixels, Point, ScaledPixels, TestAppContext, point, px};
 
-use super::support::{Browser, InWindow, SteppedClock, leaked};
+use super::support::{Browser, InWindow, SteppedClock, leak};
 use crate::media::mini_player::{ART_HOVER_SCRIM, now_ms, pip_control};
 use crate::media::session::NowPlaying;
 use crate::mock::HostCall;
@@ -51,13 +49,13 @@ fn rest(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn move_to(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
 }
 
 fn open_hover_player(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Bounds<Pixels> {
-    let tile = browser.drawn(cx, leaked(format!("tile:{}", tab.as_str())));
+    let tile = browser.drawn(cx, leak(format!("tile:{}", tab.as_str())));
     move_to(browser, cx, tile.center());
     move_to(browser, cx, tile.center() + point(px(2.), px(0.)));
     let mut waited = 0;
@@ -235,24 +233,20 @@ fn a_video_hover_player_offers_picture_in_picture_and_switches_to_exit(cx: &mut 
     rest(&browser, cx);
     let player = open_hover_player(&browser, cx, &tab);
     let key = key(&browser, &tab);
-    let pip = browser.drawn(cx, leaked(format!("{key}:pip")));
+    let pip = browser.drawn(cx, leak(format!("{key}:pip")));
     assert!(pip.left() >= player.left() && pip.right() <= player.right());
     assert!(pip.top() >= player.top() && pip.bottom() <= player.bottom());
     let (enter, _) = pip_control(false);
-    assert!(
-        browser
-            .bounds(cx, leaked(format!("{key}:{enter}")))
-            .is_some()
-    );
+    assert!(browser.bounds(cx, leak(format!("{key}:{enter}"))).is_some());
     for transport in ["back", "play", "ahead"] {
-        let button = browser.drawn(cx, leaked(format!("{key}:{transport}")));
+        let button = browser.drawn(cx, leak(format!("{key}:{transport}")));
         assert!(
             button.bottom() <= pip.top() + px(1.),
             "{transport} sits clear of the PiP button"
         );
     }
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(pip.center(), Modifiers::none());
     visual.run_until_parked();
     assert!(
@@ -269,16 +263,10 @@ fn a_video_hover_player_offers_picture_in_picture_and_switches_to_exit(cx: &mut 
     let (exit, tip) = pip_control(true);
     assert_eq!(tip, "Exit Picture in Picture");
     assert!(
-        browser
-            .bounds(cx, leaked(format!("{key}:{exit}")))
-            .is_some(),
+        browser.bounds(cx, leak(format!("{key}:{exit}"))).is_some(),
         "an open PiP shows the exit glyph"
     );
-    assert!(
-        browser
-            .bounds(cx, leaked(format!("{key}:{enter}")))
-            .is_none()
-    );
+    assert!(browser.bounds(cx, leak(format!("{key}:{enter}"))).is_none());
 }
 
 #[gpui::test]
@@ -290,13 +278,13 @@ fn an_audio_hover_player_has_no_picture_in_picture_until_one_is_open(cx: &mut Te
     open_hover_player(&browser, cx, &tab);
     let key = key(&browser, &tab);
     assert!(
-        browser.bounds(cx, leaked(format!("{key}:pip"))).is_none(),
+        browser.bounds(cx, leak(format!("{key}:pip"))).is_none(),
         "audio has nothing to show in PiP"
     );
     browser.host.set_media_pip_open(&tab, true);
     tick(&browser, cx, 16);
     assert!(
-        browser.bounds(cx, leaked(format!("{key}:pip"))).is_some(),
+        browser.bounds(cx, leak(format!("{key}:pip"))).is_some(),
         "an open PiP can always be closed"
     );
 }
@@ -343,12 +331,12 @@ fn the_hover_players_speaker_grows_into_a_volume_pill_that_mutes_in_place(cx: &m
         "the pill grows over frames, not in one jump"
     );
     assert!(points(open.size.width) > 120.0);
-    let pip = browser.drawn(cx, leaked(format!("{key}:pip")));
+    let pip = browser.drawn(cx, leak(format!("{key}:pip")));
     assert!(open.right() <= pip.left(), "the pill stops short of PiP");
     let track = browser.drawn(cx, "mini-player-volume-track");
     assert!(points(track.size.width) > 60.0);
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(resting.center(), Modifiers::none());
     visual.run_until_parked();
     assert!(tab_muted(&browser, &tab), "the speaker mutes while open");
@@ -357,7 +345,7 @@ fn the_hover_players_speaker_grows_into_a_volume_pill_that_mutes_in_place(cx: &m
         points(pill(&browser, cx).size.width) > 120.0,
         "and stays open"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(resting.center(), Modifiers::none());
     visual.run_until_parked();
     assert!(!tab_muted(&browser, &tab), "a second press unmutes");
@@ -392,7 +380,7 @@ fn a_press_on_the_open_pills_edge_never_seeks_the_bar_beneath_it(cx: &mut TestAp
     let open = pill(&browser, cx);
     let edge = point(open.right() - px(3.), open.center().y);
     move_to(&browser, cx, edge);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(edge, Modifiers::none());
     visual.run_until_parked();
     assert!(
@@ -423,7 +411,7 @@ fn a_volume_drag_past_the_hover_players_edge_keeps_it_until_release(cx: &mut Tes
     let track = browser.drawn(cx, "mini-player-volume-track");
     let start = point(track.left() + track.size.width * 0.4, track.center().y);
     let outside = point(player.right() + px(80.), track.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(outside, gpui::MouseButton::Left, Modifiers::none());
@@ -449,7 +437,7 @@ fn a_volume_drag_past_the_hover_players_edge_keeps_it_until_release(cx: &mut Tes
         .collect();
     assert_eq!(sent.last(), Some(&1.0), "the drag reached full volume");
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(outside, gpui::MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     let mut waited = 0;
@@ -501,7 +489,7 @@ fn a_session_ending_mid_drag_lets_the_next_leave_dismiss_the_card(cx: &mut TestA
         tick(&browser, cx, 16);
     }
     let track = browser.drawn(cx, "mini-player-volume-track");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(track.center(), gpui::MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert!(mini_held(&browser), "the drag holds the card");
@@ -585,7 +573,7 @@ fn a_focused_slider_dragged_off_the_card_leaves_no_hold_after_the_card_fades(
     }
     let track = browser.drawn(cx, "mini-player-volume-track");
     let outside = point(player.right() + px(80.), track.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(track.center(), gpui::MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(outside, gpui::MouseButton::Left, Modifiers::none());
@@ -615,7 +603,7 @@ fn press_slider(browser: &Browser, cx: &mut TestAppContext, level: f32) -> Bound
     }
     let track = browser.drawn(cx, "mini-player-volume-track");
     let at = point(track.left() + track.size.width * level, track.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     track
@@ -654,7 +642,7 @@ fn turning_into_a_call_releases_the_hover_players_pill(cx: &mut TestAppContext) 
     tick(&browser, cx, 16);
     assert!(
         browser
-            .bounds(cx, leaked(format!("{key}:call-mute")))
+            .bounds(cx, leak(format!("{key}:call-mute")))
             .is_some(),
         "the player switched to call controls"
     );
@@ -678,7 +666,7 @@ fn interrupting_the_card_mid_drag_at_zero_keeps_the_level_to_come_back_to(cx: &m
     open_hover_player(&browser, cx, &tab);
     let track = press_slider(&browser, cx, 0.3);
     let past_left = point(track.left() - px(4.), track.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(past_left, gpui::MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert!(tab_muted(&browser, &tab), "reaching 0 mutes the tab");
@@ -728,7 +716,7 @@ fn a_leave_timer_started_before_the_slider_took_focus_never_dismisses_it(cx: &mu
     let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
     rest(&browser, cx);
     open_hover_player(&browser, cx, &tab);
-    let tile = browser.drawn(cx, leaked(format!("tile:{}", tab.as_str())));
+    let tile = browser.drawn(cx, leak(format!("tile:{}", tab.as_str())));
     browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     move_to(&browser, cx, point(tile.right() + px(2.), tile.center().y));

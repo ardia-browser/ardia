@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ardia_state::{Action, ProfileId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext};
 
 use super::support::Browser;
 use crate::sidebar::motion_clock;
@@ -122,7 +122,7 @@ fn clicking_a_far_profile_dot_fades_through_each_profile_it_passes(cx: &mut Test
     let selector: &'static str = Box::leak(format!("profile-dot:{far}").into_boxed_str());
     let dot = browser.drawn(cx, selector);
     let trace = film(&browser, cx, |browser, cx| {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_click(dot.center(), Modifiers::none());
     });
     motion_clock::run_freely();
@@ -255,7 +255,7 @@ fn the_window_losing_key_mid_switch_keeps_the_profile_cross_fade_running(cx: &mu
         )
     });
     assert_ne!(key_shown, key_target, "the switch is still cross-fading");
-    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser.visual(cx).deactivate_window();
     browser.redraw(cx);
     let (shown, target) = browser.view(cx, |view| {
         (

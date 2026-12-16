@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, point, px};
 
 use super::support::{Browser, peeking};
 
@@ -21,7 +21,7 @@ impl InputRegionPointer {
 
     fn move_to(&mut self, browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
         let window_takes = window_takes(browser, cx, at);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         if window_takes {
             visual.simulate_mouse_move(at, None, Modifiers::none());
             self.on_window = true;

@@ -75,7 +75,7 @@ fn sweep(
     from: Point<Pixels>,
     path: &[Point<Pixels>],
 ) -> Vec<bool> {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift(&mut visual, from);
     let mut seen = Vec::new();
     for at in path {

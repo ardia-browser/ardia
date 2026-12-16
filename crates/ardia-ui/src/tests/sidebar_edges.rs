@@ -48,10 +48,6 @@ impl Side {
         Self(Browser::open(cx))
     }
 
-    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.handle.into(), cx)
-    }
-
     fn tab(&self, cx: &mut TestAppContext, host: &str) -> TabId {
         self.new_tab(cx, &format!("https://{host}.test/"))
     }

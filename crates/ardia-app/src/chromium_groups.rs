@@ -324,8 +324,8 @@ impl AppCoordinator {
             }
             members.push(id.clone());
         }
-        if members.is_empty() {
-            return existing.map_or_else(Vec::new, |g| in_group(&state, &group.members, &g.id));
+        if members.is_empty() && existing.is_none() {
+            return Vec::new();
         }
         let group_id = if let Some(existing) = existing {
             if existing.pinned {
@@ -389,7 +389,11 @@ impl AppCoordinator {
                 });
             }
         }
-        in_group(&self.store().snapshot(), &group.members, &group_id)
+        let tracked = group
+            .members
+            .iter()
+            .chain(old.iter().flat_map(|g| &g.members));
+        in_group(&self.store().snapshot(), tracked, &group_id)
     }
 }
 
@@ -407,12 +411,18 @@ fn engine_lacks_service(problem: &EngineError) -> bool {
     }
 }
 
-fn in_group(state: &BrowserState, named: &[TabId], group: &GroupId) -> Vec<TabId> {
-    named
-        .iter()
-        .filter(|id| state.group_of(id.as_str()).is_some_and(|g| &g.id == group))
-        .cloned()
-        .collect()
+fn in_group<'a>(
+    state: &BrowserState,
+    named: impl Iterator<Item = &'a TabId>,
+    group: &GroupId,
+) -> Vec<TabId> {
+    let mut members = Vec::new();
+    for id in named {
+        if !members.contains(id) && state.group_of(id.as_str()).is_some_and(|g| &g.id == group) {
+            members.push(id.clone());
+        }
+    }
+    members
 }
 
 fn split_named(state: &BrowserState, tab: &TabId, named: &[TabId]) -> bool {

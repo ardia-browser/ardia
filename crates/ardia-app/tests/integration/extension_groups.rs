@@ -351,3 +351,46 @@ fn extension_groups_move_split_panes_only_when_the_strip_names_every_pane() {
     strip(&h, &[(l, None), (r, None)], json!([]));
     assert!(h.state().groups.is_empty());
 }
+
+fn split_pair(h: &Harness) -> (TabId, TabId, i32, i32) {
+    let left = h.open_active("https://left.example/");
+    let right = h.open_active("https://right.example/");
+    h.act(Action::SplitTabs {
+        tabs: vec![left.clone(), right.clone()],
+        orientation: ardia_state::model::Orientation::Horizontal,
+    });
+    let l = session(h, &left);
+    let r = session(h, &right);
+    let token = Some("token");
+    strip(h, &[(l, token), (r, token)], agents());
+    (left, right, l, r)
+}
+
+#[test]
+fn a_pane_the_split_guard_kept_leaves_with_the_group_after_the_split_ends() {
+    let _scope = ControlScope::isolated();
+    let h = Harness::new("kept");
+    let (left, _, l, r) = split_pair(&h);
+    strip(&h, &[(l, None), (r, Some("token"))], agents());
+    assert_eq!(h.state().groups.len(), 1);
+    let split = h.state().split_of(left.as_str()).unwrap().id.clone();
+    h.act(Action::Unsplit { split });
+    strip(&h, &[(l, None), (r, None)], json!([]));
+    assert!(h.state().groups.is_empty());
+}
+
+#[test]
+fn a_split_conflict_still_applies_the_group_title_color_and_collapse() {
+    let _scope = ControlScope::isolated();
+    let h = Harness::new("looks");
+    let (left, _, l, r) = split_pair(&h);
+    let group = h.state().group_of(left.as_str()).unwrap().id.clone();
+    let review = json!([{"id":"token", "title":"Review", "color":"red", "collapsed":false}]);
+    strip(&h, &[(l, None), (r, Some("token"))], review.clone());
+    strip(&h, &[(l, Some("token")), (r, Some("token"))], review);
+    let state = h.state();
+    let mirrored = &state.groups[&group];
+    assert_eq!(mirrored.name, "Review");
+    assert_eq!(mirrored.color, Some(ardia_state::groups::GroupColor::Red));
+    assert!(!mirrored.collapsed);
+}

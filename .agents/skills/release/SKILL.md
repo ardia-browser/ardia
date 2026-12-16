@@ -58,7 +58,7 @@ For each fix:
      it. All of it must pass, as for stable. To test CI's own build instead of a local one, see "Smoke-testing CI's
      build" in step 5.
    - Quick perf gate: commit and push the bump and notes, dispatch a dry run
-     (`gh workflow run release.yml -R ardia-browser/ardia -f version=<version>`, "Smoke-testing CI's build" below), and
+     (`gh workflow run release.yml -R ardia-browser/ardia -f version=<version> -f windows=true -f linux=true`, "Smoke-testing CI's build" below), and
      as soon as its `release-dmg` artifact exists start, with `run_in_background`:
      ```bash
      .claude/skills/release/scripts/nightly-gate.sh <version> <dry-run id>    # about 15 min on mini

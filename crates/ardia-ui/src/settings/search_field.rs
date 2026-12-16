@@ -116,15 +116,15 @@ impl SettingsWindowView {
         }
         div()
             .relative()
-            .child(
+            .child(crate::primitives::glass::glass_surface_on(
                 div()
+                    .id("settings-search-glass")
                     .absolute()
                     .inset_0()
-                    .rounded(px(capsule(field_metrics::TEXT_HEIGHT)))
-                    .glass_surface(
-                        crate::primitives::glass::GlassRole::Command.style(p.glass_panel_tint),
-                    ),
-            )
+                    .rounded(px(capsule(field_metrics::TEXT_HEIGHT))),
+                crate::primitives::glass::GlassRole::Command,
+                p.glass_panel_tint,
+            ))
             .child(field)
             .into_any_element()
     }

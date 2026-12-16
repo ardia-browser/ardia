@@ -57,7 +57,8 @@ pub fn recheck_file(path: &str) {
 }
 
 pub fn file_exists(download: &Download) -> bool {
-    download.state != DownloadState::Finished || known_file(download) != Some(false)
+    download.state != DownloadState::Finished
+        || (!download.path.is_empty() && known_file(download) != Some(false))
 }
 
 pub(super) fn known_file(download: &Download) -> Option<bool> {
@@ -97,9 +98,14 @@ fn settle_probes(found: Vec<(String, bool)>) -> bool {
             let Some(check) = checks.get_mut(&path) else {
                 continue;
             };
-            check.probing = false;
             changed |= check.found.unwrap_or(true) != present;
             check.found = Some(present);
+            if check.stale {
+                check.stale = false;
+                WAITING.with(|waiting| waiting.borrow_mut().push(path));
+            } else {
+                check.probing = false;
+            }
         }
         changed
     })
@@ -129,9 +135,13 @@ fn probe_waiting_files(cx: &mut App) {
     });
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         let found = probe.await;
-        if settle_probes(found) {
-            cx.update(|cx| cx.refresh_windows());
-        }
+        let changed = settle_probes(found);
+        cx.update(|cx| {
+            if changed {
+                cx.refresh_windows();
+            }
+            probe_waiting_files(cx);
+        });
     })
     .detach();
 }

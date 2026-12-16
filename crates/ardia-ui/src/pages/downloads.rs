@@ -1101,6 +1101,12 @@ mod tests {
         );
         assert_eq!(download_status(&gone, file_exists(&gone)), "Deleted");
         assert!(trash_request(&gone).is_none());
+        let mut nowhere = gone;
+        nowhere.path.clear();
+        assert!(
+            !file_exists(&nowhere),
+            "a finished download without a path has no file"
+        );
     }
 
     #[test]

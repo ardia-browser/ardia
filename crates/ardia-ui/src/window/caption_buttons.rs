@@ -16,6 +16,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::scale::px;
 use crate::sidebar::header::window_menu;
 use crate::window::chrome::Chrome;
+use crate::window::place_at::PlaceAt;
 
 pub const BUTTON: f32 = 16.0;
 pub const PITCH: f32 = 18.0;
@@ -773,11 +774,7 @@ pub fn inked_caption_button(
             .child(
                 div()
                     .id("caption-close-glyph-lit")
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .centred_overlay()
                     .opacity(0.0)
                     .group_hover(group, |style| style.opacity(1.0))
                     .group_active(group, |style| style.opacity(1.0))
@@ -1115,11 +1112,7 @@ pub fn corner_captions(
         let radius = rect.h / 2.0;
         div()
             .debug_selector(|| "caption-corner-plate".into())
-            .absolute()
-            .left(px(rect.x))
-            .top(px(rect.y))
-            .w(px(rect.w))
-            .h(px(rect.h))
+            .place_at(rect)
             .rounded(px(radius))
             .bg(c.p.card)
             .occlude()

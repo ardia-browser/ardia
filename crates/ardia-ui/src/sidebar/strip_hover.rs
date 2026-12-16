@@ -528,14 +528,19 @@ mod tests {
         s.anchors.insert(tab(id), bounds());
     }
 
+    fn waits(s: &mut StripHover, id: &str) -> u64 {
+        let Next::ShowAfter(ticket) = s.entered(&tab(id), true) else {
+            panic!("waits")
+        };
+        ticket
+    }
+
     #[test]
     fn a_card_waits_for_its_ticket_and_switches_at_once_when_one_is_shown() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
         ready(&mut s, "b");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         let generation = s.shown.as_ref().unwrap().generation;
         assert!(s.left(&tab("a")).is_some());
@@ -552,9 +557,7 @@ mod tests {
     fn a_stale_ticket_or_a_drag_never_shows_a_card() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(!s.show(Some(ticket), true));
         let _ = s.left(&tab("a"));
         assert!(!s.show(Some(ticket), false));
@@ -565,9 +568,7 @@ mod tests {
     fn pressing_a_chip_hides_its_card_until_the_pointer_leaves_it() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         s.pressed(&tab("a"));
         assert!(s.shown.is_none());
@@ -581,9 +582,7 @@ mod tests {
     fn leaving_hides_after_the_leave_delay_unless_the_pointer_comes_back() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         let leave = s.left(&tab("a")).unwrap();
         assert_eq!(s.entered(&tab("a"), true), Next::ShowNow);
@@ -598,9 +597,7 @@ mod tests {
     fn the_setting_off_hides_the_card() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         assert_eq!(s.entered(&tab("a"), false), Next::Nothing);
         assert!(s.shown.is_none());
@@ -610,9 +607,7 @@ mod tests {
     fn a_switch_to_an_unplaced_chip_shows_once_it_is_placed() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         let _ = s.left(&tab("a"));
         assert_eq!(s.entered(&tab("b"), true), Next::ShowNow);
@@ -625,9 +620,7 @@ mod tests {
         let key = "strip-interrupt-pressed";
         with(key, |s| {
             ready(s, "a");
-            let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-                panic!("waits")
-            };
+            let ticket = waits(s, "a");
             assert!(s.show(Some(ticket), false));
             s.pressed(&tab("a"));
         });

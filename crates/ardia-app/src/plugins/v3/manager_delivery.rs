@@ -152,7 +152,7 @@ impl Manager {
         updated
     }
 
-    fn update_official_with_cancel(
+    pub(super) fn update_official_with_cancel(
         self: &Arc<Self>,
         name: &str,
         transport: &dyn Download,

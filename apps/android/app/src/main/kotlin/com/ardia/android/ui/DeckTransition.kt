@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.parseTone
 import com.ardia.android.theme.LocalBarLook
-import com.ardia.browser.Page
 import com.ardia.browser.PageState
 import com.ardia.design.Corners
 import com.ardia.mobile.Tab
@@ -293,58 +292,28 @@ fun DeckFlyingCard(
 }
 
 @Composable
-fun DeckTransitionBar(
-    browser: Browser,
-    transition: ActiveDeckTransition,
-    progress: Float,
-    page: Page?,
-    incognito: Boolean,
-) {
+fun DeckTransitionPageBar(browser: Browser, tab: Tab, modifier: Modifier) {
     val snapshot by browser.snapshot.collectAsState()
-    val tab = transition.tab
+    val page by browser.shownPage.collectAsState()
     val matchingPage = page?.takeIf { it.id == tab.id }
     val state = matchingPage?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val line = if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate }
     val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
-    val p = progress.coerceIn(0f, 1f)
-    Box(Modifier.fillMaxSize()) {
-        BarPlace {
-            Box {
-                if (p < 0.999f) {
-                    MaterialTheme(colorScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme) {
-                        PageBar(
-                            model = model,
-                            recentTabs = emptyList(),
-                            onTabs = browser::showDeck,
-                            onPickTab = {},
-                            onNewTab = {},
-                            onCloseTab = {},
-                            onAddress = {},
-                            onMenu = {},
-                            onBack = {},
-                            onForward = {},
-                            onStep = {},
-                            onSwipeUp = browser::showDeck,
-                        )
-                    }
-                }
-                if (p > 0.001f) {
-                    DeckBar(
-                        incognito = incognito,
-                        query = "",
-                        onQuery = {},
-                        privateCount = snapshot.privates.size,
-                        canReopen = snapshot.canReopen,
-                        onIncognito = {},
-                        onCloseIncognito = {},
-                        onNewTab = {},
-                        onNewIncognitoTab = {},
-                        onReopen = {},
-                        onCloseAll = {},
-                        modifier = Modifier.graphicsLayer { alpha = p },
-                    )
-                }
-            }
-        }
+    MaterialTheme(colorScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme) {
+        PageBar(
+            model = model,
+            recentTabs = emptyList(),
+            onTabs = browser::showDeck,
+            onPickTab = browser::showTab,
+            onNewTab = browser::newTab,
+            onCloseTab = { browser.closeTab(tab.id) },
+            onAddress = browser::editAddress,
+            onMenu = browser::openPageMenu,
+            onBack = { matchingPage?.goBack() },
+            onForward = { matchingPage?.goForward() },
+            onStep = browser::step,
+            onSwipeUp = browser::showDeck,
+            modifier = modifier,
+        )
     }
 }

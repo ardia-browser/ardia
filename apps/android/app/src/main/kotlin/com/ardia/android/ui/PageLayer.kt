@@ -43,6 +43,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
@@ -161,7 +162,7 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
             if (preview?.phase == DeckTransitionPhase.SettlingTab) {
                 TabSwipeCard(
                     browser, preview.tab, pictureRevision,
-                    modifier = Modifier.graphicsLayer { alpha = deckTransition.currentOverlayAlpha() },
+                    modifier = Modifier.blockPreviewTouches().graphicsLayer { alpha = deckTransition.currentOverlayAlpha() },
                 )
             }
             if (activeDrag) {
@@ -174,7 +175,7 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
             }
         }
         if (settling != null) {
-            TabSwipeCard(browser, settling, pictureRevision)
+            TabSwipeCard(browser, settling, pictureRevision, modifier = Modifier.blockPreviewTouches())
         } else if (activeDrag) {
             if (left != null && dragSide == -1) {
                 TabSwipeCard(
@@ -206,6 +207,12 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
             }
         }
         BrowsingBar(browser, page, miniPlayer, pager)
+    }
+}
+
+private fun Modifier.blockPreviewTouches() = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent().changes.forEach { it.consume() }
     }
 }
 

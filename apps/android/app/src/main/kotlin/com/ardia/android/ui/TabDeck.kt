@@ -72,6 +72,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -235,6 +236,7 @@ data class TabGridGeometry(val columns: Int, val columnWidth: Float, val faceHei
 fun TabDeck(
     browser: Browser,
     exiting: Boolean,
+    overlayVisible: Boolean,
     transition: DeckTransitionController,
     onOpenTab: (Tab, DeckRect, Float, Float) -> Unit,
 ) {
@@ -255,6 +257,7 @@ fun TabDeck(
     }
     val allGroups by browser.store.groups.collectAsState()
     var naming by remember { mutableStateOf<GroupNaming?>(null) }
+    val backEnabled = !exiting && !overlayVisible && naming == null
     val ordered = remember(all, grid) { if (grid) all.sortedBy { it.position } else all }
     val groups = remember(ordered, allGroups) { TabGroupLayout.scoped(allGroups, ordered.map { it.id }) }
     val slots = remember(ordered, groups, query) { TabGroupLayout.deck(ordered, groups, query) }
@@ -302,6 +305,7 @@ fun TabDeck(
                     selectedId = selectedId,
                     hiddenTabId = hiddenTabId,
                     exiting = exiting,
+                    backEnabled = backEnabled,
                     transition = transition,
                     onOpenTab = onOpenTab,
                     pictureRevision = pictureRevision,
@@ -313,14 +317,35 @@ fun TabDeck(
                     onNewGroup = onNewGroup,
                 )
             } else {
-                DeckCards(browser, tabs, geometry, selectedId, hiddenTabId, exiting, onOpenTab, pictureRevision, groups, groupNames, onNewGroup)
+                DeckCards(browser, tabs, geometry, selectedId, hiddenTabId, exiting, backEnabled, onOpenTab, pictureRevision, groups, groupNames, onNewGroup)
             }
         }
         Box(Modifier.graphicsLayer { alpha = chromeAlpha }) {
             DeckTopBar(browser, incognito, groups, ordered.map { it.id }) { group -> naming = GroupNaming.Rename(group.id, group.name) }
         }
-        val deckBarAlpha = if (activeTransition != null) 0f else 1f
-        BarPlace(modifier = Modifier.graphicsLayer { alpha = deckBarAlpha }) {
+        val flying = activeTransition?.takeUnless { it.phase == DeckTransitionPhase.SettlingTab }
+        if (flying != null) {
+            DeckFlyingCard(
+                browser = browser,
+                transition = flying,
+                progress = transitionProgress,
+                statusBarHeightPx = WindowInsets.statusBars.getTop(density).toFloat(),
+                pictureRevision = pictureRevision,
+            )
+        }
+        val deckBarAlpha = if (flying == null) 1f else transitionProgress.coerceIn(0f, 1f)
+        BarPlace {
+            if (flying != null) {
+                DeckTransitionPageBar(
+                    browser = browser,
+                    tab = flying.tab,
+                    modifier = if (exiting) {
+                        Modifier.zIndex(1f).graphicsLayer { alpha = 1f - deckBarAlpha }
+                    } else {
+                        Modifier.clearAndSetSemantics {}
+                    },
+                )
+            }
             DeckBar(
                 incognito = incognito,
                 query = query,
@@ -333,6 +358,7 @@ fun TabDeck(
                 onNewIncognitoTab = browser::newIncognitoTab,
                 onReopen = browser::reopenLastClosed,
                 onCloseAll = browser::closeAll,
+                modifier = if (exiting) Modifier.clearAndSetSemantics {} else Modifier.graphicsLayer { alpha = deckBarAlpha },
             )
         }
     }
@@ -347,6 +373,7 @@ private fun DeckCards(
     selectedId: String?,
     hiddenTabId: String?,
     exiting: Boolean,
+    backEnabled: Boolean,
     onOpenTab: (Tab, DeckRect, Float, Float) -> Unit,
     pictureRevision: Long,
     groups: List<TabGroup>,
@@ -360,7 +387,7 @@ private fun DeckCards(
     val last = (count - 1).coerceAtLeast(0).toFloat()
     val scroll = remember { Animatable(tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 }?.toFloat() ?: last) }
     val lifts = remember { mutableMapOf<String, State<Float>>() }
-    BackHandler(enabled = !exiting) {
+    BackHandler(enabled = backEnabled) {
         browser.back { tab ->
             val index = tabs.indexOfFirst { it.id == tab.id }
             val frame = g.backFrame(index, count, scroll.value, lifts[tab.id])
@@ -460,6 +487,7 @@ private fun TabGrid(
     selectedId: String?,
     hiddenTabId: String?,
     exiting: Boolean,
+    backEnabled: Boolean,
     transition: DeckTransitionController,
     onOpenTab: (Tab, DeckRect, Float, Float) -> Unit,
     pictureRevision: Long,
@@ -476,7 +504,7 @@ private fun TabGrid(
     val focus = tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: tabs.lastIndex
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = g.rowStart(focus))
     var selectedFrame by remember(selectedId, g) { mutableStateOf<DeckRect?>(null) }
-    BackHandler(enabled = !exiting) {
+    BackHandler(enabled = backEnabled) {
         browser.back { tab ->
             val frame = selectedFrame
             val visible = state.layoutInfo.visibleItemsInfo.any { it.key == tab.id }

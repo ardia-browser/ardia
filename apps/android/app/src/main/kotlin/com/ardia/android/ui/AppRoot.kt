@@ -120,7 +120,6 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val surface by browser.surface.collectAsState()
     val incognito by browser.incognito.collectAsState()
     val selected by browser.selectedTab.collectAsState()
-    val pictureRevision by browser.pictures.revision.collectAsState()
     var previousSurface by remember(browser) { mutableStateOf(surface) }
     val deckTransition = rememberDeckTransitionController()
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
@@ -165,7 +164,8 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         val browsing = surface == Surface.Browsing
         val readingCovers = research != null || (browsing && page != null && (reader?.pageId == page?.id || summary?.pageId == page?.id))
         val pageCovers = browsing && (pageMenu || fullscreen != null || request != null || peek != null)
-        val miniPlayer = rememberMiniPlayer(browser, covered || search != null || linkMenu != null || readingCovers || pageCovers)
+        val overlayVisible = covered || search != null || linkMenu != null || readingCovers || pageCovers
+        val miniPlayer = rememberMiniPlayer(browser, overlayVisible)
         val activeDeck = deckTransition.active
         val deckProgress = deckTransition.currentProgress()
         val pageUnderStatus = when (activeDeck?.phase) {
@@ -249,6 +249,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                     TabDeck(
                         browser = browser,
                         exiting = surface == Surface.Browsing,
+                        overlayVisible = overlayVisible,
                         transition = deckTransition,
                         onOpenTab = openTabFromDeck,
                     )
@@ -259,23 +260,6 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                     exit = fadeOut(tween(100, easing = EmphasizedAccelerate)),
                 ) {
                     StartScreen(browser, searchProgress.asState())
-                }
-                if (activeTransition != null && !deckTransition.isSettlingTab) {
-                    val transitionProgress = deckTransition.currentProgress()
-                    DeckFlyingCard(
-                        browser = browser,
-                        transition = activeTransition,
-                        progress = transitionProgress,
-                        statusBarHeightPx = statusBarPx,
-                        pictureRevision = pictureRevision,
-                    )
-                    DeckTransitionBar(
-                        browser = browser,
-                        transition = activeTransition,
-                        progress = transitionProgress,
-                        page = page,
-                        incognito = incognito,
-                    )
                 }
             }
             MiniPlayerHost(browser, miniPlayer, surface)

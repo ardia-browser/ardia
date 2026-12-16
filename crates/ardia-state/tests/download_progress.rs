@@ -520,6 +520,22 @@ fn a_shutdown_without_unsaved_progress_leaves_download_history_alone() {
     assert_eq!(store.download_history_writes(), saved);
 }
 
+#[test]
+fn a_close_while_saves_are_held_reports_held_back_progress_as_unsaved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = fresh_store(dir.path(), 20);
+    store.dispatch(tick(0)).unwrap();
+    assert!(store.flush(Duration::from_secs(10)));
+    let started = store.download_history_writes();
+    store.hold_saves();
+    store.dispatch(tick(1)).unwrap();
+    let settled = store.save_and_close_by(Instant::now() + Duration::from_secs(10));
+    assert!(settled.finished);
+    assert!(!settled.succeeded, "the held-back tick was never written");
+    assert!(store.has_unsaved_changes());
+    assert_eq!(store.download_history_writes(), started);
+}
+
 fn persists(state: &BrowserState, download: Download) -> (bool, bool) {
     let ids = IdGen::with_launch("persists");
     let (_, out) = state
@@ -680,9 +696,10 @@ fn a_batch_saves_download_history_when_any_part_needs_it() {
 #[test]
 fn merged_changes_save_download_history_when_either_side_does() {
     use ardia_state::ChangeSet;
+    use ardia_state::actions::DownloadChange;
     let progress = ChangeSet {
         topics: Topics::DOWNLOADS,
-        downloads_progress_only: true,
+        download_change: DownloadChange::ProgressOnly,
         ..ChangeSet::default()
     };
     let saved = ChangeSet {

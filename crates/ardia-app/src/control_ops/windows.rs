@@ -109,19 +109,19 @@ fn create(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, 
     let state = c.store().snapshot();
     let profile = profile_arg(&state, params.get("profile"))?;
     let container = container_arg(&state, &profile, params.get("container"))?;
-    let url = openable(params.get("url"))?;
+    let mut url = openable(params.get("url"))?;
     let action = match container {
         Some(container) => Action::OpenInContainer {
             profile,
             container: Some(container),
             window: None,
-            url,
+            url: None,
             new_window: true,
         },
         None => Action::OpenWindow {
             kind: WindowKind::Main,
             profile: Some(profile),
-            url,
+            url: url.take(),
             frame: None,
         },
     };
@@ -136,6 +136,15 @@ fn create(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, 
         ardia_telemetry::counts::count(CONTAINER_WINDOWS_OPENED);
     }
     let id = id.unwrap_or_else(|| WindowId::new(""));
+    if let Some((input, tab)) = url.zip(outcome.tab) {
+        c.dispatch_action(Action::Navigate { tab, input })
+            .map_err(failed)?;
+    }
+    apply_layout(c, &id, params)?;
+    Ok(window_row(&c.store().snapshot(), id.as_str()))
+}
+
+fn apply_layout(c: &AppCoordinator, id: &WindowId, params: &Value) -> Result<(), ControlError> {
     if let Some(layout) = params.get("layout").and_then(Value::as_str)
         && layout_word(c.store().snapshot().tab_layout(id.as_str())) != layout
     {
@@ -145,7 +154,7 @@ fn create(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, 
         })
         .map_err(failed)?;
     }
-    Ok(window_row(&c.store().snapshot(), id.as_str()))
+    Ok(())
 }
 
 fn focus(c: &AppCoordinator, _connection: u64, params: &Value) -> Result<Value, ControlError> {

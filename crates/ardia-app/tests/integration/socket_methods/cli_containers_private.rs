@@ -264,3 +264,159 @@ fn a_private_window_belongs_to_the_connection_that_opened_it() {
     assert_eq!(closed.1["result"]["ok"], true, "{:?}", closed.1);
     assert!(!private_windows(&r).contains(&closed.0));
 }
+
+struct Owner {
+    ask: std::sync::mpsc::Sender<(String, Value)>,
+    replies: std::sync::mpsc::Receiver<Value>,
+    client: std::thread::JoinHandle<()>,
+}
+
+impl Owner {
+    fn connect(r: &Running) -> Self {
+        let path = r.path.clone();
+        let (ask, asked) = std::sync::mpsc::channel::<(String, Value)>();
+        let (reply, replies) = std::sync::mpsc::channel();
+        let client = std::thread::spawn(move || {
+            let mut client = Client::connect(&path);
+            while let Ok((method, params)) = asked.recv() {
+                let _ = reply.send(client.call(&method, params));
+            }
+        });
+        Owner {
+            ask,
+            replies,
+            client,
+        }
+    }
+
+    fn send(&self, method: &str, params: Value) {
+        self.ask.send((method.to_owned(), params)).unwrap();
+    }
+
+    fn reply(&self, r: &Running) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            pump(&r.app);
+            r.app.poll_parked();
+            if let Ok(answer) = self.replies.try_recv() {
+                return answer;
+            }
+            assert!(Instant::now() < deadline, "no reply");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn call(&self, r: &Running, method: &str, params: Value) -> Value {
+        self.send(method, params);
+        self.reply(r)
+    }
+
+    fn leave(self) {
+        drop(self.ask);
+        self.client.join().unwrap();
+    }
+}
+
+fn page_that_asks_before_leaving(r: &Running, window: &str) -> ardia_engine::EngineTabId {
+    let tab = r
+        .app
+        .store()
+        .snapshot()
+        .window(window)
+        .and_then(|w| w.tab_ids.first().cloned())
+        .expect("a tab");
+    let page = r.app.engine_tab(&tab).expect("a page");
+    r.engine.set_asks_before_leaving(page, true).unwrap();
+    page
+}
+
+fn answer_when_asked(r: &Running, page: ardia_engine::EngineTabId, leave: bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !r.engine.answer_leave_prompt(page, leave) {
+        assert!(Instant::now() < deadline, "the page was never asked");
+        pump(&r.app);
+        r.app.poll_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_private_window_opens_with_the_layout_asked_for() {
+    let r = running();
+    allow_private_windows(&r);
+    let owner = Owner::connect(&r);
+    let opened = owner.call(
+        &r,
+        "windows.create",
+        json!({ "private": true, "layout": "top" }),
+    );
+    let id = opened["result"]["id"]
+        .as_str()
+        .expect("a window")
+        .to_owned();
+    assert_eq!(
+        r.app.store().snapshot().tab_layout(&id),
+        ardia_state::model::TabLayout::Top
+    );
+    owner.leave();
+}
+
+#[test]
+fn a_close_the_page_turns_down_keeps_the_private_window_its_owner_s() {
+    let r = running();
+    allow_private_windows(&r);
+    let owner = Owner::connect(&r);
+    let opened = owner.call(
+        &r,
+        "windows.create",
+        json!({ "private": true, "url": "https://private.example" }),
+    );
+    let id = opened["result"]["id"]
+        .as_str()
+        .expect("a window")
+        .to_owned();
+    let page = page_that_asks_before_leaving(&r, &id);
+    owner.send("windows.close", json!({ "window": id }));
+    answer_when_asked(&r, page, false);
+    let kept = owner.reply(&r);
+    assert_eq!(kept["error"]["code"], "refused", "{kept}");
+    assert!(private_windows(&r).contains(&id));
+    owner.send("windows.close", json!({ "window": id }));
+    answer_when_asked(&r, page, true);
+    let closed = owner.reply(&r);
+    assert_eq!(closed["result"]["ok"], true, "{closed}");
+    assert!(!private_windows(&r).contains(&id));
+    owner.leave();
+}
+
+#[test]
+fn a_private_window_closes_when_its_owner_leaves_even_if_its_page_would_ask() {
+    let r = running();
+    allow_private_windows(&r);
+    let owner = Owner::connect(&r);
+    let opened = owner.call(
+        &r,
+        "windows.create",
+        json!({ "private": true, "url": "https://private.example" }),
+    );
+    let id = opened["result"]["id"]
+        .as_str()
+        .expect("a window")
+        .to_owned();
+    let page = page_that_asks_before_leaving(&r, &id);
+    owner.leave();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while private_windows(&r).contains(&id) && Instant::now() < deadline {
+        pump(&r.app);
+        r.app.poll_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !private_windows(&r).contains(&id),
+        "the private window outlived its owner behind a leave prompt"
+    );
+    assert!(
+        !r.engine.answer_leave_prompt(page, false),
+        "nobody was asked"
+    );
+}

@@ -166,6 +166,16 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
                 },
         ) {
             PageLayer(browser, page)
+            if (deckPick != null && snapshot.selectedId == deckPick.id) {
+                val cover = remember(deckPick) { Animatable(1f) }
+                LaunchedEffect(deckPick) {
+                    awaitWebViewDrawn(browser.shownPage, deckPick.id)
+                    cover.animateTo(0f, tween(if (reduceMotion) 0 else 100))
+                }
+                if (cover.value > 0f) {
+                    TabSwipeCard(browser, deckPick, pictureRevision, Modifier.graphicsLayer { alpha = cover.value })
+                }
+            }
             if (activeDrag) {
                 Box(
                     Modifier.fillMaxSize().drawBehind {
@@ -205,18 +215,6 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
                         alpha = if (pose.alpha > 0.005f) pose.alpha else 0f
                     },
                 )
-            }
-        }
-        if (deckPick != null && snapshot.selectedId == deckPick.id) {
-            val cover = remember(deckPick) { Animatable(1f) }
-            LaunchedEffect(deckPick, page) {
-                if (page?.id == deckPick.id) {
-                    awaitWebViewDrawn(page)
-                    cover.animateTo(0f, tween(if (reduceMotion) 0 else 100))
-                }
-            }
-            if (cover.value > 0f) {
-                TabSwipeCard(browser, deckPick, pictureRevision, Modifier.graphicsLayer { alpha = cover.value })
             }
         }
         BrowsingBar(browser, page, miniPlayer, pager)

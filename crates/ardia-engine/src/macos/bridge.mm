@@ -1639,7 +1639,6 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
                     frame:(NSString *)frameId
                      main:(BOOL)main
                    origin:(NSString *)origin {
-  if ([kind isEqualToString:@"nowPlaying"]) ardia_pip::NoteMediaFrame(tab, frameId ?: @"", main);
   Emit(@{
     @"event" : @"pageMessage",
     @"tab" : @(TabIdent(tab)),

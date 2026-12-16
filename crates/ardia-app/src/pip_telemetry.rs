@@ -54,17 +54,6 @@ fn flag(payload: &Value, field: &str) -> bool {
 pub fn activity_fields(name: &str, payload: &Value) -> Vec<&'static str> {
     let mut fields = Vec::new();
     match name {
-        "pictureInPictureSkip" => {
-            let seconds = payload
-                .get("seconds")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            if seconds < 0.0 {
-                fields.push("pip_click_skips_back");
-            } else if seconds > 0.0 {
-                fields.push("pip_click_skips_ahead");
-            }
-        }
         "pictureInPictureResized" => {
             fields.push("pip_resizes");
             if flag(payload, "inside") && !flag(payload, "cursorShown") {
@@ -210,10 +199,6 @@ mod tests {
 
     #[test]
     fn native_pip_reports_map_to_the_old_field_names() {
-        assert_eq!(
-            activity_fields("pictureInPictureSkip", &json!({"seconds": -10})),
-            ["pip_click_skips_back"]
-        );
         assert_eq!(
             activity_fields(
                 "pictureInPictureResized",

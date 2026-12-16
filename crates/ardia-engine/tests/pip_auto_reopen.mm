@@ -365,22 +365,21 @@ static void VideoControlsDuringHide() {
   controller.view = source;
   [source setInPictureInPicture:YES];
   TakeCalls();
-  Expect([controller skipBy:10 at:NSZeroPoint clickCount:1] && [TakeCalls() isEqual:@[@"media"]], "a live video accepts skip");
+  Expect(controller.acceptsInput, "a live video accepts input");
   NSEvent *press = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(20, 90) modifierFlags:0
                                    timestamp:1 windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
   [controller dragBegan:press];
   window.ignoresMouseEvents = YES;
   [NSNotificationCenter.defaultCenter postNotificationName:@"ArdiaPictureInPictureWillHide" object:window];
-  Expect(![controller skipBy:10 at:NSZeroPoint clickCount:1], "the native skip is blocked before the host receives the exit");
+  Expect(!controller.acceptsInput, "native input is blocked before the host receives the exit");
   Expect(![ArdiaPiPZoom zooms:window], "the fading window cannot start a resize");
   [source setInPictureInPicture:NO];
   window.ignoresMouseEvents = NO;
-  Expect(![controller skipBy:-10 at:NSZeroPoint clickCount:1] && !TakeCalls().count, "a visible window without a session cannot seek");
+  Expect(!controller.acceptsInput, "a visible window without a session takes no input");
   [source setInPictureInPicture:YES];
-  Expect(![controller skipDraggedBy:-10 at:NSZeroPoint clickCount:1] && !TakeCalls().count, "a held native press cannot skip the replacement video");
   [controller dragBegan:press];
-  Expect([controller skipDraggedBy:-10 at:NSZeroPoint clickCount:1] && [TakeCalls() isEqual:@[@"media"]] && [ArdiaPiPZoom zooms:window],
-         "reopening the same window restores skip and resize");
+  Expect(controller.acceptsInput && [ArdiaPiPZoom zooms:window], "reopening the same window restores input and resize");
+  TakeCalls();
   [controller detach];
   [gShownWindows removeObject:host];
   [gShownWindows removeObject:window];

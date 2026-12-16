@@ -132,7 +132,6 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   BOOL _hiddenWithAutoOn;
   NSUInteger _sightTurn;
   NSUInteger _mountTurn;
-  NSMutableOrderedSet<NSString *> *_mediaFrames;
   ardia_auto_pip::Hold _hold;
 }
 
@@ -147,7 +146,6 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   source = [[ACPiPSource alloc] init];
   source.tab = tab;
   source->_seenByUser = NO;
-  source->_mediaFrames = [NSMutableOrderedSet orderedSet];
   objc_setAssociatedObject(tab, kSourceKey, source, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [LiveSources() addObject:source];
   return source;
@@ -173,23 +171,6 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 
 - (void)exitPictureInPicture {
   [self.tab exitPictureInPicture];
-}
-
-- (void)noteMediaFrame:(NSString *)frame main:(BOOL)main {
-  if (main || !frame.length) return;
-  [_mediaFrames addObject:frame];
-  while (_mediaFrames.count > 16) [_mediaFrames removeObjectAtIndex:0];
-}
-
-- (void)seekPictureInPictureBy:(double)seconds {
-  ArdiaCoreTab *tab = self.tab;
-  if (!tab) return;
-  NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"action" : @"seekPictureInPictureBy", @"seconds" : @(seconds)} options:0 error:nil];
-  NSString *json = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-  if (!json) return;
-  [tab callPage:@"media" json:json];
-  for (NSString *frame in _mediaFrames.array)
-    if ([tab hasLiveFrame:frame]) [tab callFrame:frame kind:@"media" json:json];
 }
 
 - (void)setHostShown:(BOOL)shown {
@@ -377,10 +358,6 @@ void NoteAutoPictureInPicture(BOOL enabled) { gAutoPictureInPicture = enabled; }
 void NoteHostShown(ArdiaCoreTab *tab, BOOL shown) {
   if (!tab) return;
   [[ACPiPSource forTab:tab] setHostShown:shown];
-}
-
-void NoteMediaFrame(ArdiaCoreTab *tab, NSString *frame, BOOL main) {
-  [[ACPiPSource existingForTab:tab] noteMediaFrame:frame main:main];
 }
 
 void TabChangedPictureInPicture(ArdiaCoreTab *tab, NSDictionary *state) {

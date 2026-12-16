@@ -145,6 +145,14 @@ struct Settle {
     start: Instant,
 }
 
+impl Settle {
+    fn at(&self, now: Instant) -> (f32, bool) {
+        let elapsed = now.saturating_duration_since(self.start).as_secs_f32();
+        let (x, v) = critically_damped(self.from, self.to, self.velocity, elapsed);
+        (x, (x - self.to).abs() < REST && v.abs() < 0.01)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Gesture {
     start: f32,
@@ -196,9 +204,8 @@ impl SwipePager {
 
     pub fn position(&mut self, now: Instant) -> f32 {
         if let Some(settle) = self.settle {
-            let elapsed = now.saturating_duration_since(settle.start).as_secs_f32();
-            let (x, v) = critically_damped(settle.from, settle.to, settle.velocity, elapsed);
-            if (x - settle.to).abs() < REST && v.abs() < 0.01 {
+            let (x, rested) = settle.at(now);
+            if rested {
                 self.position = settle.to;
                 self.settle = None;
             } else {
@@ -234,6 +241,10 @@ impl SwipePager {
 
     pub fn moving(&self) -> bool {
         self.settle.is_some() || self.holding || self.decided()
+    }
+
+    pub fn moving_at(&self, now: Instant) -> bool {
+        self.holding || self.decided() || self.settle.is_some_and(|settle| !settle.at(now).1)
     }
 
     pub fn decided(&self) -> bool {
@@ -619,6 +630,29 @@ mod tests {
         pager.shift(-200.0);
         assert!((pager.position(later) - (before - 200.0)).abs() < 1e-3);
         assert_eq!(pager.settling_to(), Some(100.0));
+    }
+
+    #[test]
+    fn a_settle_that_ran_out_is_not_moving_before_anything_reads_the_position() {
+        let start = Instant::now();
+        let mut pager = SwipePager::new(TRACKING_SCALE, 0.0);
+        pager.settle_to(1.0, 0.0, start);
+        assert!(pager.moving_at(start + Duration::from_millis(60)));
+        let after = start + Duration::from_secs(2);
+        assert!(!pager.moving_at(after));
+        assert!(pager.moving());
+        assert_eq!(pager.position(after), 1.0);
+        assert!(!pager.moving());
+    }
+
+    #[test]
+    fn a_tracked_swipe_is_moving_however_late_it_is_asked() {
+        let start = Instant::now();
+        let mut pager = SwipePager::new(1.0, 0.0);
+        pager.begin(-500.0, 500.0, start, None);
+        pager.step(-10.0, 0.0, 1.0, start, None);
+        assert!(pager.decided());
+        assert!(pager.moving_at(start + Duration::from_secs(60)));
     }
 
     #[test]

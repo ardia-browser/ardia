@@ -105,6 +105,10 @@ impl Pager {
         self.swipe.moving()
     }
 
+    pub fn moving_at(&self, now: Instant) -> bool {
+        self.swipe.moving_at(now)
+    }
+
     pub fn tracking(&self) -> bool {
         self.swipe.decided()
     }
@@ -296,6 +300,11 @@ pub fn paging(window: &str) -> bool {
     PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::moving))
 }
 
+pub fn any_paging() -> bool {
+    let now = crate::sidebar::motion_clock::now();
+    PAGERS.with(|pagers| pagers.borrow().values().any(|pager| pager.moving_at(now)))
+}
+
 pub fn active(window: &str) -> bool {
     PAGERS.with(|pagers| {
         pagers
@@ -318,6 +327,22 @@ pub fn pager_position(window: &str, now: Instant) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sidebar::motion_clock;
+
+    struct ByHand;
+
+    impl ByHand {
+        fn start() -> ByHand {
+            motion_clock::step_by_hand();
+            ByHand
+        }
+    }
+
+    impl Drop for ByHand {
+        fn drop(&mut self) {
+            motion_clock::run_freely();
+        }
+    }
 
     #[test]
     fn a_switch_back_before_the_next_render_settles_on_the_page_it_came_from() {
@@ -330,6 +355,58 @@ mod tests {
         let late = start + Duration::from_secs(1);
         assert_eq!(pager.position(late), 0.0);
         assert_eq!(pager.sync(&first, Some(0), late), 0.0);
+    }
+
+    #[test]
+    fn any_paging_is_true_while_a_window_slides_and_false_once_it_rests() {
+        let now = motion_clock::now();
+        let (first, second) = (ProfileId::new("a"), ProfileId::new("b"));
+        assert!(!any_paging());
+        with_pager("any-paging", |pager| {
+            pager.sync(&first, Some(0), now);
+            pager.follow(&second, 1, now, true);
+        });
+        assert!(any_paging());
+        with_pager("any-paging", |pager| {
+            pager.position(now + Duration::from_secs(1))
+        });
+        assert!(!any_paging());
+    }
+
+    #[test]
+    fn any_paging_is_false_for_a_settle_that_ran_out_while_its_window_drew_no_frame() {
+        let _by_hand = ByHand::start();
+        let now = motion_clock::now();
+        let (first, second) = (ProfileId::new("a"), ProfileId::new("b"));
+        with_pager("hidden-mid-settle", |pager| {
+            pager.sync(&first, Some(0), now);
+            pager.follow(&second, 1, now, true);
+        });
+        assert!(any_paging(), "the slide has just started");
+        motion_clock::advance(Duration::from_secs(2));
+        assert!(
+            !any_paging(),
+            "a window that stopped drawing mid-settle still counts as sliding"
+        );
+    }
+
+    #[test]
+    fn any_paging_stays_true_while_a_finger_is_down_however_long_it_takes() {
+        let _by_hand = ByHand::start();
+        let now = motion_clock::now();
+        with_pager("finger-down", |pager| {
+            pager.sync(&ProfileId::new("a"), Some(1), now);
+            pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 3, now);
+            pager.swipe(Phase::Moved, -40.0, 0.0, 200.0, 3, now);
+        });
+        motion_clock::advance(Duration::from_secs(5));
+        assert!(any_paging(), "the finger is still down");
+        with_pager("finger-down", |pager| {
+            pager.swipe(Phase::Cancelled, 0.0, 0.0, 200.0, 3, motion_clock::now());
+        });
+        assert!(any_paging(), "the release starts a settle");
+        motion_clock::advance(Duration::from_secs(2));
+        assert!(!any_paging(), "the settle ran out");
     }
 
     #[test]

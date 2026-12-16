@@ -2,6 +2,7 @@ mod grammar;
 mod launch;
 pub mod menu_pick;
 pub mod migration;
+mod pager_rest;
 pub mod pick;
 pub mod scripts;
 
@@ -954,6 +955,7 @@ impl AppCoordinator {
             if profiles.is_empty() {
                 return Ok(());
             }
+            pager_rest::wait(&me).await;
             let read = upgrade(&me)?.blocker_call(default, scripts::READ.into(), true);
             let settings = read.await?;
             if !settings.is_object() {

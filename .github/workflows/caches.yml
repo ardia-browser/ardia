@@ -93,7 +93,8 @@ jobs:
           --newest-only mobile-core-xcframework-sim-mobile-ci-v1-
           --newest-only mobile-core-android-prebuilt-arm64-mobile-ci-v1-
           --newest-only mobile-core-spm-
-          --newest-only homebrew-ffmpeg-v1-
+          --drop-prefix homebrew-ffmpeg-v1-
+          --newest-only homebrew-ffmpeg-v2-macos-arm64-
           --main-only boringssl-build-v1-
           --newest-only boringssl-build-v1-
           --drop-prefix gpui-lint-linux-v1-

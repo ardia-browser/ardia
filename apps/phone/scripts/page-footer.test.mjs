@@ -8,6 +8,11 @@ const pageLook = readFileSync(new URL("../../../packages/phone/android/src/main/
 const withClearance = dp => `${pageLook}(${dp})`;
 const script = withClearance(92);
 
+function computedStyle(node, body, style) {
+  const padding = style?.textContent?.match(/padding-bottom:(\d+px)/)?.[1];
+  return node === body && padding && style.sheet !== null ? { ...body, paddingBottom: padding } : node;
+}
+
 test("changing native clearance preserves body sizing without accumulating padding or footer listeners", () => {
   const root = { clientWidth: 400, scrollHeight: 1800, scrollTop: 0 };
   const body = {
@@ -34,7 +39,7 @@ test("changing native clearance preserves body sizing without accumulating paddi
     addEventListener: listeners.addEventListener.bind(listeners),
     removeEventListener: listeners.removeEventListener.bind(listeners),
   };
-  const inspect = clearance => vm.runInNewContext(withClearance(clearance), { window, document, getComputedStyle: node => node });
+  const inspect = clearance => vm.runInNewContext(withClearance(clearance), { window, document, getComputedStyle: node => computedStyle(node, body, style) });
   inspect(92);
   assert.equal(style.textContent, "body{padding-bottom:96px !important;}");
   inspect(158);
@@ -100,7 +105,7 @@ test("dismissing and reopening a popup rechecks docking without a navigation", (
     setTimeout: callback => { check = callback; return 1; },
     clearTimeout: () => { check = null; },
   });
-  const inspect = () => JSON.parse(vm.runInNewContext(script, { window, document, MutationObserver, getComputedStyle: node => node }));
+  const inspect = () => JSON.parse(vm.runInNewContext(script, { window, document, MutationObserver, getComputedStyle: node => computedStyle(node, body, style) }));
   assert.equal(inspect().bottomBar, true);
   controls = [];
   window.innerHeight = 728;
@@ -108,13 +113,14 @@ test("dismissing and reopening a popup rechecks docking without a navigation", (
   check();
   assert.deepEqual(messages, []);
   assert.equal(inspect().bottomBar, true);
-  document.dispatchEvent(new Event("click"));
+  sheet.isConnected = false;
   changed();
   check();
   assert.equal(messages.pop(), "bottomControlsChanged");
   assert.equal(inspect().bottomBar, false);
   assert.ok(style);
   window.innerHeight = 800;
+  sheet.isConnected = true;
   controls = [sheet, nav];
   document.dispatchEvent(new Event("click"));
   check();
@@ -130,6 +136,24 @@ test("dismissing and reopening a popup rechecks docking without a navigation", (
   check();
   assert.deepEqual(messages, []);
   assert.equal(getEventListeners(document, "click").length, 1);
+  window.innerHeight = 728;
+  nav.isConnected = false;
+  controls = [];
+  changed();
+  check();
+  assert.equal(messages.pop(), "bottomControlsChanged");
+  assert.equal(inspect().bottomBar, false);
+  window.innerHeight = 800;
+  const button = control("rgb(40, 40, 40)");
+  button.getBoundingClientRect = () => ({ top: 736, bottom: 792, height: 56, width: 56, left: 172, right: 228 });
+  controls = [button];
+  document.dispatchEvent(new Event("scroll"));
+  check();
+  assert.equal(messages.pop(), "bottomControlsChanged");
+  assert.equal(inspect().bottomBar, true);
+  assert.equal(getEventListeners(document, "scroll").length, 1);
+  window.__ardiaStopBottomWatch();
+  assert.equal(getEventListeners(document, "scroll").length, 0);
 });
 
 test("a slotted menu item leads to its fixed dialog even when the sheet fills most of the screen", () => {
@@ -217,13 +241,13 @@ test("watcher rechecks on page growth and resize, and clearance scales for deskt
   const window = Object.assign(new EventTarget(), {
     innerWidth: 980,
     innerHeight: 800,
-    visualViewport: { scale: 0.4 },
+    visualViewport: Object.assign(new EventTarget(), { scale: 0.8 }),
     MutationObserver,
     ardiaPage: { postMessage: message => messages.push(message) },
     setTimeout: callback => { scheduled = callback; return 1; },
     clearTimeout: () => { scheduled = null; },
   });
-  const inspect = () => JSON.parse(vm.runInNewContext(script, { window, document, MutationObserver, getComputedStyle: node => node }));
+  const inspect = () => JSON.parse(vm.runInNewContext(script, { window, document, MutationObserver, getComputedStyle: node => computedStyle(node, body, style) }));
   inspect();
   assert.equal(style, null);
   docEl.scrollHeight = 2000;
@@ -231,7 +255,17 @@ test("watcher rechecks on page growth and resize, and clearance scales for deskt
   scheduled();
   assert.equal(messages.pop(), "bottomControlsChanged");
   inspect();
+  assert.equal(style.textContent, "body{padding-bottom:115px !important;}");
+  window.visualViewport.scale = 0.4;
+  window.visualViewport.dispatchEvent(new Event("resize"));
+  scheduled();
+  assert.equal(messages.pop(), "bottomControlsChanged");
+  inspect();
   assert.equal(style.textContent, "body{padding-bottom:230px !important;}");
+  style.sheet = null;
+  assert.equal(inspect().bottomBar, true);
+  delete style.sheet;
+  inspect();
   docEl.scrollHeight = 800;
   window.dispatchEvent(new Event("resize"));
   scheduled();

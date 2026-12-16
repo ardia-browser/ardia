@@ -347,6 +347,14 @@ internal class WebViewPage(
         } else {
             update { it.copy(isLoading = false, progress = 0f) }
         }
+        if (committedUrl != null && ErrorPages.takesFromPage(failedUrl)) {
+            webView?.let { web ->
+                val generation = mutableState.value.navigationGeneration
+                web.post {
+                    if (web === webView && generation == mutableState.value.navigationGeneration && web.url == committedUrl) readPageLook(web)
+                }
+            }
+        }
     }
 
     override fun goBack(): Boolean = goBy(-1)
@@ -907,7 +915,7 @@ internal class WebViewPage(
         progressThrottle.reset()
         scrollTracker.reset()
         scrollSource = ROOT_SCROLLER
-        update { it.nextNavigation().copy(isLive = false, isLoading = false, progress = 0f) }
+        update { it.nextNavigation().copy(isLive = false, isLoading = false, progress = 0f, hasBottomBar = false, bottomBarColor = null) }
     }
 
     private fun prepareAppNavigation(web: WebView, url: String) {

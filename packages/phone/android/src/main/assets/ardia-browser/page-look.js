@@ -93,10 +93,9 @@
                 }
               }
               const nearBottom = r.bottom >= h - 48 && r.top < h && r.height >= 20 && r.height <= h * 0.45 && r.top >= h * 0.5;
-              if ((pos === 'fixed' || pos === 'sticky') && nearBottom && r.width >= w * 0.35 && r.right > w * 0.2 && r.left < w * 0.8) {
-                if (hasAction) {
-                  return { element: el, color: bg };
-                }
+              if ((pos === 'fixed' || pos === 'sticky') && nearBottom && hasAction &&
+                  style.pointerEvents !== 'none' && r.right > 12 && r.left < w - 12) {
+                return { element: el, color: bg };
               }
               if (viewportLocked && style.pointerEvents !== 'none' && r.bottom >= h - 72 && r.top < h && r.height >= 16 && r.height <= h * 0.35 && el.matches?.(interactive)) {
                 return { element: el, color: bg };
@@ -126,16 +125,24 @@
     const height = window.innerHeight;
     const shrank = previous && previous.width === width && height < previous.height &&
       previous.height - height <= Math.ceil(clearanceDp / (window.visualViewport?.scale || 1)) + 2;
-    if (shrank && !next.element) return { element: null, color: previous.color, docked: true };
+    const retained = previous?.element;
+    const dismissed = !retained || retained.isConnected === false ||
+      retained.closest?.('[hidden],[inert],[aria-hidden="true"],dialog:not([open])') ||
+      retained.style?.display === 'none' || retained.style?.visibility === 'hidden';
+    if (shrank && !next.element && !dismissed && height < previous.seenHeight && getComputedStyle(retained).position !== 'sticky') {
+      return { element: null, color: previous.color, docked: true };
+    }
     if (next.element) {
-      window.__ardiaDockViewport = { width, height: shrank ? previous.height : height, color: next.color };
+      window.__ardiaDockViewport = { width, height: shrank ? previous.height : height, seenHeight: height, color: next.color, element: next.element };
     } else {
       delete window.__ardiaDockViewport;
     }
     return { ...next, docked: !!next.element };
   };
+  const scale = window.visualViewport?.scale;
   const current = measureBottom();
   const bottomBar = current.docked;
+  let needsNativeClearance = false;
   const bottomBarColor = current.color;
   const isViewportLocked = () => !!scrollRoot && scrollRoot.scrollHeight <= window.innerHeight + 12;
   const viewportLocked = isViewportLocked();
@@ -145,7 +152,7 @@
     const check = () => {
       timer = 0;
       const next = measureBottom();
-      if (next.docked !== bottomBar || next.color !== current.color ||
+      if (window.visualViewport?.scale !== scale || next.docked !== bottomBar || next.color !== current.color ||
           (next.element && next.element !== current.element) || isViewportLocked() !== viewportLocked) {
         window.ardiaPage.postMessage('bottomControlsChanged');
       }
@@ -183,6 +190,8 @@
     document.addEventListener('click', onInteract, true);
     document.addEventListener('pointerup', onInteract, true);
     window.addEventListener('resize', onViewport);
+    window.visualViewport?.addEventListener?.('resize', onViewport);
+    document.addEventListener('scroll', schedule, true);
     const events = ['close', 'toggle'];
     for (const event of events) document.addEventListener(event, schedule, true);
     document.addEventListener('transitionend', schedule, { capture: true });
@@ -196,6 +205,8 @@
       document.removeEventListener('click', onInteract, { capture: true });
       document.removeEventListener('pointerup', onInteract, { capture: true });
       window.removeEventListener('resize', onViewport);
+      window.visualViewport?.removeEventListener?.('resize', onViewport);
+      document.removeEventListener('scroll', schedule, { capture: true });
       for (const event of events) document.removeEventListener(event, schedule, { capture: true });
       document.removeEventListener('transitionend', schedule, { capture: true });
       document.removeEventListener('animationend', schedule, { capture: true });
@@ -208,7 +219,6 @@
     window.removeEventListener('resize', padStyle.ardiaMatchFooter);
   }
   const needsClearance = clearanceDp > 0 && !bottomBar && !viewportLocked && body;
-  const scale = window.visualViewport?.scale;
   const clearance = Math.ceil(clearanceDp / (scale > 0 && scale < 1 ? scale : 1));
   const overflowing = needsClearance && body.scrollHeight > body.clientHeight + 1;
   let spacer = body?.ardiaBottomSpacer;
@@ -237,7 +247,9 @@
       (document.head || document.documentElement).appendChild(padStyle);
     }
     if (padStyle.textContent !== rule) padStyle.textContent = rule;
-    const originalShadow = getComputedStyle(body).boxShadow;
+    const applied = getComputedStyle(body);
+    needsNativeClearance = !(parseFloat(applied.paddingBottom) >= total - 0.5);
+    const originalShadow = applied.boxShadow;
     let matchedHeight = 0;
     const matchFooter = event => {
       if (!padStyle.isConnected) return;
@@ -267,13 +279,15 @@
       const css = match ? rule + `body{box-shadow:inset 0 -${clearance}px 0 ${color}${shadow} !important;}` : rule;
       if (padStyle.textContent !== css) padStyle.textContent = css;
     };
-    padStyle.ardiaMatchFooter = matchFooter;
-    window.addEventListener('scroll', matchFooter, { passive: true });
-    window.addEventListener('resize', matchFooter);
-    matchFooter();
+    if (!needsNativeClearance) {
+      padStyle.ardiaMatchFooter = matchFooter;
+      window.addEventListener('scroll', matchFooter, { passive: true });
+      window.addEventListener('resize', matchFooter);
+      matchFooter();
+    }
   } else if (padStyle) {
     padStyle.remove();
     if (body) delete body.dataset.ardiaBasePad;
   }
-  return JSON.stringify({ icon: scored.length ? scored[0].href : null, theme: meta ? resolve(meta.getAttribute('content')) : null, background, content, bottomBar, bottomBarColor });
+  return JSON.stringify({ icon: scored.length ? scored[0].href : null, theme: meta ? resolve(meta.getAttribute('content')) : null, background, content, bottomBar: bottomBar || needsNativeClearance, bottomBarColor });
 })

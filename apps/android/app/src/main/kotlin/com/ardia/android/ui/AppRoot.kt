@@ -40,6 +40,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -204,7 +205,12 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         val activeTrayColor = if (showTray) trayColor else lastTrayColor
         val readerVisible = browsing && reader != null && reader?.pageId == page?.id
         if (!readerVisible) {
-            SystemBarInk(lightIcons, if (trayAlpha > 0.5f && activeTrayColor != null) activeTrayColor.luminance() < 0.5f else lightIcons)
+            val navigationBackground = when {
+                activeTrayColor == null || trayAlpha == 0f -> under
+                showTray -> activeTrayColor
+                else -> lerp(under ?: scheme.surface, activeTrayColor, trayAlpha)
+            }
+            SystemBarInk(lightIcons, navigationBackground?.let { it.luminance() < 0.5f } ?: lightIcons)
         }
         Box(
             Modifier

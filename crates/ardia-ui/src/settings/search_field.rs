@@ -1,14 +1,13 @@
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, prelude::*};
+use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 
-use super::SettingsWindowView;
-
-use crate::primitives::controls::{KeyCap, search_field_box};
+use super::{PANE_TILE, SettingsWindowView};
+use crate::primitives::controls::{KeyCap, field_metrics, search_field_box};
 use crate::primitives::text_input;
-
+use crate::primitives::tokens::{HAIRLINE, border, line_height, space, spacing};
+use crate::scale::px;
 use crate::window::caption_buttons::{WindowFrame, captions, platform};
 
-const SEARCH_HEIGHT: f32 = 28.0;
-const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - SEARCH_HEIGHT) / 2.0;
+const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - field_metrics::TEXT_HEIGHT) / 2.0;
 
 pub(super) fn nav_top(window: &Window) -> f32 {
     let platform = platform();
@@ -78,17 +77,31 @@ impl SettingsWindowView {
                 )
                 .debug_selector(|| "settings-search-hint".into())
                 .flex_none()
+                .size(px(space::XXL))
+                .flex()
+                .items_center()
+                .justify_center()
                 .cursor_text()
-                .child(KeyCap::hint("/", &p))
+                .child(
+                    KeyCap::hint("/", &p)
+                        .size(px(space::XXL - space::XXS))
+                        .border(px(HAIRLINE))
+                        .border_color(p.control_border)
+                        .line_height(px(line_height::caption()))
+                        .pb(px(space::XXS))
+                        .text_color(p.text.opacity(if p.dark { 0.76 } else { 0.58 })),
+                )
             });
+        let icon_inset = (PANE_TILE - space::L) / 2.;
+        let column = spacing(space::M) + icon_inset;
         search_field_box(&self.search, &p)
+            .pl(px(column - border::FIELD))
+            .gap(px(column))
+            .pr(px(space::S))
             .when(self.look.glass, |field| {
-                field
-                    .bg(gpui::transparent_black())
-                    .border_color(gpui::transparent_black())
-                    .glass_surface(
-                        crate::primitives::glass::GlassRole::Command.style(p.glass_panel_tint),
-                    )
+                field.bg(p.url_pill).glass_surface(
+                    crate::primitives::glass::GlassRole::Command.style(p.glass_panel_tint),
+                )
             })
             .id("settings-search")
             .occlude()

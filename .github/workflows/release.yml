@@ -780,7 +780,10 @@ jobs:
         name: Checkout untouched
         if: steps.signing.outcome == 'success'
         run: |
-          changed=$(git status --porcelain --untracked-files=all -- . ':!dist' ':!.gpui-target')
+          port_checkout=""
+          [ ! -e gpui/.git ] || port_checkout=":!gpui"
+          changed=$(git status --porcelain --untracked-files=all -- . ':!dist' ':!.gpui-target' ${port_checkout:+"$port_checkout"}
+            [ -z "$port_checkout" ] || git -C gpui status --porcelain --untracked-files=all | sed 's|^\(...\)|\1gpui/|')
           [ -z "$changed" ] || { echo "::error::release changed files in the checkout:"; echo "$changed"; exit 1; }
       - name: Update signature
         env:

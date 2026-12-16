@@ -5505,6 +5505,7 @@ impl BrowserWindowView {
         let window_full = self.window_full_screen(window);
         let page_full = self.full_screen_page().is_some();
         let menu_bar_shown = self.menu_bar_shown(window, page_full);
+        let previous_layout = self.layout;
         let mut layout = self.compute_layout(window, now, menu_bar_shown);
         layout.collapse_empty_header(self, private);
         let (removed, kept_by_menu_bar) =
@@ -6099,6 +6100,12 @@ impl BrowserWindowView {
             sections: &drawn_sections,
             ..chrome
         };
+        if !root_replaced
+            && previous_layout
+                .is_some_and(|previous| layout.sidebar_peek_changes_compositing(&previous))
+        {
+            self.sidebar_pane.invalidate(cx);
+        }
         let pointer = crate::scale::logical_point(window.mouse_position());
         let mut place_sidebar = |rect: Rect| {
             self.sidebar_pane

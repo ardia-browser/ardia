@@ -222,6 +222,18 @@ impl ChromeLayout {
         (1.0 - (peek.x - rest).abs() / travel).clamp(0.0, 1.0)
     }
 
+    pub(crate) fn sidebar_peek_opacity(&self) -> Option<f32> {
+        self.peek
+            .filter(|_| !self.sidebar_shows_address())
+            .map(|_| self.peek_shown())
+    }
+
+    pub(super) fn sidebar_peek_changes_compositing(&self, previous: &Self) -> bool {
+        self.sidebar_peek_opacity()
+            .zip(previous.sidebar_peek_opacity())
+            .is_some_and(|(next, last)| (next < 1.0) != (last < 1.0))
+    }
+
     pub fn floating_band(&self) -> Option<Rect> {
         let peek = self.peek?;
         Some(if self.trailing {
@@ -954,6 +966,32 @@ mod tests {
         hidden.peek = 0.0001;
         let tucked = chrome_layout(hidden);
         assert!(tucked.peek.expect("a peek").right() < 0.0);
+    }
+
+    #[test]
+    fn only_crossing_full_opacity_changes_the_peek_compositing_mode() {
+        for trailing in [false, true] {
+            let at = |layout, peek| {
+                chrome_layout(LayoutInput {
+                    trailing,
+                    peek,
+                    ..LayoutInput::for_tests(layout)
+                })
+            };
+            let hidden = at(EffectiveLayout::Sidebar, 0.0);
+            let half = at(EffectiveLayout::Sidebar, 0.5);
+            let nearly_open = at(EffectiveLayout::Sidebar, 0.99);
+            let open = at(EffectiveLayout::Sidebar, 1.0);
+            assert!(open.sidebar_peek_changes_compositing(&nearly_open));
+            assert!(nearly_open.sidebar_peek_changes_compositing(&open));
+            assert!(!nearly_open.sidebar_peek_changes_compositing(&half));
+            assert!(!open.sidebar_peek_changes_compositing(&open));
+            assert!(!half.sidebar_peek_changes_compositing(&hidden));
+            assert!(
+                !at(EffectiveLayout::ArcSidebar, 1.0)
+                    .sidebar_peek_changes_compositing(&at(EffectiveLayout::ArcSidebar, 0.99))
+            );
+        }
     }
 
     #[test]

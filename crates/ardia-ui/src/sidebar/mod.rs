@@ -2125,8 +2125,7 @@ pub fn floating_sidebar(
     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
     let radius = c.layout.frame.peek.radius;
     let emit = c.emit.clone();
-    let fades = !c.layout.sidebar_shows_address();
-    let shown = c.layout.peek_shown();
+    let opacity = c.layout.sidebar_peek_opacity();
     peek_backdrop::floating_card(
         div()
             .id("peek-sidebar")
@@ -2142,7 +2141,9 @@ pub fn floating_sidebar(
         },
         body.unwrap_or_else(|| sidebar_body(c, window)),
     )
-    .when(fades, |this| this.opacity(shown).opacity_group())
+    .when_some(opacity, |this, opacity| {
+        this.opacity(opacity).opacity_group()
+    })
     .on_hover(move |hovered, window, cx| emit.send(Msg::PeekHover(*hovered), window, cx))
     .on_drop::<crate::bookmarks_bar::BarDrag>(crate::bookmarks_bar::drop_on_floating_sidebar(c))
     .on_drop(drag::sidebar_link_drop(c))

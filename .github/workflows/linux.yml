@@ -1451,18 +1451,18 @@ jobs:
           if [ ! -f "$repo_tar" ]; then
             exit 0
           fi
-          scripts/linux/apt-install.sh flatpak
           repo="$RUNNER_TEMP/flatpak-repo"
           mkdir -p "$repo"
-          tar -xf "$repo_tar" -C "$repo"
-          rm -f "$repo_tar"
           started=$SECONDS
           bundle_rc=0
           {
-            timeout -k 1m 20m python3 scripts/linux/linux_formats.py bundle-flatpak --cpu arm64 --repo "$repo" --destination "$flatpak_pkg" \
+            scripts/linux/apt-install.sh flatpak \
+              && tar -xf "$repo_tar" -C "$repo" \
+              && timeout -k 1m 20m python3 scripts/linux/linux_formats.py bundle-flatpak --cpu arm64 --repo "$repo" --destination "$flatpak_pkg" \
               && [ -s "$flatpak_pkg" ] \
               && (cd "$(dirname "$flatpak_pkg")" && sha256sum "$(basename "$flatpak_pkg")" > "$(basename "$flatpak_pkg").sha256")
           } || bundle_rc=$?
+          rm -f "$repo_tar"
           elapsed=$((SECONDS - started))
           echo "flatpak-bundle (arm64 on x64): $elapsed s (exit $bundle_rc)"
           if [ "$bundle_rc" = 0 ]; then

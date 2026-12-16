@@ -555,3 +555,17 @@ fn a_saved_query_loads_back_and_an_unreadable_one_hides_nothing() {
     asked["query"] = json!("from-a-newer:version");
     assert!(load(asked).shown()(&item));
 }
+
+#[test]
+fn a_long_query_checks_each_term_once() {
+    let text = (0..40_000)
+        .map(|n| format!("org:o{n}"))
+        .chain(["org:acme".to_owned(), "draft:false".to_owned()])
+        .collect::<Vec<_>>()
+        .join(" ");
+    let query = PullRequestQuery::parse(&text).expect("query");
+    let item = pr("a", "acme/one", "x", "main", 1);
+    let started = std::time::Instant::now();
+    assert!(query.lists(&item));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+}

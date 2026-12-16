@@ -87,11 +87,17 @@ impl PullRequestQuery {
             return true;
         };
         let matches = |term: &Term| term.matches(item, pr);
-        self.wanted.iter().all(|asked| {
-            self.wanted
-                .iter()
-                .any(|term| term.subject() == asked.subject() && matches(term))
-        }) && !self.unwanted.iter().any(matches)
+        [Subject::Draft, Subject::Place, Subject::Author]
+            .iter()
+            .all(|subject| {
+                let mut asked = self
+                    .wanted
+                    .iter()
+                    .filter(|term| term.subject() == *subject)
+                    .peekable();
+                asked.peek().is_none() || asked.any(matches)
+            })
+            && !self.unwanted.iter().any(matches)
     }
 }
 

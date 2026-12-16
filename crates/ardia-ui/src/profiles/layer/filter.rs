@@ -9,6 +9,7 @@ use gpui::{
 use super::{PeopleLayer, actions, sheet_frame};
 use crate::i18n::tf;
 use crate::look::Palette;
+use crate::primitives::text_editing::Substitutions;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
 use crate::primitives::tokens::{line_height, type_size};
 use crate::profiles::create;
@@ -39,6 +40,13 @@ impl PeopleLayer {
         let input = cx.new(|cx| TextInput::new("draft:false org:name -repo:owner/name", cx));
         input.update(cx, |input, cx| {
             input.set_style(InputStyle::palette(&p), cx);
+            input.set_substitutions(
+                Substitutions {
+                    smart_insert: false,
+                    ..Substitutions::default()
+                },
+                cx,
+            );
             input.set_text(query, true, cx);
         });
         let subscription = cx.subscribe_in(&input, window, |layer, _, event, _, cx| match event {

@@ -1220,6 +1220,14 @@ impl LiveHub {
             let s = Arc::make_mut(&mut guard);
             s.hide_new_repos(folder_id, &fetched);
             let shown = s.folders.get(folder_id).map(LiveFolder::shown);
+            if let Some(shown) = shown.as_ref() {
+                let unshown: HashSet<&str> = missing
+                    .iter()
+                    .filter(|it| !shown(it))
+                    .map(|it| it.id.as_str())
+                    .collect();
+                gone.retain(|id, _| !unshown.contains(id.as_str()));
+            }
             let prev = s.items.get(folder_id).cloned().unwrap_or_default();
             let animating: HashSet<String> = s
                 .completing

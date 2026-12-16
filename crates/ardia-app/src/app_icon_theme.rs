@@ -145,13 +145,14 @@ pub(crate) fn theme_override_png(size: u32) -> Option<Vec<u8>> {
     ardia_ui::winter_icon::rasterize_themed_mac_icon_png(key.accent(), key.dark, size)
 }
 
-pub(crate) fn sync_theme(seed: Option<(RgbaColor, bool)>) {
+pub(crate) fn sync_theme(seed: Option<(RgbaColor, bool)>) -> bool {
     let next = pack_theme(seed.map(|(color, dark)| WinterIconThemeKey::from_rgba(color, dark)));
     if with_active_theme(|slot| slot.swap(next, Ordering::AcqRel)) == next {
-        return;
+        return false;
     }
     clear_default_preview();
     show_default();
+    true
 }
 
 impl AppCoordinator {
@@ -176,7 +177,9 @@ impl AppCoordinator {
     }
 
     pub(crate) fn sync_app_icon_theme(&self) {
-        sync_theme(self.app_icon_theme_seed());
+        if sync_theme(self.app_icon_theme_seed()) {
+            self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
+        }
     }
 
     pub(crate) fn restore_app_icon(&self) {

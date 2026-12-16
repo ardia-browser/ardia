@@ -1,3 +1,5 @@
+mod grid_redraw;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -1854,19 +1856,6 @@ fn note_drop_aim(window: &str) {
     }
 }
 
-fn set_spot(window: &str, spot: Option<DropSpot>, over_tiles: bool, win: &mut Window) {
-    let changed = with_drag(window, |s| {
-        let changed = s.aim.spot != spot || s.aim.over_tiles != over_tiles;
-        s.aim.spot = spot;
-        s.aim.over_tiles = over_tiles;
-        disarm_edge_over_tiles(s) || changed
-    });
-    note_drop_aim(window);
-    if changed {
-        win.refresh();
-    }
-}
-
 fn edge_may_hop(s: &ActiveDrag) -> bool {
     s.grip.lift.is_lifted() && !s.aim.over_tiles && s.profiles.dot.is_none() && !drags_split(s)
 }
@@ -3548,6 +3537,16 @@ pub fn settle_after(
         }
         _ => None,
     };
+    let tile_cells_until = (!cancel
+        && state.kind == DragKind::Tile
+        && state.aim.over_tiles
+        && matches!(
+            state.aim.spot,
+            Some(DropSpot::Tile(_) | DropSpot::Folder(..))
+        ))
+    .then(|| {
+        now + Duration::from_secs_f64(ardia_theme::motion::Spring::REORDER.settling_time(0.001))
+    });
     drag_motion::settle(
         window,
         drag_motion::Settle {
@@ -3559,6 +3558,7 @@ pub fn settle_after(
             released_pass: None,
             released: state.kind == DragKind::Tile,
             until_landed: cancel || landing.is_some(),
+            tile_cells_until,
             landing,
             group: state.subject.group_id().cloned(),
         },
@@ -3693,6 +3693,7 @@ pub struct GridTarget {
     pub can_folder: Rc<HashSet<TabId>>,
     pub current: bool,
     pub place: GridPlace,
+    pub redraw: crate::window::panes::Redraw,
 }
 
 fn index_head(heads: &[(TabId, bool)], gap: Option<usize>, slot: usize) -> Option<TabId> {
@@ -3834,7 +3835,7 @@ impl GridTarget {
                         s.aim.spot = None;
                     }
                 });
-                win.refresh();
+                self.redraw.run(win, cx);
             }
             return;
         }
@@ -3887,7 +3888,7 @@ impl GridTarget {
                 })
             }
         };
-        set_spot(&self.window, Some(spot), true, win);
+        grid_redraw::set_spot(&self.window, Some(spot), true, self.redraw, win, cx);
     }
 }
 
@@ -6024,6 +6025,7 @@ pub(super) mod tests {
             can_folder: Rc::new(HashSet::new()),
             current: true,
             place,
+            redraw: Default::default(),
         };
         (grid, fit, height)
     }

@@ -1,3 +1,6 @@
+mod cell_settle;
+pub use cell_settle::tile_cells_moving;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -575,6 +578,7 @@ pub struct Settle {
     pub released: bool,
     pub released_pass: Option<u64>,
     pub until_landed: bool,
+    pub tile_cells_until: Option<Instant>,
     pub landing: Option<Landing>,
     pub group: Option<ardia_state::GroupId>,
 }
@@ -625,7 +629,8 @@ fn with_settle<R>(window: &str, f: impl FnOnce(&mut Settle, Instant) -> R) -> Op
             .landing
             .as_ref()
             .is_none_or(|l| landing_progress(l, now) >= 1.0);
-        if (settle.released || settle.until_landed) && landed {
+        let tile_cells_moving = settle.tile_cells_until.is_some_and(|until| now < until);
+        if (settle.released || settle.until_landed) && landed && !tile_cells_moving {
             map.remove(window);
             return None;
         }
@@ -1316,6 +1321,7 @@ mod tests {
                 since: Instant::now(),
                 released: false,
                 until_landed,
+                tile_cells_until: None,
                 landing: None,
                 group: None,
             },

@@ -265,11 +265,16 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
                 cx.stop_propagation();
                 let (emit, id, at) = (emit.clone(), id.clone(), event.position);
                 let handle = window.window_handle();
-                crate::pages::downloads::after_file_probe(&pressed, cx, move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        emit.send(Msg::Menu(Some((MenuTarget::Download(id), at))), window, cx)
-                    });
-                });
+                crate::pages::downloads::after_file_probe(
+                    &pressed,
+                    crate::pages::downloads::MenuScope::Panel,
+                    cx,
+                    move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            emit.send(Msg::Menu(Some((MenuTarget::Download(id), at))), window, cx)
+                        });
+                    },
+                );
             }
         })
         .child(
@@ -656,6 +661,10 @@ impl Motion {
             if open {
                 virtual_list::forget(&list_key(window));
                 crate::pages::downloads::recheck_files();
+            } else {
+                crate::pages::downloads::forget_menu_requests(
+                    crate::pages::downloads::MenuScope::Panel,
+                );
             }
         }
         if self.flight_progress(now).is_none() {

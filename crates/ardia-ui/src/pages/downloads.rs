@@ -218,8 +218,8 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
 }
 
 pub use super::download_files::{
-    after_file_probe, file_exists, probe_files_after_draw, recheck_file, recheck_files,
-    trash_request,
+    MenuScope, after_file_probe, file_exists, forget_menu_requests, probe_files_after_draw,
+    recheck_file, recheck_files, trash_request,
 };
 use super::download_files::{known_file, recheck_when_finished_changed};
 
@@ -405,6 +405,7 @@ impl Ctx {
     }
 
     fn close_menu(&self, cx: &mut App) {
+        forget_menu_requests(MenuScope::Page);
         self.ui.update(cx, |ui, cx| {
             ui.menu = None;
             cx.notify();
@@ -837,13 +838,17 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
 fn open_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mut App) {
     let ctx = ctx.clone();
     let shown = download.clone();
-    after_file_probe(download, cx, move |cx| {
+    after_file_probe(download, MenuScope::Page, cx, move |cx| {
         let still_here = ctx
             .host
             .store()
             .snapshot()
             .active_tab(ctx.window.as_str())
-            .is_some_and(|tab| tab.id == ctx.tab);
+            .is_some_and(|tab| {
+                tab.id == ctx.tab
+                    && super::InternalPage::of(&tab.url)
+                        .is_some_and(|page| page.kind() == super::PageKind::Downloads)
+            });
         if still_here {
             show_download_menu(&ctx, &shown, at, cx)
         }

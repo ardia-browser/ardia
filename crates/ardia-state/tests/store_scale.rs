@@ -481,7 +481,7 @@ impl Bench {
         let rows = match phase {
             "progress-tick" => vec![self.timed(phase, iters, |index| {
                 page(&active, |update| {
-                    update.progress = Some((index % 101) as f32 / 100.0)
+                    update.progress = Some((index % 100 + 1) as f32 / 100.0)
                 })
             })],
             "title" => vec![self.timed(phase, iters, |index| {
@@ -550,6 +550,13 @@ impl Bench {
                 self.target.read(|state| state.tabs.len()),
                 tabs_before,
                 "{phase} leaves as many tabs as it found"
+            );
+        }
+        if phase == "progress-tick" && matches!(self.target, Target::Store { .. }) {
+            assert_eq!(
+                self.target.revision(),
+                revision_before + iters as u64,
+                "every progress tick commits a new progress value"
             );
         }
         self.target.assert_listeners_hold_latest(revision_before);

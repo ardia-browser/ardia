@@ -479,42 +479,39 @@ fn settings_route_exposes_v3_programs_and_relinks_through_v3() {
 #[test]
 fn official_update_with_changed_manifest_relinks_instead_of_looping_on_unreviewed() {
     let bench = bench();
-    let route = Route {
-        v3: Some(&bench.manager),
-    };
+    let manager = manager_at(&bench);
+    let route = Route { v3: Some(&manager) };
     let old = archive("0.9.0", "");
-    bench.manager.set_official_catalog(vec![entry(&old, None)]);
-    bench
-        .manager
+    manager.set_official_catalog(vec![entry(&old, None)]);
+    manager
         .install_official_archive("cli", &saved(&bench, &old))
         .unwrap();
-    enable(&bench.manager, "cli");
+    enable(&manager, "cli");
     let updated = archive("0.11.0", r#","process":true"#);
     let mut moved = entry(&updated, None);
     moved.version = "0.11.0".into();
-    bench.manager.set_official_catalog(vec![moved]);
-    let delivered = bench
-        .manager
+    manager.set_official_catalog(vec![moved]);
+    let delivered = manager
         .deliver_official("cli", &Served(updated))
         .unwrap()
         .unwrap();
     assert_eq!(delivered.version, "0.11.0");
-    assert!(bench.manager.is_running("cli"));
+    assert!(manager.is_running("cli"));
     assert!(
         matches!(
-            bench.manager.programs().state("cli"),
+            manager.programs().state("cli"),
             Some(LinkState::Linked { ref linked, ref version, .. })
                 if linked == &["ardia"] && version.starts_with("0.11.0-")
         ),
         "unexpected state: {:?}",
-        bench.manager.programs().state("cli")
+        manager.programs().state("cli")
     );
     let listed = route.plugin_programs();
     assert_eq!(listed.len(), 1);
     assert!(!listed[0].can_relink(), "{:?}", listed[0]);
     assert!(route.relink_programs("cli").is_ok());
     assert!(matches!(
-        bench.manager.programs().state("cli"),
+        manager.programs().state("cli"),
         Some(LinkState::Linked { ref version, .. }) if version.starts_with("0.11.0-")
     ));
     let expected_hash = parse(&super::official::tests::cli_manifest(
@@ -527,7 +524,7 @@ fn official_update_with_changed_manifest_relinks_instead_of_looping_on_unreviewe
         GrantBook::load(&bench.data).get("cli").unwrap().approved,
         expected_hash
     );
-    bench.manager.shutdown();
+    manager.shutdown();
 }
 
 #[test]

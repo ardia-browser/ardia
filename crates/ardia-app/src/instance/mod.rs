@@ -158,6 +158,12 @@ pub fn hand_off_with(
     );
     let folder = config.data_dir.display();
     if config.startup.ipc {
+        #[cfg(unix)]
+        if cfg!(target_os = "macos")
+            && let Some(window) = crate::launch_open::launch_window_switch(&config.switches)
+        {
+            return platform::window(config, window, wait);
+        }
         let asked = config.open_urls.len();
         let mut deliveries = vec![LinkDelivery::Pending; asked];
         let result = platform::forward_recording(

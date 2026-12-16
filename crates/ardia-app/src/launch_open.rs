@@ -219,12 +219,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn take_launch(&self, switches: &[String], urls: Vec<String>) {
-        let asked = if cfg!(target_os = "macos") {
-            None
-        } else {
-            launch_window_switch(switches)
-        };
-        match asked {
+        match launch_window_switch(switches) {
             Some(LaunchWindow::Private) => {
                 self.after_first_windows(move |app| app.open_switch_window(true, urls));
             }
@@ -689,29 +684,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_mac_launch_routes_its_links_as_before_whatever_its_switches() {
-        let _scope = crate::control_scope::ControlScope::isolated();
-        let app = app(links_first());
-        let before = windows(&app, WindowKind::Main).len();
-        app.take_launch(
-            &["--incognito".to_owned()],
-            vec!["https://a.test/".to_owned()],
-        );
-        app.take_launch(
-            &["--new-window".to_owned()],
-            vec!["https://b.test/".to_owned()],
-        );
-        app.take_launch(&["--incognito".to_owned()], Vec::new());
-        settle(&app);
-        assert!(incognito_urls(&app).is_empty());
-        assert_eq!(windows(&app, WindowKind::Main).len(), before);
-        let main = main_urls(&app);
-        assert!(main.contains(&"https://a.test/".to_owned()), "{main:?}");
-        assert!(main.contains(&"https://b.test/".to_owned()), "{main:?}");
-    }
-
     fn app_with_hooks(dir: &std::path::Path, hooks: serde_json::Value) -> Arc<AppCoordinator> {
         std::fs::create_dir_all(dir.join("config")).expect("config dir");
         std::fs::write(dir.join("config/hooks.json"), hooks.to_string()).expect("hooks");
@@ -824,7 +796,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_single_dash_private_launch_reaches_its_private_window_with_every_link() {
         let _scope = crate::control_scope::ControlScope::isolated();
@@ -847,7 +818,6 @@ mod tests {
         assert_eq!(windows(&app, WindowKind::Main), main_before);
     }
 
-    #[cfg(not(target_os = "macos"))]
     fn regular_urls(app: &AppCoordinator) -> Vec<String> {
         let state = app.store().snapshot();
         let mut urls: Vec<String> = state
@@ -861,7 +831,6 @@ mod tests {
         urls
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_private_launch_link_never_reaches_a_regular_window_or_little_ardia() {
         let _scope = crate::control_scope::ControlScope::isolated();
@@ -873,7 +842,6 @@ mod tests {
         assert_eq!(regular_urls(&app), regular_before);
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_private_launch_without_links_opens_a_private_window() {
         let _scope = crate::control_scope::ControlScope::isolated();
@@ -898,7 +866,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_new_window_launch_opens_its_links_in_a_window_of_their_own() {
         use crate::coordinator::ShellEffect;
@@ -951,7 +918,6 @@ mod tests {
         assert!(main_urls(&app).contains(&"https://queued.test/".to_owned()));
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_launch_window_opens_every_link_past_the_socket_cap() {
         let _scope = crate::control_scope::ControlScope::isolated();

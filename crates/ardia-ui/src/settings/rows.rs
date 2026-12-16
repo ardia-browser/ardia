@@ -1035,8 +1035,8 @@ pub const ROWS: &[Row] = &[
         .says(APP_ICON_PLACES)
         .keys("dock icon taskbar icon window icon logo")
         .when(When::AppIcons, ""),
-    row("appearance.appIconTintWithTheme", Appearance, "Look", "Tint the Winter icon with the profile color", Toggle("appIconTintWithTheme"))
-        .explains("Off keeps the Winter icon as it ships, whichever profile is active.")
+    row("appearance.appIconTintWithTheme", Appearance, "Look", "Tint the Default icon with the profile color", Toggle("appIconTintWithTheme"))
+        .explains("Off keeps the Default icon as it ships, whichever profile is active.")
         .keys("dock icon app icon tint colour color profile theme winter neutral untinted space")
         .when(if cfg!(target_os = "macos") { When::AppIcons } else { When::Unavailable }, ""),
     row("appearance.interfaceScale", Appearance, "Size and text", "Interface size", Control::Custom(C::InterfaceSize))

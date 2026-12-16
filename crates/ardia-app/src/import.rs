@@ -337,19 +337,25 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         ),
         ".config/microsoft-edge",
     ),
-    chromium(
-        "edgeBeta",
-        "Microsoft Edge Beta",
-        &["com.microsoft.edgemac.Beta"],
-        "Microsoft Edge Beta",
-        ("Microsoft Edge Safe Storage", "Microsoft Edge"),
+    linux(
+        chromium(
+            "edgeBeta",
+            "Microsoft Edge Beta",
+            &["com.microsoft.edgemac.Beta"],
+            "Microsoft Edge Beta",
+            ("Microsoft Edge Safe Storage", "Microsoft Edge"),
+        ),
+        ".config/microsoft-edge-beta",
     ),
-    chromium(
-        "edgeDev",
-        "Microsoft Edge Dev",
-        &["com.microsoft.edgemac.Dev"],
-        "Microsoft Edge Dev",
-        ("Microsoft Edge Safe Storage", "Microsoft Edge"),
+    linux(
+        chromium(
+            "edgeDev",
+            "Microsoft Edge Dev",
+            &["com.microsoft.edgemac.Dev"],
+            "Microsoft Edge Dev",
+            ("Microsoft Edge Safe Storage", "Microsoft Edge"),
+        ),
+        ".config/microsoft-edge-dev",
     ),
     chromium(
         "edgeCanary",
@@ -368,19 +374,25 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         ),
         ".config/BraveSoftware/Brave-Browser",
     ),
-    chromium(
-        "braveBeta",
-        "Brave Beta",
-        &["com.brave.Browser.beta"],
-        "BraveSoftware/Brave-Browser-Beta",
-        ("Brave Safe Storage", "Brave"),
+    linux(
+        chromium(
+            "braveBeta",
+            "Brave Beta",
+            &["com.brave.Browser.beta"],
+            "BraveSoftware/Brave-Browser-Beta",
+            ("Brave Safe Storage", "Brave"),
+        ),
+        ".config/BraveSoftware/Brave-Browser-Beta",
     ),
-    chromium(
-        "braveNightly",
-        "Brave Nightly",
-        &["com.brave.Browser.nightly"],
-        "BraveSoftware/Brave-Browser-Nightly",
-        ("Brave Safe Storage", "Brave"),
+    linux(
+        chromium(
+            "braveNightly",
+            "Brave Nightly",
+            &["com.brave.Browser.nightly"],
+            "BraveSoftware/Brave-Browser-Nightly",
+            ("Brave Safe Storage", "Brave"),
+        ),
+        ".config/BraveSoftware/Brave-Browser-Nightly",
     ),
     chromium(
         "braveDev",
@@ -410,12 +422,15 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         "BraveSoftware/Brave-Origin-Nightly",
         ("Brave Safe Storage", "Brave"),
     ),
-    chromium(
-        "helium",
-        "Helium",
-        &["net.imput.helium"],
-        "net.imput.helium",
-        ("Helium Storage Key", "Helium"),
+    linux(
+        chromium(
+            "helium",
+            "Helium",
+            &["net.imput.helium"],
+            "net.imput.helium",
+            ("Helium Storage Key", "Helium"),
+        ),
+        ".config/net.imput.helium",
     ),
     chromium(
         "aside",
@@ -448,12 +463,15 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         ),
         ".config/vivaldi",
     ),
-    chromium(
-        "vivaldiSnapshot",
-        "Vivaldi Snapshot",
-        &["com.vivaldi.Vivaldi.snapshot"],
-        "Vivaldi Snapshot",
-        ("Vivaldi Safe Storage", "Vivaldi"),
+    linux(
+        chromium(
+            "vivaldiSnapshot",
+            "Vivaldi Snapshot",
+            &["com.vivaldi.Vivaldi.snapshot"],
+            "Vivaldi Snapshot",
+            ("Vivaldi Safe Storage", "Vivaldi"),
+        ),
+        ".config/vivaldi-snapshot",
     ),
     chromium(
         "island",
@@ -462,26 +480,35 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         "Island",
         ("Island Safe Storage", "Island"),
     ),
-    chromium(
-        "chromeBeta",
-        "Google Chrome Beta",
-        &["com.google.Chrome.beta"],
-        "Google/Chrome Beta",
-        ("Chrome Safe Storage", "Chrome"),
+    linux(
+        chromium(
+            "chromeBeta",
+            "Google Chrome Beta",
+            &["com.google.Chrome.beta"],
+            "Google/Chrome Beta",
+            ("Chrome Safe Storage", "Chrome"),
+        ),
+        ".config/google-chrome-beta",
     ),
-    chromium(
-        "chromeDev",
-        "Google Chrome Dev",
-        &["com.google.Chrome.dev"],
-        "Google/Chrome Dev",
-        ("Chrome Safe Storage", "Chrome"),
+    linux(
+        chromium(
+            "chromeDev",
+            "Google Chrome Dev",
+            &["com.google.Chrome.dev"],
+            "Google/Chrome Dev",
+            ("Chrome Safe Storage", "Chrome"),
+        ),
+        ".config/google-chrome-unstable",
     ),
-    chromium(
-        "chromeCanary",
-        "Google Chrome Canary",
-        &["com.google.Chrome.canary"],
-        "Google/Chrome Canary",
-        ("Chrome Safe Storage", "Chrome"),
+    linux(
+        chromium(
+            "chromeCanary",
+            "Google Chrome Canary",
+            &["com.google.Chrome.canary"],
+            "Google/Chrome Canary",
+            ("Chrome Safe Storage", "Chrome"),
+        ),
+        ".config/google-chrome-canary",
     ),
     linux(
         chromium(
@@ -1966,6 +1993,52 @@ mod tests {
                 .iter()
                 .any(|p| p.kinds.iter().any(|k| k == "bookmarks"))
         );
+    }
+
+    #[test]
+    fn linux_discovery_finds_helium_and_every_channel_in_its_config_folder() {
+        use ardia_ui::onboarding::source::source_tiles_on;
+        let home = tempfile::tempdir().unwrap();
+        let folders = [
+            ("helium", "net.imput.helium"),
+            ("chromeBeta", "google-chrome-beta"),
+            ("chromeDev", "google-chrome-unstable"),
+            ("chromeCanary", "google-chrome-canary"),
+            ("edgeBeta", "microsoft-edge-beta"),
+            ("edgeDev", "microsoft-edge-dev"),
+            ("braveBeta", "BraveSoftware/Brave-Browser-Beta"),
+            ("braveNightly", "BraveSoftware/Brave-Browser-Nightly"),
+            ("vivaldiSnapshot", "vivaldi-snapshot"),
+        ];
+        for (_, folder) in folders {
+            let profile = home.path().join(".config").join(folder).join("Default");
+            std::fs::create_dir_all(&profile).unwrap();
+            std::fs::write(profile.join("Bookmarks"), "{}").unwrap();
+        }
+        let found = detect_browsers_at(&Places::on(Platform::Linux, home.path()), &|_| false);
+        let ids: Vec<String> = found.iter().map(|b| b.id.clone()).collect();
+        for (id, folder) in folders {
+            let browser = found
+                .iter()
+                .find(|b| b.id == id)
+                .unwrap_or_else(|| panic!("{id} in {ids:?}"));
+            let root = home.path().join(".config").join(folder);
+            assert!(
+                browser
+                    .profiles
+                    .iter()
+                    .any(|p| Path::new(&p.path).starts_with(&root)),
+                "{id} reads {}",
+                root.display()
+            );
+        }
+        let tiles = source_tiles_on(false, |_| false, &["helium".to_owned()]);
+        let helium = tiles
+            .iter()
+            .find(|t| t.found)
+            .expect("Helium found on Linux is offered in onboarding");
+        assert_eq!(helium.import_id.unwrap_or(helium.source.key()), "helium");
+        assert_eq!(helium.name, "Helium");
     }
 
     const WINDOWS_DIA_STORE_FOLDER: &str =

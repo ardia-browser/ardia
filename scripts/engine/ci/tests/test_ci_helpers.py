@@ -197,6 +197,33 @@ class TripwireTest(Scratch):
         self.assertIn("a_mount", str(ctx.exception))
         self.assertIn("mount point", str(ctx.exception))
 
+    def test_symlink_root_uses_target_device_and_helper_env_drops_tripwire_key(self):
+        from unittest import mock
+        import tripwire
+
+        target = self.tmp / "target-root"
+        write(target / "sub/file.txt", "ok")
+        link_root = self.tmp / "link-root"
+        os.symlink(target, link_root)
+        real_stat = os.stat
+        real_lstat = os.lstat
+
+        def fake_lstat(path, *args, **kwargs):
+            st = real_lstat(path, *args, **kwargs)
+            if os.fspath(path) == os.fspath(link_root):
+                return mock.Mock(st_dev=st.st_dev + 777, st_ino=st.st_ino, st_mode=st.st_mode,
+                                 st_size=st.st_size, st_mtime_ns=st.st_mtime_ns)
+            return st
+
+        with mock.patch.object(os, "lstat", side_effect=fake_lstat), mock.patch.object(os, "stat", side_effect=real_stat):
+            entries = list(tripwire.walk_entries(link_root))
+        self.assertEqual([rel for rel, _, _ in entries], ["sub/file.txt"])
+
+        with mock.patch.dict(os.environ, {"TRIPWIRE_KEY": KEY, "OTHER_VAR": "1"}):
+            env = tripwire.helper_env()
+        self.assertNotIn("TRIPWIRE_KEY", env)
+        self.assertEqual(env.get("OTHER_VAR"), "1")
+
 
 @unittest.skipUnless(any(shutil.which(t) and b"GNU tar" in subprocess.run([shutil.which(t), "--version"], capture_output=True).stdout
                          for t in ("gtar", "tar")) and shutil.which("zstd"), "needs GNU tar and zstd")

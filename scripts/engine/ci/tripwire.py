@@ -38,7 +38,7 @@ EMPTY_SHA256 = b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b85
 
 def walk_entries(root):
     root_str = os.fspath(root)
-    root_st = os.lstat(root_str)
+    root_st = os.stat(root_str)
     stack = [(root_str, "", root_st.st_dev, root_st.st_ino)]
     while stack:
         dirpath, rel_prefix, parent_dev, parent_ino = stack.pop()
@@ -90,12 +90,16 @@ def sha_batch_py(paths):
     return [sha(path) for path in paths]
 
 
+def helper_env():
+    return {k: v for k, v in os.environ.items() if k != "TRIPWIRE_KEY"}
+
+
 def sha256sum_bin():
     exe = shutil.which("sha256sum")
     if not exe:
         return None
     try:
-        probe = subprocess.run([exe, "-z", "--", os.devnull], capture_output=True)
+        probe = subprocess.run([exe, "-z", "--", os.devnull], capture_output=True, env=helper_env())
     except OSError:
         return None
     devnull = os.fsencode(os.devnull)
@@ -107,8 +111,8 @@ def sha256sum_bin():
     return None
 
 
-def sha_batch_cmd(exe, paths):
-    proc = subprocess.run([exe, "-z", "--", *paths], capture_output=True, check=True)
+def sha_batch_cmd(exe, paths, env=None):
+    proc = subprocess.run([exe, "-z", "--", *paths], capture_output=True, check=True, env=helper_env() if env is None else env)
     records = proc.stdout.split(b"\0")
     if not records or records[-1] != b"" or len(records) - 1 != len(paths):
         raise RuntimeError(f"tripwire: unexpected sha256sum record count ({len(records) - 1} != {len(paths)})")
@@ -125,7 +129,8 @@ def table(root, reuse=None):
     exe = sha256sum_bin()
     if exe:
         workers = max(4, os.cpu_count() or 8)
-        hash_batch = lambda paths: sha_batch_cmd(exe, paths)
+        env = helper_env()
+        hash_batch = lambda paths: sha_batch_cmd(exe, paths, env)
     else:
         workers = min(16, max(4, os.cpu_count() or 8))
         hash_batch = sha_batch_py

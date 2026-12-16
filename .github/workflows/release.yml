@@ -787,7 +787,11 @@ jobs:
             port_raw=$(git -C gpui status --porcelain --untracked-files=all)
             if [ -n "$port_raw" ]; then
               port_changed=$(printf '%s\n' "$port_raw" | sed 's|^\(...\)|\1gpui/|')
-              changed="${changed:+${changed}"$'\n'"}${port_changed}"
+              if [ -n "$changed" ]; then
+                changed="${changed}"$'\n'"${port_changed}"
+              else
+                changed="$port_changed"
+              fi
             fi
           fi
           [ -z "$changed" ] || { echo "::error::release changed files in the checkout:"; echo "$changed"; exit 1; }

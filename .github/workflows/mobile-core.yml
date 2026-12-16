@@ -273,6 +273,7 @@ jobs:
             .github/actions
             apps/iphone
             packages/mobile-core
+            packages/phone
             packages/core-rs
             packages/core
             crates

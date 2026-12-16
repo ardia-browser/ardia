@@ -4,7 +4,7 @@ use std::sync::Arc;
 use ardia_state::actions::{Action, GroupPatch, NewTab, Outcome};
 use ardia_state::groups::{self, GroupColor, TabGroup};
 use ardia_state::model::TabPin;
-use ardia_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
+use ardia_state::{BrowserState, ContainerId, GroupId, ProfileId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
 use crate::control_apply_closes as closes;
@@ -1241,7 +1241,13 @@ impl<'a> Runner<'a> {
         }
     }
 
-    fn open_tabs(&self, urls: &[String], to: &Space, created: &mut Vec<TabId>) -> Done<Vec<TabId>> {
+    fn open_tabs(
+        &self,
+        urls: &[String],
+        to: &Space,
+        container: Option<&ContainerId>,
+        created: &mut Vec<TabId>,
+    ) -> Done<Vec<TabId>> {
         let mut ids = Vec::new();
         for url in urls {
             let made = self
@@ -1252,6 +1258,7 @@ impl<'a> Runner<'a> {
                         profile: Some(to.profile.clone()),
                         background: true,
                         after: ids.last().cloned(),
+                        container: container.cloned(),
                         ..NewTab::default()
                     },
                 })
@@ -1453,9 +1460,12 @@ impl<'a> Runner<'a> {
             None => self.space(op, None)?,
         };
         let placement = asked.or_else(|| dest.as_ref().map(|d| d.placement.clone()));
+        let container =
+            crate::control_ops::targets::container_arg(&self.s(), &to.profile, op.get("container"))
+                .map_err(|problem| err(problem.code, problem.message))?;
         let mut created = Vec::new();
         let opened = (|| {
-            let ids = self.open_tabs(&op.list("urls"), &to, &mut created)?;
+            let ids = self.open_tabs(&op.list("urls"), &to, container.as_ref(), &mut created)?;
             if let Some(placement) = &placement {
                 self.place_each(&ids, placement);
             }
@@ -1756,10 +1766,10 @@ impl<'a> Runner<'a> {
         let mut made: Option<GroupId> = None;
         let built = (|| {
             if op.has("urls") {
-                self.open_tabs(&op.list("urls"), &to, &mut created)?;
+                self.open_tabs(&op.list("urls"), &to, None, &mut created)?;
             }
             if given.is_empty() && created.is_empty() {
-                self.open_tabs(&[String::new()], &to, &mut created)?;
+                self.open_tabs(&[String::new()], &to, None, &mut created)?;
             }
             let moved = self.moved_into(&given, &to);
             let ids: Vec<TabId> = moved.iter().chain(created.iter()).cloned().collect();

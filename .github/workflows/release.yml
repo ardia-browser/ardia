@@ -1502,7 +1502,7 @@ jobs:
             import { readFileSync, statSync } from "node:fs";
             import { basename, join } from "node:path";
             import { openWindowsEnvelope } from "./scripts/windows/sign-update.mjs";
-            const [dir, version] = process.argv.slice(1);
+            const [dir, version] = process.argv.slice(2);
             const pub = createPublicKey(readFileSync("scripts/windows/windows-update.pem"));
             const { signature, manifest } = openWindowsEnvelope(readFileSync(join(dir, "windows-update.feed")));
             assert.equal(verify(null, manifest, pub, signature), true, "Ed25519 signature invalid");

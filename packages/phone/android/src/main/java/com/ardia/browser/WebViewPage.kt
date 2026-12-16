@@ -1078,7 +1078,7 @@ internal class WebViewPage(
             )
         }
         if (ErrorPages.takesFromPage(failedUrl)) {
-            readPageLook(web)
+            readPageLook(web, pageFinished = true)
             val generation = mutableState.value.navigationGeneration
             web.postDelayed({ if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 500L)
             web.postDelayed({ if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 1500L)
@@ -1478,10 +1478,10 @@ internal class WebViewPage(
     override fun setFooterClearance(dp: Float) {
         if (footerClearanceDp == dp) return
         footerClearanceDp = dp
-        if (ErrorPages.takesFromPage(failedUrl)) webView?.let(::readPageLook)
+        if (ErrorPages.takesFromPage(failedUrl)) webView?.let { readPageLook(it) }
     }
 
-    private fun readPageLook(web: WebView) {
+    private fun readPageLook(web: WebView, pageFinished: Boolean = false) {
         val url = web.url ?: return
         if (!BrowserUrl.isWeb(url)) return
         val generation = mutableState.value.navigationGeneration
@@ -1489,11 +1489,15 @@ internal class WebViewPage(
             if (web !== webView || web.url != url || mutableState.value.navigationGeneration != generation) return@evaluateJavascript
             val look = PageScripts.decodeEvaluationResult(raw)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@evaluateJavascript
             fun text(key: String): String? = if (look.isNull(key)) null else look.optString(key).ifEmpty { null }
+            val hasBottomBar = look.optBoolean("bottomBar", false)
+            val bottomBarColor = PageColors.parseCss(text("bottomBarColor"))
+            if (!pageFinished) {
+                update { it.copy(hasBottomBar = hasBottomBar, bottomBarColor = bottomBarColor) }
+                return@evaluateJavascript
+            }
             val favicon = text("icon") ?: Uri.parse(url).buildUpon().encodedPath("/favicon.ico").encodedQuery(null).fragment(null).build().toString()
             val theme = PageColors.parseCss(text("theme"))
             val background = PageColors.parseCss(text("background"))
-            val hasBottomBar = look.optBoolean("bottomBar", false)
-            val bottomBarColor = PageColors.parseCss(text("bottomBarColor"))
             reportsContent = look.optBoolean("content", false)
             update { it.copy(faviconUrl = favicon, themeColor = theme, backgroundColor = background, hasBottomBar = hasBottomBar, bottomBarColor = bottomBarColor) }
         }

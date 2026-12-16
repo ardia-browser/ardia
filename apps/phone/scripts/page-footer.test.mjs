@@ -87,11 +87,18 @@ test("dismissing and reopening a popup rechecks docking without a navigation", (
   const inspect = () => JSON.parse(vm.runInNewContext(script, { window, document, MutationObserver, getComputedStyle: node => node }));
   assert.equal(inspect().bottomBar, true);
   controls = [];
+  window.innerHeight = 728;
+  window.dispatchEvent(new Event("resize"));
+  check();
+  assert.deepEqual(messages, []);
+  assert.equal(inspect().bottomBar, true);
+  document.dispatchEvent(new Event("click"));
   changed();
   check();
   assert.equal(messages.pop(), "bottomControlsChanged");
   assert.equal(inspect().bottomBar, false);
   assert.ok(style);
+  window.innerHeight = 800;
   controls = [sheet, nav];
   document.dispatchEvent(new Event("click"));
   check();

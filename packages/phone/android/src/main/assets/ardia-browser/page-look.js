@@ -119,8 +119,23 @@
     }
     return { element: null, color: null };
   };
-  const current = detectBottom();
-  const bottomBar = !!current.element;
+  const measureBottom = () => {
+    const next = detectBottom();
+    const previous = window.__ardiaDockViewport;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const shrank = previous && previous.width === width && height < previous.height &&
+      previous.height - height <= Math.ceil(clearanceDp / (window.visualViewport?.scale || 1)) + 2;
+    if (shrank && !next.element) return { element: null, color: previous.color, docked: true };
+    if (next.element) {
+      window.__ardiaDockViewport = { width, height: shrank ? previous.height : height, color: next.color };
+    } else {
+      delete window.__ardiaDockViewport;
+    }
+    return { ...next, docked: !!next.element };
+  };
+  const current = measureBottom();
+  const bottomBar = current.docked;
   const bottomBarColor = current.color;
   const isViewportLocked = () => !!scrollRoot && scrollRoot.scrollHeight <= window.innerHeight + 12;
   const viewportLocked = isViewportLocked();
@@ -129,8 +144,9 @@
     let timer = 0;
     const check = () => {
       timer = 0;
-      const next = detectBottom();
-      if (next.element !== current.element || next.color !== current.color || isViewportLocked() !== viewportLocked) {
+      const next = measureBottom();
+      if (next.docked !== bottomBar || next.color !== current.color ||
+          (next.element && next.element !== current.element) || isViewportLocked() !== viewportLocked) {
         window.ardiaPage.postMessage('bottomControlsChanged');
       }
     };
@@ -157,6 +173,7 @@
       viewport = window.setTimeout(check, 150);
     };
     const onInteract = () => {
+      delete window.__ardiaDockViewport;
       schedule();
       window.clearTimeout(settled);
       window.clearTimeout(late);

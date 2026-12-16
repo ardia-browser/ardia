@@ -182,6 +182,8 @@ function fingerprint(c: CompanionState): string {
       return [
         name, s.seq, s.journal, s.recoveryInspected, s.outbox.length, Object.keys(s.files).length,
         s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, s.vv, s.extra, s.seen, s.skippedOversized,
+        s.disabledPrefixes, s.disabledPolicy, s.omittedPrefixSources, s.omissionPolicies,
+        s.omittedKeys, s.omittedKeyVv, s.omittedKeyAt, s.omittedPrefixVv, s.omittedPrefixAt,
       ];
     });
   return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);

@@ -384,6 +384,7 @@ fn finish_outgoing(
                 vv: None,
                 at: file.at,
                 b: Some(bytes),
+                disabled_policy: None,
             },
         );
     }

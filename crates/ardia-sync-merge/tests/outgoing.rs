@@ -243,6 +243,12 @@ fn an_expired_send_compacted_into_a_snapshot_counts_as_published() {
         at: SENT_AT,
         vv: BTreeMap::from([(PHONE.to_owned(), 3)]),
         seen: BTreeMap::new(),
+        omitted_prefixes: None,
+        omitted_prefix_sources: None,
+        omission_policies: None,
+        disabled_prefixes: None,
+        disabled_policy: None,
+        omitted_keys: None,
         records: IndexMap::new(),
     };
     carrier.holding("snapshot", &snapshot_payload(&snapshot));
@@ -531,6 +537,12 @@ fn a_snapshot_holding_an_older_stamp_does_not_credit_the_newer_send() {
         at: SENT_AT,
         vv: BTreeMap::from([(PHONE.to_owned(), 1)]),
         seen: BTreeMap::new(),
+        omitted_prefixes: None,
+        omitted_prefix_sources: None,
+        omission_policies: None,
+        disabled_prefixes: None,
+        disabled_policy: None,
+        omitted_keys: None,
         records: IndexMap::from([(
             older.k.clone(),
             SyncRecord {

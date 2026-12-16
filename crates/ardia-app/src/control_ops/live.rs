@@ -288,7 +288,9 @@ fn query_for(kind: LiveFolderKind, value: &Value) -> Result<String, ControlError
         return Err(bad("only a pull request folder takes a query."));
     }
     let Some(query) = value.as_str().map(str::trim) else {
-        return Err(bad("query is text in GitHub's search syntax, or \"\" for all."));
+        return Err(bad(
+            "query is text in GitHub's search syntax, or \"\" for all.",
+        ));
     };
     if query.chars().count() > MAX_QUERY {
         return Err(bad(format!("query is at most {MAX_QUERY} characters.")));
@@ -677,7 +679,10 @@ mod tests {
         let given = |value: Value| {
             query_for(LiveFolderKind::PullRequests, &value).map_err(|error| error.message)
         };
-        assert_eq!(given(json!("  draft:false  ")), Ok("draft:false".to_owned()));
+        assert_eq!(
+            given(json!("  draft:false  ")),
+            Ok("draft:false".to_owned())
+        );
         assert_eq!(given(json!("")), Ok(String::new()));
         assert!(given(json!(null)).is_err());
         assert!(given(json!(["draft:false"])).is_err());

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use ardia_state::live::query::{PullRequestQuery, UnknownTerm};
 use ardia_state::live::{
     FolderState, LiveCommand, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId, LiveState,
 };
@@ -82,6 +83,7 @@ fn folder_row(l: &LiveState, f: &LiveFolder) -> Value {
         "collapsed": f.collapsed,
         "sources": keys(&f.sources),
         "filters": field("filters"),
+        "query": f.query,
         "groupStacks": f.group_stacks,
         "showCompleted": f.show_completed,
         "hiddenRepos": f.hidden_repos,
@@ -280,6 +282,18 @@ fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
     row_now(&made)
 }
 
+fn query_for(kind: LiveFolderKind, query: &str) -> Result<String, ControlError> {
+    if kind != LiveFolderKind::PullRequests {
+        return Err(bad("only a pull request folder takes a query."));
+    }
+    PullRequestQuery::parse(query).map_err(|UnknownTerm(term)| {
+        bad(format!(
+            "\"{term}\" isn't a filter Ardia knows. Use draft:, org:, user:, repo: and author:, with - in front to leave matches out."
+        ))
+    })?;
+    Ok(query.to_owned())
+}
+
 fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let hub = hub()?;
     let l = hub.snapshot();
@@ -321,6 +335,12 @@ fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
         }
         None => None,
     };
+    if let Some(query) = p.get("query").and_then(Value::as_str) {
+        commands.push(LiveCommand::SetQuery {
+            folder: f.id.clone(),
+            query: query_for(f.kind, query)?,
+        });
+    }
     let sources = match p.get("sources") {
         Some(given) => Some(sources_for(&l, f.kind, Some(given))?),
         None => None,
@@ -582,6 +602,7 @@ pub const METHODS: &[SocketMethod] = &[
                 "authored": schema::bool("Pull requests you opened"),
                 "reviewRequests": schema::bool("Reviews asked of you")
             }), &[]),
+            "query": {"type": "string", "maxLength": 1000, "description": "Which pull requests to list, in GitHub's search syntax: draft:, org:, user:, repo: and author:, with - in front to leave matches out; empty for all"},
             "groupStacks": schema::bool("Group stacked pull requests"),
             "showCompleted": schema::bool("Show merged, closed and reviewed items for a while")
         }), &["folder"])

@@ -1,7 +1,9 @@
 use ardia_state::ProfileId;
+use ardia_state::live::{LiveCommand, LiveFolderKind, LiveState};
 use gpui::TestAppContext;
 
 use super::support::{Browser, InWindow, send_and_park as send};
+use crate::mock::HostCall;
 use crate::msg::Msg;
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
 
@@ -62,6 +64,63 @@ fn rename_sheet_commits_a_trimmed_name(cx: &mut TestAppContext) {
         browser.state().profile(id.as_str()).map(|p| p.name.clone()),
         Some("Home".to_owned())
     );
+}
+
+#[gpui::test]
+fn custom_filter_sheet_names_a_bad_term_then_sets_and_clears_the_query(cx: &mut TestAppContext) {
+    let staged = |query: &str| {
+        let mut live = LiveState::default();
+        live.create_folder(
+            "lf".into(),
+            "default",
+            LiveFolderKind::PullRequests,
+            None,
+            0,
+        );
+        live.set_query("lf", query);
+        live
+    };
+    let asked = |browser: &Browser| -> Vec<String> {
+        browser
+            .host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::Live(LiveCommand::SetQuery { query, .. }) => Some(query),
+                _ => None,
+            })
+            .collect()
+    };
+    let browser = Browser::open(cx);
+    browser.host.set_live(staged(""));
+    let open = Msg::People(PeopleMsg::FilterLiveFolder("lf".into()));
+    send(&browser, cx, open.clone());
+    let resting = browser
+        .bounds(cx, "filter-live-folder")
+        .expect("the filter sheet");
+    browser.typed(cx, "label:bug");
+    browser.keys(cx, "enter");
+    let explained = browser
+        .bounds(cx, "filter-live-folder")
+        .expect("the sheet stays open");
+    assert!(explained.size.height > resting.size.height);
+    assert_eq!(asked(&browser), Vec::<String>::new());
+    browser.keys(cx, "cmd-a");
+    browser.typed(cx, " draft:false ");
+    assert_eq!(
+        browser
+            .bounds(cx, "filter-live-folder")
+            .map(|sheet| sheet.size.height),
+        Some(resting.size.height)
+    );
+    browser.keys(cx, "enter");
+    assert!(!people(&browser, cx, |layer| layer.is_open()));
+    assert_eq!(asked(&browser), ["draft:false"]);
+    browser.host.set_live(staged("draft:false"));
+    send(&browser, cx, open);
+    browser.keys(cx, "backspace");
+    browser.keys(cx, "enter");
+    assert_eq!(asked(&browser), ["draft:false", ""]);
 }
 
 #[gpui::test]

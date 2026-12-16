@@ -16,6 +16,16 @@ class PageMediaFramesTest {
         frames.order(command, seconds)?.let { it.reply to JSONObject(it.message.removePrefix(PageMediaScript.PREFIX)) }
 
     @Test
+    fun clearingFramesForANewDocumentForgetsEveryRecordedOrigin() {
+        val frames = PageMediaFrames<String>()
+        frames.heard(PageMediaMessage.parse(PageMediaScript.PREFIX + """{"type":"hello","token":"aaaaaaaa"}""")!!, "player", 1, 1.0, "https://player.example")
+        assertEquals("https://player.example", frames.originOf("player"))
+        frames.clear()
+        assertNull(frames.originOf("player"))
+        assertTrue(frames.knownFrames.isEmpty())
+    }
+
+    @Test
     fun fullscreenVideoKeepsCommandsAndStateWhenAnotherFrameStartsAudio() {
         val frames = PageMediaFrames<String>()
         heard(frames, "video", """{"type":"media","token":"aaaaaaaa","state":"paused","hasVideo":true,"isFullscreen":true,"duration":3,"playback":1}""", 1)

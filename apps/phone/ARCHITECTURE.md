@@ -5697,6 +5697,7 @@ titles and phrases that post links instead.
   playing pages stay past the six live pages for a minute that only another report renews (native asks for one every
   20 s), the two most recently paused for 10 minutes, and memory pressure keeps only the newest playing one; the
   engine trims again and schedules the next check whenever that changes, so a lapsed page leaves without a tab change.
+  If a tab with media that was already played is released (live-page trim or memory pressure) and later revisited, `PageMediaRestore` preserves the last reported playback position across discard and reloads the page paused at that position when matching media from the same origin becomes seekable; unplayed media, live/unbounded streams, near-end positions, and navigations to a different URL start fresh. The position stays kept after it is restored until the media plays again or the tab leaves that URL, so a tab released again before the person presses Play still comes back at the same point. iPhone does not do this yet (#9786).
   - **What a tab you left does** (measured on the Pixel 9 emulator, System WebView 124, 2026-12-01). Its WebView
     leaves the window and Chromium hides it: `<audio>` plays on, but a playing video with sound is paused 2 ms after
     the `visibilitychange`, and a `play()` while hidden is paused again 3 ms later; shown again, Chromium resumes the

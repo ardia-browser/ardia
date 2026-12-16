@@ -48,6 +48,7 @@ On Android, missing on iPhone:
 
 | Feature | iPhone today |
 |---|---|
+| A released tab whose media was played comes back paused at the same position (#6376) | a discarded tab reloads and its media starts at 0:00 (#9786) |
 | Open in App row in the page menu (#8377) | not shown; iOS has no API to check whether a universal-link app is installed without opening it |
 | Sync through Google Drive (#6549) | iCloud Drive sync |
 | The page's own player kept by the mini player while embedded frames crowd its 8-frame and 16-token bounds (#6377) | the entry updated longest ago is dropped, main frame or not |

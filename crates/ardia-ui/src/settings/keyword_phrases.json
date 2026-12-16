@@ -90,6 +90,7 @@
   "tabs.cleanUp": ["archive", "auto close", "inactive tabs", "duplicates", "custom", "minutes", "clean up tabs i haven't used in"],
   "tabs.suggestCleanUp": ["upsell", "tidy", "suggestion", "don't show again", "card", "inactive tabs", "suggest cleaning up when tabs pile up"],
   "tabs.tidyTabs": ["tidy", "broom", "organize tabs", "group by site", "clean up", "arc max"],
+  "appearance.showUntitledBookmarkUrls": ["unnamed bookmarks", "untitled bookmarks", "untitled", "icon only", "favicon only", "empty title", "no name", "hide url"],
   "appearance.theme": ["appearance", "dark mode", "light mode", "dark", "light", "automatic", "night", "system"],
   "appearance.adaptiveDarkMode": ["dark websites", "dark pages", "force dark", "dark reader", "night mode", "darken websites"],
   "appearance.interfaceStyle": ["liquid glass", "glass", "classic", "flat", "translucent", "transparency", "glow", "frosted"],

@@ -467,6 +467,7 @@ settings! {
     show_cli_pill: "showCliPill" => bool = true, any, true;
     show_bookmarks: "showBookmarks" => bool = true, any, true;
     bookmarks_bar: "bookmarksBar" => BookmarksBar = BookmarksBar::Never, any, true;
+    show_untitled_bookmark_urls: "showUntitledBookmarkUrls" => bool = false, any, true;
     bookmarks_import_dismissed: "bookmarksImportDismissed" => bool = false, any, false;
     copy_url_hints_shown: "copyUrlHintsShown" => u32 = 0, any, false;
     appearance: "appearance" => Appearance = Appearance::Auto, any, true;
@@ -879,7 +880,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 152);
+        assert_eq!(SETTINGS.len(), 153);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 
@@ -898,6 +899,30 @@ mod tests {
         let loaded = Settings::from_value(Some(&json!({ "keepTopAppsRunning": true })));
         assert_eq!(loaded.get("keepTopAppsRunning"), None);
         assert_eq!(loaded, Settings::default());
+    }
+
+    #[test]
+    fn unnamed_bookmark_urls_are_off_by_default_and_round_trip() {
+        assert!(!Settings::default().show_untitled_bookmark_urls);
+        let mut settings = Settings::default();
+        settings
+            .set("showUntitledBookmarkUrls", &json!(false))
+            .expect("set");
+        assert!(!settings.show_untitled_bookmark_urls);
+        assert_eq!(settings.to_value()["showUntitledBookmarkUrls"], json!(false));
+        settings
+            .set("showUntitledBookmarkUrls", &json!(true))
+            .expect("set");
+        assert!(settings.show_untitled_bookmark_urls);
+        let loaded = Settings::from_value(Some(&settings.to_value()));
+        assert!(loaded.show_untitled_bookmark_urls);
+        settings
+            .set("showUntitledBookmarkUrls", &json!(false))
+            .expect("set");
+        let loaded = Settings::from_value(Some(&settings.to_value()));
+        assert!(!loaded.show_untitled_bookmark_urls);
+        let info = Settings::info("showUntitledBookmarkUrls").expect("info");
+        assert!(info.synced && info.config_file);
     }
 
     #[test]

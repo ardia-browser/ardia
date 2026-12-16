@@ -122,6 +122,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("showFullUrl", "must be true or false"),
     ("showBookmarks", "must be true or false"),
     ("bookmarksBar", "must be always, newTab or never"),
+    ("showUntitledBookmarkUrls", "must be true or false"),
     ("bookmarksImportDismissed", "must be true or false"),
     ("copyUrlHintsShown", "must be a whole number"),
     ("appearance", "must be auto, light or dark"),
@@ -541,9 +542,7 @@ pub fn config_shortcuts(
 
 fn keyword_ok(value: &str) -> bool {
     (1..=32).contains(&value.chars().count())
-        && !value
-            .chars()
-            .any(|c| c.is_whitespace() || "/?#:@.!".contains(c))
+        && !value.chars().any(|c| c.is_whitespace() || "/?#:@.!".contains(c))
 }
 
 fn template_ok(template: &str) -> bool {

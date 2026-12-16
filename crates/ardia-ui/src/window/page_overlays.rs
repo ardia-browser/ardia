@@ -2568,22 +2568,9 @@ mod tests {
 
     fn layout_of(kind: EffectiveLayout, dock: f32, peek: f32) -> ChromeLayout {
         crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
-            width: 1200.0,
-            height: 800.0,
-            layout: kind,
-            inset: 9.0,
-            sidebar_width: 236.0,
-            trailing: false,
             dock,
             peek,
-            compact: false,
-            full_screen: false,
-            titled_by_desktop: false,
-            page_full_screen: false,
-            has_sidebar: true,
-            field_hidden: false,
-            window_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
-            window_edge_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
+            ..crate::window::layout::LayoutInput::for_tests(kind)
         })
     }
 

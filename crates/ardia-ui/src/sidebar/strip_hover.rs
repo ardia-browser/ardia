@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use crate::sidebar::hover_card::Fade;
 use ardia_state::TabId;
-use ardia_theme::motion::{CubicBezier, HOVER_CARD_FADE_MS};
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Bounds, IntoElement, ParentElement, Pixels, RenderOnce,
     Styled, Window, anchored, canvas, deferred, div, point, prelude::*,
@@ -21,46 +21,6 @@ pub struct Card {
     pub tab: TabId,
     pub anchor: Bounds<Pixels>,
     pub generation: u64,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Fade {
-    from: f32,
-    to: f32,
-    started: Instant,
-    span: Duration,
-}
-
-impl Fade {
-    fn alpha(&self, now: Instant, still: bool) -> f32 {
-        if still || self.span.is_zero() {
-            return self.to;
-        }
-        let t = (now.saturating_duration_since(self.started).as_secs_f32()
-            / self.span.as_secs_f32())
-        .clamp(0.0, 1.0);
-        let eased = CubicBezier::HOVER_CARD.ease(f64::from(t)) as f32;
-        self.from + (self.to - self.from) * eased
-    }
-
-    fn running(&self, now: Instant, still: bool) -> bool {
-        !still && !self.span.is_zero() && now.saturating_duration_since(self.started) < self.span
-    }
-
-    fn retarget(from: f32, to: f32, now: Instant, still: bool) -> Self {
-        let distance = (to - from).abs();
-        let ms = if still || distance < 1e-4 {
-            0
-        } else {
-            ((HOVER_CARD_FADE_MS as f32) * distance).round().max(1.0) as u64
-        };
-        Self {
-            from,
-            to,
-            started: now,
-            span: Duration::from_millis(ms),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default)]

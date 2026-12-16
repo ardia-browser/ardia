@@ -676,19 +676,11 @@ impl<T: DesktopTransport> DesktopEngine<T> {
 
     pub(super) fn tab_op_command(&self, tab: EngineTabId, command: TabCommand) -> EngineResult<()> {
         let payload = match command {
-            TabCommand::SetZoom { factor } if !self.transport.speaks_v2() => {
-                return self.set_zoom_by_tab_call(tab, factor);
-            }
             TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "zoom": factor }),
             command => payload_of(&command)?,
         };
         self.now("tab.op", self.tab_target(tab, payload))
             .map(|_| ())
-    }
-
-    fn set_zoom_by_tab_call(&self, tab: EngineTabId, factor: f64) -> EngineResult<()> {
-        let (args, native) = self.tab_call(tab, "setZoom", json!({ "zoom": factor }))?;
-        self.sync("tab.call", args, native).map(|_| ())
     }
 
     pub(super) fn tab_action_op(&self, tab: EngineTabId, action: TabAction) -> EngineResult<bool> {
@@ -1097,7 +1089,8 @@ mod tests {
             Err(EngineError::Unsupported(_))
         ));
         assert!(matches!(
-            s.engine.tab_command(s.tab, TabCommand::CloseDevTools),
+            s.engine
+                .tab_command(s.tab, TabCommand::SetZoom { factor: 1.5 }),
             Err(EngineError::Unsupported(_))
         ));
         assert!(s.engine.ask_before_leaving(s.tab).block().unwrap());
@@ -1584,29 +1577,6 @@ mod tests {
     }
 
     #[test]
-    fn a_v1_engine_restores_zoom_through_the_tab_call_it_answers() {
-        let s = setup(false);
-        let key = key_of(&s);
-        s.engine
-            .tab_command(s.tab, TabCommand::SetZoom { factor: 1.25 })
-            .unwrap();
-        assert_eq!(
-            last(&s.host),
-            (
-                "tab.call".into(),
-                json!({ "method": "setZoom", "zoom": 1.25, "key": key }),
-                WINDOW
-            )
-        );
-        answer(&s.host, "tab.call ", json!({ "error": "unknown method" }));
-        assert!(matches!(
-            s.engine
-                .tab_command(s.tab, TabCommand::SetZoom { factor: 1.5 }),
-            Err(EngineError::Unsupported(_))
-        ));
-    }
-
-    #[test]
     fn every_engine_host_accepts_the_verb_and_routes_the_zoom_ardia_sends() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let read = |path: &str| {
@@ -1660,10 +1630,6 @@ mod tests {
             ),
         ] {
             let host = squeeze(&sources.iter().map(|path| read(path)).collect::<String>());
-            let gated_ops = host
-                .split_once("constboolis_tab_op=")
-                .filter(|_| host.contains("if(is_tab_op&&ardia::desktop::DispatchDesktopTabOp("))
-                .map_or("", |(_, rest)| rest.split(';').next().unwrap());
             let forwards_ops = host
                 .contains(r#"ardia::desktop::DispatchDesktopTabOp(contents,StringArg(args,"op")"#)
                 || host.contains("ardia::desktop::DispatchDesktopTabOp(contents,op,");
@@ -1684,10 +1650,10 @@ mod tests {
                     ),
                     "tab.call" => {
                         let method = named("method");
-                        let wanted = format!(r#"method=="{method}""#);
-                        let by_op = gated_ops.contains(&wanted)
-                            && shared_ops.contains(&format!(r#"op=="{method}""#));
-                        (by_op || shared_calls.contains(&wanted), method)
+                        (
+                            shared_calls.contains(&format!(r#"method=="{method}""#)),
+                            method,
+                        )
                     }
                     other => panic!("zoom left as {other}"),
                 };

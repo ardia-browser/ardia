@@ -630,7 +630,8 @@ pub fn live_shift_layer() -> ardia_state::shortcuts::ShiftLayer {
 
 #[cfg(target_os = "macos")]
 pub fn window_cycle_key() -> Option<char> {
-    let text = mac::live_layout().get(50)?.as_deref()?;
+    let layout = mac::live_layout();
+    let text = layout.get(50)?.as_deref()?;
     let mut chars = text.chars();
     let c = chars.next()?;
     chars.next().is_none().then_some(c)

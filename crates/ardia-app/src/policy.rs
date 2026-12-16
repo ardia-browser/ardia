@@ -260,64 +260,9 @@ pub fn popups_open_as_tabs_in(enabled: bool, front: Option<WindowKind>) -> bool 
     enabled && front != Some(WindowKind::LittleArdia)
 }
 
-pub fn window_cycle_claimed(
-    map: &ardia_state::shortcuts::ShortcutMap,
-    layout_key: Option<char>,
-) -> (bool, bool) {
-    use ardia_state::shortcuts::{Key, Modifiers, Shortcut};
-
-    let cmd = Modifiers::COMMAND;
-    let cmd_shift = Modifiers {
-        command: true,
-        shift: true,
-        ..Modifiers::NONE
-    };
-    let claimed = |modifiers| {
-        std::iter::once('`').chain(layout_key).any(|key| {
-            map.command_for(&Shortcut::new(Key::Char(key), modifiers))
-                .is_some()
-        })
-    };
-    (claimed(cmd), claimed(cmd_shift))
-}
-
-fn mac_key_event_shortcut(
-    event: &ardia_engine::KeyEvent,
-) -> Option<ardia_state::shortcuts::Shortcut> {
-    use ardia_engine::Modifiers;
-    use ardia_state::shortcuts::{Key, Modifiers as ShortcutModifiers, Shortcut};
-
-    let raw = event.modifiers.chord();
-    let mut modifiers = ShortcutModifiers {
-        control: raw.contains(Modifiers::CONTROL),
-        option: raw.contains(Modifiers::OPTION),
-        shift: raw.contains(Modifiers::SHIFT),
-        command: raw.contains(Modifiers::COMMAND),
-        function: raw.contains(Modifiers::FUNCTION),
-    };
-    let key = if event.characters_ignoring_modifiers == "\u{19}" {
-        modifiers.shift = true;
-        Key::Tab
-    } else {
-        Key::from_appkit(&event.characters_ignoring_modifiers)?
-    };
-    if matches!(
-        key,
-        Key::Up
-            | Key::Down
-            | Key::Left
-            | Key::Right
-            | Key::Home
-            | Key::End
-            | Key::PageUp
-            | Key::PageDown
-            | Key::ForwardDelete
-            | Key::Function(_)
-    ) {
-        modifiers.function = false;
-    }
-    Some(Shortcut::new(key, modifiers))
-}
+#[cfg(test)]
+use crate::mac_switcher_keys::mac_key_event_shortcut;
+pub use crate::mac_switcher_keys::window_cycle_claimed;
 
 impl AppCoordinator {
     fn take_mac_tab_switcher_key(
@@ -326,20 +271,8 @@ impl AppCoordinator {
         event: &ardia_engine::KeyEvent,
     ) -> bool {
         use ardia_engine::{EngineBackend, KeyEventKind};
-        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
-        use ardia_state::shortcuts::{Key, Platform};
 
         if self.backend() != EngineBackend::Mac || event.kind != KeyEventKind::Down {
-            return false;
-        }
-        let Some(pressed) = mac_key_event_shortcut(event) else {
-            return false;
-        };
-        if !(pressed.modifiers.control
-            || pressed.modifiers.option
-            || pressed.modifiers.command
-            || matches!(pressed.key, Key::Function(_)))
-        {
             return false;
         }
         let Some(window) = self
@@ -357,12 +290,7 @@ impl AppCoordinator {
         {
             return false;
         }
-        #[cfg(target_os = "macos")]
-        let map = state.shortcut_map_on(Platform::Mac, &crate::global_hotkey::live_shift_layer());
-        #[cfg(not(target_os = "macos"))]
-        let map = state.shortcut_map(Platform::Mac);
-        let Some(command @ (SWITCHER_FORWARD | SWITCHER_BACKWARD)) = map.command_for(&pressed)
-        else {
+        let Some(command) = crate::mac_switcher_keys::mac_switcher_command(&state, event) else {
             return false;
         };
         ardia_telemetry::counts::count("mac_page_tab_switcher_taken");

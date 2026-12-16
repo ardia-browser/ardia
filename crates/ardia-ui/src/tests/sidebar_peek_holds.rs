@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use ardia_state::windows::Popover;
 use ardia_state::{Action, NewTab};
-use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, SteppedClock, peeking};
+use super::support::{Browser, InWindow, SteppedClock, peeking};
 use super::usage_sharing::sharing_on;
 use crate::UiHost;
 use crate::msg::Msg;
@@ -626,7 +626,7 @@ type NativeFrame = (
 );
 
 fn native_frames(browser: &Browser, cx: &mut TestAppContext) -> Vec<NativeFrame> {
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    cx.in_window(browser.handle.into(), |_, window, _| {
         window
             .rendered_scene()
             .flatten_groups()
@@ -634,7 +634,6 @@ fn native_frames(browser: &Browser, cx: &mut TestAppContext) -> Vec<NativeFrame>
             .map(|page| (page.bounds, page.content_mask.bounds))
             .collect()
     })
-    .expect("the window is open")
 }
 
 fn engine_slots(browser: &Browser) -> PageSlotFrames {
@@ -654,7 +653,7 @@ fn drawn(browser: &Browser, cx: &mut TestAppContext) -> Drawn {
     let sidebar = browser.update(cx, |view, _, _| {
         view.chrome_layout().and_then(|layout| layout.peek)
     });
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    cx.in_window(browser.handle.into(), |_, window, _| {
         let scale = window.scale_factor();
         let scene = window.rendered_scene().flatten_groups();
         let page = scene
@@ -673,7 +672,6 @@ fn drawn(browser: &Browser, cx: &mut TestAppContext) -> Drawn {
             rendered_sidebar,
         }
     })
-    .expect("the window is open")
 }
 
 fn tick(browser: &Browser, cx: &mut TestAppContext) -> Drawn {

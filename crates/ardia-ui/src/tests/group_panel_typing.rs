@@ -5,7 +5,7 @@ use gpui::EntityInputHandler;
 use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
 use super::nested_fold::set_folded;
-use super::support::{Browser, SteppedClock};
+use super::support::{Browser, OpenWindow, SteppedClock};
 use crate::sidebar::group_list::{
     group_panel_input_focused, group_panel_key, group_panel_palette, group_panel_query,
     group_panel_rows, group_panel_search_input, group_panel_selected_row,
@@ -67,8 +67,7 @@ impl Folded {
         folded
             .browser
             .handle
-            .update(cx, |view, window, cx| view.natives.focus(&page, window, cx))
-            .expect("the window is open");
+            .with_view(cx, |view, window, cx| view.natives.focus(&page, window, cx));
         cx.run_until_parked();
         assert!(folded.page_focused(cx), "the page starts with the keyboard");
         folded
@@ -309,15 +308,11 @@ fn a_page_whose_editing_state_is_unknown_keeps_the_keyboard(cx: &mut TestAppCont
 #[gpui::test]
 fn another_focused_control_keeps_the_keyboard(cx: &mut TestAppContext) {
     let folded = Folded::open(cx);
-    let other = folded
-        .browser
-        .handle
-        .update(cx, |_, window, cx| {
-            let other = cx.focus_handle();
-            window.focus(&other, cx);
-            other
-        })
-        .expect("the window is open");
+    let other = folded.browser.handle.with_view(cx, |_, window, cx| {
+        let other = cx.focus_handle();
+        window.focus(&other, cx);
+        other
+    });
     let mut visual = folded.hover_header(cx);
     assert!(
         !folded.field_focused(&mut visual),
@@ -680,8 +675,7 @@ fn tab_while_the_panel_fades_out_skips_its_search_field(cx: &mut TestAppContext)
     folded
         .browser
         .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+        .with_view(cx, |view, window, cx| window.focus(&view.focus, cx));
     for _ in 0..32 {
         visual.simulate_keystrokes("tab");
         visual.run_until_parked();

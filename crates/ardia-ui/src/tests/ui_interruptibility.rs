@@ -2,12 +2,9 @@ use std::time::{Duration, Instant};
 
 use ardia_state::windows::{Popover, Toast, ToastKind};
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{
-    AppContext as _, Bounds, Modifiers, Pixels, ScaledPixels, TestAppContext, VisualTestContext,
-    point, px,
-};
+use gpui::{Bounds, Modifiers, Pixels, ScaledPixels, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, swipe_event};
+use super::support::{Browser, InWindow, swipe_event};
 use crate::msg::Msg;
 use crate::popovers::closing::SitePanelMotion;
 use crate::popovers::toast::{ToastHold, ToastStack, toast_pose_now};
@@ -30,7 +27,7 @@ fn group_alpha_for(
     cx: &mut TestAppContext,
     target: Bounds<Pixels>,
 ) -> Option<f32> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -41,11 +38,10 @@ fn group_alpha_for(
             .find(|group| encloses(group.bounds, scale, target))
             .map(|group| group.alpha)
     })
-    .expect("the window is open")
 }
 
 fn any_faded_group(browser: &Browser, cx: &mut TestAppContext) -> Option<f32> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         window
@@ -55,7 +51,6 @@ fn any_faded_group(browser: &Browser, cx: &mut TestAppContext) -> Option<f32> {
             .find(|group| group.alpha > 0.0 && group.alpha < 1.0)
             .map(|group| group.alpha)
     })
-    .expect("the window is open")
 }
 
 fn step_ms(cx: &mut TestAppContext, browser: &Browser, millis: u64) {

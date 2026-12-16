@@ -6,7 +6,7 @@ use ardia_state::{Action, PageUpdate};
 use gpui::{MouseButton, TestAppContext, VisualTestContext, WindowHandle, point, px};
 
 use super::sharing::on as sharing_on;
-use super::support::{Browser, CLICK_REACH};
+use super::support::{Browser, CLICK_REACH, OpenWindow};
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
@@ -268,9 +268,7 @@ fn open_little_ardia(cx: &mut TestAppContext) -> WindowHandle<LittleArdiaWindowV
         .expect("little ardia opens")
         .downcast::<LittleArdiaWindowView>()
         .expect("little ardia view");
-    handle
-        .update(cx, |_, window, _| window.activate_window())
-        .expect("open");
+    handle.with_view(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     handle
 }

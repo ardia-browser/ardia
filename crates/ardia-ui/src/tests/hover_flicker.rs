@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, TabId};
 use gpui::{
-    AppContext as _, Bounds, Hsla, Modifiers, MouseButton, Pixels, PlatformInput, Point, Quad,
-    ScaledPixels, TestAppContext, VisualTestContext, point, px,
+    Bounds, Hsla, Modifiers, MouseButton, Pixels, PlatformInput, Point, Quad, ScaledPixels,
+    TestAppContext, VisualTestContext, point, px,
 };
 
 use super::support::MacGlass;
-use super::support::{Browser, FRAME, popover, setting};
+use super::support::{Browser, FRAME, InWindow, popover, setting};
 use crate::host::UiHost as _;
 use crate::host_data::{
     CastDevice, CastDeviceKind, CastDeviceState, CastPanel, ExtensionItem, ExtensionPopupView,
@@ -319,16 +319,14 @@ impl Film<'_> {
     fn shot(&mut self, cx: &mut TestAppContext, input: Option<PlatformInput>, phase: &'static str) {
         let frame = self.frames.len();
         let spec = &self.spec;
-        let snapshot = cx
-            .update_window(self.browser.handle.into(), |_, window, cx| {
-                if let Some(input) = input {
-                    window.dispatch_event(input, cx);
-                }
-                window.refresh();
-                window.draw(cx).clear(cx);
-                snapshot_from_window(window, frame, phase, spec)
-            })
-            .expect("window is open");
+        let snapshot = cx.in_window(self.browser.handle.into(), |_, window, cx| {
+            if let Some(input) = input {
+                window.dispatch_event(input, cx);
+            }
+            window.refresh();
+            window.draw(cx).clear(cx);
+            snapshot_from_window(window, frame, phase, spec)
+        });
         self.frames.push(snapshot);
     }
 

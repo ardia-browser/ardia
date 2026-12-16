@@ -10,7 +10,7 @@ use gpui::{
     AnyWindowHandle, SharedString, TestAppContext, VisualTestContext, WindowHandle, point, px,
 };
 
-use super::support::Browser;
+use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::settings::SettingsWindowView;
@@ -25,20 +25,15 @@ pub struct Node {
 }
 
 pub fn tree(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Node> {
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("the window is open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
+    cx.run_until_parked();
+    window.with_view(cx, |_, window, cx| {
+        window.refresh();
+        cx.refresh_windows();
+    });
     cx.run_until_parked();
     window
-        .update(cx, |_, window, cx| {
-            window.refresh();
-            cx.refresh_windows();
-        })
-        .expect("the window is open");
-    cx.run_until_parked();
-    window
-        .update(cx, |_, window, _| window.a11y_tree_for_tests())
-        .expect("the window is open")
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
         .expect("an accessibility tree once assistive technology is active")
         .nodes
         .iter()
@@ -225,19 +220,15 @@ pub fn settings_command(
     command: &str,
 ) {
     let command = SharedString::from(command.to_owned());
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::Command(command), window, cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.handle(Msg::Command(command), window, cx)
+    });
     cx.run_until_parked();
 }
 
 pub fn pane(cx: &mut TestAppContext, pane: Pane, prepare: impl FnOnce(&MockUiHost)) -> Vec<Node> {
     let (_, handle) = settings_window(cx, prepare);
-    handle
-        .update(cx, |view, _, cx| view.select(pane, cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.select(pane, cx));
     cx.run_until_parked();
     tree(cx, handle.into())
 }

@@ -2,7 +2,7 @@ use ardia_state::TabId;
 use ardia_state::windows::Popover;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
-use super::support::{MacGlass, SteppedClock};
+use super::support::{InWindow, MacGlass, SteppedClock};
 use super::support::{page_holds_focus, popover};
 use crate::mock::HostCall;
 use crate::msg::{MenuTarget, Msg};
@@ -302,7 +302,6 @@ fn a_press_on_the_close_confirmation_dialog_keeps_the_downloads_panel_open(
 type Surface = (String, Option<[[f32; 2]; 3]>, [f32; 4]);
 
 fn downloads_surfaces(cx: &mut TestAppContext, glass: bool) -> Vec<Surface> {
-    use gpui::AppContext as _;
     let browser = Browser::open(cx);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.set_composites_visual_effects(true);
@@ -315,7 +314,7 @@ fn downloads_surfaces(cx: &mut TestAppContext, glass: bool) -> Vec<Surface> {
     let _clock = SteppedClock::start();
     open_downloads_as_a_download_does(&browser, cx);
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(150));
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -347,7 +346,6 @@ fn downloads_surfaces(cx: &mut TestAppContext, glass: bool) -> Vec<Surface> {
         });
         materials.chain(glasses).collect()
     })
-    .expect("open")
 }
 
 fn assert_the_arrow_matches_the_panel(surfaces: &[Surface], kind: &str) {

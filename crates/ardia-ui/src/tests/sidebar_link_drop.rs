@@ -1,18 +1,17 @@
 use ardia_state::TabId;
 use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
-use gpui::{AppContext as _, InputEvent as _, Pixels, Point, TestAppContext, point, px};
+use gpui::{InputEvent as _, Pixels, Point, TestAppContext, point, px};
 
-use super::support::{Browser, peeking, tab_selector as selector};
+use super::support::{Browser, InWindow, peeking, tab_selector as selector};
 use crate::msg::Msg;
 
 const DROPPED: &str = "https://dropped.example/saved";
 
 fn file_drop(browser: &Browser, cx: &mut TestAppContext, event: gpui::FileDropEvent) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(event.to_platform_input(), cx);
-    })
-    .expect("open");
+    });
     browser.redraw(cx);
 }
 

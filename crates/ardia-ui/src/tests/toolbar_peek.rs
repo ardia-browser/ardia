@@ -3,9 +3,9 @@ use std::time::Instant;
 use ardia_state::Action;
 use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, SteppedClock};
+use super::support::{Browser, InWindow, SteppedClock};
 use crate::UiHost;
 use crate::content::auto_hide::{GLIDE, PEEK_DELAY, STRIP_HEIGHT, UNPEEK_DELAY, with_motion};
 
@@ -66,7 +66,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
     assert_eq!(browser.bounds(cx, "toolbar"), Some(full));
     assert_eq!(browser.bounds(cx, "page"), Some(page));
 
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    cx.in_window(browser.handle.into(), |_, window, _| {
         let scene = window.rendered_scene().flatten_groups();
         let native = scene
             .attached_native_views()
@@ -85,8 +85,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
             }),
             "the toolbar should paint an opaque background over the page at {at:?}"
         );
-    })
-    .expect("the window is open");
+    });
     assert!(
         cx.hit_test_native_view(browser.handle.into(), overlap)
             .is_none()
@@ -167,11 +166,9 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
         let mut frames = 0;
         for _ in 0..30 {
             crate::sidebar::motion_clock::advance(GLIDE / 8);
-            frames += cx
-                .update_window(browser.handle.into(), |_, window, cx| {
-                    window.simulate_next_frame(cx)
-                })
-                .expect("the window is open");
+            frames += cx.in_window(browser.handle.into(), |_, window, cx| {
+                window.simulate_next_frame(cx)
+            });
             cx.run_until_parked();
         }
         assert!(frames > 0, "the collapse asks for its own frames");
@@ -184,10 +181,9 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
         cx.run_until_parked();
         for _ in 0..30 {
             crate::sidebar::motion_clock::advance(GLIDE / 8);
-            cx.update_window(browser.handle.into(), |_, window, cx| {
+            cx.in_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx)
-            })
-            .expect("the window is open");
+            });
             cx.run_until_parked();
         }
         assert_eq!(browser.bounds(cx, "toolbar"), Some(full));
@@ -197,17 +193,13 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
 
 fn assert_settled(browser: &Browser, cx: &mut TestAppContext) {
     crate::sidebar::motion_clock::advance(GLIDE);
-    let frames = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.simulate_next_frame(cx)
-        })
-        .expect("the window is open");
+    let frames = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.simulate_next_frame(cx)
+    });
     cx.run_until_parked();
-    let after = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.simulate_next_frame(cx)
-        })
-        .expect("the window is open");
+    let after = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.simulate_next_frame(cx)
+    });
     assert_eq!(
         (frames, after),
         (0, 0),
@@ -227,7 +219,7 @@ struct PageFrame {
 
 fn page_frame(browser: &Browser, cx: &mut TestAppContext) -> PageFrame {
     let held = f32::from(browser.drawn(cx, "page-held").size.height);
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    cx.in_window(browser.handle.into(), |_, window, _| {
         let scale = window.scale_factor();
         let scene = window.rendered_scene().flatten_groups();
         let native = scene
@@ -244,17 +236,15 @@ fn page_frame(browser: &Browser, cx: &mut TestAppContext) -> PageFrame {
             round_visible_clip: native.round_visible_clip,
         }
     })
-    .expect("the window is open")
 }
 
 fn glide_frames(browser: &Browser, cx: &mut TestAppContext) -> Vec<PageFrame> {
     let mut frames = vec![page_frame(browser, cx)];
     for _ in 0..40 {
         crate::sidebar::motion_clock::advance(GLIDE / 32);
-        cx.update_window(browser.handle.into(), |_, window, cx| {
+        cx.in_window(browser.handle.into(), |_, window, cx| {
             window.simulate_next_frame(cx)
-        })
-        .expect("the window is open");
+        });
         cx.run_until_parked();
         frames.push(page_frame(browser, cx));
     }

@@ -6,8 +6,8 @@ use gpui::{
     Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, WindowHandle, point, px,
 };
 
-use super::support::bounds;
 use super::support::settings_window;
+use super::support::{OpenWindow, bounds};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::{UiHost, bind_global_keybindings};
@@ -83,11 +83,9 @@ fn names(host: &MockUiHost) -> Vec<String> {
 }
 
 fn command(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, name: &'static str) {
-    handle
-        .update(cx, |view, window, cx| {
-            view.run_container_command(name, window, cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.run_container_command(name, window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -154,14 +152,12 @@ fn searching_for_container_finds_the_rows(cx: &mut TestAppContext) {
     click(&mut v, "settings-search");
     cx.simulate_input(handle.into(), "container");
     cx.run_until_parked();
-    let hits: Vec<&'static str> = handle
-        .read_with(cx, |view, _| {
-            crate::settings::panes::result_rows(view)
-                .iter()
-                .map(|row| row.id)
-                .collect()
-        })
-        .expect("open");
+    let hits: Vec<&'static str> = handle.read_view(cx, |view, _| {
+        crate::settings::panes::result_rows(view)
+            .iter()
+            .map(|row| row.id)
+            .collect()
+    });
     assert!(hits.contains(&"profiles.containers"), "{hits:?}");
     assert!(hits.contains(&"profiles.containerIndicator"), "{hits:?}");
 }

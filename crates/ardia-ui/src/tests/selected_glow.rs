@@ -2,9 +2,9 @@ use std::time::{Duration, Instant};
 
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{AppContext, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 
 const OLD_APP_GHOST_RADIUS: f32 = 10.0;
 const OLD_APP_GLOW_RADIUS: f32 = 15.0;
@@ -46,7 +46,7 @@ fn shadows_around(
     browser: &Browser,
     keep: impl Fn(&gpui::Shadow, f32) -> bool,
 ) -> Vec<Painted> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -68,7 +68,6 @@ fn shadows_around(
             })
             .collect()
     })
-    .expect("the window is open")
 }
 
 #[gpui::test]

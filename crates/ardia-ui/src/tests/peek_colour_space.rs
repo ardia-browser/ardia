@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use ardia_state::actions::ProfilePatch;
 use ardia_state::{Action, ProfileId};
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 use crate::UiHost as _;
 use crate::mock::MockUiHost;
 
@@ -58,27 +58,25 @@ fn colour_spaces(browser: &Browser, cx: &mut TestAppContext) -> Spaces {
             .map(|spec| spec.display_p3)
             .expect("a window backdrop")
     });
-    let panel = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let scale = window.scale_factor();
-            let near =
-                |a: gpui::ScaledPixels, b: gpui::Pixels| (a.0 / scale - f32::from(b)).abs() <= 1.0;
-            window
-                .rendered_scene()
-                .visual_effect_regions
-                .iter()
-                .find(|region| {
-                    near(region.bounds.origin.x, panel.origin.x)
-                        && near(region.bounds.origin.y, panel.origin.y)
-                        && near(region.bounds.size.width, panel.size.width)
-                        && near(region.bounds.size.height, panel.size.height)
-                })
-                .and_then(|region| region.layers.as_deref().map(|layers| layers.display_p3))
-                .expect("the hover sidebar's material carries the theme layers")
-        })
-        .expect("open");
+    let panel = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let near =
+            |a: gpui::ScaledPixels, b: gpui::Pixels| (a.0 / scale - f32::from(b)).abs() <= 1.0;
+        window
+            .rendered_scene()
+            .visual_effect_regions
+            .iter()
+            .find(|region| {
+                near(region.bounds.origin.x, panel.origin.x)
+                    && near(region.bounds.origin.y, panel.origin.y)
+                    && near(region.bounds.size.width, panel.size.width)
+                    && near(region.bounds.size.height, panel.size.height)
+            })
+            .and_then(|region| region.layers.as_deref().map(|layers| layers.display_p3))
+            .expect("the hover sidebar's material carries the theme layers")
+    });
     Spaces { window, panel }
 }
 

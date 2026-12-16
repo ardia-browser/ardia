@@ -2,11 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::AppContext as _;
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::MacGlass;
 use super::support::leaked;
+use super::support::{InWindow, MacGlass};
 use crate::UiHost;
 use crate::media::mini_player::now_ms;
 use crate::media::session::NowPlaying;
@@ -112,7 +111,7 @@ fn png(rgb: [u8; 3]) -> Arc<gpui::Image> {
 const ART_TILE: f32 = 28.0;
 
 fn painted_at(browser: &Browser, cx: &mut TestAppContext, bounds: Bounds<Pixels>) -> bool {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -127,7 +126,6 @@ fn painted_at(browser: &Browser, cx: &mut TestAppContext, bounds: Bounds<Pixels>
                     && (sprite.bounds.size.width.0 / scale - ART_TILE).abs() < 1.0
             })
     })
-    .expect("open")
 }
 
 #[gpui::test]
@@ -649,7 +647,7 @@ fn art_side_in(
     area: Bounds<Pixels>,
     side: f32,
 ) -> Option<f32> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -661,7 +659,6 @@ fn art_side_in(
             .map(|quad| quad.bounds.size.width.0 / scale)
             .find(|width| (width - side).abs() < 2.0)
     })
-    .expect("open")
 }
 
 fn held_art_side(
@@ -796,22 +793,20 @@ fn in_glass_the_chip_is_its_own_round_glass(cx: &mut TestAppContext) {
     );
     playing_in_background(cx, &browser, 2, |_| None);
     let chip = browser.drawn(cx, "sidebar-player-chip-0");
-    let rounds = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let scale = window.scale_factor();
-            window
-                .rendered_scene()
-                .liquid_glass_regions
-                .iter()
-                .filter(|region| {
-                    (region.corner_radius.0 - CHIP / 2.0 * scale).abs() < 0.5
-                        && (region.bounds.size.width.0 / scale - CHIP).abs() < 0.5
-                })
-                .count()
-        })
-        .expect("open");
+    let rounds = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        window
+            .rendered_scene()
+            .liquid_glass_regions
+            .iter()
+            .filter(|region| {
+                (region.corner_radius.0 - CHIP / 2.0 * scale).abs() < 0.5
+                    && (region.bounds.size.width.0 / scale - CHIP).abs() < 0.5
+            })
+            .count()
+    });
     assert_eq!(rounds, 1, "one round glass for the one chip");
     assert!(near(width(chip), CHIP));
 }

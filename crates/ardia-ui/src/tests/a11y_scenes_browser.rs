@@ -9,7 +9,7 @@ use gpui::accesskit::{Action as A11yAction, Role};
 use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, point, px};
 
 use super::a11y_scenes::{Node, frames, titled, tree};
-use super::support::Browser;
+use super::support::{AnyWindow, Browser};
 use crate::{OpenWindowTarget, UiHost, open_browser_window};
 
 pub(super) fn press(
@@ -18,20 +18,15 @@ pub(super) fn press(
     role: Role,
     label: &str,
 ) -> bool {
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("the window is open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     cx.run_until_parked();
-    window
-        .update(cx, |_, window, cx| {
-            window.refresh();
-            cx.refresh_windows();
-        })
-        .expect("the window is open");
+    window.with_view(cx, |_, window, cx| {
+        window.refresh();
+        cx.refresh_windows();
+    });
     cx.run_until_parked();
     let node = window
-        .update(cx, |_, window, _| window.a11y_tree_for_tests())
-        .expect("the window is open")
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
         .and_then(|update| {
             update
                 .nodes
@@ -42,11 +37,9 @@ pub(super) fn press(
     let Some(node) = node else {
         return false;
     };
-    window
-        .update(cx, |_, window, cx| {
-            window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
-        })
-        .expect("the window is open");
+    window.with_view(cx, |_, window, cx| {
+        window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
+    });
     cx.run_until_parked();
     true
 }

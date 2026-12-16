@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use super::support::settings_window;
-use super::support::{Browser, SteppedClock};
+use super::support::{AnyWindow, Browser, InWindow, OpenWindow, SteppedClock};
 use crate::host::UiHost;
 use crate::keybindings::{command_bindings, fixed_bindings};
 use crate::look::{Look, Palette};
@@ -374,9 +374,7 @@ fn incognito_profile_indicator_does_not_leak_right_click_to_sidebar_header(
     visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
 
-    let menu_open = handle
-        .read_with(cx, |view, _| view.ui.menu.is_some())
-        .expect("open");
+    let menu_open = handle.read_view(cx, |view, _| view.ui.menu.is_some());
     assert!(
         !menu_open,
         "non-interactive incognito indicator must not leak right-click to sidebar-header"
@@ -392,13 +390,11 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
     let handle = settings_window(cx, shared);
     cx.run_until_parked();
 
-    handle
-        .update(cx, |view, window, cx| {
-            view.open_clean_up_sheet(window, cx);
-            view.menu = Some("cleanUpUnit".into());
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.open_clean_up_sheet(window, cx);
+        view.menu = Some("cleanUpUnit".into());
+        cx.notify();
+    });
     cx.run_until_parked();
 
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -406,9 +402,8 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
 
-    let (menu_after_first, sheet_after_first) = handle
-        .read_with(cx, |view, _| (view.menu.clone(), view.clean_up_sheet))
-        .expect("open");
+    let (menu_after_first, sheet_after_first) =
+        handle.read_view(cx, |view, _| (view.menu.clone(), view.clean_up_sheet));
     assert_eq!(
         menu_after_first, None,
         "first Escape with sheet_amount focused closes open dropdown menu first"
@@ -420,28 +415,23 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let sheet_after_second = handle
-        .read_with(cx, |view, _| view.clean_up_sheet)
-        .expect("open");
+    let sheet_after_second = handle.read_view(cx, |view, _| view.clean_up_sheet);
     assert_eq!(sheet_after_second, None, "second Escape closes sheet");
 
-    handle
-        .update(cx, |view, window, cx| {
-            view.search
-                .update(cx, |input, cx| input.set_text("zoom", false, cx));
-            view.query = "zoom".into();
-            view.scale_menu = true;
-            crate::primitives::text_input::focus_input(&view.search, window, cx);
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.search
+            .update(cx, |input, cx| input.set_text("zoom", false, cx));
+        view.query = "zoom".into();
+        view.scale_menu = true;
+        crate::primitives::text_input::focus_input(&view.search, window, cx);
+        cx.notify();
+    });
     cx.run_until_parked();
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let (scale_after_first, query_after_first) = handle
-        .read_with(cx, |view, _| (view.scale_menu, view.query.clone()))
-        .expect("open");
+    let (scale_after_first, query_after_first) =
+        handle.read_view(cx, |view, _| (view.scale_menu, view.query.clone()));
     assert!(
         !scale_after_first,
         "first Escape with search focused dismisses open interface size menu"
@@ -453,40 +443,30 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let query_after_second = handle
-        .read_with(cx, |view, _| view.query.clone())
-        .expect("open");
+    let query_after_second = handle.read_view(cx, |view, _| view.query.clone());
     assert!(
         query_after_second.is_empty(),
         "second Escape clears focused search input"
     );
 
-    handle
-        .update(cx, |view, window, cx| {
-            crate::settings::automations::run(view, "automations:addRule", window, cx);
-            crate::settings::automations::run(view, "automations:ruleKind:site", window, cx);
-            crate::primitives::text_input::focus_input(
-                &view.automations.fields.rule_text,
-                window,
-                cx,
-            );
-            view.menu = Some("auto:ruleKind".into());
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        crate::settings::automations::run(view, "automations:addRule", window, cx);
+        crate::settings::automations::run(view, "automations:ruleKind:site", window, cx);
+        crate::primitives::text_input::focus_input(&view.automations.fields.rule_text, window, cx);
+        view.menu = Some("auto:ruleKind".into());
+        cx.notify();
+    });
     cx.run_until_parked();
     visual.refresh().unwrap();
 
-    let rule_input_focused = handle
-        .update(cx, |view, window, cx| {
-            view.automations
-                .fields
-                .rule_text
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
-        })
-        .expect("open");
+    let rule_input_focused = handle.with_view(cx, |view, window, cx| {
+        view.automations
+            .fields
+            .rule_text
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    });
     assert!(
         rule_input_focused,
         "Add Rule condition input must be focused before sending Escape"
@@ -494,11 +474,9 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let (rule_menu_after_first, rule_sheet_after_first) = handle
-        .read_with(cx, |view, _| {
-            (view.menu.clone(), view.automations.has_sheet())
-        })
-        .expect("open");
+    let (rule_menu_after_first, rule_sheet_after_first) = handle.read_view(cx, |view, _| {
+        (view.menu.clone(), view.automations.has_sheet())
+    });
     assert_eq!(
         rule_menu_after_first, None,
         "first Escape with Add Rule input focused closes open dropdown menu first"
@@ -510,32 +488,26 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let rule_sheet_after_second = handle
-        .read_with(cx, |view, _| view.automations.has_sheet())
-        .expect("open");
+    let rule_sheet_after_second = handle.read_view(cx, |view, _| view.automations.has_sheet());
     assert!(
         !rule_sheet_after_second,
         "second Escape closes Add Rule sheet"
     );
 
-    handle
-        .update(cx, |view, window, cx| {
-            crate::settings::subpages::run(view, "settings:sub:card:new", window, cx);
-            view.menu = Some("cardMonth".into());
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        crate::settings::subpages::run(view, "settings:sub:card:new", window, cx);
+        view.menu = Some("cardMonth".into());
+        cx.notify();
+    });
     cx.run_until_parked();
     visual.refresh().unwrap();
 
-    let card_input_focused = handle
-        .update(cx, |view, window, cx| {
-            view.sub
-                .fields
-                .first()
-                .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
-        })
-        .expect("open");
+    let card_input_focused = handle.with_view(cx, |view, window, cx| {
+        view.sub
+            .fields
+            .first()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    });
     assert!(
         card_input_focused,
         "Add Card field must be focused before sending Escape"
@@ -543,9 +515,8 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let (card_menu_after_first, card_sheet_after_first) = handle
-        .read_with(cx, |view, _| (view.menu.clone(), view.sub.sheet_open()))
-        .expect("open");
+    let (card_menu_after_first, card_sheet_after_first) =
+        handle.read_view(cx, |view, _| (view.menu.clone(), view.sub.sheet_open()));
     assert_eq!(
         card_menu_after_first, None,
         "first Escape with Add Card input focused closes open Month dropdown first"
@@ -557,29 +528,24 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let card_sheet_after_second = handle
-        .read_with(cx, |view, _| view.sub.sheet_open())
-        .expect("open");
+    let card_sheet_after_second = handle.read_view(cx, |view, _| view.sub.sheet_open());
     assert!(
         !card_sheet_after_second,
         "second Escape closes Add Card sheet"
     );
 
-    handle
-        .update(cx, |view, window, cx| {
-            view.open_clean_up_sheet(window, cx);
-            view.scale_menu = true;
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.open_clean_up_sheet(window, cx);
+        view.scale_menu = true;
+        cx.notify();
+    });
     cx.run_until_parked();
     visual.refresh().unwrap();
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let (scale_after_sheet_esc, sheet_after_scale_esc) = handle
-        .read_with(cx, |view, _| (view.scale_menu, view.clean_up_sheet))
-        .expect("open");
+    let (scale_after_sheet_esc, sheet_after_scale_esc) =
+        handle.read_view(cx, |view, _| (view.scale_menu, view.clean_up_sheet));
     assert!(
         !scale_after_sheet_esc,
         "first Escape closes open interface-size menu before closing sheet"
@@ -608,9 +574,7 @@ fn settings_sections_arrive_and_default_keybindings_build_cleanly(cx: &mut TestA
         assert_eq!(dest.detail, expected_detail);
         cx.update(|cx| crate::settings::request(dest, cx));
         cx.run_until_parked();
-        let (pane, detail) = handle
-            .read_with(cx, |view, _| (view.pane, view.sub.detail.clone()))
-            .expect("open");
+        let (pane, detail) = handle.read_view(cx, |view, _| (view.pane, view.sub.detail.clone()));
         assert_eq!(pane, expected_pane, "arriving at {section}");
         assert_eq!(detail, expected_detail, "arriving detail for {section}");
     }
@@ -776,41 +740,35 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     let second = browser.new_tab(cx, "https://two.example/");
     browser.activate_tab(cx, &first);
     let window: gpui::AnyWindowHandle = browser.handle.into();
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     cx.run_until_parked();
     browser.redraw(cx);
 
     let cues = |cx: &mut TestAppContext| -> (Vec<&'static str>, usize) {
         browser.redraw(cx);
-        window
-            .update(cx, |_, window, _| {
-                let mut selectors = Vec::new();
-                for sel in [
-                    "profile-indicator",
-                    "profile-indicator-icon",
-                    "arc-address-incognito",
-                    "url-incognito",
-                    "auto-hide-incognito",
-                    "arc-hidden-incognito",
-                ] {
-                    for _ in 0..window.debug_bounds_count(sel) {
-                        selectors.push(sel);
-                    }
+        window.with_view(cx, |_, window, _| {
+            let mut selectors = Vec::new();
+            for sel in [
+                "profile-indicator",
+                "profile-indicator-icon",
+                "arc-address-incognito",
+                "url-incognito",
+                "auto-hide-incognito",
+                "arc-hidden-incognito",
+            ] {
+                for _ in 0..window.debug_bounds_count(sel) {
+                    selectors.push(sel);
                 }
-                let ax_count = window
-                    .a11y_tree_for_tests()
-                    .expect("a11y tree")
-                    .nodes
-                    .iter()
-                    .filter(|(_, node)| {
-                        node.role() == Role::Group && node.label() == Some("Incognito")
-                    })
-                    .count();
-                (selectors, ax_count)
-            })
-            .expect("open")
+            }
+            let ax_count = window
+                .a11y_tree_for_tests()
+                .expect("a11y tree")
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == Role::Group && node.label() == Some("Incognito"))
+                .count();
+            (selectors, ax_count)
+        })
     };
 
     let (selectors, ax_count) = cues(cx);
@@ -1136,9 +1094,7 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "github");
     let window: gpui::AnyWindowHandle = browser.handle.into();
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     cx.run_until_parked();
     browser.redraw(cx);
 
@@ -1154,11 +1110,10 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
     );
     let hint_painted = |cx: &mut TestAppContext| {
         let _ = crate::primitives::fade_label::take_painted_labels();
-        cx.update_window(window, |_, window, cx| {
+        cx.in_window(window, |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
-        })
-        .expect("open");
+        });
         crate::primitives::fade_label::take_painted_labels()
             .into_iter()
             .any(|(bounds, color)| hint.contains(&bounds.center()) && color.a > 0.0)
@@ -1179,19 +1134,17 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
         hint_painted(cx),
         "hovered row Tab-to-Search hint glyphs must remain painted with non-zero opacity"
     );
-    let has_press_tab = window
-        .update(cx, |_, window, _| {
-            window
-                .a11y_tree_for_tests()
-                .expect("a11y tree")
-                .nodes
-                .iter()
-                .any(|(_, node)| {
-                    node.role() == Role::ListBoxOption
-                        && node.label().is_some_and(|l| l.contains("Press Tab"))
-                })
-        })
-        .expect("open");
+    let has_press_tab = window.with_view(cx, |_, window, _| {
+        window
+            .a11y_tree_for_tests()
+            .expect("a11y tree")
+            .nodes
+            .iter()
+            .any(|(_, node)| {
+                node.role() == Role::ListBoxOption
+                    && node.label().is_some_and(|l| l.contains("Press Tab"))
+            })
+    });
     assert!(
         has_press_tab,
         "selected row AX label should announce Press Tab"

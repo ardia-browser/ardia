@@ -2,7 +2,7 @@ use ardia_state::model::TabLayout;
 use ardia_state::{Action, GroupId, GroupPatch, TabId};
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::{Browser, key};
+use super::support::{Browser, InWindow, key};
 use crate::sidebar::motion_clock;
 
 const FRAME: std::time::Duration = std::time::Duration::from_micros(8_333);
@@ -123,7 +123,7 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
 ) {
     use ardia_state::model::SidebarSide;
     use ardia_state::settings::SettingsPatch;
-    use gpui::{AppContext as _, Modifiers, VisualTestContext, point, px};
+    use gpui::{Modifiers, VisualTestContext, point, px};
     use std::time::Instant;
 
     let browser = Browser::open(cx);
@@ -163,7 +163,7 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
         toolbar.origin.x + px(40.0),
         (peek.bottom().min(toolbar.bottom()) + peek.top().max(toolbar.top())) / 2.0,
     );
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    cx.in_window(browser.handle.into(), |_, window, _| {
         let scene = window.rendered_scene().flatten_groups();
         let at = overlap.scale(window.scale_factor());
         let peek_scaled = peek.scale(window.scale_factor());
@@ -209,8 +209,7 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
             top_quad.order >= peek_bg_order,
             "the top quad at {at:?} should belong to strip-peek, not the toolbar"
         );
-    })
-    .expect("the window is open");
+    });
     let page = browser.drawn(cx, "page");
     let peek_only = point(peek.left() + px(40.0), peek.bottom() - px(1.0));
     assert!(
@@ -490,9 +489,7 @@ fn a_pointer_resting_on_the_top_edge_keeps_the_strip_open_after_it_slides_over(
 
 #[gpui::test]
 fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut TestAppContext) {
-    use gpui::{
-        AppContext as _, InputEvent as _, Modifiers, MouseButton, VisualTestContext, point, px,
-    };
+    use gpui::{InputEvent as _, Modifiers, MouseButton, VisualTestContext, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
     let tab = browser.active();
@@ -501,22 +498,20 @@ fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut 
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(start, None, Modifiers::none());
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    let dragging = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            for step in 1..=6 {
-                window.dispatch_event(
-                    gpui::MouseMoveEvent {
-                        position: start + point(px(6.0 * step as f32), px(0.0)),
-                        pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::none(),
-                    }
-                    .to_platform_input(),
-                    cx,
-                );
-            }
-            cx.has_active_drag()
-        })
-        .expect("the window is open");
+    let dragging = cx.in_window(browser.handle.into(), |_, window, cx| {
+        for step in 1..=6 {
+            window.dispatch_event(
+                gpui::MouseMoveEvent {
+                    position: start + point(px(6.0 * step as f32), px(0.0)),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::none(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+        }
+        cx.has_active_drag()
+    });
     assert!(dragging, "pulling a strip tab starts a drag");
     browser.redraw(cx);
     browser.redraw(cx);
@@ -527,7 +522,7 @@ fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut 
             "a drag inside the open strip keeps it open"
         );
     });
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             gpui::MouseMoveEvent {
                 position: point(px(400.0), px(300.0)),
@@ -537,15 +532,14 @@ fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut 
             .to_platform_input(),
             cx,
         );
-    })
-    .expect("the window is open");
+    });
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
         assert!(
             peek.leave_at.is_some(),
             "a drag that leaves the strip starts its close delay"
         );
     });
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             gpui::MouseMoveEvent {
                 position: start,
@@ -555,8 +549,7 @@ fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut 
             .to_platform_input(),
             cx,
         );
-    })
-    .expect("the window is open");
+    });
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
         assert!(
             peek.leave_at.is_none(),
@@ -565,7 +558,7 @@ fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut 
         peek.tick(std::time::Instant::now() + crate::sidebar::tab_strip::PEEK_CLOSE_DELAY * 2);
         assert!(peek.out, "the strip stays open under the returned drag");
     });
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             gpui::MouseUpEvent {
                 position: point(px(400.0), px(300.0)),
@@ -576,8 +569,7 @@ fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut 
             .to_platform_input(),
             cx,
         );
-    })
-    .expect("the window is open");
+    });
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
         assert!(
             peek.leave_at.is_some(),
@@ -595,11 +587,11 @@ fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut 
 fn a_drag_out_of_the_window_past_the_top_right_edge_starts_closing_the_strip(
     cx: &mut TestAppContext,
 ) {
-    use gpui::{AppContext as _, InputEvent as _, Modifiers, MouseButton, point, px};
+    use gpui::{InputEvent as _, Modifiers, MouseButton, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
     let width = browser.update(cx, |_, window, _| window.viewport_size().width);
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             gpui::MouseMoveEvent {
                 position: point(width + px(20.0), px(2.0)),
@@ -609,8 +601,7 @@ fn a_drag_out_of_the_window_past_the_top_right_edge_starts_closing_the_strip(
             .to_platform_input(),
             cx,
         );
-    })
-    .expect("the window is open");
+    });
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
         assert!(
             peek.leave_at.is_some(),

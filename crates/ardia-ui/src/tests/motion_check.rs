@@ -6,14 +6,13 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, GroupId, ProfileId, TabId};
 use ardia_theme::motion::CubicBezier;
-use gpui::AppContext as _;
 use gpui::{
     Bounds, Modifiers, MouseButton, Pixels, Point, Quad, ScrollDelta, ScrollEvent, ScrollPhase,
     TestAppContext, VisualTestContext, point, px, size,
 };
 
 use super::support::MacGlass;
-use super::support::{Browser, FRAME};
+use super::support::{Browser, FRAME, InWindow, OpenWindow};
 use crate::msg::Msg;
 use crate::sidebar::paint_log::{self, Mark, Painted};
 use crate::sidebar::{drag, group_list, list_motion, motion_clock};
@@ -261,8 +260,7 @@ pub(super) fn with_win<T>(
     cx: &mut Cx,
     f: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> T,
 ) -> T {
-    cx.update_window(b.handle.into(), |_, w, cx| f(w, cx))
-        .expect("open")
+    cx.in_window(b.handle.into(), |_, w, cx| f(w, cx))
 }
 
 pub(super) fn with_view<T>(
@@ -270,7 +268,7 @@ pub(super) fn with_view<T>(
     cx: &mut Cx,
     f: impl FnOnce(&mut WinView, &mut gpui::Window, &mut gpui::Context<WinView>) -> T,
 ) -> T {
-    b.handle.update(cx, f).expect("open")
+    b.handle.with_view(cx, f)
 }
 
 pub(super) fn add_site_tabs(b: &Browser, cx: &mut Cx, count: usize) -> Vec<TabId> {

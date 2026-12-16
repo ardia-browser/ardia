@@ -2,11 +2,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
-    AppContext as _, Bounds, InputEvent as _, Modifiers, MouseButton, MouseUpEvent, Pixels, Point,
-    TestAppContext, VisualTestContext, point, px,
+    Bounds, InputEvent as _, Modifiers, MouseButton, MouseUpEvent, Pixels, Point, TestAppContext,
+    VisualTestContext, point, px,
 };
 
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 use crate::host::UiHost;
 use crate::mock::HostCall;
 use crate::window::capture::{CaptureRect, CaptureShown};
@@ -335,7 +335,7 @@ fn a_drag_copies_from_the_frame_it_was_drawn_over(cx: &mut TestAppContext) {
     let mut visual = visual(&browser, cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         offer(
             &browser,
             (f32::from(pane.size.width), f32::from(pane.size.height)),
@@ -351,8 +351,7 @@ fn a_drag_copies_from_the_frame_it_was_drawn_over(cx: &mut TestAppContext) {
             .to_platform_input(),
             cx,
         );
-    })
-    .expect("the window is open");
+    });
     cx.run_until_parked();
     assert_eq!(
         capture_calls(&browser),

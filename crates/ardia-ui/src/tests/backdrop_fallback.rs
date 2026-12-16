@@ -5,12 +5,12 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, ProfileId};
 use gpui::{
-    AppContext as _, Bounds, Rgba, TestAppContext, VisualTestContext, WindowBackgroundAppearance,
-    WindowHandle, point, px,
+    Bounds, Rgba, TestAppContext, VisualTestContext, WindowBackgroundAppearance, WindowHandle,
+    point, px,
 };
 
-use super::support::Browser;
 use super::support::settings_window;
+use super::support::{Browser, InWindow, OpenWindow};
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
@@ -86,11 +86,10 @@ fn appearance(host: &MockUiHost, appearance: &str) {
 
 fn draw<V: 'static + gpui::Render>(handle: WindowHandle<V>, cx: &mut TestAppContext) {
     cx.run_until_parked();
-    cx.update_window(handle.into(), |_, window, cx| {
+    cx.in_window(handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
-    })
-    .expect("the window is open");
+    });
     cx.run_until_parked();
 }
 
@@ -110,37 +109,35 @@ fn painted<V: 'static + gpui::Render>(
     driver: fn(&V) -> &BackdropDriver,
 ) -> Painted {
     draw(handle, cx);
-    handle
-        .update(cx, |view, window, _| {
-            let driver = driver(view);
-            let scene = window.rendered_scene().flatten_groups();
-            let lowest = scene
-                .quads
-                .iter()
-                .map(|quad| (quad.order, quad.bounds, false))
-                .chain(
-                    scene
-                        .polychrome_sprites
-                        .iter()
-                        .map(|sprite| (sprite.order, sprite.bounds, true)),
-                )
-                .min_by_key(|(order, _, _)| *order)
-                .map(|(_, bounds, image)| (bounds, image));
-            Painted {
-                backdrop: driver.fallback_backdrop(window),
-                image: driver.fallback_image().cloned(),
-                lowest,
-                images: scene
+    handle.with_view(cx, |view, window, _| {
+        let driver = driver(view);
+        let scene = window.rendered_scene().flatten_groups();
+        let lowest = scene
+            .quads
+            .iter()
+            .map(|quad| (quad.order, quad.bounds, false))
+            .chain(
+                scene
                     .polychrome_sprites
                     .iter()
-                    .map(|sprite| sprite.bounds)
-                    .collect(),
-                grain: driver.fallback_grain().map(|(key, _)| key),
-                frame: Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
-                scale: window.scale_factor(),
-            }
-        })
-        .expect("the window is open")
+                    .map(|sprite| (sprite.order, sprite.bounds, true)),
+            )
+            .min_by_key(|(order, _, _)| *order)
+            .map(|(_, bounds, image)| (bounds, image));
+        Painted {
+            backdrop: driver.fallback_backdrop(window),
+            image: driver.fallback_image().cloned(),
+            lowest,
+            images: scene
+                .polychrome_sprites
+                .iter()
+                .map(|sprite| sprite.bounds)
+                .collect(),
+            grain: driver.fallback_grain().map(|(key, _)| key),
+            frame: Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
+            scale: window.scale_factor(),
+        }
+    })
 }
 
 fn near(a: Bounds<gpui::ScaledPixels>, b: Bounds<gpui::ScaledPixels>) -> bool {
@@ -261,9 +258,7 @@ fn little_ardia(
         .expect("little ardia opens")
         .downcast::<LittleArdiaWindowView>()
         .expect("a little ardia window");
-    handle
-        .update(cx, |_, window, _| window.activate_window())
-        .expect("open");
+    handle.with_view(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     handle
 }
@@ -279,9 +274,7 @@ fn settings(
     prepare(&host);
     let shared: Arc<dyn UiHost> = host;
     let handle = settings_window(cx, shared);
-    handle
-        .update(cx, |_, window, _| window.activate_window())
-        .expect("open");
+    handle.with_view(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     handle
 }

@@ -4,10 +4,10 @@ use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, DownloadId};
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use super::support::settings_window;
-use super::support::{Browser, active_profile as profile};
+use super::support::{Browser, InWindow, OpenWindow, active_profile as profile};
 use crate::UiHost;
 use crate::bind_global_keybindings;
 use crate::mock::MockUiHost;
@@ -247,12 +247,10 @@ fn settings_virtual_lists_skip_rebuilds_and_invalidate_on_filter_changes(cx: &mu
     let handle = settings_window(cx, shared);
     cx.run_until_parked();
 
-    handle
-        .update(cx, |view, _, cx| {
-            view.pane = Pane::Shortcuts;
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.pane = Pane::Shortcuts;
+        cx.notify();
+    });
     cx.run_until_parked();
 
     let shortcuts_key = "settings:shortcuts";
@@ -262,30 +260,25 @@ fn settings_virtual_lists_skip_rebuilds_and_invalidate_on_filter_changes(cx: &mu
     assert!(all_count > 5);
 
     for _ in 0..3 {
-        cx.update_window(handle.into(), |_, window, cx| {
+        cx.in_window(handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
-        })
-        .expect("open");
+        });
     }
     assert_eq!(virtual_list::sync_builds(shortcuts_key), builds);
 
-    handle
-        .update(cx, |view, _, cx| {
-            view.shortcut_query = "downloads".into();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.shortcut_query = "downloads".into();
+        cx.notify();
+    });
     cx.run_until_parked();
     assert_eq!(virtual_list::sync_builds(shortcuts_key), builds + 1);
     assert!(virtual_list::item_keys(shortcuts_key).len() < all_count);
 
-    handle
-        .update(cx, |view, _, cx| {
-            view.query = "bookmarks".into();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.query = "bookmarks".into();
+        cx.notify();
+    });
     cx.run_until_parked();
 
     let results_key = "settings:results";
@@ -295,20 +288,17 @@ fn settings_virtual_lists_skip_rebuilds_and_invalidate_on_filter_changes(cx: &mu
     assert!(!first_results.is_empty());
 
     for _ in 0..3 {
-        cx.update_window(handle.into(), |_, window, cx| {
+        cx.in_window(handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
-        })
-        .expect("open");
+        });
     }
     assert_eq!(virtual_list::sync_builds(results_key), res_builds);
 
-    handle
-        .update(cx, |view, _, cx| {
-            view.query = "downloads".into();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.query = "downloads".into();
+        cx.notify();
+    });
     cx.run_until_parked();
     assert_eq!(virtual_list::sync_builds(results_key), res_builds + 1);
     assert_ne!(virtual_list::item_keys(results_key), first_results);

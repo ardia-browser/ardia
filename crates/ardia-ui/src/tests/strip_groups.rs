@@ -1,12 +1,11 @@
 use std::time::Duration;
 
 use ardia_state::{GroupId, GroupPatch, TabId};
-use gpui::AppContext as _;
 use gpui::{
     Bounds, InputEvent as _, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
 };
 
-use super::support::{Browser, key, order, top_strip};
+use super::support::{Browser, InWindow, OpenWindow, key, order, top_strip};
 use crate::msg::MenuTarget;
 use crate::popovers::context_menu::{MenuEntry, titles};
 use crate::sidebar::motion_clock;
@@ -374,8 +373,7 @@ fn a_strip_group_fold_keeps_asking_for_frames_until_it_lands(cx: &mut TestAppCon
     for _ in 0..3 {
         w.browser
             .handle
-            .update(cx, |_, window, cx| window.simulate_next_frame(cx))
-            .expect("the window is open");
+            .with_view(cx, |_, window, cx| window.simulate_next_frame(cx));
         cx.run_until_parked();
     }
     let mut visual = VisualTestContext::from_window(w.browser.handle.into(), cx);
@@ -395,8 +393,7 @@ fn a_strip_group_fold_keeps_asking_for_frames_until_it_lands(cx: &mut TestAppCon
         asked += w
             .browser
             .handle
-            .update(cx, |_, window, cx| window.simulate_next_frame(cx))
-            .expect("the window is open");
+            .with_view(cx, |_, window, cx| window.simulate_next_frame(cx));
         cx.run_until_parked();
     }
     let landed = w
@@ -503,34 +500,32 @@ fn mouse_drag(browser: &Browser, cx: &mut TestAppContext, from: &'static str, to
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(start, None, Modifiers::none());
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    let started = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            let mut started = false;
-            for step in 1..=8 {
-                window.dispatch_event(
-                    gpui::MouseMoveEvent {
-                        position: start + (end - start) * (step as f32 / 8.0),
-                        pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::none(),
-                    }
-                    .to_platform_input(),
-                    cx,
-                );
-                started |= cx.has_active_drag();
-            }
+    let started = cx.in_window(browser.handle.into(), |_, window, cx| {
+        let mut started = false;
+        for step in 1..=8 {
             window.dispatch_event(
-                gpui::MouseUpEvent {
-                    position: end,
-                    button: MouseButton::Left,
+                gpui::MouseMoveEvent {
+                    position: start + (end - start) * (step as f32 / 8.0),
+                    pressed_button: Some(MouseButton::Left),
                     modifiers: Modifiers::none(),
-                    click_count: 1,
                 }
                 .to_platform_input(),
                 cx,
             );
-            started
-        })
-        .expect("the window is open");
+            started |= cx.has_active_drag();
+        }
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: end,
+                button: MouseButton::Left,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        started
+    });
     assert!(started, "the drag from {from} starts");
     cx.run_until_parked();
     browser.redraw(cx);

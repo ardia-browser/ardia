@@ -17,7 +17,7 @@ use gpui::{
 
 use super::a11y_scenes_onboarding as onboarding_scenes;
 use super::support::settings_window;
-use super::support::{Browser, FRAME, tab_row_selector};
+use super::support::{Browser, FRAME, InWindow, OpenWindow, tab_row_selector};
 use crate::host::{AppIconChoice, LoginItemState, UpdateChannel, UpdaterState};
 use crate::host_data::{SyncStatus, SyncedProfile};
 use crate::look::Look;
@@ -341,25 +341,22 @@ fn open_settings_at(
     let visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(width), px(height)));
     visual.run_until_parked();
-    handle
-        .update(cx, |_, window, cx| {
-            window.activate_a11y_for_tests();
-            window.refresh();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |_, window, cx| {
+        window.activate_a11y_for_tests();
+        window.refresh();
+        cx.notify();
+    });
     cx.run_until_parked();
     (host, handle)
 }
 
 fn draw_and_measure_primitives(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
-    cx.update_window(window, |_, window, cx| {
+    cx.in_window(window, |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scene = window.rendered_scene().flatten_groups();
         scene.quads.len() + scene.monochrome_sprites.len() + scene.polychrome_sprites.len()
     })
-    .expect("open")
 }
 
 fn interactive_role(role: Role) -> bool {
@@ -484,13 +481,11 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
         let viewport = size(px(width), px(height));
 
         for pane in Pane::ALL {
-            handle
-                .update(cx, |view, window, cx| {
-                    view.select(pane, cx);
-                    window.refresh();
-                    cx.notify();
-                })
-                .expect("open");
+            handle.with_view(cx, |view, window, cx| {
+                view.select(pane, cx);
+                window.refresh();
+                cx.notify();
+            });
             cx.run_until_parked();
             let mut visual = VisualTestContext::from_window(handle.into(), cx);
             visual.run_until_parked();
@@ -528,11 +523,9 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
                 violations.push(err);
             }
 
-            let (tree, scale) = handle
-                .update(cx, |_, window, _| {
-                    (window.a11y_tree_for_tests(), window.scale_factor())
-                })
-                .expect("open");
+            let (tree, scale) = handle.with_view(cx, |_, window, _| {
+                (window.a11y_tree_for_tests(), window.scale_factor())
+            });
             if let Some(update) = tree {
                 for (_, node) in &update.nodes {
                     if !(interactive_role(node.role()) || node.supports_action(A11yAction::Click)) {
@@ -573,11 +566,9 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
                 }
             }
 
-            let (quads, scale) = handle
-                .update(cx, |_, window, _| {
-                    (window.painted_quads(), window.scale_factor())
-                })
-                .expect("open");
+            let (quads, scale) = handle.with_view(cx, |_, window, _| {
+                (window.painted_quads(), window.scale_factor())
+            });
             let card_right = f32::from(card.right());
             for quad in &quads {
                 let q = quad.bounds;
@@ -601,9 +592,7 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
             }
         }
 
-        handle
-            .update(cx, |_, window, _| window.remove_window())
-            .expect("open");
+        handle.with_view(cx, |_, window, _| window.remove_window());
         cx.run_until_parked();
     }
 
@@ -1146,13 +1135,11 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
 fn the_app_icon_picker_says_so_when_the_desktop_keeps_its_own_window_icon(cx: &mut TestAppContext) {
     let (host, handle) = open_settings_at(cx, 820.0, 640.0, "light", None);
     let note_shown = |cx: &mut TestAppContext| {
-        handle
-            .update(cx, |view, window, cx| {
-                view.select(Pane::Appearance, cx);
-                window.refresh();
-                cx.notify();
-            })
-            .expect("open");
+        handle.with_view(cx, |view, window, cx| {
+            view.select(Pane::Appearance, cx);
+            window.refresh();
+            cx.notify();
+        });
         cx.run_until_parked();
         let _ = draw_and_measure_primitives(cx, handle.into());
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -1161,8 +1148,7 @@ fn the_app_icon_picker_says_so_when_the_desktop_keeps_its_own_window_icon(cx: &m
             visual.debug_bounds("app-icon-note").is_some(),
         );
         let tree = handle
-            .update(cx, |_, window, _| window.a11y_tree_for_tests())
-            .expect("open")
+            .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
             .expect("a11y tree");
         let read_out = tree.nodes.iter().any(|(_, node)| {
             node.role() == Role::Label
@@ -1232,13 +1218,11 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
     cx: &mut TestAppContext,
 ) {
     let (_host, handle) = open_settings_at(cx, 820.0, 640.0, "light", None);
-    handle
-        .update(cx, |view, window, cx| {
-            view.select(Pane::Appearance, cx);
-            window.refresh();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.select(Pane::Appearance, cx);
+        window.refresh();
+        cx.notify();
+    });
     cx.run_until_parked();
 
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -1269,9 +1253,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
         targets.push(bounds.center());
     }
 
-    let loads_before = handle
-        .update(cx, |_, window, _| window.pending_asset_loads())
-        .expect("open");
+    let loads_before = handle.with_view(cx, |_, window, _| window.pending_asset_loads());
     let mut peak = baseline;
     let mut first_pass_peak = 0usize;
     let mut last_pass_peak = 0usize;
@@ -1292,9 +1274,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
         last_pass_peak = pass_peak;
     }
 
-    let loads_after = handle
-        .update(cx, |_, window, _| window.pending_asset_loads())
-        .expect("open");
+    let loads_after = handle.with_view(cx, |_, window, _| window.pending_asset_loads());
     check_hover_decode_budget(
         "settings-app-icon-picker",
         loads_before,
@@ -1308,9 +1288,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
         "settings hover sweep primitives drifted from {first_pass_peak} to {last_pass_peak}"
     );
 
-    handle
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("open");
+    handle.with_view(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
 
     let browser = Browser::open(cx);

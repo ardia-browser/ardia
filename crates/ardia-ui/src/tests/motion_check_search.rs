@@ -1,10 +1,9 @@
 use ardia_state::TabId;
 use ardia_state::settings::SettingsPatch;
-use gpui::AppContext as _;
 use gpui::{Bounds, Pixels, Quad, TestAppContext, VisualTestContext, px, size};
 
 use super::motion_check::{scroll_at, visual, with_win};
-use super::support::{Browser, FRAME, SteppedClock, apply_settings, setting};
+use super::support::{Browser, FRAME, InWindow, SteppedClock, apply_settings, setting};
 use crate::UiHost as _;
 use crate::mock::HostCall;
 use crate::omnibox::Variant;
@@ -138,13 +137,11 @@ fn painted_panel(quads: &[Quad], layout: Bounds<Pixels>, scale: f32) -> Option<P
 }
 
 fn capture(browser: &Browser, cx: &mut TestAppContext) -> Shot {
-    let (quads, scale) = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("the window is open");
+    let (quads, scale) = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        (window.painted_quads(), window.scale_factor())
+    });
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     let layout = visual.debug_bounds("command-panel");
     let field = visual.debug_bounds("command-field");

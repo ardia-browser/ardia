@@ -1,11 +1,9 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{
-    AppContext as _, Bounds, Pixels, Rgba, ScaledPixels, TestAppContext, VisualTestContext,
-};
+use gpui::{Bounds, Pixels, Rgba, ScaledPixels, TestAppContext, VisualTestContext};
 
 use super::support::MacGlass;
-use super::support::{Browser, FRAME, settle};
+use super::support::{Browser, FRAME, InWindow, settle};
 use crate::host::UiHost as _;
 
 #[derive(Debug)]
@@ -42,7 +40,7 @@ fn inside(scaled: Bounds<ScaledPixels>, scale: f32, area: Bounds<Pixels>) -> boo
 }
 
 fn glass_in(browser: &Browser, cx: &mut TestAppContext, area: Bounds<Pixels>) -> Glass {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -66,7 +64,6 @@ fn glass_in(browser: &Browser, cx: &mut TestAppContext, area: Bounds<Pixels>) ->
                 .count(),
         }
     })
-    .expect("the window is open")
 }
 
 fn tiles(browser: &Browser, cx: &mut TestAppContext, panel: &'static str) -> Glass {
@@ -117,7 +114,7 @@ fn chips_rest_on_the_card(
         .bounds(cx, card)
         .unwrap_or_else(|| panic!("{label}: the {card} is shown"));
     let chip = browser.drawn(cx, "command-add");
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -149,8 +146,7 @@ fn chips_rest_on_the_card(
                 "{label}: the chip's glass reads the card {card:?}, not {beneath:?}"
             );
         }
-    })
-    .expect("the window is open");
+    });
 }
 
 fn horizontal(browser: &Browser, cx: &mut TestAppContext) {
@@ -219,22 +215,20 @@ fn command_t_on_a_new_tab_page_draws_one_search_box_with_native_chips(cx: &mut T
         );
         let hero = browser.drawn(cx, "ntp-bar");
         let glass = glass_in(&browser, cx, hero);
-        let chips = cx
-            .update_window(browser.handle.into(), |_, window, _| {
-                let scale = window.scale_factor();
-                let scene = window.rendered_scene();
-                let mut chips = scene
-                    .liquid_glass_regions
-                    .iter()
-                    .filter(|region| inside(region.bounds, scale, hero))
-                    .map(|region| region.bounds)
-                    .collect::<Vec<_>>();
-                let all = chips.len();
-                chips.sort_by(|a, b| a.origin.x.0.total_cmp(&b.origin.x.0));
-                chips.dedup();
-                (all, chips.len())
-            })
-            .expect("the window is open");
+        let chips = cx.in_window(browser.handle.into(), |_, window, _| {
+            let scale = window.scale_factor();
+            let scene = window.rendered_scene();
+            let mut chips = scene
+                .liquid_glass_regions
+                .iter()
+                .filter(|region| inside(region.bounds, scale, hero))
+                .map(|region| region.bounds)
+                .collect::<Vec<_>>();
+            let all = chips.len();
+            chips.sort_by(|a, b| a.origin.x.0.total_cmp(&b.origin.x.0));
+            chips.dedup();
+            (all, chips.len())
+        });
         assert_eq!(
             chips.0, chips.1,
             "{label}: no chip is drawn twice, once by the hero and once by the box over it"
@@ -250,7 +244,7 @@ fn command_t_on_a_new_tab_page_draws_one_search_box_with_native_chips(cx: &mut T
 type Frame = (Vec<Bounds<ScaledPixels>>, Vec<Bounds<ScaledPixels>>);
 
 fn drawn_frame(browser: &Browser, cx: &mut TestAppContext, draw: bool) -> (f32, Frame) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         if draw {
             window.refresh();
             window.draw(cx).clear(cx);
@@ -268,7 +262,6 @@ fn drawn_frame(browser: &Browser, cx: &mut TestAppContext, draw: bool) -> (f32, 
             .collect();
         (window.scale_factor(), (knockouts, glass))
     })
-    .expect("the window is open")
 }
 
 fn same_box(a: Bounds<ScaledPixels>, scale: f32, chip: Bounds<Pixels>) -> bool {

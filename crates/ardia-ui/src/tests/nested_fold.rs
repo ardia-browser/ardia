@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{AppContext as _, TestAppContext};
+use gpui::TestAppContext;
 
 use super::motion_check::{self, GROUP_FOLD, Stage, shoot};
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 use crate::sidebar::motion_clock;
 use crate::sidebar::paint_log;
 
@@ -153,13 +153,12 @@ impl FrameCost {
 }
 
 fn draw_once(browser: &Browser, cx: &mut TestAppContext) -> (Duration, usize) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         let at = std::time::Instant::now();
         let requests = window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         (at.elapsed(), requests)
     })
-    .expect("the window is open")
 }
 
 pub fn fold_cost(
@@ -212,8 +211,7 @@ pub fn fold_cost(
 }
 
 fn close(browser: &Browser, cx: &mut TestAppContext) {
-    cx.update_window(browser.handle.into(), |_, window, _| window.remove_window())
-        .expect("the window is open");
+    cx.in_window(browser.handle.into(), |_, window, _| window.remove_window());
     cx.run_until_parked();
 }
 
@@ -401,11 +399,9 @@ fn a_folder_taller_than_the_window_unfolds_at_the_old_apps_pace(cx: &mut TestApp
         .iter()
         .map(|t| t.as_str().to_owned())
         .collect();
-    let height = cx
-        .update_window(world.browser.handle.into(), |_, window, _| {
-            crate::scale::points(window.viewport_size().height)
-        })
-        .expect("the window is open");
+    let height = cx.in_window(world.browser.handle.into(), |_, window, _| {
+        crate::scale::points(window.viewport_size().height)
+    });
     let travel_now = |t: f32| {
         crate::sidebar::group_list::motion::FOLD_CURVE
             .ease((t / crate::sidebar::group_list::motion::FOLD_MS as f32) as f64) as f32

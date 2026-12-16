@@ -3,9 +3,9 @@ use std::sync::Arc;
 use ardia_state::groups::GroupColor;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BookmarkId, GroupPatch};
-use gpui::{AppContext as _, TestAppContext, VisualTestContext};
+use gpui::{TestAppContext, VisualTestContext};
 
-use super::support::{Browser, active_profile as profile, bar_titles};
+use super::support::{AnyWindow, Browser, InWindow, active_profile as profile, bar_titles};
 use crate::UiHost;
 use crate::pages::bookmarks::edits;
 
@@ -87,7 +87,7 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
         assert_eq!(bar.top() == card.top(), exposed);
         let radius = browser.view(cx, |view| view.layout.unwrap().frame.radius);
         assert!(radius > 0.0);
-        cx.update_window(browser.handle.into(), |_, window, _| {
+        cx.in_window(browser.handle.into(), |_, window, _| {
             let scale = window.scale_factor();
             let bounds = bar.scale(scale);
             let scene = window.rendered_scene().flatten_groups();
@@ -107,8 +107,7 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
             assert_eq!(corners.top_right.0, top);
             assert_eq!(corners.bottom_left.0, 0.0);
             assert_eq!(corners.bottom_right.0, 0.0);
-        })
-        .expect("the window is open");
+        });
     }
 }
 
@@ -421,9 +420,7 @@ fn the_star_on_an_inactive_split_pane_bookmarks_that_pane(cx: &mut TestAppContex
     );
     browser.redraw(cx);
     let window: gpui::AnyWindowHandle = browser.handle.into();
-    let stars = window
-        .update(cx, |_, window, _| window.debug_bounds_count("url-bookmark"))
-        .expect("the window is open");
+    let stars = window.with_view(cx, |_, window, _| window.debug_bounds_count("url-bookmark"));
     assert_eq!(stars, 2, "each split pane shows its own star");
 
     browser.activate_tab(cx, &left);
@@ -1273,13 +1270,10 @@ const SOLO: &str = "https://solo.example/";
 
 fn spoken_buttons(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
     let window: gpui::AnyWindowHandle = browser.handle.into();
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("the window is open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     browser.redraw(cx);
     let tree = window
-        .update(cx, |_, window, _| window.a11y_tree_for_tests())
-        .expect("the window is open")
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
         .expect("an accessibility tree once assistive technology is active");
     tree.nodes
         .iter()

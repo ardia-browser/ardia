@@ -1,5 +1,6 @@
-use gpui::{AppContext as _, TestAppContext, VisualTestContext, point, px};
+use gpui::{TestAppContext, VisualTestContext, point, px};
 
+use super::support::{AnyWindow, InWindow};
 use crate::tests::support::Browser;
 
 fn browser_with_tabs(cx: &mut TestAppContext) -> Browser {
@@ -640,7 +641,7 @@ fn a_click_on_the_page_before_the_panel_is_drawn_cancels_the_switch(cx: &mut Tes
     );
     let page = browser.drawn(cx, "page");
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("a keystroke"), cx);
         assert!(
             crate::sidebar::tab_switcher::is_open(&key),
@@ -659,8 +660,7 @@ fn a_click_on_the_page_before_the_panel_is_drawn_cancels_the_switch(cx: &mut Tes
             }),
             cx,
         );
-    })
-    .expect("the window is open");
+    });
     cx.run_until_parked();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_modifiers_change(gpui::Modifiers::none());
@@ -688,10 +688,9 @@ fn tab_switcher_pill_matches_active_card_width(cx: &mut TestAppContext) {
     let key = browser.window.as_str().to_owned();
     let active_before = browser.active();
     crate::sidebar::motion_clock::step_by_hand();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     assert!(crate::sidebar::tab_switcher::is_open(&key));
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
@@ -773,10 +772,9 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -786,8 +784,8 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
     }
 
     let panel = browser.drawn(cx, "tab-switcher");
-    let (classic_glass_matches, themed_quad_matches, fallback_grain_sprites) = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
+    let (classic_glass_matches, themed_quad_matches, fallback_grain_sprites) =
+        cx.in_window(browser.handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
             let scale = window.scale_factor();
@@ -837,8 +835,7 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
                 })
                 .count();
             (glass_matches, themed_quads, grain_sprites)
-        })
-        .expect("window open");
+        });
     assert_eq!(
         classic_glass_matches, 0,
         "classic mode should use the theme background, not Liquid Glass"
@@ -853,31 +850,28 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
     );
 
     VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
-    let native_grain_regions = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let scale = window.scale_factor();
-            let scene = window.rendered_scene();
-            scene
-                .visual_effect_regions
-                .iter()
-                .filter(|region| {
-                    (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
-                        && (region.bounds.size.height.0 / scale - f32::from(panel.size.height))
-                            .abs()
-                            < 2.0
-                        && region
-                            .layers
-                            .as_ref()
-                            .and_then(|layers| layers.grain)
-                            .is_some_and(|grain| {
-                                grain.intensity > 0.0 && grain.texture == gpui::GrainTexture::Grain
-                            })
-                })
-                .count()
-        })
-        .expect("window open");
+    let native_grain_regions = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let scene = window.rendered_scene();
+        scene
+            .visual_effect_regions
+            .iter()
+            .filter(|region| {
+                (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
+                    && (region.bounds.size.height.0 / scale - f32::from(panel.size.height)).abs()
+                        < 2.0
+                    && region
+                        .layers
+                        .as_ref()
+                        .and_then(|layers| layers.grain)
+                        .is_some_and(|grain| {
+                            grain.intensity > 0.0 && grain.texture == gpui::GrainTexture::Grain
+                        })
+            })
+            .count()
+    });
     assert_eq!(
         native_grain_regions, 1,
         "classic mode should attach the theme grain layer to the native visual effect on macOS"
@@ -887,24 +881,21 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
     browser.patch(cx, SettingsPatch::new().set("interfaceStyle", "glass"));
     browser.redraw(cx);
 
-    let glass_panel_regions = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let scale = window.scale_factor();
-            let scene = window.rendered_scene();
-            scene
-                .liquid_glass_regions
-                .iter()
-                .filter(|region| {
-                    (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
-                        && (region.bounds.size.height.0 / scale - f32::from(panel.size.height))
-                            .abs()
-                            < 2.0
-                })
-                .count()
-        })
-        .expect("window open");
+    let glass_panel_regions = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let scene = window.rendered_scene();
+        scene
+            .liquid_glass_regions
+            .iter()
+            .filter(|region| {
+                (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
+                    && (region.bounds.size.height.0 / scale - f32::from(panel.size.height)).abs()
+                        < 2.0
+            })
+            .count()
+    });
     assert_eq!(
         glass_panel_regions, 1,
         "glass mode should render the switcher panel with Liquid Glass"
@@ -926,10 +917,9 @@ fn deck_wheel_scrolls_to_last_tab_and_does_not_snap_back_from_tail(cx: &mut Test
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -1002,10 +992,9 @@ fn deck_wheel_reaches_cards_past_the_depth_window_when_the_old_strip_would_fit(
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -1058,10 +1047,9 @@ fn open_deck_by_hand(
     browser.redraw(cx);
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -1222,13 +1210,10 @@ fn pressing_a_receded_deck_card_with_assistive_technology_picks_that_card(cx: &m
         browser.state().tab(wanted.as_str()).expect("the tab"),
     );
     let window: gpui::AnyWindowHandle = browser.handle.into();
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("the window is open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     browser.redraw(cx);
     let node = window
-        .update(cx, |_, window, _| window.a11y_tree_for_tests())
-        .expect("the window is open")
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
         .and_then(|update| {
             update
                 .nodes
@@ -1237,11 +1222,9 @@ fn pressing_a_receded_deck_card_with_assistive_technology_picks_that_card(cx: &m
                 .map(|(id, _)| *id)
         })
         .expect("the receded card is a button");
-    window
-        .update(cx, |_, window, cx| {
-            window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
-        })
-        .expect("the window is open");
+    window.with_view(cx, |_, window, cx| {
+        window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
+    });
     cx.run_until_parked();
     browser.redraw(cx);
     assert_eq!(
@@ -1262,10 +1245,9 @@ fn deck_entrance_starts_when_the_panel_first_shows_at_the_chosen_card(cx: &mut T
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::tab_switcher::move_focus(&key, 1);
     crate::sidebar::tab_switcher::move_focus(&key, 1);
     crate::sidebar::motion_clock::advance(
@@ -1304,10 +1286,9 @@ fn closing_an_earlier_tab_after_wheel_scrub_clears_stale_scrub_focus(cx: &mut Te
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -1366,23 +1347,21 @@ fn deck_cards_expose_pressable_button_nodes_in_accessibility_tree(cx: &mut TestA
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.activate_a11y_for_tests();
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
     browser.redraw(cx);
 
     let tree = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
+        .in_window(browser.handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
             window.a11y_tree_for_tests()
         })
-        .expect("window open")
         .expect("a11y tree active");
     let chosen_id = crate::sidebar::tab_switcher::peek(&key)
         .and_then(|open| open.chosen().cloned())
@@ -1446,10 +1425,9 @@ fn two_tab_deck_pill_aligns_with_selected_card(cx: &mut TestAppContext) {
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -1493,10 +1471,9 @@ fn idle_pause_between_continuous_scrolls_discards_fractional_scrub(cx: &mut Test
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );

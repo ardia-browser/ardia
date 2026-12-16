@@ -7,13 +7,13 @@ use ardia_state::windows::WindowKind;
 use ardia_state::{Action, ProfileId};
 use ardia_theme::{ProfileColor, ProfileTheme, ThemeTexture};
 use gpui::{
-    AppContext as _, Bounds, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
-    VisualTestContext, WindowAppearance, WindowHandle, point, px,
+    Bounds, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
+    WindowAppearance, WindowHandle, point, px,
 };
 
-use super::support::bounds;
 use super::support::settings_window;
+use super::support::{InWindow, OpenWindow, bounds};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::tests::support::Browser;
@@ -238,9 +238,7 @@ fn profile_pills_align_pick_jump_from_menu_and_reorder(cx: &mut TestAppContext) 
     let ids = host.store().snapshot().profile_order.clone();
     let before = order_names(&host);
     click(&mut v, &pill(&ids[1]));
-    let picked = handle
-        .read_with(cx, |view, _| view.profile.clone())
-        .expect("open");
+    let picked = handle.read_view(cx, |view, _| view.profile.clone());
     assert_eq!(
         (picked, order_names(&host)),
         (Some(ids[1].clone()), before.clone())
@@ -260,9 +258,7 @@ fn profile_pills_align_pick_jump_from_menu_and_reorder(cx: &mut TestAppContext) 
         }
     });
     cx.run_until_parked();
-    let shown = handle
-        .read_with(cx, |view, _| crate::settings::panes::selected_profile(view))
-        .expect("open");
+    let shown = handle.read_view(cx, |view, _| crate::settings::panes::selected_profile(view));
     assert_eq!(shown, Some(ids[2].clone()));
     v.run_until_parked();
 
@@ -816,15 +812,11 @@ fn profile_icon_picker_shared_top_apps_and_new_tab_url(cx: &mut TestAppContext) 
     let id = first_profile(&host);
     let snap = || host.store().snapshot();
     click(&mut v, "profile-icon-change");
-    let picking = handle
-        .read_with(cx, |view, cx| view.people.read(cx).picking_for().cloned())
-        .expect("open");
+    let picking = handle.read_view(cx, |view, cx| view.people.read(cx).picking_for().cloned());
     assert_eq!(picking, Some(id.clone()));
-    handle
-        .update(cx, |view, _, cx| {
-            view.people.update(cx, |l, cx| l.close(cx))
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.people.update(cx, |l, cx| l.close(cx))
+    });
     let patch = ProfilePatch {
         icon: Some(Some("🐱".to_owned())),
         ..Default::default()
@@ -915,11 +907,11 @@ fn dragging_the_settings_noise_slider_keeps_full_grain_on_the_inactive_browser_s
     let grain = |view: &BrowserWindowView| view.backdrop.shown().map_or(0.0, |s| s.grain_intensity);
     let intensities = |cx: &mut TestAppContext| {
         browser.redraw(cx);
-        second.update(cx, |_, w, _| w.refresh()).expect("open");
+        second.with_view(cx, |_, w, _| w.refresh());
         cx.run_until_parked();
         (
             browser.view(cx, grain),
-            second.read_with(cx, |v, _| grain(v)).expect("open"),
+            second.read_view(cx, |v, _| grain(v)),
         )
     };
     assert!(theme_of(&browser.host, &profile).map_or(0.0, |t| t.look.grain) > 0.9);
@@ -1069,7 +1061,7 @@ fn floating_sidebar_holds_active_vibrancy_during_theme_key_look_hold(cx: &mut Te
     let peek_state = |cx: &mut TestAppContext| {
         browser.redraw(cx);
         let p = browser.drawn(cx, "peek-sidebar");
-        cx.update_window(browser.handle.into(), |_, w, cx| {
+        cx.in_window(browser.handle.into(), |_, w, cx| {
             w.refresh();
             w.draw(cx).clear(cx);
             let s = w.scale_factor();
@@ -1087,7 +1079,6 @@ fn floating_sidebar_holds_active_vibrancy_during_theme_key_look_hold(cx: &mut Te
                 .map(|r| r.state)
                 .expect("region")
         })
-        .expect("open")
     };
     assert_eq!(peek_state(cx), gpui::VisualEffectState::Active);
     click(&mut sv, "settings-pane:General");

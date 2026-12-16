@@ -1,10 +1,8 @@
 use ardia_state::model::TabPin;
 use ardia_state::{Action, NewTab, TabId};
-use gpui::{
-    AppContext as _, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px,
-};
+use gpui::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, id_selector as selector, order};
+use super::support::{Browser, InWindow, id_selector as selector, order};
 use crate::UiHost;
 
 fn blank_tab(browser: &Browser, cx: &mut TestAppContext) -> TabId {
@@ -225,11 +223,10 @@ fn painted_pane_title(
     use crate::primitives::fade_label::take_painted_labels;
 
     let _ = take_painted_labels();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
-    })
-    .expect("the window is open");
+    });
     take_painted_labels()
         .into_iter()
         .find(|(bounds, ink)| {

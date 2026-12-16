@@ -6,8 +6,8 @@ use ardia_state::{Action, TabId};
 use gpui::accesskit::{Action as A11yAction, NodeId, Role};
 use gpui::{AnyWindowHandle, TestAppContext};
 
-use super::support::Browser;
 use super::support::settings_window;
+use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
@@ -24,20 +24,15 @@ struct Spoken {
 }
 
 fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Spoken> {
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("the window is open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     cx.run_until_parked();
-    window
-        .update(cx, |_, window, cx| {
-            window.refresh();
-            cx.refresh_windows();
-        })
-        .expect("the window is open");
+    window.with_view(cx, |_, window, cx| {
+        window.refresh();
+        cx.refresh_windows();
+    });
     cx.run_until_parked();
     let tree = window
-        .update(cx, |_, window, _| window.a11y_tree_for_tests())
-        .expect("the window is open")
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
         .expect("an accessibility tree once assistive technology is active");
     tree.nodes
         .iter()
@@ -83,11 +78,9 @@ fn find<'a>(tree: &'a [Spoken], role: Role, label: &str) -> &'a Spoken {
 }
 
 fn press(cx: &mut TestAppContext, window: AnyWindowHandle, node: NodeId) {
-    window
-        .update(cx, |_, window, cx| {
-            window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
-        })
-        .expect("the window is open");
+    window.with_view(cx, |_, window, cx| {
+        window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -128,9 +121,7 @@ fn settings_pane_with(
     prepare: impl FnOnce(&MockUiHost),
 ) -> Vec<Spoken> {
     let handle = settings(cx, prepare);
-    handle
-        .update(cx, |view, _, cx| view.select(pane, cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.select(pane, cx));
     cx.run_until_parked();
     spoken(cx, handle.into())
 }
@@ -216,11 +207,9 @@ fn settings_slash_hint_focuses_search_on_accessibility_press(cx: &mut TestAppCon
     let hint = find(&tree, Role::Button, "Focus Settings search");
     assert!(hint.presses);
     press(cx, handle.into(), hint.node);
-    handle
-        .update(cx, |view, window, cx| {
-            assert!(view.search.read(cx).is_focused(window));
-        })
-        .expect("settings open");
+    handle.with_view(cx, |view, window, cx| {
+        assert!(view.search.read(cx).is_focused(window));
+    });
 }
 
 #[gpui::test]
@@ -325,11 +314,9 @@ fn controls_the_ui_disables_say_they_are_disabled(cx: &mut TestAppContext) {
 
 fn unspoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
     spoken(cx, window);
-    window
-        .update(cx, |_, window, _| {
-            window.a11y_unspoken_clickables_for_tests()
-        })
-        .expect("the window is open")
+    window.with_view(cx, |_, window, _| {
+        window.a11y_unspoken_clickables_for_tests()
+    })
 }
 
 #[gpui::test]
@@ -353,9 +340,7 @@ fn nothing_clickable_is_hidden_from_assistive_technology(cx: &mut TestAppContext
         Pane::Advanced,
     ] {
         let handle = settings(cx, |_| {});
-        handle
-            .update(cx, |view, _, cx| view.select(pane, cx))
-            .expect("open");
+        handle.with_view(cx, |view, _, cx| view.select(pane, cx));
         cx.run_until_parked();
         hidden.extend(unspoken(cx, handle.into()));
     }
@@ -381,13 +366,11 @@ fn onboarding_at(
         .downcast::<crate::onboarding::OnboardingWindowView>()
         .expect("an onboarding window");
     cx.run_until_parked();
-    handle
-        .update(cx, |view, _, cx| {
-            view.flow.mode = crate::onboarding::flow::SetupMode::Custom;
-            view.flow.go_to(step, sub);
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.flow.mode = crate::onboarding::flow::SetupMode::Custom;
+        view.flow.go_to(step, sub);
+        cx.notify();
+    });
     cx.run_until_parked();
     spoken(cx, handle.into())
 }

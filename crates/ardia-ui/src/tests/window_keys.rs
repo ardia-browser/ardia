@@ -7,7 +7,7 @@ use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{Action, PageUpdate, TabId, WindowId};
 use gpui::{Focusable, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 
-use super::support::{Browser, CLICK_REACH, chord, release};
+use super::support::{Browser, CLICK_REACH, OpenWindow, chord, release};
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::{HostCall, MockUiHost};
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
@@ -44,9 +44,7 @@ impl Little {
             .expect("opens")
             .downcast::<LittleArdiaWindowView>()
             .expect("view");
-        handle
-            .update(cx, |_, w, _| w.activate_window())
-            .expect("open");
+        handle.with_view(cx, |_, w, _| w.activate_window());
         cx.run_until_parked();
         Self { host, id, handle }
     }
@@ -84,9 +82,7 @@ impl Little {
     }
 
     fn panel_open(&self, cx: &mut TestAppContext) -> bool {
-        self.handle
-            .read_with(cx, |v, _| v.panel().is_open())
-            .expect("open")
+        self.handle.read_view(cx, |v, _| v.panel().is_open())
     }
 
     fn alive(&self) -> bool {
@@ -153,14 +149,11 @@ fn find_of(b: &Browser, tab: &TabId) -> FindState {
 
 fn find_focused(b: &Browser, cx: &mut TestAppContext) -> bool {
     b.handle
-        .update(cx, |v, w, cx| v.find_input.focus_handle(cx).is_focused(w))
-        .expect("open")
+        .with_view(cx, |v, w, cx| v.find_input.focus_handle(cx).is_focused(w))
 }
 
 fn run_command(b: &Browser, cx: &mut TestAppContext, cmd: &str) {
-    b.handle
-        .update(cx, |v, w, cx| v.run_command(cmd, w, cx))
-        .expect("open");
+    b.handle.with_view(cx, |v, w, cx| v.run_command(cmd, w, cx));
     cx.run_until_parked();
 }
 
@@ -195,8 +188,7 @@ fn start_pane_drag(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
         first_mouse: false,
     };
     b.handle
-        .update(cx, |_, w, cx| press(tab.clone(), look, &down, w, cx))
-        .expect("open");
+        .with_view(cx, |_, w, cx| press(tab.clone(), look, &down, w, cx));
     cx.run_until_parked();
     let mut v = VisualTestContext::from_window(b.handle.into(), cx);
     v.simulate_mouse_move(
@@ -225,9 +217,7 @@ fn page_fs(b: &Browser, cx: &mut TestAppContext, tab: &TabId, on: bool) {
 }
 
 fn window_full(b: &Browser, cx: &mut TestAppContext) -> bool {
-    b.handle
-        .update(cx, |_, w, _| w.is_fullscreen())
-        .expect("open")
+    b.handle.with_view(cx, |_, w, _| w.is_fullscreen())
 }
 
 #[gpui::test]
@@ -387,9 +377,7 @@ fn close_the_last_tab(
     });
     let tab = b.active();
     let press = |msg: crate::msg::Msg, cx: &mut TestAppContext| {
-        b.handle
-            .update(cx, |v, w, cx| v.handle(msg, w, cx))
-            .expect("open");
+        b.handle.with_view(cx, |v, w, cx| v.handle(msg, w, cx));
         cx.run_until_parked();
     };
     match route {
@@ -486,30 +474,25 @@ fn little_ardia_command_bar_and_escape_behaviors(cx: &mut TestAppContext) {
     let raw = std::ptr::NonNull::<u64>::dangling().as_ptr() as *mut std::ffi::c_void;
     l.host
         .set_native_views(l.tab(), Some(ardia_engine::NativeViewHandle(raw)), None);
-    l.handle.update(cx, |_, w, _| w.refresh()).expect("open");
+    l.handle.with_view(cx, |_, w, _| w.refresh());
     cx.run_until_parked();
     l.keys(cx, "cmd-l");
     assert!(l.panel_open(cx));
     l.keys(cx, "escape");
     let (focused, root) = l
         .handle
-        .update(cx, |v, w, cx| (w.focused(cx), v.focus_handle(cx)))
-        .expect("open");
+        .with_view(cx, |v, w, cx| (w.focused(cx), v.focus_handle(cx)));
     assert!(focused.is_some() && focused != Some(root));
 
     let blank = Little::open_with(cx, None, |_, _| {});
-    let ready = blank
-        .handle
-        .update(cx, |v, w, cx| {
-            v.panel().is_open() && v.panel().input.focus_handle(cx).is_focused(w)
-        })
-        .expect("open");
+    let ready = blank.handle.with_view(cx, |v, w, cx| {
+        v.panel().is_open() && v.panel().input.focus_handle(cx).is_focused(w)
+    });
     assert!(ready);
     blank.keys(cx, "hello");
     let text = blank
         .handle
-        .update(cx, |v, _, cx| v.panel().input.read(cx).text().to_owned())
-        .expect("open");
+        .with_view(cx, |v, _, cx| v.panel().input.read(cx).text().to_owned());
     assert_eq!(text, "hello");
     blank.keys(cx, "escape");
     assert!(!blank.alive());

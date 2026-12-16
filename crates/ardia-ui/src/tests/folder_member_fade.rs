@@ -4,9 +4,9 @@ use std::time::Duration;
 use ardia_state::model::{TabLayout, TabPin, TileFolder};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, PageUpdate, TabId};
-use gpui::{AppContext as _, TestAppContext};
+use gpui::TestAppContext;
 
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 use crate::sidebar::{folders, motion_clock, row_look};
 
 const FOLDER: &str = "fade-folder";
@@ -136,7 +136,7 @@ fn icon_opacity(browser: &Browser, cx: &mut TestAppContext, selector: String) ->
     let bounds = browser
         .bounds(cx, Box::leak(selector.clone().into_boxed_str()))
         .unwrap_or_else(|| panic!("{selector} is on screen"));
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -151,7 +151,6 @@ fn icon_opacity(browser: &Browser, cx: &mut TestAppContext, selector: String) ->
             .next_back()
             .unwrap_or_else(|| panic!("{selector} paints its favicon"))
     })
-    .expect("the window is open")
 }
 
 fn assert_quiet_members_fade(
@@ -275,10 +274,9 @@ fn a_closed_top_app_fades_in_the_horizontal_dock(cx: &mut TestAppContext) {
 
 fn chips_drawn(browser: &Browser, cx: &mut TestAppContext) -> usize {
     browser.redraw(cx);
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    cx.in_window(browser.handle.into(), |_, window, _| {
         window.debug_bounds_count("favicon-chip")
     })
-    .expect("the window is open")
 }
 
 fn blending_glyphs() -> [(&'static str, Arc<gpui::RenderImage>); 2] {

@@ -4,9 +4,9 @@ use ardia_state::model::TabLayout;
 use ardia_state::omnibox::Suggestion;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, NewTab, PageUpdate, TabId};
-use gpui::{AppContext as _, ClipboardItem, TestAppContext};
+use gpui::{ClipboardItem, TestAppContext};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 use crate::host::UiHost as _;
 
 #[derive(Clone, Copy, Debug)]
@@ -295,10 +295,9 @@ fn settle_page_focus(browser: &Browser, cx: &mut TestAppContext) {
         + 3;
     for _ in 0..frames {
         cx.executor().advance_clock(Duration::from_micros(16_667));
-        cx.update_window(browser.handle.into(), |_, window, cx| {
+        cx.in_window(browser.handle.into(), |_, window, cx| {
             window.simulate_next_frame(cx);
-        })
-        .expect("the window is open");
+        });
         cx.run_until_parked();
     }
 }
@@ -595,10 +594,9 @@ fn a_pending_page_focus_cannot_steal_the_keyboard_back_from_an_extensions_new_ta
         + 3;
     for _ in 0..retry {
         cx.executor().advance_clock(Duration::from_micros(16_667));
-        cx.update_window(browser.handle.into(), |_, window, cx| {
+        cx.in_window(browser.handle.into(), |_, window, cx| {
             window.simulate_next_frame(cx);
-        })
-        .expect("the window is open");
+        });
         cx.run_until_parked();
     }
     let (parked, waiting, page_focused) = browser.update(cx, |view, window, cx| {

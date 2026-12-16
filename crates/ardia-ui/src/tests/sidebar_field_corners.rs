@@ -1,14 +1,14 @@
 use ardia_state::settings::SettingsPatch;
-use gpui::{AppContext, TestAppContext};
+use gpui::TestAppContext;
 use serde_json::{Value, json};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 use crate::content::toolbar::sidebar_field_row;
 
 fn field_corners(cx: &mut TestAppContext, browser: &Browser) -> Vec<f32> {
     browser.redraw(cx);
     let field = browser.drawn(cx, "arc-address");
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -26,7 +26,6 @@ fn field_corners(cx: &mut TestAppContext, browser: &Browser) -> Vec<f32> {
             .map(|quad| quad.corner_radii.top_left.0 / scale)
             .collect()
     })
-    .expect("the window is open")
 }
 
 #[gpui::test]

@@ -1,8 +1,8 @@
 use ardia_engine::PageFrame;
 use ardia_state::{Action, TabId};
-use gpui::{AppContext as _, NativeViewId, TestAppContext};
+use gpui::{NativeViewId, TestAppContext};
 
-use super::support::{Browser, handle_of};
+use super::support::{Browser, InWindow, handle_of};
 use crate::host::UiHost;
 use crate::window::switch_hold::{SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
 
@@ -30,7 +30,7 @@ fn view_id(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> NativeVie
 }
 
 fn painted(browser: &Browser, cx: &mut TestAppContext) -> Vec<(NativeViewId, f32)> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         window
@@ -39,7 +39,6 @@ fn painted(browser: &Browser, cx: &mut TestAppContext) -> Vec<(NativeViewId, f32
             .map(|view| (view.id, view.opacity))
             .collect()
     })
-    .expect("open")
 }
 
 fn two_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {

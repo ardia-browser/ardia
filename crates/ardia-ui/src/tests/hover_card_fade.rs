@@ -1,12 +1,9 @@
 use std::time::Duration;
 
-use gpui::{
-    AppContext as _, Bounds, Modifiers, Pixels, ScaledPixels, TestAppContext, VisualTestContext,
-    point, px,
-};
+use gpui::{Bounds, Modifiers, Pixels, ScaledPixels, TestAppContext, VisualTestContext, point, px};
 
 use super::support::MacGlass;
-use super::support::{Browser, near};
+use super::support::{Browser, InWindow, near};
 
 #[derive(Debug)]
 struct CardPaint {
@@ -40,7 +37,7 @@ fn plate_fill(scene: &gpui::Scene, scale: f32, card: Bounds<Pixels>) -> Option<f
 }
 
 fn card_paint(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) -> CardPaint {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -63,7 +60,6 @@ fn card_paint(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) 
             },
         }
     })
-    .expect("the window is open")
 }
 
 fn step(cx: &mut TestAppContext, browser: &Browser, millis: u64) {
@@ -158,7 +154,7 @@ struct CardGlass {
 }
 
 fn card_glass(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) -> CardGlass {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -210,7 +206,6 @@ fn card_glass(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) 
             },
         }
     })
-    .expect("the window is open")
 }
 
 fn plate_color(scene: &gpui::Scene, scale: f32, card: Bounds<Pixels>) -> Option<gpui::Rgba> {

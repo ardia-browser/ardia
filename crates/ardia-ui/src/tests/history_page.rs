@@ -3,7 +3,7 @@ use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadState};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
-use super::support::{Browser, active_profile as profile};
+use super::support::{Browser, InWindow, active_profile as profile};
 use crate::mock::HostCall;
 
 fn visit(browser: &Browser, cx: &mut TestAppContext, url: &str, title: &str) {
@@ -320,7 +320,7 @@ fn native_download_menu_trashes_and_opens_when_done(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg(unix)]
 fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mut TestAppContext) {
-    use gpui::{AppContext as _, InputEvent as _, MouseMoveEvent, MouseUpEvent};
+    use gpui::{InputEvent as _, MouseMoveEvent, MouseUpEvent};
     let dir = std::env::temp_dir().join(format!("ardia-download-drag-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("report.pdf");
@@ -337,7 +337,7 @@ fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mu
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(card.center(), MouseButton::Left, Modifiers::none());
     let path = file;
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             MouseMoveEvent {
                 position: row.center(),
@@ -363,8 +363,7 @@ fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mu
             .to_platform_input(),
             cx,
         );
-    })
-    .expect("open");
+    });
     cx.run_until_parked();
     let state = browser.state();
     assert_eq!(state.tabs.len(), tabs_before + 1, "the drop opened a tab");

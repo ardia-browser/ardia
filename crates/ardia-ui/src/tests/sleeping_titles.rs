@@ -1,9 +1,9 @@
 use ardia_state::model::{Orientation, TabLayout, TabPin};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 use crate::primitives::fade_label::take_painted_labels;
 use crate::sidebar::row_look::{SLEEPING_TITLE_OPACITY, row_marks};
 
@@ -22,44 +22,42 @@ fn inspect_region(
     region: gpui::Bounds<gpui::Pixels>,
 ) -> RegionPaint {
     let _ = take_painted_labels();
-    let bars = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let scale = window.scale_factor();
-            let scene = window.rendered_scene().flatten_groups();
-            let left = f32::from(region.origin.x);
-            let right = left + f32::from(region.size.width);
-            let top = f32::from(region.origin.y) + 2.0;
-            let bottom = f32::from(region.origin.y) + f32::from(region.size.height) - 2.0;
-            scene
-                .quads
-                .iter()
-                .filter(|quad| {
-                    quad.background
-                        .as_solid()
-                        .is_some_and(|color| color.a > 0.0)
-                })
-                .map(|quad| {
-                    let b = quad.bounds;
-                    [
-                        b.origin.x.0 / scale,
-                        b.origin.y.0 / scale,
-                        b.size.width.0 / scale,
-                        b.size.height.0 / scale,
-                    ]
-                })
-                .filter(|&[x, y, w, h]| {
-                    h <= 1.5
-                        && w >= 12.0
-                        && x >= left
-                        && x + w <= right + 1.0
-                        && y >= top
-                        && y + h <= bottom
-                })
-                .collect::<Vec<_>>()
-        })
-        .expect("the window is open");
+    let bars = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let scene = window.rendered_scene().flatten_groups();
+        let left = f32::from(region.origin.x);
+        let right = left + f32::from(region.size.width);
+        let top = f32::from(region.origin.y) + 2.0;
+        let bottom = f32::from(region.origin.y) + f32::from(region.size.height) - 2.0;
+        scene
+            .quads
+            .iter()
+            .filter(|quad| {
+                quad.background
+                    .as_solid()
+                    .is_some_and(|color| color.a > 0.0)
+            })
+            .map(|quad| {
+                let b = quad.bounds;
+                [
+                    b.origin.x.0 / scale,
+                    b.origin.y.0 / scale,
+                    b.size.width.0 / scale,
+                    b.size.height.0 / scale,
+                ]
+            })
+            .filter(|&[x, y, w, h]| {
+                h <= 1.5
+                    && w >= 12.0
+                    && x >= left
+                    && x + w <= right + 1.0
+                    && y >= top
+                    && y + h <= bottom
+            })
+            .collect::<Vec<_>>()
+    });
     let labels = take_painted_labels();
     let left = f32::from(region.origin.x);
     let right = left + f32::from(region.size.width);

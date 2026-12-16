@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use ardia_state::model::TabPin;
 use ardia_state::{Action, PageUpdate, TabId};
-use gpui::{AppContext as _, InputEvent as _, TestAppContext};
+use gpui::{InputEvent as _, TestAppContext};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 use crate::host::UiHost as _;
 use crate::primitives::favicon::{Favicon, favicon_of, pinned_tile_face};
 
@@ -388,7 +388,7 @@ fn dragged_icon(browser: &Browser, cx: &mut TestAppContext, selector: &str) -> F
         .drawn(cx, Box::leak(selector.to_owned().into_boxed_str()))
         .center();
     let below = gpui::point(at.x, at.y + gpui::px(120.));
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             gpui::MouseDownEvent {
                 position: at,
@@ -425,7 +425,6 @@ fn dragged_icon(browser: &Browser, cx: &mut TestAppContext, selector: &str) -> F
         );
         icon
     })
-    .expect("the window is open")
 }
 
 #[gpui::test]

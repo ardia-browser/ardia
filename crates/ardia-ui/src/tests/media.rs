@@ -1,10 +1,9 @@
 use ardia_state::model::TabPin;
 use ardia_state::{Action, TabId};
-use gpui::AppContext as _;
 use gpui::TestAppContext;
 
-use super::support::MacGlass;
 use super::support::leaked;
+use super::support::{InWindow, MacGlass};
 use crate::media::session::{MediaAction, NowPlaying};
 use crate::mock::HostCall;
 use crate::tests::support::Browser;
@@ -670,7 +669,7 @@ fn the_sidebar_players_glass_shadow_is_not_cut_at_the_card(cx: &mut TestAppConte
     browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let card = browser.drawn(cx, "sidebar-player");
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -715,8 +714,7 @@ fn the_sidebar_players_glass_shadow_is_not_cut_at_the_card(cx: &mut TestAppConte
                 "the shadow is masked to the card itself: mask {mask:?}, card {shape:?}"
             );
         }
-    })
-    .expect("open");
+    });
 }
 
 #[gpui::test]
@@ -907,7 +905,7 @@ fn a_pinned_calls_hover_player_shows_mute_not_pause_or_skips(cx: &mut TestAppCon
 }
 
 fn card_glass(browser: &Browser, cx: &mut TestAppContext) -> Vec<u64> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -928,7 +926,6 @@ fn card_glass(browser: &Browser, cx: &mut TestAppContext) -> Vec<u64> {
             .map(|region| region.id)
             .collect()
     })
-    .expect("open")
 }
 
 fn swipe_step(

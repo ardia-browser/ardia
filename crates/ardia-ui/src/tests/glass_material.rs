@@ -1,11 +1,10 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
-use gpui::AppContext as _;
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::support::MacGlass;
-use super::support::{Browser, FRAME};
+use super::support::{Browser, FRAME, InWindow};
 use crate::msg::Msg;
 
 const FRAMES: usize = 24;
@@ -17,7 +16,7 @@ struct Frame {
 }
 
 fn capture(browser: &Browser, cx: &mut TestAppContext) -> Frame {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scene = window.rendered_scene();
@@ -33,7 +32,6 @@ fn capture(browser: &Browser, cx: &mut TestAppContext) -> Frame {
             paths: scene.paths.len(),
         }
     })
-    .expect("the window is open")
 }
 
 fn open_the_site_panel(cx: &mut TestAppContext, composites: bool) -> (Frame, Vec<Frame>) {
@@ -140,7 +138,7 @@ fn an_open_glass_panel_casts_a_soft_shadow_around_its_glass(cx: &mut TestAppCont
         .into_iter()
         .max_by(|a, b| a.2.total_cmp(&b.2))
         .expect("the open panel is glass");
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -176,8 +174,7 @@ fn an_open_glass_panel_casts_a_soft_shadow_around_its_glass(cx: &mut TestAppCont
             assert!((blur - want_blur).abs() < 0.01, "{around:?}");
             assert!((alpha - want_alpha).abs() < 0.01, "{around:?}");
         }
-    })
-    .expect("the window is open");
+    });
 }
 
 fn pinned_tiles(cx: &mut TestAppContext, count: usize) -> Browser {
@@ -206,7 +203,7 @@ fn pinned_tiles_are_one_native_glass_group_at_the_old_apps_strength(cx: &mut Tes
     let browser = pinned_tiles(cx, 4);
     let profile = browser.profile();
     let expected_group = crate::primitives::glass::pinned_grid_glass_group(profile.as_str());
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scene = window.rendered_scene();
@@ -252,8 +249,7 @@ fn pinned_tiles_are_one_native_glass_group_at_the_old_apps_strength(cx: &mut Tes
             }),
             "no tile paints frost"
         );
-    })
-    .expect("the window is open");
+    });
 }
 
 #[gpui::test]
@@ -307,7 +303,7 @@ fn sliding_profiles_keep_distinct_glass_groups_and_stationary_viewport_clips(
     visual.run_until_parked();
     browser.redraw(cx);
 
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -328,6 +324,5 @@ fn sliding_profiles_keep_distinct_glass_groups_and_stationary_viewport_clips(
         for tile in home_tiles.into_iter().chain(work_tiles) {
             assert_eq!(tile.content_mask, expected_mask);
         }
-    })
-    .expect("the window is open");
+    });
 }

@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::support::settings_window;
 use super::support::{
-    Browser, click_selector as click, send_settings_command as send, sheet, shown,
+    Browser, OpenWindow, click_selector as click, send_settings_command as send, sheet, shown,
 };
 use crate::mock::{HostCall, MockUiHost};
 use crate::settings::SettingsWindowView;
@@ -44,13 +44,11 @@ fn set(host: &MockUiHost, cx: &mut TestAppContext, key: &str, value: serde_json:
 
 fn type_into_sheet(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, text: &str) {
     let text = text.to_owned();
-    handle
-        .update(cx, |view, _, cx| {
-            if let Some(field) = view.sub.fields.first().cloned() {
-                field.update(cx, |input, cx| input.set_text(text, false, cx));
-            }
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        if let Some(field) = view.sub.fields.first().cloned() {
+            field.update(cx, |input, cx| input.set_text(text, false, cx));
+        }
+    });
     cx.run_until_parked();
 }
 
@@ -67,9 +65,7 @@ fn the_engine_row_only_shows_where_webkit_is_offered(cx: &mut TestAppContext) {
 fn the_engine_footer_and_mode_follow_the_old_row(cx: &mut TestAppContext) {
     let (host, handle) = settings_with(cx, true);
     let footer = |cx: &mut TestAppContext| {
-        handle
-            .read_with(cx, |view, _| crate::settings::engines::mode_footer(view))
-            .expect("open")
+        handle.read_view(cx, |view, _| crate::settings::engines::mode_footer(view))
     };
     assert_eq!(
         footer(cx),
@@ -99,9 +95,7 @@ fn the_engine_footer_and_mode_follow_the_old_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_advanced_pane_gates_engine_rows_by_mode(cx: &mut TestAppContext) {
     let (host, handle) = settings_with(cx, true);
-    handle
-        .update(cx, |view, _, cx| view.select(Pane::Advanced, cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.select(Pane::Advanced, cx));
     cx.run_until_parked();
     for id in [
         "setting:advanced.pageEngine",
@@ -126,15 +120,13 @@ fn the_advanced_pane_gates_engine_rows_by_mode(cx: &mut TestAppContext) {
         "engine-rule-remove:https://example.com"
     ));
     assert!(shown(cx, handle.into(), "engine-streaming-remove"));
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::settings::panes::set("protectedVideoInWebKit", false),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.handle(
+            crate::settings::panes::set("protectedVideoInWebKit", false),
+            window,
+            cx,
+        )
+    });
     cx.run_until_parked();
     assert!(!host.store().snapshot().settings.protected_video_in_webkit);
     assert!(shown(cx, handle.into(), "engine-add-streaming"));
@@ -261,14 +253,12 @@ fn typed_search_hits(
     click(cx, handle.into(), "settings-search");
     cx.simulate_input(handle.into(), query);
     cx.run_until_parked();
-    handle
-        .read_with(cx, |view, _| {
-            crate::settings::panes::result_rows(view)
-                .iter()
-                .map(|row| row.id)
-                .collect()
-        })
-        .expect("open")
+    handle.read_view(cx, |view, _| {
+        crate::settings::panes::result_rows(view)
+            .iter()
+            .map(|row| row.id)
+            .collect()
+    })
 }
 
 #[gpui::test]
@@ -297,41 +287,35 @@ fn settings_search_only_offers_webkit_rows_where_webkit_is_offered(cx: &mut Test
 fn every_settings_search_hit_is_a_row_this_machine_can_show(cx: &mut TestAppContext) {
     for webkit in [false, true] {
         let (_, handle) = settings_with(cx, webkit);
-        handle
-            .read_with(cx, |view, _| {
-                for row in crate::settings::rows::ROWS {
-                    let hits = crate::settings::rows::search_in(
-                        row.title,
-                        &view.state.settings,
-                        &view.system,
-                    );
-                    let found = hits.iter().any(|hit| hit.id == row.id);
-                    assert_eq!(
-                        found,
-                        row.searchable_in(&view.state.settings, &view.system),
-                        "{}",
+        handle.read_view(cx, |view, _| {
+            for row in crate::settings::rows::ROWS {
+                let hits =
+                    crate::settings::rows::search_in(row.title, &view.state.settings, &view.system);
+                let found = hits.iter().any(|hit| hit.id == row.id);
+                assert_eq!(
+                    found,
+                    row.searchable_in(&view.state.settings, &view.system),
+                    "{}",
+                    row.id
+                );
+                if found {
+                    assert!(row.available_in(&view.system), "{} webkit={webkit}", row.id);
+                }
+                if row.shown_in(&view.state.settings, &view.system) && row.pane != Pane::Automations
+                {
+                    assert!(
+                        crate::settings::panes::block_index(
+                            &view.state.settings,
+                            &view.system,
+                            row.pane,
+                            row.id,
+                        )
+                        .is_some(),
+                        "{} webkit={webkit}",
                         row.id
                     );
-                    if found {
-                        assert!(row.available_in(&view.system), "{} webkit={webkit}", row.id);
-                    }
-                    if row.shown_in(&view.state.settings, &view.system)
-                        && row.pane != Pane::Automations
-                    {
-                        assert!(
-                            crate::settings::panes::block_index(
-                                &view.state.settings,
-                                &view.system,
-                                row.pane,
-                                row.id,
-                            )
-                            .is_some(),
-                            "{} webkit={webkit}",
-                            row.id
-                        );
-                    }
                 }
-            })
-            .expect("open");
+            }
+        });
     }
 }

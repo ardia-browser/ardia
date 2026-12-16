@@ -11,7 +11,7 @@ use ardia_state::{
 };
 use ardia_theme::ProfileColor;
 use gpui::{
-    AppContext as _, Bounds, Modifiers, MouseButton, Pixels, Point, SharedString, TestAppContext,
+    AppContext, Bounds, Modifiers, MouseButton, Pixels, Point, SharedString, TestAppContext,
     VisualTestContext, WindowHandle, point, px,
 };
 
@@ -77,6 +77,71 @@ impl MacGlass for VisualTestContext {
                 crate::window::chrome_background()
             });
         });
+    }
+}
+
+pub trait OpenWindow<V> {
+    fn with_view<C: AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) -> R,
+    ) -> R;
+
+    fn read_view<C: AppContext, R>(&self, cx: &C, read: impl FnOnce(&V, &gpui::App) -> R) -> R;
+}
+
+impl<V: 'static + gpui::Render> OpenWindow<V> for WindowHandle<V> {
+    #[track_caller]
+    fn with_view<C: AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) -> R,
+    ) -> R {
+        self.update(cx, update).expect("the window is open")
+    }
+
+    #[track_caller]
+    fn read_view<C: AppContext, R>(&self, cx: &C, read: impl FnOnce(&V, &gpui::App) -> R) -> R {
+        self.read_with(cx, read).expect("the window is open")
+    }
+}
+
+pub trait AnyWindow {
+    fn with_view<C: AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(gpui::AnyView, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R;
+}
+
+impl AnyWindow for gpui::AnyWindowHandle {
+    #[track_caller]
+    fn with_view<C: AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(gpui::AnyView, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R {
+        self.update(cx, update).expect("the window is open")
+    }
+}
+
+pub trait InWindow {
+    fn in_window<R>(
+        &mut self,
+        window: gpui::AnyWindowHandle,
+        update: impl FnOnce(gpui::AnyView, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R;
+}
+
+impl<C: AppContext> InWindow for C {
+    #[track_caller]
+    fn in_window<R>(
+        &mut self,
+        window: gpui::AnyWindowHandle,
+        update: impl FnOnce(gpui::AnyView, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R {
+        self.update_window(window, update)
+            .expect("the window is open")
     }
 }
 

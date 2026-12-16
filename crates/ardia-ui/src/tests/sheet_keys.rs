@@ -4,8 +4,8 @@ use ardia_state::ProfileId;
 use ardia_state::windows::WindowKind;
 use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, WindowHandle};
 
-use super::support::Browser;
 use super::support::settings_window;
+use super::support::{Browser, OpenWindow};
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::profiles::layer::PeopleMsg;
@@ -47,9 +47,7 @@ fn open_kept_site(
     host: &Arc<MockUiHost>,
 ) -> WindowHandle<SettingsWindowView> {
     let handle = open_settings(cx, host);
-    handle
-        .update(cx, |view, window, cx| view.open_kept_site_sheet(window, cx))
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| view.open_kept_site_sheet(window, cx));
     cx.run_until_parked();
     handle
 }
@@ -324,15 +322,13 @@ fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut Te
         (true, "escape", false),
         (true, "enter", true),
     ] {
-        let mut answer = handle
-            .update(cx, |_, window, cx| {
-                crate::prompt_confirmation(
-                    window,
-                    cx,
-                    &crate::settings::delete_profile_question("Debug"),
-                )
-            })
-            .expect("settings open");
+        let mut answer = handle.with_view(cx, |_, window, cx| {
+            crate::prompt_confirmation(
+                window,
+                cx,
+                &crate::settings::delete_profile_question("Debug"),
+            )
+        });
         let cancel = ring(cx, window).expect("Cancel starts focused");
         if tab {
             cx.simulate_keystrokes(window, "tab");
@@ -348,15 +344,13 @@ fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut Te
 fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
     let handle = open_settings(cx, &MockUiHost::fresh());
-    let mut answer = handle
-        .update(cx, |_, window, cx| {
-            crate::prompt_confirmation(
-                window,
-                cx,
-                &crate::settings::delete_profile_question("Debug"),
-            )
-        })
-        .expect("settings open");
+    let mut answer = handle.with_view(cx, |_, window, cx| {
+        crate::prompt_confirmation(
+            window,
+            cx,
+            &crate::settings::delete_profile_question("Debug"),
+        )
+    });
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.run_until_parked();
     let tabs = visual.debug_bounds("settings-pane:Tabs").expect("Tabs");
@@ -402,11 +396,9 @@ fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestA
     with_locale(Locale::SimplifiedChinese, || {
         let question = crate::settings::delete_profile_question("Debug {name}");
         assert_eq!(question.title, "要删除“Debug {name}”吗？");
-        let mut answer = handle
-            .update(cx, |_, window, cx| {
-                crate::prompt_confirmation(window, cx, &question)
-            })
-            .expect("settings open");
+        let mut answer = handle.with_view(cx, |_, window, cx| {
+            crate::prompt_confirmation(window, cx, &question)
+        });
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.run_until_parked();
         assert!(visual.debug_bounds("prompt-detail").is_some());

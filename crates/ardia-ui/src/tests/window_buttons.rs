@@ -5,7 +5,7 @@ use ardia_state::{Action, DownloadId, ProfilePatch};
 use ardia_theme::ProfileColor;
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
 
-use super::support::Browser;
+use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::UiHost;
 use crate::window::caption_buttons::draw_as;
 
@@ -1180,11 +1180,7 @@ fn linux_settings_and_little_ardia_leave_the_window_buttons_to_a_desktop_title_b
 }
 
 fn decorations_of(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> gpui::Decorations {
-    cx.update(|cx| {
-        window
-            .update(cx, |_, window, _| window.window_decorations())
-            .expect("the window is open")
-    })
+    cx.update(|cx| window.with_view(cx, |_, window, _| window.window_decorations()))
 }
 
 fn outer_corners(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> [f32; 4] {
@@ -1677,9 +1673,7 @@ fn settings_search_rises_into_the_toolbar_row_only_where_no_window_buttons_sit(
     );
 
     draw_as(Some(Platform::Mac));
-    settings
-        .update(cx, |_, window, _| window.refresh())
-        .expect("settings stays open");
+    settings.with_view(cx, |_, window, _| window.refresh());
     let (search, _) = place(cx);
     assert!(search.top() >= gpui::px(crate::settings::TITLEBAR));
 }

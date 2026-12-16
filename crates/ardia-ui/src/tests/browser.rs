@@ -19,7 +19,7 @@ use gpui::{
     Pixels, TestAppContext, VisualTestContext, Window, point, px,
 };
 
-use super::support::{Browser, SteppedClock, handle_of};
+use super::support::{Browser, OpenWindow, SteppedClock, handle_of};
 use crate::UiHost;
 use crate::host_data::HostTopics;
 use crate::mock::HostCall;
@@ -166,7 +166,7 @@ impl H {
     }
 
     fn read<R>(&self, cx: &mut TestAppContext, f: impl FnOnce(&BrowserWindowView, &App) -> R) -> R {
-        self.handle.read_with(cx, f).expect("open")
+        self.handle.read_view(cx, f)
     }
 
     fn update<R>(
@@ -174,7 +174,7 @@ impl H {
         cx: &mut TestAppContext,
         f: impl FnOnce(&mut BrowserWindowView, &mut Window, &mut Context<BrowserWindowView>) -> R,
     ) -> R {
-        let out = self.handle.update(cx, f).expect("open");
+        let out = self.handle.with_view(cx, f);
         cx.run_until_parked();
         out
     }
@@ -381,13 +381,11 @@ fn move_native_tab_to_second_window(
         index: 0,
     };
     b.host.store().dispatch(mv).expect("moves");
-    let second_id = second
-        .update(cx, |v, w, cx| {
-            v.handle(Msg::Store(Action::ActivateTab { tab }), w, cx);
-            w.refresh();
-            w.window_handle().window_id()
-        })
-        .expect("open");
+    let second_id = second.with_view(cx, |v, w, cx| {
+        v.handle(Msg::Store(Action::ActivateTab { tab }), w, cx);
+        w.refresh();
+        w.window_handle().window_id()
+    });
     cx.run_until_parked();
     (b, second_id)
 }

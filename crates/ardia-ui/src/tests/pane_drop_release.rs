@@ -5,7 +5,7 @@ use gpui::{
     TestAppContext, VisualTestContext, point, px,
 };
 
-use super::support::{Browser, tab_selector as selector};
+use super::support::{Browser, InWindow, tab_selector as selector};
 
 fn drag_row_and_release_unframed(
     browser: &Browser,
@@ -17,7 +17,7 @@ fn drag_row_and_release_unframed(
     let row = browser.drawn(cx, selector("tab-row", tab));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             MouseMoveEvent {
                 position: over,
@@ -39,8 +39,7 @@ fn drag_row_and_release_unframed(
             cx,
         );
         assert!(!cx.has_active_drag(), "the release ends the drag");
-    })
-    .expect("open");
+    });
     cx.run_until_parked();
 }
 

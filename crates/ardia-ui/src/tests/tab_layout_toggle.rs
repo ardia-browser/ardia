@@ -6,8 +6,8 @@ use ardia_state::shortcuts::{Platform, ShiftLayer, Shortcut, default_sources};
 use ardia_state::windows::WindowKind;
 use gpui::{SharedString, TestAppContext};
 
-use super::support::Browser;
 use super::support::settings_window;
+use super::support::{Browser, OpenWindow};
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::popovers::context_menu::{MenuEntry, find};
@@ -146,36 +146,34 @@ fn settings_shortcuts_list_the_layout_toggle_and_other_hidden_menu_commands(
     let shared: Arc<dyn UiHost> = host;
     let handle = settings_window(cx, shared);
     cx.run_until_parked();
-    handle
-        .read_with(cx, |view, _| {
-            let rows = crate::settings::panes::shortcut_entries(view);
-            let platform = Platform::current();
-            let map = view.state.shortcut_map(platform);
-            let row = rows
-                .iter()
-                .find(|row| row.id.as_ref() == TOGGLE)
-                .expect("Settings › Shortcuts lists Show Tabs in Sidebar");
-            assert_eq!(row.title.as_ref(), "Show Tabs in Sidebar");
-            assert_eq!(
-                row.shown,
-                map.primary(TOGGLE).expect("bound").format(platform)
+    handle.read_view(cx, |view, _| {
+        let rows = crate::settings::panes::shortcut_entries(view);
+        let platform = Platform::current();
+        let map = view.state.shortcut_map(platform);
+        let row = rows
+            .iter()
+            .find(|row| row.id.as_ref() == TOGGLE)
+            .expect("Settings › Shortcuts lists Show Tabs in Sidebar");
+        assert_eq!(row.title.as_ref(), "Show Tabs in Sidebar");
+        assert_eq!(
+            row.shown,
+            map.primary(TOGGLE).expect("bound").format(platform)
+        );
+        if platform.is_mac() {
+            assert_eq!(row.menu, "View");
+            assert_eq!(row.submenu, "Browser Layout");
+        }
+        for hidden in [
+            Command::EmailPageLocation,
+            Command::MoveTabUp,
+            Command::MoveTabDown,
+        ] {
+            assert!(
+                rows.iter().any(|row| row.id.as_ref() == hidden.id()),
+                "Settings › Shortcuts lists {}",
+                hidden.id()
             );
-            if platform.is_mac() {
-                assert_eq!(row.menu, "View");
-                assert_eq!(row.submenu, "Browser Layout");
-            }
-            for hidden in [
-                Command::EmailPageLocation,
-                Command::MoveTabUp,
-                Command::MoveTabDown,
-            ] {
-                assert!(
-                    rows.iter().any(|row| row.id.as_ref() == hidden.id()),
-                    "Settings › Shortcuts lists {}",
-                    hidden.id()
-                );
-            }
-            assert!(COMMANDS.iter().any(|spec| spec.command.id() == TOGGLE));
-        })
-        .expect("settings open");
+        }
+        assert!(COMMANDS.iter().any(|spec| spec.command.id() == TOGGLE));
+    });
 }

@@ -4,11 +4,11 @@ use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::windows::Popover;
 use gpui::{
-    AppContext as _, InputEvent as _, Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, TestAppContext, VisualTestContext,
+    InputEvent as _, Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    TestAppContext, VisualTestContext,
 };
 
-use super::support::popover;
+use super::support::{InWindow, popover};
 use crate::mock::HostCall;
 use crate::primitives::file_drag::PrivateFileDrag;
 use crate::tests::support::Browser;
@@ -60,7 +60,7 @@ fn press_and_move_off_button(browser: &Browser, cx: &mut TestAppContext) -> Opti
     let away = gpui::point(at.x + gpui::px(40.), at.y);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             MouseMoveEvent {
                 position: away,
@@ -73,11 +73,10 @@ fn press_and_move_off_button(browser: &Browser, cx: &mut TestAppContext) -> Opti
         cx.active_drag_value::<PrivateFileDrag>()
             .map(|drag| drag.0.clone())
     })
-    .expect("open")
 }
 
 fn release_at(browser: &Browser, cx: &mut TestAppContext, position: Point<Pixels>) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             MouseMoveEvent {
                 position,
@@ -97,14 +96,12 @@ fn release_at(browser: &Browser, cx: &mut TestAppContext, position: Point<Pixels
             .to_platform_input(),
             cx,
         );
-    })
-    .expect("open");
+    });
     cx.run_until_parked();
 }
 
 fn still_dragging(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    cx.update_window(browser.handle.into(), |_, _, cx| cx.has_active_drag())
-        .expect("open")
+    cx.in_window(browser.handle.into(), |_, _, cx| cx.has_active_drag())
 }
 
 #[gpui::test]
@@ -317,7 +314,7 @@ fn a_check_that_lands_after_its_drag_ended_leaves_the_next_drag_alone(cx: &mut T
         cx.active_drag_value::<gpui::ExternalPaths>()
             .map(|paths| paths.paths().to_vec())
     };
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             MouseMoveEvent {
                 position: away,
@@ -348,12 +345,9 @@ fn a_check_that_lands_after_its_drag_ended_leaves_the_next_drag_alone(cx: &mut T
             cx,
         );
         assert_eq!(dragged(cx), Some(vec![other.clone()]), "another app's drag");
-    })
-    .expect("open");
+    });
     cx.run_until_parked();
-    let still = cx
-        .update_window(browser.handle.into(), |_, _, cx| dragged(cx))
-        .expect("open");
+    let still = cx.in_window(browser.handle.into(), |_, _, cx| dragged(cx));
     assert_eq!(
         still,
         Some(vec![other]),
@@ -363,10 +357,9 @@ fn a_check_that_lands_after_its_drag_ended_leaves_the_next_drag_alone(cx: &mut T
         !crate::primitives::file_drag::rejected(&file),
         "and records nothing about the card's file"
     );
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(gpui::FileDropEvent::Exited.to_platform_input(), cx);
-    })
-    .expect("open");
+    });
     let _ = std::fs::remove_dir_all(&dir);
 }
 

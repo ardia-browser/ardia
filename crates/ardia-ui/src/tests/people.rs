@@ -1,7 +1,7 @@
 use ardia_state::ProfileId;
-use gpui::{AppContext as _, TestAppContext};
+use gpui::TestAppContext;
 
-use super::support::{Browser, send_and_park as send};
+use super::support::{Browser, InWindow, send_and_park as send};
 use crate::msg::Msg;
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
 
@@ -141,7 +141,7 @@ fn widest_quad_in(
 ) -> f32 {
     let visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.run_until_parked();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -167,7 +167,6 @@ fn widest_quad_in(
             .map(|(_, _, w, _)| w)
             .fold(0.0, f32::max)
     })
-    .expect("the window is open")
 }
 
 fn switcher_cell_width(browser: &Browser, cx: &mut TestAppContext, id: &ProfileId) -> f32 {

@@ -5,6 +5,7 @@ use ardia_state::windows::WindowKind;
 use ardia_theme::layout::panel::POPOVER_MARGIN;
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle, px, size};
 
+use super::support::OpenWindow;
 use crate::host_data::HostTopics;
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::{HostCall, MockUiHost};
@@ -159,9 +160,7 @@ impl Little {
             .expect("little ardia opens")
             .downcast::<LittleArdiaWindowView>()
             .expect("a little ardia window");
-        handle
-            .update(cx, |_, window, _| window.activate_window())
-            .expect("open");
+        handle.with_view(cx, |_, window, _| window.activate_window());
         cx.run_until_parked();
         Little { host, handle, tab }
     }

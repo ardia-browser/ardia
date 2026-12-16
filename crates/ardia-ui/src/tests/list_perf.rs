@@ -9,7 +9,7 @@ use gpui::Focusable;
 use gpui::{AnyWindowHandle, TestAppContext, WindowHandle};
 use serde_json::json;
 
-use super::support::{Browser, active_profile as profile, open_settings as settings};
+use super::support::{Browser, OpenWindow, active_profile as profile, open_settings as settings};
 use crate::UiHost;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
@@ -230,11 +230,9 @@ fn settings_profile(host: &MockUiHost) -> ProfileId {
 
 fn send(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, command: &str) {
     let command = gpui::SharedString::from(command.to_owned());
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::Command(command), window, cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::Command(command), window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -282,27 +280,23 @@ fn extensions_case(cx: &mut TestAppContext, n: usize) -> Duration {
         SettingsQuery::Extensions(profile),
         json!({ "extensions": rows }),
     );
-    handle
-        .update(cx, |view, _, cx| {
-            view.go_to(crate::settings::rows::Pane::Profiles, cx);
-            view.reveal("profiles.extensions", cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.go_to(crate::settings::rows::Pane::Profiles, cx);
+        view.reveal("profiles.extensions", cx)
+    });
     cx.run_until_parked();
     frame_cost(cx, handle.into())
 }
 
 fn pane_case(cx: &mut TestAppContext, pane: &str) -> Duration {
     let (_, handle) = settings(cx);
-    handle
-        .update(cx, |view, _, cx| {
-            let pane = crate::settings::rows::Pane::ALL
-                .into_iter()
-                .find(|p| format!("{p:?}") == pane)
-                .unwrap();
-            view.go_to(pane, cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        let pane = crate::settings::rows::Pane::ALL
+            .into_iter()
+            .find(|p| format!("{p:?}") == pane)
+            .unwrap();
+        view.go_to(pane, cx)
+    });
     cx.run_until_parked();
     frame_cost(cx, handle.into())
 }

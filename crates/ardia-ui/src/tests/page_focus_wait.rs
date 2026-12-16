@@ -1,7 +1,9 @@
 use ardia_state::TabId;
-use gpui::{AppContext as _, TestAppContext};
+use gpui::TestAppContext;
 
-use super::support::{Browser, FRAME, SteppedClock, outlast_page_focus_wait, page_holds_focus};
+use super::support::{
+    Browser, FRAME, InWindow, SteppedClock, outlast_page_focus_wait, page_holds_focus,
+};
 use crate::window::browser_window::PAGE_FOCUS_RETRY;
 
 const SETTLE_FRAMES: usize = 20;
@@ -30,10 +32,9 @@ fn rebuilds_per_frame(browser: &Browser, cx: &mut TestAppContext, frames: usize)
             let before = crate::sidebar::tab_row::rows_built();
             crate::sidebar::motion_clock::advance(FRAME);
             cx.executor().advance_clock(FRAME);
-            cx.update_window(browser.handle.into(), |_, window, cx| {
+            cx.in_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx);
-            })
-            .expect("the window is open");
+            });
             cx.run_until_parked();
             crate::sidebar::tab_row::rows_built() - before
         })

@@ -2,12 +2,11 @@ use std::time::Duration;
 
 use ardia_state::TabId;
 use ardia_state::model::TabPin;
-use gpui::AppContext as _;
 use gpui::{
     Bounds, Modifiers, Pixels, Point, ScaledPixels, TestAppContext, VisualTestContext, point, px,
 };
 
-use super::support::{Browser, SteppedClock, leaked};
+use super::support::{Browser, InWindow, SteppedClock, leaked};
 use crate::media::mini_player::{ART_HOVER_SCRIM, now_ms, pip_control};
 use crate::media::session::NowPlaying;
 use crate::mock::HostCall;
@@ -84,7 +83,7 @@ fn key(browser: &Browser, tab: &TabId) -> String {
 }
 
 fn scrims(browser: &Browser, cx: &mut TestAppContext) -> (Vec<gpui::Quad>, f32) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -102,7 +101,6 @@ fn scrims(browser: &Browser, cx: &mut TestAppContext) -> (Vec<gpui::Quad>, f32) 
             .collect();
         (quads, scale)
     })
-    .expect("open")
 }
 
 fn paints(quad: &gpui::Quad, at: Point<ScaledPixels>) -> bool {

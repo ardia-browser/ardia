@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use ardia_state::Action;
 use ardia_state::windows::WindowKind;
-use gpui::{AppContext, Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHandle};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow, OpenWindow};
 use super::usage_sharing::{Sharing, sharing_on};
 #[cfg(target_os = "macos")]
 use crate::mock::HostCall;
@@ -73,9 +73,7 @@ fn open_view(
 }
 
 fn bar_open(handle: WindowHandle<BrowserWindowView>, cx: &mut TestAppContext) -> bool {
-    handle
-        .read_with(cx, |view, _| view.panel.is_open())
-        .expect("open")
+    handle.read_view(cx, |view, _| view.panel.is_open())
 }
 
 #[gpui::test]
@@ -241,18 +239,14 @@ fn settings(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsW
 }
 
 fn command(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, id: &'static str) {
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::Command(SharedString::new_static(id)), window, cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.handle(Msg::Command(SharedString::new_static(id)), window, cx)
+    });
     cx.run_until_parked();
 }
 
 fn drawn(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) {
-    handle
-        .update(cx, |_, window, _| window.refresh())
-        .expect("open");
+    handle.with_view(cx, |_, window, _| window.refresh());
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.run_until_parked();
     let _ = visual.debug_bounds("settings-pane:General");
@@ -263,23 +257,18 @@ fn back_to(
     handle: WindowHandle<SettingsWindowView>,
     saved: gpui::Pixels,
 ) -> gpui::Pixels {
-    handle
-        .update(cx, |view, _, cx| {
-            view.scroll.set_offset(gpui::point(gpui::px(0.), saved));
-            view.go_to(crate::settings::rows::Pane::Profiles, cx);
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.scroll.set_offset(gpui::point(gpui::px(0.), saved));
+        view.go_to(crate::settings::rows::Pane::Profiles, cx);
+    });
     drawn(cx, handle);
     command(cx, handle, "settings:back");
     drawn(cx, handle);
-    cx.update_window(handle.into(), |_, window, cx| {
+    cx.in_window(handle.into(), |_, window, cx| {
         window.simulate_next_frame(cx)
-    })
-    .expect("open");
+    });
     cx.run_until_parked();
-    handle
-        .read_with(cx, |view, _| view.scroll.offset().y)
-        .expect("open")
+    handle.read_view(cx, |view, _| view.scroll.offset().y)
 }
 
 fn restores(sharing: &Sharing) -> (u64, u64) {
@@ -297,9 +286,7 @@ fn a_saved_settings_scroll_past_the_page_end_opens_at_the_top_and_is_counted(
     let sharing = sharing_on("settings-scroll-unreachable");
     let (_host, handle) = settings(cx);
     drawn(cx, handle);
-    let reach = handle
-        .read_with(cx, |view, _| view.scroll.max_offset().y)
-        .expect("open");
+    let reach = handle.read_view(cx, |view, _| view.scroll.max_offset().y);
     let landed = back_to(cx, handle, -(reach + gpui::px(5000.)));
     assert_eq!(landed, gpui::px(0.), "an unreachable spot opens at the top");
     assert_eq!(restores(&sharing), (0, 1));

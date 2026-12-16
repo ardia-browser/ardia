@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{AppContext as _, Bounds, Pixels, TestAppContext, VisualTestContext};
+use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
 
 use super::support::MacGlass;
-use super::support::{Browser, near};
+use super::support::{Browser, InWindow, near};
 
 #[derive(Debug)]
 struct Material {
@@ -31,7 +31,7 @@ fn peek_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Material {
     browser.redraw(cx);
     let panel = browser.drawn(cx, "peek-sidebar");
     let fill = browser.bounds(cx, "peek-sidebar-fill").is_some();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -93,7 +93,6 @@ fn peek_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Material {
             composited: composited.iter().map(|group| group.alpha).collect(),
         }
     })
-    .expect("the window is open")
 }
 
 #[gpui::test]
@@ -162,7 +161,7 @@ fn pinned_glass_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Ve
     });
     browser.redraw(cx);
     let panel = browser.drawn(cx, "peek-sidebar");
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -182,7 +181,6 @@ fn pinned_glass_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Ve
         alphas.sort_by(f32::total_cmp);
         alphas
     })
-    .expect("the window is open")
 }
 
 #[gpui::test]

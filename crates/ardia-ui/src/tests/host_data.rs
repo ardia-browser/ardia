@@ -5,8 +5,8 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::{Popover, WindowKind};
 use gpui::{TestAppContext, VisualTestContext};
 
-use super::support::Browser;
 use super::support::settings_window;
+use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::host_data::{
     CastDevice, CastDeviceKind, CastDeviceState, CastPanel, ExtensionItem, ExtensionPopupView,
     StageState, SyncFolderState, SyncStatus,
@@ -433,8 +433,7 @@ fn the_import_window_shows_the_old_progress_and_done_steps(cx: &mut TestAppConte
     visual.simulate_click(start.center(), gpui::Modifiers::none());
     visual.run_until_parked();
     let running = handle
-        .read_with(cx, |view, _| view.progress().cloned())
-        .expect("open")
+        .read_view(cx, |view, _| view.progress().cloned())
         .expect("progress arrives");
     assert_eq!(
         running.stage("bookmarks").unwrap().state,
@@ -535,13 +534,11 @@ fn interface_size_is_a_pop_up_of_steps_that_resizes_the_chrome_live(cx: &mut Tes
     assert_eq!(crate::scale::current(), 1.0);
     let shared: Arc<dyn UiHost> = browser.host.clone();
     let settings = settings_window(cx, shared);
-    settings
-        .update(cx, |view, _, cx| {
-            view.select(Pane::Appearance, cx);
-            view.query = "interface size".into();
-            cx.notify();
-        })
-        .expect("open");
+    settings.with_view(cx, |view, _, cx| {
+        view.select(Pane::Appearance, cx);
+        view.query = "interface size".into();
+        cx.notify();
+    });
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     assert!(
@@ -552,30 +549,26 @@ fn interface_size_is_a_pop_up_of_steps_that_resizes_the_chrome_live(cx: &mut Tes
         visual.debug_bounds("interface-size-reset").is_none(),
         "no reset at 100%"
     );
-    settings
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Command(gpui::SharedString::new_static("settings:interfaceSizeMenu")),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    settings.with_view(cx, |view, window, cx| {
+        view.handle(
+            Msg::Command(gpui::SharedString::new_static("settings:interfaceSizeMenu")),
+            window,
+            cx,
+        )
+    });
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     assert!(
         visual.debug_bounds("interface-size:125").is_some(),
         "125% is offered"
     );
-    settings
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::settings::panes::set("interfaceScale", 1.25),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    settings.with_view(cx, |view, window, cx| {
+        view.handle(
+            crate::settings::panes::set("interfaceScale", 1.25),
+            window,
+            cx,
+        )
+    });
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     assert_eq!(browser.state().settings.interface_scale, 1.25);
@@ -599,11 +592,9 @@ fn interface_size_menu_in(
     let settings = settings_window(cx, shared);
     VisualTestContext::from_window(settings.into(), cx)
         .simulate_resize(gpui::size(gpui::px(720.0), gpui::px(height)));
-    settings
-        .update(cx, |view, _, cx| {
-            view.reveal("appearance.interfaceScale", cx);
-        })
-        .expect("open");
+    settings.with_view(cx, |view, _, cx| {
+        view.reveal("appearance.interfaceScale", cx);
+    });
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     click_interface_size(&mut visual);
@@ -628,15 +619,13 @@ fn menu_state(
     settings: gpui::WindowHandle<SettingsWindowView>,
     cx: &mut TestAppContext,
 ) -> (bool, bool, Option<usize>) {
-    settings
-        .update(cx, |view, window, _| {
-            (
-                view.scale_menu,
-                view.menu_focus.is_focused(window),
-                view.menu_active,
-            )
-        })
-        .expect("open")
+    settings.with_view(cx, |view, window, _| {
+        (
+            view.scale_menu,
+            view.menu_focus.is_focused(window),
+            view.menu_active,
+        )
+    })
 }
 
 fn back_to_full_size(browser: &Browser, cx: &mut TestAppContext) {
@@ -651,9 +640,7 @@ fn every_interface_size_is_in_reach_in_a_short_settings_window_without_native_me
     cx: &mut TestAppContext,
 ) {
     let (browser, settings, mut visual) = interface_size_menu_in(cx, 480.0);
-    let viewport = settings
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let viewport = settings.with_view(cx, |_, window, _| window.viewport_size());
     let menu = visual
         .debug_bounds("interface-size-menu")
         .expect("the menu shows");
@@ -750,7 +737,7 @@ fn the_fallback_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContex
 #[gpui::test]
 fn a_click_outside_the_fallback_menu_closes_it_without_acting(cx: &mut TestAppContext) {
     let (browser, settings, mut visual) = interface_size_menu_in(cx, 640.0);
-    let pane = settings.read_with(cx, |view, _| view.pane).expect("open");
+    let pane = settings.read_view(cx, |view, _| view.pane);
     let menu = visual
         .debug_bounds("interface-size-menu")
         .expect("the menu shows");
@@ -787,9 +774,7 @@ fn assert_fallback_menu_fits(cx: &mut TestAppContext, row: &'static str, id: &st
     let settings = settings_window(cx, shared);
     VisualTestContext::from_window(settings.into(), cx)
         .simulate_resize(gpui::size(gpui::px(720.0), gpui::px(480.0)));
-    settings
-        .update(cx, |view, _, cx| view.reveal(row, cx))
-        .expect("open");
+    settings.with_view(cx, |view, _, cx| view.reveal(row, cx));
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     let trigger_selector = selector(format!("popup:{id}"));
@@ -817,9 +802,7 @@ fn assert_fallback_menu_fits(cx: &mut TestAppContext, row: &'static str, id: &st
     let menu = visual
         .debug_bounds(menu_selector)
         .unwrap_or_else(|| panic!("with no native menu the {id} click opens Ardia's own"));
-    let viewport = settings
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let viewport = settings.with_view(cx, |_, window, _| window.viewport_size());
     assert!(
         menu.origin.y >= gpui::px(0.) && menu.origin.y + menu.size.height <= viewport.height,
         "the {id} menu {menu:?} stays inside the {viewport:?} window"
@@ -915,9 +898,7 @@ fn little_ardia_fits_its_window_when_scaled(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let card = visual.debug_bounds("little-ardia-card").expect("a card");
-    let viewport = handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let viewport = handle.with_view(cx, |_, window, _| window.viewport_size());
     assert_eq!(crate::scale::current(), 1.25);
     assert!(
         card.origin.x + card.size.width <= viewport.width + gpui::px(0.5)

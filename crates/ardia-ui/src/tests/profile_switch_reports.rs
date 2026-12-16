@@ -1,18 +1,17 @@
 use ardia_state::actions::NewTab;
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 use serde_json::{Map, Value};
 
 use super::page_chrome_counts::{Sharing, sharing_on};
-use super::support::{Browser, dot_selector, tab_row_selector};
+use super::support::{Browser, InWindow, dot_selector, tab_row_selector};
 use crate::UiHost;
 
 fn frames(browser: &Browser, cx: &mut TestAppContext) {
     for _ in 0..4 {
-        cx.update_window(browser.handle.into(), |_, window, cx| {
+        cx.in_window(browser.handle.into(), |_, window, cx| {
             window.simulate_next_frame(cx);
-        })
-        .expect("the window is open");
+        });
         cx.run_until_parked();
     }
 }

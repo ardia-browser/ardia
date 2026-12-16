@@ -1,12 +1,11 @@
 use ardia_state::model::{Orientation, TabPin};
 use ardia_state::{Action, TabId};
-use gpui::AppContext as _;
 use gpui::{
     Bounds, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, TestAppContext, point, px,
 };
 
-use super::support::{Browser, SteppedClock, order, tab_row};
+use super::support::{Browser, InWindow, SteppedClock, order, tab_row};
 use crate::sidebar::motion_clock;
 
 struct Split {
@@ -112,7 +111,7 @@ fn hover_from(
     tab: &TabId,
     over: Point<Pixels>,
 ) -> Option<Bounds<Pixels>> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(press(row), cx);
         window.dispatch_event(drag(over), cx);
         assert_eq!(
@@ -125,23 +124,20 @@ fn hover_from(
         window.draw(cx).clear(cx);
         window.dispatch_event(drag(over + point(px(1.), px(1.))), cx);
         window.draw(cx).clear(cx);
-    })
-    .expect("open");
+    });
     motion_clock::advance(crate::content::split_view::DROP_PREVIEW_FADE * 2);
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(drag(over), cx);
         window.draw(cx).clear(cx);
-    })
-    .expect("open");
+    });
     browser.bounds(cx, "pane-drop-preview")
 }
 
 fn release_at(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(release(at), cx);
         assert!(!cx.has_active_drag(), "the release ends the drag");
-    })
-    .expect("open");
+    });
     cx.run_until_parked();
 }
 

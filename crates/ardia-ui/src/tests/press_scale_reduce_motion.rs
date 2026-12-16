@@ -5,11 +5,10 @@ use ardia_state::model::TabPin;
 use ardia_state::windows::WindowKind;
 use ardia_state::{PageUpdate, TabId};
 use gpui::{
-    AnyWindowHandle, AppContext as _, Bounds, Modifiers, MouseButton, Pixels, TestAppContext,
-    VisualTestContext,
+    AnyWindowHandle, Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
 };
 
-use super::support::{Browser, SteppedClock, leaked};
+use super::support::{Browser, InWindow, OpenWindow, SteppedClock, leaked};
 use crate::media::session::NowPlaying;
 use crate::mock::MockUiHost;
 use crate::onboarding::parts::PRESS_SCALE;
@@ -24,8 +23,7 @@ fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
     for _ in 0..4 {
         motion_clock::advance(Duration::from_millis(400));
         cx.executor().advance_clock(Duration::from_millis(400));
-        cx.update_window(window, |_, window, _| window.refresh())
-            .expect("open");
+        cx.in_window(window, |_, window, _| window.refresh());
         cx.run_until_parked();
     }
 }
@@ -43,7 +41,7 @@ fn bounds(
 }
 
 fn painted_width(cx: &mut TestAppContext, window: AnyWindowHandle, target: Bounds<Pixels>) -> f32 {
-    cx.update_window(window, |_, window, cx| {
+    cx.in_window(window, |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -62,7 +60,6 @@ fn painted_width(cx: &mut TestAppContext, window: AnyWindowHandle, target: Bound
             .map(|quad| quad.bounds.size.width.0 / scale)
             .fold(0.0, f32::max)
     })
-    .expect("open")
 }
 
 fn held_still_then_shrinks_with_motion(
@@ -169,9 +166,7 @@ fn an_onboarding_button_does_not_shrink_on_press_under_reduce_motion(cx: &mut Te
         .downcast::<OnboardingWindowView>()
         .expect("an onboarding window");
     cx.run_until_parked();
-    handle
-        .update(cx, |view, _, _| view.flow.go_to(Step::Layout, 0))
-        .expect("open");
+    handle.with_view(cx, |view, _, _| view.flow.go_to(Step::Layout, 0));
     settle(cx, handle.into());
     held_still_then_shrinks_with_motion(cx, handle.into(), "onboarding-next", PRESS_SCALE);
 }

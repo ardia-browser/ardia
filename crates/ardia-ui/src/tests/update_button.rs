@@ -1,8 +1,8 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{AppContext as _, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px};
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px};
 
-use super::support::{Browser, MacGlass, SteppedClock, apply_settings as settings};
+use super::support::{Browser, InWindow, MacGlass, SteppedClock, apply_settings as settings};
 use crate::host::PendingUpdate;
 use crate::mock::HostCall;
 
@@ -277,19 +277,17 @@ fn the_update_button_uses_liquid_glass_when_enabled_and_solid_when_classic(
             crate::sidebar::motion_clock::advance(crate::sidebar::update_button::APPEAR);
             browser.redraw(cx);
             let button = browser.drawn(cx, "update-button");
-            let glass_regions = cx
-                .update_window(browser.handle.into(), |_, window, cx| {
-                    window.refresh();
-                    window.draw(cx).clear(cx);
-                    let scaled = button.scale(window.scale_factor());
-                    window
-                        .rendered_scene()
-                        .liquid_glass_regions
-                        .iter()
-                        .filter(|region| overlaps_scaled(region.bounds, scaled))
-                        .count()
-                })
-                .expect("open");
+            let glass_regions = cx.in_window(browser.handle.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let scaled = button.scale(window.scale_factor());
+                window
+                    .rendered_scene()
+                    .liquid_glass_regions
+                    .iter()
+                    .filter(|region| overlaps_scaled(region.bounds, scaled))
+                    .count()
+            });
             assert_eq!(
                 glass_regions, 1,
                 "expected 1 liquid glass region for update button ({appearance}, {stage:?})"
@@ -304,19 +302,17 @@ fn the_update_button_uses_liquid_glass_when_enabled_and_solid_when_classic(
             );
             browser.redraw(cx);
             let button = browser.drawn(cx, "update-button");
-            let classic_regions = cx
-                .update_window(browser.handle.into(), |_, window, cx| {
-                    window.refresh();
-                    window.draw(cx).clear(cx);
-                    let scaled = button.scale(window.scale_factor());
-                    window
-                        .rendered_scene()
-                        .liquid_glass_regions
-                        .iter()
-                        .filter(|region| overlaps_scaled(region.bounds, scaled))
-                        .count()
-                })
-                .expect("open");
+            let classic_regions = cx.in_window(browser.handle.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let scaled = button.scale(window.scale_factor());
+                window
+                    .rendered_scene()
+                    .liquid_glass_regions
+                    .iter()
+                    .filter(|region| overlaps_scaled(region.bounds, scaled))
+                    .count()
+            });
             assert_eq!(
                 classic_regions, 0,
                 "expected 0 liquid glass regions in classic mode ({appearance}, {stage:?})"
@@ -336,7 +332,7 @@ fn the_update_button_runs_field_load_fill_and_sweeps_cleanly_into_ready(cx: &mut
     );
     let quads_in = |browser: &Browser, cx: &mut TestAppContext, button: Bounds<Pixels>| {
         browser.redraw(cx);
-        cx.update_window(browser.handle.into(), |_, window, _| {
+        cx.in_window(browser.handle.into(), |_, window, _| {
             let scaled = button.scale(window.scale_factor());
             window
                 .painted_quads()
@@ -344,7 +340,6 @@ fn the_update_button_runs_field_load_fill_and_sweeps_cleanly_into_ready(cx: &mut
                 .filter(|quad| overlaps_scaled(quad.bounds, scaled))
                 .count()
         })
-        .expect("open")
     };
 
     browser

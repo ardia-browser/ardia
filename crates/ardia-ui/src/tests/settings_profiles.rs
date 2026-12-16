@@ -1153,3 +1153,39 @@ fn noise_slider_at_zero_preserves_untouched_clears_unsaved_and_keeps_synced_them
         }
     }
 }
+
+#[gpui::test]
+fn profiles_show_one_pill_per_identity_and_spaces_can_switch(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |host| {
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("spacesEnabled", true),
+            from_sync: false,
+        });
+        add_profiles(host, &["Study", "Studio"]);
+        let ids = host.store().snapshot().profile_order.clone();
+        host.dispatch(Action::ShareProfileData {
+            profile: ids[1].clone(),
+            with: ids[0].clone(),
+        });
+    });
+    let ids = host.store().snapshot().profile_order.clone();
+    let pill = |i: usize| format!("profile-pill:{}", ids[i]);
+    assert!(v.update(|window, _| window.debug_bounds(&pill(1)).is_none()));
+    click(&mut v, &pill(2));
+    click(&mut v, "settings-pane:Spaces");
+    click(&mut v, &pill(1));
+    handle
+        .update(cx, |view, window, cx| {
+            view.handle(
+                crate::msg::Msg::Command(format!("settings:assignIdentity:{}", ids[2]).into()),
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let state = host.store().snapshot();
+    assert_eq!(state.engine_profile(&ids[1]), state.engine_profile(&ids[2]));
+    assert_ne!(state.engine_profile(&ids[0]), state.engine_profile(&ids[1]));
+    assert_eq!(state.profiles[&ids[1]].name, "Study");
+}

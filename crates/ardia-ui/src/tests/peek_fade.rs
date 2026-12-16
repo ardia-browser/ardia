@@ -24,13 +24,10 @@ fn same_frame(scaled: Bounds<gpui::ScaledPixels>, scale: f32, panel: Bounds<Pixe
 }
 
 fn peek_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Material {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(shown);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(shown);
+    });
     browser.redraw(cx);
     let panel = browser
         .bounds(cx, "peek-sidebar")
@@ -107,18 +104,9 @@ fn the_hover_sidebar_fades_as_native_glass_and_rests_on_it(cx: &mut TestAppConte
     VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
     VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("glassTintAmount", 0.5),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
 
     let rest = peek_at(&browser, cx, 1.0);
@@ -170,13 +158,10 @@ fn the_hover_sidebar_fades_as_native_glass_and_rests_on_it(cx: &mut TestAppConte
 }
 
 fn pinned_glass_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Vec<f32> {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(shown);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(shown);
+    });
     browser.redraw(cx);
     let panel = browser
         .bounds(cx, "peek-sidebar")
@@ -209,13 +194,7 @@ fn the_hover_sidebars_pinned_tiles_stay_native_glass_while_it_fades(cx: &mut Tes
     let browser = Browser::open(cx);
     VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("glassTintAmount", 0.5),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     for url in ["https://example.org/", "https://example.net/"] {
         let tab = browser.new_tab(cx, url);
         browser.act(
@@ -227,10 +206,7 @@ fn the_hover_sidebars_pinned_tiles_stay_native_glass_while_it_fades(cx: &mut Tes
         );
     }
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
 
     let rest = pinned_glass_at(&browser, cx, 1.0);

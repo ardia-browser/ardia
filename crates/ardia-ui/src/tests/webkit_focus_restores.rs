@@ -57,12 +57,9 @@ fn taken(sharing: &Sharing) -> impl Fn(&str) -> u64 {
 
 fn webkit_tabs(cx: &mut TestAppContext, sharing: &Sharing, count: usize) -> (Browser, Vec<TabId>) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("engineMode", "webkit"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("engineMode", "webkit"),
     );
     let tabs: Vec<TabId> = (0..count)
         .map(|i| browser.new_tab(cx, &format!("https://webkit{i}.test/page")))
@@ -188,16 +185,13 @@ fn a_webkit_page_activated_while_a_rename_holds_the_keyboard_leaves_it_there(
 ) {
     let sharing = sharing_on("webkit-focus-kept");
     let (browser, tabs) = webkit_tabs(cx, &sharing, 3);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::Rename(Some(crate::msg::RenameTarget::Tab(tabs[2].clone()))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Rename(Some(crate::msg::RenameTarget::Tab(tabs[2].clone()))),
+            window,
+            cx,
+        )
+    });
     cx.run_until_parked();
     browser.act(
         cx,

@@ -74,10 +74,7 @@ fn request_full_screen_as_chromium_admits_it(
 }
 
 fn window_full(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.is_fullscreen())
-        .expect("open")
+    browser.update(cx, |_, window, _| window.is_fullscreen())
 }
 
 #[gpui::test]
@@ -121,19 +118,13 @@ fn the_page_keeps_focus_through_a_sidebar_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_press_on_chrome_leaves_a_focused_field_alone(cx: &mut TestAppContext) {
     let (browser, _) = shown_page(cx);
-    let find = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            let handle = view.find_input.focus_handle(cx);
-            window.focus(&handle, cx);
-            handle
-        })
-        .expect("open");
+    let find = browser.update(cx, |view, window, cx| {
+        let handle = view.find_input.focus_handle(cx);
+        window.focus(&handle, cx);
+        handle
+    });
     press_empty_sidebar(&browser, cx);
-    let kept = browser
-        .handle
-        .update(cx, |_, window, _| find.is_focused(window))
-        .expect("open");
+    let kept = browser.update(cx, |_, window, _| find.is_focused(window));
     assert!(
         kept,
         "a press on chrome that takes no keys keeps the field's caret"
@@ -158,10 +149,7 @@ fn page_full_screen_after_a_sidebar_press_takes_the_window(cx: &mut TestAppConte
 #[gpui::test]
 fn focus_that_lands_on_the_window_goes_back_to_the_page(cx: &mut TestAppContext) {
     let (browser, tab) = shown_page(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     frames(&browser, cx, 4);
     assert!(
         page_holds_focus(&browser, cx, &tab),
@@ -172,13 +160,10 @@ fn focus_that_lands_on_the_window_goes_back_to_the_page(cx: &mut TestAppContext)
 #[gpui::test]
 fn escape_returns_focus_to_the_page(cx: &mut TestAppContext) {
     let (browser, tab) = shown_page(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            window.focus(&view.focus, cx);
-            view.dismiss(window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        window.focus(&view.focus, cx);
+        view.dismiss(window, cx);
+    });
     frames(&browser, cx, 4);
     assert!(page_holds_focus(&browser, cx, &tab));
 }
@@ -194,22 +179,14 @@ fn the_bookmarks_bar_stays_in_window_full_screen_and_hides_for_a_full_screen_pag
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("addressBar", "toolbar")
-                .set("bookmarksBar", "always"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "toolbar")
+            .set("bookmarksBar", "always"),
     );
     let tab = browser.new_tab(cx, "https://shown.test/");
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     crate::pages::bookmarks::edits::add_url_to_bar(
         crate::UiHost::store(&*browser.host),
         &profile,
@@ -219,10 +196,7 @@ fn the_bookmarks_bar_stays_in_window_full_screen_and_hides_for_a_full_screen_pag
     .expect("a bar bookmark");
     browser.redraw(cx);
     assert!(bookmarks_bar_shown(&browser, cx), "the bar is on");
-    browser
-        .handle
-        .update(cx, |_, window, _| window.toggle_fullscreen())
-        .expect("open");
+    browser.update(cx, |_, window, _| window.toggle_fullscreen());
     browser.redraw(cx);
     frames(&browser, cx, 4);
     assert!(window_full(&browser, cx), "the window went full screen");
@@ -260,10 +234,7 @@ fn closing_a_peek_gives_its_source_page_the_keyboard_back(cx: &mut TestAppContex
         },
     );
     assert!(browser.bounds(cx, "peek-overlay").is_some());
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     browser.keys(cx, "escape");
     browser.settle_peek(cx);
     frames(&browser, cx, 6);

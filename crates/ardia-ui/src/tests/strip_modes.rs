@@ -17,13 +17,7 @@ fn strip(cx: &mut TestAppContext, mode: &str, extra: usize) -> (Browser, Vec<Tab
             layout: TabLayout::Top,
         },
     );
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("tabStripMode", mode),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("tabStripMode", mode));
     let first = browser.active();
     let mut tabs = vec![first];
     for i in 0..extra {
@@ -209,13 +203,7 @@ fn genius_puts_an_off_screen_playing_tab_on_the_edge(cx: &mut TestAppContext) {
     let edges = crate::sidebar::strip_modes::with(&browser.window, |s| s.edges.clone());
     assert_eq!(edges, (None, Some(far)));
     assert!(browser.bounds(cx, "strip-edge-playing").is_some());
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("tabStripMode", "classic"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("tabStripMode", "classic"));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "strip-edge-playing").is_none());
     assert!(browser.bounds(cx, "strip-tab-count").is_none());
@@ -236,10 +224,7 @@ fn the_count_opens_search_tabs(cx: &mut TestAppContext) {
 fn closing_a_window_forgets_its_strip_state(cx: &mut TestAppContext) {
     let (browser, _) = strip(cx, "simple", 40);
     assert!(crate::sidebar::strip_modes::tracks(&browser.window));
-    browser
-        .handle
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("open");
+    browser.update(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
     assert!(
         !crate::sidebar::strip_modes::tracks(&browser.window),

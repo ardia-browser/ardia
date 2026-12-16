@@ -29,14 +29,11 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
         )),
         None,
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("hideToolbarWhileScrolling", true)
-                .set("compactToolbar", compact),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("hideToolbarWhileScrolling", true)
+            .set("compactToolbar", compact),
     );
     let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
     browser.host.scroll_toolbar_down(&tab);
@@ -121,21 +118,13 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
 #[gpui::test]
 fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("hideToolbarWhileScrolling", true)
-                .set("bookmarksBar", "always"),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("hideToolbarWhileScrolling", true)
+            .set("bookmarksBar", "always"),
     );
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     crate::pages::bookmarks::edits::add_url_to_bar(
         browser.host.store(),
         &profile,
@@ -172,12 +161,9 @@ fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
 fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppContext) {
     let _stepped = SteppedClock::start();
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("hideToolbarWhileScrolling", true),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("hideToolbarWhileScrolling", true),
     );
     let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
     let tab = browser.active();
@@ -309,12 +295,9 @@ fn the_page_keeps_one_size_while_the_toolbar_glides(cx: &mut TestAppContext) {
         )),
         None,
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("hideToolbarWhileScrolling", true),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("hideToolbarWhileScrolling", true),
     );
     let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
     let shown = page_frame(&browser, cx);
@@ -418,14 +401,11 @@ fn the_floating_command_bar_leaves_a_scroll_compacted_toolbar_and_page_still(
                         layout,
                     },
                 );
-                browser.act(
+                browser.patch(
                     cx,
-                    Action::UpdateSettings {
-                        patch: patch
-                            .set("hideToolbarWhileScrolling", true)
-                            .set("compactToolbar", compact),
-                        from_sync: false,
-                    },
+                    patch
+                        .set("hideToolbarWhileScrolling", true)
+                        .set("compactToolbar", compact),
                 );
                 let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
                 browser.host.scroll_toolbar_down(&tab);

@@ -131,13 +131,7 @@ fn split_top_apps_that_are_not_neighbours_stay_separate_tiles(cx: &mut TestAppCo
 #[gpui::test]
 fn a_sleeping_split_with_no_closed_tiles_draws_no_divider(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("closedTopAppTiles", false),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("closedTopAppTiles", false));
     let tiles = top_apps(
         &browser,
         cx,

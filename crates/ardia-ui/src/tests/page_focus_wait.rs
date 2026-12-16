@@ -41,10 +41,7 @@ fn rebuilds_per_frame(browser: &Browser, cx: &mut TestAppContext, frames: usize)
 }
 
 fn waits(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .read_with(cx, |view, _| view.waits_for_page_focus())
-        .expect("the window is open")
+    browser.view(cx, |view| view.waits_for_page_focus())
 }
 
 #[gpui::test]

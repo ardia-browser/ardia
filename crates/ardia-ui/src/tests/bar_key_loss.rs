@@ -61,10 +61,7 @@ fn another_app_taking_key_keeps_the_bar_and_coming_back_gives_its_field_focus(
         "Raycast taking the keyboard keeps the bar"
     );
     assert_eq!(held(cx), vec![browser.window.clone()]);
-    browser
-        .handle
-        .update(cx, |_, window, _| window.activate_window())
-        .expect("open");
+    browser.update(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     assert!(bar_open(&browser, cx));
     assert!(

@@ -12,10 +12,7 @@ use crate::msg::RenameTarget;
 use crate::window::command_home::{CommandHome, home};
 
 fn run(browser: &Browser, cx: &mut TestAppContext, id: &str) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.run_command(id, window, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| view.run_command(id, window, cx));
     cx.run_until_parked();
 }
 

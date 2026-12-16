@@ -43,14 +43,11 @@ fn sidebar_with(
     loaded: bool,
 ) -> (Browser, TabId) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("appearance", appearance)
-                .set("fadeUnloadedTabs", true),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("appearance", appearance)
+            .set("fadeUnloadedTabs", true),
     );
     let icon = "https://icons.example/contrast.png";
     browser.host.set_favicon_image(icon, image);

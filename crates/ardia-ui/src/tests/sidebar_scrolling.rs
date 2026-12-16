@@ -21,12 +21,7 @@ fn an_overflowing_tab_list_scrolls_by_wheel_and_draws_no_scroll_bar(cx: &mut Tes
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser.redraw(cx);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let key = format!("{}:{profile}", browser.window.as_str());
     let handle = scroll_edge::handle(&key);
     assert!(
@@ -106,21 +101,13 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
         .expect("the folder list");
     let handle = scroll_edge::handle(&folders::panel_scroll_key(&browser.window));
     let room_before = f32::from(handle.max_offset().y);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let sidebar = scroll_edge::handle(&format!("{}:{profile}", browser.window.as_str()));
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            window.resize(gpui::size(px(1000.0), px(460.0)));
-            assert_eq!(window.bounds().size.height, px(460.0));
-            assert_eq!(window.viewport_size().height, px(600.0));
-        })
-        .expect("the native frame changed before the drawable viewport");
+    browser.update(cx, |_, window, _| {
+        window.resize(gpui::size(px(1000.0), px(460.0)));
+        assert_eq!(window.bounds().size.height, px(460.0));
+        assert_eq!(window.viewport_size().height, px(600.0));
+    });
     browser.redraw(cx);
     assert_eq!(
         browser.view(cx, |view| view.layout.expect("the saved layout").height),
@@ -185,12 +172,9 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
             );
         }
     }
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            window.resize(gpui::size(px(1000.0), px(600.0)));
-        })
-        .expect("the native window expands again");
+    browser.update(cx, |_, window, _| {
+        window.resize(gpui::size(px(1000.0), px(600.0)));
+    });
     browser.redraw(cx);
     let expanded = browser
         .bounds(cx, "folder-panel-members")
@@ -210,12 +194,9 @@ fn open_collapsed_group_panel(
 
     let browser = Browser::open(cx);
     if (scale - 1.0).abs() > f64::EPSILON {
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
-                from_sync: false,
-            },
+            SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
         );
     }
     if let Some((w, h)) = window_size {
@@ -318,12 +299,9 @@ fn group_panel_at_150_percent_scale_in_400pt_window_reaches_the_last_row(cx: &mu
     let last = visual
         .debug_bounds(last_selector)
         .expect("the last row has layout bounds");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
     );
     assert!(
         f32::from(last.top()) >= f32::from(list.top()) - 0.5
@@ -352,12 +330,7 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
     for i in 0..8 {
         browser.new_tab(cx, &format!("https://barely{i}.test/"));
     }
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let handle = scroll_edge::handle(&format!("{}:{profile}", browser.window.as_str()));
     let resize = |cx: &mut TestAppContext, height: f32| {
         cx.simulate_window_resize(browser.handle.into(), gpui::size(px(1000.0), px(height)));

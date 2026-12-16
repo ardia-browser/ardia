@@ -131,14 +131,11 @@ impl Folded {
 
     fn tab_focused(&self, cx: &mut TestAppContext, tab: &TabId) -> bool {
         let page = tab.clone();
-        self.browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.natives
-                    .focus_handle(&page, cx)
-                    .is_some_and(|handle| handle.is_focused(window))
-            })
-            .expect("the window is open")
+        self.browser.update(cx, |view, window, cx| {
+            view.natives
+                .focus_handle(&page, cx)
+                .is_some_and(|handle| handle.is_focused(window))
+        })
     }
 
     fn shown(&self) -> bool {
@@ -585,14 +582,11 @@ fn enter_after_the_panel_drops_a_tab_opens_the_highlighted_row(cx: &mut TestAppC
 fn coming_back_to_the_folder_shows_the_panel_in_the_current_appearance(cx: &mut TestAppContext) {
     let folded = Folded::open(cx);
     let appearance = |browser: &Browser, cx: &mut TestAppContext, mode: &str| {
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new()
-                    .set("appearance", mode)
-                    .set("spacesFollowAppearance", false),
-                from_sync: false,
-            },
+            ardia_state::settings::SettingsPatch::new()
+                .set("appearance", mode)
+                .set("spacesFollowAppearance", false),
         );
         browser.redraw(cx);
     };

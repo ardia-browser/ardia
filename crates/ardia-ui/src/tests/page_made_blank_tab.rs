@@ -6,13 +6,7 @@ use super::support::{Browser, bar_open};
 use crate::host::UiHost as _;
 
 fn new_tab_opens(browser: &Browser, cx: &mut TestAppContext, value: &str) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("newTabOpens", value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("newTabOpens", value));
     browser.redraw(cx);
 }
 

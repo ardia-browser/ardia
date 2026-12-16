@@ -494,28 +494,22 @@ fn assistive_tech_close_on_little_ardia_asks_before_the_window_goes(cx: &mut Tes
 }
 
 fn open_menu(browser: &Browser, cx: &mut TestAppContext, target: crate::msg::MenuTarget) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::Menu(Some((target, gpui::point(gpui::px(40.0), gpui::px(40.0))))),
-                window,
-                cx,
-            )
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Menu(Some((target, gpui::point(gpui::px(40.0), gpui::px(40.0))))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
 }
 
 fn focus_menu_row(browser: &Browser, cx: &mut TestAppContext, title: &str) {
     let tree = spoken(cx, browser.handle.into());
     let row = find(&tree, Role::MenuItem, title).node;
-    browser
-        .handle
-        .update(cx, |_, window, cx| {
-            window.perform_a11y_action_for_tests(row, A11yAction::Focus, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |_, window, cx| {
+        window.perform_a11y_action_for_tests(row, A11yAction::Focus, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -525,10 +519,7 @@ fn open_app_menu_with_settings_focused(browser: &Browser, cx: &mut TestAppContex
 }
 
 fn focus_is_in_the_window(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |_, window, cx| window.focused(cx).is_some())
-        .expect("the window is open")
+    browser.update(cx, |_, window, cx| window.focused(cx).is_some())
 }
 
 fn press_enter(browser: &Browser, cx: &mut TestAppContext) {
@@ -601,16 +592,13 @@ fn alt_enter_on_a_focused_row_runs_the_alternate_alt_shows(cx: &mut TestAppConte
     let tab = browser.active();
     open_menu(&browser, cx, crate::msg::MenuTarget::Tab(tab));
     focus_menu_row(&browser, cx, "Copy Link");
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            window.set_modifiers(gpui::Modifiers {
-                alt: true,
-                ..Default::default()
-            });
-            window.refresh();
-        })
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| {
+        window.set_modifiers(gpui::Modifiers {
+            alt: true,
+            ..Default::default()
+        });
+        window.refresh();
+    });
     browser.redraw(cx);
     let menu = browser.view(cx, |view| view.ui.menu.clone());
     assert!(

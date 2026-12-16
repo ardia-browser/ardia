@@ -7,10 +7,7 @@ use crate::msg::Msg;
 
 fn press_far_corner(browser: &Browser, cx: &mut TestAppContext) {
     browser.redraw(cx);
-    let size = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("the window is open");
+    let size = browser.update(cx, |_, window, _| window.viewport_size());
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_click(
         point(size.width - px(12.), size.height - px(12.)),

@@ -91,12 +91,7 @@ fn a_tab_swipe_on_the_address_field_goes_through_the_new_tab_bar(cx: &mut TestAp
 fn a_profile_swipe_on_the_sidebar_goes_through_the_new_tab_bar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://home.test/");
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     browser.act(
         cx,
         Action::CreateProfile {
@@ -119,12 +114,7 @@ fn a_profile_swipe_on_the_sidebar_goes_through_the_new_tab_bar(cx: &mut TestAppC
     swipe_over(&browser, cx, "sidebar", -STEP, 16);
     browser.settle_rows(cx);
 
-    let shown = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let shown = browser.profile();
     assert_eq!(shown, work, "the swipe switched profiles");
     assert!(
         !browser.view(cx, |view| view.panel().is_open()),

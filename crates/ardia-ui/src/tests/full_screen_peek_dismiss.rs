@@ -37,10 +37,7 @@ fn move_to(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
 
 fn hide_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     assert!(auto_hides(browser));
 }
@@ -80,23 +77,14 @@ fn reveal_at_edge(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
         peeking(browser),
         "the pointer at the edge slides the sidebar out"
     );
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(1.0));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "peek-sidebar").is_some());
     edge
 }
 
 fn put_address_in_sidebar(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
     browser.redraw(cx);
     assert_eq!(
         browser.state().effective_layout(browser.window.as_str()),
@@ -142,10 +130,7 @@ fn assert_dismissed(browser: &Browser, cx: &mut TestAppContext, hidden: bool, ho
 }
 
 fn peek_target(browser: &Browser, cx: &mut TestAppContext) -> f32 {
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.target())
-        .expect("open")
+    browser.update(cx, |view, _, _| view.peek.target())
 }
 
 fn native_report(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>, over: bool) {
@@ -315,10 +300,7 @@ fn command_s_on_a_slid_out_sidebar_outside_full_screen_still_docks_it(cx: &mut T
     hide_sidebar(&browser, cx);
     reveal_at_edge(&browser, cx);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(1.0));
     browser.redraw(cx);
     assert!(!auto_hides(&browser));
     assert!(browser.bounds(cx, "sidebar").is_some());

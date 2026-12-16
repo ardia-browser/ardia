@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use gpui::{AppContext, TestAppContext};
 use serde_json::{Value, json};
@@ -36,13 +35,7 @@ fn field_corners(cx: &mut TestAppContext, browser: &Browser) -> Vec<f32> {
 fn the_sidebar_address_field_takes_the_tab_corner_setting(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let set = |cx: &mut TestAppContext, key: &str, value: Value| {
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set(key, value),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set(key, value));
     };
     set(cx, "addressBar", json!("sidebar"));
     browser.new_tab(cx, "https://site.example/");

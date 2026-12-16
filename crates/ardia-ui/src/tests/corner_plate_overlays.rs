@@ -86,13 +86,7 @@ impl Panes {
 }
 
 fn set(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(key, value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set(key, value));
     browser.redraw(cx);
 }
 
@@ -145,13 +139,10 @@ impl Scene {
             vec![first, second]
         };
         if sidebar_hidden {
-            browser
-                .handle
-                .update(cx, |view, window, cx| {
-                    view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                    view.dock.snap(0.0);
-                })
-                .expect("the window is open");
+            browser.update(cx, |view, window, cx| {
+                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+                view.dock.snap(0.0);
+            });
         }
         for tab in &tabs {
             browser.act(
@@ -332,13 +323,10 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
         cx.update(|cx| cx.set_reduce_motion(true));
         set(&browser, cx, "windowButtons", "native");
         set(&browser, cx, "addressBar", "sidebar");
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                view.dock.snap(0.0);
-            })
-            .expect("the window is open");
+        browser.update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+            view.dock.snap(0.0);
+        });
         let tab = browser.active();
         browser.host.set_cast_panel(
             tab.clone(),

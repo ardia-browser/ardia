@@ -188,6 +188,36 @@ impl Browser {
         cx.run_until_parked();
     }
 
+    pub fn patch(&self, cx: &mut TestAppContext, patch: SettingsPatch) {
+        self.act(
+            cx,
+            Action::UpdateSettings {
+                patch,
+                from_sync: false,
+            },
+        );
+    }
+
+    pub fn update<R>(
+        &self,
+        cx: &mut TestAppContext,
+        update: impl FnOnce(
+            &mut BrowserWindowView,
+            &mut gpui::Window,
+            &mut gpui::Context<BrowserWindowView>,
+        ) -> R,
+    ) -> R {
+        self.handle.update(cx, update).expect("the window is open")
+    }
+
+    pub fn profile(&self) -> ProfileId {
+        self.state()
+            .window(self.window.as_str())
+            .expect("window")
+            .profile_id
+            .clone()
+    }
+
     pub fn new_tab(&self, cx: &mut TestAppContext, url: &str) -> TabId {
         let outcome = self
             .host

@@ -163,10 +163,7 @@ fn attach_and_focus_page(browser: &Browser, cx: &mut TestAppContext, tab: &TabId
         None,
     );
     browser.redraw(cx);
-    let focused = browser
-        .handle
-        .update(cx, |view, window, cx| view.natives.focus(tab, window, cx))
-        .expect("the window is open");
+    let focused = browser.update(cx, |view, window, cx| view.natives.focus(tab, window, cx));
     assert!(focused, "the page's native view takes focus");
     assert!(page_holds_focus(browser, cx, tab));
 }
@@ -176,12 +173,9 @@ fn opening_downloads_in_arc_sidebar_keeps_page_focus_and_passes_clicks_through(
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
     let tab = browser.new_tab(cx, "https://images.example/");
     attach_and_focus_page(&browser, cx, &tab);
@@ -259,24 +253,18 @@ fn a_press_outside_a_download_row_menu_closes_only_the_menu(cx: &mut TestAppCont
         panel.origin.x + panel.size.width - gpui::px(8.0),
         panel.origin.y + gpui::px(40.0),
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((MenuTarget::Download("image-1".into()), menu_at))),
-                window,
-                cx,
-            );
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((MenuTarget::Download("image-1".into()), menu_at))),
+            window,
+            cx,
+        );
+    });
     browser.redraw(cx);
     let page = browser.bounds(cx, "page").expect("the page is laid out");
     let _ = sharing.taken();
     press(&browser, cx, page.center());
-    let menu_open = browser
-        .handle
-        .update(cx, |view, _, _| view.ui.menu.is_some())
-        .expect("open");
+    let menu_open = browser.update(cx, |view, _, _| view.ui.menu.is_some());
     assert!(
         !menu_open,
         "the outside press closes the row's context menu"
@@ -304,20 +292,14 @@ fn a_press_on_the_close_confirmation_dialog_keeps_the_downloads_panel_open(
     let browser = Browser::open(cx);
     let _tab = browser.new_tab(cx, "https://images.example/");
     open_downloads_as_a_download_does(&browser, cx);
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            view.confirm_close = true;
-            cx.notify();
-        })
-        .expect("open");
+    browser.update(cx, |view, _, cx| {
+        view.confirm_close = true;
+        cx.notify();
+    });
     browser.redraw(cx);
     let _ = sharing.taken();
     browser.click(cx, "close-downloads-cancel");
-    let confirming = browser
-        .handle
-        .update(cx, |view, _, _| view.confirm_close)
-        .expect("open");
+    let confirming = browser.update(cx, |view, _, _| view.confirm_close);
     assert!(!confirming, "Keep Window closes the confirmation dialog");
     assert_eq!(
         popover(&browser),
@@ -344,12 +326,9 @@ fn downloads_surfaces(cx: &mut TestAppContext, glass: bool) -> Vec<Surface> {
     visual.set_composites_visual_effects(true);
     visual.composite_mac_glass(glass);
     crate::look::note_liquid_glass_available(glass);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("glassTintAmount", 0.5),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("glassTintAmount", 0.5),
     );
     let _clock = SteppedClock::start();
     open_downloads_as_a_download_does(&browser, cx);

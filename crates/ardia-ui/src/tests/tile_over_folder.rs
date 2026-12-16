@@ -13,12 +13,9 @@ struct Scene {
 
 fn scene(cx: &mut TestAppContext) -> Scene {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
     let tiles: Vec<TabId> = ["https://a.test/", "https://b.test/", "https://c.test/"]
         .iter()

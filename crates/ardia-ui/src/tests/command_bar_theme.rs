@@ -114,10 +114,7 @@ fn show_results(browser: &Browser, query: &str, cx: &mut TestAppContext) {
 }
 
 fn close(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("open");
+    browser.update(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
 }
 
@@ -131,12 +128,9 @@ fn maybe_fill_of(
         .unwrap_or_else(|| panic!("{selector} is laid out"));
     let visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.run_until_parked();
-    let (quads, scale) = browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("open");
+    let (quads, scale) = browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    });
     let near = |a: gpui::ScaledPixels, b: gpui::Pixels| (a.0 / scale - f32::from(b)).abs() < 0.75;
     quads
         .iter()

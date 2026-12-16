@@ -1176,12 +1176,9 @@ fn the_adaptive_dark_site_limit_is_reported_without_changing_settings(cx: &mut T
         ..ardia_state::adaptive_dark::MAX_SITES)
         .map(|i| (format!("s{i}.example"), true))
         .collect();
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(ardia_state::adaptive_dark::SITES_KEY, &sites),
-            from_sync: false,
-        },
+        SettingsPatch::new().set(ardia_state::adaptive_dark::SITES_KEY, &sites),
     );
     assert!(adaptive_dark_row_shown(&browser, cx));
     browser.click(cx, "site-adaptive-dark");

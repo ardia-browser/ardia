@@ -24,13 +24,7 @@ fn classic_strip(cx: &mut TestAppContext) -> Browser {
             layout: TabLayout::Top,
         },
     );
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("tabStripMode", "classic"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("tabStripMode", "classic"));
     let first = browser.active();
     with_favicon(&browser, cx, &first, "https://first.example/favicon.ico");
     browser.redraw(cx);
@@ -188,16 +182,13 @@ fn only_an_open_tab_picked_from_the_strip_overflow_menu_counts(cx: &mut TestAppC
         browser
             .host
             .set_menu_pick(Some(Some(format!("open:{}", first.as_str()))));
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(
-                    Msg::Menu(Some((target, point(px(60.), px(80.))))),
-                    window,
-                    cx,
-                )
-            })
-            .expect("open");
+        browser.update(cx, |view, window, cx| {
+            view.handle(
+                Msg::Menu(Some((target, point(px(60.), px(80.))))),
+                window,
+                cx,
+            )
+        });
         browser.redraw(cx);
         cx.run_until_parked();
     };

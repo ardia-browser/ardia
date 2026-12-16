@@ -35,12 +35,7 @@ fn titled(title: &str, artist: &str, artwork: Option<&str>) -> NowPlaying {
 }
 
 fn profile(browser: &Browser) -> ProfileId {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone()
+    browser.profile()
 }
 
 fn primary(browser: &Browser) -> Vec<TabId> {
@@ -337,10 +332,7 @@ fn press(browser: &Browser, cx: &mut TestAppContext, key: &'static str) {
 }
 
 fn tab_once(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |_, window, cx| window.focus_next(cx))
-        .expect("the window is open");
+    browser.update(cx, |_, window, cx| window.focus_next(cx));
     cx.run_until_parked();
 }
 
@@ -373,10 +365,7 @@ fn the_keyboard_reaches_every_chip_and_stack_row_and_enter_or_space_switches(
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
     playing_in_background(cx, &browser, 2, |_| None);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
 
     let order = primary(&browser);
@@ -437,10 +426,7 @@ fn the_keyboard_reaches_every_chip_and_stack_row_and_enter_or_space_switches(
 }
 
 fn leave_the_player(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     wait_past_collapse(browser, cx);
 }
@@ -465,10 +451,7 @@ fn a_focused_stack_row_holds_the_card_open_until_focus_leaves(cx: &mut TestAppCo
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
     playing_in_background(cx, &browser, 2, |_| None);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     let card = browser.bounds(cx, "sidebar-player").expect("card");
     hover(&browser, cx, card.center());
@@ -503,10 +486,7 @@ fn a_focused_stack_row_holds_the_card_open_until_focus_leaves(cx: &mut TestAppCo
         "Space on the held row switches back"
     );
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     wait_past_collapse(&browser, cx);
     assert!(
@@ -522,13 +502,10 @@ fn a_focused_stack_row_holds_the_card_open_until_focus_leaves(cx: &mut TestAppCo
 
 fn narrow_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     let width = ardia_theme::layout::SIDEBAR_MIN_WIDTH;
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::SidebarWidth(width), window, cx);
-            view.handle(crate::msg::Msg::SidebarResized, window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::SidebarWidth(width), window, cx);
+        view.handle(crate::msg::Msg::SidebarResized, window, cx)
+    });
     cx.run_until_parked();
     browser.redraw(cx);
 }
@@ -555,10 +532,7 @@ fn at_the_narrowest_sidebar_the_keyboard_opens_the_stack_and_promotes_a_session(
     );
     assert!(browser.bounds(cx, "sidebar-player-chip-0").is_none());
     assert!(browser.bounds(cx, "sidebar-player-chip-more").is_none());
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
 
     assert!(
@@ -597,10 +571,7 @@ fn at_the_narrowest_sidebar_the_keyboard_opens_the_stack_and_promotes_a_session(
         "Space on a stack row promotes that session"
     );
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     wait_past_collapse(&browser, cx);
     assert!(
@@ -839,12 +810,9 @@ fn in_glass_the_chip_is_its_own_round_glass(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     gpui::VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("interfaceStyle", "glass"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("interfaceStyle", "glass"),
     );
     playing_in_background(cx, &browser, 2, |_| None);
     let chip = browser.bounds(cx, "sidebar-player-chip-0").expect("chip");
@@ -871,14 +839,11 @@ fn in_glass_the_chip_is_its_own_round_glass(cx: &mut TestAppContext) {
 #[gpui::test]
 fn dark_classic_and_across_profiles_still_show_every_session(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("appearance", "dark")
-                .set("playingNowAcrossProfiles", true),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("appearance", "dark")
+            .set("playingNowAcrossProfiles", true),
     );
     let tabs = playing_in_background(cx, &browser, 2, |_| None);
     browser.act(
@@ -1117,10 +1082,7 @@ fn the_keyboard_reaches_the_volume_slider_which_holds_the_card_open_and_steps_it
         .host
         .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     assert!(
         tab_to(&browser, cx, "sidebar-player-volume"),
@@ -1261,13 +1223,9 @@ fn a_drag_to_zero_let_go_outside_the_window_still_keeps_the_level_to_come_back_t
 fn a_shared_card_that_goes_away_mid_drag_drops_the_drag(cx: &mut TestAppContext) {
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("playingNowAcrossProfiles", true),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("playingNowAcrossProfiles", true),
     );
     let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
     browser.act(
@@ -1643,10 +1601,7 @@ fn a_keyboard_opened_pill_leaves_the_transport_enabled_for_assistive_tech(cx: &m
         .host
         .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     assert!(tab_to(&browser, cx, "sidebar-player-volume"));
     step_frames(&browser, cx, 40);
@@ -1696,12 +1651,9 @@ fn pip_calls(browser: &Browser, tab: &TabId) -> usize {
 }
 
 fn set_sidebar_width(browser: &Browser, cx: &mut TestAppContext, width: f32) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),
     );
     browser.redraw(cx);
 }
@@ -1904,10 +1856,7 @@ fn the_keyboard_reaches_the_card_controls_in_order_and_enter_or_space_presses_th
         .host
         .set_now_playing(&tab, Some(pip_video()), now_ms());
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     assert!(
         tab_to(&browser, cx, "sidebar-player-left"),
@@ -1935,10 +1884,7 @@ fn the_keyboard_reaches_the_card_controls_in_order_and_enter_or_space_presses_th
         card_control(&browser, "play:true"),
         card_control(&browser, "back"),
     ] {
-        browser
-            .handle
-            .update(cx, |_, window, cx| window.focus_prev(cx))
-            .expect("open");
+        browser.update(cx, |_, window, cx| window.focus_prev(cx));
         cx.run_until_parked();
         assert!(ring_on(&browser, cx, target), "Shift-Tab reaches {target}");
     }
@@ -2009,10 +1955,7 @@ fn the_keyboard_takes_the_pill_back_to_its_tab(cx: &mut TestAppContext) {
     let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     assert!(
         tab_to(&browser, cx, "sidebar-player-row"),

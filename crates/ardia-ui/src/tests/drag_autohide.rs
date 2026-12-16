@@ -16,20 +16,14 @@ fn peeking_sidebar(cx: &mut TestAppContext) -> (Browser, Vec<TabId>) {
 fn reveal_floating_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     browser.settle_rows(cx);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EdgeHover(true), window, cx);
-            view.handle(Msg::EdgeHover(false), window, cx);
-            view.handle(Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EdgeHover(true), window, cx);
+        view.handle(Msg::EdgeHover(false), window, cx);
+        view.handle(Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     browser.settle_rows(cx);
     assert!(
@@ -112,13 +106,10 @@ fn once_the_floating_sidebar_closes_mid_drag_its_old_band_is_page_again(cx: &mut
         visual.simulate_mouse_move(out, MouseButton::Left, Modifiers::none());
         visual.run_until_parked();
     }
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EdgeHover(false), window, cx);
-            view.peek.snap(0.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EdgeHover(false), window, cx);
+        view.peek.snap(0.0);
+    });
     browser.redraw(cx);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     assert!(
@@ -181,19 +172,16 @@ fn a_pane_dragged_over_the_floating_sidebar_aims_no_pane_under_it(cx: &mut TestA
         left_pane_uncovered.x > sidebar.right(),
         "the left pane shows beside the floating sidebar"
     );
-    browser
-        .handle
-        .update(cx, |_, window, cx| {
-            let down = gpui::MouseDownEvent {
-                button: MouseButton::Left,
-                position: start,
-                modifiers: Modifiers::none(),
-                click_count: 1,
-                first_mouse: false,
-            };
-            crate::content::pane_drag::press(right.clone(), look, &down, window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |_, window, cx| {
+        let down = gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: start,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        crate::content::pane_drag::press(right.clone(), look, &down, window, cx);
+    });
     let mut preview_after_move = |to| {
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());

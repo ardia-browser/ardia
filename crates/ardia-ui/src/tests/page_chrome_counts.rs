@@ -81,12 +81,9 @@ pub(crate) fn taken(sharing: &Sharing) -> impl Fn(&str) -> u64 {
 }
 
 fn use_address_bar(browser: &Browser, cx: &mut TestAppContext, place: &str) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", place),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", place),
     );
     browser.redraw(cx);
 }
@@ -154,20 +151,17 @@ fn tab_swipes_count_by_surface_and_a_swipe_past_the_last_tab_counts_an_end(
 }
 
 fn open_pane(browser: &Browser, cx: &mut TestAppContext, url: &str) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::Store(Action::OpenSplitPane {
-                    window: view.window_id.clone(),
-                    side: ardia_state::splits::SplitSide::Right,
-                    url: Some(url.into()),
-                }),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Store(Action::OpenSplitPane {
+                window: view.window_id.clone(),
+                side: ardia_state::splits::SplitSide::Right,
+                url: Some(url.into()),
+            }),
+            window,
+            cx,
+        )
+    });
     cx.run_until_parked();
 }
 

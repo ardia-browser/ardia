@@ -97,15 +97,12 @@ fn setup_look(
             layout,
         },
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("strikeSleepingTabs", strike)
-                .set("fadeUnloadedTabs", fade)
-                .set("appearance", appearance),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("strikeSleepingTabs", strike)
+            .set("fadeUnloadedTabs", fade)
+            .set("appearance", appearance),
     );
     browser
 }
@@ -345,10 +342,7 @@ fn wake(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
 }
 
 fn close(browser: Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
 }
 

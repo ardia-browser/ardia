@@ -41,10 +41,7 @@ fn open_peek(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId) {
 fn shades(browser: &Browser, cx: &mut TestAppContext) -> Vec<ForeignWindowShade> {
     browser.redraw(cx);
     cx.run_until_parked();
-    browser
-        .handle
-        .update(cx, |_, window, _| window.foreign_window_shades().to_vec())
-        .expect("the window is open")
+    browser.update(cx, |_, window, _| window.foreign_window_shades().to_vec())
 }
 
 fn page_of(browser: &Browser, tab: &TabId) -> Rect {
@@ -136,12 +133,9 @@ fn closing_the_peek_lifts_the_shade_and_gives_the_page_back(cx: &mut TestAppCont
     let (source, _) = open_peek(&browser, cx);
     assert!(!shades(&browser, cx).is_empty());
     let window = browser.window.clone();
-    browser
-        .handle
-        .update(cx, |view, window_ref, cx| {
-            view.handle(Msg::Store(Action::ClosePeek { window }), window_ref, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window_ref, cx| {
+        view.handle(Msg::Store(Action::ClosePeek { window }), window_ref, cx)
+    });
     wait_until_closed(&browser, cx, "the Peek never finished closing");
     assert!(
         shades(&browser, cx).is_empty(),

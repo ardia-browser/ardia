@@ -1053,20 +1053,14 @@ fn floating_sidebar_holds_active_vibrancy_during_theme_key_look_hold(cx: &mut Te
     });
     VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |v, _, _| v.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |v, _, _| v.dock.snap(0.0));
     browser.redraw(cx);
     let mut bv = VisualTestContext::from_window(browser.handle.into(), cx);
     for x in [300., 1.] {
         bv.simulate_mouse_move(point(px(x), px(400.)), None, Modifiers::none());
     }
     bv.run_until_parked();
-    browser
-        .handle
-        .update(cx, |v, _, _| v.peek.snap(1.0))
-        .expect("open");
+    browser.update(cx, |v, _, _| v.peek.snap(1.0));
     browser.redraw(cx);
 
     let (_h, mut sv) = open_settings(&browser.host, cx, false, None);

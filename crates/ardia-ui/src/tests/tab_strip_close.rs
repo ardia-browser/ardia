@@ -166,12 +166,9 @@ fn the_selected_strip_tab_meets_its_feet_on_one_device_pixel_at_every_interface_
         .collect();
     for percent in (80..=150).step_by(5) {
         let scale = f64::from(percent) / 100.0;
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
-                from_sync: false,
-            },
+            SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
         );
         for tab in &tabs {
             browser.act(cx, Action::ActivateTab { tab: tab.clone() });
@@ -201,10 +198,7 @@ fn the_first_selected_strip_tab_lands_its_foot_past_the_cards_corner(cx: &mut Te
     browser.new_tab(cx, "https://second.example/");
     for full_screen in [false, true] {
         if full_screen {
-            browser
-                .handle
-                .update(cx, |_, window, _| window.toggle_fullscreen())
-                .expect("the window is open");
+            browser.update(cx, |_, window, _| window.toggle_fullscreen());
             cx.run_until_parked();
             browser.redraw(cx);
             assert!(
@@ -219,19 +213,16 @@ fn the_first_selected_strip_tab_lands_its_foot_past_the_cards_corner(cx: &mut Te
             for scale in [0.8, 1.0, 1.5] {
                 for minimalism in [false, true] {
                     for zero_in_full_screen in [false, true] {
-                        browser.act(
+                        browser.patch(
                             cx,
-                            Action::UpdateSettings {
-                                patch: SettingsPatch::new()
-                                    .set("pageFrame", serde_json::json!(frame))
-                                    .set("interfaceScale", serde_json::json!(scale))
-                                    .set("minimalismMode", serde_json::json!(minimalism))
-                                    .set(
-                                        "pageFrameZeroInFullScreen",
-                                        serde_json::json!(zero_in_full_screen),
-                                    ),
-                                from_sync: false,
-                            },
+                            SettingsPatch::new()
+                                .set("pageFrame", serde_json::json!(frame))
+                                .set("interfaceScale", serde_json::json!(scale))
+                                .set("minimalismMode", serde_json::json!(minimalism))
+                                .set(
+                                    "pageFrameZeroInFullScreen",
+                                    serde_json::json!(zero_in_full_screen),
+                                ),
                         );
                         let leading = browser
                             .state()

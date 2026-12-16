@@ -66,12 +66,7 @@ fn step_ms(cx: &mut TestAppContext, browser: &Browser, millis: u64) {
 
 fn two_profile_browser(cx: &mut TestAppContext) -> (Browser, TabId, ProfileId, ProfileId) {
     let browser = Browser::open(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     let tab = browser.new_tab(cx, "https://emilkowal.ski/ui/interrupt");
     browser.new_tab(cx, "https://ardia.dev/notes");
     browser.act(
@@ -151,10 +146,7 @@ fn hover_card_fade_in_interrupted_by_dismiss_never_jumps_to_full_opacity(cx: &mu
         "expected mid-fade-in alpha, got {before}"
     );
     let key = browser.window.as_str().to_owned();
-    browser
-        .handle
-        .update(cx, |_, window, cx| hover_card::dismiss(&key, window, cx))
-        .expect("window open");
+    browser.update(cx, |_, window, cx| hover_card::dismiss(&key, window, cx));
     let after = group_alpha_for(&browser, cx, card).expect("mid-fade-out opacity group");
     assert!(
         (after - before).abs() < 0.05,
@@ -187,10 +179,7 @@ fn hover_card_fade_out_interrupted_by_rehover_never_jumps_to_zero(cx: &mut TestA
         Modifiers::none(),
     );
     visual.run_until_parked();
-    browser
-        .handle
-        .update(cx, |_, window, cx| hover_card::dismiss(&key, window, cx))
-        .expect("window open");
+    browser.update(cx, |_, window, cx| hover_card::dismiss(&key, window, cx));
     step_ms(cx, &browser, 60);
     let before = group_alpha_for(&browser, cx, card).expect("mid-fade-out opacity group");
     assert!(
@@ -252,12 +241,9 @@ fn strip_hover_fade_in_interrupted_by_press_never_jumps_to_full_opacity(cx: &mut
         "expected mid-fade-in strip alpha, got {before}"
     );
     let key = browser.window.as_str().to_owned();
-    browser
-        .handle
-        .update(cx, |_, window, cx| {
-            strip_hover::chip_pressed(&key, &other, window, cx)
-        })
-        .expect("window open");
+    browser.update(cx, |_, window, cx| {
+        strip_hover::chip_pressed(&key, &other, window, cx)
+    });
     let after = group_alpha_for(&browser, cx, card).expect("mid-fade-out strip card");
     assert!(
         (after - before).abs() < 0.05,
@@ -275,12 +261,9 @@ fn strip_hover_fade_in_interrupted_by_press_never_jumps_to_full_opacity(cx: &mut
 fn site_controls_popover_open_interrupted_by_close_and_reopen_never_jumps(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let toggle = |cx: &mut TestAppContext| {
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
-            })
-            .expect("window open");
+        browser.update(cx, |view, window, cx| {
+            view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
+        });
         cx.run_until_parked();
     };
     toggle(cx);
@@ -349,12 +332,7 @@ fn hover_card_is_interrupted_immediately_on_profile_swipe(cx: &mut TestAppContex
     visual.run_until_parked();
     step_ms(cx, &browser, 50);
 
-    let current = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let current = browser.profile();
     assert_eq!(current, work, "swipe switched to the Work profile");
     assert!(
         !hover_card::has_overlay(browser.window.as_str()),
@@ -432,24 +410,18 @@ fn sibling_context_transitions_interrupt_hover_cards_immediately(cx: &mut TestAp
 
     let (_, _) = hover_row_until_card(&browser, cx, &tab);
     assert!(browser.bounds(cx, "tab-hover-card").is_some());
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
-        })
-        .expect("window open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
+    });
     cx.run_until_parked();
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "tab-hover-card").is_none(),
         "opening a popover interrupts hover card immediately"
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
-        })
-        .expect("window open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
+    });
     cx.run_until_parked();
     step_ms(cx, &browser, 250);
 

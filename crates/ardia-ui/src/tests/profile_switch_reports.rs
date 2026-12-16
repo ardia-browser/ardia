@@ -22,12 +22,7 @@ fn reports(sharing: &Sharing) -> Vec<Map<String, Value>> {
 }
 
 fn shown_profile(browser: &Browser) -> ProfileId {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone()
+    browser.profile()
 }
 
 fn tab_in(browser: &Browser, cx: &mut TestAppContext, profile: &ProfileId, url: &str) -> TabId {

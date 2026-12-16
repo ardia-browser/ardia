@@ -13,12 +13,7 @@ struct TwoProfiles {
 
 fn two_profiles(cx: &mut TestAppContext) -> TwoProfiles {
     let browser = Browser::open(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     let home_idle = browser.new_tab(cx, "https://home-idle.test/");
     let home_active = browser.new_tab(cx, "https://home-active.test/");
     browser.act(
@@ -85,12 +80,9 @@ fn hold_mid_swipe(browser: &Browser, cx: &mut TestAppContext) {
 fn frame(browser: &Browser, cx: &mut TestAppContext) -> (Vec<Quad>, f32) {
     let visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.run_until_parked();
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("open")
+    browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    })
 }
 
 fn fill_of(quads: &[Quad], row: Bounds<Pixels>, scale: f32) -> Option<Quad> {
@@ -139,12 +131,9 @@ impl Drop for SteppedClock {
 
 fn top_apps_over_a_collapsed_pinned_row(cx: &mut TestAppContext) -> (Browser, TabId) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
     for host in ["mail", "x", "music"] {
         let tile = browser.new_tab(cx, &format!("https://{host}.test/"));
@@ -164,12 +153,7 @@ fn top_apps_over_a_collapsed_pinned_row(cx: &mut TestAppContext) -> (Browser, Ta
             pin: Some(ardia_state::model::TabPin::Row),
         },
     );
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     browser.act(
         cx,
         Action::UpdateProfile {
@@ -235,13 +219,10 @@ fn the_selected_row_pill_stays_away_while_a_page_redraws_mid_swipe(cx: &mut Test
         );
         crate::sidebar::motion_clock::advance(frame);
         cx.executor().advance_clock(frame);
-        browser
-            .handle
-            .update(cx, |_, window, cx| {
-                window.refresh();
-                window.simulate_next_frame(cx)
-            })
-            .expect("open");
+        browser.update(cx, |_, window, cx| {
+            window.refresh();
+            window.simulate_next_frame(cx)
+        });
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.run_until_parked();
         if visual.debug_bounds("selected-row-pill").is_some() {
@@ -414,12 +395,7 @@ fn top_strip_profiles(cx: &mut TestAppContext, extra_tabs: usize) -> (Browser, P
         },
     );
     browser.redraw(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     (browser, home)
 }
 

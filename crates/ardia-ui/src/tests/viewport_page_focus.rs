@@ -11,12 +11,9 @@ use crate::chrome_slots::{self, Composition, Contribution, SlotId, view_contribu
 use crate::window::viewports::tab_viewport;
 
 fn window_holds_focus(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.focus_handle(cx).is_focused(window)
-        })
-        .expect("the window is open")
+    browser.update(cx, |view, window, cx| {
+        view.focus_handle(cx).is_focused(window)
+    })
 }
 
 fn two_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
@@ -96,15 +93,12 @@ fn unmounting_a_focused_background_viewport_returns_keyboard_focus_to_the_active
     });
     browser.redraw(cx);
     frames(&browser, cx, 2);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            assert!(
-                view.natives.focus(&second, window, cx),
-                "the background viewport's page takes keyboard focus"
-            );
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        assert!(
+            view.natives.focus(&second, window, cx),
+            "the background viewport's page takes keyboard focus"
+        );
+    });
     cx.run_until_parked();
     assert!(page_holds_focus(&browser, cx, &second));
     assert_eq!(
@@ -113,20 +107,14 @@ fn unmounting_a_focused_background_viewport_returns_keyboard_focus_to_the_active
         "focusing a viewport never activates its tab"
     );
     assert_eq!(
-        browser
-            .handle
-            .read_with(cx, |view, _| view.focused_viewport())
-            .expect("the window is open"),
+        browser.view(cx, |view| view.focused_viewport()),
         Some(second.clone())
     );
 
     hide(&shown, cx);
     frames(&browser, cx, retry_frames());
     assert!(
-        browser
-            .handle
-            .read_with(cx, |view, _| view.focused_viewport().is_none())
-            .expect("the window is open"),
+        browser.view(cx, |view| view.focused_viewport().is_none()),
         "unmounting clears the focused viewport"
     );
     assert!(
@@ -161,13 +149,10 @@ fn replacing_the_root_under_the_focused_page_hands_focus_to_the_next_page_shown(
     browser.redraw(cx);
     frames(&browser, cx, 2);
     assert!(
-        browser
-            .handle
-            .update(cx, |view, _, cx| view
-                .natives
-                .focus_handle(&first, cx)
-                .is_none())
-            .expect("the window is open"),
+        browser.update(cx, |view, _, cx| view
+            .natives
+            .focus_handle(&first, cx)
+            .is_none()),
         "the replaced root released the focused page"
     );
     assert!(

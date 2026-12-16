@@ -550,17 +550,11 @@ fn a_keyboard_focused_slider_keeps_the_card_until_focus_leaves(cx: &mut TestAppC
     let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
     rest(&browser, cx);
     open_hover_player(&browser, cx, &tab);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     let mut steps = 0;
     while !slider_focused(&browser, cx) {
-        browser
-            .handle
-            .update(cx, |_, window, cx| window.focus_next(cx))
-            .expect("the window is open");
+        browser.update(cx, |_, window, cx| window.focus_next(cx));
         tick(&browser, cx, 16);
         steps += 1;
         assert!(steps < 300, "focus order reaches the hover player's slider");
@@ -582,10 +576,7 @@ fn a_keyboard_focused_slider_keeps_the_card_until_focus_leaves(cx: &mut TestAppC
         "the card stays while its slider has keyboard focus"
     );
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     tick(&browser, cx, 16);
     assert!(!mini_held(&browser));
     card_goes(
@@ -604,17 +595,11 @@ fn a_focused_slider_dragged_off_the_card_leaves_no_hold_after_the_card_fades(
     let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
     rest(&browser, cx);
     let player = open_hover_player(&browser, cx, &tab);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     let mut steps = 0;
     while !slider_focused(&browser, cx) {
-        browser
-            .handle
-            .update(cx, |_, window, cx| window.focus_next(cx))
-            .expect("the window is open");
+        browser.update(cx, |_, window, cx| window.focus_next(cx));
         tick(&browser, cx, 16);
         steps += 1;
         assert!(steps < 300, "focus order reaches the hover player's slider");
@@ -728,12 +713,9 @@ fn interrupting_the_card_mid_drag_at_zero_keeps_the_level_to_come_back_to(cx: &m
     assert_eq!(volumes_sent(&browser), vec![0.3]);
 
     let window = browser.window.as_str().to_owned();
-    browser
-        .handle
-        .update(cx, |_, window_ref, cx| {
-            crate::sidebar::hover_card::interrupt(&window, window_ref, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |_, window_ref, cx| {
+        crate::sidebar::hover_card::interrupt(&window, window_ref, cx)
+    });
     tick(&browser, cx, 16);
     assert_eq!(
         volumes_sent(&browser),
@@ -777,18 +759,12 @@ fn a_leave_timer_started_before_the_slider_took_focus_never_dismisses_it(cx: &mu
     let tile = browser
         .bounds(cx, leaked(format!("tile:{}", tab.as_str())))
         .expect("the tile");
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     move_to(&browser, cx, point(tile.right() + px(2.), tile.center().y));
     let mut steps = 0;
     while !slider_focused(&browser, cx) {
-        browser
-            .handle
-            .update(cx, |_, window, cx| window.focus_next(cx))
-            .expect("the window is open");
+        browser.update(cx, |_, window, cx| window.focus_next(cx));
         cx.run_until_parked();
         browser.redraw(cx);
         steps += 1;

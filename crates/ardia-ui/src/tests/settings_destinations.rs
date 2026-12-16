@@ -282,35 +282,32 @@ fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
     }]);
     browser.redraw(cx);
     let settings = open_settings_for(&browser.host, cx);
-    let (manage_ext_msgs, manage_all_msgs) = browser
-        .handle
-        .read_with(cx, |view, _| {
-            let state = browser.state();
-            let window = state.window(browser.window.as_str()).expect("window");
-            let layout = view.layout.as_ref().expect("layout");
-            let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
-            let c = Chrome {
-                drag_source: Default::default(),
-                state: &state,
-                window,
-                active: None,
-                look: &view.look,
-                p: &view.look.p,
-                layout,
-                emit: &view.emit,
-                host: &view.host,
-                ui: &view.ui,
-                rename_input: &view.rename_input,
-                sections: &sections,
-                toast_focus: None,
-            };
-            let ext_entries = extension_entries(&c, "ext-42");
-            let ext_item = find_menu_item(&ext_entries, "manage");
-            let overflow = overflow_entries(&c);
-            let overflow_item = find_menu_item(&overflow, "manage");
-            (ext_item.msgs.clone(), overflow_item.msgs.clone())
-        })
-        .expect("open");
+    let (manage_ext_msgs, manage_all_msgs) = browser.view(cx, |view| {
+        let state = browser.state();
+        let window = state.window(browser.window.as_str()).expect("window");
+        let layout = view.layout.as_ref().expect("layout");
+        let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
+        let c = Chrome {
+            drag_source: Default::default(),
+            state: &state,
+            window,
+            active: None,
+            look: &view.look,
+            p: &view.look.p,
+            layout,
+            emit: &view.emit,
+            host: &view.host,
+            ui: &view.ui,
+            rename_input: &view.rename_input,
+            sections: &sections,
+            toast_focus: None,
+        };
+        let ext_entries = extension_entries(&c, "ext-42");
+        let ext_item = find_menu_item(&ext_entries, "manage");
+        let overflow = overflow_entries(&c);
+        let overflow_item = find_menu_item(&overflow, "manage");
+        (ext_item.msgs.clone(), overflow_item.msgs.clone())
+    });
     for msg in manage_ext_msgs {
         send(&browser, cx, msg);
     }
@@ -363,33 +360,30 @@ fn bundled_content_blocker_options_open_ardia_filter_lists_not_its_dashboard(
     browser.redraw(cx);
     let settings = open_settings_for(&browser.host, cx);
     let tabs_before = browser.state().tabs.len();
-    let options_msgs = browser
-        .handle
-        .read_with(cx, |view, _| {
-            let state = browser.state();
-            let window = state.window(browser.window.as_str()).expect("window");
-            let layout = view.layout.as_ref().expect("layout");
-            let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
-            let c = Chrome {
-                drag_source: Default::default(),
-                state: &state,
-                window,
-                active: None,
-                look: &view.look,
-                p: &view.look.p,
-                layout,
-                emit: &view.emit,
-                host: &view.host,
-                ui: &view.ui,
-                rename_input: &view.rename_input,
-                sections: &sections,
-                toast_focus: None,
-            };
-            find_menu_item(&extension_entries(&c, blocker), "options")
-                .msgs
-                .clone()
-        })
-        .expect("open");
+    let options_msgs = browser.view(cx, |view| {
+        let state = browser.state();
+        let window = state.window(browser.window.as_str()).expect("window");
+        let layout = view.layout.as_ref().expect("layout");
+        let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
+        let c = Chrome {
+            drag_source: Default::default(),
+            state: &state,
+            window,
+            active: None,
+            look: &view.look,
+            p: &view.look.p,
+            layout,
+            emit: &view.emit,
+            host: &view.host,
+            ui: &view.ui,
+            rename_input: &view.rename_input,
+            sections: &sections,
+            toast_focus: None,
+        };
+        find_menu_item(&extension_entries(&c, blocker), "options")
+            .msgs
+            .clone()
+    });
     for msg in options_msgs {
         send(&browser, cx, msg);
     }
@@ -525,12 +519,9 @@ fn typing_ardia_settings_urls_opens_settings_without_changing_tabs(cx: &mut Test
     let settings = open_settings_for(&browser.host, cx);
     let before_tabs = browser.state().tabs.len();
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.open_input("ardia://settings/passwords".into(), false, window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.open_input("ardia://settings/passwords".into(), false, window, cx);
+    });
     cx.run_until_parked();
     assert_eq!(browser.state().tabs.len(), before_tabs);
     assert_eq!(
@@ -549,12 +540,9 @@ fn typing_ardia_settings_urls_opens_settings_without_changing_tabs(cx: &mut Test
         Some(Detail::Passwords)
     );
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.open_input("ARDIA://settings/shortcuts".into(), true, window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.open_input("ARDIA://settings/shortcuts".into(), true, window, cx);
+    });
     cx.run_until_parked();
     assert_eq!(browser.state().tabs.len(), before_tabs);
     assert_eq!(
@@ -568,12 +556,9 @@ fn typing_ardia_settings_urls_opens_settings_without_changing_tabs(cx: &mut Test
         None
     );
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.open_input("chrome://settings/appearance".into(), false, window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.open_input("chrome://settings/appearance".into(), false, window, cx);
+    });
     cx.run_until_parked();
     assert_eq!(
         settings.read_with(cx, |v, _| v.pane()).expect("open"),

@@ -21,12 +21,9 @@ fn unpinned(browser: &Browser) -> Vec<TabId> {
 }
 
 fn toolbar(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
     );
 }
 

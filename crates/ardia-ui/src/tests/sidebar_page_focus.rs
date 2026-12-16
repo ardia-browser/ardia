@@ -92,20 +92,14 @@ fn a_press_on_the_selected_row_leaves_keyboard_focus_on_the_page(cx: &mut TestAp
 #[gpui::test]
 fn the_selected_row_or_escape_gives_focus_back_to_the_page(cx: &mut TestAppContext) {
     let (browser, tab) = focused_page(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     press(&browser, cx, row_selector(&tab), 10.0, MouseButton::Left);
     frames(&browser, cx, 4);
     assert!(
         page_holds_focus(&browser, cx, &tab),
         "picking the tab that is already selected gives its page the keys again"
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     browser.keys(cx, "escape");
     frames(&browser, cx, 4);
     assert!(
@@ -200,12 +194,7 @@ fn a_press_away_from_a_rename_commits_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clicking_a_profile_dot_keeps_keyboard_focus_on_the_shown_page(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     let home_tab = browser.new_tab(cx, "https://home.example/");
     attach_page(&browser, cx, &home_tab);
     browser.act(
@@ -316,24 +305,18 @@ fn open_tab_rename(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
 }
 
 fn run_command(browser: &Browser, cx: &mut TestAppContext, command: String) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::Command(gpui::SharedString::from(command)),
-                window,
-                cx,
-            )
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Command(gpui::SharedString::from(command)),
+            window,
+            cx,
+        )
+    });
     cx.run_until_parked();
 }
 
 fn drop_keys(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |_, window, cx| window.blur(cx))
-        .expect("the window is open");
+    browser.update(cx, |_, window, cx| window.blur(cx));
     cx.run_until_parked();
 }
 
@@ -342,12 +325,7 @@ fn profile_commands_and_outside_switches_give_keys_to_the_shown_profiles_page(
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     let home_tab = browser.new_tab(cx, "https://home.example/");
     attach_page(&browser, cx, &home_tab);
     let create = |browser: &Browser, cx: &mut TestAppContext, name: &str| {
@@ -417,12 +395,9 @@ fn profile_commands_and_outside_switches_give_keys_to_the_shown_profiles_page(
         !page_holds_focus(&browser, cx, &work_tab) && !page_holds_focus(&browser, cx, &home_tab),
         "switching to a profile without pages takes keys away from the hidden profile's page"
     );
-    let new_tab_has_keys = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.panel.input.focus_handle(cx).is_focused(window) || view.focus.is_focused(window)
-        })
-        .expect("the window is open");
+    let new_tab_has_keys = browser.update(cx, |view, window, cx| {
+        view.panel.input.focus_handle(cx).is_focused(window) || view.focus.is_focused(window)
+    });
     assert!(
         new_tab_has_keys,
         "the new profile's blank tab or its window takes the keys"
@@ -438,24 +413,18 @@ fn profile_commands_and_outside_switches_give_keys_to_the_shown_profiles_page(
 
     open_tab_rename(&browser, cx, &work_tab);
     browser.typed(cx, "Work Renamed");
-    let renaming = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.rename_input.focus_handle(cx).is_focused(window)
-        })
-        .expect("the window is open");
+    let renaming = browser.update(cx, |view, window, cx| {
+        view.rename_input.focus_handle(cx).is_focused(window)
+    });
     assert!(
         renaming,
         "the rename field holds the keys before the shortcut"
     );
     run_command(&browser, cx, format!("switchProfile:{}", work.as_str()));
     frames(&browser, cx, retry);
-    let still_renaming = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.ui().rename.is_some() && view.rename_input.focus_handle(cx).is_focused(window)
-        })
-        .expect("the window is open");
+    let still_renaming = browser.update(cx, |view, window, cx| {
+        view.ui().rename.is_some() && view.rename_input.focus_handle(cx).is_focused(window)
+    });
     assert!(
         still_renaming,
         "the shortcut for the profile already shown leaves the rename open with the keys"

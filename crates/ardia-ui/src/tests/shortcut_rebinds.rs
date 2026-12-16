@@ -159,14 +159,11 @@ fn copy_url_copies_the_peek_while_its_page_has_the_keyboard(cx: &mut TestAppCont
     browser.open_peek_fully(cx);
     outlast_page_focus_wait(cx);
     frames(&browser, cx, 40);
-    let page_focused = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.natives
-                .focus_handle(&peek, cx)
-                .is_some_and(|handle| handle.is_focused(window))
-        })
-        .expect("the window is open");
+    let page_focused = browser.update(cx, |view, window, cx| {
+        view.natives
+            .focus_handle(&peek, cx)
+            .is_some_and(|handle| handle.is_focused(window))
+    });
     assert!(page_focused, "the peek page has the keyboard");
     browser.keys(cx, "cmd-shift-c");
     assert_eq!(copied(cx).as_deref(), Some(PEEK_URL));

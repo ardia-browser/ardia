@@ -513,12 +513,9 @@ pub(super) fn answer_engine(browser: &Browser, cx: &mut TestAppContext, body: &s
 }
 
 fn hover_rows(browser: &Browser, cx: &mut TestAppContext, over: bool) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.panel_msg(PanelMsg::RowsHovered(over), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.panel_msg(PanelMsg::RowsHovered(over), window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -750,12 +747,7 @@ const ATLAS: &str = "https://docs.example/reference";
 
 fn type_atlas_title_match(cx: &mut TestAppContext, prepare: impl FnOnce(&MockUiHost)) -> Browser {
     let browser = Browser::open_with(cx, prepare);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     browser.act(
         cx,
         Action::RecordVisit {

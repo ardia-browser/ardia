@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use ardia_state::Action;
 use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{Browser, peeking};
@@ -39,12 +38,9 @@ impl InputRegionPointer {
 }
 
 fn window_takes(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) -> bool {
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            !window.native_view_input_region_takes(at)
-        })
-        .expect("open")
+    browser.update(cx, |_, window, _| {
+        !window.native_view_input_region_takes(at)
+    })
 }
 
 fn step(browser: &Browser, cx: &mut TestAppContext) {
@@ -54,13 +50,10 @@ fn step(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn window_size(browser: &Browser, cx: &mut TestAppContext) -> (f32, f32) {
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            let size = window.viewport_size();
-            (f32::from(size.width), f32::from(size.height))
-        })
-        .expect("open")
+    browser.update(cx, |_, window, _| {
+        let size = window.viewport_size();
+        (f32::from(size.width), f32::from(size.height))
+    })
 }
 
 fn compact_over_a_page(
@@ -77,22 +70,16 @@ fn compact_over_a_page(
         )),
         None,
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("pageFrame", page_frame)
-                .set("sidebarSide", side)
-                .set("addressBar", address_bar),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("pageFrame", page_frame)
+            .set("sidebarSide", side)
+            .set("addressBar", address_bar),
     );
     browser.redraw(cx);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "sidebar").is_none(),

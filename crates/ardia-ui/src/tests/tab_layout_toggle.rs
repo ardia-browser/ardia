@@ -31,12 +31,9 @@ fn the_layout_shortcut_and_command_flip_between_the_sidebar_and_top_tabs(cx: &mu
     browser.keys(cx, "shift-cmd-s");
     assert_eq!(layout(&browser), TabLayout::Sidebar);
     assert!(browser.bounds(cx, "sidebar").is_some());
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::command(TOGGLE), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::command(TOGGLE), window, cx)
+    });
     cx.run_until_parked();
     assert_eq!(layout(&browser), TabLayout::Top);
 }

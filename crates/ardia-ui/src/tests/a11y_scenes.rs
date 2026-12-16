@@ -63,10 +63,7 @@ pub fn titled(browser: &Browser, cx: &mut TestAppContext, url: &str, title: &str
 }
 
 pub fn send(browser: &Browser, cx: &mut TestAppContext, msg: Msg) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.handle(msg, window, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| view.handle(msg, window, cx));
     cx.run_until_parked();
 }
 
@@ -75,10 +72,7 @@ pub fn frames(browser: &Browser, cx: &mut TestAppContext, for_ms: u64) {
     while Instant::now() < until {
         std::thread::sleep(Duration::from_millis(16));
         cx.executor().advance_clock(Duration::from_millis(16));
-        browser
-            .handle
-            .update(cx, |_, window, cx| window.simulate_next_frame(cx))
-            .expect("open");
+        browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
         VisualTestContext::from_window(browser.handle.into(), cx).run_until_parked();
     }
 }
@@ -202,13 +196,7 @@ pub fn strip(cx: &mut TestAppContext) -> Vec<Node> {
             layout: TabLayout::Top,
         },
     );
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("tabStripMode", "simple"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("tabStripMode", "simple"));
     for i in 0..40 {
         browser
             .host
@@ -231,15 +219,12 @@ pub fn strip(cx: &mut TestAppContext) -> Vec<Node> {
 pub fn engine(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open_with(cx, |host| host.set_webkit(true, false, false));
     browser.new_tab(cx, "https://app.example/inbox");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(
-                "websiteEngines",
-                serde_json::json!({ "https://app.example": "webkit" }),
-            ),
-            from_sync: false,
-        },
+        SettingsPatch::new().set(
+            "websiteEngines",
+            serde_json::json!({ "https://app.example": "webkit" }),
+        ),
     );
     browser.redraw(cx);
     tree(cx, browser.handle.into())
@@ -556,13 +541,7 @@ pub fn bookmarks(cx: &mut TestAppContext, open_folder: bool) -> Vec<Node> {
         "https://inside.example/",
     )
     .expect("added");
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("bookmarksBar", "always"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "always"));
     browser.redraw(cx);
     if open_folder {
         browser.click(cx, "bookmarks-bar-item:Work");
@@ -671,15 +650,12 @@ pub fn new_tab_notice(cx: &mut TestAppContext) -> Vec<Node> {
 pub fn developer_bar(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
     browser.new_tab(cx, "http://localhost:3000/");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(
-                "developerModeSites",
-                serde_json::json!({ "localhost:3000": true, "localhost": true }),
-            ),
-            from_sync: false,
-        },
+        SettingsPatch::new().set(
+            "developerModeSites",
+            serde_json::json!({ "localhost:3000": true, "localhost": true }),
+        ),
     );
     browser.redraw(cx);
     tree(cx, browser.handle.into())

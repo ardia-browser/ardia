@@ -59,13 +59,7 @@ fn a_themes_layout_hides_the_sidebar_parts_it_names(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_themes_layout_moves_the_sidebar_field_to_the_bottom_or_hides_it(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
     browser.redraw(cx);
     let top = browser
         .bounds(cx, "arc-address")

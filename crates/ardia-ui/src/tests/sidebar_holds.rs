@@ -9,12 +9,9 @@ use crate::host_data::ExtensionItem;
 use crate::sidebar::{row_look, scroll_hold};
 
 fn setting(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set(key, value),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set(key, value),
     );
 }
 
@@ -96,14 +93,11 @@ fn pinned(id: &str) -> ExtensionItem {
 fn narrow_sidebar_keeps_pinned_extensions_reachable(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| host.set_extensions(vec![pinned("fixture")]));
     let tab = browser.new_tab(cx, "https://github.com/ardia-browser/ardia");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("addressBar", "sidebar")
-                .set("sidebarWidth", ardia_theme::layout::SIDEBAR_MIN_WIDTH),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("sidebarWidth", ardia_theme::layout::SIDEBAR_MIN_WIDTH),
     );
     browser.redraw(cx);
     point_at(&browser, cx, "arc-address-actions");
@@ -459,14 +453,11 @@ fn a_pin_follows_the_address_bar_and_remains_in_site_controls_in_minimalism(
     setting(&browser, cx, "addressBar", "sidebar");
     assert!(browser.bounds(cx, "toolbar-action:fixture").is_some());
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.dock.snap(0.0);
-            view.handle(Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.dock.snap(0.0);
+        view.handle(Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     assert!(browser.bounds(cx, "peek-sidebar").is_some());
     assert!(browser.bounds(cx, "toolbar-action:fixture").is_some());
@@ -576,12 +567,9 @@ fn the_new_tab_menus_never_push_a_pinned_extension_off_the_empty_field(cx: &mut 
         ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH,
         ardia_theme::layout::SIDEBAR_MAX_WIDTH,
     ] {
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),
-                from_sync: false,
-            },
+            ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),
         );
         browser.new_tab(cx, "");
         browser.redraw(cx);
@@ -622,12 +610,9 @@ fn always_shown_buttons_keep_the_new_tab_menus_in_view_and_pages_keep_their_own(
             "{url:?}"
         );
     }
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("showBookmarks", false),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("showBookmarks", false),
     );
     browser.redraw(cx);
     assert!(browser.bounds(cx, "field-bookmarks").is_none());

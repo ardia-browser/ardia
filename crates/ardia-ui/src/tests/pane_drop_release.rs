@@ -330,20 +330,14 @@ fn quick_drop_on_floating_sidebar_does_not_split_the_page_underneath(cx: &mut Te
     let other = browser.new_tab(cx, "https://other.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first });
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .unwrap();
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     let page = browser.bounds(cx, "page").unwrap();
     let sidebar = browser.bounds(cx, "peek-sidebar").unwrap();
@@ -733,20 +727,14 @@ fn floating_sidebar(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     let other = browser.new_tab(cx, "https://other.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first.clone() });
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .unwrap();
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     (browser, first, other)
 }
@@ -823,13 +811,10 @@ fn floating_sidebar_split_aim_and_preview_begin_at_the_exposed_page_edge(cx: &mu
 }
 
 fn show_floating_sidebar(browser: &Browser, cx: &mut TestAppContext, shown: bool) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(shown), window, cx);
-            view.peek.snap(if shown { 1.0 } else { 0.0 });
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(shown), window, cx);
+        view.peek.snap(if shown { 1.0 } else { 0.0 });
+    });
     browser.redraw(cx);
 }
 

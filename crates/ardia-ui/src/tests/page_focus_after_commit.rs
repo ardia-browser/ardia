@@ -35,10 +35,7 @@ fn open_active(cx: &mut TestAppContext) -> Browser {
 }
 
 fn window_active(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.is_window_active())
-        .expect("the window is open")
+    browser.update(cx, |_, window, _| window.is_window_active())
 }
 
 fn deactivate(browser: &Browser, cx: &mut TestAppContext) {
@@ -50,10 +47,7 @@ fn deactivate(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn give_page_focus(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    let focused = browser
-        .handle
-        .update(cx, |view, window, cx| view.natives.focus(tab, window, cx))
-        .expect("the window is open");
+    let focused = browser.update(cx, |view, window, cx| view.natives.focus(tab, window, cx));
     assert!(focused, "the page's view takes GPUI focus");
     frames(browser, cx, 2);
     assert!(page_holds_focus(browser, cx, tab));
@@ -143,12 +137,9 @@ fn a_commit_leaves_the_command_bar_focused(cx: &mut TestAppContext) {
     assert!(browser.view(cx, |view| view.panel().is_open()));
     let asks = asks_after_commit(&browser, cx, &tab);
     assert!(asks.is_empty(), "the command bar keeps the keyboard");
-    let bar_focused = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.panel.input.focus_handle(cx).is_focused(window)
-        })
-        .expect("the window is open");
+    let bar_focused = browser.update(cx, |view, window, cx| {
+        view.panel.input.focus_handle(cx).is_focused(window)
+    });
     assert!(bar_focused);
     assert!(!page_holds_focus(&browser, cx, &tab));
 }
@@ -160,12 +151,9 @@ fn a_commit_leaves_the_find_bar_focused(cx: &mut TestAppContext) {
     frames(&browser, cx, 2);
     let asks = asks_after_commit(&browser, cx, &tab);
     assert!(asks.is_empty(), "the find bar keeps the keyboard");
-    let find_focused = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.find_input.focus_handle(cx).is_focused(window)
-        })
-        .expect("the window is open");
+    let find_focused = browser.update(cx, |view, window, cx| {
+        view.find_input.focus_handle(cx).is_focused(window)
+    });
     assert!(find_focused);
 }
 
@@ -209,10 +197,7 @@ fn a_commit_on_an_extensions_new_tab_page_leaves_the_omnibar_alone(cx: &mut Test
     frames(&browser, cx, 6);
     let asks = asks_after_commit(&browser, cx, &tab);
     assert!(asks.is_empty());
-    let forced = browser
-        .handle
-        .update(cx, |view, window, cx| view.natives.focus(&tab, window, cx))
-        .expect("the window is open");
+    let forced = browser.update(cx, |view, window, cx| view.natives.focus(&tab, window, cx));
     assert!(forced, "the extension's page view can hold GPUI focus");
     let asks = asks_after_commit(&browser, cx, &tab);
     assert!(
@@ -478,21 +463,18 @@ fn a_native_menu_in_another_window_does_not_strand_commit_focus_on_menu_closed(
 fn a_pop_up_menu_closed_before_its_answer_arrives_retries_commit_focus(cx: &mut TestAppContext) {
     let (browser, tab) = shown_page(cx);
     browser.host.hold_menus();
-    let shown = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            crate::primitives::pop_up_menu::show_choices(
-                &view.host,
-                &view.emit,
-                &[
-                    crate::primitives::pop_up_menu::PopUpChoice::new("Full", true, Vec::new()),
-                    crate::primitives::pop_up_menu::PopUpChoice::new("Soft", false, Vec::new()),
-                ],
-                window,
-                cx,
-            )
-        })
-        .expect("the window is open");
+    let shown = browser.update(cx, |view, window, cx| {
+        crate::primitives::pop_up_menu::show_choices(
+            &view.host,
+            &view.emit,
+            &[
+                crate::primitives::pop_up_menu::PopUpChoice::new("Full", true, Vec::new()),
+                crate::primitives::pop_up_menu::PopUpChoice::new("Soft", false, Vec::new()),
+            ],
+            window,
+            cx,
+        )
+    });
     assert!(shown, "the mock host shows the pop-up menu natively");
     cx.run_until_parked();
 
@@ -821,13 +803,10 @@ fn activating_a_tab_under_an_open_tab_menu_waits_for_the_menu_to_close(cx: &mut 
 #[gpui::test]
 fn activating_a_tab_under_the_close_prompt_waits_for_the_prompt_to_close(cx: &mut TestAppContext) {
     let (browser, _first, second) = two_shown_pages(cx);
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            view.confirm_close = true;
-            cx.notify();
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, _, cx| {
+        view.confirm_close = true;
+        cx.notify();
+    });
     browser.redraw(cx);
     let asks = activate_from_outside(&browser, cx, &second);
     assert!(

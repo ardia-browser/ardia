@@ -6,10 +6,7 @@ use gpui::TestAppContext;
 use super::support::Browser;
 
 fn send(browser: &Browser, cx: &mut TestAppContext, msg: crate::msg::Msg) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.handle(msg, window, cx))
-        .expect("open");
+    browser.update(cx, |view, window, cx| view.handle(msg, window, cx));
     cx.run_until_parked();
 }
 
@@ -88,12 +85,7 @@ fn collapsing_pinned_rows_keeps_only_the_selected_one(cx: &mut TestAppContext) {
         Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str())
     };
     assert!(browser.bounds(cx, row(&first)).is_some());
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     browser.act(
         cx,
         Action::UpdateProfile {

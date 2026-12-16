@@ -73,10 +73,7 @@ impl Side {
         let mut delivered = 0;
         for _ in 0..for_ms.div_ceil(FRAME.as_millis() as u64) {
             tick(cx, FRAME);
-            delivered += self
-                .handle
-                .update(cx, |_, w, cx| w.simulate_next_frame(cx))
-                .expect("open");
+            delivered += self.update(cx, |_, w, cx| w.simulate_next_frame(cx));
             self.visual(cx).run_until_parked();
         }
         delivered
@@ -176,14 +173,6 @@ impl Side {
             .unwrap_or_default()
     }
 
-    fn profile(&self) -> ProfileId {
-        self.state()
-            .window(self.window.as_str())
-            .expect("window")
-            .profile_id
-            .clone()
-    }
-
     fn work_profile(&self, cx: &mut TestAppContext) -> ProfileId {
         let color = Some(ardia_theme::ProfileColor::Green);
         self.act(
@@ -236,7 +225,7 @@ impl Side {
             assert!(left > 0, "pager never came to rest");
             left -= 1;
             tick(cx, FRAME);
-            self.handle.update(cx, |_, w, _| w.refresh()).expect("open");
+            self.update(cx, |_, w, _| w.refresh());
             self.visual(cx).run_until_parked();
         }
         self.next_frames(cx, 100);

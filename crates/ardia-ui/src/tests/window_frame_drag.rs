@@ -561,10 +561,7 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
     configure(&browser, cx, SettingsPatch::new().set("pageFrame", 8));
     let _ = sharing.taken("window_resizes_native");
     let _ = sharing.taken("window_drags_native");
-    let size = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let size = browser.update(cx, |_, window, _| window.viewport_size());
     for (selector, edge) in RESIZE_EDGES {
         let grip = browser
             .bounds(cx, selector)
@@ -633,10 +630,7 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
             tiling: gpui::Tiling::default(),
         },
     );
-    browser
-        .handle
-        .update(cx, |_, window, _| window.zoom_window())
-        .expect("open");
+    browser.update(cx, |_, window, _| window.zoom_window());
     browser.redraw(cx);
     for (selector, _) in RESIZE_EDGES {
         assert!(
@@ -647,10 +641,7 @@ fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut Tes
 }
 
 fn presses_below_the_band(browser: &Browser, cx: &mut TestAppContext) -> Vec<(i32, i32, u64, u64)> {
-    let size = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let size = browser.update(cx, |_, window, _| window.viewport_size());
     let edge = crate::window::client_frame::EDGE;
     let mut outcomes = Vec::new();
     for y in [edge + 0.5, edge + 2.0, edge + 3.5] {
@@ -900,10 +891,7 @@ fn dragging_the_address_field_of_a_full_screen_window_still_opens_the_bar_on_rel
     let sharing = sharing_on("frame-drag-main-address-full-screen");
     for surface in [AddressSurface::ToolbarField, AddressSurface::SidebarField] {
         let browser = surface.open(cx);
-        browser
-            .handle
-            .update(cx, |_, window, _| window.toggle_fullscreen())
-            .expect("open");
+        browser.update(cx, |_, window, _| window.toggle_fullscreen());
         browser.redraw(cx);
         let from = grab(surface.field(&browser, cx));
         let _ = sharing.taken("window_drags_native");
@@ -1103,19 +1091,16 @@ fn side_panel_slide_preserves_native_width_inside_linux_frame(cx: &mut TestAppCo
         );
         let sample = |cx: &mut TestAppContext| {
             browser.redraw(cx);
-            browser
-                .handle
-                .update(cx, |_, window, _| {
-                    let area = window.native_view_area().expect("rounded client frame");
-                    let scene = window.rendered_scene().flatten_groups();
-                    let page = scene.attached_native_views().next().expect("native page");
-                    let visible = page.bounds.intersect(&page.content_mask.bounds);
-                    let edge = |x| window.pixel_snap(x).scale(scale).0.round();
-                    assert!(visible.left().0 >= edge(area.left()));
-                    assert!(visible.right().0 <= edge(area.right()));
-                    page.layout_size.width.0
-                })
-                .expect("open")
+            browser.update(cx, |_, window, _| {
+                let area = window.native_view_area().expect("rounded client frame");
+                let scene = window.rendered_scene().flatten_groups();
+                let page = scene.attached_native_views().next().expect("native page");
+                let visible = page.bounds.intersect(&page.content_mask.bounds);
+                let edge = |x| window.pixel_snap(x).scale(scale).0.round();
+                assert!(visible.left().0 >= edge(area.left()));
+                assert!(visible.right().0 <= edge(area.right()));
+                page.layout_size.width.0
+            })
         };
         let closed = sample(cx);
         for open in [true, false] {
@@ -1137,9 +1122,6 @@ fn side_panel_slide_preserves_native_width_inside_linux_frame(cx: &mut TestAppCo
                 settled == closed
             });
         }
-        browser
-            .handle
-            .update(cx, |_, window, _| window.remove_window())
-            .expect("open");
+        browser.update(cx, |_, window, _| window.remove_window());
     }
 }

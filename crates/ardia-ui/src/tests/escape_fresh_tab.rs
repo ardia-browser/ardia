@@ -20,13 +20,7 @@ fn open_in(cx: &mut TestAppContext, layout: Layout) -> Browser {
         Layout::Toolbar => "toolbar",
         Layout::AddressInSidebar => "sidebar",
     };
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("addressBar", address_bar),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("addressBar", address_bar));
     browser.redraw(cx);
     let expected = match layout {
         Layout::Toolbar => EffectiveLayout::Sidebar,

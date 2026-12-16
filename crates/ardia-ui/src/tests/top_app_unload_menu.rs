@@ -99,12 +99,9 @@ fn a_loaded_top_app_in_the_background_offers_unload_not_sleep(cx: &mut TestAppCo
 #[gpui::test]
 fn close_tab_and_unload_leave_a_top_app_in_the_same_state(cx: &mut TestAppContext) {
     let (by_key, key_tile, _) = with_tile(cx);
-    by_key
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("closeTab", window, cx)
-        })
-        .expect("run");
+    by_key.update(cx, |view, window, cx| {
+        view.run_command("closeTab", window, cx)
+    });
     cx.run_until_parked();
     let (by_menu, menu_tile, _) = with_tile(cx);
     right_click_tile(&by_menu, cx, &menu_tile);

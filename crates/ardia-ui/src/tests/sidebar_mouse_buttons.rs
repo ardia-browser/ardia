@@ -139,12 +139,9 @@ fn presses_away_from_the_sidebar_or_with_the_setting_off_leave_the_profile_alone
         press(&browser, cx, button);
         assert_eq!(profile_of(&browser), order[1], "{button:?}");
     }
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("mouseButtonsSwitchProfiles", false),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("mouseButtonsSwitchProfiles", false),
     );
     browser.redraw(cx);
     press(&browser, cx, FORWARD);
@@ -197,15 +194,12 @@ fn a_button_bound_to_a_mouse_shortcut_is_left_to_the_shortcut(cx: &mut TestAppCo
             profile: order[1].clone(),
         },
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(
-                "mouseShortcuts",
-                serde_json::json!({ "newTab": ["mouse:5"], "closeTab": ["mouse:4"] }),
-            ),
-            from_sync: false,
-        },
+        SettingsPatch::new().set(
+            "mouseShortcuts",
+            serde_json::json!({ "newTab": ["mouse:5"], "closeTab": ["mouse:4"] }),
+        ),
     );
     browser.redraw(cx);
     for button in [BACK, FORWARD] {
@@ -245,10 +239,7 @@ fn side_buttons_page_a_hovered_floating_sidebar_without_closing_it(cx: &mut Test
     let (browser, order) = three_profiles(cx);
     let page = browser.bounds(cx, "page").expect("the page").center();
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("the browser window");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar").is_none());
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -264,14 +255,11 @@ fn side_buttons_page_a_hovered_floating_sidebar_without_closing_it(cx: &mut Test
             .sidebar_peeking
     };
     assert!(peeking(), "moving to the edge opened the sidebar");
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.peek.snap(1.0);
-            window.refresh();
-            cx.notify();
-        })
-        .expect("the browser window");
+    browser.update(cx, |view, window, cx| {
+        view.peek.snap(1.0);
+        window.refresh();
+        cx.notify();
+    });
     browser.redraw(cx);
     let at = browser
         .bounds(cx, "peek-sidebar")

@@ -602,10 +602,7 @@ fn let_the_room_open(browser: &Browser, cx: &mut TestAppContext) {
         } else {
             std::thread::sleep(frame);
         }
-        browser
-            .handle
-            .update(cx, |_, window, _| window.refresh())
-            .expect("open");
+        browser.update(cx, |_, window, _| window.refresh());
     }
 }
 
@@ -627,12 +624,7 @@ fn the_pinned_end_gap_opens_above_a_trailing_live_folder_where_the_tab_lands(
         },
     );
     let mut live = folder(FolderKind::PullRequests);
-    live.profile_id = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    live.profile_id = browser.profile();
     let data = FolderData {
         items: vec![
             pr("1", Section::Authored, None),

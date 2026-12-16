@@ -61,10 +61,7 @@ fn a_handoff_card_keeps_its_buttons_inside_a_narrow_pane(cx: &mut TestAppContext
         VisualTestContext::from_window(browser.handle.into(), cx)
             .simulate_resize(size(px(width), px(600.0)));
         browser.redraw(cx);
-        let window = browser
-            .handle
-            .update(cx, |_, window, _| window.viewport_size())
-            .expect("the window is open");
+        let window = browser.update(cx, |_, window, _| window.viewport_size());
         let card = browser.bounds(cx, "handoff-card").expect("the card shows");
         assert!(card.left() >= px(0.0), "the card starts inside the pane");
         assert!(
@@ -107,10 +104,7 @@ fn take_over_asks_the_app_and_a_collapsed_card_keeps_done_and_cancel(cx: &mut Te
     );
     browser.host.set_page_overlay(tab.clone(), card("h1"));
     browser.redraw(cx);
-    let focused = browser
-        .handle
-        .update(cx, |view, window, cx| view.natives.focus(&tab, window, cx))
-        .expect("the window is open");
+    let focused = browser.update(cx, |view, window, cx| view.natives.focus(&tab, window, cx));
     assert!(focused, "the page takes focus");
     let take_over = browser.bounds(cx, "handoff-take-over").expect("take over");
     let cancel = browser.bounds(cx, "handoff-cancel").expect("cancel");
@@ -350,10 +344,7 @@ fn the_pane_beside_the_active_one_shows_its_own_agent_marks(cx: &mut TestAppCont
         card.left() >= edge.left() && card.right() <= edge.right(),
         "the card sits in its own pane: {card:?} in {edge:?}"
     );
-    let window = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("the window is open");
+    let window = browser.update(cx, |_, window, _| window.viewport_size());
     assert!(
         edge.left() > window.width * 0.33,
         "the right pane's edge is drawn on the right: {edge:?}"

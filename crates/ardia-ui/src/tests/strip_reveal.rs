@@ -187,14 +187,11 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
             layout: TabLayout::Top,
         },
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("autoHideTabs", true)
-                .set("pageFrameZeroWhenTabsHidden", true),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("autoHideTabs", true)
+            .set("pageFrameZeroWhenTabsHidden", true),
     );
     land_the_hidden_strip(&browser, cx);
     assert!(browser.bounds(cx, "strip-peek-edge").is_some());
@@ -292,15 +289,12 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
         "with the strip closed the page takes the click there"
     );
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("autoHideTabs", false)
-                .set("tabLayout", TabLayout::Sidebar)
-                .set("sidebarSide", SidebarSide::Right),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("autoHideTabs", false)
+            .set("tabLayout", TabLayout::Sidebar)
+            .set("sidebarSide", SidebarSide::Right),
     );
     let state = browser.state();
     assert_eq!(
@@ -315,10 +309,7 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
 }
 
 fn land_the_hidden_strip(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("the window is open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
 }
 
@@ -334,13 +325,7 @@ fn auto_hidden_top_strip_with_open_peek(cx: &mut TestAppContext) -> Browser {
             layout: TabLayout::Top,
         },
     );
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("autoHideTabs", true),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("autoHideTabs", true));
     land_the_hidden_strip(&browser, cx);
     VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
         point(px(200.0), px(2.0)),
@@ -424,20 +409,11 @@ fn showing_tabs_from_a_peeked_strip_lands_the_strip_at_once_instead_of_popping_t
     use ardia_state::settings::SettingsPatch;
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("autoHideTabs", false),
-            from_sync: false,
-        },
-    );
-    let (dock, running) = browser
-        .handle
-        .update(cx, |view, _, _| {
-            let now = crate::sidebar::motion_clock::now();
-            (view.dock.value(now), view.dock.running(now))
-        })
-        .expect("the window is open");
+    browser.patch(cx, SettingsPatch::new().set("autoHideTabs", false));
+    let (dock, running) = browser.update(cx, |view, _, _| {
+        let now = crate::sidebar::motion_clock::now();
+        (view.dock.value(now), view.dock.running(now))
+    });
     assert_eq!((dock, running), (1.0, false));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "strip-peek").is_none());
@@ -459,13 +435,7 @@ fn reduce_motion_shows_the_peeked_strip_in_place_without_sliding(cx: &mut TestAp
             layout: TabLayout::Top,
         },
     );
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("autoHideTabs", true),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("autoHideTabs", true));
     land_the_hidden_strip(&browser, cx);
     VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
         point(px(200.0), px(2.0)),
@@ -512,10 +482,7 @@ fn leaving_the_top_edge_into_the_margin_beside_the_strip_starts_closing_it(
     use gpui::{Modifiers, VisualTestContext, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
-    let width = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size().width)
-        .expect("open");
+    let width = browser.update(cx, |_, window, _| window.viewport_size().width);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(point(width - px(2.0), px(2.0)), None, Modifiers::none());
     visual.simulate_mouse_move(
@@ -701,10 +668,7 @@ fn a_drag_out_of_the_window_past_the_top_right_edge_starts_closing_the_strip(
     use gpui::{AppContext as _, InputEvent as _, Modifiers, MouseButton, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
-    let width = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size().width)
-        .expect("open");
+    let width = browser.update(cx, |_, window, _| window.viewport_size().width);
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             gpui::MouseMoveEvent {

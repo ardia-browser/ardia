@@ -5,16 +5,13 @@ use super::support::Browser;
 use crate::msg::{MenuTarget, Msg};
 
 fn open_menu(browser: &Browser, cx: &mut TestAppContext, target: MenuTarget) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((target.clone(), point(px(60.), px(80.))))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((target.clone(), point(px(60.), px(80.))))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "context-menu").is_some(),

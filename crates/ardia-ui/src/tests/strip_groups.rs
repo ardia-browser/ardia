@@ -918,12 +918,9 @@ fn a_reorder_that_also_changes_widths_moves_each_chip_one_way(cx: &mut TestAppCo
 
 fn rename_from_menu(browser: &Browser, cx: &mut TestAppContext, group: &GroupId) {
     let target = Some(crate::msg::RenameTarget::Group(group.clone()));
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::Rename(target), window, cx)
-        })
-        .expect("rename");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::Rename(target), window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -965,10 +962,7 @@ fn renaming_a_group_in_the_top_strip_opens_the_rename_group_sheet(cx: &mut TestA
         browser.state().group(trip.as_str()).unwrap().name,
         "Holiday"
     );
-    let inline = browser
-        .handle
-        .update(cx, |view, _, _| view.ui.rename.is_some())
-        .expect("ui");
+    let inline = browser.update(cx, |view, _, _| view.ui.rename.is_some());
     assert!(!inline, "no inline field in the strip");
 }
 
@@ -990,10 +984,7 @@ fn the_sidebar_still_renames_a_group_inline(cx: &mut TestAppContext) {
     let trip = group(&browser, cx, &[&a], "Trip");
     rename_from_menu(&browser, cx, &trip);
     assert!(prompts(&browser).is_empty());
-    let inline = browser
-        .handle
-        .update(cx, |view, _, _| view.ui.rename.clone())
-        .expect("ui");
+    let inline = browser.update(cx, |view, _, _| view.ui.rename.clone());
     assert_eq!(inline, Some(crate::msg::RenameTarget::Group(trip)));
 }
 

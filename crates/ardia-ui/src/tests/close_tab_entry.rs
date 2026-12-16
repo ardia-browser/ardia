@@ -50,12 +50,9 @@ fn taken(sharing: &Sharing, field: &str) -> u64 {
 fn closing_the_last_tab_counts_the_menu_and_the_keyboard_apart(cx: &mut TestAppContext) {
     let sharing = sharing_on("close-tab-entry");
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("newTabOpens", "commandBar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("newTabOpens", "commandBar"),
     );
     let tab = browser.active();
     assert!(

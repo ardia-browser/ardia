@@ -104,12 +104,9 @@ pub(super) fn drag(
 }
 
 fn holds_keys(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |view, window, _| {
-            view.capture.focus().is_focused(window)
-        })
-        .expect("the window is open")
+    browser.update(cx, |view, window, _| {
+        view.capture.focus().is_focused(window)
+    })
 }
 
 #[gpui::test]

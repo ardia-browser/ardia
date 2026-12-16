@@ -247,13 +247,10 @@ fn the_selected_strip_tab_wears_its_container_on_its_own_surface(cx: &mut TestAp
         Box::leak(format!("{prefix}:{id}").into_boxed_str())
     };
     for style in ["tint", "glossy", "lines"] {
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new()
-                    .set("containerIndicator", serde_json::json!(style)),
-                from_sync: false,
-            },
+            ardia_state::settings::SettingsPatch::new()
+                .set("containerIndicator", serde_json::json!(style)),
         );
         browser.redraw(cx);
         assert!(
@@ -325,19 +322,16 @@ fn container_swatches_sit_beside_aligned_names_and_keep_their_colour_when_checke
         Some(MenuEntry::Submenu(sub)) => assert_eq!(sub.icon, Some(Icon::Layers)),
         other => panic!("Move to Container: {other:?}"),
     }
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((
-                    MenuTarget::Tab(tab.clone()),
-                    gpui::point(gpui::px(60.), gpui::px(80.)),
-                ))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((
+                MenuTarget::Tab(tab.clone()),
+                gpui::point(gpui::px(60.), gpui::px(80.)),
+            ))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     browser.click(cx, "menu-moveToContainer");
     browser.redraw(cx);

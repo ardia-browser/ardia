@@ -33,20 +33,14 @@ fn hover(v: &mut VisualTestContext, at: Point<Pixels>) {
 }
 
 fn repaint(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.refresh())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.refresh());
     cx.run_until_parked();
 }
 
 fn fill_on(browser: &Browser, cx: &mut TestAppContext, row: Bounds<Pixels>) -> Option<Hsla> {
-    let (quads, scale) = browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("the window is open");
+    let (quads, scale) = browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    });
     quads
         .iter()
         .filter(|quad| {

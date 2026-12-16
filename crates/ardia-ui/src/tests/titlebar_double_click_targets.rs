@@ -202,10 +202,7 @@ fn top_bar_area(browser: &Browser, cx: &mut TestAppContext, layout: &Layout) -> 
         .iter()
         .map(|selector| bar(browser, cx, layout, selector).bottom())
         .fold(px(0.0), |lowest, bottom| lowest.max(bottom));
-    let width = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size().width)
-        .expect("the window is open");
+    let width = browser.update(cx, |_, window, _| window.viewport_size().width);
     Bounds::new(point(px(0.0), px(0.0)), size(width, bottom))
 }
 
@@ -214,18 +211,12 @@ fn pressable_inside(
     cx: &mut TestAppContext,
     area: Bounds<Pixels>,
 ) -> Vec<Target> {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
     browser.redraw(cx);
     browser.redraw(cx);
-    let (tree, scale) = browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.a11y_tree_for_tests(), window.scale_factor())
-        })
-        .expect("the window is open");
+    let (tree, scale) = browser.update(cx, |_, window, _| {
+        (window.a11y_tree_for_tests(), window.scale_factor())
+    });
     let tree = tree.expect("an accessibility tree once assistive technology is active");
     tree.nodes
         .iter()

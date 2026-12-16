@@ -22,12 +22,10 @@ fn drawn(mark: u64) -> Option<PageFrame> {
 
 fn view_id(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> NativeViewId {
     browser
-        .handle
         .update(cx, |view, window, cx| {
             let me = window.window_handle().window_id();
             view.natives.view_of(tab, me, cx).map(|view| view.id())
         })
-        .expect("open")
         .expect("the tab's page is attached")
 }
 
@@ -47,12 +45,9 @@ fn painted(browser: &Browser, cx: &mut TestAppContext) -> Vec<(NativeViewId, f32
 fn two_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", true),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", true),
     );
     let first = browser.new_tab(cx, "https://first.example/a");
     let second = browser.new_tab(cx, "https://second.example/b");
@@ -268,12 +263,9 @@ fn the_selected_tab_highlight_moves_at_once_by_default(cx: &mut TestAppContext) 
 
     assert!(!ardia_state::settings::Settings::default().sliding_tab_highlight);
     let (browser, _, second) = two_pages(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", false),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", false),
     );
     let profile = browser
         .state()
@@ -647,10 +639,7 @@ fn sync_store_applies_external_tab_switch_before_the_window_draws(cx: &mut TestA
             tab: second.clone(),
         })
         .expect("activated");
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.sync_store(window, cx))
-        .expect("open");
+    browser.update(cx, |view, window, cx| view.sync_store(window, cx));
     assert_eq!(
         cx.take_woken_native_views(browser.handle.into()),
         vec![(second_view, first_view)],
@@ -841,10 +830,7 @@ fn sync_store_leaves_a_progress_tick_to_its_scoped_store_batch(cx: &mut TestAppC
     browser.act(cx, Action::ActivateTab { tab: first.clone() });
     browser.redraw(cx);
     let applied = |browser: &Browser, cx: &mut TestAppContext| {
-        browser
-            .handle
-            .update(cx, |view, _, _| std::sync::Arc::clone(&view.state))
-            .expect("open")
+        browser.update(cx, |view, _, _| std::sync::Arc::clone(&view.state))
     };
     let before = applied(&browser, cx);
 
@@ -859,10 +845,7 @@ fn sync_store_leaves_a_progress_tick_to_its_scoped_store_batch(cx: &mut TestAppC
             },
         })
         .expect("updated");
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.sync_store(window, cx))
-        .expect("open");
+    browser.update(cx, |view, window, cx| view.sync_store(window, cx));
     assert!(
         std::sync::Arc::ptr_eq(&before, &applied(&browser, cx)),
         "a change that shows no other page waits for its own batch, keeping its topics and quiet flag"
@@ -964,12 +947,7 @@ fn switch_from_a_profile_with_no_page_onto_a_cold_page(
         .host
         .set_native_views(live.clone(), Some(handle_of(0x4100_0400)), None);
     browser.redraw(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     browser.act(
         cx,
         Action::CreateProfile {

@@ -922,12 +922,9 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         )),
         None,
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("hideToolbarWhileScrolling", true),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("hideToolbarWhileScrolling", true),
     );
     browser.host.scroll_toolbar_down(&loaded_trailing);
     browser.redraw(cx);
@@ -955,14 +952,11 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "collapsed auto-hide AX count");
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("hideToolbarWhileScrolling", false)
-                .set("tabLayout", "top"),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("hideToolbarWhileScrolling", false)
+            .set("tabLayout", "top"),
     );
     if !browser.state().sidebar_shown(browser.window.as_str()) {
         browser.act(
@@ -980,15 +974,12 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "top strip AX count");
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("minimalismMode", false),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("minimalismMode", false),
     );
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
@@ -1012,13 +1003,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     {
         let _look = wear(serde_json::json!({"layout": {"hide": ["addressField"]}}));
         for side in ["left", "right"] {
-            browser.act(
-                cx,
-                Action::UpdateSettings {
-                    patch: SettingsPatch::new().set("sidebarSide", side),
-                    from_sync: false,
-                },
-            );
+            browser.patch(cx, SettingsPatch::new().set("sidebarSide", side));
             let (selectors, ax_count) = cues(cx);
             assert_eq!(
                 selectors.len(),
@@ -1049,24 +1034,15 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
                 }
             }
         }
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("sidebarSide", "left"),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("sidebarSide", "left"));
     }
 
     {
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("addressBar", "toolbar")
-                    .set("minimalismMode", false),
-                from_sync: false,
-            },
+            SettingsPatch::new()
+                .set("addressBar", "toolbar")
+                .set("minimalismMode", false),
         );
         let _look = wear(serde_json::json!({"layout": {"hide": ["profile"]}}));
         let (selectors, ax_count) = cues(cx);
@@ -1076,22 +1052,10 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             "docked sidebar with profile hidden by theme must fall back to toolbar cue"
         );
         assert_eq!(ax_count, 1, "hidden profile fallback AX count");
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("addressBar", "sidebar"),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
     }
 
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("minimalismMode", true),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("minimalismMode", true));
     let (selectors, ax_count) = cues(cx);
     assert_eq!(selectors.len(), 1, "arc minimalism: {selectors:?}");
     assert!(
@@ -1100,13 +1064,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "arc minimalism AX count");
 
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("minimalismMode", false),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("minimalismMode", false));
     browser.act(
         cx,
         Action::ToggleSidebar {
@@ -1127,17 +1085,8 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
 
     for side in ["left", "right"] {
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("sidebarSide", side),
-                from_sync: false,
-            },
-        );
-        browser
-            .handle
-            .update(cx, |view, _, _| view.dock.snap(0.75))
-            .expect("open");
+        browser.patch(cx, SettingsPatch::new().set("sidebarSide", side));
+        browser.update(cx, |view, _, _| view.dock.snap(0.75));
         let (selectors, ax_count) = cues(cx);
         assert_eq!(
             selectors,
@@ -1145,10 +1094,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             "intermediate {side} Arc dock slide must keep floating incognito cue on screen while sidebar edge is offscreen"
         );
         assert_eq!(ax_count, 1, "intermediate {side} Arc dock slide AX count");
-        browser
-            .handle
-            .update(cx, |view, _, _| view.dock.snap(1.0))
-            .expect("open");
+        browser.update(cx, |view, _, _| view.dock.snap(1.0));
         let (selectors, ax_count) = cues(cx);
         assert_eq!(
             selectors,
@@ -1156,26 +1102,14 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             "fully docked {side} Arc sidebar hands incognito cue to sidebar address field"
         );
         assert_eq!(ax_count, 1, "full {side} Arc dock AX count");
-        browser
-            .handle
-            .update(cx, |view, _, _| view.dock.snap(0.0))
-            .expect("open");
+        browser.update(cx, |view, _, _| view.dock.snap(0.0));
     }
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("sidebarSide", "left"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("sidebarSide", "left"));
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(0.75);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(0.75);
+    });
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -1183,10 +1117,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "intermediate left Arc peek must keep floating incognito cue on screen while sidebar edge is offscreen"
     );
     assert_eq!(ax_count, 1, "intermediate left Arc peek AX count");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(1.0));
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -1201,21 +1132,12 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         f32::from(peek_badge.left()) >= 0.0,
         "handed-off arc-address-incognito {peek_badge:?} must be fully on screen"
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
-            view.peek.snap(0.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
+        view.peek.snap(0.0);
+    });
 
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("bookmarksBar", "always"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "always"));
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -1223,13 +1145,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "hidden arc sidebar with bookmarks bar must still show incognito cue"
     );
     assert_eq!(ax_count, 1, "hidden arc sidebar + bookmarks bar AX count");
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("bookmarksBar", "never"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "never"));
 
     let custom_tab = browser.new_tab(cx, "https://one.example/");
     browser.act(
@@ -1268,12 +1184,7 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
     use gpui::accesskit::Role;
 
     let browser = Browser::open(cx);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     browser.act(
         cx,
         Action::RecordVisit {
@@ -1355,16 +1266,13 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
 #[gpui::test]
 fn reload_stays_in_a_180pt_sidebar_with_the_sidebar_button_hidden(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("sidebarWidth", 180)
-                .set("showSidebarButton", false),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("sidebarWidth", 180)
+            .set("showSidebarButton", false),
     );
     assert!(browser.bounds(cx, "arc-sidebar-toggle").is_none());
     for selector in ["arc-back", "arc-forward", "arc-reload"] {
@@ -1378,15 +1286,12 @@ fn reload_stays_in_a_180pt_sidebar_with_the_sidebar_button_hidden(cx: &mut TestA
 #[gpui::test]
 fn the_sidebar_button_keeps_a_full_plate_clear_of_back_at_190pt(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("sidebarWidth", 190),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("sidebarWidth", 190),
     );
     let toggle = browser
         .bounds(cx, "arc-sidebar-toggle")
@@ -1428,19 +1333,16 @@ fn the_incognito_icon_stays_in_a_160pt_sidebar_when_a_theme_hides_the_address_fi
     let _look = LookGuard;
 
     let browser = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("minimalismMode", false)
-                .set(
-                    "sidebarWidth",
-                    f64::from(ardia_theme::layout::SIDEBAR_MIN_WIDTH),
-                ),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("minimalismMode", false)
+            .set(
+                "sidebarWidth",
+                f64::from(ardia_theme::layout::SIDEBAR_MIN_WIDTH),
+            ),
     );
     browser.redraw(cx);
     let toggle = browser
@@ -1533,16 +1435,13 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
 
     for width in [min_w, default_w, 240.0] {
         for show_toggle in [true, false] {
-            browser.act(
+            browser.patch(
                 cx,
-                Action::UpdateSettings {
-                    patch: SettingsPatch::new()
-                        .set("tabLayout", "sidebar")
-                        .set("addressBar", "sidebar")
-                        .set("sidebarWidth", f64::from(width))
-                        .set("showSidebarButton", show_toggle),
-                    from_sync: false,
-                },
+                SettingsPatch::new()
+                    .set("tabLayout", "sidebar")
+                    .set("addressBar", "sidebar")
+                    .set("sidebarWidth", f64::from(width))
+                    .set("showSidebarButton", show_toggle),
             );
             browser.redraw(cx);
             let case = format!("docked {width}pt toggle={show_toggle}");
@@ -1564,25 +1463,19 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
         }
     }
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("sidebarWidth", f64::from(min_w))
-                .set("showSidebarButton", true)
-                .set("sidebarVisible", false),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("sidebarWidth", f64::from(min_w))
+            .set("showSidebarButton", true)
+            .set("sidebarVisible", false),
     );
-    browser
-        .handle
-        .update(cx, |view, _, _| {
-            view.dock.snap(0.0);
-            view.peek.snap(1.0);
-        })
-        .expect("window is open");
+    browser.update(cx, |view, _, _| {
+        view.dock.snap(0.0);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     let _ = assert_header_clear(&browser, cx, "peek-sidebar", "floating 160pt");
     let before = count_reloads(&browser, &tab);
@@ -1593,23 +1486,17 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
         "floating 160pt: clicking arc-reload dispatches reload"
     );
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("sidebarVisible", true)
-                .set("sidebarWidth", f64::from(min_w))
-                .set("showSidebarButton", true),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("sidebarVisible", true)
+            .set("sidebarWidth", f64::from(min_w))
+            .set("showSidebarButton", true),
     );
-    browser
-        .handle
-        .update(cx, |view, _, _| {
-            view.dock.snap(1.0);
-            view.peek.snap(0.0);
-        })
-        .expect("window is open");
+    browser.update(cx, |view, _, _| {
+        view.dock.snap(1.0);
+        view.peek.snap(0.0);
+    });
 
     draw_as(Some(Platform::Windows));
     browser.redraw(cx);
@@ -1617,13 +1504,7 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
 
     draw_as(Some(Platform::Linux));
     for style in ["hidden", "native", "trafficLights"] {
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("windowButtons", style),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("windowButtons", style));
         browser.redraw(cx);
         let case = format!("linux 160pt windowButtons={style}");
         let _ = assert_header_clear(&browser, cx, "sidebar", &case);

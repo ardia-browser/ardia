@@ -1184,15 +1184,12 @@ fn dismissing_the_centered_bar_clears_the_previous_dropdown(cx: &mut TestAppCont
 
     browser.keys(cx, "cmd-l");
     assert!(roll(&browser, cx, SETTLE).last().unwrap().painted.is_some());
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("newTab", window, cx);
-            assert_eq!(view.panel.variant, Variant::Floating);
-            view.run_command("closeTab", window, cx);
-            assert!(!view.panel.is_open());
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.run_command("newTab", window, cx);
+        assert_eq!(view.panel.variant, Variant::Floating);
+        view.run_command("closeTab", window, cx);
+        assert!(!view.panel.is_open());
+    });
     let closed = roll(&browser, cx, 8);
     motion_clock::run_freely();
     assert!(closed.iter().all(|frame| frame.painted.is_none()));

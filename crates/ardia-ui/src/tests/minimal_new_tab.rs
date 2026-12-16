@@ -26,13 +26,7 @@ fn browser(cx: &mut TestAppContext, layout: Layout, minimal: bool) -> Browser {
             },
         );
     }
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("minimalismMode", minimal),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("minimalismMode", minimal));
     browser.redraw(cx);
     browser
 }
@@ -166,13 +160,7 @@ fn an_extensions_new_tab_page_leaves_the_page_free_until_the_bar_is_clicked(
 #[gpui::test]
 fn the_sidebar_address_hides_an_extensions_new_tab_page(cx: &mut TestAppContext) {
     let browser = browser(cx, Layout::Vertical, false);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
     browser
         .host
         .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
@@ -292,18 +280,15 @@ fn retyping_the_override_address_hands_the_keyboard_to_the_page(cx: &mut TestApp
         None,
         "retyping the override address makes it an ordinary page"
     );
-    let (panel_open, root_focused, page_focused) = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            (
-                view.panel.is_open(),
-                view.focus.is_focused(window),
-                view.natives
-                    .focus_handle(&opened, cx)
-                    .is_some_and(|handle| handle.is_focused(window)),
-            )
-        })
-        .expect("the window is open");
+    let (panel_open, root_focused, page_focused) = browser.update(cx, |view, window, cx| {
+        (
+            view.panel.is_open(),
+            view.focus.is_focused(window),
+            view.natives
+                .focus_handle(&opened, cx)
+                .is_some_and(|handle| handle.is_focused(window)),
+        )
+    });
     assert!(
         !panel_open && !root_focused && page_focused,
         "retyping the override address hands the keyboard to the page (root={root_focused} page={page_focused})"
@@ -441,26 +426,20 @@ fn clicking_into_an_extensions_new_tab_split_pane_keeps_the_keyboard_there(
         .set_native_views(home.clone(), Some(view_at(0x4100_7700)), None);
     browser.redraw(cx);
     assert_eq!(browser.active(), article);
-    let clicked = browser
-        .handle
-        .update(cx, |view, window, cx| view.natives.focus(&home, window, cx))
-        .expect("the window is open");
+    let clicked = browser.update(cx, |view, window, cx| view.natives.focus(&home, window, cx));
     assert!(clicked, "the click focuses the extension page's view");
     cx.run_until_parked();
     browser.redraw(cx);
     settle_page_focus(&browser, cx);
-    let (page_focused, root_focused, waiting) = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            (
-                view.natives
-                    .focus_handle(&home, cx)
-                    .is_some_and(|handle| handle.is_focused(window)),
-                view.focus.is_focused(window),
-                view.waits_for_page_focus(),
-            )
-        })
-        .expect("the window is open");
+    let (page_focused, root_focused, waiting) = browser.update(cx, |view, window, cx| {
+        (
+            view.natives
+                .focus_handle(&home, cx)
+                .is_some_and(|handle| handle.is_focused(window)),
+            view.focus.is_focused(window),
+            view.waits_for_page_focus(),
+        )
+    });
     assert_eq!(browser.active(), home, "the clicked pane becomes active");
     assert!(
         page_focused && !root_focused && !waiting,
@@ -480,10 +459,7 @@ fn clicking_into_an_extensions_new_tab_split_pane_keeps_the_keyboard_there(
         );
         browser.redraw(cx);
     }
-    let parked = browser
-        .handle
-        .update(cx, |view, window, _cx| view.focus.is_focused(window))
-        .expect("the window is open");
+    let parked = browser.update(cx, |view, window, _cx| view.focus.is_focused(window));
     assert!(
         parked,
         "Back to the extension page after leaving it parks the keyboard again"
@@ -511,25 +487,19 @@ fn closing_an_article_restores_typing_on_an_extensions_new_tab_page(cx: &mut Tes
         .host
         .set_native_views(article.clone(), Some(view_at(0x4100_7200)), None);
     browser.redraw(cx);
-    let article_focused = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.natives.focus(&article, window, cx)
-        })
-        .expect("the window is open");
+    let article_focused = browser.update(cx, |view, window, cx| {
+        view.natives.focus(&article, window, cx)
+    });
     assert!(article_focused, "the article holds the keyboard before ⌘W");
     browser.keys(cx, "cmd-w");
     assert_eq!(browser.active(), new_tab);
-    let (root_focused, native_focused, waiting) = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            (
-                view.focus.is_focused(window),
-                view.natives.holds_focus(window, cx),
-                view.waits_for_page_focus(),
-            )
-        })
-        .expect("the window is open");
+    let (root_focused, native_focused, waiting) = browser.update(cx, |view, window, cx| {
+        (
+            view.focus.is_focused(window),
+            view.natives.holds_focus(window, cx),
+            view.waits_for_page_focus(),
+        )
+    });
     assert!(
         root_focused && !waiting,
         "closing the article returns the keyboard to Ardia (native={native_focused})"
@@ -556,14 +526,11 @@ fn back_and_forward_between_an_article_and_an_extensions_new_tab_page_keep_the_k
         .host
         .set_native_views(tab.clone(), Some(view_at(0x4100_7300)), None);
     browser.redraw(cx);
-    let article_focused = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            let focused = view.natives.focus(&tab, window, cx);
-            view.pane_focused(tab.clone(), window, cx);
-            focused
-        })
-        .expect("the window is open");
+    let article_focused = browser.update(cx, |view, window, cx| {
+        let focused = view.natives.focus(&tab, window, cx);
+        view.pane_focused(tab.clone(), window, cx);
+        focused
+    });
     assert!(article_focused, "the article starts with the keyboard");
     browser.act(
         cx,
@@ -576,12 +543,9 @@ fn back_and_forward_between_an_article_and_an_extensions_new_tab_page_keep_the_k
         },
     );
     browser.redraw(cx);
-    let parked = browser
-        .handle
-        .update(cx, |view, window, _cx| {
-            view.focus.is_focused(window) && !view.waits_for_page_focus()
-        })
-        .expect("the window is open");
+    let parked = browser.update(cx, |view, window, _cx| {
+        view.focus.is_focused(window) && !view.waits_for_page_focus()
+    });
     assert!(parked, "Back parks the keyboard on Ardia");
     browser.typed(cx, "h");
     assert_eq!(
@@ -601,14 +565,11 @@ fn back_and_forward_between_an_article_and_an_extensions_new_tab_page_keep_the_k
         },
     );
     browser.redraw(cx);
-    let page_focused = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.natives
-                .focus_handle(&tab, cx)
-                .is_some_and(|handle| handle.is_focused(window))
-        })
-        .expect("the window is open");
+    let page_focused = browser.update(cx, |view, window, cx| {
+        view.natives
+            .focus_handle(&tab, cx)
+            .is_some_and(|handle| handle.is_focused(window))
+    });
     assert!(
         page_focused,
         "leaving the extension page returns the keyboard to the article"
@@ -661,18 +622,15 @@ fn a_pending_page_focus_cannot_steal_the_keyboard_back_from_an_extensions_new_ta
         .expect("the window is open");
         cx.run_until_parked();
     }
-    let (parked, waiting, page_focused) = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            (
-                view.focus.is_focused(window),
-                view.waits_for_page_focus(),
-                view.natives
-                    .focus_handle(&tab, cx)
-                    .is_some_and(|handle| handle.is_focused(window)),
-            )
-        })
-        .expect("the window is open");
+    let (parked, waiting, page_focused) = browser.update(cx, |view, window, cx| {
+        (
+            view.focus.is_focused(window),
+            view.waits_for_page_focus(),
+            view.natives
+                .focus_handle(&tab, cx)
+                .is_some_and(|handle| handle.is_focused(window)),
+        )
+    });
     assert!(
         parked && !waiting && !page_focused,
         "the extension page keeps the keyboard after its view arrives (waiting={waiting} page={page_focused})"
@@ -708,10 +666,7 @@ fn function_keys_and_an_open_peek_do_not_type_into_the_omnibar(cx: &mut TestAppC
         },
     );
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     browser.typed(cx, "h");
     assert!(
         !browser.view(cx, |view| view.panel.is_open()),

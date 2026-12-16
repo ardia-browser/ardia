@@ -534,14 +534,11 @@ fn a_letter_top_app_names_its_pinned_site_while_its_tab_signs_in_elsewhere(
     let browser = Browser::open(cx);
     let tile = browser.new_tab(cx, "https://www.notion.so/");
     pin_tile(&browser, cx, &tile);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("minimalismMode", true)
-                .set("minimalismPinnedIcons", "letters"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("minimalismMode", true)
+            .set("minimalismPinnedIcons", "letters"),
     );
     browser.act(
         cx,

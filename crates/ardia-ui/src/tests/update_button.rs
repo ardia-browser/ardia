@@ -54,10 +54,7 @@ fn tabs_hidden(browser: &Browser) -> bool {
 }
 
 fn window_size(browser: &Browser, cx: &mut TestAppContext) -> gpui::Size<Pixels> {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open")
+    browser.update(cx, |_, window, _| window.viewport_size())
 }
 
 fn inside(button: Bounds<Pixels>, size: gpui::Size<Pixels>) -> bool {
@@ -79,12 +76,9 @@ fn overlaps_scaled(a: Bounds<gpui::ScaledPixels>, b: Bounds<gpui::ScaledPixels>)
 }
 
 fn edge_hover(browser: &Browser, cx: &mut TestAppContext, over: bool) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(over), window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(over), window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -128,10 +122,7 @@ fn chrome_hidden(browser: &Browser, cx: &mut TestAppContext) -> bool {
 }
 
 fn check(browser: &Browser, cx: &mut TestAppContext, label: &str) {
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(view.dock.target()))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(view.dock.target()));
     browser.redraw(cx);
     browser.settle_rows(cx);
     let at_rest = browser.bounds(cx, "update-button");

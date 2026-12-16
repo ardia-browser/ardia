@@ -36,34 +36,28 @@ fn listen(cx: &mut TestAppContext) -> Fired {
 }
 
 fn listed_actions(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            let mut ids = Vec::new();
-            for index in 0..16 {
-                view.panel.select(index, cx);
-                if let Some(Suggestion::Action { id, .. }) = view.panel.chosen()
-                    && !ids.contains(id)
-                {
-                    ids.push(id.clone());
-                }
+    browser.update(cx, |view, _, cx| {
+        let mut ids = Vec::new();
+        for index in 0..16 {
+            view.panel.select(index, cx);
+            if let Some(Suggestion::Action { id, .. }) = view.panel.chosen()
+                && !ids.contains(id)
+            {
+                ids.push(id.clone());
             }
-            ids
-        })
-        .expect("the window is open")
+        }
+        ids
+    })
 }
 
 fn select_action(browser: &Browser, cx: &mut TestAppContext, wanted: &str) {
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            let found = (0..16).find(|index| {
-                view.panel.select(*index, cx);
-                matches!(view.panel.chosen(), Some(Suggestion::Action { id, .. }) if id == wanted)
-            });
-            assert!(found.is_some(), "{wanted} is a row in the command bar");
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, _, cx| {
+        let found = (0..16).find(|index| {
+            view.panel.select(*index, cx);
+            matches!(view.panel.chosen(), Some(Suggestion::Action { id, .. }) if id == wanted)
+        });
+        assert!(found.is_some(), "{wanted} is a row in the command bar");
+    });
 }
 
 #[gpui::test]

@@ -19,13 +19,7 @@ fn open(cx: &mut TestAppContext, settings: SettingsPatch) -> Browser {
     VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
     VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: settings.set("glassTintAmount", 0.5),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, settings.set("glassTintAmount", 0.5));
     browser.redraw(cx);
     browser
 }
@@ -101,18 +95,12 @@ fn pinned_tiles_on_the_hover_sidebar_are_the_same_native_glass_as_when_docked(
     assert_eq!(docked.frost, 0, "{docked:?}");
 
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     let peek = tiles(&browser, cx, "peek-sidebar");
     assert_eq!(

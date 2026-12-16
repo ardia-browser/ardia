@@ -99,12 +99,9 @@ fn list_perf_favicon(cx: &mut TestAppContext) {
         });
     }
     let start = Instant::now();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.on_store(ardia_state::Topics::ALL, window, cx);
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.on_store(ardia_state::Topics::ALL, window, cx);
+    });
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -207,19 +204,16 @@ fn tab_menu_case(cx: &mut TestAppContext, tabs: usize) -> Duration {
         browser.new_tab(cx, &format!("https://site{i}.example/"));
     }
     let tab = browser.active();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::Menu(Some((
-                    crate::msg::MenuTarget::Tab(tab),
-                    gpui::point(gpui::px(400.), gpui::px(60.)),
-                ))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Menu(Some((
+                crate::msg::MenuTarget::Tab(tab),
+                gpui::point(gpui::px(400.), gpui::px(60.)),
+            ))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     frame_cost(cx, browser.handle.into())
 }
@@ -543,12 +537,9 @@ fn cold_omnibox(cx: &mut TestAppContext) -> Browser {
         profile: profile(&browser),
         entries,
     });
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.on_store(ardia_state::Topics::HISTORY, window, cx);
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.on_store(ardia_state::Topics::HISTORY, window, cx);
+    });
     press_without_workers(&browser, cx, "cmd-t");
     cx.update_window(browser.handle.into(), |_, w, cx| w.draw(cx).clear(cx))
         .unwrap();
@@ -642,12 +633,9 @@ fn list_perf_tab_strip(cx: &mut TestAppContext) {
                     tabs: vec![ids[2].clone()],
                     last_closes_window: false,
                 });
-                browser
-                    .handle
-                    .update(cx, |view, w, cx| {
-                        view.on_store(ardia_state::Topics::ALL, w, cx)
-                    })
-                    .unwrap();
+                browser.update(cx, |view, w, cx| {
+                    view.on_store(ardia_state::Topics::ALL, w, cx)
+                });
             }
             let prior = scroll.offset().x;
             let elapsed = cx

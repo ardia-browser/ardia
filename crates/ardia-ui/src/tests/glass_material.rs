@@ -41,21 +41,12 @@ fn open_the_site_panel(cx: &mut TestAppContext, composites: bool) -> (Frame, Vec
     browser.new_tab(cx, "https://news.example/story");
     VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(composites);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("glassTintAmount", 0.5),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     browser.redraw(cx);
     let before = capture(&browser, cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
+    });
     let mut frames = Vec::with_capacity(FRAMES);
     for _ in 0..FRAMES {
         frames.push(capture(&browser, cx));
@@ -133,21 +124,12 @@ fn an_open_glass_panel_casts_a_soft_shadow_around_its_glass(cx: &mut TestAppCont
     browser.new_tab(cx, "https://news.example/story");
     VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("glassTintAmount", 0.5),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     browser.redraw(cx);
     let before = capture(&browser, cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::TogglePopover(Popover::SiteControls), window, cx)
+    });
     for _ in 0..FRAMES {
         std::thread::sleep(FRAME);
         cx.executor().advance_clock(FRAME);
@@ -213,13 +195,7 @@ fn pinned_tiles(cx: &mut TestAppContext, count: usize) -> Browser {
         );
     }
     browser.new_tab(cx, "https://page.example/");
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("glassTintAmount", 0.5),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     browser.settle_rows(cx);
     browser.redraw(cx);
     browser
@@ -228,12 +204,7 @@ fn pinned_tiles(cx: &mut TestAppContext, count: usize) -> Browser {
 #[gpui::test]
 fn pinned_tiles_are_one_native_glass_group_at_the_old_apps_strength(cx: &mut TestAppContext) {
     let browser = pinned_tiles(cx, 4);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let expected_group = crate::primitives::glass::pinned_grid_glass_group(profile.as_str());
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
@@ -290,12 +261,7 @@ fn sliding_profiles_keep_distinct_glass_groups_and_stationary_viewport_clips(
     cx: &mut TestAppContext,
 ) {
     let browser = pinned_tiles(cx, 1);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     browser.act(
         cx,
         Action::CreateProfile {

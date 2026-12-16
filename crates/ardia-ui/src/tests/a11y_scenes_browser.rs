@@ -52,25 +52,16 @@ pub(super) fn press(
 }
 
 fn address_in_sidebar(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
 }
 
 pub fn frozen_page(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
     let shown = browser.active();
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("shareTabsAcrossWindows", true),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("shareTabsAcrossWindows", true));
     let second = browser
         .host
         .open_window(WindowKind::Main, None)

@@ -70,12 +70,7 @@ fn scroll_the_list(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels>
     visual.run_until_parked();
     browser.redraw(cx);
     browser.redraw(cx);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let handle = scroll_edge::handle(&format!("{}:{profile}", browser.window.as_str()));
     assert!(
         scroll_edge::scrolled_past_top(-points(handle.offset().y)),

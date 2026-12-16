@@ -31,12 +31,9 @@ fn open_two_profiles(cx: &mut TestAppContext) -> Browser {
 }
 
 fn resize_sidebar(browser: &Browser, cx: &mut TestAppContext, width: f32) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("sidebarWidth", f64::from(width)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("sidebarWidth", f64::from(width)),
     );
     browser.redraw(cx);
 }
@@ -69,10 +66,7 @@ fn in_full_screen_the_profile_name_stays_centred_while_the_sidebar_resizes(
     cx: &mut TestAppContext,
 ) {
     let browser = open_two_profiles(cx);
-    browser
-        .handle
-        .update(cx, |_, window, _| window.toggle_fullscreen())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.toggle_fullscreen());
     cx.run_until_parked();
     browser.redraw(cx);
     assert!(

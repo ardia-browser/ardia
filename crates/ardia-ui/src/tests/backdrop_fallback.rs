@@ -539,73 +539,64 @@ fn panel_scene(browser: &Browser, cx: &mut TestAppContext, selector: &'static st
             .map(|layout| layout.frame.peek.radius)
             .unwrap_or_default()
     });
-    browser
-        .handle
-        .update(cx, |view, window, _| {
-            let scale = window.scale_factor();
-            let panel = panel.scale(scale);
-            let full = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()).scale(scale);
-            let scene = window.rendered_scene().flatten_groups();
-            let window_raster = scene
+    browser.update(cx, |view, window, _| {
+        let scale = window.scale_factor();
+        let panel = panel.scale(scale);
+        let full = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()).scale(scale);
+        let scene = window.rendered_scene().flatten_groups();
+        let window_raster = scene
+            .polychrome_sprites
+            .iter()
+            .find(|sprite| near(sprite.bounds, full))
+            .cloned();
+        let fill_order = scene
+            .quads
+            .iter()
+            .filter(|quad| near(quad.bounds, panel) && !quad.background.is_transparent())
+            .map(|quad| quad.order)
+            .max();
+        let opaque_quads = scene
+            .quads
+            .iter()
+            .filter(|quad| {
+                quad.background
+                    .as_solid()
+                    .is_some_and(|solid| solid.a >= 0.99)
+            })
+            .map(|quad| (quad.order, quad.bounds))
+            .collect();
+        PanelScene {
+            panel,
+            window_frame: full,
+            radius,
+            scale,
+            backdrop: view.backdrop().fallback_backdrop(window),
+            image: view.backdrop().fallback_image().cloned(),
+            grain: view.backdrop().fallback_grain().map(|(key, _)| key),
+            window_raster,
+            sprites: scene
                 .polychrome_sprites
                 .iter()
-                .find(|sprite| near(sprite.bounds, full))
-                .cloned();
-            let fill_order = scene
-                .quads
-                .iter()
-                .filter(|quad| near(quad.bounds, panel) && !quad.background.is_transparent())
-                .map(|quad| quad.order)
-                .max();
-            let opaque_quads = scene
-                .quads
-                .iter()
-                .filter(|quad| {
-                    quad.background
-                        .as_solid()
-                        .is_some_and(|solid| solid.a >= 0.99)
-                })
-                .map(|quad| (quad.order, quad.bounds))
-                .collect();
-            PanelScene {
-                panel,
-                window_frame: full,
-                radius,
-                scale,
-                backdrop: view.backdrop().fallback_backdrop(window),
-                image: view.backdrop().fallback_image().cloned(),
-                grain: view.backdrop().fallback_grain().map(|(key, _)| key),
-                window_raster,
-                sprites: scene
-                    .polychrome_sprites
-                    .iter()
-                    .filter(|sprite| inside(panel, sprite.bounds))
-                    .cloned()
-                    .collect(),
-                fill_order,
-                opaque_quads,
-            }
-        })
-        .expect("the window is open")
+                .filter(|sprite| inside(panel, sprite.bounds))
+                .cloned()
+                .collect(),
+            fill_order,
+            opaque_quads,
+        }
+    })
 }
 
 fn open_floating_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     let visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_resize(gpui::size(px(1150.0), px(820.0)));
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(point(px(300.), px(400.)), None, gpui::Modifiers::none());
     visual.simulate_mouse_move(point(px(1.), px(400.)), None, gpui::Modifiers::none());
     visual.run_until_parked();
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(1.0));
     browser.redraw(cx);
 }
 

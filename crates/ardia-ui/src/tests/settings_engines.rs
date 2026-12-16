@@ -247,12 +247,9 @@ fn the_tab_menu_and_command_toggle_the_page_engine(cx: &mut TestAppContext) {
         ardia_state::engines::tab_menu_engine_item(&state, &listed).as_deref(),
         Some("Open in WebKit")
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command(&format!("togglePageEngine:{tab}"), window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.run_command(&format!("togglePageEngine:{tab}"), window, cx)
+    });
     cx.run_until_parked();
     assert!(browser.host.calls().contains(&HostCall::PageEngine(
         crate::host::PageEngineCommand::Toggle(tab.clone())

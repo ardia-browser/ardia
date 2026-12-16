@@ -276,12 +276,9 @@ fn the_primary_modifier_click_adds_a_top_strip_tab_to_the_selection(cx: &mut Tes
     let browser = Browser::open(cx);
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("tabLayout", "top"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("tabLayout", "top"),
     );
     browser.act(cx, Action::ActivateTab { tab: a.clone() });
     browser.redraw(cx);

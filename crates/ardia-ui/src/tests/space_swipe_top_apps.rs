@@ -90,12 +90,7 @@ fn spaces(
             from_sync: false,
         },
     );
-    let home_id = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let home_id = browser.profile();
     let home_rows = fill(&browser, cx, "home", home);
     browser.act(
         cx,

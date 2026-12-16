@@ -128,13 +128,7 @@ fn a_strip_chips_speaker_mutes_and_unmutes_a_background_tab_without_selecting_it
 fn a_narrow_strip_chips_speaker_badge_mutes_without_selecting(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = top_strip(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("tabStripMode", "classic"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("tabStripMode", "classic"));
     let shown = browser.active();
     let tabs: Vec<TabId> = (0..60)
         .map(|i| {
@@ -233,13 +227,7 @@ fn a_split_view_panes_speaker_mutes_and_unmutes_without_switching_panes(cx: &mut
 #[gpui::test]
 fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("sidebarWidth", 160.0),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("sidebarWidth", 160.0));
     let playing = browser.new_tab(cx, "https://example.org/");
     let shown = browser.new_tab(cx, "https://example.net/");
     browser.act(
@@ -329,13 +317,7 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
         visual.run_until_parked();
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("sidebarWidth", width),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("sidebarWidth", width));
         browser.settle_rows(cx);
         step(&browser, cx, BADGE_MS.max(MUTE_SWAP_MS));
         let pane = browser
@@ -558,13 +540,7 @@ fn a_top_app_tiles_speaker_badge_mutes_without_selecting(cx: &mut TestAppContext
     let browser = Browser::open(cx);
     let playing = browser.active();
     pinned_tile(&browser, cx, &playing);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("showTopAppBadges", true),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("showTopAppBadges", true));
     let shown = browser.new_tab(cx, "https://example.net/");
     audible(&browser, cx, &playing);
     press_twice_and_check(

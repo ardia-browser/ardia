@@ -188,14 +188,11 @@ fn a_peek_button_pressed_while_the_card_is_pinched_is_counted(cx: &mut TestAppCo
 fn a_window_drag_handed_to_the_system_is_counted(cx: &mut TestAppContext) {
     let sharing = sharing_on("window-drags-native");
     let browser = Browser::open(cx);
-    let handed = browser
-        .handle
-        .update(cx, |_, window, _| {
-            let mut handed = 0;
-            crate::sidebar::header::hand_window_drag_to_system(window, |_| handed += 1);
-            handed
-        })
-        .expect("open");
+    let handed = browser.update(cx, |_, window, _| {
+        let mut handed = 0;
+        crate::sidebar::header::hand_window_drag_to_system(window, |_| handed += 1);
+        handed
+    });
     assert_eq!(handed, 1);
     assert_eq!(sharing.take_one("window_drags_native"), 1);
 }

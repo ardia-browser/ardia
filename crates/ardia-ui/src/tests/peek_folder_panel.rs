@@ -38,12 +38,9 @@ impl PeekedFolder {
     fn open(cx: &mut TestAppContext, side: &str) -> PeekedFolder {
         let clock = SteppedClock::start();
         let browser = Browser::open(cx);
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new().set("sidebarSide", side),
-                from_sync: false,
-            },
+            ardia_state::settings::SettingsPatch::new().set("sidebarSide", side),
         );
         let tabs: Vec<TabId> = ["https://alpha.test/", "https://beta.test/"]
             .iter()
@@ -69,10 +66,7 @@ impl PeekedFolder {
         set_folded(&browser, cx, &group, true);
         browser.settle_rows(cx);
         browser.keys(cx, "cmd-s");
-        browser
-            .handle
-            .update(cx, |view, _, _| view.dock.snap(0.0))
-            .expect("open");
+        browser.update(cx, |view, _, _| view.dock.snap(0.0));
         browser.redraw(cx);
         PeekedFolder {
             browser,
@@ -105,14 +99,11 @@ impl PeekedFolder {
         visual.simulate_mouse_move(point(edge_x, page.center().y), None, Modifiers::none());
         visual.run_until_parked();
         assert!(peeking(&self.browser), "the pointer at the edge peeks");
-        self.browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.peek.snap(1.0);
-                window.refresh();
-                cx.notify();
-            })
-            .expect("open");
+        self.browser.update(cx, |view, window, cx| {
+            view.peek.snap(1.0);
+            window.refresh();
+            cx.notify();
+        });
         self.browser.redraw(cx);
         let mut visual = self.visual(cx);
         frames(&mut visual, 40);

@@ -152,12 +152,9 @@ fn return_switches_to_a_renamed_pinned_tab_instead_of_completing_its_site(cx: &m
 fn picking_a_tab_from_sidebar_search_in_another_window_brings_it_forward(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (other, x) = other_window_with(&browser, cx, "https://x.example/");
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::SwitchToTab(x.clone()), window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::SwitchToTab(x.clone()), window, cx)
+    });
     cx.run_until_parked();
     let state = browser.state();
     assert_eq!(

@@ -188,12 +188,9 @@ fn an_extension_side_panel_clips_its_page_to_the_card_bottom_corners(cx: &mut Te
         }),
     );
     settle(&browser, cx);
-    let radius = browser
-        .handle
-        .read_with(cx, |view, _| {
-            view.chrome_layout().expect("laid out").frame.radius
-        })
-        .expect("open");
+    let radius = browser.view(cx, |view| {
+        view.chrome_layout().expect("laid out").frame.radius
+    });
     assert!(radius > 2.0, "the default page frame rounds its card");
     let card = browser
         .bounds(cx, "extension-side-panel")
@@ -267,13 +264,7 @@ fn side_panel_layers(browser: &Browser, cx: &mut TestAppContext) -> Option<SideP
 }
 
 fn set_appearance(browser: &Browser, cx: &mut TestAppContext, appearance: &str) -> Hsla {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("appearance", appearance),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
     settle(browser, cx);
     browser.view(cx, |view| view.look.p.card)
 }

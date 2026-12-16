@@ -54,14 +54,11 @@ fn folder_drawing(
     icon: Arc<gpui::RenderImage>,
 ) -> (Browser, Members) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("appearance", appearance)
-                .set("fadeUnloadedTabs", true),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("appearance", appearance)
+            .set("fadeUnloadedTabs", true),
     );
     browser.host.set_favicon_image(ICON, icon);
     let outside = browser.active();
@@ -247,14 +244,11 @@ fn closed_and_sleeping_top_apps_fade_in_a_horizontal_folder_cell(cx: &mut TestAp
 fn a_closed_top_app_fades_in_the_horizontal_dock(cx: &mut TestAppContext) {
     for appearance in ["light", "dark"] {
         let browser = Browser::open(cx);
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("appearance", appearance)
-                    .set("fadeUnloadedTabs", true),
-                from_sync: false,
-            },
+            SettingsPatch::new()
+                .set("appearance", appearance)
+                .set("fadeUnloadedTabs", true),
         );
         browser.host.set_favicon_image(ICON, red_icon());
         let outside = browser.active();
@@ -362,15 +356,12 @@ fn horizontal_folder_members_that_blend_into_the_strip_sit_on_contrast_chips(
 fn a_sleeping_top_app_letter_face_fades_in_the_horizontal_dock(cx: &mut TestAppContext) {
     for appearance in ["light", "dark"] {
         let browser = Browser::open(cx);
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("appearance", appearance)
-                    .set("minimalismMode", true)
-                    .set("minimalismPinnedIcons", "letters"),
-                from_sync: false,
-            },
+            SettingsPatch::new()
+                .set("appearance", appearance)
+                .set("minimalismMode", true)
+                .set("minimalismPinnedIcons", "letters"),
         );
         let outside = browser.active();
         let tiles: Vec<TabId> = ["https://live.example/", "https://asleep.example/"]

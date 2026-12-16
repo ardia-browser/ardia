@@ -485,12 +485,9 @@ fn with_history_both_ways(cx: &mut TestAppContext, layout: &[(&str, &str)]) -> B
 const MENU_SETTLES: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn window_width(browser: &Browser, cx: &mut TestAppContext) -> f32 {
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            crate::scale::points(window.viewport_size().width)
-        })
-        .expect("open")
+    browser.update(cx, |_, window, _| {
+        crate::scale::points(window.viewport_size().width)
+    })
 }
 
 fn expected_menu_left(button_center: f32, width: f32) -> f32 {
@@ -631,10 +628,7 @@ fn the_history_menu_holds_a_floating_sidebar_and_closes_when_it_moves(cx: &mut T
         "the open menu holds the floating sidebar out"
     );
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(1.0));
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(
@@ -656,20 +650,14 @@ fn holding_a_sidebar_history_button_opens_the_menu_under_it(cx: &mut TestAppCont
 fn a_toolbar_history_menu_stays_open_while_a_floating_sidebar_slides_out(cx: &mut TestAppContext) {
     let browser = with_history_both_ways(cx, &[]);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     right_click(&browser, cx, "toolbar-back");
     assert!(browser.bounds(cx, "history-menu").is_some());
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     assert_menu_hangs_under(
         &browser,
@@ -683,17 +671,11 @@ fn a_toolbar_history_menu_stays_open_while_a_floating_sidebar_slides_out(cx: &mu
 fn a_history_menu_opened_mid_slide_follows_the_floating_sidebar_in(cx: &mut TestAppContext) {
     let browser = with_history_both_ways(cx, &[("addressBar", "sidebar")]);
     float_the_sidebar(&browser, cx);
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(0.6))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(0.6));
     browser.redraw(cx);
     right_click(&browser, cx, "arc-back");
     assert!(browser.bounds(cx, "history-menu").is_some());
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(1.0));
     browser.redraw(cx);
     assert_menu_hangs_under(&browser, cx, "opened mid-slide", "arc-back");
 }
@@ -710,22 +692,19 @@ fn a_history_menu_closes_when_the_window_resizes_before_it_draws(cx: &mut TestAp
         points(back.size.height),
     );
     let tab = browser.active();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::PaneOverlay(
-                    crate::window::page_overlays::PaneOverlayMsg::ToggleHistory {
-                        tab,
-                        direction: crate::window::page_overlays::HistoryDirection::Back,
-                        anchor: Some(anchor),
-                    },
-                ),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::PaneOverlay(
+                crate::window::page_overlays::PaneOverlayMsg::ToggleHistory {
+                    tab,
+                    direction: crate::window::page_overlays::HistoryDirection::Back,
+                    anchor: Some(anchor),
+                },
+            ),
+            window,
+            cx,
+        )
+    });
     let visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(640.0)));
     visual.run_until_parked();

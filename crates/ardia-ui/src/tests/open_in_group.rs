@@ -6,12 +6,9 @@ use super::support::Browser;
 use crate::msg::Msg;
 
 fn opt_shift_click(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::PickTabIntoGroup(tab.clone()), window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::PickTabIntoGroup(tab.clone()), window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -42,13 +39,9 @@ fn opt_shift_click_selects_a_range_when_turned_off(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let a = browser.active();
     let b = browser.new_tab(cx, "https://b.example");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("optShiftClickOpensInGroup", false),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("optShiftClickOpensInGroup", false),
     );
     browser.act(cx, Action::ActivateTab { tab: a.clone() });
     opt_shift_click(&browser, cx, &b);

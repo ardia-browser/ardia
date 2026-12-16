@@ -301,16 +301,13 @@ fn a_mouse_switcher_shortcut_follows_the_mouse_chord_instead_of_the_keyboard_bin
     let browser = browser_with_tabs(cx);
     let before = browser.active();
     let switch_by_mouse = |cx: &mut TestAppContext| {
-        browser
-            .handle
-            .update(cx, |_, window, cx| {
-                let action = crate::keybindings::mouse_action_for(
-                    ardia_state::ctrl_tab_keys::SWITCHER_FORWARD,
-                    1 << 19,
-                );
-                window.dispatch_action(action, cx);
-            })
-            .expect("browser window");
+        browser.update(cx, |_, window, cx| {
+            let action = crate::keybindings::mouse_action_for(
+                ardia_state::ctrl_tab_keys::SWITCHER_FORWARD,
+                1 << 19,
+            );
+            window.dispatch_action(action, cx);
+        });
     };
     switch_by_mouse(cx);
     let is_open = || crate::sidebar::tab_switcher::is_open(browser.window.as_str());
@@ -555,12 +552,9 @@ fn with_control_held_escape_cancels_and_return_or_the_arrows_act(cx: &mut TestAp
 }
 
 fn bar_field_focused(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            gpui::Focusable::focus_handle(&view.panel.input, cx).is_focused(window)
-        })
-        .expect("open")
+    browser.update(cx, |view, window, cx| {
+        gpui::Focusable::focus_handle(&view.panel.input, cx).is_focused(window)
+    })
 }
 
 #[gpui::test]
@@ -641,12 +635,9 @@ fn a_click_on_the_page_before_the_panel_is_drawn_cancels_the_switch(cx: &mut Tes
         None,
     );
     browser.redraw(cx);
-    let attached = browser
-        .handle
-        .update(cx, |view, _, cx| {
-            view.natives.focus_handle(&before, cx).is_some()
-        })
-        .expect("the window is open");
+    let attached = browser.update(cx, |view, _, cx| {
+        view.natives.focus_handle(&before, cx).is_some()
+    });
     assert!(
         attached,
         "the page's native view is attached, so the press lands on it"
@@ -777,13 +768,7 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
             },
         },
     );
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceStyle", "classic"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("interfaceStyle", "classic"));
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.composite_mac_glass(true);
     visual.set_composites_visual_effects(false);
@@ -903,13 +888,7 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
     );
     VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(false);
 
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceStyle", "glass"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("interfaceStyle", "glass"));
     browser.redraw(cx);
 
     let glass_panel_regions = cx

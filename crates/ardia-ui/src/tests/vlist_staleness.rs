@@ -212,13 +212,7 @@ fn bookmarks_bar_folder_menu_skips_rebuilds_and_tracks_folder_edits(cx: &mut Tes
         "https://first.example/",
     )
     .unwrap();
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("bookmarksBar", "always"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "always"));
     browser.click(cx, "bookmarks-bar-item:Work");
     assert!(browser.bounds(cx, "bookmark-folder-menu:0").is_some());
 

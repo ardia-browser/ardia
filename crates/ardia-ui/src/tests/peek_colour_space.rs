@@ -43,19 +43,13 @@ struct Spaces {
 fn colour_spaces(browser: &Browser, cx: &mut TestAppContext) -> Spaces {
     VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(point(px(300.), px(400.)), None, Modifiers::none());
     visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
     visual.run_until_parked();
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(1.0));
     browser.redraw(cx);
     let panel = browser
         .bounds(cx, "peek-sidebar")

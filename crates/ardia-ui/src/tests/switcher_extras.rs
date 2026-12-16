@@ -54,12 +54,9 @@ fn step_from_snapshot(browser: &Browser) -> tab_switcher::Step {
 }
 
 fn start_switching(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::command("tabSwitcher:forward"), window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::command("tabSwitcher:forward"), window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -369,12 +366,9 @@ fn a_switcher_opened_with_no_keys_held_switches_at_once(cx: &mut TestAppContext)
     browser.host.close_menu(true);
     cx.run_until_parked();
     let _ = sharing.taken();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("tabSwitcher", window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.run_command("tabSwitcher", window, cx)
+    });
     cx.run_until_parked();
     assert!(!tab_switcher::is_open(browser.window.as_str()));
     assert_ne!(browser.active(), active);
@@ -415,10 +409,7 @@ fn cards_show_page_pictures_and_count_ones_that_come_late(cx: &mut TestAppContex
 }
 
 fn in_atlas(browser: &Browser, cx: &mut TestAppContext, image: &gpui::RenderImage) -> bool {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.has_image_atlas_entry(image))
-        .expect("the window is open")
+    browser.update(cx, |_, window, _| window.has_image_atlas_entry(image))
 }
 
 #[gpui::test]
@@ -1105,12 +1096,9 @@ fn close_a_pinned_pane(
         browser.redraw(cx);
         tab_switcher::cancel(browser.window.as_str());
     } else {
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(crate::msg::Msg::PressTabClose(first.clone()), window, cx)
-            })
-            .expect("the sidebar closes the pane");
+        browser.update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::PressTabClose(first.clone()), window, cx)
+        });
         cx.run_until_parked();
     }
     let state = browser.state();

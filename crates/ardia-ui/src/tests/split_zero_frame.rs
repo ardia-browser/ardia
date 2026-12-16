@@ -11,13 +11,7 @@ use crate::content::split_view::HANDLE_SLOP;
 const SEPARATOR: &str = "split-separator-0";
 
 fn setting(browser: &Browser, cx: &mut TestAppContext, key: &str, value: serde_json::Value) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(key, value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set(key, value));
     browser.redraw(cx);
 }
 
@@ -44,13 +38,10 @@ fn split(browser: &Browser, cx: &mut TestAppContext, orientation: Orientation) -
 }
 
 fn window_size(browser: &Browser, cx: &mut TestAppContext) -> (f32, f32) {
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            let size = window.viewport_size();
-            (f32::from(size.width), f32::from(size.height))
-        })
-        .expect("the window is open")
+    browser.update(cx, |_, window, _| {
+        let size = window.viewport_size();
+        (f32::from(size.width), f32::from(size.height))
+    })
 }
 
 fn edges(bounds: Bounds<Pixels>) -> [f32; 4] {
@@ -90,12 +81,9 @@ fn painted_quad(
     let bounds = browser
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"));
-    let (quads, device) = browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("the window is open");
+    let (quads, device) = browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    });
     let near = |a: gpui::ScaledPixels, b: Pixels| (a.0 - f32::from(b) * device).abs() < 0.5;
     let quad = quads
         .into_iter()

@@ -26,12 +26,9 @@ fn tiles(browser: &Browser) -> Vec<TabId> {
 }
 
 fn docked(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabId> {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
     let made: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &made {
@@ -532,12 +529,9 @@ fn a_split_row_released_on_a_tile_spot_still_pins_nothing(cx: &mut TestAppContex
 }
 
 fn pinned_rows_scene(browser: &Browser, cx: &mut TestAppContext) -> (Vec<TabId>, TabId) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
     );
     let pinned: Vec<TabId> = ["https://p1.test/", "https://p2.test/"]
         .iter()
@@ -672,12 +666,9 @@ fn a_row_dropped_into_the_list_under_the_pinned_rows_stays_unpinned(cx: &mut Tes
 fn a_row_dropped_on_the_bookmarks_bar_bookmarks_it_and_pins_nothing(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (pinned, tab) = pinned_rows_scene(&browser, cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("bookmarksBar", "always"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("bookmarksBar", "always"),
     );
     let profile = browser
         .state()
@@ -728,14 +719,11 @@ fn a_row_dropped_on_the_bookmarks_bar_bookmarks_it_and_pins_nothing(cx: &mut Tes
 #[gpui::test]
 fn a_split_row_dropped_on_the_bookmarks_bar_bookmarks_every_pane(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("addressBar", "toolbar")
-                .set("bookmarksBar", "always"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "toolbar")
+            .set("bookmarksBar", "always"),
     );
     let a = browser.new_tab(cx, "https://left.test/");
     let b = browser.new_tab(cx, "https://right.test/");

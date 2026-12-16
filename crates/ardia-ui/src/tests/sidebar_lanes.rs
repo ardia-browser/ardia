@@ -76,10 +76,7 @@ fn frames(browser: &Browser, cx: &mut TestAppContext, for_ms: u64) {
     while Instant::now() < until {
         std::thread::sleep(Duration::from_millis(16));
         cx.executor().advance_clock(Duration::from_millis(16));
-        browser
-            .handle
-            .update(cx, |_, window, _| window.refresh())
-            .expect("open");
+        browser.update(cx, |_, window, _| window.refresh());
         VisualTestContext::from_window(browser.handle.into(), cx).run_until_parked();
     }
 }
@@ -172,10 +169,7 @@ fn wait_out_paging(browser: &Browser, cx: &mut TestAppContext) {
     while crate::sidebar::pager::paging(&window) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(16));
         cx.executor().advance_clock(Duration::from_millis(16));
-        browser
-            .handle
-            .update(cx, |_, window, _| window.refresh())
-            .expect("open");
+        browser.update(cx, |_, window, _| window.refresh());
         VisualTestContext::from_window(browser.handle.into(), cx).run_until_parked();
     }
     frames(browser, cx, 100);
@@ -528,12 +522,7 @@ fn a_pinned_section_of_only_live_folders_folds_and_a_new_pin_opens_it(cx: &mut T
     use crate::sidebar::live_folders::rows::{FetchState, FolderData, FolderKind, Section, Status};
     let browser = Browser::open(cx);
     let a = browser.new_tab(cx, "https://a.test/");
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let mut live = folder(FolderKind::PullRequests);
     live.after = Some(None);
     live.profile_id = profile.clone();

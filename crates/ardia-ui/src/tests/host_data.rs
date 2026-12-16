@@ -41,16 +41,13 @@ fn show(browser: &Browser, cx: &mut TestAppContext, popover: Option<Popover>) {
 }
 
 fn menu(browser: &Browser, cx: &mut TestAppContext, target: MenuTarget) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((target, gpui::point(gpui::px(400.), gpui::px(60.))))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((target, gpui::point(gpui::px(400.), gpui::px(60.))))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
 }
 
@@ -541,29 +538,20 @@ fn interface_size_is_a_pop_up_of_steps_that_resizes_the_chrome_live(cx: &mut Tes
     show(&browser, cx, Some(Popover::Cast(tab, 7)));
     let before = browser.bounds(cx, "cast-popover").expect("shown");
     assert_eq!(before.size.width, gpui::px(340.0));
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.25)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.25)),
     );
     browser.redraw(cx);
     assert_eq!(crate::scale::current(), 1.25);
     let after = browser.bounds(cx, "cast-popover").expect("shown");
     assert_eq!(after.size.width, gpui::px(425.0));
     let card = browser.bounds(cx, "content-card").expect("the card");
-    let viewport = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let viewport = browser.update(cx, |_, window, _| window.viewport_size());
     assert!(card.origin.x + card.size.width <= viewport.width + gpui::px(0.5));
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
     );
     browser.redraw(cx);
     assert_eq!(crate::scale::current(), 1.0);
@@ -618,12 +606,9 @@ fn interface_size_is_a_pop_up_of_steps_that_resizes_the_chrome_live(cx: &mut Tes
     visual.run_until_parked();
     assert_eq!(browser.state().settings.interface_scale, 1.25);
     assert!(visual.debug_bounds("interface-size-reset").is_some());
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
     );
 }
 
@@ -685,12 +670,9 @@ fn menu_state(
 }
 
 fn back_to_full_size(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
     );
 }
 
@@ -1138,10 +1120,7 @@ fn a_recent_device_tab_asks_for_the_profile_its_menu_showed(cx: &mut TestAppCont
         browser.state().window(window.as_str()).unwrap().profile_id,
         work
     );
-    browser
-        .handle
-        .update(cx, |view, w, cx| view.run_command(&command, w, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, w, cx| view.run_command(&command, w, cx));
     cx.run_until_parked();
     let asked: Vec<_> = browser
         .host

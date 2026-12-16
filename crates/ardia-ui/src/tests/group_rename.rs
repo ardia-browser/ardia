@@ -299,19 +299,13 @@ fn the_in_app_menu_renames_a_pinned_group_in_a_peeking_auto_hidden_sidebar(
     browser.settle_rows(cx);
     let trip = group(&browser, cx, &[&a, &b], "Trip", true);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     assert!(!browser.state().sidebar_shown(browser.window.as_str()));
     assert!(super::support::peeking(&browser));

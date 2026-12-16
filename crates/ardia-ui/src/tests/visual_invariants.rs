@@ -850,10 +850,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                 }
             }
 
-            browser
-                .handle
-                .update(cx, |_, window, _| window.remove_window())
-                .expect("open");
+            browser.update(cx, |_, window, _| window.remove_window());
             cx.run_until_parked();
         }
     }
@@ -870,21 +867,15 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
     let visual = VisualTestContext::from_window(strip_browser.handle.into(), cx);
     visual.simulate_resize(size(px(900.0), px(640.0)));
     visual.run_until_parked();
-    strip_browser
-        .handle
-        .update(cx, |_, window, cx| {
-            window.activate_a11y_for_tests();
-            window.refresh();
-            cx.notify();
-        })
-        .expect("open");
+    strip_browser.update(cx, |_, window, cx| {
+        window.activate_a11y_for_tests();
+        window.refresh();
+        cx.notify();
+    });
     cx.run_until_parked();
-    let (strip_tree, strip_scale) = strip_browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.a11y_tree_for_tests(), window.scale_factor())
-        })
-        .expect("open");
+    let (strip_tree, strip_scale) = strip_browser.update(cx, |_, window, _| {
+        (window.a11y_tree_for_tests(), window.scale_factor())
+    });
     if let Some(update) = strip_tree {
         let viewport = size(px(900.0), px(640.0));
         for (_, node) in &update.nodes {
@@ -1111,15 +1102,12 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
                 (quads, scale, tint)
             })
             .expect("open");
-        let (backdrop, viewport) = browser
-            .handle
-            .update(cx, |view, window, _| {
-                (
-                    view.backdrop().fallback_backdrop(window),
-                    window.viewport_size(),
-                )
-            })
-            .expect("open");
+        let (backdrop, viewport) = browser.update(cx, |view, window, _| {
+            (
+                view.backdrop().fallback_backdrop(window),
+                window.viewport_size(),
+            )
+        });
         let backdrop = backdrop.expect("a test window paints its own backdrop");
         let viewport = [f32::from(viewport.width), f32::from(viewport.height)];
         let labels = crate::primitives::fade_label::take_painted_labels();
@@ -1152,10 +1140,7 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
             }
         }
 
-        browser
-            .handle
-            .update(cx, |_, window, _| window.remove_window())
-            .expect("open");
+        browser.update(cx, |_, window, _| window.remove_window());
         cx.run_until_parked();
     }
 
@@ -1390,10 +1375,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
         row_centers.len()
     );
 
-    let sidebar_loads_before = browser
-        .handle
-        .update(cx, |_, window, _| window.pending_asset_loads())
-        .expect("open");
+    let sidebar_loads_before = browser.update(cx, |_, window, _| window.pending_asset_loads());
     let mut sidebar_peak = sidebar_baseline;
     for _ in 0..3 {
         for &pos in &row_centers {
@@ -1404,10 +1386,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
             sidebar_peak = sidebar_peak.max(count);
         }
     }
-    let sidebar_loads_after = browser
-        .handle
-        .update(cx, |_, window, _| window.pending_asset_loads())
-        .expect("open");
+    let sidebar_loads_after = browser.update(cx, |_, window, _| window.pending_asset_loads());
     check_hover_decode_budget(
         "sidebar-rows",
         sidebar_loads_before,
@@ -1417,9 +1396,6 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
     )
     .expect("sidebar hover budget");
 
-    browser
-        .handle
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("open");
+    browser.update(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
 }

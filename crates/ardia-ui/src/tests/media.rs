@@ -67,12 +67,9 @@ fn leaving_a_playing_tab_shows_the_sidebar_player_and_going_back_ends_it(cx: &mu
 #[gpui::test]
 fn the_sidebar_player_has_room_above_it_with_new_tab_at_the_top(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("newTabButtonPosition", "top"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("newTabButtonPosition", "top"),
     );
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
@@ -199,12 +196,9 @@ fn a_pinned_tabs_hover_card_shows_the_player_only_once_its_media_has_played(
         !browser.host.shows_mini_player(&clip),
         "a sound that was never controllable is no playback"
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("sidebarMediaControls", false),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("sidebarMediaControls", false),
     );
     assert!(!browser.host.hover_player_waits_for_playback(&clip));
 }
@@ -326,15 +320,12 @@ fn a_capture_badge_hides_the_engine_mark_it_would_share_a_corner_with(cx: &mut T
     let browser = Browser::open_with(cx, |host| host.set_webkit(true, false, false));
     let shared = browser.active();
     let capturer = browser.new_tab(cx, "https://app.example/call");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set(
-                "websiteEngines",
-                serde_json::json!({ "https://app.example": "webkit" }),
-            ),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set(
+            "websiteEngines",
+            serde_json::json!({ "https://app.example": "webkit" }),
+        ),
     );
     browser.redraw(cx);
     assert!(browser.bounds(cx, "engine-mark:safari").is_some());
@@ -709,12 +700,9 @@ fn the_sidebar_players_glass_shadow_is_not_cut_at_the_card(cx: &mut TestAppConte
     let browser = Browser::open(cx);
     gpui::VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("interfaceStyle", "glass"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("interfaceStyle", "glass"),
     );
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
@@ -847,12 +835,7 @@ fn a_call_card_trades_pause_and_skips_for_the_tabs_mute(cx: &mut TestAppContext)
     browser.act(cx, Action::ActivateTab { tab: first });
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player").is_some());
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let key = format!("sidebar-player:{}:{}", browser.window, profile);
     for gone in ["back", "ahead", "play:true", "play:false"] {
         assert!(
@@ -902,12 +885,7 @@ fn a_live_stream_sharing_the_screen_keeps_its_playback_controls(cx: &mut TestApp
         .set_now_playing(&radio, Some(stream), crate::media::mini_player::now_ms());
     browser.act(cx, Action::ActivateTab { tab: first });
     browser.redraw(cx);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let key = format!("sidebar-player:{}:{}", browser.window, profile);
     for kept in ["play:true", "play:false", "back", "ahead"] {
         assert!(
@@ -1026,14 +1004,11 @@ fn the_shared_cards_glass_stays_one_native_view_through_a_space_swipe(cx: &mut T
     let browser = Browser::open(cx);
     gpui::VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("interfaceStyle", "glass")
-                .set("playingNowAcrossProfiles", true),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("interfaceStyle", "glass")
+            .set("playingNowAcrossProfiles", true),
     );
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
@@ -1148,14 +1123,11 @@ fn moving_new_tab_to_the_top_moves_the_docked_shared_card_on_that_same_frame(
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("playingNowAcrossProfiles", true)
-                .set("newTabButtonPosition", "bottom"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("playingNowAcrossProfiles", true)
+            .set("newTabButtonPosition", "bottom"),
     );
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
@@ -1186,12 +1158,9 @@ fn moving_new_tab_to_the_top_moves_the_docked_shared_card_on_that_same_frame(
     );
     assert_card_on_room(card, room, "docked at the bottom");
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("newTabButtonPosition", "top"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("newTabButtonPosition", "top"),
     );
     let (moved, room) = card_and_room(&browser, cx);
     assert!(

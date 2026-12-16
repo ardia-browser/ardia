@@ -62,12 +62,9 @@ fn painted_fill(browser: &Browser, cx: &mut TestAppContext, selector: &'static s
         .unwrap_or_else(|| panic!("{selector} is laid out"));
     let visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.run_until_parked();
-    let (quads, scale): (Vec<Quad>, f32) = browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("open");
+    let (quads, scale): (Vec<Quad>, f32) = browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    });
     let near = |a: gpui::ScaledPixels, b: Pixels| (a.0 / scale - f32::from(b)).abs() < 0.75;
     quads
         .iter()
@@ -590,18 +587,15 @@ fn close_tabs_wraps_the_warning_in_the_browser_palette(cx: &mut TestAppContext) 
     cx.update(crate::alert::install_prompt_builder);
     for mode in ["dark", "light"] {
         let browser = Browser::open_with(cx, |host| seed(host, mode, mode));
-        let (panel, mut answer) = browser
-            .handle
-            .update(cx, |view, window, cx| {
-                let prompt = crate::host::confirmation_prompt(
-                    false,
-                    "This window has 27 tabs open in your Private Browsing profile.",
-                    "Close All Tabs",
-                    "Cancel",
-                );
-                (view.look.p.panel, prompt.show(window, cx, "Close 27 tabs?"))
-            })
-            .expect("browser open");
+        let (panel, mut answer) = browser.update(cx, |view, window, cx| {
+            let prompt = crate::host::confirmation_prompt(
+                false,
+                "This window has 27 tabs open in your Private Browsing profile.",
+                "Close All Tabs",
+                "Cancel",
+            );
+            (view.look.p.panel, prompt.show(window, cx, "Close 27 tabs?"))
+        });
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.run_until_parked();
         let detail = visual.debug_bounds("prompt-detail").expect("warning");

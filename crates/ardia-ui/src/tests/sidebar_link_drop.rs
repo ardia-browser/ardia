@@ -127,13 +127,7 @@ fn empty_sidebar_point(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixe
 }
 
 fn set_appearance(browser: &Browser, cx: &mut TestAppContext, appearance: &str) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("appearance", appearance),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
     browser.redraw(cx);
 }
 
@@ -168,14 +162,11 @@ fn a_link_dropped_on_the_new_tab_row_follows_the_new_tab_position_in_the_backgro
 ) {
     for (button, position) in [("bottom", "bottom"), ("top", "top")] {
         let (browser, first) = two_tabs_first_shown(cx);
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("newTabPosition", position)
-                    .set("newTabButtonPosition", button),
-                from_sync: false,
-            },
+            SettingsPatch::new()
+                .set("newTabPosition", position)
+                .set("newTabButtonPosition", button),
         );
         browser.redraw(cx);
         browser.settle_rows(cx);
@@ -203,19 +194,13 @@ fn a_link_dropped_on_the_new_tab_row_follows_the_new_tab_position_in_the_backgro
 fn a_link_dropped_on_the_floating_sidebar_is_saved_in_the_background(cx: &mut TestAppContext) {
     let (browser, first) = two_tabs_first_shown(cx);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EdgeHover(false), window, cx);
-            view.handle(Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EdgeHover(false), window, cx);
+        view.handle(Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     assert!(peeking(&browser), "the floating sidebar is out");
     let panel = browser

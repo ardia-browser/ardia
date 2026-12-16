@@ -1422,12 +1422,9 @@ fn the_handle_opens_the_split_menu_and_closes_its_pane(cx: &mut TestAppContext) 
     let menu = browser.view(cx, |view| view.ui().menu.clone());
     assert!(matches!(menu, Some((MenuTarget::SplitPane(tab), _)) if tab == first));
     assert_eq!(sharing.take_one(USES), 1);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::Menu(None), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::Menu(None), window, cx)
+    });
     cx.run_until_parked();
 
     hover_pane(&browser, cx, 1);

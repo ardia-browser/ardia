@@ -350,19 +350,16 @@ fn clicking_a_menu_item_runs_it_and_closes_the_menu(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
     let before = browser.tab_count();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((
-                    MenuTarget::Tab(tab.clone()),
-                    point(px(60.), px(80.)),
-                ))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((
+                MenuTarget::Tab(tab.clone()),
+                point(px(60.), px(80.)),
+            ))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     assert!(browser.bounds(cx, "context-menu").is_some());
     browser.click(cx, "menu-duplicate");
@@ -376,10 +373,7 @@ fn commands_follow_the_old_handlers(cx: &mut TestAppContext) {
     let first = browser.active();
     let second = browser.new_tab(cx, "https://example.org/b");
     let run = |cx: &mut TestAppContext, id: &'static str| {
-        browser
-            .handle
-            .update(cx, |view, window, cx| view.run_command(id, window, cx))
-            .expect("run");
+        browser.update(cx, |view, window, cx| view.run_command(id, window, cx));
         cx.run_until_parked();
     };
     run(cx, "toggleBookmarksBar");
@@ -458,16 +452,13 @@ fn prompt_buttons_send_the_answers_the_host_understands(cx: &mut TestAppContext)
 #[gpui::test]
 fn site_controls_show_more_in_a_native_menu(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::TogglePopover(ardia_state::windows::Popover::SiteControls),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::TogglePopover(ardia_state::windows::Popover::SiteControls),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     assert!(browser.bounds(cx, "site-share").is_some());
     assert!(browser.bounds(cx, "site-blocker").is_some());
@@ -557,19 +548,16 @@ fn an_open_reload_menu_follows_the_content_blocker(cx: &mut TestAppContext) {
     use crate::site::model::{BlockerStats, ContentBlockerView};
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((
-                    MenuTarget::Reload(tab.clone()),
-                    point(px(60.), px(80.)),
-                ))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((
+                MenuTarget::Reload(tab.clone()),
+                point(px(60.), px(80.)),
+            ))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     assert!(browser.bounds(cx, "menu-blocking").is_some());
     browser.host.set_content_blocker(Some(ContentBlockerView {

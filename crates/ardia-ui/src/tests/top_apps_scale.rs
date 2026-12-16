@@ -31,14 +31,11 @@ fn top_apps_at(
     cx.run_until_parked();
     VisualTestContext::from_window(browser.handle.into(), cx).simulate_scale_factor_change(backing);
     cx.run_until_parked();
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("interfaceScale", serde_json::json!(scale))
-                .set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("interfaceScale", serde_json::json!(scale))
+            .set("addressBar", "sidebar"),
     );
     let tiles: Vec<TabId> = (0..count)
         .map(|i| browser.new_tab(cx, &format!("https://top-app-{i}.test/")))
@@ -57,13 +54,10 @@ fn top_apps_at(
 }
 
 fn resize_sidebar(browser: &Browser, cx: &mut TestAppContext, width: f32) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::SidebarWidth(width), window, cx);
-            view.handle(Msg::SidebarResized, window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::SidebarWidth(width), window, cx);
+        view.handle(Msg::SidebarResized, window, cx)
+    });
     cx.run_until_parked();
 }
 

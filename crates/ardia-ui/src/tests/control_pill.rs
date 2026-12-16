@@ -161,10 +161,7 @@ fn control_pill_disables_hide_button_while_fading_out(cx: &mut TestAppContext) {
             });
         });
     });
-    browser
-        .handle
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("window is open");
+    browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
     frames(&browser, cx, 400);
 
     let live_disabled = cx

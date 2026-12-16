@@ -10,10 +10,7 @@ use super::support::{
 use crate::host::UiHost as _;
 
 fn any_page_holds_focus(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.natives.holds_focus(window, cx))
-        .expect("the window is open")
+    browser.update(cx, |view, window, cx| view.natives.holds_focus(window, cx))
 }
 
 fn page_view_of(index: usize) -> ardia_engine::NativeViewHandle {
@@ -108,10 +105,7 @@ fn moving_the_focused_tab_to_another_window_hands_keyboard_focus_to_the_next_pag
     })
     .expect("the second window opens");
     cx.run_until_parked();
-    browser
-        .handle
-        .update(cx, |_, window, _| window.activate_window())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.activate_window());
     focused_on(&browser, cx, &tabs[1]);
     browser.act(
         cx,
@@ -142,12 +136,9 @@ fn closing_a_tab_behind_an_open_command_bar_keeps_the_bar_focused(cx: &mut TestA
     browser.keys(cx, "cmd-l");
     frames(&browser, cx, 2);
     let bar_focused = |browser: &Browser, cx: &mut TestAppContext| {
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.panel.is_open() && view.panel.input.focus_handle(cx).is_focused(window)
-            })
-            .expect("the window is open")
+        browser.update(cx, |view, window, cx| {
+            view.panel.is_open() && view.panel.input.focus_handle(cx).is_focused(window)
+        })
     };
     assert!(
         bar_focused(&browser, cx),
@@ -193,19 +184,16 @@ fn split_with_focus_on_the_inactive_pane(
         tabs[0].clone()
     };
     before_focus(&browser, cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            assert!(
-                view.natives.focus(&other, window, cx),
-                "the inactive pane's view takes keyboard focus"
-            );
-            browser.host.dispatch(Action::CloseTabs {
-                tabs: vec![other.clone()],
-                last_closes_window: false,
-            });
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        assert!(
+            view.natives.focus(&other, window, cx),
+            "the inactive pane's view takes keyboard focus"
+        );
+        browser.host.dispatch(Action::CloseTabs {
+            tabs: vec![other.clone()],
+            last_closes_window: false,
+        });
+    });
     cx.run_until_parked();
     assert!(
         browser.state().tab(other.as_str()).is_none(),
@@ -246,15 +234,12 @@ fn a_page_view_at_a_freed_views_address_still_activates_its_pane_on_focus(cx: &m
         .host
         .set_native_views(other.clone(), Some(freed_address), None);
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            assert!(
-                view.natives.focus(&other, window, cx),
-                "the pane's new page view takes keyboard focus"
-            );
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        assert!(
+            view.natives.focus(&other, window, cx),
+            "the pane's new page view takes keyboard focus"
+        );
+    });
     frames(&browser, cx, retry_frames());
     assert_eq!(
         browser.active(),
@@ -296,10 +281,7 @@ fn a_closed_page_that_held_focus_under_a_peek_leaves_the_keyboard_on_the_browser
             .is_some(),
         "the peek stays open, so no page takes focus back"
     );
-    let window_holds_focus = browser
-        .handle
-        .update(cx, |view, window, _| view.focus.is_focused(window))
-        .expect("the window is open");
+    let window_holds_focus = browser.update(cx, |view, window, _| view.focus.is_focused(window));
     assert!(
         window_holds_focus,
         "the browser window keeps keyboard focus so its shortcuts still reach it after the focused page closed"
@@ -359,15 +341,10 @@ fn search_tabs_leaves_a_newly_focused_command_bar_alone(cx: &mut TestAppContext)
     ));
     browser.keys(cx, "escape");
     browser.typed(cx, "stilltyping");
-    assert!(
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.panel.input.focus_handle(cx).is_focused(window)
-                    && view.panel.input.read(cx).text() == "stilltyping"
-            })
-            .unwrap()
-    );
+    assert!(browser.update(cx, |view, window, cx| {
+        view.panel.input.focus_handle(cx).is_focused(window)
+            && view.panel.input.read(cx).text() == "stilltyping"
+    }));
 }
 
 #[gpui::test]
@@ -381,12 +358,9 @@ fn search_tabs_returns_typing_to_the_new_tab_field(cx: &mut TestAppContext) {
     ));
     browser.keys(cx, "escape");
     browser.typed(cx, "typing");
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            assert_eq!(view.panel.input.read(cx).text(), "typing");
-        })
-        .unwrap();
+    browser.update(cx, |view, _, cx| {
+        assert_eq!(view.panel.input.read(cx).text(), "typing");
+    });
 }
 
 #[gpui::test]

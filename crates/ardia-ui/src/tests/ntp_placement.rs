@@ -7,13 +7,7 @@ use crate::host::UiHost as _;
 
 fn open(cx: &mut TestAppContext, settings: SettingsPatch) -> Browser {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: settings,
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, settings);
     browser.redraw(cx);
     browser
 }

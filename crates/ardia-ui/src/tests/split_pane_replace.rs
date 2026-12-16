@@ -398,12 +398,7 @@ fn a_tab_from_another_profile_offers_no_pane(cx: &mut TestAppContext) {
         right,
         loose,
     } = split_with_a_loose_tab(cx, 2);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     browser.act(
         cx,
         Action::CreateProfile {
@@ -671,12 +666,9 @@ fn a_strip_tab_clicked_beside_a_split_counts_its_pick_and_guards_its_close(
             layout: ardia_state::model::TabLayout::Top,
         },
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("tabStripMode", "classic"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("tabStripMode", "classic"),
     );
     browser.settle_strip(cx);
     let _ = picks(&sharing);

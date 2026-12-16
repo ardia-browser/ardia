@@ -99,9 +99,7 @@ impl H {
     }
 
     fn send(&self, cx: &mut TestAppContext, msg: Msg) {
-        self.handle
-            .update(cx, |v, w, cx| v.handle(msg, w, cx))
-            .expect("open");
+        self.update(cx, |v, w, cx| v.handle(msg, w, cx));
         cx.run_until_parked();
     }
 
@@ -1167,12 +1165,9 @@ fn pinned_tiles_are_painted_with_continuous_corners(cx: &mut TestAppContext) {
     );
     browser.settle_rows(cx);
     let tile = browser.bounds(cx, sel("tile", &tab)).expect("the tile");
-    let (quads, scale) = browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("the window");
+    let (quads, scale) = browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    });
     let width = f32::from(tile.size.width) * scale;
     let on_the_tile: Vec<_> = quads
         .iter()

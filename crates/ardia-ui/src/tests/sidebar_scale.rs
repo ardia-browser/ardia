@@ -429,14 +429,11 @@ fn tab_switcher_400_tabs_virtualizes_cards_and_rows_and_commits_scrolled_pick(
     cx: &mut TestAppContext,
 ) {
     let (browser, _) = open_400_tabs(cx, false, false);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("tabSwitcherOrder", "inOrder")
-                .set("tabSwitcherView", "thumbnails"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("tabSwitcherOrder", "inOrder")
+            .set("tabSwitcherView", "thumbnails"),
     );
     browser.keys(cx, "ctrl-tab");
     std::thread::sleep(tab_switcher::SHOW_AFTER + Duration::from_millis(20));
@@ -503,14 +500,11 @@ fn tab_switcher_400_tabs_virtualizes_cards_and_rows_and_commits_scrolled_pick(
         "clicking virtualized card at index 200 activates the exact tab"
     );
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("tabSwitcherOrder", "inOrder")
-                .set("tabSwitcherView", "compactList"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("tabSwitcherOrder", "inOrder")
+            .set("tabSwitcherView", "compactList"),
     );
     browser.keys(cx, "ctrl-tab");
     std::thread::sleep(tab_switcher::SHOW_AFTER + Duration::from_millis(20));

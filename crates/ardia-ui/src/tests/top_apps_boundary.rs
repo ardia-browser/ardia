@@ -24,14 +24,11 @@ struct Scene {
 
 fn scene(cx: &mut TestAppContext, tiles: usize, balanced: bool) -> Scene {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("addressBar", "sidebar")
-                .set("balancedTopApps", balanced),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("balancedTopApps", balanced),
     );
     let tile_ids: Vec<TabId> = (0..tiles)
         .map(|i| browser.new_tab(cx, &format!("https://top-app-{i}.test/")))

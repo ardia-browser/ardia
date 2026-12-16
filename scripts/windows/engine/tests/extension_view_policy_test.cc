@@ -9,42 +9,34 @@ namespace {
 using namespace ardia_win::extension_view_policy;
 
 constexpr unsigned kMouseMove = 0x0200;
-constexpr unsigned kLeftButtonUp = 0x0202;
+constexpr unsigned kLeftButtonDown = 0x0201;
 constexpr unsigned kKeyDown = 0x0100;
 
 void TestAChildViewActivatesWhenItGainsKeyboardFocus() {
-  assert(StepFor(kSetFocus, true, true) == Step::kActivate);
-  assert(StepFor(kSetFocus, true, false) == Step::kActivate);
+  assert(StepFor(kSetFocus, true) == Step::kActivate);
 }
 
 void TestAChildViewDeactivatesWhenItLosesKeyboardFocus() {
-  assert(StepFor(kKillFocus, true, true) == Step::kDeactivate);
-  assert(StepFor(kKillFocus, true, false) == Step::kDeactivate);
+  assert(StepFor(kKillFocus, true) == Step::kDeactivate);
 }
 
-void TestEveryButtonPressTakesFocusBeforeThePageSeesIt() {
-  for (unsigned press :
-       {kLeftButtonDown, kLeftButtonDoubleClick, kRightButtonDown,
-        kRightButtonDoubleClick, kMiddleButtonDown, kMiddleButtonDoubleClick,
-        kExtraButtonDown, kExtraButtonDoubleClick}) {
-    assert(StepFor(press, true, false) == Step::kTakeFocus);
-    assert(StepFor(press, true, true) == Step::kNone);
-  }
-}
-
-void TestOtherMessagesLeaveFocusAlone() {
-  for (unsigned message : {kMouseMove, kLeftButtonUp, kKeyDown, 0u}) {
-    assert(StepFor(message, true, false) == Step::kNone);
-    assert(StepFor(message, true, true) == Step::kNone);
+void TestOtherMessagesLeaveActivationAlone() {
+  for (unsigned message : {kMouseMove, kLeftButtonDown, kKeyDown, 0u}) {
+    assert(StepFor(message, true) == Step::kNone);
   }
 }
 
 void TestATopLevelViewKeepsChromiumsOwnActivation() {
-  for (unsigned message : {kSetFocus, kKillFocus, kLeftButtonDown,
-                           kRightButtonDown, kMouseMove}) {
-    assert(StepFor(message, false, false) == Step::kNone);
-    assert(StepFor(message, false, true) == Step::kNone);
+  for (unsigned message : {kSetFocus, kKillFocus, kLeftButtonDown}) {
+    assert(StepFor(message, false) == Step::kNone);
   }
+}
+
+void TestAPressTakesFocusOnlyForAChildViewWithoutIt() {
+  assert(TakesFocusOnPress(true, false));
+  assert(!TakesFocusOnPress(true, true));
+  assert(!TakesFocusOnPress(false, false));
+  assert(!TakesFocusOnPress(false, true));
 }
 
 void TestThePopupFitsBetweenTheWindowEdges() {
@@ -74,9 +66,9 @@ void TestAnUnknownWindowKeepsTheDefaultLimit() {
 int main() {
   TestAChildViewActivatesWhenItGainsKeyboardFocus();
   TestAChildViewDeactivatesWhenItLosesKeyboardFocus();
-  TestEveryButtonPressTakesFocusBeforeThePageSeesIt();
-  TestOtherMessagesLeaveFocusAlone();
+  TestOtherMessagesLeaveActivationAlone();
   TestATopLevelViewKeepsChromiumsOwnActivation();
+  TestAPressTakesFocusOnlyForAChildViewWithoutIt();
   TestThePopupFitsBetweenTheWindowEdges();
   TestThePopupNeverOutgrowsChromesLimits();
   TestAnUnknownWindowKeepsTheDefaultLimit();

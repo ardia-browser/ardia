@@ -72,6 +72,7 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/events/event.h"
+#include "ui/events/event_target.h"
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
@@ -165,18 +166,6 @@ void MakeBareExtensionView(HWND window) {
 
 static_assert(extension_view_policy::kSetFocus == WM_SETFOCUS);
 static_assert(extension_view_policy::kKillFocus == WM_KILLFOCUS);
-static_assert(extension_view_policy::kLeftButtonDown == WM_LBUTTONDOWN);
-static_assert(extension_view_policy::kLeftButtonDoubleClick ==
-              WM_LBUTTONDBLCLK);
-static_assert(extension_view_policy::kRightButtonDown == WM_RBUTTONDOWN);
-static_assert(extension_view_policy::kRightButtonDoubleClick ==
-              WM_RBUTTONDBLCLK);
-static_assert(extension_view_policy::kMiddleButtonDown == WM_MBUTTONDOWN);
-static_assert(extension_view_policy::kMiddleButtonDoubleClick ==
-              WM_MBUTTONDBLCLK);
-static_assert(extension_view_policy::kExtraButtonDown == WM_XBUTTONDOWN);
-static_assert(extension_view_policy::kExtraButtonDoubleClick ==
-              WM_XBUTTONDBLCLK);
 
 bool HostedAsChild(HWND window) {
   return (::GetWindowLongPtrW(window, GWL_STYLE) & WS_CHILD) != 0;
@@ -192,11 +181,8 @@ LRESULT CALLBACK ExtensionViewProcedure(HWND window,
     ::RemoveWindowSubclass(window, &ExtensionViewProcedure, id);
     return ::DefSubclassProc(window, message, w_param, l_param);
   }
-  const extension_view_policy::Step step = extension_view_policy::StepFor(
-      message, HostedAsChild(window), ::GetFocus() == window);
-  if (step == extension_view_policy::Step::kTakeFocus) {
-    ::SetFocus(window);
-  }
+  const extension_view_policy::Step step =
+      extension_view_policy::StepFor(message, HostedAsChild(window));
   const LRESULT result = ::DefSubclassProc(window, message, w_param, l_param);
   if (step == extension_view_policy::Step::kActivate ||
       step == extension_view_policy::Step::kDeactivate) {
@@ -204,6 +190,39 @@ LRESULT CALLBACK ExtensionViewProcedure(HWND window,
         window, step == extension_view_policy::Step::kActivate);
   }
   return result;
+}
+
+class ExtensionViewPressFocus : public ui::EventHandler {
+ public:
+  void OnMouseEvent(ui::MouseEvent* event) override {
+    if (event->type() == ui::EventType::kMousePressed) {
+      TakeFocusFor(event);
+    }
+  }
+
+  void OnTouchEvent(ui::TouchEvent* event) override {
+    if (event->type() == ui::EventType::kTouchPressed) {
+      TakeFocusFor(event);
+    }
+  }
+
+ private:
+  static void TakeFocusFor(ui::Event* event) {
+    aura::Window* target = static_cast<aura::Window*>(event->target());
+    if (!target || !target->GetHost()) {
+      return;
+    }
+    HWND window = target->GetHost()->GetAcceleratedWidget();
+    if (window && extension_view_policy::TakesFocusOnPress(
+                      HostedAsChild(window), ::GetFocus() == window)) {
+      ::SetFocus(window);
+    }
+  }
+};
+
+ExtensionViewPressFocus* PressFocus() {
+  static base::NoDestructor<ExtensionViewPressFocus> handler;
+  return handler.get();
 }
 
 int PopupMaxWidthIn(HWND parent) {
@@ -1215,6 +1234,12 @@ void Host::FinishOpenExtensionView(
     ::SetWindowSubclass(hwnd, &ExtensionViewProcedure, kExtensionViewSubclass,
                         0);
     view->ShowInactive();
+  }
+  if (aura::Window* root = view->native_window()
+                               ? view->native_window()->GetRootWindow()
+                               : nullptr) {
+    root->AddPreTargetHandler(PressFocus(),
+                              ui::EventTarget::Priority::kSystem);
   }
   view->SetMaximumWidth(PopupMaxWidthIn(parent));
   const int tab = TabState::TabIdOf(view->contents());

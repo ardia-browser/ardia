@@ -99,7 +99,11 @@ class WindowsApiV2Tests(unittest.TestCase):
 
         procedure = method_body(self.host, 'LRESULT CALLBACK ExtensionViewProcedure(')
         self.assertIn('HostedAsChild(window)', procedure)
-        self.assertLess(procedure.index('::SetFocus(window)'), procedure.rindex('::DefSubclassProc(window, message'))
+        self.assertNotIn('::SetFocus(', procedure)
+        self.assertIn('AddPreTargetHandler(PressFocus(),', finish)
+        self.assertIn('ui::EventTarget::Priority::kSystem', finish)
+        take_focus = method_body(self.host, '  static void TakeFocusFor(ui::Event* event) {')
+        self.assertLess(take_focus.index('TakesFocusOnPress('), take_focus.index('::SetFocus(window)'))
         self.assertLess(procedure.rindex('::DefSubclassProc(window, message'),
                         procedure.index('ExtensionViewFocusChanged('))
         self.assertIn('::RemoveWindowSubclass(window, &ExtensionViewProcedure, id)', procedure)

@@ -3,7 +3,9 @@ use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window,
 use super::{PANE_TILE, SettingsWindowView};
 use crate::primitives::controls::{KeyCap, field_metrics, search_field_box};
 use crate::primitives::text_input;
-use crate::primitives::tokens::{HAIRLINE, border, capsule, line_height, space, spacing};
+use crate::primitives::tokens::{
+    HAIRLINE, border, capsule, line_height, space, spacing, type_size,
+};
 use crate::scale::px;
 use crate::window::caption_buttons::{WindowFrame, captions, platform};
 
@@ -84,10 +86,10 @@ impl SettingsWindowView {
                 .cursor_text()
                 .child(
                     KeyCap::hint("/", &p)
-                        .size(px(space::XXL - space::XXS))
                         .border(px(HAIRLINE))
                         .border_color(p.control_border)
-                        .line_height(px(line_height::caption()))
+                        .text_size(px(type_size::tiny()))
+                        .line_height(px(line_height::tiny()))
                         .pb(px(space::XXS))
                         .text_color(p.text.opacity(if p.dark { 0.76 } else { 0.58 })),
                 )
@@ -97,7 +99,7 @@ impl SettingsWindowView {
         let field = search_field_box(&self.search, &p)
             .pl(px(column - border::FIELD))
             .gap(px(column))
-            .pr(px(space::S))
+            .pr(px(space::XS))
             .when(self.look.glass, |field| field.bg(p.url_pill))
             .id("settings-search")
             .occlude()

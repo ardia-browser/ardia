@@ -426,3 +426,32 @@ fn a_reordered_group_moves_after_a_split_held_pane_rejoins() {
         [right, left]
     );
 }
+
+#[test]
+fn a_split_held_pane_leaves_once_the_split_ends_even_if_the_strip_is_unchanged() {
+    let _scope = ControlScope::isolated();
+    let h = Harness::new("released");
+    let anchor = h.open_active("https://anchor.example/");
+    let left = h.open_active("https://left.example/");
+    let right = h.open_active("https://right.example/");
+    h.act(Action::SplitTabs {
+        tabs: vec![left.clone(), right.clone()],
+        orientation: ardia_state::model::Orientation::Horizontal,
+    });
+    let (c, l, r) = (
+        session(&h, &anchor),
+        session(&h, &left),
+        session(&h, &right),
+    );
+    let token = Some("token");
+    strip(&h, &[(c, None), (l, token), (r, token)], agents());
+    let kept = [(c, None), (l, None), (r, token)];
+    strip(&h, &kept, agents());
+    assert!(h.state().group_of(left.as_str()).is_some());
+    let split = h.state().split_of(left.as_str()).unwrap().id.clone();
+    h.act(Action::Unsplit { split });
+    strip(&h, &kept, agents());
+    let state = h.state();
+    assert!(state.group_of(left.as_str()).is_none());
+    assert_eq!(state.group_of(right.as_str()).unwrap().tab_ids, [right]);
+}

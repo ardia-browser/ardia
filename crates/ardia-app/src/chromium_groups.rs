@@ -56,7 +56,7 @@ struct Group {
     profile: ProfileId,
     visuals: Visuals,
     members: Vec<TabId>,
-    held: Vec<TabId>,
+    split_retained: Vec<TabId>,
     before: Option<TabId>,
     whole_strip: bool,
 }
@@ -120,7 +120,7 @@ impl Strip {
                     profile: profile.clone(),
                     visuals: visuals.clone(),
                     members: Vec::new(),
-                    held: Vec::new(),
+                    split_retained: Vec::new(),
                     before,
                     whole_strip: false,
                 });
@@ -267,19 +267,21 @@ impl AppCoordinator {
             for group in &mut previous.groups {
                 let sessions = &sync.sessions;
                 group.members.retain(|id| sessions.by_left(id).is_some());
-                group.held.retain(|id| sessions.by_left(id).is_some());
+                group
+                    .split_retained
+                    .retain(|id| sessions.by_left(id).is_some());
             }
             (groups, pending, previous.groups)
         };
         for old in &previous {
             let current = groups.iter().find(|g| g.matches(old));
-            if current.is_some_and(|g| g.members == old.members) {
+            if old.split_retained.is_empty() && current.is_some_and(|g| g.members == old.members) {
                 continue;
             }
             let leaving: Vec<_> = old
                 .members
                 .iter()
-                .chain(&old.held)
+                .chain(&old.split_retained)
                 .filter(|id| {
                     current.is_none_or(|g| !g.members.contains(id))
                         && current.is_none_or(|g| !split_partly_named(&state, id, &g.members))
@@ -299,8 +301,21 @@ impl AppCoordinator {
         for group in &mut groups {
             let old = previous.iter().find(|g| g.matches(group));
             match old {
-                Some(old) if old.synced_as(group) => group.held.clone_from(&old.held),
-                _ => (group.members, group.held) = self.apply_chromium_group(group, old),
+                Some(old) if old.synced_as(group) => {
+                    let now = self.store().snapshot();
+                    group.split_retained = old
+                        .split_retained
+                        .iter()
+                        .filter(|id| {
+                            now.group_of(id.as_str()).is_some_and(|g| {
+                                g.window_id == group.window
+                                    && g.chromium_group_id() == Some(&group.visuals.id)
+                            })
+                        })
+                        .cloned()
+                        .collect();
+                }
+                _ => (group.members, group.split_retained) = self.apply_chromium_group(group, old),
             }
         }
         if pending || !groups.is_empty() {
@@ -402,10 +417,12 @@ impl AppCoordinator {
         }
         let after = self.store().snapshot();
         let synced = in_group(&after, group.members.iter(), &group_id);
-        let earlier = old.iter().flat_map(|g| g.members.iter().chain(&g.held));
-        let mut held = in_group(&after, earlier, &group_id);
-        held.retain(|id| !synced.contains(id));
-        (synced, held)
+        let earlier = old
+            .iter()
+            .flat_map(|g| g.members.iter().chain(&g.split_retained));
+        let mut split_retained = in_group(&after, earlier, &group_id);
+        split_retained.retain(|id| !synced.contains(id));
+        (synced, split_retained)
     }
 }
 

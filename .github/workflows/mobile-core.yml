@@ -426,6 +426,7 @@ jobs:
           sparse-checkout: |
             .github/actions
             apps/android
+            apps/iphone
             apps/phone
             crates
             packages/core

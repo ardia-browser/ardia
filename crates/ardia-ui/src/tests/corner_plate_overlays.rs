@@ -124,18 +124,16 @@ impl Scene {
             vec![first]
         } else {
             let second = browser.new_tab(cx, "https://second.example/");
-            browser.act(
+            browser.split_tabs(
                 cx,
-                Action::SplitTabs {
-                    tabs: vec![first.clone(), second.clone()],
-                    orientation: if panes == Panes::SideBySide {
-                        Orientation::Horizontal
-                    } else {
-                        Orientation::Vertical
-                    },
+                vec![first.clone(), second.clone()],
+                if panes == Panes::SideBySide {
+                    Orientation::Horizontal
+                } else {
+                    Orientation::Vertical
                 },
             );
-            browser.act(cx, Action::ActivateTab { tab: first.clone() });
+            browser.activate_tab(cx, &first);
             vec![first, second]
         };
         if sidebar_hidden {

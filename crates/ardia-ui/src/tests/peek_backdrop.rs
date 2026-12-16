@@ -170,14 +170,12 @@ fn every_split_pane_behind_the_peek_is_shaded(cx: &mut TestAppContext) {
     let browser = slotted(cx, true);
     let first = browser.active();
     let second = browser.new_tab(cx, "https://second-pane.test/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     cx.run_until_parked();
     open_peek(&browser, cx);

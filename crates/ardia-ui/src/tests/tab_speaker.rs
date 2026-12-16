@@ -199,14 +199,12 @@ fn a_split_view_panes_speaker_mutes_and_unmutes_without_switching_panes(cx: &mut
     let browser = Browser::open(cx);
     let playing = browser.new_tab(cx, "https://example.org/");
     let shown = browser.new_tab(cx, "https://example.net/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![playing.clone(), shown.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![playing.clone(), shown.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: shown.clone() });
+    browser.activate_tab(cx, &shown);
     browser.settle_rows(cx);
     audible(&browser, cx, &playing);
     assert!(
@@ -230,14 +228,12 @@ fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut 
     browser.patch(cx, SettingsPatch::new().set("sidebarWidth", 160.0));
     let playing = browser.new_tab(cx, "https://example.org/");
     let shown = browser.new_tab(cx, "https://example.net/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![playing.clone(), shown.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![playing.clone(), shown.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: shown.clone() });
+    browser.activate_tab(cx, &shown);
     browser.settle_rows(cx);
     audible(&browser, cx, &playing);
     let pane = browser
@@ -296,14 +292,12 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
     let playing = browser.active();
     let shown = browser.new_tab(cx, "https://example.net/");
     let tabs = vec![playing.clone(), shown.clone()];
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: tabs.clone(),
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        tabs.clone(),
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: shown.clone() });
+    browser.activate_tab(cx, &shown);
     browser.act(
         cx,
         Action::CreateGroup {
@@ -352,13 +346,7 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
 }
 
 fn pinned_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
 }
 
 fn quiet(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
@@ -627,12 +615,7 @@ fn a_hovered_rows_close_button_still_closes_a_playing_tab(cx: &mut TestAppContex
     let browser = Browser::open(cx);
     let playing = browser.active();
     let shown = browser.new_tab(cx, "https://example.net/");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: playing.clone(),
-        },
-    );
+    browser.activate_tab(cx, &playing);
     audible(&browser, cx, &playing);
     let row = super::support::tab_row(&browser, cx, &playing);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -669,12 +652,7 @@ fn a_top_app_folders_speaker_badge_clears_the_folder_badge_and_mutes(cx: &mut Te
             }),
         },
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: playing.clone(),
-        },
-    );
+    browser.activate_tab(cx, &playing);
     audible(&browser, cx, &playing);
     let mute = selector("tile-mute", &playing);
     let speaker = browser

@@ -172,14 +172,12 @@ fn run_command(b: &Browser, cx: &mut TestAppContext, cmd: &str) {
 
 fn split_two(b: &Browser, cx: &mut TestAppContext) -> (TabId, TabId) {
     let (first, second) = (b.active(), b.new_tab(cx, "https://second.example"));
-    b.act(
+    b.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        Orientation::Horizontal,
     );
-    b.act(cx, Action::ActivateTab { tab: first.clone() });
+    b.activate_tab(cx, &first);
     (first, second)
 }
 
@@ -301,7 +299,7 @@ fn the_ctrl_tab_switcher_stays_open_through_shift_and_commits_when_ctrl_goes_up(
     for i in 0..3 {
         b.new_tab(cx, &format!("https://switch{i}.example/"));
     }
-    b.act(cx, Action::ActivateTab { tab: first.clone() });
+    b.activate_tab(cx, &first);
     let set_mods = |cx: &mut TestAppContext, mods: Modifiers| {
         let mut v = VisualTestContext::from_window(b.handle.into(), cx);
         v.simulate_modifiers_change(mods);
@@ -338,15 +336,9 @@ fn close_tab_dismisses_command_bar_and_keeps_window_when_appropriate(cx: &mut Te
     assert!(s.tab(tab.as_str()).is_none() && s.window(b.window.as_str()).is_some());
 
     let (b, pinned) = open_tab(cx);
-    b.act(
-        cx,
-        Action::SetPin {
-            tab: pinned.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    b.set_pin(cx, &pinned, Some(TabPin::Row));
     let page = b.new_tab(cx, "https://page.example");
-    b.act(cx, Action::ActivateTab { tab: page.clone() });
+    b.activate_tab(cx, &page);
     b.act(cx, Action::SleepTabs { tabs: vec![pinned] });
     run_command(&b, cx, "closeTab");
     let s = b.state();
@@ -861,11 +853,11 @@ fn pane_drag_ends_when_released_outside_or_hidden(cx: &mut TestAppContext) {
     let b = Browser::open(cx);
     let (first, _) = split_two(&b, cx);
     let away = b.new_tab(cx, "https://away.example");
-    b.act(cx, Action::ActivateTab { tab: first.clone() });
+    b.activate_tab(cx, &first);
     start_pane_drag(&b, cx, &first);
-    b.act(cx, Action::ActivateTab { tab: away });
+    b.activate_tab(cx, &away);
     b.redraw(cx);
-    b.act(cx, Action::ActivateTab { tab: first });
+    b.activate_tab(cx, &first);
     b.redraw(cx);
     assert!(b.bounds(cx, "pane-drag-layer").is_none());
 }

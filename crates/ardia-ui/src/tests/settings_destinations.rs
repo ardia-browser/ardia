@@ -62,13 +62,7 @@ fn second_profile_browser(cx: &mut TestAppContext) -> (Browser, ProfileId) {
         .expect("profile created")
         .profile
         .expect("profile id");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work.clone(),
-        },
-    );
+    browser.switch_profile(cx, &work);
     (browser, work)
 }
 

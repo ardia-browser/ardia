@@ -33,13 +33,7 @@ fn scene(browser: &Browser, cx: &mut TestAppContext, pinned: usize) -> (Vec<TabI
         .map(|i| browser.new_tab(cx, &format!("https://p{i}.test/")))
         .collect();
     for tab in &rows {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Row),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::Row));
     }
     browser.new_tab(cx, "https://a.test/");
     browser.new_tab(cx, "https://b.test/");
@@ -181,13 +175,7 @@ fn an_empty_pinned_section_under_top_apps_pins_a_row_dropped_on_the_line(cx: &mu
     let browser = Browser::open(cx);
     let (_, tab) = scene(&browser, cx, 0);
     let tile = browser.new_tab(cx, "https://tile.test/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tile.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tile, Some(TabPin::TILE));
     browser.redraw(cx);
     browser.settle_rows(cx);
     let line = line(&browser, cx);

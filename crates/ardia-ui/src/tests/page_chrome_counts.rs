@@ -123,12 +123,7 @@ fn tab_swipes_count_by_surface_and_a_swipe_past_the_last_tab_counts_an_end(
     browser.new_tab(cx, "https://a.test/");
     let order = ordered(&browser);
     assert_eq!(order.len(), 2);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: order[1].clone(),
-        },
-    );
+    browser.activate_tab(cx, &order[1]);
     use_address_bar(&browser, cx, "toolbar");
     let _ = taken(&sharing);
     swipe(&browser, cx, "toolbar", 40.0);

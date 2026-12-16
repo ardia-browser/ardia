@@ -660,13 +660,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
 
             for &active_idx in &[0usize, order.len() / 2, order.len() - 1] {
                 let active = order[active_idx].clone();
-                browser.act(
-                    cx,
-                    Action::SwitchProfile {
-                        window: browser.window.clone(),
-                        profile: active.clone(),
-                    },
-                );
+                browser.switch_profile(cx, &active);
                 browser.new_tab(cx, "https://example.com/");
                 browser.redraw(cx);
                 let sidebar = browser
@@ -1348,13 +1342,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
             },
         );
         if i == 0 {
-            browser.act(
-                cx,
-                Action::SetPin {
-                    tab: tab.clone(),
-                    pin: Some(TabPin::TILE),
-                },
-            );
+            browser.set_pin(cx, &tab, Some(TabPin::TILE));
         }
         tabs.push(tab);
     }

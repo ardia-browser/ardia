@@ -1,5 +1,5 @@
+use ardia_state::TabId;
 use ardia_state::settings::SettingsPatch;
-use ardia_state::{Action, TabId};
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{Browser, SteppedClock, tab_selector as selector, top_strip};
@@ -30,7 +30,7 @@ fn interrupted_close_drops_the_sliding_strip_chip_at_once(cx: &mut TestAppContex
     let b = browser.new_tab(cx, "https://b.test/");
     let c = browser.new_tab(cx, "https://c.test/");
     let d = browser.new_tab(cx, "https://d.test/");
-    browser.act(cx, Action::ActivateTab { tab: c.clone() });
+    browser.activate_tab(cx, &c);
     browser.redraw(cx);
     motion_clock::advance(strip_motion::SLIDE);
     browser.redraw(cx);
@@ -171,7 +171,7 @@ fn the_selected_strip_tab_meets_its_feet_on_one_device_pixel_at_every_interface_
             SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
         );
         for tab in &tabs {
-            browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+            browser.activate_tab(cx, &tab);
             browser.redraw(cx);
             let mut drawn = |name: &'static str| {
                 browser
@@ -230,7 +230,7 @@ fn the_first_selected_strip_tab_lands_its_foot_past_the_cards_corner(cx: &mut Te
                             .first()
                             .map(|t| t.id.clone())
                             .unwrap_or_else(|| first.clone());
-                        browser.act(cx, Action::ActivateTab { tab: leading });
+                        browser.activate_tab(cx, &leading);
                         browser.redraw(cx);
                         let config = format!(
                             "full screen {full_screen}, frame {frame}, scale {scale}, minimalism {minimalism}, no frame in full screen {zero_in_full_screen}"

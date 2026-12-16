@@ -1,4 +1,4 @@
-use ardia_state::{Action, TabId};
+use ardia_state::TabId;
 use gpui::TestAppContext;
 
 use super::support::{Browser, outlast_page_focus_wait, retry_frames, sleep_frames as frames};
@@ -77,7 +77,7 @@ fn a_webkit_page_that_takes_the_keyboard_on_activation_is_counted(cx: &mut TestA
     let sharing = sharing_on("webkit-focus-restored");
     let (browser, tabs) = webkit_tabs(cx, &sharing, 3);
     let tab = tabs[1].clone();
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     assert!(browser.view(cx, |view| view.waits_for_page_focus()));
     browser.host.set_native_views(
         tab,
@@ -112,7 +112,7 @@ fn a_webkit_page_that_refuses_the_keyboard_on_activation_is_counted_as_refused(
     let (browser, tabs) = webkit_tabs(cx, &sharing, 3);
     let tab = tabs[1].clone();
     browser.host.refuse_page_focus(tab.clone());
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     assert!(browser.view(cx, |view| view.waits_for_page_focus()));
     attach_page(&browser, &tab);
     frames(&browser, cx, retry_frames() + 3);
@@ -137,23 +137,13 @@ fn webkit_pages_already_shown_count_whether_they_took_the_keyboard_or_refused_it
     frames(&browser, cx, retry_frames() + 3);
     let _ = taken(&sharing);
 
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     frames(&browser, cx, retry_frames() + 3);
     let field = taken(&sharing);
     assert_eq!(field("webkit_focus_restores_refused"), 1);
     assert_eq!(field("webkit_focus_restores"), 0);
 
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[1].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[1]);
     frames(&browser, cx, retry_frames() + 3);
     let field = taken(&sharing);
     assert_eq!(field("webkit_focus_restores"), 1);
@@ -164,12 +154,7 @@ fn webkit_pages_already_shown_count_whether_they_took_the_keyboard_or_refused_it
 fn a_webkit_page_whose_view_never_arrives_gives_up(cx: &mut TestAppContext) {
     let sharing = sharing_on("webkit-focus-gave-up");
     let (browser, tabs) = webkit_tabs(cx, &sharing, 3);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     assert!(browser.view(cx, |view| view.waits_for_page_focus()));
     outlast_page_focus_wait(cx);
     frames(&browser, cx, retry_frames());
@@ -193,12 +178,7 @@ fn a_webkit_page_activated_while_a_rename_holds_the_keyboard_leaves_it_there(
         )
     });
     cx.run_until_parked();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     assert!(!browser.view(cx, |view| view.waits_for_page_focus()));
     let field = taken(&sharing);
     assert_eq!(field("webkit_focus_restores_kept"), 1);
@@ -214,12 +194,7 @@ fn chromium_pages_count_no_webkit_restores(cx: &mut TestAppContext) {
         .collect();
     browser.redraw(cx);
     let _ = ardia_telemetry::counts::take(sharing.on.as_ref());
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     outlast_page_focus_wait(cx);
     frames(&browser, cx, retry_frames());
     let field = taken(&sharing);

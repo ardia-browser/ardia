@@ -78,7 +78,7 @@ pub fn frozen_page(cx: &mut TestAppContext) -> Vec<Node> {
         .find(|tab| tab.window_id == second && tab.id != shown && tab.pin_key() == family)
         .map(|tab| tab.id.clone());
     if let Some(copy) = copy {
-        browser.act(cx, Action::ActivateTab { tab: copy });
+        browser.activate_tab(cx, &copy);
     }
     let shared: Arc<dyn UiHost> = browser.host.clone();
     let other = cx
@@ -176,7 +176,7 @@ pub fn loading_pill(cx: &mut TestAppContext) -> Vec<Node> {
     address_in_sidebar(&browser, cx);
     let tab = titled(&browser, cx, "https://slow.example/page", "Slow Page");
     browser.keys(cx, "cmd-s");
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     browser.act(
         cx,
         Action::UpdatePage {
@@ -213,7 +213,7 @@ pub fn selected_pill(cx: &mut TestAppContext) -> Vec<Node> {
             .expect("a tab");
     }
     let chosen = browser.new_tab(cx, "https://chosen.test/");
-    browser.act(cx, Action::ActivateTab { tab: chosen });
+    browser.activate_tab(cx, &chosen);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let list = browser.bounds(cx, "sidebar-list").expect("the list");
@@ -244,14 +244,7 @@ pub fn selected_pill(cx: &mut TestAppContext) -> Vec<Node> {
 
 pub fn profile_dots(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     browser.redraw(cx);
     frames(&browser, cx, 200);
     tree(cx, browser.handle.into())

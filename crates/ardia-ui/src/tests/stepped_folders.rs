@@ -137,12 +137,7 @@ fn a_pinned_folder_panel_opens_only_as_fast_as_the_motion_clock(cx: &mut TestApp
             }),
         },
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.activate_tab(cx, &active);
     browser.redraw(cx);
     motion_clock::step_by_hand();
     folders::toggle_folder_panel(

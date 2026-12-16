@@ -142,13 +142,7 @@ fn settings_pane_with(
 fn the_sidebar_speaks_its_rows_tiles_and_folders(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tile = titled(&browser, cx, "https://tile.example", "Tile Page");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tile,
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tile, Some(TabPin::TILE));
     let first = titled(&browser, cx, "https://one.example", "First Page");
     let second = titled(&browser, cx, "https://two.example", "Second Page");
     browser.act(
@@ -175,12 +169,10 @@ fn the_sidebar_speaks_its_rows_tiles_and_folders(cx: &mut TestAppContext) {
     assert_eq!(third.selected, Some(true), "the active row says so");
     assert!(third.presses, "rows answer AXPress");
 
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first, second],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![first, second],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.settle_rows(cx);
     let tree = spoken(cx, browser.handle.into());

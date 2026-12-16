@@ -10,13 +10,7 @@ use crate::sidebar::strip_modes::{EVEN_CHIP_MAX, EVEN_CHIP_MIN};
 
 fn strip(cx: &mut TestAppContext, mode: &str, extra: usize) -> (Browser, Vec<TabId>) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     browser.patch(cx, SettingsPatch::new().set("tabStripMode", mode));
     let first = browser.active();
     let mut tabs = vec![first];
@@ -105,12 +99,7 @@ fn simple_gives_every_tab_one_width_and_counts_the_tabs_out_of_view(cx: &mut Tes
 fn simple_moves_nothing_when_another_tab_is_selected(cx: &mut TestAppContext) {
     let (browser, tabs) = strip(cx, "simple", 6);
     let before = chips(&browser, cx, &tabs);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[4].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[4]);
     browser.redraw(cx);
     let after = chips(&browser, cx, &tabs);
     assert_eq!(before.len(), after.len());
@@ -159,12 +148,7 @@ fn genius_folds_sleeping_tabs_to_their_icon_on_the_next_open(cx: &mut TestAppCon
         );
     }
     tabs.push(browser.new_tab(cx, "https://late.example/"));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     settle(&browser, cx, &tabs);
     let shown = chips(&browser, cx, &tabs);
     for (tab, b) in &shown {

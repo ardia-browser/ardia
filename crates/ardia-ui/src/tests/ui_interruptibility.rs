@@ -69,14 +69,7 @@ fn two_profile_browser(cx: &mut TestAppContext) -> (Browser, TabId, ProfileId, P
     let home = browser.profile();
     let tab = browser.new_tab(cx, "https://emilkowal.ski/ui/interrupt");
     browser.new_tab(cx, "https://ardia.dev/notes");
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work = browser
         .state()
         .profile_order
@@ -84,21 +77,9 @@ fn two_profile_browser(cx: &mut TestAppContext) -> (Browser, TabId, ProfileId, P
         .find(|p| **p != home)
         .cloned()
         .expect("work profile");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work.clone(),
-        },
-    );
+    browser.switch_profile(cx, &work);
     browser.new_tab(cx, "https://linear.app/ardia");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home.clone(),
-        },
-    );
+    browser.switch_profile(cx, &home);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, tab, home, work)
@@ -211,7 +192,7 @@ fn strip_hover_fade_in_interrupted_by_press_never_jumps_to_full_opacity(cx: &mut
     let first = browser.active();
     browser.new_tab(cx, "https://a.test/");
     let other = browser.new_tab(cx, "https://b.test/");
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.keys(cx, "shift-cmd-s");
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
@@ -375,26 +356,14 @@ fn sibling_context_transitions_interrupt_hover_cards_immediately(cx: &mut TestAp
 
     let (_, _) = hover_row_until_card(&browser, cx, &tab);
     assert!(browser.bounds(cx, "tab-hover-card").is_some());
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work,
-        },
-    );
+    browser.switch_profile(cx, &work);
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "tab-hover-card").is_none(),
         "programmatic profile switch interrupts hover card immediately"
     );
 
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home,
-        },
-    );
+    browser.switch_profile(cx, &home);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let (_, _) = hover_row_until_card(&browser, cx, &tab);
@@ -468,7 +437,7 @@ fn strip_hover_is_interrupted_immediately_by_profile_switch_and_popover(cx: &mut
     let (browser, _tab, _home, work) = two_profile_browser(cx);
     let first = browser.active();
     let other = browser.new_tab(cx, "https://other.test/");
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.keys(cx, "shift-cmd-s");
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
@@ -491,13 +460,7 @@ fn strip_hover_is_interrupted_immediately_by_profile_switch_and_popover(cx: &mut
         }
         assert!(waited < 2000, "strip card opens");
     }
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work,
-        },
-    );
+    browser.switch_profile(cx, &work);
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "strip-hover-card").is_none(),

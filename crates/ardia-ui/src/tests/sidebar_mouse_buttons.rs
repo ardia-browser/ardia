@@ -120,13 +120,7 @@ fn presses_away_from_the_sidebar_or_with_the_setting_off_leave_the_profile_alone
     cx: &mut TestAppContext,
 ) {
     let (browser, order) = three_profiles(cx);
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: order[1].clone(),
-        },
-    );
+    browser.switch_profile(cx, &order[1]);
     browser.redraw(cx);
     browser.new_tab(cx, "https://example.com/other-space");
     browser.redraw(cx);
@@ -187,13 +181,7 @@ fn presses_faster_than_a_frame_each_take_one_step(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_button_bound_to_a_mouse_shortcut_is_left_to_the_shortcut(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: order[1].clone(),
-        },
-    );
+    browser.switch_profile(cx, &order[1]);
     browser.patch(
         cx,
         SettingsPatch::new().set(
@@ -296,13 +284,7 @@ fn a_private_window_and_a_single_profile_window_do_not_page(cx: &mut TestAppCont
 #[gpui::test]
 fn the_horizontal_tab_strip_leaves_side_buttons_alone(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     browser.redraw(cx);
     let at = browser
         .bounds(cx, "tab-strip")
@@ -408,12 +390,10 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
     assert_eq!(restored_handle.origin.x, handle.origin.x);
 
     let second = browser.new_tab(cx, "https://b.test/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![tab.clone(), second],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![tab.clone(), second],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     let initial_split_slots = browser
@@ -464,13 +444,7 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
         .id
         .clone();
     browser.act(cx, Action::Unsplit { split: split_id });
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: ardia_state::model::TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
     browser.redraw(cx);
     let order_before = browser
         .state()

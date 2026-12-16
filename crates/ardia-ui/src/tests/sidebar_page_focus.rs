@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ardia_state::{Action, TabId};
+use ardia_state::TabId;
 use gpui::{Focusable as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{
@@ -197,14 +197,7 @@ fn clicking_a_profile_dot_keeps_keyboard_focus_on_the_shown_page(cx: &mut TestAp
     let home = browser.profile();
     let home_tab = browser.new_tab(cx, "https://home.example/");
     attach_page(&browser, cx, &home_tab);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work = browser
         .state()
         .profile_order
@@ -212,22 +205,10 @@ fn clicking_a_profile_dot_keeps_keyboard_focus_on_the_shown_page(cx: &mut TestAp
         .find(|p| **p != home)
         .cloned()
         .expect("work profile");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work.clone(),
-        },
-    );
+    browser.switch_profile(cx, &work);
     let work_tab = browser.new_tab(cx, "https://work.example/");
     attach_page(&browser, cx, &work_tab);
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home.clone(),
-        },
-    );
+    browser.switch_profile(cx, &home);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let retry = (PAGE_FOCUS_RETRY.as_micros() / FRAME.as_micros()) as usize + 4;
@@ -330,14 +311,7 @@ fn profile_commands_and_outside_switches_give_keys_to_the_shown_profiles_page(
     attach_page(&browser, cx, &home_tab);
     let create = |browser: &Browser, cx: &mut TestAppContext, name: &str| {
         let known = browser.state().profile_order.clone();
-        browser.act(
-            cx,
-            Action::CreateProfile {
-                name: name.into(),
-                color: None,
-                icon: None,
-            },
-        );
+        browser.create_profile(cx, name, None);
         browser
             .state()
             .profile_order
@@ -347,13 +321,7 @@ fn profile_commands_and_outside_switches_give_keys_to_the_shown_profiles_page(
             .expect("a new profile")
     };
     let work = create(&browser, cx, "Work");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work.clone(),
-        },
-    );
+    browser.switch_profile(cx, &work);
     let work_tab = browser.new_tab(cx, "https://work.example/");
     attach_page(&browser, cx, &work_tab);
     let empty = create(&browser, cx, "Empty");
@@ -369,13 +337,7 @@ fn profile_commands_and_outside_switches_give_keys_to_the_shown_profiles_page(
     );
 
     drop_keys(&browser, cx);
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work.clone(),
-        },
-    );
+    browser.switch_profile(cx, &work);
     frames(&browser, cx, retry);
     assert_eq!(browser.active(), work_tab);
     assert!(
@@ -383,13 +345,7 @@ fn profile_commands_and_outside_switches_give_keys_to_the_shown_profiles_page(
         "a profile switch from the app menu or a script hands keyboard focus to the new profile's page"
     );
 
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: empty,
-        },
-    );
+    browser.switch_profile(cx, &empty);
     frames(&browser, cx, retry);
     assert!(
         !page_holds_focus(&browser, cx, &work_tab) && !page_holds_focus(&browser, cx, &home_tab),

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ardia_state::Action;
 use gpui::{
     AppContext as _, Bounds, InputEvent as _, Modifiers, MouseButton, MouseUpEvent, Pixels, Point,
     TestAppContext, VisualTestContext, point, px,
@@ -278,9 +277,9 @@ fn switching_tabs_ends_capture(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let first = browser.active();
     let second = browser.new_tab(cx, "https://example.com/other");
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     capture_up(&browser, cx);
-    browser.act(cx, Action::ActivateTab { tab: second });
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
     assert_eq!(
         capture_calls(&browser),

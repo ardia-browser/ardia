@@ -16,13 +16,7 @@ const WOBBLE: f32 = 5.0;
 fn pinned_folder(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabId> {
     let tabs: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &tabs {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,
@@ -39,12 +33,7 @@ fn resting_folder(cx: &mut TestAppContext, urls: &[&str]) -> (Browser, Vec<TabId
     let browser = Browser::open(cx);
     let outside = browser.active();
     let members = pinned_folder(&browser, cx, urls);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: outside.clone(),
-        },
-    );
+    browser.activate_tab(cx, &outside);
     browser.redraw(cx);
     (browser, members, outside)
 }
@@ -201,12 +190,7 @@ fn escape_closes_the_panel_even_while_the_sidebar_is_cached(cx: &mut TestAppCont
 fn clicking_a_folder_showing_its_active_member_opens_the_panel(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let members = pinned_folder(&browser, cx, &["https://a.example/", "https://b.example/"]);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: members[1].clone(),
-        },
-    );
+    browser.activate_tab(cx, &members[1]);
     let selector = leak(format!("tile:{}", members[1].as_str()));
     click_resting(&browser, cx, selector);
     assert!(
@@ -227,13 +211,7 @@ fn a_folder_emptied_while_open_closes_its_panel(cx: &mut TestAppContext) {
     click_resting(&browser, cx, "folder-tile");
     assert!(panel(&browser, cx).is_some());
     for tab in &members {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: None,
-            },
-        );
+        browser.set_pin(cx, &tab, None);
     }
     browser.redraw(cx);
     assert!(panel(&browser, cx).is_none());
@@ -253,10 +231,10 @@ fn the_open_state_is_not_saved_and_ends_when_the_shown_tab_changes(cx: &mut Test
         "opening a folder writes nothing to the saved state, so a restart starts closed"
     );
     let other = browser.new_tab(cx, "https://elsewhere.example/");
-    browser.act(cx, Action::ActivateTab { tab: other });
+    browser.activate_tab(cx, &other);
     browser.redraw(cx);
     assert!(panel(&browser, cx).is_none());
-    browser.act(cx, Action::ActivateTab { tab: outside });
+    browser.activate_tab(cx, &outside);
     browser.redraw(cx);
     assert!(
         panel(&browser, cx).is_none(),
@@ -271,14 +249,7 @@ fn a_folder_opens_in_a_second_profile_and_closes_when_the_window_switches_profil
 ) {
     let browser = Browser::open(cx);
     let home = browser.profile();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work: ProfileId = browser
         .state()
         .profile_order
@@ -286,13 +257,7 @@ fn a_folder_opens_in_a_second_profile_and_closes_when_the_window_switches_profil
         .find(|p| **p != home)
         .cloned()
         .expect("the work profile");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work.clone(),
-        },
-    );
+    browser.switch_profile(cx, &work);
     browser.settle_rows(cx);
     let outside = browser.new_tab(cx, "https://work-row.test/");
     let members = pinned_folder(
@@ -300,7 +265,7 @@ fn a_folder_opens_in_a_second_profile_and_closes_when_the_window_switches_profil
         cx,
         &["https://work-a.test/", "https://work-b.test/"],
     );
-    browser.act(cx, Action::ActivateTab { tab: outside });
+    browser.activate_tab(cx, &outside);
     browser.redraw(cx);
     click_resting(&browser, cx, "folder-tile");
     assert!(
@@ -314,13 +279,7 @@ fn a_folder_opens_in_a_second_profile_and_closes_when_the_window_switches_profil
             .map(|t| t.profile_id.clone()),
         Some(work)
     );
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home,
-        },
-    );
+    browser.switch_profile(cx, &home);
     browser.redraw(cx);
     assert!(
         panel(&browser, cx).is_none(),
@@ -439,7 +398,7 @@ fn the_panel_sits_under_its_tile_with_the_address_bar_in_the_sidebar_and_glass_o
             "https://d.example/",
         ],
     );
-    browser.act(cx, Action::ActivateTab { tab: outside });
+    browser.activate_tab(cx, &outside);
     wobbly_click(&browser, cx, "folder-tile");
     let shown = panel(&browser, cx).expect("the panel opens");
     let tile = browser.bounds(cx, "folder-tile").expect("the folder");

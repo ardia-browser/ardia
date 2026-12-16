@@ -121,12 +121,7 @@ fn a_blank_tab_a_page_opens_in_the_background_never_opens_the_bar_when_chosen(
     browser.redraw(cx);
     assert_eq!(browser.active(), docs);
 
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: script.clone(),
-        },
-    );
+    browser.activate_tab(cx, &script);
     browser.redraw(cx);
 
     assert_eq!(browser.active(), script);
@@ -156,7 +151,7 @@ fn a_blank_tab_a_page_opens_never_draws_the_new_tab_page(cx: &mut TestAppContext
     assert!(!bar_open(&browser, cx));
 
     let mine = user_opens_blank_tab(&browser, cx);
-    browser.act(cx, Action::ActivateTab { tab: mine.clone() });
+    browser.activate_tab(cx, &mine);
     browser.redraw(cx);
     assert_eq!(browser.active(), mine);
     assert!(

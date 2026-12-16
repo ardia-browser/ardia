@@ -91,12 +91,7 @@ fn world(cx: &mut TestAppContext) -> World {
         .map(|i| browser.new_tab(cx, &format!("https://g{i}.test/")))
         .collect();
     let work = group(&browser, cx, &[&tabs[0], &tabs[1], &tabs[2]], "Work");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[4].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[4]);
     motion_clock::step_by_hand();
     settle(&browser, cx);
     World {
@@ -230,12 +225,7 @@ fn open_menu(browser: &Browser, cx: &mut TestAppContext) -> Option<MenuTarget> {
 #[gpui::test]
 fn a_nested_group_shows_as_a_folder_chip_inside_its_root_group(cx: &mut TestAppContext) {
     let (browser, tabs, outer, inner, deepest) = nested(cx);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[5].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[5]);
     browser.redraw(cx);
     assert!(
         browser
@@ -262,12 +252,7 @@ fn a_nested_group_shows_as_a_folder_chip_inside_its_root_group(cx: &mut TestAppC
             "a tab inside the folder stays in the folder"
         );
     }
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[3].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[3]);
     browser.redraw(cx);
     for collapsed in [false, true] {
         fold(&browser, cx, &outer, collapsed);
@@ -290,12 +275,7 @@ fn a_nested_group_shows_as_a_folder_chip_inside_its_root_group(cx: &mut TestAppC
 #[gpui::test]
 fn a_folder_chip_click_lists_its_tabs_with_nested_folders_as_submenus(cx: &mut TestAppContext) {
     let (browser, tabs, _, inner, deepest) = nested(cx);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[3].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[3]);
     browser.redraw(cx);
     press(
         &browser,
@@ -476,12 +456,7 @@ fn a_strip_group_chip_opens_its_folder_while_expanded(cx: &mut TestAppContext) {
 #[gpui::test]
 fn with_native_menus_a_folder_chip_click_shows_the_folders_tabs_natively(cx: &mut TestAppContext) {
     let (browser, tabs, _, inner, _) = nested(cx);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[5].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[5]);
     browser.host.set_menu_pick(Some(None));
     let calls = browser.host.calls().len();
     press(
@@ -516,7 +491,7 @@ fn drops(cx: &mut TestAppContext) -> Drops {
         .collect();
     let outer = group(&browser, cx, &[&g[0], &g[1], &g[2], &g[3]], "Outer");
     let inner = group(&browser, cx, &[&g[1], &g[2]], "Inner");
-    browser.act(cx, Action::ActivateTab { tab: g[4].clone() });
+    browser.activate_tab(cx, &g[4]);
     browser.redraw(cx);
     Drops {
         browser,
@@ -641,12 +616,7 @@ fn a_tab_from_outside_dropped_on_a_group_lands_beside_it_without_joining(cx: &mu
 #[gpui::test]
 fn the_tab_shown_beside_a_folder_chip_does_not_drag(cx: &mut TestAppContext) {
     let d = drops(cx);
-    d.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: d.g[2].clone(),
-        },
-    );
+    d.browser.activate_tab(cx, &d.g[2]);
     d.browser.redraw(cx);
     let start = d
         .browser
@@ -723,12 +693,7 @@ fn crowded(cx: &mut TestAppContext) -> World {
         &[&tabs[0], &tabs[1], &tabs[2], &tabs[3]],
         "Work",
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[7].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[7]);
     motion_clock::step_by_hand();
     settle(&browser, cx);
     World {
@@ -815,12 +780,7 @@ impl Drop for StripWithoutWindowButtons {
 
 fn crowded_with(cx: &mut TestAppContext, active: usize) -> World {
     let w = crowded(cx);
-    w.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: w.tabs[active].clone(),
-        },
-    );
+    w.browser.activate_tab(cx, &w.tabs[active]);
     settle(&w.browser, cx);
     w
 }

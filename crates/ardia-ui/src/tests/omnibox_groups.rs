@@ -112,12 +112,7 @@ fn omnibox_groups_open_and_join_a_regular_group_by_name(cx: &mut TestAppContext)
     browser.keys(cx, "down enter");
     assert_eq!(browser.active(), member);
     assert!(!browser.state().groups[&id].collapsed);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: current.clone(),
-        },
-    );
+    browser.activate_tab(cx, &current);
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "orchards");
     browser.keys(cx, "down down enter");

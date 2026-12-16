@@ -25,25 +25,17 @@ fn split_row(browser: &Browser, tab: &TabId) -> &'static str {
 }
 
 fn split(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId]) {
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: tabs.iter().map(|t| (*t).clone()).collect(),
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        tabs.iter().map(|t| (*t).clone()).collect(),
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
 }
 
 fn pin_row(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::Row));
 }
 
 fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str) -> GroupId {
@@ -112,14 +104,7 @@ fn rest_on(visual: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
 }
 
 fn work_profile(browser: &Browser, cx: &mut TestAppContext) -> ProfileId {
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let state = browser.state();
     let home = state
         .window(browser.window.as_str())
@@ -135,13 +120,7 @@ fn work_profile(browser: &Browser, cx: &mut TestAppContext) -> ProfileId {
 }
 
 fn switch_to(browser: &Browser, cx: &mut TestAppContext, profile: &ProfileId) {
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: profile.clone(),
-        },
-    );
+    browser.switch_profile(cx, &profile);
 }
 
 fn page_to(browser: &Browser, profile: &ProfileId) {
@@ -568,13 +547,7 @@ fn a_top_app_held_on_another_profiles_tab_moves_there_without_a_split(cx: &mut T
     let browser = Browser::open(cx);
     browser.hold_makes(cx, "split");
     let top_app = browser.new_tab(cx, "https://mail.test/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: top_app.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &top_app, Some(TabPin::TILE));
     browser.new_tab(cx, "https://home.test/");
     let work = work_profile(&browser, cx);
     switch_to(&browser, cx, &work);

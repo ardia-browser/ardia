@@ -84,18 +84,12 @@ impl H {
 
     fn pin_tabs(&self, cx: &mut TestAppContext, tabs: &[&TabId], pin: TabPin) {
         for &tab in tabs {
-            self.act(
-                cx,
-                Action::SetPin {
-                    tab: tab.clone(),
-                    pin: Some(pin.clone()),
-                },
-            );
+            self.set_pin(cx, &tab, Some(pin.clone()));
         }
     }
 
     fn activate(&self, cx: &mut TestAppContext, tab: &TabId) {
-        self.act(cx, Action::ActivateTab { tab: tab.clone() });
+        self.activate_tab(cx, &tab);
     }
 
     fn send(&self, cx: &mut TestAppContext, msg: Msg) {
@@ -132,12 +126,10 @@ impl H {
     }
 
     fn split_of(&self, cx: &mut TestAppContext, tabs: &[&TabId]) -> &'static str {
-        self.act(
+        self.split_tabs(
             cx,
-            Action::SplitTabs {
-                tabs: tabs.iter().map(|t| (*t).clone()).collect(),
-                orientation: Orientation::Horizontal,
-            },
+            tabs.iter().map(|t| (*t).clone()).collect(),
+            Orientation::Horizontal,
         );
         self.redraw(cx);
         self.settle_rows(cx);
@@ -589,14 +581,7 @@ fn peek_badge_row_icon_insets_and_tile_icon_rounding(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_profile_swipe_that_ends_over_the_page_still_settles_on_a_page(cx: &mut TestAppContext) {
     let b = H::open(cx);
-    b.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ProfileColor::Green),
-            icon: None,
-        },
-    );
+    b.create_profile(cx, "Work", Some(ProfileColor::Green));
     b.redraw(cx);
     let (over_sidebar, over_page) = (b.rect(cx, "sidebar").center(), b.rect(cx, "page").center());
     let mut v = b.visual(cx);

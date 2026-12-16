@@ -72,7 +72,7 @@ fn two_tabs_first_shown(cx: &mut TestAppContext) -> (Browser, TabId) {
     let browser = Browser::open(cx);
     let first = browser.active();
     browser.new_tab(cx, "https://other.test/");
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, first)
@@ -254,7 +254,7 @@ fn pinned_beside_shown(cx: &mut TestAppContext, pin: TabPin) -> (Browser, TabId,
             pin: Some(pin),
         },
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, first, pinned)

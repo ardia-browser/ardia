@@ -262,14 +262,7 @@ fn sliding_profiles_keep_distinct_glass_groups_and_stationary_viewport_clips(
 ) {
     let browser = pinned_tiles(cx, 1);
     let home = browser.profile();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work = browser
         .state()
         .profile_order
@@ -277,13 +270,7 @@ fn sliding_profiles_keep_distinct_glass_groups_and_stationary_viewport_clips(
         .find(|p| **p != home)
         .cloned()
         .expect("the work profile");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work.clone(),
-        },
-    );
+    browser.switch_profile(cx, &work);
     for index in 0..2 {
         let tab = browser.new_tab(cx, &format!("https://work{index}.example/"));
         browser.act(
@@ -294,13 +281,7 @@ fn sliding_profiles_keep_distinct_glass_groups_and_stationary_viewport_clips(
             },
         );
     }
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home.clone(),
-        },
-    );
+    browser.switch_profile(cx, &home);
     browser.settle_rows(cx);
     browser.redraw(cx);
 

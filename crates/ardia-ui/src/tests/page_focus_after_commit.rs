@@ -709,12 +709,10 @@ fn peek_keeps_its_source_page_out_and_refocuses_its_own_page(cx: &mut TestAppCon
 fn an_inactive_split_pane_never_takes_the_keyboard_from_the_focused_one(cx: &mut TestAppContext) {
     let (browser, left) = shown_page(cx);
     let right = browser.new_tab(cx, "https://right.example/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![left.clone(), right.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![left.clone(), right.clone()],
+        Orientation::Horizontal,
     );
     attach_page(&browser, cx, &right);
     give_page_focus(&browser, cx, &left);
@@ -753,7 +751,7 @@ fn two_shown_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     let (browser, first) = shown_page(cx);
     let second = browser.new_tab(cx, "https://second.example/");
     attach_page(&browser, cx, &second);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     frames(&browser, cx, 4);
     give_page_focus(&browser, cx, &first);
     (browser, first, second)
@@ -761,7 +759,7 @@ fn two_shown_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
 
 fn activate_from_outside(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Vec<TabId> {
     let before = browser.host.page_focus_asks().len();
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     frames(browser, cx, 4);
     browser.host.page_focus_asks().split_off(before)
 }

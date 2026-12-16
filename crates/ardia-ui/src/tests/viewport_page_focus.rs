@@ -1,4 +1,4 @@
-use ardia_state::{Action, TabId};
+use ardia_state::TabId;
 use gpui::{
     AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
     Styled as _, TestAppContext, Window, div, px,
@@ -33,7 +33,7 @@ fn two_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     browser.settle_rows(cx);
     outlast_page_focus_wait(cx);
     frames(&browser, cx, retry_frames());
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     frames(&browser, cx, retry_frames());
     assert!(
         page_holds_focus(&browser, cx, &first),
@@ -160,12 +160,7 @@ fn replacing_the_root_under_the_focused_page_hands_focus_to_the_next_page_shown(
         "keyboard focus stays on the browser window so its shortcuts keep working"
     );
 
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     frames(&browser, cx, retry_frames());
     assert!(
         page_holds_focus(&browser, cx, &second),

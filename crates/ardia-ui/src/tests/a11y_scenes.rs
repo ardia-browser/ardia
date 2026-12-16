@@ -90,13 +90,7 @@ pub fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'stati
 pub fn sidebar(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
     let tile = titled(&browser, cx, "https://tile.example", "Tile Page");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tile,
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tile, Some(TabPin::TILE));
     let first = titled(&browser, cx, "https://one.example", "First Page");
     let second = titled(&browser, cx, "https://two.example", "Second Page");
     browser.act(
@@ -135,13 +129,7 @@ pub fn sidebar(cx: &mut TestAppContext) -> Vec<Node> {
 pub fn away(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
     let tab = titled(&browser, cx, "https://home.example/start", "Home Page");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::Row));
     browser.act(
         cx,
         Action::UpdatePage {
@@ -175,13 +163,7 @@ pub fn peek(cx: &mut TestAppContext) -> Vec<Node> {
 pub fn tile_letters(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
     send(&browser, cx, Msg::TileLetters(Some(tab)));
     browser.redraw(cx);
     tree(cx, browser.handle.into())
@@ -189,13 +171,7 @@ pub fn tile_letters(cx: &mut TestAppContext) -> Vec<Node> {
 
 pub fn strip(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     browser.patch(cx, SettingsPatch::new().set("tabStripMode", "simple"));
     for i in 0..40 {
         browser
@@ -464,13 +440,13 @@ pub fn player(cx: &mut TestAppContext, live: bool) -> Vec<Node> {
     let browser = Browser::open(cx);
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser.host.set_now_playing(
         &music,
         Some(now_playing(if live { None } else { Some(240.0) })),
         crate::media::mini_player::now_ms(),
     );
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     tree(cx, browser.handle.into())
 }

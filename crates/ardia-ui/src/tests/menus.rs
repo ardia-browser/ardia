@@ -87,13 +87,7 @@ fn the_tab_menu_matches_the_old_sections(cx: &mut TestAppContext) {
 fn a_top_app_offers_its_pinned_section_and_no_split(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
     let list = tab_titles(&browser, &tab);
     assert!(list.contains(&"Unpin from Top Apps".to_owned()));
     assert!(!list.contains(&"Open in Split View".to_owned()));
@@ -111,13 +105,7 @@ fn a_pinned_tabs_customize_menu_offers_reopen_at_pinned_url_and_toggles_its_own_
 ) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
     let reopen = |browser: &Browser| {
         let state = browser.state();
         let entries = tab_or_selection(&state, &window_of(browser, &state), &tab);
@@ -510,14 +498,7 @@ fn the_group_move_menu_keeps_the_group_together(cx: &mut TestAppContext) {
 fn the_group_profile_menu_moves_the_whole_group(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", None);
     browser.act(
         cx,
         Action::CreateGroup {
@@ -615,14 +596,7 @@ fn move_to_pinned_on_a_top_apps_tile_unpins_it(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn holding_option_in_the_profiles_menu_opens_a_profile_in_a_new_window(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let state = browser.state();
     let window = window_of(&browser, &state);
     let menu = profile_menu(&state, &window);
@@ -685,19 +659,8 @@ fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppCon
     let other_a = browser.new_tab(cx, "https://example.org/a");
     let other_b = browser.new_tab(cx, "https://example.net/b");
     let pinned = browser.new_tab(cx, "https://example.com/pin");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: pinned.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.set_pin(cx, &pinned, Some(TabPin::Row));
+    browser.activate_tab(cx, &active);
     for (idx, tab) in [&active, &other_a, &other_b, &pinned].iter().enumerate() {
         browser.act(
             cx,

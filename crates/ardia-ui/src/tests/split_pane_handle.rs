@@ -35,14 +35,12 @@ fn on_screen(browser: &Browser, cx: &mut TestAppContext, prefix: &str, tab: &Tab
 fn split_pair(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId) {
     let first = browser.active();
     let second = browser.new_tab(cx, "https://second.example");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     (first, second)
 }
@@ -252,7 +250,7 @@ fn update_page(
 }
 
 fn select_pane(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    b.act(cx, Action::ActivateTab { tab: tab.clone() });
+    b.activate_tab(cx, &tab);
 }
 
 fn set_shares(b: &Browser, cx: &mut TestAppContext, tab: &TabId, sizes: Vec<f64>) {
@@ -1065,12 +1063,7 @@ fn right_clicking_a_badge_in_the_address_field_opens_the_url_menu(cx: &mut TestA
 fn right_clicking_narrow_pane_badges_does_not_open_the_window_menu(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = toolbar_scene(cx, true, WindowKind::Incognito);
     draw_as(Some(Platform::Linux));
-    b.act(
-        cx,
-        Action::ToggleSidebar {
-            window: b.window.clone(),
-        },
-    );
+    b.toggle_sidebar(cx);
     set_shares(&b, cx, &tabs[0], vec![0.205, 0.4, 0.395]);
     resize(&b, cx, 500., 400.);
     for selector in ["url-incognito", "url-lock"] {

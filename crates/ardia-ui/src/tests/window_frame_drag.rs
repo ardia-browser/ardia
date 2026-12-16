@@ -767,13 +767,7 @@ impl AddressSurface {
         let patch = match self {
             AddressSurface::ToolbarField => SettingsPatch::new().set("addressBar", "toolbar"),
             AddressSurface::HorizontalTabs => {
-                browser.act(
-                    cx,
-                    Action::SetTabLayout {
-                        window: Some(browser.window.clone()),
-                        layout: ardia_state::model::TabLayout::Top,
-                    },
-                );
+                browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
                 SettingsPatch::new()
             }
             AddressSurface::SidebarField | AddressSurface::FloatingSidebar => {

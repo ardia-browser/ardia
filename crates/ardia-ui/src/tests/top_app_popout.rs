@@ -8,13 +8,7 @@ const CURRENT: &str = "https://music.example/album/42?track=7#lyrics";
 
 fn pin(browser: &Browser, cx: &mut TestAppContext) -> TabId {
     let tab = browser.new_tab(cx, HOME);
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
     tab
 }
 
@@ -113,12 +107,10 @@ fn floating_sidebar_preserves_the_split(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let other = pin(&browser, cx);
     let tab = away(&browser, cx);
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![tab.clone(), other.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![tab.clone(), other.clone()],
+        Orientation::Horizontal,
     );
     browser.settle_rows(cx);
     float_the_sidebar(&browser, cx);
@@ -190,13 +182,7 @@ fn a_pinned_row_in_the_dock_still_toggles_selection(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = top_strip(cx);
     let tab = away(&browser, cx);
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::Row));
     let other = browser.new_tab(cx, "https://other.example/");
     browser.settle_strip(cx);
     browser.click_with(

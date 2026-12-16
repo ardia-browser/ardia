@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use gpui::TestAppContext;
 
@@ -33,14 +32,7 @@ pub(super) fn wear(doc: serde_json::Value) -> ThreadLook {
 #[gpui::test]
 fn a_themes_layout_hides_the_sidebar_parts_it_names(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Blue),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Blue));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "new-tab-row").is_some());
     assert!(browser.bounds(cx, "profile-indicator").is_some());

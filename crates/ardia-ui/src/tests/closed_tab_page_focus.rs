@@ -36,7 +36,7 @@ fn pages_with_views(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabI
 }
 
 fn focused_on(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     frames(browser, cx, retry_frames());
     assert!(
         page_holds_focus(browser, cx, tab),
@@ -169,12 +169,10 @@ fn split_with_focus_on_the_inactive_pane(
 ) -> (Browser, TabId, TabId) {
     let (browser, tabs) = pages_with_views(cx, 3);
     focused_on(&browser, cx, &tabs[1]);
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![tabs[0].clone(), tabs[1].clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![tabs[0].clone(), tabs[1].clone()],
+        Orientation::Horizontal,
     );
     frames(&browser, cx, retry_frames());
     let active = browser.active();
@@ -211,12 +209,10 @@ fn split_with_focus_on_the_inactive_pane(
 fn a_page_view_at_a_freed_views_address_still_activates_its_pane_on_focus(cx: &mut TestAppContext) {
     let (browser, tabs) = pages_with_views(cx, 3);
     focused_on(&browser, cx, &tabs[1]);
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![tabs[0].clone(), tabs[1].clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![tabs[0].clone(), tabs[1].clone()],
+        Orientation::Horizontal,
     );
     frames(&browser, cx, retry_frames());
     let active = browser.active();

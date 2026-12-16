@@ -10,12 +10,7 @@ use crate::mock::HostCall;
 fn expanded_peek(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId) {
     let source = browser.active();
     let other = browser.new_tab(cx, "https://other.example/");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: source.clone(),
-        },
-    );
+    browser.activate_tab(cx, &source);
     let peek = browser
         .host
         .store()
@@ -130,7 +125,7 @@ fn a_peek_opened_behind_closes_on_back_without_stealing_the_source(cx: &mut Test
     let tab = state.tab(peek.as_str()).expect("the background tab");
     assert_eq!(tab.link_opener_id.as_ref(), Some(&source));
     assert!(history_with(&state, tab, false, false).back_closes);
-    browser.act(cx, Action::ActivateTab { tab: peek.clone() });
+    browser.activate_tab(cx, &peek);
     assert_eq!(browser.active(), peek);
     browser.keys(cx, "cmd-[");
     assert!(browser.state().tab(peek.as_str()).is_none());

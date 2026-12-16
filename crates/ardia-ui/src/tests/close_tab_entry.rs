@@ -102,12 +102,7 @@ fn the_selected_row_pill_counts_each_showing_and_each_press(cx: &mut TestAppCont
     let tabs: Vec<ardia_state::TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://long{i}.test/page")))
         .collect();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[39].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[39]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let list = browser.bounds(cx, "sidebar-list").expect("the list");

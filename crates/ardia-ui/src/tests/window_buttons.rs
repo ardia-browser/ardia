@@ -1359,12 +1359,10 @@ fn linux_frame_keeps_the_split_seam_and_tiled_edges_flush(cx: &mut TestAppContex
             .set("tabLayout", "top")
             .set("interfaceScale", 1.1),
     );
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first, second],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![first, second],
+        ardia_state::model::Orientation::Horizontal,
     );
     cx.simulate_window_decorations_change(
         browser.handle.into(),

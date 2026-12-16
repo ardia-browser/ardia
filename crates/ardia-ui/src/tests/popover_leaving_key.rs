@@ -178,13 +178,7 @@ fn switching_to_another_app_closes_a_pinned_folder_panel(cx: &mut TestAppContext
     let a = browser.new_tab(cx, "https://a.example/");
     let b = browser.new_tab(cx, "https://b.example/");
     for tab in [&a, &b] {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,

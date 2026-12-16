@@ -127,7 +127,7 @@ fn nested_world(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId, Group
 #[gpui::test]
 fn folding_a_parent_keeps_only_the_open_tab_from_its_child_group(cx: &mut TestAppContext) {
     let (browser, t, work, inner) = nested_world(cx);
-    browser.act(cx, Action::ActivateTab { tab: t[1].clone() });
+    browser.activate_tab(cx, &t[1]);
     browser.redraw(cx);
     fold(&browser, cx, &work, true);
     let state = browser.state();
@@ -241,7 +241,7 @@ fn under_a_folded_nested_group_that_ends_the_list_a_tab_can_land_in_the_parent(
     browser.settle_rows(cx);
     let work = group(&browser, cx, &[&t[1], &t[2], &t[3]], "Work");
     let inner = group(&browser, cx, &[&t[2], &t[3]], "Inner");
-    browser.act(cx, Action::ActivateTab { tab: t[3].clone() });
+    browser.activate_tab(cx, &t[3]);
     browser.redraw(cx);
     fold(&browser, cx, &inner, true);
     assert!(browser.bounds(cx, row(&t[2])).is_none(), "the fold hides b");
@@ -280,7 +280,7 @@ fn the_primary_modifier_click_adds_a_top_strip_tab_to_the_selection(cx: &mut Tes
         cx,
         ardia_state::settings::SettingsPatch::new().set("tabLayout", "top"),
     );
-    browser.act(cx, Action::ActivateTab { tab: a.clone() });
+    browser.activate_tab(cx, &a);
     browser.redraw(cx);
     let chip: &'static str = Box::leak(format!("strip-tab:{}", b.as_str()).into_boxed_str());
     let at = browser.bounds(cx, chip).expect("the chip").center();

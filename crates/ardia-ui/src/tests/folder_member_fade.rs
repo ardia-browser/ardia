@@ -101,12 +101,7 @@ fn folder_drawing(
         closed: tabs[2].clone(),
         outside,
     };
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: members.outside.clone(),
-        },
-    );
+    browser.activate_tab(cx, &members.outside);
     browser.act(
         cx,
         Action::SleepTabs {
@@ -275,20 +270,14 @@ fn a_closed_top_app_fades_in_the_horizontal_dock(cx: &mut TestAppContext) {
                 pin: Some(TabPin::TILE),
             },
         );
-        browser.act(cx, Action::ActivateTab { tab: outside });
+        browser.activate_tab(cx, &outside);
         browser.act(
             cx,
             Action::UnloadTopApp {
                 tab: tiles[1].clone(),
             },
         );
-        browser.act(
-            cx,
-            Action::SetTabLayout {
-                window: Some(browser.window.clone()),
-                layout: TabLayout::Top,
-            },
-        );
+        browser.set_tab_layout(cx, TabLayout::Top);
         browser.settle_rows(cx);
         browser.redraw(cx);
         let live = icon_opacity(&browser, cx, format!("strip-pin-icon:{}", tiles[0]));
@@ -375,20 +364,14 @@ fn a_sleeping_top_app_letter_face_fades_in_the_horizontal_dock(cx: &mut TestAppC
                 pin: Some(TabPin::TILE),
             },
         );
-        browser.act(cx, Action::ActivateTab { tab: outside });
+        browser.activate_tab(cx, &outside);
         browser.act(
             cx,
             Action::SleepTabs {
                 tabs: vec![tiles[1].clone()],
             },
         );
-        browser.act(
-            cx,
-            Action::SetTabLayout {
-                window: Some(browser.window.clone()),
-                layout: TabLayout::Top,
-            },
-        );
+        browser.set_tab_layout(cx, TabLayout::Top);
         browser.settle_rows(cx);
         browser.redraw(cx);
         let state = browser.state();

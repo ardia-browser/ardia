@@ -123,13 +123,7 @@ impl Side {
     }
 
     fn pin(&self, cx: &mut TestAppContext, tab: &TabId, pin: TabPin) {
-        self.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(pin),
-            },
-        );
+        self.set_pin(cx, &tab, Some(pin));
     }
 
     fn patch_group(&self, cx: &mut TestAppContext, group: &GroupId, patch: GroupPatch) {
@@ -193,13 +187,7 @@ impl Side {
     }
 
     fn switch_to(&self, cx: &mut TestAppContext, profile: &ProfileId) {
-        self.act(
-            cx,
-            Action::SwitchProfile {
-                window: self.window.clone(),
-                profile: profile.clone(),
-            },
-        );
+        self.switch_profile(cx, &profile);
     }
 
     fn page_to(&self, profile: &ProfileId) {
@@ -334,7 +322,7 @@ fn group_chevron_turns_all_the_way_on_plain_frames(cx: &mut TestAppContext) {
         if clicked {
             b.tab(cx, "outside");
         } else {
-            b.act(cx, Action::ActivateTab { tab: g1 });
+            b.activate_tab(cx, &g1);
         }
         b.settle(cx);
 
@@ -431,7 +419,7 @@ fn split_rows_over_top_apps_full_split_limit_and_scrolled_selected_pill(cx: &mut
     for t in [&t1, &t2] {
         b.pin(cx, t, TabPin::Row);
     }
-    b.act(cx, Action::ActivateTab { tab: c });
+    b.activate_tab(cx, &c);
     b.settle(cx);
     let list = b.bounds(cx, "sidebar-list").expect("list");
     b.scroll(cx, list.center(), -1500., 4);
@@ -462,7 +450,7 @@ fn a_group_header_scrolled_far_out_of_the_list_lets_its_hover_go(cx: &mut TestAp
         .into_iter()
         .find(|t| *t != g1 && *t != g2)
         .expect("outside");
-    b.act(cx, Action::ActivateTab { tab: outside });
+    b.activate_tab(cx, &outside);
     b.settle(cx);
     let header = b.bounds(cx, "group-header").expect("header");
     let key = group_list::header_hover_key(g.as_str());

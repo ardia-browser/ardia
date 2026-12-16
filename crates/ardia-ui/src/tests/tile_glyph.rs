@@ -145,13 +145,7 @@ fn home_without_an_icon(tab: &TabId, url: &str) -> Action {
 }
 
 fn pin_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
     browser.host.set_icon_theme(tab.clone(), blurred());
 }
 
@@ -196,7 +190,7 @@ fn a_top_app_sent_to_a_sign_in_host_keeps_its_pinned_sites_icon(cx: &mut TestApp
     let tile = browser.new_tab(cx, CALENDAR);
     pin_tile(&browser, cx, &tile);
     icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
-    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    browser.activate_tab(cx, &tile);
     assert_eq!(
         selected_tile_face(&browser, cx),
         Favicon::Image(Arc::clone(&calendar))
@@ -209,14 +203,14 @@ fn a_top_app_sent_to_a_sign_in_host_keeps_its_pinned_sites_icon(cx: &mut TestApp
         Favicon::Image(Arc::clone(&calendar)),
         "the open tile keeps the pinned site's icon while its tab is on the sign-in host"
     );
-    browser.act(cx, Action::ActivateTab { tab: other });
+    browser.activate_tab(cx, &other);
     assert_eq!(
         resting_tile_face(&browser, cx),
         Favicon::Image(Arc::clone(&calendar)),
         "a resting tile left on the sign-in host keeps the pinned site's icon too"
     );
 
-    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    browser.activate_tab(cx, &tile);
     browser.act(cx, home_without_an_icon(&tile, CALENDAR_WEEK));
     assert_eq!(
         selected_tile_face(&browser, cx),
@@ -252,7 +246,7 @@ fn a_fresh_home_icon_counts_even_when_it_matches_the_sign_in_icon(cx: &mut TestA
     let tile = browser.new_tab(cx, CALENDAR);
     pin_tile(&browser, cx, &tile);
     icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
-    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    browser.activate_tab(cx, &tile);
     assert_eq!(
         selected_tile_face(&browser, cx),
         Favicon::Image(Arc::clone(&calendar))
@@ -286,7 +280,7 @@ fn a_fresh_home_icon_sent_in_the_same_pump_as_the_clear_shows(cx: &mut TestAppCo
     let tile = browser.new_tab(cx, CALENDAR);
     pin_tile(&browser, cx, &tile);
     icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
-    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    browser.activate_tab(cx, &tile);
     browser.redraw(cx);
     commit(&browser, cx, &tile, SIGN_IN);
     icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
@@ -324,7 +318,7 @@ fn a_redirected_top_app_whose_icon_is_not_downloaded_draws_its_pinned_sites_mark
     let tile = browser.new_tab(cx, CALENDAR);
     pin_tile(&browser, cx, &tile);
     icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
-    browser.act(cx, Action::ActivateTab { tab: other });
+    browser.activate_tab(cx, &other);
     browser.redraw(cx);
     commit(&browser, cx, &tile, SIGN_IN);
     icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
@@ -364,7 +358,7 @@ fn a_top_app_never_seen_on_its_pinned_host_keeps_the_page_icon(cx: &mut TestAppC
             url: Some(GMAIL_SHORT.to_owned()),
         },
     );
-    browser.act(cx, Action::ActivateTab { tab: other });
+    browser.activate_tab(cx, &other);
     assert_eq!(
         resting_tile_face(&browser, cx),
         Favicon::Image(unread),
@@ -376,13 +370,7 @@ fn a_top_app_never_seen_on_its_pinned_host_keeps_the_page_icon(cx: &mut TestAppC
 fn only_a_top_app_trades_the_live_page_icon_for_its_pinned_sites(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let row = browser.new_tab(cx, CALENDAR);
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: row.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &row, Some(TabPin::Row));
     let loose = browser.new_tab(cx, CALENDAR);
     for tab in [&row, &loose] {
         icon_arrives(&browser, cx, tab, CALENDAR_ICON);
@@ -467,13 +455,7 @@ fn a_dragged_redirected_top_app_carries_its_pinned_sites_icon(cx: &mut TestAppCo
         Favicon::Image(Arc::clone(&calendar)),
         "a sidebar tile dragged out keeps its pinned site's icon"
     );
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: ardia_state::model::TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
     browser.redraw(cx);
     assert_eq!(
         dragged_icon(&browser, cx, &format!("strip-pin:{}", tile.as_str())),
@@ -492,7 +474,7 @@ fn a_tile_re_pinned_away_and_back_forgets_its_old_sites_icon(cx: &mut TestAppCon
     let tile = browser.new_tab(cx, CALENDAR);
     pin_tile(&browser, cx, &tile);
     icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
-    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    browser.activate_tab(cx, &tile);
     browser.redraw(cx);
     browser.act(
         cx,

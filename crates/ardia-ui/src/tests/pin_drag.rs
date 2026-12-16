@@ -32,13 +32,7 @@ fn docked(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabI
     );
     let made: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &made {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::TILE));
     }
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -118,13 +112,7 @@ fn pin_drops_keep_the_original_tab_in_its_own_window(cx: &mut TestAppContext) {
     )[0]
     .clone();
     let pinned = browser.new_tab(cx, "https://inbox.test/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: pinned,
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &pinned, Some(TabPin::Row));
     for n in 0..3 {
         let members = [
             browser.new_tab(cx, &format!("https://folder{n}.test/one")),
@@ -177,7 +165,7 @@ fn pin_drops_keep_the_original_tab_in_its_own_window(cx: &mut TestAppContext) {
                     .expect("second window"),
             );
         }
-        browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+        browser.activate_tab(cx, &tab);
         browser.redraw(cx);
         browser.settle_rows(cx);
 
@@ -342,12 +330,10 @@ fn a_split_row_dropped_on_the_tiles_is_not_pinned_as_tiles(cx: &mut TestAppConte
     let pinned = docked(&browser, cx, &["https://one.test/"]);
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![a.clone(), b.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![a.clone(), b.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -444,12 +430,7 @@ fn the_pressed_row_becomes_active_and_stays_active_as_a_tile(cx: &mut TestAppCon
     let pinned = docked(&browser, cx, &["https://one.test/"]);
     let tab = browser.new_tab(cx, "https://row.test/");
     let active = browser.new_tab(cx, "https://active.test/");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.activate_tab(cx, &active);
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -464,12 +445,7 @@ fn the_pressed_row_becomes_active_and_stays_active_as_a_tile(cx: &mut TestAppCon
         tab,
         "a plain press switches to the row, as the old app does"
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.activate_tab(cx, &active);
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &active);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -492,12 +468,10 @@ fn a_split_row_released_on_a_tile_spot_still_pins_nothing(cx: &mut TestAppContex
     let pinned = docked(&browser, cx, &["https://one.test/"]);
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![a.clone(), b.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![a.clone(), b.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -538,13 +512,7 @@ fn pinned_rows_scene(browser: &Browser, cx: &mut TestAppContext) -> (Vec<TabId>,
         .map(|url| browser.new_tab(cx, url))
         .collect();
     for tab in &pinned {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Row),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::Row));
     }
     browser.new_tab(cx, "https://a.test/");
     let tab = browser.new_tab(cx, "https://row.test/");
@@ -740,12 +708,10 @@ fn a_split_row_dropped_on_the_bookmarks_bar_bookmarks_every_pane(cx: &mut TestAp
         "https://alpha.example/",
     )
     .expect("a bar bookmark");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![a.clone(), b],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![a.clone(), b],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.new_tab(cx, "https://elsewhere.test/");
     browser.redraw(cx);

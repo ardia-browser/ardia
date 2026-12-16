@@ -418,12 +418,10 @@ fn the_star_on_an_inactive_split_pane_bookmarks_that_pane(cx: &mut TestAppContex
     );
     let left = browser.new_tab(cx, LEFT);
     let right = browser.new_tab(cx, RIGHT);
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![left.clone(), right.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![left.clone(), right.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     let window: gpui::AnyWindowHandle = browser.handle.into();
@@ -432,9 +430,9 @@ fn the_star_on_an_inactive_split_pane_bookmarks_that_pane(cx: &mut TestAppContex
         .expect("the window is open");
     assert_eq!(stars, 2, "each split pane shows its own star");
 
-    browser.act(cx, Action::ActivateTab { tab: left.clone() });
+    browser.activate_tab(cx, &left);
     let (clicked, url, other, other_url) = if star_pane_left_of_middle(&browser, cx) {
-        browser.act(cx, Action::ActivateTab { tab: right.clone() });
+        browser.activate_tab(cx, &right);
         (left, LEFT, right, RIGHT)
     } else {
         (right, RIGHT, left, LEFT)
@@ -588,7 +586,7 @@ fn bookmark_all_tabs_stays_at_the_window_corner_from_a_lower_split_pane(cx: &mut
     );
     seed(&browser);
     let split = browser.bounds(cx, "split-view").expect("the split");
-    browser.act(cx, Action::ActivateTab { tab: lower });
+    browser.activate_tab(cx, &lower);
     browser.redraw(cx);
     let ring = browser
         .bounds(cx, "split-focus-ring")
@@ -661,7 +659,7 @@ fn bookmark_each_stacked_pane(
     let mut placed = Vec::new();
     for (tab, pane) in tabs.into_iter().zip(["top pane", "bottom pane"]) {
         let case = format!("{label}, {pane}");
-        browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+        browser.activate_tab(cx, &tab);
         browser.redraw(cx);
         let dialog = run_layer_command(&browser, cx, "bookmarkPage", &case);
         assert_dialog_inside_window(&browser, cx, dialog, &case);

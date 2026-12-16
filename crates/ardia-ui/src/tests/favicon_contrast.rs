@@ -65,7 +65,7 @@ fn sidebar_with(
         },
     );
     let other = browser.new_tab(cx, "https://other.example/");
-    browser.act(cx, Action::ActivateTab { tab: other });
+    browser.activate_tab(cx, &other);
     if !loaded {
         browser.act(
             cx,

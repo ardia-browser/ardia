@@ -17,15 +17,9 @@ struct Scene {
 fn scene(cx: &mut TestAppContext) -> Scene {
     let browser = Browser::open(cx);
     let top_app = browser.new_tab(cx, "https://mail.test/inbox");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: top_app.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &top_app, Some(TabPin::TILE));
     let page = browser.new_tab(cx, "https://reading.test/");
-    browser.act(cx, Action::ActivateTab { tab: page.clone() });
+    browser.activate_tab(cx, &page);
     browser.redraw(cx);
     browser.settle_rows(cx);
     Scene {
@@ -220,12 +214,7 @@ fn a_top_app_held_on_a_sidebar_tab_splits_a_copy_and_stays_pinned(cx: &mut TestA
         .map(|t| t.url.clone())
         .expect("the Top App");
     let other = scene.browser.new_tab(cx, "https://other.test/");
-    scene.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: scene.page.clone(),
-        },
-    );
+    scene.browser.activate_tab(cx, &scene.page);
     scene.browser.redraw(cx);
     scene.browser.settle_rows(cx);
     let before = scene.browser.tab_count();
@@ -257,19 +246,12 @@ fn a_top_app_held_on_a_sidebar_split_row_adds_a_copy_pane(cx: &mut TestAppContex
     let scene = scene(cx);
     scene.browser.hold_makes(cx, "split");
     let other = scene.browser.new_tab(cx, "https://other.test/");
-    scene.browser.act(
+    scene.browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![scene.page.clone(), other],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![scene.page.clone(), other],
+        ardia_state::model::Orientation::Horizontal,
     );
-    scene.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: scene.page.clone(),
-        },
-    );
+    scene.browser.activate_tab(cx, &scene.page);
     scene.browser.redraw(cx);
     scene.browser.settle_rows(cx);
     let before = scene.browser.tab_count();
@@ -327,13 +309,7 @@ fn folder_scene(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, TabId) {
         .map(|url| browser.new_tab(cx, url))
         .collect();
     for tab in &members {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,
@@ -344,7 +320,7 @@ fn folder_scene(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, TabId) {
         },
     );
     let page = browser.new_tab(cx, "https://reading.test/");
-    browser.act(cx, Action::ActivateTab { tab: page.clone() });
+    browser.activate_tab(cx, &page);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, members, page)

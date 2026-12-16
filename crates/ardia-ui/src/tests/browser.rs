@@ -195,7 +195,7 @@ impl H {
     }
 
     fn activate(&self, cx: &mut TestAppContext, tab: &TabId) {
-        self.act(cx, Action::ActivateTab { tab: tab.clone() });
+        self.activate_tab(cx, &tab);
     }
 
     fn set(&self, cx: &mut TestAppContext, key: &str, value: impl Into<serde_json::Value>) {
@@ -1115,7 +1115,7 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
             pin: Some(ardia_state::model::TabPin::TILE),
         },
     );
-    browser.act(cx, Action::ActivateTab { tab: page.clone() });
+    browser.activate_tab(cx, &page);
     assert_eq!(browser.active(), page);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(
@@ -1140,12 +1140,7 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     );
 
     motion_clock::step_by_hand();
-    browser.act(
-        cx,
-        Action::ToggleSidebar {
-            window: browser.window.clone(),
-        },
-    );
+    browser.toggle_sidebar(cx);
     browser.redraw(cx);
     motion_clock::advance(std::time::Duration::from_secs(2));
     cx.executor()

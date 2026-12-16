@@ -67,7 +67,7 @@ fn playing_in_background(
             tab
         })
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     tabs
 }
@@ -182,12 +182,7 @@ fn a_second_session_rests_as_a_chip_beside_the_pill_and_a_click_swaps_them(
         browser.bounds(cx, "sidebar-player-chip-0").is_some(),
         "the one it replaced takes the chip"
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: browser.active(),
-        },
-    );
+    browser.activate_tab(cx, &browser.active());
     browser.redraw(cx);
     assert_eq!(
         primary(&browser)[0],
@@ -846,14 +841,7 @@ fn dark_classic_and_across_profiles_still_show_every_session(cx: &mut TestAppCon
             .set("playingNowAcrossProfiles", true),
     );
     let tabs = playing_in_background(cx, &browser, 2, |_| None);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     browser.redraw(cx);
     browser.settle_rows(cx);
     assert!(browser.bounds(cx, "sidebar-player").is_some());
@@ -1228,14 +1216,7 @@ fn a_shared_card_that_goes_away_mid_drag_drops_the_drag(cx: &mut TestAppContext)
         ardia_state::settings::SettingsPatch::new().set("playingNowAcrossProfiles", true),
     );
     let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser

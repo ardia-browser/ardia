@@ -59,13 +59,7 @@ fn in_view(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Result<()
 
 fn crowded(cx: &mut TestAppContext, nested: bool) -> (Browser, Vec<TabId>, GroupId) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     let tabs: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://crowd{i}.test/")))
         .collect();
@@ -95,12 +89,7 @@ fn crowded(cx: &mut TestAppContext, nested: bool) -> (Browser, Vec<TabId>, Group
         );
     }
     fold(&browser, cx, &work, true);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[39].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[39]);
     settle(&browser, cx);
     (browser, tabs, work)
 }
@@ -125,13 +114,7 @@ fn opening_and_closing_a_group_keeps_the_selected_tab_in_view_on_a_crowded_top_s
 #[gpui::test]
 fn opening_a_wide_group_reveals_the_selected_member_not_the_group_start(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     let tabs: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://wide{i}.test/")))
         .collect();
@@ -151,12 +134,7 @@ fn opening_a_wide_group_reveals_the_selected_member_not_the_group_start(cx: &mut
         .map(|g| g.id.clone())
         .expect("the group");
     fold(&browser, cx, &wide, true);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[33].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[33]);
     settle(&browser, cx);
     fold(&browser, cx, &wide, false);
     in_view(&browser, cx, &tabs[33]).unwrap_or_else(|e| panic!("after the wide group opens: {e}"));
@@ -180,13 +158,7 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
         )),
         None,
     );
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     browser.patch(
         cx,
         SettingsPatch::new()
@@ -318,13 +290,7 @@ fn auto_hidden_top_strip_with_open_peek(cx: &mut TestAppContext) -> Browser {
     use gpui::{Modifiers, VisualTestContext, point, px};
 
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     browser.patch(cx, SettingsPatch::new().set("autoHideTabs", true));
     land_the_hidden_strip(&browser, cx);
     VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
@@ -428,13 +394,7 @@ fn reduce_motion_shows_the_peeked_strip_in_place_without_sliding(cx: &mut TestAp
 
     cx.update(|cx| cx.set_reduce_motion(true));
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     browser.patch(cx, SettingsPatch::new().set("autoHideTabs", true));
     land_the_hidden_strip(&browser, cx);
     VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(

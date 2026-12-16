@@ -30,7 +30,7 @@ fn leaving_a_playing_tab_shows_the_sidebar_player_and_going_back_ends_it(cx: &mu
     let browser = Browser::open(cx);
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
@@ -40,7 +40,7 @@ fn leaving_a_playing_tab_shows_the_sidebar_player_and_going_back_ends_it(cx: &mu
         "no player for the shown tab"
     );
 
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "sidebar-player").is_some(),
@@ -76,11 +76,11 @@ fn the_sidebar_player_has_room_above_it_with_new_tab_at_the_top(cx: &mut TestApp
     for n in 0..20 {
         browser.new_tab(cx, &format!("https://example.com/{n}"));
     }
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
 
     let list = browser.bounds(cx, "sidebar-list").expect("sidebar list");
@@ -94,11 +94,11 @@ fn dismissing_the_player_hides_it_without_pausing(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player").is_some());
 
@@ -126,13 +126,13 @@ fn a_tab_left_paused_gets_no_player(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     let now = crate::media::mini_player::now_ms();
     browser.host.set_now_playing(&music, Some(playing()), now);
     let mut paused = playing();
     paused.playback = crate::media::session::Playback::Paused;
     browser.host.set_now_playing(&music, Some(paused), now);
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player").is_none());
 }
@@ -157,13 +157,7 @@ fn a_pinned_tabs_hover_card_shows_the_player_only_once_its_media_has_played(
 ) {
     let browser = Browser::open(cx);
     let clip = browser.new_tab(cx, "https://video.example.com/clip");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: clip.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &clip, Some(TabPin::TILE));
     let now = crate::media::mini_player::now_ms();
     browser
         .host
@@ -211,13 +205,7 @@ fn only_pinned_tabs_with_media_controls_get_the_mini_player(cx: &mut TestAppCont
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
     assert!(!browser.host.shows_mini_player(&music));
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: music.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &music, Some(TabPin::TILE));
     assert!(browser.host.shows_mini_player(&music));
     browser
         .host
@@ -264,7 +252,7 @@ fn a_shared_tab_shows_the_share_bar_until_dismissed(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
     let capturer = browser.new_tab(cx, "https://meet.example/room");
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     let share = crate::media::share::TabShare {
         id: 1,
         switchable: true,
@@ -370,12 +358,7 @@ fn the_shared_tab_and_the_tab_sharing_it_carry_the_screen_share_badge_in_the_sid
     let shared = browser.active();
     let capturer = browser.new_tab(cx, "https://meet.example/room");
     let bystander = browser.new_tab(cx, "https://news.example/");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: shared.clone(),
-        },
-    );
+    browser.activate_tab(cx, &shared);
     share_into(&browser, cx, &shared, &capturer);
     assert!(badge_on(&browser, cx, &shared));
     assert!(badge_on(&browser, cx, &capturer));
@@ -386,13 +369,7 @@ fn the_shared_tab_and_the_tab_sharing_it_carry_the_screen_share_badge_in_the_sid
 fn a_pinned_tile_being_shared_carries_the_screen_share_badge(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let shared = browser.new_tab(cx, "https://docs.example/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: shared.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &shared, Some(TabPin::TILE));
     let capturer = browser.new_tab(cx, "https://meet.example/room");
     share_into(&browser, cx, &shared, &capturer);
     assert!(badge_on(&browser, cx, &shared));
@@ -403,7 +380,7 @@ fn the_share_bar_says_who_sees_what_on_one_line(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
     let capturer = browser.new_tab(cx, "https://meet.example/room");
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     share_into(&browser, cx, &tab, &capturer);
     std::thread::sleep(std::time::Duration::from_millis(200));
     browser.redraw(cx);
@@ -525,12 +502,7 @@ fn the_share_picker_offers_no_webkit_tab_to_share(cx: &mut TestAppContext) {
             engine: Some(ardia_state::model::PageEngine::Webkit),
         },
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: asking.clone(),
-        },
-    );
+    browser.activate_tab(cx, &asking);
     browser.host.set_display_request(&asking, display_request());
     browser.redraw(cx);
     let card = |tab: &TabId| -> &'static str {
@@ -706,11 +678,11 @@ fn the_sidebar_players_glass_shadow_is_not_cut_at_the_card(cx: &mut TestAppConte
     );
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let card = browser.bounds(cx, "sidebar-player").expect("the player");
     cx.update_window(browser.handle.into(), |_, window, cx| {
@@ -767,11 +739,11 @@ fn the_sidebar_players_close_button_sits_concentric_in_the_cards_corner(cx: &mut
     let browser = Browser::open(cx);
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let card = browser.bounds(cx, "sidebar-player").expect("the player");
     let close = browser
@@ -825,14 +797,14 @@ fn a_call_card_trades_pause_and_skips_for_the_tabs_mute(cx: &mut TestAppContext)
     let browser = Browser::open(cx);
     let first = browser.active();
     let meet = browser.new_tab(cx, "https://meet.google.com/abc-defg-hij");
-    browser.act(cx, Action::ActivateTab { tab: meet.clone() });
+    browser.activate_tab(cx, &meet);
     on_a_call(&browser, &meet);
     browser.host.set_now_playing(
         &meet,
         Some(meet_call()),
         crate::media::mini_player::now_ms(),
     );
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player").is_some());
     let profile = browser.profile();
@@ -869,7 +841,7 @@ fn a_live_stream_sharing_the_screen_keeps_its_playback_controls(cx: &mut TestApp
     let browser = Browser::open(cx);
     let first = browser.active();
     let radio = browser.new_tab(cx, "https://radio.example.com/live");
-    browser.act(cx, Action::ActivateTab { tab: radio.clone() });
+    browser.activate_tab(cx, &radio);
     browser.host.set_media_access(
         &radio,
         crate::host_data::MediaCapture {
@@ -883,7 +855,7 @@ fn a_live_stream_sharing_the_screen_keeps_its_playback_controls(cx: &mut TestApp
     browser
         .host
         .set_now_playing(&radio, Some(stream), crate::media::mini_player::now_ms());
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let profile = browser.profile();
     let key = format!("sidebar-player:{}:{}", browser.window, profile);
@@ -907,13 +879,7 @@ fn a_pinned_calls_hover_player_shows_mute_not_pause_or_skips(cx: &mut TestAppCon
     let browser = Browser::open(cx);
     let meet = browser.new_tab(cx, "https://meet.google.com/abc-defg-hij");
     browser.new_tab(cx, "https://example.org/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: meet.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &meet, Some(TabPin::TILE));
     on_a_call(&browser, &meet);
     browser.host.set_now_playing(
         &meet,
@@ -1012,19 +978,12 @@ fn the_shared_cards_glass_stays_one_native_view_through_a_space_swipe(cx: &mut T
     );
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
-    browser.act(cx, Action::ActivateTab { tab: first });
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.activate_tab(cx, &first);
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     crate::sidebar::motion_clock::step_by_hand();
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -1134,19 +1093,12 @@ fn moving_new_tab_to_the_top_moves_the_docked_shared_card_on_that_same_frame(
     for n in 0..30 {
         browser.new_tab(cx, &format!("https://example.com/{n}"));
     }
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
-    browser.act(cx, Action::ActivateTab { tab: first });
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.activate_tab(cx, &first);
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser.redraw(cx);
@@ -1192,7 +1144,7 @@ fn the_share_bar_offers_share_this_tab_instead_only_for_a_switchable_share(
     let tab = browser.active();
     let capturer = browser.new_tab(cx, "https://meet.example/room");
     let shared = browser.new_tab(cx, "https://docs.example/");
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     for switchable in [true, false] {
         browser.host.set_share_bar(
             &tab,

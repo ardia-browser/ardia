@@ -151,7 +151,7 @@ fn dragging_a_bottom_pinned_folder_above_a_collapsed_pinned_folder_keeps_it_pinn
     let t: Vec<TabId> = (0..6)
         .map(|i| browser.new_tab(cx, &format!("https://pf{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[5].clone() });
+    browser.activate_tab(cx, &t[5]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let top_folder = make_group(&browser, cx, &[&t[0], &t[1]], "Top", true, true);
@@ -180,7 +180,7 @@ fn dragging_an_expanded_bottom_pinned_folder_above_a_collapsed_pinned_folder_kee
     let t: Vec<TabId> = (0..6)
         .map(|i| browser.new_tab(cx, &format!("https://epf{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[5].clone() });
+    browser.activate_tab(cx, &t[5]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let top_folder = make_group(&browser, cx, &[&t[0], &t[1]], "Top", true, true);
@@ -209,7 +209,7 @@ fn dragging_a_pinned_folder_between_two_collapsed_pinned_folders_reorders_withou
     let t: Vec<TabId> = (0..8)
         .map(|i| browser.new_tab(cx, &format!("https://mid{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[7].clone() });
+    browser.activate_tab(cx, &t[7]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let first = make_group(&browser, cx, &[&t[0], &t[1]], "First", true, true);
@@ -253,7 +253,7 @@ fn dragging_a_bottom_pinned_folder_above_a_pinned_tab_keeps_it_pinned_first(
     let t: Vec<TabId> = (0..5)
         .map(|i| browser.new_tab(cx, &format!("https://pt{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[4].clone() });
+    browser.activate_tab(cx, &t[4]);
     browser.act(
         cx,
         Action::PinTabs {
@@ -288,7 +288,7 @@ fn dragging_a_pinned_tab_between_collapsed_pinned_folders_keeps_it_pinned(cx: &m
     let t: Vec<TabId> = (0..7)
         .map(|i| browser.new_tab(cx, &format!("https://tab{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[6].clone() });
+    browser.activate_tab(cx, &t[6]);
     browser.act(
         cx,
         Action::PinTabs {
@@ -324,7 +324,7 @@ fn dragging_an_unpinned_tab_above_a_collapsed_pinned_folder_pins_it_before_the_f
     let t: Vec<TabId> = (0..5)
         .map(|i| browser.new_tab(cx, &format!("https://up{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[4].clone() });
+    browser.activate_tab(cx, &t[4]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = make_group(&browser, cx, &[&t[0], &t[1]], "Pinned", true, true);
@@ -352,7 +352,7 @@ fn dragging_a_nested_pinned_folder_above_a_collapsed_sibling_keeps_it_pinned_in_
     let t: Vec<TabId> = (0..7)
         .map(|i| browser.new_tab(cx, &format!("https://nest{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[6].clone() });
+    browser.activate_tab(cx, &t[6]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let outer = make_group(
@@ -403,7 +403,7 @@ fn dragging_a_pinned_split_row_above_a_collapsed_pinned_folder_keeps_it_pinned(
     let t: Vec<TabId> = (0..6)
         .map(|i| browser.new_tab(cx, &format!("https://sp{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[5].clone() });
+    browser.activate_tab(cx, &t[5]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = make_group(&browser, cx, &[&t[0], &t[1]], "Pinned", true, true);
@@ -414,12 +414,10 @@ fn dragging_a_pinned_split_row_above_a_collapsed_pinned_folder_keeps_it_pinned(
             pin: Some(TabPin::Row),
         },
     );
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![t[2].clone(), t[3].clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![t[2].clone(), t[3].clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -462,7 +460,7 @@ fn dragging_a_folder_into_and_out_of_the_pinned_section_across_collapsed_folders
     let t: Vec<TabId> = (0..8)
         .map(|i| browser.new_tab(cx, &format!("https://io{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[7].clone() });
+    browser.activate_tab(cx, &t[7]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let pinned_folder = make_group(&browser, cx, &[&t[0], &t[1]], "Pinned", true, true);
@@ -499,13 +497,7 @@ fn dragging_a_folder_into_and_out_of_the_pinned_section_across_collapsed_folders
 fn make_tile_folder(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabId> {
     let tabs: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &tabs {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,
@@ -530,7 +522,7 @@ fn dragging_a_tile_folder_above_a_collapsed_unpinned_folder_leaves_its_tabs_outs
     let t: Vec<TabId> = (0..3)
         .map(|i| browser.new_tab(cx, &format!("https://tfl{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[2].clone() });
+    browser.activate_tab(cx, &t[2]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = make_group(&browser, cx, &[&initial, &t[0]], "Collapsed", false, true);
@@ -581,7 +573,7 @@ fn dragging_a_tile_folder_above_a_nested_collapsed_folder_places_its_tabs_in_the
     let t: Vec<TabId> = (0..5)
         .map(|i| browser.new_tab(cx, &format!("https://ntfl{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[4].clone() });
+    browser.activate_tab(cx, &t[4]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let outer = make_group(&browser, cx, &[&t[0], &t[1], &t[2]], "Outer", false, false);
@@ -632,7 +624,7 @@ fn dragging_a_bottom_pinned_folder_to_top_edge_of_expanded_pinned_folder_reorder
     let t: Vec<TabId> = (0..6)
         .map(|i| browser.new_tab(cx, &format!("https://exp{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[5].clone() });
+    browser.activate_tab(cx, &t[5]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let top_folder = make_group(&browser, cx, &[&t[0], &t[1]], "Top", true, false);
@@ -664,7 +656,7 @@ fn dragging_a_collapsed_pinned_folder_onto_expanded_folder_top_reorders_and_cent
     let t: Vec<TabId> = (0..6)
         .map(|i| browser.new_tab(cx, &format!("https://expc{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[5].clone() });
+    browser.activate_tab(cx, &t[5]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let top_folder = make_group(&browser, cx, &[&t[0], &t[1]], "Top", true, false);
@@ -705,16 +697,14 @@ fn dragging_an_unpinned_split_row_beside_a_collapsed_unpinned_folder_keeps_the_s
     let t: Vec<TabId> = (0..6)
         .map(|i| browser.new_tab(cx, &format!("https://usp{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[5].clone() });
+    browser.activate_tab(cx, &t[5]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = make_group(&browser, cx, &[&t[0], &t[1]], "Collapsed", false, true);
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![t[2].clone(), t[3].clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![t[2].clone(), t[3].clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -802,12 +792,7 @@ fn dragging_a_tile_folder_to_lower_edge_of_collapsed_folder_with_active_tab_keep
     let t: Vec<TabId> = (0..3)
         .map(|i| browser.new_tab(cx, &format!("https://actl{i}.test/")))
         .collect();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: initial.clone(),
-        },
-    );
+    browser.activate_tab(cx, &initial);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = make_group(
@@ -885,7 +870,7 @@ fn dragging_first_nested_folder_to_expanded_parent_top_edge_places_it_above_pare
     let t: Vec<TabId> = (0..5)
         .map(|i| browser.new_tab(cx, &format!("https://fnf{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[4].clone() });
+    browser.activate_tab(cx, &t[4]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let outer = make_group(&browser, cx, &[&t[0], &t[1], &t[2]], "Outer", true, false);
@@ -930,7 +915,7 @@ fn dragging_first_split_in_expanded_folder_to_folder_top_edge_places_it_above_fo
     let t: Vec<TabId> = (0..5)
         .map(|i| browser.new_tab(cx, &format!("https://fsp{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: t[4].clone() });
+    browser.activate_tab(cx, &t[4]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = make_group(
@@ -941,12 +926,10 @@ fn dragging_first_split_in_expanded_folder_to_folder_top_edge_places_it_above_fo
         false,
         false,
     );
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![t[0].clone(), t[1].clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![t[0].clone(), t[1].clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);

@@ -223,13 +223,7 @@ fn without_engine_support_only_a_container_tab_can_go_back_to_default(cx: &mut T
 #[gpui::test]
 fn the_selected_strip_tab_wears_its_container_on_its_own_surface(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: ardia_state::model::TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
     let boxed = browser.new_tab(cx, "https://example.com/");
     let resting = browser.new_tab(cx, "https://example.org/");
     let bank = create(&browser, cx, &boxed, "Bank");
@@ -242,7 +236,7 @@ fn the_selected_strip_tab_wears_its_container_on_its_own_surface(cx: &mut TestAp
             },
         );
     }
-    browser.act(cx, Action::ActivateTab { tab: boxed.clone() });
+    browser.activate_tab(cx, &boxed);
     let leak = |prefix: &str, id: &TabId| -> &'static str {
         Box::leak(format!("{prefix}:{id}").into_boxed_str())
     };

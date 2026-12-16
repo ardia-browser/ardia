@@ -781,7 +781,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     cx.update(|cx| cx.set_reduce_motion(true));
     let first = browser.new_tab(cx, "https://one.example/");
     let second = browser.new_tab(cx, "https://two.example/");
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     let window: gpui::AnyWindowHandle = browser.handle.into();
     window
         .update(cx, |_, window, _| window.activate_a11y_for_tests())
@@ -828,12 +828,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "vertical sidebar docked AX count");
 
-    browser.act(
-        cx,
-        Action::ToggleSidebar {
-            window: browser.window.clone(),
-        },
-    );
+    browser.toggle_sidebar(cx);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -842,14 +837,12 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "vertical sidebar collapsed AX count");
 
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -861,12 +854,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "split view leading active must not duplicate cue"
     );
 
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -887,19 +875,12 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     let empty_leading = browser.new_tab(cx, "");
     let loaded_trailing = browser.new_tab(cx, "https://trailing.example/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![empty_leading.clone(), loaded_trailing.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![empty_leading.clone(), loaded_trailing.clone()],
+        Orientation::Horizontal,
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: loaded_trailing.clone(),
-        },
-    );
+    browser.activate_tab(cx, &loaded_trailing);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -959,12 +940,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             .set("tabLayout", "top"),
     );
     if !browser.state().sidebar_shown(browser.window.as_str()) {
-        browser.act(
-            cx,
-            Action::ToggleSidebar {
-                window: browser.window.clone(),
-            },
-        );
+        browser.toggle_sidebar(cx);
     }
     let (selectors, ax_count) = cues(cx);
     assert_eq!(selectors.len(), 1, "top strip: {selectors:?}");
@@ -1065,12 +1041,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     assert_eq!(ax_count, 1, "arc minimalism AX count");
 
     browser.patch(cx, SettingsPatch::new().set("minimalismMode", false));
-    browser.act(
-        cx,
-        Action::ToggleSidebar {
-            window: browser.window.clone(),
-        },
-    );
+    browser.toggle_sidebar(cx);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -1148,12 +1119,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "never"));
 
     let custom_tab = browser.new_tab(cx, "https://one.example/");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: custom_tab.clone(),
-        },
-    );
+    browser.activate_tab(cx, &custom_tab);
 
     browser.act(
         cx,

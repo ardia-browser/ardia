@@ -10,25 +10,17 @@ use crate::sidebar::row_look;
 fn top_apps(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabId> {
     let tiles: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &tiles {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Tile { folder: None }),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::Tile { folder: None }));
     }
     browser.settle_rows(cx);
     tiles
 }
 
 fn split(browser: &Browser, cx: &mut TestAppContext, panes: &[&TabId]) -> &'static str {
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: panes.iter().map(|tab| (*tab).clone()).collect(),
-            orientation: Orientation::Horizontal,
-        },
+        panes.iter().map(|tab| (*tab).clone()).collect(),
+        Orientation::Horizontal,
     );
     browser.settle_rows(cx);
     let split = browser
@@ -41,7 +33,7 @@ fn split(browser: &Browser, cx: &mut TestAppContext, panes: &[&TabId]) -> &'stat
 }
 
 fn focus(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     browser.settle_rows(cx);
 }
 

@@ -162,13 +162,7 @@ fn chips_rest_on_the_card(
 }
 
 fn horizontal(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: ardia_state::model::TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
     browser.redraw(cx);
 }
 
@@ -314,7 +308,7 @@ fn new_tab_page_reported(browser: &Browser, cx: &mut TestAppContext) {
         .tab
         .expect("a tab id");
     cx.run_until_parked();
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     let url = browser
         .state()
         .tab(tab.as_str())

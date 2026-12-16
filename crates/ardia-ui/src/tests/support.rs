@@ -2,10 +2,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_engine::NativeViewHandle;
-use ardia_state::model::{TabLayout, TabPin};
+use ardia_state::model::{Orientation, TabLayout, TabPin};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{Action, BrowserState, NewTab, PageUpdate, ProfileId, TabId, WindowId};
+use ardia_theme::ProfileColor;
 use gpui::{
     AppContext as _, Bounds, Modifiers, MouseButton, Pixels, Point, SharedString, TestAppContext,
     VisualTestContext, WindowHandle, point, px,
@@ -208,6 +209,47 @@ impl Browser {
         ) -> R,
     ) -> R {
         self.handle.update(cx, update).expect("the window is open")
+    }
+
+    pub fn activate_tab(&self, cx: &mut TestAppContext, tab: &TabId) {
+        self.act(cx, Action::ActivateTab { tab: tab.clone() });
+    }
+
+    pub fn set_pin(&self, cx: &mut TestAppContext, tab: &TabId, pin: Option<TabPin>) {
+        let tab = tab.clone();
+        self.act(cx, Action::SetPin { tab, pin });
+    }
+
+    pub fn split_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>, orientation: Orientation) {
+        self.act(cx, Action::SplitTabs { tabs, orientation });
+    }
+
+    pub fn switch_profile(&self, cx: &mut TestAppContext, profile: &ProfileId) {
+        let window = self.window.clone();
+        let profile = profile.clone();
+        self.act(cx, Action::SwitchProfile { window, profile });
+    }
+
+    pub fn set_tab_layout(&self, cx: &mut TestAppContext, layout: TabLayout) {
+        let window = Some(self.window.clone());
+        self.act(cx, Action::SetTabLayout { window, layout });
+    }
+
+    pub fn toggle_sidebar(&self, cx: &mut TestAppContext) {
+        let window = self.window.clone();
+        self.act(cx, Action::ToggleSidebar { window });
+    }
+
+    pub fn create_profile(&self, cx: &mut TestAppContext, name: &str, color: Option<ProfileColor>) {
+        let name = name.into();
+        self.act(
+            cx,
+            Action::CreateProfile {
+                name,
+                color,
+                icon: None,
+            },
+        );
     }
 
     pub fn profile(&self) -> ProfileId {

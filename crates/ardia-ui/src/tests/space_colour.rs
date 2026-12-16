@@ -27,14 +27,7 @@ fn three_profiles(cx: &mut TestAppContext) -> (Browser, Vec<ProfileId>) {
         ("Work", ardia_theme::ProfileColor::Green),
         ("School", ardia_theme::ProfileColor::Orange),
     ] {
-        browser.act(
-            cx,
-            Action::CreateProfile {
-                name: name.into(),
-                color: Some(color),
-                icon: None,
-            },
-        );
+        browser.create_profile(cx, name, Some(color));
     }
     let order = browser.state().profile_order.to_vec();
     motion_clock::step_by_hand();
@@ -109,13 +102,7 @@ fn a_profile_shortcut_cross_fades_the_window_colour(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
     let next = order[1].clone();
     let trace = film(&browser, cx, |browser, cx| {
-        browser.act(
-            cx,
-            Action::SwitchProfile {
-                window: browser.window.clone(),
-                profile: next,
-            },
-        );
+        browser.switch_profile(cx, &next);
     });
     motion_clock::run_freely();
     assert_cross_fades(&trace, "shortcut");
@@ -126,13 +113,7 @@ fn clicking_a_far_profile_dot_fades_through_each_profile_it_passes(cx: &mut Test
     let (browser, order) = three_profiles(cx);
     let (first, middle, far) = (order[0].clone(), order[1].clone(), order[2].clone());
     let switch_to = |profile: &ProfileId, cx: &mut TestAppContext| {
-        browser.act(
-            cx,
-            Action::SwitchProfile {
-                window: browser.window.clone(),
-                profile: profile.clone(),
-            },
-        );
+        browser.switch_profile(cx, &profile);
         settle(&browser, cx);
     };
     switch_to(&middle, cx);
@@ -260,20 +241,9 @@ fn the_window_losing_key_mid_switch_keeps_the_profile_cross_fade_running(cx: &mu
             },
         },
     );
-    browser.act(
-        cx,
-        Action::ToggleSidebar {
-            window: browser.window.clone(),
-        },
-    );
+    browser.toggle_sidebar(cx);
     settle(&browser, cx);
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: order[1].clone(),
-        },
-    );
+    browser.switch_profile(cx, &order[1]);
     for _ in 0..3 {
         browser.redraw(cx);
         motion_clock::advance(Duration::from_millis(16));

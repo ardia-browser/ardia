@@ -182,13 +182,7 @@ fn hover_mini_player(cx: &mut TestAppContext, video: bool) -> (Browser, TabId) {
     let browser = Browser::open(cx);
     let music = browser.new_tab(cx, "https://music.example.com/play");
     browser.new_tab(cx, "https://example.org/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: music.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &music, Some(TabPin::TILE));
     browser.host.set_now_playing(
         &music,
         Some(playing_with_video(video)),
@@ -254,11 +248,11 @@ fn a_sidebar_players_art_does_not_shrink_on_press_under_reduce_motion(cx: &mut T
     let browser = Browser::open(cx);
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     settle(cx, browser.handle.into());
     held_still_then_shrinks_with_motion(
         cx,

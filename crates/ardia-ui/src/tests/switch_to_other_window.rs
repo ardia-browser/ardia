@@ -122,13 +122,7 @@ fn return_switches_to_a_renamed_pinned_tab_instead_of_completing_its_site(cx: &m
             title: Some("Work mail".into()),
         },
     );
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: pinned.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &pinned, Some(TabPin::Row));
     for typed in ["mail", "work"] {
         let blank = bar_into_blank(&browser, cx);
         let tabs = browser.tab_count();

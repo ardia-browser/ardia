@@ -32,7 +32,7 @@ fn split(browser: &Browser, cx: &mut TestAppContext, orientation: Orientation) -
             orientation,
         },
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     first
 }
@@ -231,14 +231,8 @@ fn three_panes_keep_their_hairlines_clear_at_110_percent_on_a_125_display(cx: &m
         browser.new_tab(cx, "https://second.example"),
         browser.new_tab(cx, "https://third.example"),
     ];
-    browser.act(
-        cx,
-        Action::SplitTabs {
-            tabs: tabs.to_vec(),
-            orientation: Orientation::Horizontal,
-        },
-    );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.split_tabs(cx, tabs.to_vec(), Orientation::Horizontal);
+    browser.activate_tab(cx, &first);
     VisualTestContext::from_window(browser.handle.into(), cx).simulate_scale_factor_change(1.25);
     setting(&browser, cx, "interfaceScale", serde_json::json!(1.1));
     assert!((f64::from(crate::scale::current()) - 1.1).abs() < 1e-4);

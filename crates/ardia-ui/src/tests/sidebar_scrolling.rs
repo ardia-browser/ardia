@@ -12,12 +12,7 @@ fn an_overflowing_tab_list_scrolls_by_wheel_and_draws_no_scroll_bar(cx: &mut Tes
     let tabs: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://long{i}.test/page")))
         .collect();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser.redraw(cx);
@@ -82,12 +77,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
     for i in 0..40 {
         browser.new_tab(cx, &format!("https://behind{i}.test/"));
     }
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.activate_tab(cx, &active);
     cx.simulate_window_resize(browser.handle.into(), gpui::size(px(1000.0), px(600.0)));
     cx.run_until_parked();
     folders::toggle_folder_panel(
@@ -221,7 +211,7 @@ fn open_collapsed_group_panel(
         .cloned()
         .expect("a group");
     let other = browser.new_tab(cx, "https://outside.test/");
-    browser.act(cx, Action::ActivateTab { tab: other });
+    browser.activate_tab(cx, &other);
     browser.act(
         cx,
         Action::UpdateGroup {

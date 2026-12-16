@@ -35,7 +35,7 @@ fn open_with_overflowing_tabs(cx: &mut TestAppContext) -> Browser {
     let _: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://overflow{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser
 }
 

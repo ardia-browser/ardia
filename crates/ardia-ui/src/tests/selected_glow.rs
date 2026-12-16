@@ -75,7 +75,7 @@ fn shadows_around(
 fn a_lifted_row_casts_the_old_apps_ghost_shadow_and_nothing_cuts_its_tail(cx: &mut TestAppContext) {
     let (browser, tabs) = dark_green(cx);
     let held = tabs[3].clone();
-    browser.act(cx, Action::ActivateTab { tab: held.clone() });
+    browser.activate_tab(cx, &held);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let row = browser.bounds(cx, selector(&held)).expect("the row");
@@ -162,12 +162,7 @@ fn the_resting_selected_glow_reaches_its_full_tail_over_a_folded_group(cx: &mut 
         },
     );
     let active = tabs[3].clone();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.activate_tab(cx, &active);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let row = browser.bounds(cx, selector(&active)).expect("the row");

@@ -15,14 +15,8 @@ fn with_tile(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     let browser = Browser::open(cx);
     let regular = browser.active();
     let tile = browser.new_tab(cx, "https://mail.example/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tile.clone(),
-            pin: Some(TabPin::Tile { folder: None }),
-        },
-    );
-    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    browser.set_pin(cx, &tile, Some(TabPin::Tile { folder: None }));
+    browser.activate_tab(cx, &tile);
     browser.redraw(cx);
     (browser, tile, regular)
 }
@@ -81,12 +75,7 @@ fn a_loaded_top_app_unloads_from_its_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_loaded_top_app_in_the_background_offers_unload_not_sleep(cx: &mut TestAppContext) {
     let (browser, tile, regular) = with_tile(cx);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: regular.clone(),
-        },
-    );
+    browser.activate_tab(cx, &regular);
     browser.redraw(cx);
     right_click_tile(&browser, cx, &tile);
     assert!(browser.bounds(cx, "menu-sleep").is_none());
@@ -134,7 +123,7 @@ fn unload_shows_the_close_tab_hint_only_where_close_tab_unloads(cx: &mut TestApp
     let close_tab = crate::keybindings::hint(&browser.state(), "closeTab");
     assert!(close_tab.is_some());
     assert_eq!(unload_hint(&browser, &tile), close_tab);
-    browser.act(cx, Action::ActivateTab { tab: regular });
+    browser.activate_tab(cx, &regular);
     assert_eq!(unload_hint(&browser, &tile), None);
 }
 
@@ -142,12 +131,7 @@ fn unload_shows_the_close_tab_hint_only_where_close_tab_unloads(cx: &mut TestApp
 fn sleep_selected_tabs_leaves_a_loaded_top_app_to_unload(cx: &mut TestAppContext) {
     let (browser, tile, regular) = with_tile(cx);
     let other = browser.new_tab(cx, "https://example.org/other");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: regular.clone(),
-        },
-    );
+    browser.activate_tab(cx, &regular);
     for (idx, tab) in [&regular, &other, &tile].iter().enumerate() {
         browser.act(
             cx,

@@ -22,13 +22,7 @@ fn scene(cx: &mut TestAppContext) -> Scene {
         .map(|url| browser.new_tab(cx, url))
         .collect();
     for tab in &tiles {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::TILE));
     }
     let inside = browser.new_tab(cx, "https://in1.test/");
     let inside_too = browser.new_tab(cx, "https://in2.test/");
@@ -74,7 +68,7 @@ fn scene(cx: &mut TestAppContext) -> Scene {
         },
     );
     let active = browser.new_tab(cx, "https://active.test/");
-    browser.act(cx, Action::ActivateTab { tab: active });
+    browser.activate_tab(cx, &active);
     browser.redraw(cx);
     browser.settle_rows(cx);
     Scene {

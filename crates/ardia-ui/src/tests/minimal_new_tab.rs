@@ -18,13 +18,7 @@ enum Layout {
 fn browser(cx: &mut TestAppContext, layout: Layout, minimal: bool) -> Browser {
     let browser = Browser::open(cx);
     if matches!(layout, Layout::Horizontal) {
-        browser.act(
-            cx,
-            Action::SetTabLayout {
-                window: Some(browser.window.clone()),
-                layout: TabLayout::Top,
-            },
-        );
+        browser.set_tab_layout(cx, TabLayout::Top);
     }
     browser.patch(cx, SettingsPatch::new().set("minimalismMode", minimal));
     browser.redraw(cx);
@@ -42,7 +36,7 @@ fn blank_tab(browser: &Browser, cx: &mut TestAppContext) -> TabId {
         .expect("a blank tab");
     cx.run_until_parked();
     let tab = outcome.tab.expect("a tab id");
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     browser.redraw(cx);
     tab
 }
@@ -405,19 +399,12 @@ fn clicking_into_an_extensions_new_tab_split_pane_keeps_the_keyboard_there(
         .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
     let home = extension_new_tab(&browser, cx);
     let article = browser.new_tab(cx, "https://example.com/article");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![article.clone(), home.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![article.clone(), home.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: article.clone(),
-        },
-    );
+    browser.activate_tab(cx, &article);
     browser
         .host
         .set_native_views(article.clone(), Some(view_at(0x4100_7600)), None);

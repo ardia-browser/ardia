@@ -30,12 +30,7 @@ fn with_tabs(cx: &mut TestAppContext, n: usize) -> (Browser, Vec<TabId>) {
     cx.run_until_parked();
     let tabs = order(&browser);
     assert_eq!(tabs.len(), n);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, tabs)

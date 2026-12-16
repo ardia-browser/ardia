@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use ardia_state::ProfileId;
 use ardia_state::settings::SettingsPatch;
-use ardia_state::{Action, ProfileId};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{Browser, apply_settings_and_redraw as settings};
@@ -92,14 +92,7 @@ fn a_profile_swipe_on_the_sidebar_goes_through_the_new_tab_bar(cx: &mut TestAppC
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://home.test/");
     let home = browser.profile();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work: ProfileId = browser
         .state()
         .profile_order

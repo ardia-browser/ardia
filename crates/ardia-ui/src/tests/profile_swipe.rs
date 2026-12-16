@@ -16,14 +16,7 @@ fn two_profiles(cx: &mut TestAppContext) -> TwoProfiles {
     let home = browser.profile();
     let home_idle = browser.new_tab(cx, "https://home-idle.test/");
     let home_active = browser.new_tab(cx, "https://home-active.test/");
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work: ProfileId = browser
         .state()
         .profile_order
@@ -31,22 +24,10 @@ fn two_profiles(cx: &mut TestAppContext) -> TwoProfiles {
         .find(|p| **p != home)
         .cloned()
         .expect("the work profile");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work,
-        },
-    );
+    browser.switch_profile(cx, &work);
     let work_idle = browser.new_tab(cx, "https://work-idle.test/");
     let work_active = browser.new_tab(cx, "https://work-active.test/");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home,
-        },
-    );
+    browser.switch_profile(cx, &home);
     browser.redraw(cx);
     browser.settle_rows(cx);
     TwoProfiles {
@@ -137,22 +118,10 @@ fn top_apps_over_a_collapsed_pinned_row(cx: &mut TestAppContext) -> (Browser, Ta
     );
     for host in ["mail", "x", "music"] {
         let tile = browser.new_tab(cx, &format!("https://{host}.test/"));
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tile,
-                pin: Some(ardia_state::model::TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, &tile, Some(ardia_state::model::TabPin::TILE));
     }
     let selected = browser.new_tab(cx, "https://video.test/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: selected.clone(),
-            pin: Some(ardia_state::model::TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &selected, Some(ardia_state::model::TabPin::Row));
     let home = browser.profile();
     browser.act(
         cx,
@@ -164,27 +133,9 @@ fn top_apps_over_a_collapsed_pinned_row(cx: &mut TestAppContext) -> (Browser, Ta
             },
         },
     );
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home,
-        },
-    );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: selected.clone(),
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
+    browser.switch_profile(cx, &home);
+    browser.activate_tab(cx, &selected);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, selected)
@@ -350,13 +301,7 @@ fn the_other_page_draws_its_selected_row_in_its_own_profiles_colours(cx: &mut Te
     set_theme(&s.browser, cx, &home, "light");
     set_theme(&s.browser, cx, &work, "dark");
     let switch = |profile: &ProfileId, cx: &mut TestAppContext| {
-        s.browser.act(
-            cx,
-            Action::SwitchProfile {
-                window: s.browser.window.clone(),
-                profile: profile.clone(),
-            },
-        );
+        s.browser.switch_profile(cx, &profile);
         s.browser.redraw(cx);
         s.browser.settle_rows(cx);
     };
@@ -387,13 +332,7 @@ fn top_strip_profiles(cx: &mut TestAppContext, extra_tabs: usize) -> (Browser, P
     for i in 0..extra_tabs {
         browser.new_tab(cx, &format!("https://more{i}.test/"));
     }
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: ardia_state::model::TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
     browser.redraw(cx);
     let home = browser.profile();
     (browser, home)

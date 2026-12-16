@@ -413,7 +413,7 @@ fn the_revealed_sidebar_sits_above_an_open_peek(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let other = browser.active();
     let front = browser.new_tab(cx, "https://under-peek.test/");
-    browser.act(cx, Action::ActivateTab { tab: front });
+    browser.activate_tab(cx, &front);
     hide_sidebar(&browser, cx);
     browser.act(
         cx,
@@ -554,15 +554,13 @@ fn split_slots_as_the_floating_sidebar_covers_a_pane(
             None,
         );
     }
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     let covered = if side == "left" { first } else { second };
-    browser.act(cx, Action::ActivateTab { tab: covered });
+    browser.activate_tab(cx, &covered);
     hide_sidebar(&browser, cx);
     browser.redraw(cx);
     let before = browser.host.measured_page_slots();
@@ -622,7 +620,7 @@ fn peek_pages_before_and_beside_the_floating_sidebar(
             .set("sidebarSide", side),
     );
     let front = browser.new_tab(cx, "https://under-peek.test/");
-    browser.act(cx, Action::ActivateTab { tab: front });
+    browser.activate_tab(cx, &front);
     hide_sidebar(&browser, cx);
     browser.act(
         cx,

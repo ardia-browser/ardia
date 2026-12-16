@@ -314,12 +314,7 @@ fn top_strip_400_tabs_culls_with_merged_spacers_and_matches_exact_layout(cx: &mu
     );
 
     let mid_tab = tabs[200].clone();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: mid_tab.clone(),
-        },
-    );
+    browser.activate_tab(cx, &mid_tab);
     settle_strip(&browser, cx);
 
     let mid_summary = strip_render_summary(&browser, cx, &entries);

@@ -143,14 +143,7 @@ fn a_download_menu_closes_when_its_download_is_removed(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_profile_menu_closes_when_its_profile_is_deleted(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", None);
     let work = browser
         .state()
         .profile_order

@@ -404,7 +404,7 @@ pub fn build(config: &Config, active: Active, cx: &mut Cx) -> Scene {
         (Active::Shown, Some(fresh)) => fresh,
         (Active::Shown | Active::BeforeTheGroup, _) => tabs[0].clone(),
     };
-    b.act(cx, Action::ActivateTab { tab: pick });
+    b.activate_tab(cx, &pick);
     let patch = SettingsPatch::new()
         .set("glassTintAmount", 0.5)
         .set("tabLayout", config.layout.key())

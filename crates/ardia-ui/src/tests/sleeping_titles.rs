@@ -187,12 +187,10 @@ fn a_sleeping_pinned_away_row_and_split_pane_have_no_strike_bar(cx: &mut TestApp
         let awake_bg = browser.new_tab(cx, "https://awake-ref.example/");
         let split_left = browser.new_tab(cx, "https://left.example/");
         let split_right = browser.new_tab(cx, "https://right.example/");
-        browser.act(
+        browser.split_tabs(
             cx,
-            Action::SplitTabs {
-                tabs: vec![split_left.clone(), split_right.clone()],
-                orientation: Orientation::Horizontal,
-            },
+            vec![split_left.clone(), split_right.clone()],
+            Orientation::Horizontal,
         );
         let _active = browser.new_tab(cx, "https://active.example/");
         browser.act(
@@ -354,12 +352,10 @@ fn the_faded_look_dims_a_sleeping_rows_title_until_it_is_hovered_or_loads(cx: &m
         let awake = browser.new_tab(cx, "https://awake-bg.example/");
         let split_left = browser.new_tab(cx, "https://left.example/");
         let split_right = browser.new_tab(cx, "https://right.example/");
-        browser.act(
+        browser.split_tabs(
             cx,
-            Action::SplitTabs {
-                tabs: vec![split_left.clone(), split_right.clone()],
-                orientation: Orientation::Horizontal,
-            },
+            vec![split_left.clone(), split_right.clone()],
+            Orientation::Horizontal,
         );
         let _active = browser.new_tab(cx, "https://active.example/");
         browser.act(
@@ -478,12 +474,10 @@ fn a_sleeping_half_of_a_top_strip_split_chip_dims_its_title(cx: &mut TestAppCont
         let awake = browser.new_tab(cx, "https://awake-bg.example/");
         let left = browser.new_tab(cx, "https://left.example/");
         let right = browser.new_tab(cx, "https://right.example/");
-        browser.act(
+        browser.split_tabs(
             cx,
-            Action::SplitTabs {
-                tabs: vec![left.clone(), right.clone()],
-                orientation: Orientation::Horizontal,
-            },
+            vec![left.clone(), right.clone()],
+            Orientation::Horizontal,
         );
         let _active = browser.new_tab(cx, "https://active.example/");
         browser.act(

@@ -38,12 +38,7 @@ fn the_new_tab_hero_sits_where_the_old_app_puts_it_with_and_without_a_toolbar(
             })
             .expect("a blank tab");
         cx.run_until_parked();
-        browser.act(
-            cx,
-            Action::ActivateTab {
-                tab: outcome.tab.expect("a tab id"),
-            },
-        );
+        browser.activate_tab(cx, &outcome.tab.expect("a tab id"));
         settle(&browser, cx);
         let page = browser
             .bounds(cx, "new-tab-page")
@@ -95,13 +90,7 @@ fn command_t_in_minimalism_after_an_engine_backed_new_tab_opens_the_command_bar(
         let label = format!("horizontal {top}, engine page {url:?}");
         let browser = open(cx, SettingsPatch::new().set("minimalismMode", true));
         if top {
-            browser.act(
-                cx,
-                Action::SetTabLayout {
-                    window: Some(browser.window.clone()),
-                    layout: ardia_state::model::TabLayout::Top,
-                },
-            );
+            browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
         }
         browser.new_tab(cx, "https://news.example/story");
         settle(&browser, cx);
@@ -141,13 +130,7 @@ fn command_l_on_an_empty_card_opens_the_new_tab_bar_with_the_open_tabs(cx: &mut 
         let label = format!("horizontal {top}");
         let browser = open(cx, SettingsPatch::new().set("minimalismMode", true));
         if top {
-            browser.act(
-                cx,
-                Action::SetTabLayout {
-                    window: Some(browser.window.clone()),
-                    layout: ardia_state::model::TabLayout::Top,
-                },
-            );
+            browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
         }
         for _ in 0..3 {
             browser.new_tab(cx, "https://news.example/story");
@@ -161,12 +144,7 @@ fn command_l_on_an_empty_card_opens_the_new_tab_bar_with_the_open_tabs(cx: &mut 
             })
             .expect("a blank tab");
         cx.run_until_parked();
-        browser.act(
-            cx,
-            Action::ActivateTab {
-                tab: outcome.tab.expect("a tab id"),
-            },
-        );
+        browser.activate_tab(cx, &outcome.tab.expect("a tab id"));
         settle(&browser, cx);
         browser.keys(cx, "escape");
         settle(&browser, cx);

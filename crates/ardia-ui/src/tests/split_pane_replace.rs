@@ -25,14 +25,8 @@ fn split_with_a_loose_tab(cx: &mut TestAppContext, panes: usize) -> Split {
         members.push(browser.new_tab(cx, &format!("https://pane{i}.test/")));
     }
     let loose = browser.new_tab(cx, "https://loose.test/");
-    browser.act(
-        cx,
-        Action::SplitTabs {
-            tabs: members,
-            orientation: Orientation::Horizontal,
-        },
-    );
-    browser.act(cx, Action::ActivateTab { tab: left.clone() });
+    browser.split_tabs(cx, members, Orientation::Horizontal);
+    browser.activate_tab(cx, &left);
     browser.redraw(cx);
     browser.settle_rows(cx);
     Split {
@@ -399,14 +393,7 @@ fn a_tab_from_another_profile_offers_no_pane(cx: &mut TestAppContext) {
         loose,
     } = split_with_a_loose_tab(cx, 2);
     let home = browser.profile();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", None);
     let work = browser
         .state()
         .profile_order
@@ -414,21 +401,9 @@ fn a_tab_from_another_profile_offers_no_pane(cx: &mut TestAppContext) {
         .find(|p| **p != home)
         .cloned()
         .expect("the work profile");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work.clone(),
-        },
-    );
+    browser.switch_profile(cx, &work);
     let stranger = browser.new_tab(cx, "https://work.test/");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home,
-        },
-    );
+    browser.switch_profile(cx, &home);
     let state = browser.state();
     let window = state
         .window(browser.window.as_str())
@@ -473,20 +448,9 @@ fn two_splits(cx: &mut TestAppContext, source: usize) -> (Browser, Vec<TabId>, V
         .map(|i| browser.new_tab(cx, &format!("https://b{i}.test/")))
         .collect();
     for tabs in [&shown, &other] {
-        browser.act(
-            cx,
-            Action::SplitTabs {
-                tabs: tabs.clone(),
-                orientation: Orientation::Horizontal,
-            },
-        );
+        browser.split_tabs(cx, tabs.clone(), Orientation::Horizontal);
     }
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: shown[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &shown[0]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, shown, other)
@@ -561,13 +525,7 @@ fn a_tab_put_in_a_pane_leaves_the_split_where_it_was(cx: &mut TestAppContext) {
     let unrelated = browser.new_tab(cx, "https://unrelated.test/");
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
-    browser.act(
-        cx,
-        Action::SplitTabs {
-            tabs: vec![a.clone(), b.clone()],
-            orientation: Orientation::Horizontal,
-        },
-    );
+    browser.split_tabs(cx, vec![a.clone(), b.clone()], Orientation::Horizontal);
     assert_eq!(
         order(&browser),
         vec![incoming.clone(), unrelated.clone(), a.clone(), b.clone()]
@@ -597,13 +555,7 @@ fn a_tab_put_in_a_pane_of_a_folder_leaves_the_folder_where_it_was(cx: &mut TestA
             name: "Folder".to_owned(),
         },
     );
-    browser.act(
-        cx,
-        Action::SplitTabs {
-            tabs: vec![a.clone(), b.clone()],
-            orientation: Orientation::Horizontal,
-        },
-    );
+    browser.split_tabs(cx, vec![a.clone(), b.clone()], Orientation::Horizontal);
     let folder = browser
         .state()
         .group_of(a.as_str())
@@ -659,13 +611,7 @@ fn a_strip_tab_clicked_beside_a_split_counts_its_pick_and_guards_its_close(
         right,
         left,
     } = split_with_a_loose_tab(cx, 2);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: ardia_state::model::TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
     browser.patch(
         cx,
         ardia_state::settings::SettingsPatch::new().set("tabStripMode", "classic"),
@@ -673,7 +619,7 @@ fn a_strip_tab_clicked_beside_a_split_counts_its_pick_and_guards_its_close(
     browser.settle_strip(cx);
     let _ = picks(&sharing);
     let dragged = browser.new_tab(cx, "https://dragged.test/");
-    browser.act(cx, Action::ActivateTab { tab: left.clone() });
+    browser.activate_tab(cx, &left);
     browser.settle_strip(cx);
     let target = pane_middle(&browser, cx, 1, 2);
     let start = strip_chip(&browser, cx, &dragged).center();

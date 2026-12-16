@@ -306,14 +306,12 @@ fn an_active_strip_chip_and_split_chip_keep_readable_titles_on_a_bright_dark_the
         "active strip chip title stays light on the dark card: {chip_colors:?}"
     );
     let second = browser.new_tab(cx, "https://example.net/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![first.clone(), second],
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     settle(&browser, cx);
     let split_selector: &'static str =
         Box::leak(format!("strip-split-title:{}", first.as_str()).into_boxed_str());

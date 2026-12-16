@@ -25,12 +25,7 @@ fn bottom_group(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId) {
             name: "Below".into(),
         },
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[1].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[1]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let group = browser
@@ -99,12 +94,7 @@ fn long_list_with_the_active_row_out_of_view(cx: &mut TestAppContext) -> (Browse
     let tabs: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://long{i}.test/page")))
         .collect();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[39].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[39]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let list = browser.bounds(cx, "sidebar-list").expect("the list");
@@ -135,12 +125,7 @@ fn the_selected_pill_leaving_rebuilds_no_rows(cx: &mut TestAppContext) {
         browser.bounds(cx, "selected-row-pill").is_some(),
         "the pill points at the selected row below"
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[1].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[1]);
     let frames = rebuilds_per_frame(&browser, cx, 12);
     let busiest = report("pill leaving", &frames[1..]);
     assert!(

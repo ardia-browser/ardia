@@ -399,26 +399,13 @@ fn a_hex_draft_never_lands_on_another_profile_with_the_same_colour(cx: &mut Test
         .expect("a profile")
         .color
         .preset();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(colour),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(colour));
     let second = browser.state().profile_order[1].clone();
     let mut visual = open_personalize(&browser, cx);
     focus(&mut visual, &personalize_hex(&browser));
     retype(&mut visual, "123");
 
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: second.clone(),
-        },
-    );
+    browser.switch_profile(cx, &second);
     browser.redraw(cx);
     let field = personalize_hex(&browser);
     assert!(

@@ -75,7 +75,7 @@ pub fn nested(cx: &mut TestAppContext, total: usize, active: Active) -> Nested {
         Active::Outer => outer_tabs[outer_len - 1].clone(),
         Active::Outside => tabs[0].clone(),
     };
-    browser.act(cx, Action::ActivateTab { tab: pick });
+    browser.activate_tab(cx, &pick);
     browser.redraw(cx);
     browser.settle_rows(cx);
     Nested {
@@ -108,7 +108,7 @@ pub fn owner_shaped(cx: &mut TestAppContext, active: Active, inner_collapsed: bo
         Active::Outer => tabs[5].clone(),
         Active::Outside => tabs[0].clone(),
     };
-    browser.act(cx, Action::ActivateTab { tab: pick });
+    browser.activate_tab(cx, &pick);
     browser.redraw(cx);
     if inner_collapsed {
         set_folded(&browser, cx, &first, true);
@@ -443,21 +443,11 @@ fn hiding_the_tab_a_folded_group_still_shows_folds_it_away_over_the_fold_time(
     browser.redraw(cx);
     browser.settle_rows(cx);
     let group = group(&browser, cx, &tabs[1..4], "Reading");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[2].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[2]);
     browser.redraw(cx);
     set_folded(&browser, cx, &group, true);
     browser.redraw(cx);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let shown = vec![tabs[2].as_str().to_owned()];

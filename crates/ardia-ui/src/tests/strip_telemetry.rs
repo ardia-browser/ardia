@@ -17,13 +17,7 @@ fn field(counts: &serde_json::Map<String, serde_json::Value>, name: &str) -> u64
 
 fn classic_strip(cx: &mut TestAppContext) -> Browser {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     browser.patch(cx, SettingsPatch::new().set("tabStripMode", "classic"));
     let first = browser.active();
     with_favicon(&browser, cx, &first, "https://first.example/favicon.ico");

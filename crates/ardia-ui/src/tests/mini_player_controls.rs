@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use ardia_state::TabId;
 use ardia_state::model::TabPin;
-use ardia_state::{Action, TabId};
 use gpui::AppContext as _;
 use gpui::{
     Bounds, Modifiers, Pixels, Point, ScaledPixels, TestAppContext, VisualTestContext, point, px,
@@ -39,13 +39,7 @@ fn tick(browser: &Browser, cx: &mut TestAppContext, millis: u64) {
 
 fn pinned_playing(browser: &Browser, cx: &mut TestAppContext, url: &str, video: bool) -> TabId {
     let tab = browser.new_tab(cx, url);
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
     browser
         .host
         .set_now_playing(&tab, Some(report(video, 0.6)), now_ms());

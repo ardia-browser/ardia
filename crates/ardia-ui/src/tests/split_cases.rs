@@ -32,12 +32,10 @@ fn tabs(browser: &Browser, cx: &mut TestAppContext, count: usize) -> Vec<TabId> 
 }
 
 fn split(browser: &Browser, cx: &mut TestAppContext, panes: &[TabId]) {
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: panes.to_vec(),
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        panes.to_vec(),
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -105,7 +103,7 @@ fn owner_split(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId, Vec
     let first = blank_tab(browser, cx);
     let second = blank_tab(browser, cx);
     split(browser, cx, &[first.clone(), second.clone()]);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (first, second, list)
@@ -127,7 +125,7 @@ fn an_empty_pinned_pane_closes_from_its_close_button(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (first, second, _) = owner_split(&browser, cx);
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     close_pane(&browser, cx, &second);
     let state = browser.state();
@@ -164,12 +162,7 @@ fn the_shown_empty_pane_closes_from_its_close_button(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (first, second, _) = owner_split(&browser, cx);
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
     close_pane(&browser, cx, &second);
     let state = browser.state();
@@ -183,7 +176,7 @@ fn pressing_a_pane_close_does_not_show_that_pane(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (first, second, _) = owner_split(&browser, cx);
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let close = hover_close(&browser, cx, &second);
     cx.executor().advance_clock(super::support::CLICK_REACH);
@@ -514,12 +507,7 @@ fn escape_closes_an_empty_pinned_pane(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (first, second, _) = owner_split(&browser, cx);
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
     browser.keys(cx, "escape");
     let state = browser.state();

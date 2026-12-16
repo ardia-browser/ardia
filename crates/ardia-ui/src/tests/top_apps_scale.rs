@@ -1,6 +1,6 @@
+use ardia_state::TabId;
 use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
-use ardia_state::{Action, TabId};
 use ardia_theme::layout::{SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, sidebar};
 use gpui::{
     Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
@@ -41,13 +41,7 @@ fn top_apps_at(
         .map(|i| browser.new_tab(cx, &format!("https://top-app-{i}.test/")))
         .collect();
     for tab in &tiles {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Tile { folder: None }),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::Tile { folder: None }));
     }
     browser.settle_rows(cx);
     (browser, tiles)

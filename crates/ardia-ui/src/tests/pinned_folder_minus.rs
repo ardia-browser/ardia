@@ -73,13 +73,8 @@ impl Folder {
     }
 
     fn top_strip_on(&self, cx: &mut TestAppContext, tab: TabId) {
-        self.browser.act(
-            cx,
-            Action::SetTabLayout {
-                window: Some(self.browser.window.clone()),
-                layout: ardia_state::model::TabLayout::Top,
-            },
-        );
+        self.browser
+            .set_tab_layout(cx, ardia_state::model::TabLayout::Top);
         self.browser.act(cx, Action::ActivateTab { tab });
         self.browser.settle_strip(cx);
     }
@@ -121,12 +116,7 @@ impl Folder {
 #[gpui::test]
 fn the_minus_unloads_and_folds_a_folder_whose_tabs_are_off_screen(cx: &mut TestAppContext) {
     let f = pinned_folder(cx);
-    f.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: f.outside.clone(),
-        },
-    );
+    f.browser.activate_tab(cx, &f.outside);
     f.press_minus(cx);
     assert!(f.open_members().is_empty());
     assert!(f.collapsed());
@@ -140,12 +130,7 @@ fn the_minus_unloads_and_folds_a_folder_whose_tabs_are_off_screen(cx: &mut TestA
 fn the_minus_folds_to_the_tab_on_screen_then_unloads_it(cx: &mut TestAppContext) {
     let f = pinned_folder(cx);
     let on_screen = f.members[0].clone();
-    f.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: on_screen.clone(),
-        },
-    );
+    f.browser.activate_tab(cx, &on_screen);
     f.browser.act(
         cx,
         Action::SleepTabs {

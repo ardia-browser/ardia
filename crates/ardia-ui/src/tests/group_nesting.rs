@@ -299,14 +299,14 @@ fn a_gap_beside_a_flattened_row_targets_the_visible_folder(cx: &mut TestAppConte
     use super::nested_fold::set_folded;
     let _clock = SteppedClock::start();
     let (browser, t, work, inner) = nested_world(cx);
-    browser.act(cx, Action::ActivateTab { tab: t[0].clone() });
+    browser.activate_tab(cx, &t[0]);
     set_folded(&browser, cx, &work, true);
     browser.redraw(cx);
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(200));
     browser.redraw(cx);
     let a = browser.bounds(cx, row(&t[0])).unwrap();
     let e = browser.bounds(cx, row(&t[4])).unwrap();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag(
         &mut visual,
         e.center(),
@@ -342,7 +342,7 @@ fn flattened_rows(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId, Gro
 fn show_rows(browser: &Browser, cx: &mut TestAppContext, outer: &GroupId, tabs: &[TabId]) {
     super::nested_fold::set_folded(browser, cx, outer, true);
     for tab in tabs {
-        browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+        browser.activate_tab(cx, tab);
     }
     browser.redraw(cx);
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(200));
@@ -357,7 +357,7 @@ fn reordering_flattened_siblings_keeps_their_hidden_folder(cx: &mut TestAppConte
         let from = browser.bounds(cx, row(&t[source])).unwrap().center();
         let middle = browser.bounds(cx, row(&t[2])).unwrap();
         let to = point(middle.center().x + px(18.), middle.top() - px(1.));
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         drag_to(&mut visual, from, to);
         assert_eq!(
             live_spot(browser.window.as_str()),
@@ -401,7 +401,7 @@ fn drag_and_preview(
     to: Point<Pixels>,
 ) -> Option<DropSpot> {
     let from = browser.bounds(cx, row(tab)).unwrap().center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag_to(&mut visual, from, to);
     let gap = with_drag(browser.window.as_str(), |s| s.aim.gap.clone());
     visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());

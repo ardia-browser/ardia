@@ -423,10 +423,10 @@ fn a_file_dragged_out_of_downloads_survives_switching_apps_mid_drag(cx: &mut Tes
         cx.run_until_parked();
         let at = press_point(&browser, cx, source);
         let within = gpui::point(at.x - gpui::px(20.), at.y);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.accept_external_drags();
         visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-        cx.update_window(browser.handle.into(), |_, window, cx| {
+        cx.in_window(browser.handle.into(), |_, window, cx| {
             window.dispatch_event(
                 MouseMoveEvent {
                     position: within,
@@ -436,18 +436,17 @@ fn a_file_dragged_out_of_downloads_survives_switching_apps_mid_drag(cx: &mut Tes
                 .to_platform_input(),
                 cx,
             );
-        })
-        .expect("open");
+        });
         cx.run_until_parked();
-        let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let visual = browser.visual(cx);
         assert!(
             visual.external_drag_files().is_empty(),
             "{source:?}: the checked file still drags inside the active window"
         );
         assert!(still_dragging(&browser, cx), "{source:?}");
-        VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+        browser.visual(cx).deactivate_window();
         cx.run_until_parked();
-        let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let visual = browser.visual(cx);
         assert_eq!(
             visual.external_drag_files(),
             vec![(file, false)],

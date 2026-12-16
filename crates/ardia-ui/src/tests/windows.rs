@@ -77,6 +77,7 @@ fn live_folder_parts_survive_another_app_rendering_the_same_folder(cx: &mut Test
     assert!(first.host.calls().contains(&HostCall::Live(
         ardia_state::live::LiveCommand::SetCollapsed {
             folder: "lf".into(),
+            window: Some(first.window.clone()),
             collapsed: true
         }
     )));

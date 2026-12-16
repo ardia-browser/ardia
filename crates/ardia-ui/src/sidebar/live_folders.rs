@@ -1433,9 +1433,7 @@ mod ui_tests {
                 .iter()
                 .map(|(window, collapsed)| ((*window).to_owned(), *collapsed))
                 .collect();
-            publish(LiveFeed {
-                folders: vec![(f, data.clone())],
-            });
+            browser.host.set_live_folder(f, data.clone());
             browser.redraw(cx);
             browser.host.take_calls();
             browser.click(cx, "live-folder-header");
@@ -1463,7 +1461,6 @@ mod ui_tests {
             Some((Some(browser.window.clone()), false)),
             "a folder closed in this window opens on a click, whatever other windows show"
         );
-        publish(LiveFeed::default());
     }
 
     #[gpui::test]

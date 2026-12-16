@@ -101,6 +101,7 @@ impl HostPolicy for AppPolicy {
     fn pre_handle_key(&self, window: EngineWindowId, event: &ardia_engine::KeyEvent) -> bool {
         self.coordinator.upgrade().is_some_and(|coordinator| {
             coordinator.take_mac_safe_mode_key(window, event)
+                || coordinator.take_mac_tab_switcher_key(window, event)
                 || coordinator.take_linux_page_shortcut(window, event)
         })
     }
@@ -259,7 +260,49 @@ pub fn popups_open_as_tabs_in(enabled: bool, front: Option<WindowKind>) -> bool 
     enabled && front != Some(WindowKind::LittleArdia)
 }
 
+#[cfg(test)]
+use crate::mac_switcher_keys::mac_key_event_shortcut;
+pub use crate::mac_switcher_keys::window_cycle_claimed;
+
 impl AppCoordinator {
+    fn take_mac_tab_switcher_key(
+        &self,
+        engine_window: EngineWindowId,
+        event: &ardia_engine::KeyEvent,
+    ) -> bool {
+        use ardia_engine::{EngineBackend, KeyEventKind};
+
+        if self.backend() != EngineBackend::Mac || event.kind != KeyEventKind::Down {
+            return false;
+        }
+        let Some(window) = self
+            .bridge
+            .try_lock()
+            .and_then(|bridge| bridge.windows.by_right(&engine_window).cloned())
+        else {
+            return false;
+        };
+        let state = self.store().snapshot();
+        if state.fullscreen_tab(window.as_str()).is_some()
+            || !state
+                .window(window.as_str())
+                .is_some_and(|w| w.kind.shows_sidebar())
+        {
+            return false;
+        }
+        let Some(command) = crate::mac_switcher_keys::mac_switcher_command(&state, event) else {
+            return false;
+        };
+        ardia_telemetry::counts::count("mac_page_tab_switcher_taken");
+        self.effect(crate::coordinator::ShellEffect::RunCommand {
+            window,
+            window_number: None,
+            command: command.to_owned(),
+            mouse_flags: None,
+        });
+        true
+    }
+
     pub fn take_mac_safe_mode_key(
         &self,
         engine_window: EngineWindowId,
@@ -493,6 +536,13 @@ impl AppCoordinator {
             return true;
         }
         if browser.kind == WindowKind::LittleArdia
+            && state
+                .active_tab(state_window.as_str())
+                .is_some_and(|tab| ardia_ui::site::prompts::prompt_waits_on_screen(self, tab))
+        {
+            return false;
+        }
+        if browser.kind == WindowKind::LittleArdia
             && state.fullscreen_tab(state_window.as_str()).is_none()
             && !browser.is_full_screen()
         {
@@ -512,7 +562,7 @@ impl AppCoordinator {
             .tab(tab.as_str())
             .map(|entry| entry.live.find.clone())
             .unwrap_or_default();
-        ardia_ui::host::UiHost::stop_finding(self, tab.clone());
+        ardia_ui::host::UiHost::send(self, ardia_ui::HostCommand::StopFinding(tab.clone()));
         self.dispatch_quietly(ardia_state::Action::SetFind {
             tab,
             find: ardia_state::tabs::FindState {
@@ -668,6 +718,13 @@ impl AppCoordinator {
             "findNext" | "findPrevious" => tab.is_some_and(|t| !t.live.find.query.is_empty()),
             "togglePageEngine" => tab
                 .is_some_and(|t| ardia_state::engines::switchable_engine(&state.settings, &t.url)),
+            "toggleAdaptiveDarkModeForSite" => tab.is_some_and(|t| {
+                ardia_ui::site::model::adaptive_dark_offered(
+                    state,
+                    t,
+                    state.app_dark(self.system_dark()),
+                )
+            }),
             _ => true,
         }
     }
@@ -831,13 +888,7 @@ mod tests {
     }
 
     fn started_app(launch: &str) -> (std::sync::Arc<AppCoordinator>, WindowId) {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch(launch),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -905,13 +956,7 @@ mod tests {
 
     #[test]
     fn return_to_pinned_url_menu_command_uses_alias_aware_same_page() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("pin-menu"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -974,13 +1019,7 @@ mod tests {
     #[test]
     fn install_page_as_app_policy_matches_installable_pages() {
         let _scope = crate::control_scope::ControlScope::isolated();
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("install-policy"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -1066,6 +1105,101 @@ mod tests {
             app.run_page_command(&incognito_tab, ardia_ui::PageCommand::OpenInApp)
                 .is_err(),
             "an incognito page never reaches the engine's reparent command"
+        );
+    }
+
+    #[test]
+    fn window_cycle_claimed_tracks_rebound_backtick_and_layout_keys() {
+        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
+        use ardia_state::shortcuts::{
+            Key, Modifiers, Platform, Shortcut, ShortcutMap, default_sources, set_override,
+        };
+
+        let sources = default_sources(Platform::Mac, &[]);
+        let defaults = ShortcutMap::resolve(&sources, &Default::default());
+        assert_eq!(window_cycle_claimed(&defaults, Some('`')), (false, false));
+
+        let mut overrides = Default::default();
+        set_override(
+            &mut overrides,
+            SWITCHER_FORWARD,
+            Some(&Shortcut::new(Key::Char('`'), Modifiers::COMMAND)),
+        );
+        let forward_only = ShortcutMap::resolve(&sources, &overrides);
+        assert_eq!(
+            window_cycle_claimed(&forward_only, Some('`')),
+            (true, false)
+        );
+
+        set_override(
+            &mut overrides,
+            SWITCHER_BACKWARD,
+            Some(&Shortcut::new(
+                Key::Char('`'),
+                Modifiers {
+                    command: true,
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+            )),
+        );
+        let both = ShortcutMap::resolve(&sources, &overrides);
+        assert_eq!(window_cycle_claimed(&both, Some('`')), (true, true));
+
+        let mut iso_overrides = Default::default();
+        set_override(
+            &mut iso_overrides,
+            SWITCHER_FORWARD,
+            Some(&Shortcut::new(Key::Char('§'), Modifiers::COMMAND)),
+        );
+        let iso = ShortcutMap::resolve(&sources, &iso_overrides);
+        assert_eq!(window_cycle_claimed(&iso, Some('`')), (false, false));
+        assert_eq!(window_cycle_claimed(&iso, Some('§')), (true, false));
+    }
+
+    #[test]
+    fn mac_key_event_shortcut_normalizes_backtab_shifted_symbols_and_function_keys() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers as EngineModifiers};
+        use ardia_state::shortcuts::{Key, Modifiers, Shortcut};
+
+        let key = |characters: &str, modifiers| KeyEvent {
+            kind: KeyEventKind::Down,
+            characters_ignoring_modifiers: characters.to_owned(),
+            modifiers,
+            ..KeyEvent::default()
+        };
+        assert_eq!(
+            mac_key_event_shortcut(&key("\u{19}", EngineModifiers::CONTROL)),
+            Some(Shortcut::new(
+                Key::Tab,
+                Modifiers {
+                    control: true,
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+            ))
+        );
+        assert_eq!(
+            mac_key_event_shortcut(&key(
+                "\u{F703}",
+                EngineModifiers::COMMAND | EngineModifiers::OPTION | EngineModifiers::FUNCTION
+            )),
+            Some(Shortcut::new(
+                Key::Right,
+                Modifiers {
+                    command: true,
+                    option: true,
+                    ..Modifiers::NONE
+                },
+            ))
+        );
+        assert_eq!(
+            mac_key_event_shortcut(&key("\u{F709}", EngineModifiers::FUNCTION)),
+            Some(Shortcut::new(Key::Function(6), Modifiers::NONE))
+        );
+        assert_eq!(
+            mac_key_event_shortcut(&key("", EngineModifiers::COMMAND)),
+            None
         );
     }
 }

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ardia_state::GroupId;
@@ -99,10 +100,17 @@ impl FoldTiming {
     }
 }
 
+#[derive(Clone, Debug)]
+struct KeptRows {
+    flags: Vec<bool>,
+    fade: Transition,
+}
+
 #[derive(Default)]
 pub struct GroupUi {
     hovered: Vec<Hovered>,
-    folds: HashMap<GroupId, Transition>,
+    folds: Folds,
+    kept_rows: HashMap<GroupId, KeptRows>,
     boxes: HashMap<GroupId, Transition>,
     timings: HashMap<GroupId, FoldTiming>,
 }
@@ -132,8 +140,7 @@ impl GroupUi {
     }
 
     pub fn open(&mut self, group: &GroupId, open: bool) -> (f32, bool) {
-        let entry = self
-            .folds
+        let entry = Rc::make_mut(&mut self.folds)
             .entry(group.clone())
             .or_insert_with(|| Transition::settled(open));
         if entry.on != open {
@@ -159,6 +166,52 @@ impl GroupUi {
             timing.finish();
         }
         (now, moving)
+    }
+
+    pub fn leaving_rows(
+        &mut self,
+        group: &GroupId,
+        collapsed: bool,
+        kept: &[bool],
+    ) -> Option<(Vec<bool>, f32)> {
+        if !collapsed {
+            self.kept_rows.remove(group);
+            return None;
+        }
+        if kept.iter().any(|k| *k) {
+            let unchanged = self
+                .kept_rows
+                .get(group)
+                .is_some_and(|rows| rows.fade.on && rows.flags == kept);
+            if !unchanged {
+                self.kept_rows.insert(
+                    group.clone(),
+                    KeptRows {
+                        flags: kept.to_vec(),
+                        fade: Transition::settled(true),
+                    },
+                );
+            }
+            return None;
+        }
+        let rows = self.kept_rows.get_mut(group)?;
+        if rows.flags.len() != kept.len() {
+            self.kept_rows.remove(group);
+            return None;
+        }
+        if rows.fade.on {
+            rows.fade = Transition {
+                on: false,
+                at: crate::sidebar::motion_clock::now(),
+            };
+        }
+        let (share, moving) = rows.fade.progress(FOLD_MS, FOLD_CURVE);
+        if moving {
+            Some((rows.flags.clone(), share))
+        } else {
+            self.kept_rows.remove(group);
+            None
+        }
     }
 
     pub fn keeps_rows(&mut self, group: &GroupId) {
@@ -213,6 +266,31 @@ impl GroupUis {
 pub fn group_ui<'a>(window: &Window, cx: &'a mut App) -> &'a mut GroupUi {
     cx.default_global::<GroupUis>()
         .scope(window.window_handle().window_id())
+}
+
+type Folds = Rc<HashMap<GroupId, Transition>>;
+
+thread_local! {
+    static DRAWING_FOLDS: std::cell::RefCell<Option<Folds>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn with_folds<R>(window: &Window, cx: &mut App, draw: impl FnOnce(&Window) -> R) -> R {
+    let folds = Rc::clone(&group_ui(window, cx).folds);
+    let previous = DRAWING_FOLDS.replace(Some(folds));
+    let result = draw(window);
+    DRAWING_FOLDS.replace(previous);
+    result
+}
+
+pub(super) fn expanding(group: &GroupId) -> bool {
+    DRAWING_FOLDS.with_borrow(|folds| {
+        folds.as_ref().is_none_or(|folds| {
+            folds.get(group).is_some_and(|fold| {
+                !fold.on
+                    || crate::sidebar::motion_clock::since(fold.at) < Duration::from_millis(FOLD_MS)
+            })
+        })
+    })
 }
 
 pub(crate) fn forget_window(window: WindowId, cx: &mut App) {

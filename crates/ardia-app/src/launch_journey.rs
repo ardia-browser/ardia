@@ -107,7 +107,10 @@ pub fn note_commit(tab: &str, at: i64) {
 }
 
 pub fn note_fcp(tab: &str, at: i64) {
-    note_tab(tab, at, |m| &mut m.fcp);
+    if watching_pages() {
+        note_tab(tab, at, |m| &mut m.fcp);
+        crate::telemetry_events::launch_mark_arrived();
+    }
 }
 
 fn epoch_field(message_json: &str, field: &str) -> Option<i64> {
@@ -378,15 +381,9 @@ mod tests {
 
     #[test]
     fn only_activating_another_tab_starts_a_switch() {
-        use ardia_state::persistence::session::{LoadOptions, SessionData};
-        use ardia_state::{Action, BrowserStore, NewTab};
-        let store = BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            ardia_state::ids::IdGen::with_launch("w129-switch"),
-        );
+        use ardia_state::{Action, NewTab};
+        let store =
+            crate::test_fixtures::fresh_store(ardia_state::ids::IdGen::with_launch("w129-switch"));
         let window = store
             .dispatch(Action::OpenLastWindowOrNew)
             .ok()

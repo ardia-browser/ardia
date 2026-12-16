@@ -55,8 +55,9 @@ exports live in `crates/ardia-app-host` (#5494), a cdylib over `ardia-app`, whic
   `ShellMode::Hosted`, `run_embedded`) and returns. A start that fails undoes what it set up before it returns.
   GPUI runs with `QuitMode::Explicit`, as on the Mac: GPUI never quits by itself, because quitting is the engine's
   flow. On Windows and Linux, closing the last window asks Ardia's own quit once no GPUI window is left, no download
-  runs and the instance isn't `ARDIA_BACKGROUND` (`last_window::QUITS_WITH_LAST_WINDOW`); the Mac keeps running for
-  its dock. A later launch reaches the running Windows engine as a `relaunch` event, which `deliver_relaunch` decodes
+  runs, no arriving link still waits on a hook and the instance isn't `ARDIA_BACKGROUND`
+  (`last_window::QUITS_WITH_LAST_WINDOW`); the Mac keeps running for its dock. A later launch reaches the running
+  Windows engine as a `relaunch` event, which `deliver_relaunch` decodes
   to `EngineEvent::OpenUrls` when it carries links and to `EngineEvent::WindowRequested` when it carries none; the Linux
   engine sends the matching `openUrls` or `openWindow` bridge event itself. Before the coordinator opens the profile, `hosted_desktop::prepare_profile` refuses a data
   folder another app holds and takes the first-start backup (`adopt::take_for_start`, which asks nothing on desktop
@@ -445,7 +446,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `tab.create` | `{key, url?, profile?, container?, background?}` or `{key, adopt}`; `container` is the container id within `profile` (null for the profile's default storage; a request without the field never checks the page's partition); window = parent | `{tab}`, the Chromium tab id as an int32 | `open_tab`, `adopt_tab`, `adopt_offer` | `window_call {op:"openTab", container?}` / `{op:"adoptTab"}` | Win (ordinary tabs); container tabs Linux and Mac only |
 | `tab.show` | `{key, visible, x?, y?, width?, height?, unit?, radius?, holes?}`; frame in the window's DIPs unless `unit:"px"`; `radius` rounds the page's corners; `holes` is a list of `[x, y, width, height, radius?]` in the same units, cut out of the page so app content over it shows through | `{ok: true}` | `show_tab`, `NoteShown`, `ActivateTab`, `PlaceTab` | the tab's view is placed by the app on the Mac | Win |
 | `tab.close` | `{key}` | `{ok}` | `Close`, `CloseNow`, `WindowCommand::Close` | `tab_call {op:"close"}` | Win |
-| `window.hidden` | `{}` | `{window}`, a decimal string in `[2^62, 2^63)` | `create_window` on Linux: a host-side hidden parent that `tab.create` accepts on X11 and Wayland and that is never mapped; `window.op {op:"setInternal"}` answers `{ok}` for it and `window.op {op:"close"}` force-closes the pages it still owns and releases it | an engine window the app never shows | Linux |
+| `window.hidden` | `{}` | `{window}`, a decimal string in `[2^62, 2^63)` | `create_window` on Linux: a host-side hidden parent that `tab.create` accepts on X11 and Wayland and that is never mapped; `window.op {op:"setInternal"}` and `window.op {op:"setAutomation"}` answer `{ok}` for it and `window.op {op:"close"}` force-closes the pages it still owns and releases it | an engine window the app never shows | Linux |
 | `tab.discard` | `{adopt}` | `{ok}` | `refuse_offer`, a failed adopt | refusing a `windowCreatedByEngine` tab | Win |
 | `tab.offerHeard` | `{adopt}` | `{ok}` | marks an offer as seen so the engine doesn't fall back | none | Win |
 | `tab.hitTest` | `{key, x, y}` | `{hit, appHit}` | app drag regions over page content | `ardia_bridge_tab_at` | Win |
@@ -481,7 +482,6 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `openBlockedPopup` | `id, always` | `{ok}` | `OpenBlockedPopup` | Win |
 | `discard` | `unload` | `{outcome}` | `TabAction::Discard`, `UnloadKeepingHistory` | Win |
 | `sleepIfHidden` | `seconds` | `{keptBy}` | `sleep_if_hidden` | Win |
-| `setFrozen` | `frozen` | `{ok}` | `SetFrozen` | Win |
 | `resolveUnresponsive` | `terminate` | `{ok}` | `ResolveUnresponsive` | Win |
 | `print`, `runPageCommand`, `mediaCommand`, `clearSiteData`, `pageCookies`, `externalAppAlive`, `externalAppForget` | per method | per method | page menu, media keys, site settings, external apps | Win |
 | `insertText`, `clickForTest`, `touchForTest`, `reattachLinksForTest`, `mediaSessionActionForTest`, `testClient`, `discardEligibilityForTest`, `moveWindowForTest` | | | tests only | Win |
@@ -512,11 +512,12 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 |---|---|---|---|---|
 | every `EngineQuery` (`chromiumVersion`, `keepAliveState`, `pictureInPictureCloses`, `videoUpscalingState`, `desktopCaptureAudio`, `pagesPickDisplayMedia`, `nativeDisplayPicker`, `isTracing`, `testExternalLaunches`, `testChooserEvents`) | `engine.op` | none | the value | `query` |
 | every `GlobalCommand` (`resolvePermission`, `resolveExtensionInstall`, `resolveExternalApp`, `selectDevice`, `deviceChooserAction`, `startCasting`, `stopCasting`, `closeCastDialog`, `terminateCastRoute`, `allowDesktopCapture`, `closeNativeDisplaySource`, `setPagesPickDisplayMedia`, `setAutoPictureInPicture`, `setPictureInPictureClosePausesVideo`, `setVideoUpscaling`, `setVideoUpscalingTestConditions`, `reservedShortcutsChanged`, `resolveCloseWithDownloads`, `askBeforeTerminating`, `answerTerminate`) | `engine.op` | the command's fields (`tab` as a key) | `{ok}` | `global` and its 13 `resolve_*`/cast/capture/terminate wrappers |
+| `setDefaultSearchEngine` (Linux only) | `engine.op` | `name`, `keyword`, `url` with `%s` for search terms | `{ok}` | Selection search in Chromium's page menu |
 | `setPageScript` | `engine.op` | `script` (string or null) | `{ok}` | `set_page_script` |
 | `pickNativeDisplaySource` | `engine.op` | `window` | `{source}`: the `DesktopMediaID` of what was picked in macOS's own picker (`screen:<session>:0:s` or `window:<session>:0:s`), `null` when cancelled; Mac only | `pick_native_display_source` |
 | `beginTracing` / `endTracing` | `engine.op` | `keep` | `{started}` / `{path}` | `begin_tracing`, `end_tracing` |
 | `holdTabsForCli` | `engine.op` | `holds` | `CliHoldsKept` | `hold_tabs_for_cli` |
-| every `ProfileCommand` (`release`, `setFlag`, `unloadComponentExtension`, `warmSpareRenderer`, `holdNavigationsUntilRulesetsOf`, `releaseNavigationHold`, `releaseNavigationHoldReady`, `watchCastRoutes`) | `profile.op` | the command's fields | `{ok}` | `profile_command` |
+| every `ProfileCommand` (`release`, `setFlag`, `warmSpareRenderer`, `holdNavigationsUntilRulesetsOf`, `releaseNavigationHold`, `releaseNavigationHoldReady`, `watchCastRoutes`) | `profile.op` | the command's fields | `{ok}` | `profile_command` |
 | `offTheRecord` | `profile.op` | none | `{profile}`: the private profile's name, `@<original>` as `profiles.cc` names it; any other name is a bad reply | `off_the_record_profile` |
 | `delete` | `profile.op` | none | `{deleted}` | `delete_profile` |
 | `info` | `profile.op` | none | `ProfileInfo` | `profile_info` |
@@ -533,7 +534,7 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `duplicateTab` | `window.op` | `source` (key), `profile, foreground, key, container?` | `{tab}` | `duplicate_tab` |
 | `chromeWindowId` | `window.op` | `profile` | `{id}` | `chrome_window_id` |
 | `executeChromeCommand` | `window.op` | `command, profile` | `{ok}` | `execute_chrome_command` |
-| every `TabCommand` not in `tab.call` (`setZoom`, `loadIfNeeded`, `closeDevTools`, `callPage`, `callFrame`, `grantUserActivation`, `deliverHeldPageMessages`, `exitPictureInPicture`, `exitFullscreen`, `exitExclusiveAccess`, `resolvePasswordPrompt`, `resolveAutofillPrompt`, `setPageBackgroundColor`, `setPageColor`, `setContentsBackgroundColor`, `noteInShownSlot`, `setTemporary`, `setTemporarySource`, `executeJavaScript` with `frame`) | `tab.op` | the command's fields | `{ok}` | `tab_command` |
+| every `TabCommand` not in `tab.call` (`setZoom`, `loadIfNeeded`, `closeDevTools`, `callPage`, `callFrame`, `grantUserActivation`, `deliverHeldPageMessages`, `exitPictureInPicture`, `exitFullscreen`, `exitExclusiveAccess`, `resolvePasswordPrompt`, `resolveAutofillPrompt`, `setPageColor`, `setContentsBackgroundColor`, `noteInShownSlot`, `setTemporary`, `setTemporarySource`, `executeJavaScript` with `frame`) | `tab.op` | the command's fields | `{ok}` | `tab_command` |
 | every `TabAction` (`discard`, `unloadKeepingHistory`, `showCastDialog`, `showAutofillSuggestions`, `stopCapture`, `hasLiveFrame`, `executeChromeCommand`, `shareThisTabInsteadFor`, `openPopupWindow`) | `tab.op` | the action's fields (`capturer`/`opener` as keys, `home` as a `windowHandle` string) | `true`/`false` | `tab_action` |
 | `info` | `tab.op` | none | `TabInfo` | `tab_info` (the app keeps its own copy from events; this re-syncs) |
 | `passwordPrompt` / `autofillPrompt` | `tab.op` | none | the prompt or null | `password_prompt`, `autofill_prompt` |
@@ -764,9 +765,10 @@ frames. A `tab.show {key, visible}` without a frame still tells the engine wheth
 Until `DesktopEngine` serves the `nativeView` op (#5494), `native_view_handle` answers `Unsupported` on Linux and
 Windows and the tab shows its placeholder.
 
-The reserved chords are `ardia_ui::keybindings::is_reserved`: the shortcuts no page may take on any platform, and on
-Windows and Linux also the ones the Mac keeps from a page through its menu bar (`MENU_RESERVED`, which the Mac's
-`policy::reserved_chords` reads), since those platforms have no menu bar to catch them.
+The reserved chords are `ardia_ui::keybindings::is_reserved_on(platform, id)`: the shortcuts no page may take on any
+platform, and, when `platform` is Windows or Linux, also the ones the Mac keeps from a page through its menu bar
+(`MENU_RESERVED`, which the Mac's `policy::reserved_chords` reads), since those platforms have no menu bar to catch
+them.
 
 ### Requested engine addition: the X11 key hook
 

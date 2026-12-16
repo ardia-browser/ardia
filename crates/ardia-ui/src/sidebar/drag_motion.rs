@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -165,6 +164,7 @@ pub struct Lane {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowFrame {
+    pub hidden_folder: Option<TabId>,
     pub tab: TabId,
     pub top: f32,
     pub left: f32,
@@ -579,8 +579,9 @@ pub struct Settle {
     pub group: Option<ardia_state::GroupId>,
 }
 
-thread_local! {
-    static SETTLES: RefCell<HashMap<String, Settle>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static SETTLES: HashMap<String, Settle>;
+    static INCOMING: HashMap<(String, TabId), (Slide, Slide)>;
 }
 
 pub fn settle(window: &str, settle: Settle) {
@@ -638,12 +639,9 @@ pub fn group_row_key(group: &GroupId) -> TabId {
 
 pub fn rows_in_motion(window: &str) -> Vec<TabId> {
     let mut rows = with_drag(window, |s| {
-        let Some(dragging) = s.dragging.as_ref() else {
-            return Vec::new();
-        };
-        let mut rows = vec![dragging.clone()];
-        rows.extend(s.room.rows().cloned());
-        rows.extend(s.preview.as_ref().map(|p| p.tab.clone()));
+        let mut rows = vec![s.tab.clone()];
+        rows.extend(s.aim.room.rows().cloned());
+        rows.extend(s.aim.preview.as_ref().map(|p| p.tab.clone()));
         rows.extend(s.subject.group_id().map(group_row_key));
         rows
     });
@@ -658,33 +656,8 @@ pub fn rows_in_motion(window: &str) -> Vec<TabId> {
 }
 
 pub fn busy(window: &str) -> bool {
-    with_drag(window, |s| s.dragging.is_some() && s.lift.is_lifted())
+    with_drag(window, |s| s.grip.lift.is_lifted())
         || SETTLES.with(|s| s.borrow().contains_key(window))
-}
-
-thread_local! {
-    static INCOMING: RefCell<HashMap<(String, TabId), (Slide, Slide)>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    clear_settle(window);
-    INCOMING
-        .with(|rooms| crate::window::forget::drop_window_pairs(&mut rooms.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "drag_motion::SETTLES",
-            SETTLES.with(|s| crate::window::forget::count_window_keys(&s.borrow(), window)),
-        ),
-        (
-            "drag_motion::INCOMING",
-            INCOMING
-                .with(|rooms| crate::window::forget::count_window_pairs(&rooms.borrow(), window)),
-        ),
-    ]
 }
 
 pub fn incoming_room(window: &str, tab: &TabId, above: f32, below: f32, now: Instant) -> RowRoom {
@@ -723,14 +696,13 @@ pub struct GroupRoom {
 
 pub fn group_room(window: &str, group: &ardia_state::GroupId) -> Option<GroupRoom> {
     let live = with_drag(window, |s| {
-        s.dragging.as_ref()?;
-        if !s.lift.is_lifted() || s.subject.group_id() != Some(group) {
+        if !s.grip.lift.is_lifted() || s.subject.group_id() != Some(group) {
             return None;
         }
         let now = crate::sidebar::motion_clock::now();
         Some(GroupRoom {
-            height: Some(s.room.value(&RoomKey::Source, now)),
-            moving: s.room.moving(now),
+            height: Some(s.aim.room.value(&RoomKey::Source, now)),
+            moving: s.aim.room.moving(now),
         })
     });
     if live.is_some() {
@@ -760,15 +732,14 @@ pub fn group_room(window: &str, group: &ardia_state::GroupId) -> Option<GroupRoo
 
 pub fn row_room(window: &str, tab: &TabId) -> Option<RowRoom> {
     let live = with_drag(window, |s| {
-        s.dragging.as_ref()?;
         let now = crate::sidebar::motion_clock::now();
-        let mine = s.lift.is_lifted() && s.dragging.as_ref() == Some(tab);
-        let source = mine && s.room.has(&RoomKey::Source);
+        let mine = s.grip.lift.is_lifted() && &s.tab == tab;
+        let source = mine && s.aim.room.has(&RoomKey::Source);
         Some(RowRoom {
-            above: s.room.value(&RoomKey::Above(tab.clone()), now),
-            below: s.room.value(&RoomKey::Below(tab.clone()), now),
-            collapse: source.then(|| s.room.value(&RoomKey::Source, now)),
-            moving: s.room.moving(now) || s.preview_moving(now),
+            above: s.aim.room.value(&RoomKey::Above(tab.clone()), now),
+            below: s.aim.room.value(&RoomKey::Below(tab.clone()), now),
+            collapse: source.then(|| s.aim.room.value(&RoomKey::Source, now)),
+            moving: s.aim.room.moving(now) || s.preview_moving(now),
             hidden: mine,
         })
     });
@@ -815,9 +786,7 @@ fn open_room(window: &str, key: &RoomKey) -> Option<(f32, bool)> {
             .map_or((0.0, false), |slide| (slide.value(now), slide.moving(now)))
     };
     let live = with_drag(window, |s| {
-        s.dragging
-            .as_ref()
-            .map(|_| at(&s.room, crate::sidebar::motion_clock::now()))
+        Some(at(&s.aim.room, crate::sidebar::motion_clock::now()))
     });
     live.or_else(|| {
         with_settle(window, |settle, now| {
@@ -944,6 +913,7 @@ mod tests {
     fn frame(id: &str, top: f32, pinned: bool) -> RowFrame {
         RowFrame {
             tab: TabId::from(id),
+            hidden_folder: None,
             top,
             left: 9.0,
             width: 200.0,

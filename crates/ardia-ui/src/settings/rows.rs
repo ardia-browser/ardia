@@ -1,7 +1,8 @@
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
 use crate::primitives::icons::Icon;
-use ardia_state::settings::Settings;
+use ardia_state::settings::{OnLaunch, Settings};
+
 #[cfg(test)]
 use std::collections::HashSet;
 
@@ -135,7 +136,6 @@ pub enum Act {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Custom {
-    Programs,
     AppIcon,
     NewTabUrl,
     KeptSites,
@@ -193,7 +193,6 @@ pub enum Custom {
     InstalledExtensions,
     ExportBookmarks,
     BlockCategory,
-    AllowedPrograms,
     SearchControlled,
     EngineMode,
     PageEngine,
@@ -250,8 +249,10 @@ pub enum When {
     Updater,
     OfficialPlugins,
     OfficialCli,
+    NoOfficialCli,
     OfficialAi,
     GlobalShortcut,
+    Haptics,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -266,8 +267,9 @@ pub struct System {
     pub updater: bool,
     pub official_plugins: bool,
     pub official_cli: bool,
+    pub official_cli_installed: bool,
     pub official_ai: bool,
-    pub global_shortcut: bool,
+    pub input: InputCapabilities,
     pub top_tabs: Option<bool>,
 }
 
@@ -330,8 +332,10 @@ impl Row {
             When::Updater => system.updater,
             When::OfficialPlugins => system.official_plugins,
             When::OfficialCli => system.official_cli,
+            When::NoOfficialCli => !system.official_cli_installed,
             When::OfficialAi => system.official_ai,
-            When::GlobalShortcut => system.global_shortcut,
+            When::GlobalShortcut => system.input.global_shortcut,
+            When::Haptics => system.input.haptics,
             When::Always
             | When::Sidebar
             | When::TopTabs
@@ -380,8 +384,10 @@ impl Row {
             | When::Updater
             | When::OfficialPlugins
             | When::OfficialCli
+            | When::NoOfficialCli
             | When::OfficialAi
-            | When::GlobalShortcut => true,
+            | When::GlobalShortcut
+            | When::Haptics => true,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -412,21 +418,9 @@ impl Row {
     }
 }
 
-pub const APP_ICON_PLACES: &str = if cfg!(target_os = "macos") {
-    "Shown in the Dock and the app switcher."
-} else {
-    "Shown on Ardia's windows, in the taskbar and the app switcher."
-};
-
-pub const AUTO_UPDATE_TITLE: &str = if cfg!(target_os = "linux") {
-    "Download updates automatically"
-} else {
-    "Install updates automatically"
-};
-const AUTO_UPDATE_EXPLAINS: &str = if cfg!(target_os = "linux") {
-    "Downloads updates in the background where Ardia can install them itself."
-} else {
-    "Installs updates on the next restart."
+use super::platform_rows::{ADDRESS_BAR_ACTION, AUTO_UPDATE_EXPLAINS, MAC_ONLY};
+pub use super::platform_rows::{
+    APP_ICON_PLACES, AUTO_UPDATE_TITLE, InputCapabilities, keys_for, shown_keys,
 };
 
 const fn row(
@@ -478,6 +472,8 @@ use Control::{Button, Cards as CardChoice, Checklist, Link, Note, Popup, Segment
 use Custom as C;
 use Pane::{Advanced, Appearance, Automations, General, Plugins, Profiles, Shortcuts, Tabs};
 
+pub const CONTROL_PILL_LINE: &str =
+    "While a program controls Ardia, a pill at the bottom of the page shows its icon and Stop.";
 const NEEDS_SIDEBAR: &str = "Use vertical tabs to change this";
 const NEEDS_CALENDAR: &str = "Allow calendar access to use this";
 const NEEDS_AUTOMATIC: &str = "Set Engine to Automatic in General to use this";
@@ -499,8 +495,27 @@ pub const ASK_BEFORE: Options = &[
         "Moving tabs to another profile",
     ),
 ];
-pub const WINDOWS_AND_TABS: Options =
-    &[("keep", "Keep windows and tabs"), ("close", "Start fresh")];
+pub const WINDOWS_AND_TABS: Options = &[
+    ("keep", "Keep windows and tabs"),
+    ("unloaded", "Keep tabs unloaded"),
+    ("close", "Start fresh"),
+];
+
+pub const fn on_launch_value(launch: OnLaunch) -> &'static str {
+    match launch {
+        OnLaunch::KeepWindowsAndTabs => "keep",
+        OnLaunch::KeepTabsUnloaded => "unloaded",
+        OnLaunch::StartFresh => "close",
+    }
+}
+
+pub fn on_launch_from(value: &str) -> OnLaunch {
+    match value {
+        "unloaded" => OnLaunch::KeepTabsUnloaded,
+        "close" => OnLaunch::StartFresh,
+        _ => OnLaunch::KeepWindowsAndTabs,
+    }
+}
 pub const SIDEBAR_SIDES: Options = &[("left", "Left"), ("right", "Right")];
 pub const SLEEPING_LOOKS: Options = &[
     ("normal", "Look normal"),
@@ -557,7 +572,7 @@ const GLOWS: Options = &[("full", "Full"), ("soft", "Soft"), ("off", "Off")];
 const WINDOW_BUTTONS: Options = &[
     ("native", "Native"),
     ("trafficLights", "Traffic lights"),
-    ("hidden", "Hidden"),
+    ("hidden", "From the desktop"),
 ];
 const SELECTED_TOP_APP: Options = &[
     ("ring", "Ring"),
@@ -663,17 +678,17 @@ pub const MEMORY_SAVER: &[(&str, &str, &str)] = &[
     (
         "moderate",
         "Moderate",
-        "Sleeps tabs slowly. Profiles load on open.",
+        "Sleeps tabs slowly and unloads idle profiles after 1h.",
     ),
     (
         "balanced",
         "Balanced (recommended)",
-        "Sleeps idle tabs automatically. Profiles load on open.",
+        "Sleeps idle tabs automatically and unloads idle profiles after 15m.",
     ),
     (
         "maximum",
         "Maximum",
-        "Sleeps tabs aggressively and unloads idle profiles after 15m.",
+        "Sleeps tabs aggressively and unloads idle profiles after 5m.",
     ),
 ];
 pub const BATTERY_SAVER: &[(&str, &str, &str)] = &[
@@ -715,8 +730,8 @@ pub const ROWS: &[Row] = &[
         .keys("startup launch login items boot")
         .when(When::LoginItems, ""),
     row("general.windowsAndTabs", General, "Startup and quitting", "When Ardia quits", Control::Custom(C::RestoreSession))
-        .says("What you see the next time you open it. Closed windows stay in History › Recently Closed.")
-        .keys("restore session reopen preserve tabs start fresh windows and tabs"),
+        .says("What you see the next time you open it. Keep tabs unloaded opens a new tab and loads the others only when you click them. Closed windows stay in History › Recently Closed.")
+        .keys("restore session reopen preserve tabs start fresh windows and tabs launch startup keep tabs unloaded asleep sleeping"),
     row("general.askBefore", General, "Startup and quitting", "Ask before", Checklist(ASK_BEFORE))
         .explains("Ardia asks before doing any of these.")
         .keys("quit confirm cmd q last window exit warn before quitting close window warn before closing a window with multiple tabs close tab warn before closing last tab in a profile close group folder accidentally warn before closing a tab group warn before moving tabs between profiles warn last tab move tab"),
@@ -795,8 +810,8 @@ pub const ROWS: &[Row] = &[
     row("profiles.siteSettings", Profiles, "This profile", "Site settings", Link(Act::Command(crate::settings::subpages::OPEN_SITES)))
         .says("Permissions, autoplay, notifications and zoom.")
         .keys("camera microphone location popups cookies javascript clear site data website settings site permissions autoplay notifications zoom levels permissions"),
-    row("profiles.themeColor", Profiles, "This profile", "Colour", Control::Custom(C::ProfileColour))
-        .says("Pick a theme colour and edit it: colours, intensity, blur, noise and direction.")
+    row("profiles.themeColor", Profiles, "This profile", "Color", Control::Custom(C::ProfileColour))
+        .says("Pick a theme color and edit it: colors, intensity, blur, noise and direction.")
         .keys("theme theme colour theme color color gradient custom theme custom colour edit theme reset theme intensity pass-through blur noise grain direction tint"),
     row("profiles.containers", Profiles, "Containers", "Containers", Control::Custom(C::Containers))
         .explains("Containers keep site data separate within this profile. Tabs in a container share its cookies and sign-ins.")
@@ -914,7 +929,8 @@ pub const ROWS: &[Row] = &[
         .keys("hold hover long hover rest drag drop group tab group make a group split split view side by side"),
     row("tabs.tabReorderHaptics", Tabs, "Tabs and Top Apps", "Haptic feedback when reordering tabs", Toggle("tabReorderHaptics"))
         .says("The trackpad ticks as a dragged tab moves to a new place or over another window.")
-        .keys("haptic haptics trackpad force touch tick vibration feedback drag reorder move tabs"),
+        .keys("haptic haptics trackpad force touch tick vibration feedback drag reorder move tabs")
+        .when(When::Haptics, ""),
     row("tabs.swipeBetweenTabs", Tabs, "Tabs and Top Apps", "Swipe between tabs", Toggle("swipeBetweenTabs"))
         .says("Swipe with two fingers on the address bar to change tabs.")
         .keys("swipe gesture trackpad two fingers next tab previous tab toolbar address bar scroll left right"),
@@ -955,8 +971,19 @@ pub const ROWS: &[Row] = &[
     row("tabs.shareTabsAcrossWindows", Tabs, "New tabs", "Share tabs across windows", Toggle("shareTabsAcrossWindows"))
         .explains("Every window shows the same tabs, like Arc.")
         .keys("arc multiple windows same tabs sync windows shared sidebar unpinned"),
-    row("tabs.openLinksInLittleArdia", Tabs, "Links", "Open links from other apps in Little Ardia", Control::Custom(C::LinksInLittleArdia))
-        .keys("little ardia little arc arc little window small window mini window external links links from other apps open links discord slack mail messages"),
+    row("tabs.ctrlTab", Tabs, "Switching tabs", "⌃Tab goes to", CardChoice("tabSwitcherOrder", SWITCHER_ORDERS))
+        .says("Your most recent tabs first, or the next tab down the list.")
+        .keys("ctrl tab control tab alt tab tab switcher switch tabs switching tabs recent tabs recently used last tab previous tab next tab cycle tabs mru in order order tabbing arc dia chrome"),
+    row("tabs.tabSwitcherView", Tabs, "Switching tabs", "Tab switcher shows", CardChoice("tabSwitcherView", SWITCHER_VIEWS))
+        .says("Page previews, a compact list of titles, or nothing at all while you switch.")
+        .keys("tab switcher switcher compact list list thumbnails previews page previews pictures overlay hud none ctrl tab control tab"),
+    row("tabs.slidingTabHighlight", Tabs, "Switching tabs", "Slide the selected tab highlight", Toggle("slidingTabHighlight"))
+        .keys("sliding tab indicator selected active tab animation motion glide move highlight"),
+    row("tabs.afterClosingTab", Tabs, "Switching tabs", "After closing a tab", Control::Custom(C::AfterClosing))
+        .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
+        .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
+    row("tabs.openLinksInLittleArdia", Tabs, "Links", "Open links from other apps in Little Ardia", Control::Custom(C::LinksInLittleArdia)).keys("little ardia little arc arc little window small window mini window external links links from other apps open links discord slack mail messages"),
+    row("tabs.openLinksInApps", Tabs, "Links", "Open links in installed apps", Toggle("openLinksInApps")).explains("Links to a site you installed as an app open in that app.").keys("installed app pwa web app open links target blank new tab external links site installed").when(MAC_ONLY, ""),
     row("tabs.littleArdiaOpensNewTabLinks", Tabs, "Links", "Keep new-tab links inside a Little Ardia window", Toggle("littleArdiaOpensNewTabLinks"))
         .explains("New-tab links load in place. ⌘-click still opens behind.")
         .keys("target blank new tab links inside little ardia load right there behind command click"),
@@ -990,6 +1017,9 @@ pub const ROWS: &[Row] = &[
     row("appearance.theme", Appearance, "Look", "Theme", CardChoice("appearance", MODES))
         .says("Incognito windows are always dark.")
         .keys("appearance dark mode light mode dark light automatic night system"),
+    row("appearance.adaptiveDarkMode", Appearance, "Look", "Adaptive Dark Mode", Toggle("adaptiveDarkMode"))
+        .explains("Adapts light websites to dark when Ardia is in dark mode. Sites with their own dark mode or that ask to stay light stay untouched.")
+        .keys("adaptive dark mode dark websites dark pages force dark dark reader night mode invert darken web content safari color scheme"),
     row("appearance.interfaceStyle", Appearance, "Look", "Interface style", CardChoice("interfaceStyle", STYLES))
         .says("Glass uses Liquid Glass. Classic is flat, like Dia.")
         .keys("liquid glass glass classic flat translucent transparency glow frosted")
@@ -1028,15 +1058,6 @@ pub const ROWS: &[Row] = &[
         .says("Stronger text and icons in the sidebar.")
         .keys("contrast high contrast increase contrast grey text gray text light text faint readability readable low vision accessibility a11y wcag bold")
         .when(When::Sidebar, NEEDS_SIDEBAR),
-    row("appearance.ctrlTab", Appearance, "Switching tabs", "⌃Tab goes to", CardChoice("tabSwitcherOrder", SWITCHER_ORDERS))
-        .says("Your most recent tabs first, or the next tab down the list.")
-        .keys("ctrl tab control tab alt tab tab switcher switch tabs switching tabs recent tabs recently used last tab previous tab next tab cycle tabs mru in order order tabbing arc dia chrome"),
-    row("appearance.tabSwitcherView", Appearance, "Switching tabs", "Tab switcher shows", CardChoice("tabSwitcherView", SWITCHER_VIEWS))
-        .says("Page previews, a compact list of titles, or nothing at all while you switch.")
-        .keys("tab switcher switcher compact list list thumbnails previews page previews pictures overlay hud none ctrl tab control tab"),
-    row("appearance.afterClosingTab", Appearance, "Switching tabs", "After closing a tab", Control::Custom(C::AfterClosing))
-        .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
-        .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
     row("appearance.addressBar", Appearance, "Toolbar", "Address bar", CardChoice("addressBar", ADDRESS_BAR))
         .says("In the toolbar or in the sidebar.")
         .keys("url bar location bar toolbar address bar address field omnibox url field address bar in sidebar arc dia")
@@ -1054,8 +1075,11 @@ pub const ROWS: &[Row] = &[
     row("appearance.addressBarButtons", Appearance, "Toolbar", "Address bar buttons", Popup("addressBarButtons", ADDRESS_BAR_BUTTONS))
         .explains("Show on hover hides them until you point at the address bar.")
         .keys("hover always show always visible site controls split view bookmark copy url buttons icons extensions pinned extensions clean arc url bar location bar"),
+    row("appearance.addressBarAction", Appearance, "Toolbar", "Address bar quick action", Popup("addressBarAction", ADDRESS_BAR_ACTION))
+        .explains("The button at the end of the address bar.")
+        .keys("address bar quick action customize address bar address bar button page action bookmark copy url share find on page find in page star copy link pick choose picker arc url bar location bar"),
     row("appearance.minimalismMode", Appearance, "Toolbar", "Minimalism mode", Toggle("minimalismMode"))
-        .explains("Just tabs and the page, no toolbar. ⌃⌘M toggles it.")
+        .explains("Just tabs and the page, no toolbar.")
         .keys("minimal minimalism minimalist clean compact zen simple distraction free no toolbar hide toolbar search browser quiet focus"),
     row("appearance.minimalismPinnedIcons", Appearance, "Toolbar", "Minimalism tiles", Popup("minimalismPinnedIcons", MINIMALISM_PINNED_ICONS))
         .explains("Letters or each site’s logo on Top Apps. With Letters, right-click a tile to change its letters.")
@@ -1071,12 +1095,16 @@ pub const ROWS: &[Row] = &[
         .says("Keep the frame, or remove it.")
         .keys("fullscreen full screen borderless edge to edge zero none frame inset margin zero in full screen auto hide autohide sidebar tabs hidden")
         .when(When::Framed, "Set Frame around the page above 0"),
+    row("appearance.dragWindowFromAnySite", Appearance, "Page frame", "Drag the window from the top of any site", Toggle("dragWindowFromAnySite"))
+        .explains("Drag a blank part of a site's own toolbar to move the window. Links, buttons and text work as usual.")
+        .keys("drag window move window website header site toolbar top of page title bar reposition")
+        .when(if cfg!(target_os = "macos") { When::Always } else { When::Unavailable }, ""),
     row("appearance.tabCornerRadius", Appearance, "Page frame", "Tab corners", Control::Custom(C::TabCorners))
         .says("How round tab corners are. 10 pt is Dia's.")
         .keys("corner corners radius rounded round square tab shape tab corners rounded tabs pill"),
     row("appearance.windowButtons", Appearance, "Window buttons", "Window buttons", Popup("windowButtons", WINDOW_BUTTONS))
-        .says("Minimize, maximize and close at the top right, traffic lights at the top left, or none for tiling window managers.")
-        .keys("window controls title bar titlebar close button minimize maximize traffic lights gnome kde native decorations linux hidden none tiling i3 sway hyprland button layout desktop")
+        .says("Ardia's own minimize, maximize and close at the top right, traffic lights at the top left, or the desktop's own title bar and buttons where the desktop draws them.")
+        .keys("window controls title bar titlebar close button minimize maximize traffic lights gnome kde native decorations linux hidden none tiling i3 sway hyprland button layout desktop system frame client side server side")
         .when(When::WindowButtons, ""),
     row("automations.calendarAccess", Automations, "Calendar", "Calendar access", Note)
         .keys("connect calendar google calendar outlook icloud")
@@ -1138,7 +1166,7 @@ pub const ROWS: &[Row] = &[
         .when(When::OfficialPlugins, ""),
     row("plugins.cli", Plugins, "Official", "Command Line", Control::Custom(C::OfficialPlugins))
         .says("Drive Ardia from your terminal or an agent.")
-        .keys("official plugin built in plugin command line commandline")
+        .keys("official plugin built in plugin command line commandline control let programs control ardia ardia command cli automation agent terminal control pill show the control pill stop programs you let in programs on your path allow always allow revoke 允许程序控制 显示控制胶囊")
         .when(When::OfficialCli, ""),
     row("plugins.ai", Plugins, "Official", "AI", Control::Custom(C::OfficialPlugins))
         .says("Chat that can use your tabs, on your Claude plan.")
@@ -1172,6 +1200,10 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.mouseGestures", Shortcuts, "Clicks", "Mouse gestures", Toggle("mouseGestures"))
         .explains("Hold the right button and draw on a page: ← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← and ↑→ switch tabs. A right-click without drawing still opens the menu.")
         .keys("mouse gesture gestures right click drag right drag draw edge vivaldi opera"),
+    row("shortcuts.middleClickAutoscroll", Shortcuts, "Clicks", "Middle-click autoscroll", Toggle("middleClickAutoscroll"))
+        .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
+        .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
+        .when(MAC_ONLY, ""),
     row("advanced.showFullUrl", Advanced, "Browsing", "Show full URL in the address bar", Toggle("showFullUrl"))
         .says("Instead of the site alone.")
         .keys("address url https"),
@@ -1229,21 +1261,15 @@ pub const ROWS: &[Row] = &[
         .explains("Sign-ins, passkeys, and what WebKit pages can't do.")
         .keys("cookies site data sign in logged out separate sign-ins extensions ad blocker ublock content blocker passkey webauthn icloud keychain passwords app security key passkeys widevine streaming webkit limitations limitations not supported unsupported passkeys security keys picture in picture client hints midi casting chromecast chrome.debugger webrequest removeparam about engines how automatic works")
         .when(When::WebKitInUse, NEEDS_WEBKIT),
-    row("advanced.programControl", Advanced, "Command line and automation", "Let programs control Ardia", Toggle("cliControl"))
+    row("advanced.programControl", Advanced, "Automation", "Let programs control Ardia", Toggle("cliControl"))
         .explains("Programs like the ardia command can act in your signed-in pages.")
-        .keys("control cli automation agent stop turn control back on devtools remote debugging control pill let the ardia command control ardia programs you run open read logins ardia command"),
-    row("advanced.allowedPrograms", Advanced, "Command line and automation", "Programs you let in", Control::Custom(C::AllowedPrograms))
-        .explains("A program that isn't part of Ardia asks before it can control Ardia. The ones you allowed for 30 minutes or always are listed here.")
-        .keys("control socket allow always allow doorbell revoke programs agent script python cli permission"),
-    row("advanced.programs", Advanced, "Command line and automation", "Programs on your PATH", Control::Custom(C::Programs))
-        .keys("cli command line terminal shell path programs commands plugin programs try again relink"),
-    row("advanced.showCliPill", Advanced, "Command line and automation", "Show the control pill", Toggle("showCliPill"))
-        .explains("Shows who is controlling Ardia at the bottom of the page with a Stop button. You can still stop programs above.")
-        .keys("cli control pill is controlling agent claude code codex hide dismiss turn off banner indicator stop"),
-    row("advanced.compactCliPill", Advanced, "Command line and automation", "Show the control pill as an icon and Stop", Toggle("compactCliPill"))
-        .explains("While a program drives Ardia, the pill shows just an icon and Stop.")
-        .keys("cli control pill is controlling agent claude code codex hide smaller compact minimize indicator stop"),
-    row("advanced.automationRules", Advanced, "Command line and automation", "Automation rules", Note)
+        .keys("control cli automation agent stop turn control back on devtools remote debugging control pill let the ardia command control ardia programs you run open read logins ardia command")
+        .when(When::NoOfficialCli, ""),
+    row("advanced.showCliPill", Advanced, "Automation", "Show the control pill", Toggle("showCliPill"))
+        .explains(CONTROL_PILL_LINE)
+        .keys("cli control pill is controlling agent claude code codex hide dismiss turn off banner indicator stop icon compact")
+        .when(When::NoOfficialCli, ""),
+    row("advanced.automationRules", Advanced, "Automation", "Automation rules", Note)
         .explains("Rules from hooks.json and config.json stay off until you approve them.")
         .keys("hooks hooks.json approve launchactions address bar providers rules"),
 ];
@@ -1286,35 +1312,16 @@ pub fn custom_new_tab_url(typed: &str) -> Option<String> {
     ardia_state::new_tab_home::home_address(typed)
 }
 
-pub fn keys_for(text: &str, platform: ardia_state::shortcuts::Platform) -> String {
-    if platform.is_mac() {
-        return text.to_owned();
-    }
-    let text = text
-        .replace("⌃Tab", "Ctrl+Tab")
-        .replace("⌘Q", "Ctrl+Shift+Q");
-    ardia_state::shortcuts::key_text(&text, platform).into_owned()
-}
-
-pub fn shown_keys(text: &str) -> gpui::SharedString {
-    keys_for(
-        crate::i18n::tr(text),
-        ardia_state::shortcuts::Platform::current(),
-    )
-    .into()
-}
-
 pub fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
     ROWS.iter().filter(move |row| row.pane == pane)
 }
 
-pub const SETTING_ALIASES: &[(&str, &str)] = &[("plugins.commandLine", "plugins.cli")];
-
-pub fn resolve_id(id: &str) -> &str {
-    SETTING_ALIASES
+pub fn address_bar_choice(settings: &Settings) -> (&'static str, &'static str) {
+    ADDRESS_BAR_ACTION
         .iter()
-        .find(|(alias, _)| *alias == id)
-        .map_or(id, |(_, target)| target)
+        .copied()
+        .find(|(value, _)| *value == settings.address_bar_action.key())
+        .unwrap_or(ADDRESS_BAR_ACTION[0])
 }
 
 pub fn toggle_title(key: &str) -> Option<&'static str> {
@@ -1330,7 +1337,13 @@ pub fn toggle_title(key: &str) -> Option<&'static str> {
 }
 
 pub fn find(id: &str) -> Option<&'static Row> {
-    let id = resolve_id(id);
+    let id = match id {
+        "plugins.commandLine" => "plugins.cli",
+        "appearance.ctrlTab" => "tabs.ctrlTab",
+        "appearance.tabSwitcherView" => "tabs.tabSwitcherView",
+        "appearance.afterClosingTab" => "tabs.afterClosingTab",
+        _ => id,
+    };
     ROWS.iter().find(|row| row.id == id)
 }
 
@@ -1353,14 +1366,18 @@ fn shown_forms(english: &'static str) -> [&'static str; 2] {
     [english, crate::i18n::t(english)]
 }
 
-fn row_fields(row: &Row) -> [[&'static str; 2]; 5] {
+fn row_texts(row: &Row) -> [&'static str; 5] {
     [
-        shown_forms(row.title),
-        shown_forms(row.section),
-        shown_forms(row.pane.title()),
-        shown_forms(row.keywords),
-        shown_forms(row.description),
+        row.title,
+        row.section,
+        row.pane.title(),
+        row.keywords,
+        row.description,
     ]
+}
+
+fn row_fields(row: &Row) -> [[&'static str; 2]; 5] {
+    row_texts(row).map(shown_forms)
 }
 
 pub fn tier(row: &Row, query: &str) -> Option<u8> {
@@ -1476,14 +1493,7 @@ type RowWords = [Vec<String>; 5];
 fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
     ROWS.iter()
         .map(|row| {
-            [
-                row.title,
-                row.section,
-                row.pane.title(),
-                row.keywords,
-                row.description,
-            ]
-            .map(|field| {
+            row_texts(row).map(|field| {
                 let mut found: Vec<String> = words(field).collect();
                 if let Some(local) = crate::i18n::lookup(locale, field) {
                     found.extend(words(local));
@@ -1683,6 +1693,9 @@ mod tests {
         assert!(g.shown(&settings));
 
         for (query, id) in [
+            ("switching tabs", "tabs.ctrlTab"),
+            ("switching tabs", "tabs.tabSwitcherView"),
+            ("switching tabs", "tabs.afterClosingTab"),
             ("pinned url closed", "tabs.pinnedTabsReopenAtPinnedUrl"),
             ("reopen pinned", "tabs.pinnedTabsReopenAtPinnedUrl"),
             ("pinned", "tabs.pinnedTabsReopenAtPinnedUrl"),
@@ -1729,8 +1742,12 @@ mod tests {
             updater: true,
             official_plugins: true,
             official_cli: true,
+            official_cli_installed: false,
             official_ai: true,
-            global_shortcut: true,
+            input: InputCapabilities {
+                global_shortcut: true,
+                haptics: true,
+            },
             top_tabs: None,
         }
     }
@@ -1761,6 +1778,57 @@ mod tests {
         search_in(row.title, settings, system)
             .iter()
             .any(|hit| hit.id == row.id)
+    }
+
+    #[test]
+    fn middle_click_autoscroll_sits_under_clicks_and_is_found_only_on_macos() {
+        let r = row("shortcuts.middleClickAutoscroll");
+        assert_eq!(
+            (r.pane, r.section, r.title),
+            (Pane::Shortcuts, "Clicks", "Middle-click autoscroll")
+        );
+        assert_eq!(
+            (r.control, r.explained),
+            (Control::Toggle("middleClickAutoscroll"), true)
+        );
+        assert!(
+            r.description
+                .ends_with("Takes effect after you quit and reopen Ardia.")
+        );
+        let place = |id: &str| ROWS.iter().position(|row| row.id == id);
+        assert_eq!(
+            place(r.id),
+            place("shortcuts.mouseGestures").map(|at| at + 1)
+        );
+        let settings = Settings::default();
+        let offered = cfg!(target_os = "macos");
+        for system in [mac_system(), linux_system(), windows_system()] {
+            assert_eq!(r.available_in(&system), offered);
+            assert_eq!(r.shown_in(&settings, &system), offered);
+            for query in [
+                "autoscroll",
+                "middle click autoscroll",
+                "auto scroll",
+                "wheel click",
+                "panning",
+            ] {
+                assert_eq!(
+                    search_in(query, &settings, &system)
+                        .iter()
+                        .any(|hit| hit.id == r.id),
+                    offered,
+                    "{query}"
+                );
+            }
+        }
+        if offered {
+            assert_eq!(
+                search_in("autoscroll", &settings, &mac_system())
+                    .first()
+                    .map(|hit| hit.id),
+                Some(r.id)
+            );
+        }
     }
 
     #[test]
@@ -1839,6 +1907,7 @@ mod tests {
             "general.defaultBrowser",
             "general.openAtLogin",
             "tabs.littleArdiaShortcutFromAnyApp",
+            "tabs.tabReorderHaptics",
             "automations.calendarAccess",
             "automations.meetingAlert",
             "automations.countdown",
@@ -1914,6 +1983,91 @@ mod tests {
                 "{query}"
             );
         }
+    }
+
+    #[test]
+    fn the_control_switch_stays_available_until_command_line_is_installed() {
+        let on = Settings::default();
+        let off = Settings {
+            cli_control: false,
+            ..Settings::default()
+        };
+        let control = row("advanced.programControl");
+        let linux = linux_system();
+        assert!(linux.official_cli);
+        assert!(control.shown_in(&on, &linux));
+        assert!(control.shown_in(&off, &linux));
+        assert!(found_by_title(control, &off, &linux));
+        let windows = windows_system();
+        assert!(!windows.official_cli);
+        assert!(control.shown_in(&off, &windows));
+        let installed = System {
+            official_cli_installed: true,
+            ..linux
+        };
+        assert!(!control.shown_in(&on, &installed));
+        assert!(!control.shown_in(&off, &installed));
+        assert!(
+            search_in("let programs control ardia", &off, &linux)
+                .iter()
+                .any(|hit| hit.id == "plugins.cli"),
+            "searching for the old switch finds the Command Line plugin"
+        );
+    }
+
+    #[test]
+    fn the_control_pill_switch_lives_on_the_command_line_plugin_where_it_is_installed() {
+        let settings = Settings::default();
+        let pill = row("advanced.showCliPill");
+        let installed = System {
+            official_cli_installed: true,
+            ..mac_system()
+        };
+        assert!(!pill.shown_in(&settings, &installed));
+        assert!(!found_by_title(pill, &settings, &installed));
+        for query in [
+            "show the control pill",
+            "control pill",
+            "programs you let in",
+        ] {
+            let hits = search_in(query, &settings, &installed);
+            assert!(hits.iter().any(|hit| hit.id == "plugins.cli"), "{query}");
+            assert!(
+                hits.iter().all(|hit| hit.id != "advanced.showCliPill"),
+                "{query}"
+            );
+        }
+        let windows = windows_system();
+        assert!(pill.shown_in(&settings, &windows));
+        assert!(find("advanced.compactCliPill").is_none());
+        assert!(find("advanced.allowedPrograms").is_none());
+        assert!(find("advanced.programs").is_none());
+        let advanced: Vec<&str> = ROWS
+            .iter()
+            .filter(|row| row.pane == Pane::Advanced && row.shown_in(&settings, &installed))
+            .filter(|row| row.section == "Automation")
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(advanced, ["advanced.automationRules"]);
+    }
+
+    #[test]
+    fn the_old_chinese_control_switch_name_still_finds_the_command_line_plugin() {
+        let settings = Settings::default();
+        let installed = System {
+            official_cli_installed: true,
+            ..mac_system()
+        };
+        crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
+            for query in ["允许程序控制 Ardia", "显示控制胶囊"] {
+                assert!(
+                    search_in(query, &settings, &installed)
+                        .iter()
+                        .any(|hit| hit.id == "plugins.cli"),
+                    "{query}"
+                );
+            }
+        });
     }
 
     #[test]
@@ -2024,12 +2178,12 @@ mod tests {
             assert_eq!(keys_for(translated, Linux), "使用 Ctrl+Shift+Q 退出时");
         });
         assert_eq!(
-            keys_for(row("appearance.ctrlTab").title, Linux),
+            keys_for(row("tabs.ctrlTab").title, Linux),
             "Ctrl+Tab goes to"
         );
         assert_eq!(
             keys_for(row("profiles.profiles").description, Windows),
-            "Pick one to edit it; drag to reorder. Win+1–Win+9 switch."
+            "Pick one to edit it; drag to reorder. Alt+1–Alt+9 switch."
         );
         assert_eq!(
             keys_for(row("advanced.commandScrollZoom").title, Linux),

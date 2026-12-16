@@ -1,3 +1,4 @@
+import { AccessibilityInfo, Platform } from "react-native";
 import type { BarTint, InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance";
 import { deckSteps, LAUNCH_TIMING, TRUSTED_SITES_SAMPLE, type DeckStep, type LaunchArguments } from "../../lib/launchArguments";
 import { neighbourAt } from "../../lib/pagerPhysics";
@@ -18,7 +19,7 @@ import { deckOrder } from "../tabs/tabsState";
 import { showToast } from "../toasts/store";
 import { pages } from "../../platform/pages";
 import { launchArguments } from "./launchFlags";
-import { isLabBuild } from "../../platform/lab";
+import { isLabBuild, labLog } from "../../platform/lab";
 import { markTiming } from "./interactionPerf";
 import { runDeckPullScript } from "../browse/deckPullScript";
 import { usePages } from "../pages/store";
@@ -46,7 +47,9 @@ export function applyLaunchSettings() {
     setPreference("colorChoice", "custom");
   }
   if (color && acceptsPreference("colorChoice", color)) setPreference("colorChoice", color as ColorChoice);
-  if (args.interfaceStyle && acceptsPreference("interfaceStyle", args.interfaceStyle)) setPreference("interfaceStyle", args.interfaceStyle as InterfaceStyleChoice);
+  const interfaceStyle = args.interfaceStyle && acceptsPreference("interfaceStyle", args.interfaceStyle) ? (args.interfaceStyle as InterfaceStyleChoice) : null;
+  if (interfaceStyle && (Platform.OS !== "android" || interfaceStyle === "classic")) setPreference("interfaceStyle", interfaceStyle);
+  if (interfaceStyle === "classic" && Platform.OS === "android") setPreference("materialYou", false);
   if (args.barTint && acceptsPreference("barTint", args.barTint)) setPreference("barTint", args.barTint as BarTint);
   if (args.tintNewTabMenu && acceptsPreference("tintsNewTabMenu", args.tintNewTabMenu)) setPreference("tintsNewTabMenu", args.tintNewTabMenu === "true");
   if (args.colorScheme && acceptsPreference("schemeChoice", args.colorScheme)) setPreference("schemeChoice", args.colorScheme as SchemeChoice);
@@ -59,6 +62,13 @@ export function runLaunchScenario() {
   void runLaunchHooks(args);
   if (args.deckScript) void runDeckScript(args.deckScript);
   if (isLabBuild && args.browseDeckPull !== null) void runDeckPullScript(args.browseDeckPull);
+  if (isLabBuild) reportReduceMotion();
+}
+
+function reportReduceMotion() {
+  const report = (on: boolean) => labLog(`PAGELAB look reduceMotion=${on ? 1 : 0}`);
+  void AccessibilityInfo.isReduceMotionEnabled().then(report, () => undefined);
+  AccessibilityInfo.addEventListener("reduceMotionChanged", report);
 }
 
 let demoWarming: Promise<void> | null = null;

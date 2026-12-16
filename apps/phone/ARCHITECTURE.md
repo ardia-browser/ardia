@@ -63,9 +63,10 @@ forward.
 
 **The page's edges on iPhone.** Under the bars with soft scroll edges (iOS 26 and later, `usePageSoftScrollEdges`), the page runs under the
 status bar and the bottom bar the way Safari's does, with nothing painted over it: the web view's scroll view takes
-UIKit's `.soft` top and bottom edge effects, and `PageViewEdges.swift` adds a bottom
-`UIScrollEdgeElementContainerInteraction` to the bar (the view RN tags `pageBar`), so the soft edge follows the
-bar's controls and glass. On Android (and any platform without soft scroll edges), the opaque tone strip stays over the status bar; on iPhone it is gone from the live page,
+UIKit's `.soft` top edge effect, and its bottom edge effect is hidden (owner, 2026-12-12: the blur hid text behind the
+collapsed address pill and at the bottom of the tab cards' pictures, which are taken from the page), so the bar's
+glass alone separates it from the page. `PageViewEdges.swift` still adds a bottom
+`UIScrollEdgeElementContainerInteraction` to the bar (the view RN tags `pageBar`). On Android (and any platform without soft scroll edges), the opaque tone strip stays over the status bar; on iPhone it is gone from the live page,
 the pager's neighbour cards and a pictured destination cover; a cover still showing a title face keeps it.
 `env(safe-area-inset-*)` reads 0 on all four sides in portrait with the bar open or collapsed, as in Safari 26 on
 the same simulator, because the page's layout viewport already starts below the status bar's obscured inset.
@@ -301,7 +302,7 @@ Pages in Ardia can create and use passkeys through Android's Credential Manager,
   | Build | Package | Signing certificate SHA-256 |
   |---|---|---|
   | Release (GitHub Releases, `android-release.yml`) | `com.ardia.browser.android` | `8A:B5:0E:90:D9:09:5D:F3:6A:0C:C7:EA:61:AD:AD:2B:DD:58:26:27:52:D2:9F:1B:83:D9:EA:69:62:41:98:BC` (the signer of `Ardia-1.0.3.apk`, and `RELEASE_SIGNER` in the workflow) |
-  | Lab / debug (Ardia Dev, corex and CI lab APKs) | `com.ardia.browser.android.dev` | `FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C` (`apps/phone/android/app/debug.keystore`, alias `androiddebugkey`) |
+  | Lab / debug (Ardia Dev, corex and CI lab APKs) | `com.ardia.browser.android.dev` | `FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C` (`packages/phone/android/debug.keystore`, alias `androiddebugkey`) |
 
   In the allowlist format providers read: `{"type": "android", "info": {"package_name": "com.ardia.browser.android",
   "signatures": [{"build": "release", "cert_fingerprint_sha256": "8A:B5:…:98:BC"}]}}`, and a second entry for the
@@ -1382,7 +1383,7 @@ Nothing in the Compose app's data is changed or deleted, so installing the Compo
   - every database, preferences and key name the legacy reader opens.
 - **Signing.** Android installs an update only when both apps have the same signing key and the new versionCode is
   not lower. The Compose debug build is signed with the building machine's `~/.android/debug.keystore`. The Expo
-  app signs with `apps/phone/android/app/debug.keystore`, so for an upgrade it is re-signed with the Compose key
+  app signs with `packages/phone/android/debug.keystore`, so for an upgrade it is re-signed with the Compose key
   (`apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android`). The Expo app is versionCode 2, the
   Compose app 1.
 
@@ -1894,7 +1895,9 @@ JavaScript re-renders can put a prop back, so apply a part on the settled deck a
 
 ## Liquid Glass on Android
 
-Android's glass is the native `Glass` (`GlassView.kt`), the default since 2026-11-23; the drawn `Frost` fallback in
+Android has no Glass interface style (see "Android's Classic design is the iPhone's"): in Classic, `ChromeSurface`
+passes `surface: "classic"` and `LookGlass` falls back to a solid plate (`useDrawsGlass`), so no surface below draws
+the lens. Android's glass is the native `Glass` (`GlassView.kt`); the drawn `Frost` fallback in
 `look.tsx` stays only for a build without the native look module. Every glass surface goes through `ChromeSurface` or
 `LookGlass`: the page bar's circles and address capsule, the host pill, the deck's `···`, switcher and bottom bar, the
 start page's buttons, Reader's buttons and the Duo toolbar; voice search's Done, Search and Browse for Me and
@@ -2315,7 +2318,7 @@ Metal.
   with the page's full address in the field, all of it selected, so typing replaces it (the arc panel used to empty
   it); from + the field is empty. Either way the open is the close run backwards: the moment `present` runs, the
   stage lays a glass shape over the control (`StageLead`, `SearchStageLead.swift`) and springs it wider on
-  `stageDeepen` (0.28, damping 1) with the control's glyph riding it, before the panel's content has laid out; once
+  `stageDeepen` (0.2, damping 1) with the control's glyph riding it, before the panel's content has laid out; once
   it has, `StageEmergence` takes the lead's shown frame and radius (the path a reopen mid-close uses) and grows it
   into the field and the card as the keyboard rises. Every cancel (dim tap, swipe down, the back action;
   all of them run `cancelSearch`) folds the panel straight back into the control it came from in one spring (`StageMorph.landsOffCentre` picks the direct
@@ -2333,7 +2336,7 @@ Metal.
   `interactive` it is the system's interactive glass, which is the +'s press (the RN lift only cancels
   `PressInPlace`'s shrink). The Space colour tints the + alone; the panel is neutral glass. On open the stage holds
   the panel's glass at the + frame and radius, then springs its frame and corners to the card on `stageDeepen`
-  (0.28, 1), with the card lens on the same spring so the clip and the glass edge never part. The fold back flies
+  (0.2, 1), with the card lens on the same spring so the clip and the glass edge never part. The fold back flies
   `StageMorphView`, whose surface is the same system glass, so the shape that lands and the + it lands on are one
   material. Not yet in a shared `UIGlassContainerEffect`: the + lives in the bar and the panel in the stage above
   the dim, two view trees at different depths, so one container cannot hold both without moving the +'s glass into
@@ -2343,13 +2346,16 @@ Metal.
   command bar (`docked` in `StagedTray`) the stage's card is only the field: one glass capsule (`SEARCH_DOCK_PLACE`:
   16 pt side insets, `searchPanel.dockGap` 8 pt above the keyboard, corners `fieldHeight / 2`, the field's own fill
   and edge dropped), so the morph engine grows the + or the address capsule straight into it and folds it back with
-  no change to its springs. That capsule is the scene's only glass. Behind it the dim carries a `SystemGlass` with
-  `backdrop`, a `UIBlurEffect(.systemThickMaterial)` that materializes and clears with the same effect spring
-  (`didMoveToWindow` runs a spring that was asked for before the view had a window, since the backdrop mounts with
-  the open). The suggestions and pins sit outside the card in `trayDocked`, above the field and on the material,
-  bottom-up so the best match is nearest the thumb: plain rows with hairline separators inset to the text, no
+  no change to its springs. That capsule is the scene's only glass. Behind it the dim carries `StageBackdrop`
+  (`SearchStageBackdrop.swift`), a `UIBlurEffect` that materializes and clears with the same effect spring (a
+  spring asked for before the dim has a window runs once it attaches, since the backdrop mounts with the open). Its
+  material follows Glass Clarity: `.systemMaterial` toward Frosted (below 25 %), `.systemThinMaterial` around
+  Standard and in Incognito, `.systemUltraThinMaterial` toward Clear (above 75 %), with no tint or wash over it
+  (`.systemThickMaterial` read as a solid sheet). Classic and Reduce Transparency skip the blur for the flat dim.
+  The suggestions and pins sit outside the card in `trayDocked`, above the field and on the material,
+  bottom-up so the best match is nearest the thumb: plain rows with no separators between them, no
   cards, and with an empty query one row of 52 pt pinned icons (the favicon at the app-icon corner, 22.37 %)
-  above them, hidden while typing. The list reveals with the stage's `rowsReveal` fade and leaves on a 0.28 s,
+  above them, hidden while typing. The list reveals with the stage's `rowsReveal` fade and leaves on a 0.2 s,
   damping 1 spring (a short fade under Reduce Motion). The incognito switch in the field is the SF Symbol `eyes`
   (`eyes.inverse` when on) at the mic's size and colour; `hat.and.glasses` isn't in the iOS 27 symbol set.
 - **Seen on the simulator** (an iPhone 18 Pro simulator on the Mac, iOS 27.0, 60 Hz, 2026-11-24), late frames
@@ -2524,20 +2530,23 @@ JavaScript is shared; it turns on wherever the native module is registered.
   downloading, Gemini Nano needing an update or space); a phone Google or Apple doesn't offer the model on gets the
   prompt alone. When the phone's model fails on one search, or ChatGPT is connected and fails with no model to fall
   back to, the page shows the reason with Try Again. The sources sit in a row above the answer. On Android the
-  on-device writer is Gemini Nano through ML Kit's Prompt API (`com.google.mlkit:genai-prompt:1.0.0-beta4`, pinned:
-  beta4 ships Kotlin 2.3 metadata, which React Native 0.88's Kotlin 2.2 still reads; beta5 ships 2.4, which it
-  doesn't). Google opens the Prompt API to apps only on the phones it lists (Pixel 9 and newer, Galaxy S25 and newer,
-  the Z Fold7 and Flip7, and a few other flagships), so a phone can have AICore installed and still answer
-  `UNAVAILABLE` (a Galaxy S24, a POCO). `OnDeviceWriter.Availability` keeps the reason apart instead of calling every
+  on-device writer is Gemini Nano through ML Kit's Prompt API (`com.google.mlkit:genai-prompt:1.0.0`, the stable
+  release, in both the Expo and the native app: 1.0.0 and its `genai-common` and `genai-schema` ship Kotlin 2.0
+  metadata, which React Native 0.88's Kotlin 2.2 reads; beta5 shipped 2.4, which it doesn't). Google opens the
+  Prompt API to apps only on the phones it lists (Pixel 9 and newer, Galaxy S25 and newer, the Z Fold7 and Flip7,
+  OnePlus 13, 13s, 15 and 15R, and a few other flagships), so a phone can have AICore installed and
+  still answer `UNAVAILABLE` (a Galaxy S24, a POCO). `OnDeviceWriter.Availability` keeps the reason apart instead of calling every
   miss "can't run": `NotOffered` (the status is `UNAVAILABLE`, or AICore throws `NOT_AVAILABLE`), `Downloading`
   (it starts the download in the background), `NeedsUpdate` (`AICORE_INCOMPATIBLE`,
-  `NEEDS_SYSTEM_UPDATE`), `NeedsSpace`, `Busy` (`BUSY`, the per-app quota, `BACKGROUND_USE_BLOCKED`), `Failed`,
-  `DownloadFailed` (AICore's download stopped; the next check reports it once and starts it again) and `WriteFailed`
+  `NEEDS_SYSTEM_UPDATE`), `SettingUp` (1.0.0's `FEATURE_NOT_FOUND`, 606, which AICore throws while it is still
+  fetching its configuration, for minutes to hours and also on unlocked bootloaders; restarting the phone can speed
+  it up, and it counts as `errors`), `NeedsSpace`, `Busy` (`BUSY`, the per-app quota, `BACKGROUND_USE_BLOCKED`),
+  `Failed`, `DownloadFailed` (AICore's download stopped; the next check reports it once and starts it again) and `WriteFailed`
   (the status said available but both writing attempts failed; an AICore error code there keeps its own reason, so a
   quota refusal reads "busy").
-  A busy or failed status check is asked once more after 400 ms, and a client that couldn't be made is made again on
+  A setting-up, busy or failed status check is asked once more after 400 ms, and a client that couldn't be made is made again on
   the next use instead of being remembered as missing. `NotOffered` shows the ChatGPT prompt with no reason line,
-  `Downloading` says "Gemini Nano is still downloading to this phone. Browse again when it's ready." above it, `Busy`, `Failed` and `WriteFailed` read as a failed search with Try Again, and the rest name the reason
+  `Downloading` says "Gemini Nano is still downloading to this phone. Browse again when it's ready." above it, `SettingUp`, `Busy`, `Failed` and `WriteFailed` read as a failed search with Try Again, and the rest name the reason
   above the prompt (`OnDeviceWriterAvailabilityTest`).
   `OnDeviceWriter` follows the model download for the whole process: a `DOWNLOADABLE` status collects `download()`,
   and a `DOWNLOADING` status (AICore already fetching it) is polled every 5 s for up to 30 minutes. The page doesn't
@@ -2758,13 +2767,13 @@ rules are the ported `SpokenAnswer` and `EarListening` (#5852).
   engine build writes into the APK (below).
 
 - **The library is built from source**, at the revision `Package.resolved` pins, by
-  `apps/phone/scripts/build-phonon-android` (Rust 1.99.1, NDK 27.1.12297006, API 29, upstream's `android/build.sh`
+  `scripts/phonon/build-phonon-android` (Rust 1.99.1, NDK 27.1.12297006, API 29, upstream's `android/build.sh`
   flags without cargo-ndk): the generic arm64 build only, which runs on every arm64 phone and gives the same audio
   as the dotprod and fp16 build (the spike measured both; see #5792), plus x86_64 when a build asks for that ABI.
   It refuses a library that isn't 16 KB aligned or that needs more than libc, libdl and libm, and a revision whose
   `ptts.h` differs from the one the shim declares. The result is cached in `~/.cache/ardia-phonon/<revision>-<hash of
   the three scripts>` with each file's SHA-256 in `hashes.sha256`; every later run checks those hashes and the ELF
-  rules (`apps/phone/scripts/phonon-check.py`: the ABI's machine, 16 KB LOAD alignment, no needed library beyond libc,
+  rules (`scripts/phonon/phonon-check.py`: the ABI's machine, 16 KB LOAD alignment, no needed library beyond libc,
   libdl and libm) and rebuilds an entry that fails, so a corrupt cache never reaches an APK, and `build-apk` and
   `check-release-apk` run the same checks on the APK. corex's first build took about 3 minutes for both ABIs. Two
   builds give the same bytes.
@@ -2774,7 +2783,7 @@ rules are the ported `SpokenAnswer` and `EarListening` (#5852).
   `ARDIA_PHONON=skip` leaves it out. On CI `.github/actions/phonon-android` builds or restores it before the Android
   workflows' builds: only main's own runs save the cache main and release builds restore, other runs restore it
   read-only and save under a key scoped to their ref (`scripts/ci/phonon-trust.test.mjs`).
-- **Third-party notices.** `apps/phone/scripts/phonon-notices.py` combines the Cargo tree with the runtime crates
+- **Third-party notices.** `scripts/phonon/phonon-notices.py` combines the Cargo tree with the runtime crates
   found in the companion static library produced alongside each ABI's shared library. It writes
   `assets/phonon/THIRD_PARTY_NOTICES.txt` with each distinct text
   once: its LICENSE, COPYING, COPYRIGHT and NOTICE files, nested ones included, or, for a crate packaged without any,
@@ -2874,7 +2883,7 @@ and appears over it. The phone reads the text from the live tab and processes it
   revision that a session and the Android watcher's delayed checks compare, so work from before an off and on again
   stays dead. The writer choice on Android is stored separately and survives the switch.
 
-- **Where it starts.** Pinch in on a web page at its minimum zoom or choose Summarize Page under Find on Page.
+- **Where it starts.** Pinch in on a web page at its minimum zoom or choose Summarize Page in the page menu.
   Both wait for the page to finish loading. `PagePinchWatcher` in `packages/phone/ios/PageSummary.swift` watches beside
   WebKit's own pinch. The decision is `PagePinch` in ArdiaKit's `ArdiaBrowser/Web` (`PagePinchTests`): it starts only
   when the scroll view's `zoomScale` sits at its `minimumZoomScale`, on a visible, loaded http(s) page. Once the fingers
@@ -3105,7 +3114,7 @@ every look (#4721, from the owner's approved mockup):
   progress and Cancel, isn't used: it can't run in the Simulator, so nothing here could prove it.
 - **Downloads alone.** Opened from the download slot (ring, check or warning), the Library shows only Downloads
   (`openLibrary("downloads", { alone: true })`): titled Downloads, with no History / Bookmarks / Downloads switcher
-  (the drawn segments, Material You's tabs, iPhone's segmented toolbar picker) and no way to switch from there (the
+  (the drawn `LibrarySwitcher` on iPhone and Android, Material You's tabs) and no way to switch from there (the
   owner: "why we show all of this thing … only download"). The deck menu's History, Bookmarks and Downloads keep the
   switcher. All three lists (`LibraryView`, `MaterialLibrary`, iPhone's `ExpoLibrary`) show the same groups:
   - **In progress** first: the file name, "44% · 1.2 MB of 2.7 MB" (or "Waiting", "Downloading…", "512 KB so far"),
@@ -3121,6 +3130,19 @@ every look (#4721, from the owner's approved mockup):
     newest first; Incognito ones go when the private session ends. A failure that lands while Downloads is open
     counts as seen and raises no warning.
   - **Downloaded** last: the finished files, opened with a tap as before, reloaded when a download lands.
+- **Library cards and switcher** (owner, 2026-12-12). Every group is an inset rounded card with dividers between its
+  rows and the page's own background around it, never an edge-to-edge band: one card per History day, per Bookmarks
+  folder group (search matches and a folder's page are one card), and per Downloads group. On iPhone `ExpoLibrary`
+  is an `insetGrouped` List with one `Section` per group, its header the group's title; on Android `LibraryView`
+  wraps each row in a `CardCell` (16 pt in from the sides, the settings group radius on the first and last rows, a
+  hairline divider from the title's edge). Material You keeps its own lists and tabs.
+  The History / Bookmarks / Downloads switcher is `LibrarySwitcher` on both phones (in the iPhone's toolbar through
+  `RNHostView`, under Android's top row): the selected segment shows its icon and name, the others only their icon,
+  and lifting a finger selects the tab under it. The slots stay still until release so a drag can cross all three tabs.
+  Every segment keeps a 44 pt touch target and is a screen-reader tab with the section's name and selected state.
+  The name shows only when the switcher still fits its width (`librarySwitcherShowsName`): in the iPhone toolbar that
+  is the screen less the edges, ··· and Done (`libraryToolbarSwitcherBudget`), so the menu and Done never crowd on a
+  narrow phone; the name's text scale stops at 1.3, and past the fit the selected segment shows its icon alone.
 
 ## Capture more on Android
 
@@ -3256,14 +3278,15 @@ the whole page as a PDF, opened at the part that was on screen (#4706).
 ## App Icon
 
 Settings › Appearance › App Icon offers the Mac's fourteen icons (#5723) under the Mac's ids, so `setting_app_icon`
-reads the same on every platform: a Paint | Minimal switch, and under it that style's seven (Default, Midnight,
-Daylight, Plum, Ocean, Mono, Noir; the minimal ones are `<id>-flat`). The row and the page appear only where the
+reads the same on every platform: a Glass | Paint switch, and under it that style's seven (Default, Midnight,
+Daylight, Plum, Ocean, Mono, Noir; the painted ones keep `<id>-flat` ids for backwards compatibility). The row and the page appear only where the
 native side offers more than the default.
 
 - **One list, checked.** The Mac's `VARIANTS` (`crates/ardia-app/src/app_icon_choice.rs`) is the source, and
   `apps/phone/scripts/appIconSet.test.mjs` fails when the phone's catalog, the iPhone's alternates and build setting,
   Android's aliases and adaptive icons, or the Settings pictures list anything else.
-- **The artwork is generated** from the Mac's renders by `python3 assets/brand/ardia/phone_app_icons.py`, which prints
+- **The Mac and phone choices share palettes**: `python3 assets/brand/ardia/phone_app_icons.py` renders the seven
+  Liquid Glass choices while leaving the seven committed classic Painted (`*-flat`) assets intact, and prints
   how closely each icon matches (`assets/brand/ardia/README.md`).
 - **The system holds the icon in use.** `ArdiaPhoneAppIcon` (`choices`, `current`, `choose`) reads it from the
   system; the app stores only Android's wanted id. Settings moves the ring on the press and puts it back, with the
@@ -3273,8 +3296,8 @@ native side offers more than the default.
   the primary stays the Icon Composer `AppIcon.icon`. An alternate is one picture, so unlike the default it doesn't
   follow the Home Screen's dark and tinted looks.
 - **Android.** One launcher `activity-alias` per icon ("System entry points on Android"), each an adaptive icon: a
-  gradient plate, the hills and sun as a 432 px WebP, and a themed-icon layer the painted icons share and the minimal
-  ones share. Android's Default stays the launcher vector it was.
+  gradient plate, the hills and sun as a 432 px WebP, and the shared `@drawable/ic_launcher_monochrome` themed-icon
+  layer. Default also keeps a vector fallback.
   - **The switch waits until the app is left.** Android removes every task whose launch intent names a component
     that gets disabled (`RecentTasks.cleanupDisabledPackageTasksLocked`), `DONT_KILL_APP` or not, and a task opened
     from the launcher names the alias: switching on the tap closed Ardia on the POCO F4. So `choose` saves the id
@@ -3342,7 +3365,7 @@ Events (service `ardia-phone`, `$lib` `ardia-phone-telemetry`, tags `app: phone`
 | `perf_launch_page` | `page_ms`, `page_cover` | once per process, at the first page cover to hide within 15 s of process start: a launch onto a page (process start on `ArdiaPhoneSystem.processStartedAt()`'s clock; `page_cover` is `drawn` when the page drew, `cap` when its loading card gave up waiting); not in demo sessions |
 | `perf_search_open` | `open_ms` | the first search panel each launch, from the press to the panel presented (iPhone's staged panel); never in Incognito |
 | `perf_search_suggest` | `local_ms`, `remote_ms` | the first typed search each launch whose engine answered, from its first letter to the local rows and to the engine's rows; never in Incognito |
-| `usage_counts` | `tabs_opened`, `searches`, `pins_to_mac`, `tabs_sent`, `page_processes_gone` (a page's WebKit content process or Android renderer ended), `page_processes_recovered` (of those, a page loaded again cleanly afterwards, whether it reloaded by itself or the person pressed Reload, Back or Forward) and `page_process_recoveries_failed` (one whose process ended again during that reload or within 60 s of it, so This Webpage Stopped Working showed instead of another automatic reload), `links_given_up` (a link whose handling passed its 8 s deadline), `pages_reloaded_online` (a failed page reloaded when the phone came back online), `pull_refresh_timeouts` (Android: a pull to refresh that waited the full 8 s fallback timeout without observing a load completion; never for private tabs), `pull_refresh_start_timeouts` (iPhone: a pull to refresh that ended after its 2 s start grace because no reload started; counted natively, never for private tabs), `page_element_fullscreen_entered` (iPhone: a page entering WebKit element fullscreen; counted natively once per entry, never for private tabs), `failure_screens_unstuck` (a failure screen taken down because the page had moved to another address and stopped loading, with no load ever reported for it), `find_opened_system` and `find_opened_bar` (Find on Page opened in WebKit's own panel, or in the app's find bar), `spaces_swiped` (a swipe in Spaces or on the start page that changed the profile), `tray_hidden_rows_opened` (a tray row opened while it peeked or sat under the keyboard), `searches_forgotten` (a past search deleted from the search suggestions with a row's long-press Delete, after its confirmation), `deck_pictures_at_press` (a Tabs tap or bar swipe that had to copy the page at the press), `deck_opens_while_landing`, `tab_writes_stalled`, `page_covers_capped`, `search_opens_cold` (a card tapped while the deck was still landing), `deck_pictures_late` (a deck that took over while the leaving tab's card had a picture that hadn't painted; a tab with no picture isn't counted, and nothing waits for it), `search_tabs_opened` (the deck's Search Tabs field focused, in the redesign), `spaces_picked` (a space picked from the deck's switcher menu, or by a VoiceOver adjustment of the start page's dots, that changed the profile, in the redesign), `tabs_moved_to_space` (a tab moved to another space with the deck card menu's Move to Space, in the redesign), `pages_printed` (a page printed from the page menu's Print, counted when the print sheet opened, in the redesign; on iPhone, where Print lives in the page's Share sheet as in Safari, counted when a print from that sheet finished), `pages_translated` (a page sent to Google Translate from the page menu's Translate, never from an Incognito tab), `full_page_pdf_provided` (iPhone: the page given to a screenshot's Full Page tab as a PDF), `scroll_capture_started`, `scroll_capture_ended_complete`, `scroll_capture_ended_cancelled` and `scroll_capture_failed` (Android: a system screenshot's Capture more that began scrolling the page, and how that session ended: every requested part drawn, a part cancelled by the system, or the page changed, didn't answer or didn't draw; never for a private tab, which gets no Capture more), `pinned_tabs_refound` (a pinned site's tile or row switched to the tab it had opened after that tab had left the pinned address, where it used to open a second copy), `site_permissions_revoked` (a site's camera, microphone or location access revoked from Site Settings, by swipe or by its dialog, on iPhone's Expo UI Settings), `tray_back_swiped` (a search tray closed with Android's predictive back swipe), `card_opens_waited` (a card opened from the deck whose page didn't lay out within 250 ms, so the open was held until that cap), `native_menus_opened` (a menu opened as the system's own: a deck card's long press, the deck's ···, the space switchers, the + menus, Reader's Text Appearance, the page menu's Send to Device, the tabs button's recent tabs, on iPhone), `drawn_menus_opened` (a menu or confirmation card the app draws itself opened: every menu and confirmation card on Android, and on iPhone the few that have no system counterpart, such as a page link's long press; neither menu count is taken on the deck's Incognito side, on an Incognito page or for an Incognito card), `drawn_menu_actions_chosen` (a final choice in a drawn menu on Android, not a submenu step or a dismissal; never counted while browsing privately), `library_opened` (History, Bookmarks or Downloads opened, from anywhere; the deck menu's share is in the `deck_menu_*_opened` counts), `deck_grid_shown` (Grid picked for the deck in Settings › Appearance › Tabs, on iPhone), `landscape_shown` (a launch in which the phone was turned to landscape at least once, counted once a launch), `duo_layout_shown` (a launch on a Duo in any pose, or that used the wide or split layout at least once, counted once a launch, on iPhone), `list_sheets_late` (an Archive or History sheet whose rows were drawn more than 400 ms after it was asked for, on iPhone), `settings_opened_cold` (a Settings open on Android outside Material You that had to mount Settings because it wasn't yet waiting mounted off screen, never while browsing privately), `list_pages_added` (Archive or History adding its next 200 rows as you scroll, on iPhone), `search_reveals_late` (a search panel opened whose content had not laid out within 250 ms, so the stage revealed it on its deadline, on iPhone), `address_field_scrolled` (a long address in the search field scrolled sideways with a swipe, on iPhone), `deck_bar_swipes` (the deck opened by swiping up on the browsing bar, the second way in beside the tabs button), `tabs_swiped_closed` and `tabs_swiped_reopened` (a back swipe on a page with no history that closed its tab, and a forward swipe with no forward history that reopened the last closed tab), `page_swipes_overlapped` (a back or forward swipe on a page refused because the last swipe was still settling, on iPhone), `page_swipes_chained` (an accepted back or forward swipe on a page in Anywhere mode that began while the last swipe was still settling or its preview was still visible, cutting the last one short, on iPhone; never for private tabs), `tabs_returned_to_app` (Back on a page with no history in the tab another app's link had just opened, which closed that tab and asked Android to put Ardia in the background, on Android), `page_menu_tapped_away` (the page menu closed by a tap on the page above it, on iPhone), `new_tab_search_opened` (search opened on a new tab in the iPhone's full-height search panel), `new_tab_pins_opened` (a space's pinned site opened from the tiles above the new-tab search panel, or from a pinned folder's menu there; never counted in Incognito), `deck_incognito_switches` (a tap on the deck bar's Incognito switch that went from the normal tabs to the Incognito tabs, on iPhone), `deck_bar_swipes_returned` (a swipe up on the browsing bar let go before its commit point, so the page grew back), `tabs_bar_swiped`, `page_blank_frames_held` (a sideways swipe on the browsing bar that switched tabs), `tab_swipe_hints_shown` (the one-time hint for that swipe shown, on Android), `deck_pulls_hitched` (a swipe up or a tabs tap during whose shrink into the deck two UI-thread frames were more than 50 ms apart), `browse_for_me_opened` (Browse for Me opened from the tray, voice search or a launch argument), `browse_answers_chatgpt`, `browse_answers_on_device`, `browse_answers_need_chatgpt` and `browse_answers_failed` (each time a Browse for Me page settles: an answer by who wrote it, the Continue with ChatGPT prompt on a phone with no model of its own, or a failure; one search can settle more than once), `browse_chatgpt_fallbacks` (a ChatGPT answer that failed, so Apple Intelligence or Gemini Nano wrote it instead, or the page said why), `browse_pages_refused` (a Browse for Me search in which a result, a redirect or a page's request pointed at a private-network, loopback or local address and was refused), `talk_to_me_answers_read`, `talk_to_me_ear_listens`, `talk_to_me_voice_downloads`, `talk_to_me_download_failed`, `talk_to_me_failed` and `talk_to_me_route_failed` (Talk to Me reading a Browse for Me answer aloud once per answer, and of those the ones started by raising the phone to the ear, its voice download finishing or failing, its models or speech failing, and an audio route failing, on iPhone), `page_summaries_pinched` and `page_summaries_from_menu` (a page summary opened by pinching in or from the page menu's Summarize Page), `page_summaries_chatgpt`, `page_summaries_on_device`, `page_summaries_excerpts` and `page_summaries_failed` (a page summary by who wrote it, or a page it couldn't read or summarize; ChatGPT on Android only), `page_summaries_chatgpt_fallbacks` (a ChatGPT summary that failed, so Gemini Nano wrote it instead, on Android), `gemini_nano_downloading`, `gemini_nano_not_offered`, `gemini_nano_needs_update` and `gemini_nano_errors`, `gemini_nano_download_failed` and `gemini_nano_write_failed` (a Browse for Me answer or page summary that couldn't use Gemini Nano, by why: still downloading, not offered to apps on this phone, needing an AICore or system update, busy, out of space or failed to start, its download stopped, or it was available but couldn't write, on Android; the settled events carry it as `geminiNanoMissing`), `paste_and_go_links`, `paste_and_go_texts` and `paste_and_go_unread` (a Paste and Go tap with a link, with text, or that read nothing because the paste prompt was refused or the clipboard emptied; never counted while browsing privately), `search_tile_taps`, `voice_tile_taps` and `incognito_tile_taps` (Ardia opened from its Quick Settings tiles, on Android, counted on the phone and sent with the next day's counts), `start_logo_taps`, `find_closed_bar` (the app's find bar closed, once per find), `material_you_turned_on` and `material_you_turned_off` (the Material You switch in Settings › Appearance flipped, on Android), `bar_matches_page_turned_on` and `bar_matches_page_turned_off` (the Match Bar to Page switch in Settings › Appearance flipped, on both phones), `custom_theme_chosen` (Custom picked in Settings › Appearance when it wasn't the choice) and `theme_edits` (a change saved on the Theme page, one per release of a slider, the pad or the dial, or one per tap), and, with Material You on: `card_close_tapped` (a deck card closed with its ×), `material_back_swiped` (a back swipe out of a Material sheet, dialog or the library), `archive_bar_opened` (Archive opened from the bottom bar), `site_settings_sheet_opened` and `site_settings_sheet_expanded` (the address bar's page menu opened, and pulled to full screen), `search_sheet_expanded` (the search sheet pulled to full screen), `archive_card_reoffers` (the deck's Archive card offered again on a return from the Incognito tabs), `web_videos_floated` and `web_videos_kept_playing` (Ardia left for the background while a web video was in Picture in Picture or full screen, and of those the ones where WebKit still reported a page playing media 5 seconds later, with Ardia still in the background, on iPhone; neither is counted while any Incognito tab is open, since the video's own tab isn't known; on Android since #5791, `web_videos_floated` is each time a web video went into Picture in Picture, never from an Incognito tab); `app_update_checks`, `app_update_offers_shown` and `app_update_offers_opened` (Android release builds checking GitHub for a newer APK, the first time a version puts its dot on the Settings gear, a Download tap in Settings › About, `app_update_handoffs_failed`, a Download nothing on the phone could take, `app_update_installs_started`, `_cancelled`, `_failed` and `_completed`, the install session of a download that matched its checksum and how it ended, and `app_update_checksums_refused`, a download deleted because it didn't); `page_menu_site_settings_opened` (Site Settings opened from the page menu), `site_settings_zoom_changed`, `site_settings_night_shade_changed` and `site_settings_desktop_site_changed` (that site's Page Zoom, Night Shade or Desktop Site changed there), and `deck_menu_history_opened`, `deck_menu_bookmarks_opened` and `deck_menu_downloads_opened` (opened from the tab deck's ⋯ menu, not while the deck shows Incognito tabs); `deck_spaces_button_taps` (the deck's bottom-left Spaces button, not while the deck shows Incognito tabs); `bar_load_washes` (a page load that lasted past 120 ms and showed its progress as the loading line in the bottom bar's address capsule or host pill, or as the wash in Material You's address field), `downloads_cancelled` (Cancel on a running download in Downloads), `download_indicator_opened` (the address bar's download ring or check tapped), `download_warning_opened` (the warning a failed download leaves in the address bar tapped; never for an Incognito failure), `download_notifications_opened` and `download_notification_cancels` (a finished download opened from its notification, Cancel from a running download's Android notification or iPhone Live Activity, counted natively) and `downloads_retried` (Retry on a failed download in Downloads or in its notification); none of these counts from a private tab, and none says which file or site; `downloads_saved`, `downloads_failed` and `downloads_refused` (a page's download that reached Downloads, one that stopped partway for any reason but the end of a private session, and one refused before it started because of the kind of link, like the `blob:` and `data:` links Android refused before #4512); on both phones, `mini_player_shown` (the mini player appeared, once per playing session of a page), `mini_player_returned`, `mini_player_closed` and `mini_player_controls_used` (a tap on it that went to its tab, its close, and its play, pause, skip, track and Picture in Picture buttons); on both phones (Android since #5790), `media_kept_playing_background` (Ardia left while media played; on iPhone, not floated, counted as private when any Incognito tab is open, as are `web_videos_floated` and `web_videos_kept_playing`, and WebKit still reported a page playing 5 s later with Ardia in the background; on Android, 5 s after leaving the media service was still in the foreground and the sound hold Heard, a page reporting sound with Android listing a player, and never counted while any Incognito tab is live), `media_resumes_refused` (a page refused the play that keeps it going after WebKit's pause on leaving), `media_paused_on_leaving` (Ardia left with Keep playing in the background off, so a playing page was paused; one per page), `media_departure_answers_late` (of those departures, a page that didn't answer its pause within 500 ms, while Ardia was still away; one per page), `media_departures_undone` (a page's pause that provably ran after Ardia was back, so the page played those elements again and reported it; one per page and departure), `media_departure_undo_refused` (the same, when the page refused at least one of those plays); on iPhone, `auto_pip_started` and `auto_pip_refused` (Automatic Picture in Picture asked a video to float on leaving, and whether it was floating 1.5 s later), `pip_returned_to_tab` (Picture in Picture ended inside the app, by its return button or its X, playing or paused, or ended within 1.5 s of Ardia coming to the front, and brought its tab back); on Android since #5791, `auto_pip_started` (a full-screen video floated by itself as Ardia was left), `auto_pip_refused` (Android didn't float one it was offered) and `pip_returned_to_tab` (the window expanded back to its tab), never from an Incognito tab; `page_blanks_recovered` (a page that drew before came back blank, after the mini player or Picture in Picture for example, and was hosted again; counted natively, never for an Incognito tab); `glass_clarity_changed` (the Glass Clarity slider moved to a new value, once when it lets go); `scriptlet_pages` (a page committed in a normal tab on a site the filter lists' scriptlet table names, on iPhone: uBO's `##+js()` fixes, such as the one that stops allrecipes.com and the other People Inc sites putting their ads back; counted from the table at commit, not from the script running), `tab_neighbours_warmed` (a normal tab beside the shown one loaded ahead so a swipe lands on its page), `tab_switches_warm` (a warmed tab then shown), `standby_icons_uncached` (a site icon in Android's waiting search panel that wasn't in the image cache, so it waited for search to open instead of being fetched while it was closed); and with them the flag `passkey_entitled` (pages can use passkeys: on Android, the page WebView's browser-mode WebAuthn is on; left out until the phone knows), `app_icons_changed` and `app_icon_changes_failed` (App Icon choices in Settings the phone accepted, which on Android is before the switch itself, and changes the phone refused; never which icon), `pages_added_to_home_screen` (a page added to the Home screen: on Android when the launcher accepted the pin request from the page menu's Add to Home screen, on iPhone when Add to Home Screen finished from the page menu's Share sheet; never for a private tab or which page), `data_cleared_on_leaving` and `data_cleared_at_launch` (Clear data on exit finished clearing as Ardia left, or at a launch that found the last session uncleared; never what was cleared) | at most once a day, for the last UTC day the app was used before today, when anything was counted; private tabs are never counted |
+| `usage_counts` | `tabs_opened`, `searches`, `pins_to_mac`, `tabs_sent`, `page_processes_gone` (a page's WebKit content process or Android renderer ended), `page_processes_recovered` (of those, a page loaded again cleanly afterwards, whether it reloaded by itself or the person pressed Reload, Back or Forward) and `page_process_recoveries_failed` (one whose process ended again during that reload or within 60 s of it, so This Webpage Stopped Working showed instead of another automatic reload), `links_given_up` (a link whose handling passed its 8 s deadline), `pages_reloaded_online` (a failed page reloaded when the phone came back online), `pull_refresh_timeouts` (Android: a pull to refresh that waited the full 8 s fallback timeout without observing a load completion; never for private tabs), `pull_refresh_start_timeouts` (iPhone: a pull to refresh that ended after its 2 s start grace because no reload started; counted natively, never for private tabs), `page_element_fullscreen_entered` (iPhone: a page entering WebKit element fullscreen; counted natively once per entry, never for private tabs), `failure_screens_unstuck` (a failure screen taken down because the page had moved to another address and stopped loading, with no load ever reported for it), `find_opened_system` and `find_opened_bar` (Find on Page opened in WebKit's own panel, or in the app's find bar), `spaces_swiped` (a swipe in Spaces or on the start page that changed the profile), `tray_hidden_rows_opened` (a tray row opened while it peeked or sat under the keyboard), `searches_forgotten` (a past search deleted from the search suggestions with a row's long-press Delete, after its confirmation), `deck_pictures_at_press` (a Tabs tap or bar swipe that had to copy the page at the press), `deck_opens_while_landing`, `tab_writes_stalled`, `page_covers_capped`, `search_opens_cold` (a card tapped while the deck was still landing), `deck_pictures_late` (a deck that took over while the leaving tab's card had a picture that hadn't painted; a tab with no picture isn't counted, and nothing waits for it), `search_tabs_opened` (the deck's Search Tabs field focused, in the redesign), `spaces_picked` (a space picked from the deck's switcher menu, or by a VoiceOver adjustment of the start page's dots, that changed the profile, in the redesign), `tabs_moved_to_space` (a tab moved to another space with the deck card menu's Move to Space, in the redesign), `pages_printed` (a page printed from the page menu's Print, counted when the print sheet opened, in the redesign; on iPhone, where Print lives in the page's Share sheet as in Safari, counted when a print from that sheet finished), `pages_translated` (a page sent to Google Translate from the page menu's Translate, never from an Incognito tab), `full_page_pdf_provided` (iPhone: the page given to a screenshot's Full Page tab as a PDF), `scroll_capture_started`, `scroll_capture_ended_complete`, `scroll_capture_ended_cancelled` and `scroll_capture_failed` (Android: a system screenshot's Capture more that began scrolling the page, and how that session ended: every requested part drawn, a part cancelled by the system, or the page changed, didn't answer or didn't draw; never for a private tab, which gets no Capture more), `pinned_tabs_refound` (a pinned site's tile or row switched to the tab it had opened after that tab had left the pinned address, where it used to open a second copy), `site_permissions_revoked` (a site's camera, microphone or location access revoked from Site Settings, by swipe or by its dialog, on iPhone's Expo UI Settings), `tray_back_swiped` (a search tray closed with Android's predictive back swipe), `card_opens_waited` (a card opened from the deck whose page didn't lay out within 250 ms, so the open was held until that cap), `native_menus_opened` (a menu opened as the system's own: a deck card's long press, the deck's ···, the space switchers, the + menus, Reader's Text Appearance, the page menu's Send to Device, the tabs button's recent tabs, on iPhone), `drawn_menus_opened` (a menu or confirmation card the app draws itself opened: every menu and confirmation card on Android, and on iPhone the few that have no system counterpart, such as a page link's long press; neither menu count is taken on the deck's Incognito side, on an Incognito page or for an Incognito card), `drawn_menu_actions_chosen` (a final choice in a drawn menu on Android, not a submenu step or a dismissal; never counted while browsing privately), `library_opened` (History, Bookmarks or Downloads opened, from anywhere; the deck menu's share is in the `deck_menu_*_opened` counts), `deck_grid_shown` (Grid picked for the deck in Settings › Appearance › Tabs, on iPhone), `landscape_shown` (a launch in which the phone was turned to landscape at least once, counted once a launch), `duo_layout_shown` (a launch on a Duo in any pose, or that used the wide or split layout at least once, counted once a launch, on iPhone), `list_sheets_late` (an Archive or History sheet whose rows were drawn more than 400 ms after it was asked for, on iPhone), `settings_opened_cold` (a Settings open on Android outside Material You that had to mount Settings because it wasn't yet waiting mounted off screen, never while browsing privately), `list_pages_added` (Archive or History adding its next 200 rows as you scroll, on iPhone), `search_reveals_late` (a search panel opened whose content had not laid out within 250 ms, so the stage revealed it on its deadline, on iPhone), `address_field_scrolled` (a long address in the search field scrolled sideways with a swipe, on iPhone), `deck_bar_swipes` (the deck opened by swiping up on the browsing bar, the second way in beside the tabs button), `tabs_swiped_closed` and `tabs_swiped_reopened` (a back swipe on a page with no history that closed its tab, and a forward swipe with no forward history that reopened the last closed tab), `page_swipes_overlapped` (a back or forward swipe on a page refused because the last swipe was still settling, on iPhone), `page_swipes_chained` (an accepted back or forward swipe on a page in Anywhere mode that began while the last swipe was still settling or its preview was still visible, cutting the last one short, on iPhone; never for private tabs), `tabs_returned_to_app` (Back on a page with no history in the tab another app's link had just opened, which closed that tab and asked Android to put Ardia in the background, on Android), `page_menu_tapped_away` (the page menu closed by a tap on the page above it, on iPhone), `new_tab_search_opened` (search opened on a new tab in the iPhone's full-height search panel), `new_tab_pins_opened` (a space's pinned site opened from the tiles above the new-tab search panel, or from a pinned folder's menu there; never counted in Incognito), `deck_incognito_switches` (a tap on the deck bar's Incognito switch that went from the normal tabs to the Incognito tabs, on iPhone), `deck_bar_swipes_returned` (a swipe up on the browsing bar let go before its commit point, so the page grew back), `tabs_bar_swiped`, `page_blank_frames_held` (a sideways swipe on the browsing bar that switched tabs), `tab_swipe_hints_shown` (the one-time hint for that swipe shown, on Android), `deck_pulls_hitched` (a swipe up or a tabs tap during whose shrink into the deck two UI-thread frames were more than 50 ms apart), `browse_for_me_opened` (Browse for Me opened from the tray, voice search or a launch argument), `browse_answers_chatgpt`, `browse_answers_on_device`, `browse_answers_need_chatgpt` and `browse_answers_failed` (each time a Browse for Me page settles: an answer by who wrote it, the Continue with ChatGPT prompt on a phone with no model of its own, or a failure; one search can settle more than once), `browse_chatgpt_fallbacks` (a ChatGPT answer that failed, so Apple Intelligence or Gemini Nano wrote it instead, or the page said why), `browse_pages_refused` (a Browse for Me search in which a result, a redirect or a page's request pointed at a private-network, loopback or local address and was refused), `talk_to_me_answers_read`, `talk_to_me_ear_listens`, `talk_to_me_voice_downloads`, `talk_to_me_download_failed`, `talk_to_me_failed` and `talk_to_me_route_failed` (Talk to Me reading a Browse for Me answer aloud once per answer, and of those the ones started by raising the phone to the ear, its voice download finishing or failing, its models or speech failing, and an audio route failing, on iPhone), `page_summaries_pinched` and `page_summaries_from_menu` (a page summary opened by pinching in or from the page menu's Summarize Page), `page_summaries_chatgpt`, `page_summaries_on_device`, `page_summaries_excerpts` and `page_summaries_failed` (a page summary by who wrote it, or a page it couldn't read or summarize; ChatGPT on Android only), `page_summaries_chatgpt_fallbacks` (a ChatGPT summary that failed, so Gemini Nano wrote it instead, on Android), `gemini_nano_downloading`, `gemini_nano_not_offered`, `gemini_nano_needs_update` and `gemini_nano_errors`, `gemini_nano_download_failed` and `gemini_nano_write_failed` (a Browse for Me answer or page summary that couldn't use Gemini Nano, by why: still downloading, not offered to apps on this phone, needing an AICore or system update, busy, out of space or failed to start, its download stopped, or it was available but couldn't write, on Android; the settled events carry it as `geminiNanoMissing`), `paste_and_go_links`, `paste_and_go_texts` and `paste_and_go_unread` (a Paste and Go tap with a link, with text, or that read nothing because the paste prompt was refused or the clipboard emptied; never counted while browsing privately), `search_tile_taps`, `voice_tile_taps` and `incognito_tile_taps` (Ardia opened from its Quick Settings tiles, on Android, counted on the phone and sent with the next day's counts), `start_logo_taps`, `find_closed_bar` (the app's find bar closed, once per find), `material_you_turned_on` and `material_you_turned_off` (the Material You switch in Settings › Appearance flipped, on Android), `bar_matches_page_turned_on` and `bar_matches_page_turned_off` (the Match Bar to Page switch in Settings › Appearance flipped, on both phones), `custom_theme_chosen` (Custom picked in Settings › Appearance when it wasn't the choice) and `theme_edits` (a change saved on the Theme page, one per release of a slider, the pad or the dial, or one per tap), and, with Material You on: `card_close_tapped` (a deck card closed with its ×), `material_back_swiped` (a back swipe out of a Material sheet, dialog or the library), `archive_bar_opened` (Archive opened from the bottom bar), `site_settings_sheet_opened` and `site_settings_sheet_expanded` (the address bar's page menu opened, and pulled to full screen), `search_sheet_expanded` (the search sheet pulled to full screen), `archive_card_reoffers` (the deck's Archive card offered again on a return from the Incognito tabs), `web_videos_floated` and `web_videos_kept_playing` (Ardia left for the background while a web video was in Picture in Picture or full screen, and of those the ones where WebKit still reported a page playing media 5 seconds later, with Ardia still in the background, on iPhone; neither is counted while any Incognito tab is open, since the video's own tab isn't known; on Android since #5791, `web_videos_floated` is each time a web video went into Picture in Picture, never from an Incognito tab); `app_update_checks`, `app_update_offers_shown` and `app_update_offers_opened` (Android release builds checking GitHub for a newer APK, the first time a version puts its dot on the Settings gear, a Download tap in Settings › About, `app_update_handoffs_failed`, a Download nothing on the phone could take, `app_update_installs_started`, `_cancelled`, `_failed` and `_completed`, the install session of a download that matched its checksum and how it ended, and `app_update_checksums_refused`, a download deleted because it didn't); `page_menu_site_settings_opened` (Site Settings opened from the page menu), `site_settings_zoom_changed`, `site_settings_night_shade_changed` and `site_settings_desktop_site_changed` (that site's Page Zoom, Night Shade or Desktop Site changed there), and `deck_menu_history_opened`, `deck_menu_bookmarks_opened` and `deck_menu_downloads_opened` (opened from the tab deck's ⋯ menu, not while the deck shows Incognito tabs); `deck_spaces_button_taps` (the deck's bottom-left Spaces button, not while the deck shows Incognito tabs); `bar_load_washes` (a page load that lasted past the 120 ms reveal delay and showed its progress as the wash in the bottom bar's address capsule, host pill or Material You address field), `downloads_cancelled` (Cancel on a running download in Downloads), `download_indicator_opened` (the address bar's download ring or check tapped), `download_warning_opened` (the warning a failed download leaves in the address bar tapped; never for an Incognito failure), `download_notifications_opened` and `download_notification_cancels` (a finished download opened from its notification, Cancel from a running download's Android notification or iPhone Live Activity, counted natively) and `downloads_retried` (Retry on a failed download in Downloads or in its notification); none of these counts from a private tab, and none says which file or site; `downloads_saved`, `downloads_failed` and `downloads_refused` (a page's download that reached Downloads, one that stopped partway for any reason but the end of a private session, and one refused before it started because of the kind of link, like the `blob:` and `data:` links Android refused before #4512); on both phones, `mini_player_shown` (the mini player appeared, once per playing session of a page), `mini_player_returned`, `mini_player_closed` and `mini_player_controls_used` (a tap on it that went to its tab, its close, and its play, pause, skip, track and Picture in Picture buttons); on both phones (Android since #5790), `media_kept_playing_background` (Ardia left while media played; on iPhone, not floated, counted as private when any Incognito tab is open, as are `web_videos_floated` and `web_videos_kept_playing`, and WebKit still reported a page playing 5 s later with Ardia in the background; on Android, 5 s after leaving the media service was still in the foreground and the sound hold Heard, a page reporting sound with Android listing a player, and never counted while any Incognito tab is live), `media_resumes_refused` (a page refused the play that keeps it going after WebKit's pause on leaving), `media_paused_on_leaving` (Ardia left with Keep playing in the background off, so a playing page was paused; one per page), `media_departure_answers_late` (of those departures, a page that didn't answer its pause within 500 ms, while Ardia was still away; one per page), `media_departures_undone` (a page's pause that provably ran after Ardia was back, so the page played those elements again and reported it; one per page and departure), `media_departure_undo_refused` (the same, when the page refused at least one of those plays); on iPhone, `auto_pip_started` and `auto_pip_refused` (Automatic Picture in Picture asked a video to float on leaving, and whether it was floating 1.5 s later), `pip_returned_to_tab` (Picture in Picture ended inside the app, by its return button or its X, playing or paused, or ended within 1.5 s of Ardia coming to the front, and brought its tab back); on Android since #5791, `auto_pip_started` (a full-screen video floated by itself as Ardia was left), `auto_pip_refused` (Android didn't float one it was offered) and `pip_returned_to_tab` (the window expanded back to its tab), never from an Incognito tab; `page_blanks_recovered` (a page that drew before came back blank, after the mini player or Picture in Picture for example, and was hosted again; counted natively, never for an Incognito tab); `glass_clarity_changed` (the Glass Clarity slider moved to a new value, once when it lets go); `scriptlet_pages` (a page committed in a normal tab on a site the filter lists' scriptlet table names, on iPhone: uBO's `##+js()` fixes, such as the one that stops allrecipes.com and the other People Inc sites putting their ads back; counted from the table at commit, not from the script running), `tab_neighbours_warmed` (a normal tab beside the shown one loaded ahead so a swipe lands on its page), `tab_switches_warm` (a warmed tab then shown), `standby_icons_uncached` (a site icon in Android's waiting search panel that wasn't in the image cache, so it waited for search to open instead of being fetched while it was closed); and with them the flag `passkey_entitled` (pages can use passkeys: on Android, the page WebView's browser-mode WebAuthn is on; left out until the phone knows), `app_icons_changed` and `app_icon_changes_failed` (App Icon choices in Settings the phone accepted, which on Android is before the switch itself, and changes the phone refused; never which icon), `pages_added_to_home_screen` (a page added to the Home screen: on Android when the launcher accepted the pin request from the page menu's Add to Home screen, on iPhone when Add to Home Screen finished from the page menu's Share sheet; never for a private tab or which page), `data_cleared_on_leaving` and `data_cleared_at_launch` (Clear data on exit finished clearing as Ardia left, or at a launch that found the last session uncleared; never what was cleared) | at most once a day, for the last UTC day the app was used before today, when anything was counted; private tabs are never counted |
 
 On the dashboard they are kept out of every Mac section by source and lib (`PHONE_APP_SOURCE` in `apps/dashboard/src/server/sql.ts`).
 
@@ -3432,14 +3455,14 @@ Every count and timing the phone can send, for the owner to read as one set and 
 | `custom_theme_chosen`, `theme_edits`, `app_launched.color_choice` | the custom profile theme on the phone (2026-11-22) | How many testers make a theme of their own and how many keep it. `color_choice` = custom gives the share of launches on a custom theme. `theme_edits` against `custom_theme_chosen` shows whether people shape the theme or leave the starting one. Edits with no custom launches afterwards mean the theme doesn't stick: it fails to save, or people go back to a preset |
 | `settings_panes_opened` | iPhone Settings laid out as the Mac's panes (2026-11-23) | General, Tabs, Search or Experimental opened from the Settings root (Appearance and Site settings are older pages and aren't counted). Should track Settings visits; near zero while people still change settings means the pane list hides them |
 | `downloads_saved`, `downloads_failed`, `downloads_refused`, `app_launched.material_inks_fixed` | page-made (`blob:`, `data:`) downloads on Android, the failure toast's reason, and readable Material toasts on any wallpaper palette (#4512) | `downloads_refused` should fall to near zero on Android once the fix ships, with `downloads_saved` rising against it. A `downloads_failed` share that climbs after a release means a download path broke. `material_inks_fixed` above zero on wallpaper launches counts phones whose palette hands Ardia text too close to its fill; read it by OS version to see which ROMs do |
-| `material_you_turned_on`, `material_you_turned_off` | the Material You switch in Android Settings (the owner, 2026-11-20) | How many testers try Material You and how many go back. Read `off` against `on`: a share near one means it is tried and dropped. `app_launched.material_colors` says how many launches run with it on |
+| `material_you_turned_on`, `material_you_turned_off` | choosing Material 3 or Classic in Android Settings › Appearance (the owner, 2026-11-20) | How many testers try Material You and how many go back. Read `off` against `on`: a share near one means it is tried and dropped. `app_launched.material_colors` says how many launches run with it on |
 | `bar_matches_page_turned_on`, `bar_matches_page_turned_off` | a flip of the Match Bar to Page switch in Settings › Appearance, offered in the redesign's Glass and Classic styles (#6020) | How often the switch is flipped each way. These are flips, not people and not the setting's current state: one person can flip it many times, someone who leaves it off adds nothing more, and a flip made while sharing is off is never counted. Read them only as how often the switch is used in each direction over the period. |
 | `passkey_entitled` (in `usage_counts`) | Passkeys in pages on Android (#5699) | Share of Android daily sends with it true is the share of phones whose Android System WebView offers browser-mode WebAuthn; it should be most of them and only rise as WebView updates. A drop after an Ardia release means `createWebView` stopped setting it or the WebView refused the setting. It says nothing about whether a provider accepted Ardia: Google Password Manager refuses until Ardia is on its privileged list |
 | `app_update_checks`, `app_update_offers_shown`, `app_update_offers_opened`, `app_update_handoffs_failed`, `app_update_installs_started`, `app_update_installs_cancelled`, `app_update_installs_failed`, `app_update_installs_completed`, `app_update_checksums_refused` | Android checks for a newer APK (#4378) | Release builds only. Checks should be about one per active install per 6 hours plus Check for updates taps; zero after a release means the check broke (GitHub's API answer changed shape, or the launch hook stopped running). Shown is the first time a version's dot appears on the Settings gear, once per version, so it rises the day an Android release is published and falls back; opened against shown is how many people take the update. Shown at zero while a published release is newer than most installs means the tag lookup or the asset check refuses it. `app_update_handoffs_failed` is a Download that found neither the DownloadManager nor another browser; it should stay near zero. `app_update_installs_started` is a committed install session for a checked download and should follow opened; `app_update_installs_cancelled` is the confirmation screen dismissed, `app_update_installs_failed` an install Android refused (rising after a release means a signing or packaging problem), and `app_update_installs_completed` is counted on the first launch of the new version; `app_update_checksums_refused` should stay at zero, and any count means downloads are being changed in transit or a release's checksum asset is wrong |
 | `app_launched.glass_render` | Liquid Glass on Android (the owner, 2026-11-23) | The best glass each Android launch can draw, a capability, not what each surface drew: `lens` (Android 13+), `frost` (Android 12 or `ArdiaFlatGlass`), `solid` (below 12, over the look budget or the look off), and on iPhone `clear` when the lens's shader failed (#3950). A growing `solid` share among Android 13+ phones means the look budget is turning the glass down; `classic` counts Classic and Reduce Transparency, `native` iPhone and `none` Material You |
 | `app_launched.glass_clarity`, `glass_clarity_changed` | Glass Clarity in Appearance (#4946) | `glass_clarity` is the saved slider in tenths ("0" Frosted to "1" Clear) on every launch, so count launches, not people; "0.5" is the default and the look from before the slider. The share of launches away from "0.5" says whether anyone uses it, and which side they lean to says whether the standard is too frosted or too clear. `glass_clarity_changed` counts a slider move that ended on a new value, once per drag. Changes with no launch away from "0.5" later mean the value isn't kept |
 | `app_launched.page_border`, `app_launched.page_corner_radius` | Page Border and Corner Radius on the full-screen iPad (2026-11-27) | The fields report the saved preference on every launch and every layout, so count launches, not people: the share of launches with `page_border` saved as false, and the spread of `page_corner_radius` across launches, show whether anyone changes them (they can only be changed on a full-screen iPad), not whether that launch showed a borderless page. `duo_layout_shown` is a daily count that also includes the Duo, so it can't single out iPad launches; the app is iPhone-only since #4383, so expect the defaults everywhere until iPad support returns. A radius outside 0 to 24 means the clamp broke |
-| `app_launched.setting_app_icon`, `usage_counts.app_icons_changed`, `usage_counts.app_icon_changes_failed` | App Icon in Appearance (#5723) | `setting_app_icon` is the icon in use at each launch, with the Mac's ids (`default` … `noir`, `default-flat` … `noir-flat`), sent only where the phone offers a choice, so count launches, not people: the spread says which icons are worth keeping, and the share ending in `-flat` how many prefer Minimal. on iPhone `app_icons_changed` counts changes the system applied, so `app_icon_changes_failed` over it is a failure-to-success ratio (one of each reads 1, and half were refused). Android counts the choice when it is saved and the refusal when the app is left, so one choice can count in both and the same quotient is a share of choices; anything above a trace on one platform means that platform's switch is broken |
+| `app_launched.setting_app_icon`, `usage_counts.app_icons_changed`, `usage_counts.app_icon_changes_failed` | App Icon in Appearance (#5723) | `setting_app_icon` is the icon in use at each launch, with the Mac's ids (`default` … `noir`, `default-flat` … `noir-flat`), sent only where the phone offers a choice, so count launches, not people: the spread says which icons are worth keeping, and the share ending in `-flat` how many prefer Paint. on iPhone `app_icons_changed` counts changes the system applied, so `app_icon_changes_failed` over it is a failure-to-success ratio (one of each reads 1, and half were refused). Android counts the choice when it is saved and the refusal when the app is left, so one choice can count in both and the same quotient is a share of choices; anything above a trace on one platform means that platform's switch is broken |
 | `usage_counts.pages_added_to_home_screen` | Add to Home screen in Android's page menu (#5799) and in the iPhone page's Share sheet (#5784) | On Android, counted when the launcher accepted the pin request, before the person confirms its dialog: a rising count with no complaints says the row is found; a launcher that can't pin shows a toast and counts nothing. On iPhone, counted when Add to Home Screen finished from the page menu's Share, never for a private tab. iOS offers it only when Share is handed the page's web view, so zero across iPhone testers after a release that ships it means the item stopped showing. |
 | `usage_counts.data_cleared_on_leaving`, `usage_counts.data_cleared_at_launch` | Clear data on exit (#7229) | A rising launch count against leaving counts says Ardia is often killed before its clear finishes on leaving, so the launch fallback is doing the work. |
 | `card_close_tapped` | the × on a card in Android's Material deck | Whether people close tabs with the card's own button rather than a flick; zero across Android testers after a release means the × stopped closing cards, or its tap zone opens the card instead |
@@ -3546,6 +3569,19 @@ everywhere. Every motion value that was picked by platform now takes the iPhone'
   state, so even a reload that finishes during the pull animation dismisses the spinner. Watch
   `usage_counts.pull_refresh_timeouts` for pulls that reach the eight-second timeout.
 
+### Shared phone motion (2026-12-12)
+
+The search field grows out of the bar in about 200 ms with no bounce: the stage's `stageDeepen`, `stageOpenWiden`
+and `stageOpenSpring` are critically damped 0.2 s springs on iPhone, and Android's tray arrives on a 0.2 s critically
+damped spring and rises in 200 ms. On Android 13 and later the Glass search panel sits over a page on live dark glass
+(`LookFrost` `glass`, which carries the Glass Clarity blur, veil and dim) in place of the flat dim, so nothing stacks
+on the frost. Thin frost over a WebView defaults to a solid fill. Classic, Reduce Transparency and older Android keep
+the dim layer alone.
+iPhone docked search uses `SearchStageBackdrop`. The Start page keeps its 280 ms rise.
+The deck entrance and drawn menus use critically damped springs with a 0.28 s response and overshoot clamping. Drawn menus close in 180 ms.
+Sheets use a 0.34 or 0.36 s response to open and 0.28 s to close. Press release uses 0.22 s.
+With Reduce Motion the browsing bar fades in place and the compact pill changes position without sliding.
+
 Kept per platform on purpose: Remove animations snaps on Android (`reducedMotionMs`); Android opens a card in the
 column layout through the deck card in Reanimated (`cardOpen`), because iPhone's opening card is a Core Animation
 growth and the Android equivalent (`coveringCard`) is still behind the `ArdiaOpeningCard` lab flag, while both phones
@@ -3553,18 +3589,36 @@ open through the pulled card in the redesign; and the host pill stays mounted wi
 which the bar's fold needs. No new telemetry: `deck_pulls_hitched` keeps watching the swipe into the deck, and
 `card_opens_waited` the card opens.
 
-### Android's default design is the iPhone's (the owner, 2026-11-30, #4985)
+### Page menu order
+
+Reader, Find on Page, Copy Link and Share start in that order. After three uses, an action can move ahead of
+less-used actions the next time the menu opens. Ties follow the original order. Material You keeps Find on Page
+in its own row.
+
+The page menu shows Summarize Page, Send to Device and Translate directly when available.
+Android also shows Print and Add to Home screen here. On iPhone, those actions live in the Share sheet.
+Site Settings stays last.
+
+Below the quick action tiles, every row (Fill Password or Find on Page, Content Blockers, Open in App, Open in Default
+Browser, Summarize Page, Send to Device, Translate, Print, Add to Home screen, Site Settings) sits in one continuous
+rounded card with no gaps, divider lines or inner corners between rows (owner, 2026-12-13). The tiles stay their own
+shapes above it. This holds for the iPhone's sheets, Android's Classic and Material You.
+
+The local preference `pageMenu.actionUses` stores four counts in the order defined by `MENU_ACTIONS`.
+Incognito tabs always use the default order and never update the counts.
+
+### Android's Classic design is the iPhone's (the owner, 2026-11-30, #4985)
 
 "I want the UI of Android to be fully similar to iPhone ... use Material icons and all but other things should be
-same." With Material You off, Android runs the iPhone's design everywhere; only the icons (Material Symbols in place of SF Symbols) and
+same." In Classic, Android runs the iPhone's design everywhere; only the icons (Material Symbols in place of SF Symbols) and
 Android's own system behaviour (Back, edge-to-edge insets, the share sheet, a row tap flipping a switch, the start bar
 staying under the rising tray) differ.
 
-- The Material You switch stays (the owner, 2026-12-01: "bring back the material toggle on android"). For one day
-  (#4985, acbff3723a) the switch and Dynamic Colors were removed and a phone with it on was moved back at launch:
-  that read "fully similar to iPhone" as "one design", which the owner never asked for. "Fully similar" is about the
-  default design, with the switch off. Material You is an opt-in design in Settings › Appearance, and nothing turns
-  it off except the person using the phone. A phone moved back during that day has to turn it on again.
+- Android offers two interface styles in Settings › Appearance: Material 3 (Material You), the default, and Classic.
+  Glass is iPhone's only: Android's Classic draws every chrome surface solid, with no Liquid Glass lens, and keeps
+  the tab grid and custom themes. Loading the preferences (`parsePreferences`) moves a phone that had Glass to
+  Material You and keeps a phone that chose Classic in Classic; after that only the person using the phone switches
+  it. Choosing Classic writes `settings.interfaceStyle` `classic` and `settings.materialYou` `false` together.
 - Drawn menus on Android take the iPhone's native context-menu look (`iPhoneMenuLook`: 250 wide, 30.5 radius, 17 pt
   labels, leading checks, glass, 9 pt divider bands with a rule inset 24), where they were Material's 16 radius solid
   menu. Confirmations are the iPhone's centred card, not a Material AlertDialog. With Material You on, menus are
@@ -3601,12 +3655,12 @@ the larger one. A full pill or circle that does not reach the corner keeps its o
 
 ### Material You, a switch in Android Settings (the owner, 2026-11-20)
 
-The Material You switch turns the whole Android app, Settings included, to the Material You design and back
+Material You turns the whole Android app, Settings included, to the Material You design
 (the owner, 2026-11-25: "when Material You is selected shouldn't everything be Material You, the Settings also?"). It is
-off by default, so Android keeps main's iPhone design with drawn menus. Settings has one structure in both designs
+Android's default; Classic, the other interface style, keeps main's iPhone design with drawn menus. Settings has one structure in both designs
 (the owner, 2026-11-25: "the settings in Material You should be same as the settings in normal Android, which will be
 similar to iPhone"): the Sync card and iPhone's pane list on the root, the same pane pages with the same rows, and
-the Material You and Dynamic Colors switches only in Settings › Appearance. With the switch on, the same pages are
+the interface style picker and the Dynamic Colors switch only in Settings › Appearance. In Material You, the same pages are
 drawn in Material: full screen, Material's app bar with Back or Close, Material rows, switches, radio rows and
 colours, Material motion and Material Symbols. Material rows without an icon start their text at the row inset,
 with no empty icon slot. It takes effect at once, with no relaunch: `useDesign()`
@@ -3640,6 +3694,7 @@ With the switch on:
 - Incognito start, search sheet and tab switcher use dark neutral backgrounds with the selected palette’s dark controls in both light and dark appearance (2026-11-18). They no longer invert the current scheme, which made dark-mode Incognito white. The page address field and tab-switcher search field use lighter neutral containers with light text and icons, and the native search capsule uses the palette’s highest container, so each stands apart from the background behind it. In light appearance, an Incognito page’s More options bar uses the light palette’s container, text and icons; in both appearances it shows the Incognito eyes beside the title. Incognito activity stays uncounted.
 - The Material bottom bar is one 64 dp capsule, inset 16 dp from the sides and 8 dp above the navigation inset. The page extends behind it, with no full-width background band; touches outside the capsule reach the page. Scrolling down a page slides the capsule out below the bottom edge and scrolling up brings it back; Settings › Site Settings › Collapse Bottom Bar defaults on in Android’s Material design and keeps an explicit off choice. Tabs is on the left, search/address in the center, and add on the right. Hold Tabs for recent tabs, or hold the address for the page menu. In the tab switcher, the same capsule has Archive Tabs on the left, Search Tabs in the center and add on the right. Its 48 dp targets stay above the keyboard while filtering tabs. `Surfaces` mounts one `MaterialBottomBar` above the page and tab switcher. `isTabOverview` switches its controls without replacing the capsule. The page and deck controllers register their actions, page collapse, gestures and keyboard lift with the scoped `MaterialBarProvider`; neither screen nor its transition ghost mounts another bar. Search, fullscreen and overlays disable or hide this same instance. Watch `archive_bar_opened` (the Archive button, never while browsing privately) beside `search_tabs_opened` and `tabs_opened`, and `card_close_tapped` for the × on a deck card.
 - Android's More options and search results use the same Material sheet and docked URL capsule. The docked bar supplies the fill and corners in both modes, including while the URL is editable. Tapping the URL in More options keeps the sheet and bar mounted, switches the body to search suggestions, and moves the bar as the keyboard opens. The existing URL or search query is selected for editing. Direct search uses the same sheet and moves the capsule up from the bottom bar. The Compose field keeps inline completion, clear, voice and Incognito controls inside the capsule. The sheet stays raised when the keyboard closes or becomes shorter, giving results more space. Turning the device resets the retained keyboard height when the width changes. Swipe up to expand the results, down to return to compact height, and down again to dismiss. Results can scroll independently after expansion. Remove animations skips the transition. Watch `search_sheet_expanded` against `searches`, and `site_settings_sheet_expanded` against `site_settings_sheet_opened` for the address bar menu pulled to full screen; none counts Incognito.
+- Android's browser bottom sheets, including New Tab, the page menu, Library, Archive and Spaces, share a centered 640 dp width cap on wide windows. At 600 dp and up, the minimum side gutter is 8 dp in Classic and 16 dp in Material 3, plus the safe-area insets. Expanding a sheet keeps that width. Full-height sheets leave a gap below the status bar, with Material 3 search giving the keyboard priority when space is tight. Pinned sites in search use the sheet's width for their columns. Settings and sheets opened from Settings keep their own layout.
 - The Material search field uses the same Incognito eyes as the regular design. They look down when Incognito is active. Watch the existing `tray_incognito_switches` count for successful switches.
 - Android Material Find dismissal uses the sheet's predictive Back handler and ends Find when the keyboard hides, restoring the bottom bar in the same transition. Material sheet rows and bar buttons use Gesture Handler Pressable because the synchronous Reanimated props path moves native views without updating Fabric hit testing. Watch `find_closed_bar` against `find_opened_bar` (counted in both designs, once per non-private find), and `material_back_swiped` for back swipes out of Material sheets, dialogs and the library.
 
@@ -3662,6 +3717,7 @@ and drawn-menu usage counts; no new telemetry fields are sent.
 
 - Android Settings subpages change instantly on push and Back. The top-level Settings sheet opens and dismisses
   with its own motion. With Material You on, Settings is full screen with a Close button in its medium top app bar.
+- At 840 dp of usable Android window width, Settings gives the category list 40% of the usable width from the leading safe-area edge and shows General by default in the right pane. The selected page is centered in the remaining 60%, with a 960 dp cap on the detail content. The category list stays visible while nested pages open on the right, and choosing another category replaces the right-pane history (unless an editor has unapplied changes). A narrower window shows the current destination in one centered column at most 640 dp wide, returning to the category list if Settings was still on its default root state. Widening the window again highlights the category for the current page.
 - The Material tab switcher header is transparent, including in Incognito. The Tabs title and Space name use Material's 16 sp title style. The tab switcher still uses the existing `tabs_opened` count for new tabs.
 - With no open tabs, both Android designs show the same Ardia app icon on Start. Tap it to open Search. Sync
   setup is available in Settings. Watch `start_logo_taps` in `usage_counts` for how often people use the logo to
@@ -3709,7 +3765,14 @@ and drawn-menu usage counts; no new telemetry fields are sent.
     tabs there. A second tap restores the regular deck and its scroll position. Closing the last Incognito card
     leaves the Incognito deck open. The Archive capsule and Open Archive stay on the regular side. Android's
     standard deck keeps regular and private tabs together. Watch `deck_incognito_switches` for use.
-  - The bottom bars sit 24 points in from the screen's sides, up from 12 (build 13, the owner: more side spacing, like Safari's bottom bar but a bit less). Safari's bar on the iPhone 17 Pro Max simulator (iOS 27.0) sits 34 points in on both sides, its back circle and tabs circle 48 points and 8 points from the address capsule, read from the accessibility frames and checked on the pixels; 24 is between our 12 and Safari's 34. One token, `chromeLayout.barSideInset`, sets the browsing bar (`FloatingBar`), the deck's bottom bar (`DeckBottomBar`, and its plus menu's anchor) and the start page's bar (`StartPage`), so the three line up when one turns into another. Since the follow-up to build 13 (the owner: the Space picker and ··· should sit as far in as the bottom row) it also sets the deck's header (`DeckHeader`: the Space picker, the Incognito pill, the ··· and their menus' anchors) and the Archive capsule under it, so the deck's top and bottom rows share one edge, and the grid keeps its 16. The safe-area side inset still adds to it in landscape. Watch `deck_bar_swipes` and `deck_bar_swipes_returned`: a narrower bar shouldn't change how often a swipe up on it lands.
+  - Start, browsing and the tab deck share the iPhone bottom bar inset. On any iPhone with rounded display corners
+    (`ROUNDED_PHONE_BAR`) the 48 pt controls sit 15 pt above the bottom edge, inside the home indicator's inset as
+    Safari's bar does, and 20 pt from the sides with 8 pt gaps; square-cornered iPhones and iPads keep an even
+    16 pt. The address capsule shows a magnifier on the left, the page's domain centred between it and the `···`,
+    and the tabs button shows the tab count (up to 99+). Android keeps its bar 4 pt above the gesture handle or 8 pt
+    above the buttons. The glass container uses the same gap so the controls stay separate at
+    rest. Search Tabs and its temporary label during a pull use the address field’s icon and text offsets.
+    The deck header and Android deck keep their 16 pt inset. Watch `deck_bar_swipes` and `deck_bar_swipes_returned`.
   - Closing a card has no dust cloud. The card flies off the top on main's `flyAway` spring (response 0.32, no bounce), starting at the flick's speed, and the cards after it close the gap in the same frames: the order drops the card at once and a leaving record (`DeckLeave` in `lib/deckGeometry.ts`, timed by one UI-thread clock) draws it until it is off the screen. Closing the last tab lets the card leave before the start screen comes. With Reduce Motion the card fades where it is.
 
 - Find on Page on iPhone is WebKit's own find panel (`UIFindInteraction`), as main's SwiftUI app has, decided from the side-by-side screenshots in `/tmp/ardia-phone-shots/find-on-page/`. The app's own find bar stays for Android, and on iPhone behind the launch switch `-ArdiaAppFind YES` for comparison. `find_opened_system` and `find_opened_bar` count which one opens.
@@ -4449,53 +4512,42 @@ Not audited at all: Compose's `SyncSetupContent` internals inside onboarding.
   - **Main** shows the words (`BarControls.swift`). Arc's own indicator hasn't been measured here; the capture from
     Arc Search on the F4 decides whether shape, size, colour or position change.
 
-- Page load progress shows in the bottom bar's address, not as a line at the top of the screen (#4633). On the
-  glass bar it is Safari 27's loading line: an 8 px (8/3 pt) line along the bottom edge inside the address capsule,
-  clipped by the capsule's curve, in the space's accent ink. Material You keeps the capsule wash (a soft tint that
-  fills the address field from the left).
-  - **Where:** the glass bar's address capsule (`floatingBarLoadWash`, under `pullGlyphs`) and the folded host pill
-    (`hostPillLoadWash`, under `hostPillContent`), so it fades with their glyphs when the bar folds, returns from the
-    deck or is pulled; Material You's address field (`materialBarLoadWash`) and folded pill
-    (`materialBarPillLoadWash`) in the scheme's primary, as the wash (`look="wash"`). Each is clipped to its own
-    capsule. The original design and the Duo's wide layout, whose bars sit at the top, keep `PageProgressLine`.
-  - **Safari, measured** in the iOS 27 simulator (`shots/browsing/before/safari-reload.mp4`): the line shows at once
-    as a sliver, creeps while the server is slow, fills to the end in about 120 ms when the load ends, holds about a
-    third of a second and fades in about 200 ms. A stop finishes it the same way. Colour `#0088FF` (systemBlue).
-  - **iPhone, native:** `PageLoadingLineView` (`packages/phone/ios/PageLoadingLine.swift`, view `ArdiaPhonePageLoading`)
-    finds the page's `WebTab` by id and observes its `WKWebView`'s `isLoading` and `estimatedProgress` by KVO on the
-    main thread, with no throttle and no trip through JavaScript. Each change becomes one Core Animation animation on
-    a `CALayer` (`transform.scale.x`, anchored left), so the line keeps moving at the display's rate while the
-    JavaScript thread is busy, and nothing animates once a load ends. The rules are `PageLoadingMotion`
-    (`PageLoadingMotion.swift`, tested in PhoneMotion): a navigation starts the line at once at 8 % (whatever WebKit still reports from the last page, which a
-    refused load or a redirect can read as 50 % or more), each report eases
-    to the new estimate in 0.35 s and then creeps 30 % of the way to 90 % over 7 s, the line never moves backwards
-    (a redirect restarts WebKit's estimate at 10 %; an advance that lands behind the creep resumes from where the line
-    is drawn), and the end of a load (finish, stop or failure) fills it in 0.14 s, holds 0.12 s and fades in 0.24 s. A
-    new load that starts before the fade (a failure followed by its error page) carries on from where the line is,
-    so the two read as one load; one that starts during the fade starts again from the sliver. A tab switch, or a page made live later, shows that page's
-    state at once with no animation. If the view mounts before the page opens it waits for `ardiaPageOpened`
-    (posted by `PhonePages.watch`). `useBarLoadWash` skips the frame driver on iPhone and only counts
-    `bar_load_washes`.
-  - **Android** draws the same line in JS (`DrawnLoadingLine` in `ui/LoadWash.tsx`) from the page state, through
-    `useBarLoadWash` (`browsing/barLoadWash.ts`), which runs once per shown page and hands the same two shared values
-    (fill and opacity) to the bar and the pill, so a fold or unfold mid-load never restarts it. A custom Reanimated
-    animation (`washFrames`, built with `defineAnimation`) steps `stepWash` (`lib/loadWash.ts`) every frame on the UI
-    thread; React never renders per tick, and the animation ends once the line rests (`washRests`). It reveals after
-    120 ms, chases the progress on a critically damped 0.42 s response that never moves backwards, trickles toward 0.1
-    past the real progress (capped at 0.9), then on finish fills in 140 ms and fades over 240 ms. Its inputs arrive
-    through the JS thread, so under JS load a start or finish can land late (Known gaps in `AGENTS.md`).
-  - **Reduce Motion:** iPhone drops the creep and the fill's travel (the line jumps to each estimate) and keeps the
-    fade; Android shows a steady full line that only fades in and out.
-  - **Colour:** the space's accent ink (`spaceAccentInk`), not system blue: every preset and the custom looks in
-    `accentRoles.test.ts` clear 3:1 against the address glass over white, light grey, black and dark grey pages
-    (systemBlue measures 2.4:1 to 2.8:1 on the light glass). Incognito uses the neutral accent (`#1C1C1E` light,
-    `#F2F2F7` dark). Material You's wash uses `primary` at 16 % and `onSurface` at 10 % in Incognito
-    (`loadWashLayout` in `ui/tokens.ts`). The line is hidden from screen readers and takes no touches; the address
-    keeps the page's one busy cue.
-  - `-BrowseLoadFreeze <progress>` (with `-ArdiaDemo YES`; Android `--es BrowseLoadFreeze <progress>`) holds
-    Android's drawn line and the Material wash at that share for captures; the iPhone line follows WebKit only.
-    `-BrowseJsStall <ms>` (lab builds with `-ArdiaDemo YES` only; release bundles drop it) blocks the JavaScript thread for that long every 50 ms while any page loads, to
-    measure the line under JS load.
+- Page load progress shows in the bottom bar's address, not as a line at the top of the screen (#4633, the owner's
+  "capsule wash"). A soft tint of the space's accent fills the address capsule from the left with the page's real
+  progress, behind the host and glyphs, then sweeps to the end and fades when the page finishes.
+  - **Where:** the redesigned bar's address capsule (`floatingBarLoadWash`, under `pullGlyphs`) and the folded host
+    pill (`hostPillLoadWash`, under `hostPillContent`), so it fades with their glyphs when the bar folds, returns from
+    the deck or is pulled; Material You's address field (`materialBarLoadWash`) and folded pill
+    (`materialBarPillLoadWash`) in the scheme's primary. Each is clipped to its own capsule. The original design and
+    the Duo's wide layout, whose bars sit at the top, keep `PageProgressLine`.
+  - **One progress, two capsules:** `useBarLoadWash` (`browsing/barLoadWash.ts`) runs once per shown page and hands the
+    same two shared values (fill and opacity) to the bar and the pill, so a fold or unfold mid-load never restarts it.
+  - **Motion, all on the UI thread:** a custom Reanimated animation (`washFrames`, built with `defineAnimation`) steps
+    `stepWash` (`lib/loadWash.ts`) every frame and writes the shared values; React never renders per tick, and the
+    animation ends once the wash rests (`washRests`): idle after a finish, or, mid-load, once the fill has reached the
+    trickle's ceiling and the tint is fully in, so a page that stalls for seconds stops costing frames until its next
+    report. Each progress report restarts it; a restart after a rest starts its clock afresh. The fill is a tinted strip
+    moved by `translateX` inside the clipped capsule, never a width or scale, so the rounded ends never squash, and
+    its leading edge is a 28 point gradient to transparent. It reveals after 120 ms (a cached page never flashes),
+    fades in over 150 ms, and chases the reported progress on a critically damped 0.42 s response (no overshoot) that
+    never moves backwards within a load. Between WebKit's sparse reports it trickles toward 0.1 past the real
+    progress, capped at 0.9, slowing as it goes, so it never sits frozen and never runs ahead of the page. On finish
+    it sweeps to the end in 200 ms (ease-out cubic), then fades over 280 ms and resets unseen. A new load during the
+    sweep or fade fades the old fill out in 90 ms and starts from empty under zero opacity. A failed or stopped load
+    finishes the same way.
+  - **Tab switches** jump to the shown tab's state at once: a tab already past 8 % shows at its progress with no
+    reveal, a finished one shows nothing, and a tab whose load has barely started waits out the reveal like any load.
+  - **Reduce Motion** shows a steady full tint that only fades in and out, with no sweep.
+  - **Tint:** the space's accent ink for the capsule's shade at 16 % (light) or 24 % (dark); Incognito uses the neutral
+    accent at 8 % or 12 %; Material You uses `primary` at 16 % and `onSurface` at 10 % in Incognito
+    (`loadWashLayout` in `ui/tokens.ts`). It is hidden from screen readers and takes no touches; the address keeps the
+    page's one busy cue.
+  - `-BrowseLoadFreeze <progress>` (iPhone, with `-ArdiaDemo YES`) and `--es BrowseLoadFreeze <progress>` (Android, with
+    `--ez ArdiaDemo true`, lab and debug builds) hold the wash at that share, with no trickle, for captures.
+  - `-BrowseJsStall <ms>` (lab builds with `-ArdiaDemo YES` only; release bundles drop it) blocks the JavaScript thread for
+    that long every 50 ms while any page loads, to measure the wash under JS load.
+  - Watch `usage_counts.bar_load_washes` (never for Incognito tabs). The motion still needs a device capture on both
+    phones; `lib/loadWash.test.ts` checks each rule.
   - Watch `usage_counts.bar_load_washes` (never for Incognito tabs): a load that lasted past 120 ms while its loading
     line or Material You wash was shown.
 
@@ -4655,6 +4707,10 @@ Not audited at all: Compose's `SyncSetupContent` internals inside onboarding.
 
 ## Build and run
 
+Build the checked-in Android project with Gradle. Expo 58's `expo prebuild` recreates `android/` by default,
+dropping `BrowserActivity` and the network security configuration. Even `--no-clean` expects a `MainActivity`.
+The phone's Node tests check the application manifest and its trust anchors directly.
+
 ```
 scripts/agent/locked pod -- pnpm install             once, from the repo root
 apps/phone/scripts/gradle-locked :app:assembleRelease   JS bundled in, app/build/outputs/apk/release/app-release.apk
@@ -4721,7 +4777,7 @@ apps/phone/scripts/corex-test <commit> [--patch FILE] [--tests filters]   the Ko
 - **The same `build-apk`.** It runs with `ARDIA_BUILD_ROOT` at the clone, so the stamp, the dirty check and
   `check-names.py` are unchanged. Gradle runs without a daemon and Kotlin in-process, so nothing stays resident on
   the shared machine.
-  - The signer is the committed `apps/phone/android/app/debug.keystore`, the same as on the Mac, so a corex APK
+  - The signer is the committed `packages/phone/android/debug.keystore`, the same as on the Mac, so a corex APK
     installs over a Mac one.
   - `--compose-key` (the upgrade pair, signed with the Compose app's key) is built on the Mac only.
 - **Output.** `~/Developer/ardia-phone-apks/<name>.apk`, with `<name>.txt` (the stamp, plus a `built on:` line
@@ -4779,7 +4835,7 @@ gh run watch --exit-status                                     the run's summary
 
 - **What a run does.** It builds the shrunk arm64 APK on `blacksmith-8vcpu-ubuntu-2404` with `build-apk --store` from the commit's
   export, so the lab is off and `ardia_sync_offered` is false. Then it runs `sign-release-apk.test.sh`, signs the APK
-  with the release key through `apps/phone/scripts/sign-release-apk`, and runs `check-release-apk`.
+  with the release key through `apps/android/scripts/sign-release-apk`, and runs `check-release-apk`.
   - **dry-run** keeps `Ardia-<version>.apk`, its `.txt` stamp and `.sha256` as a workflow artifact for 14 days.
   - **draft** attaches the same three files to a new draft prerelease `android-v<version>`.
   - Neither publishes, and neither marks a release as latest.
@@ -4791,7 +4847,7 @@ gh run watch --exit-status                                     the run's summary
   - The password reaches `apksigner` as `env:` for both the store and the key. It's never on a command line, and never
     `file:`: given one file for both, apksigner reads the key's password from the file's second line, and the signer
     fails to load.
-  - `apps/phone/test/release/sign-release-apk.test.sh` makes a throwaway PKCS12 key and a minimal APK, and runs the
+  - `apps/android/scripts/sign-release-apk.test.sh` makes a throwaway PKCS12 key and a minimal APK, and runs the
     script. It checks:
     - the signer;
     - that no keystore is left behind;
@@ -4822,7 +4878,7 @@ gh run watch --exit-status                                     the run's summary
 
 **The version.** One source, no hand edits: the `version` input, or else the Mac app's `MARKETING_VERSION` at that
 commit, as `release-ios` takes it.
-- `apps/phone/scripts/android-version.ts` turns it into the versionName (the release version itself, e.g.
+- `apps/android/scripts/android-version.ts` turns it into the versionName (the release version itself, e.g.
   `0.2.47-nightly.2`) and the versionCode, by `main`'s release-channel formula (14a4f71f7, `.agents/guides/releasing-reference.md` ›
   Every platform): major·10^8 + minor·10^6 + patch·10^3 + the nightly's number, or 999 for a stable. So
   `0.2.47-nightly.2` is 2047002 and `0.2.47` is 2047999. It stops on a major over 20, a minor over 99, a patch over 999,
@@ -4884,7 +4940,7 @@ as `<name>-release.apk` with its stamp. The key never leaves that Mac. The phone
 
 **Updates on Android** (#4378). A release build (one with a release version, never Ardia Dev) asks GitHub whether a
 newer APK is out (`src/lib/appUpdate.ts`, `src/state/appUpdate/store.ts`). iPhone updates through TestFlight and the
-App Store and never checks. Versions are read by `src/lib/androidRelease.ts`, the same parser `scripts/android-version.ts`
+App Store and never checks. Versions are read by `packages/core/src/androidRelease.ts`, the same parser `apps/android/scripts/android-version.ts`
 builds the versionName and versionCode with, so the app takes exactly the versions a release can carry (no leading
 zeros, nightly 1 to 998) and orders them by versionCode.
 - **When.** 8 s after launch once the app is idle, and when it comes back to the front, only while it is in the front.
@@ -5064,12 +5120,12 @@ Expo app builds from and what comparisons need. `main` keeps it until this branc
 | `Share`, `Action`, `Widgets` | the Expo project's three extension targets, compiled in place as synchronized folders | keep | `apps/phone/ios/{Share,Action,Widgets}` |
 | `Config`: `Share`, `Open` and `Widgets` Info.plists and entitlements, `Ardia.entitlements`, `Ardia-DefaultBrowser.entitlements` | the Expo project's build settings; `defaultBrowserSwitch.test.ts` | keep | `apps/phone/ios/Config` |
 | `Config/ExportOptions-TestFlight.plist` | `release-ios` | keep | `apps/phone/ios/Config` |
-| `Config/TestFlight-WhatToTest.txt` | `ios-release.yml`'s public link step | keep | `apps/phone/ios/Config` |
+| `Config/TestFlight-WhatToTest.txt` | `ios-release.yml`'s public link step | keep | `apps/iphone/Config` |
 | `Config/Ardia-Info.plist` | the SwiftUI app only (the Expo app has `apps/phone/ios/Ardia/Info.plist`) | delete | |
 | `App/AppIcon.icon`, `App/Assets.xcassets` | the Expo app's icon and asset catalog | keep | `apps/phone/ios/App` |
 | The rest of `App` (screens, app model, intents, its PrivacyInfo) | the SwiftUI app only; the Expo app has its own intents and `PrivacyInfo.xcprivacy` | delete | |
 | `Ardia.xcodeproj`, `project.yml` | the SwiftUI app only | delete | |
-| `scripts/asc.mjs` | `ios-release.yml` (status, next build, wait, public link, testers, certificates), `release-ios` | keep | `apps/phone/scripts/asc.mjs` |
+| `scripts/asc.mjs` | `ios-release.yml` (status, next build, wait, public link, testers, certificates), `release-ios` | keep | `apps/iphone/scripts/asc.mjs` |
 | `scripts/bundle-shared.mjs` | the `packages/core` and `packages/sync` test scripts; `ios.yml` | keep | `apps/phone/scripts/bundle-shared.mjs` |
 | `scripts/update-filter-catalog.mjs` | refreshes ArdiaBrowser's `FilterListCatalog.json`, which the iPhone ships | keep | `apps/phone/scripts/update-filter-catalog.mjs` |
 
@@ -6261,40 +6317,55 @@ trace glass visibility and the search stage during a close.
 Both phones, every look (the iPhone's system sheet and its drawn fallback, Android's default and Material You, the
 docked Material menu, Duo):
 - The header shows the exact HTTP or HTTPS address, falling back to the page title for other URLs (#6248).
-  Addresses wrap without ellipsis and scroll inside the header when they exceed its line limit. Tapping still
+  In `PageMenuWords` it is one line: the host in semibold, then the path in the secondary colour, cut at the end so
+  the host always shows (`addressParts`). At accessibility text sizes it moves below the buttons. VoiceOver reads the
+  full address. Elsewhere addresses wrap without ellipsis and scroll inside the header when they exceed its line limit. Tapping still
   opens address editing; temporary feedback such as Copied takes priority. Switching from Glass to Material
   resets the search tray's prefill policy so editing keeps the address without restarting the app.
-- Site Settings in the page menu (owner, 2026-11-28) starts with the site: its host, Night Shade, Page Zoom, Desktop
-  Site and, outside private tabs, a switch for each of camera, microphone and location the site holds (off revokes it). A grant belongs to the
+- Site Settings in the page menu (owner, 2026-11-28) starts with the site: its host, Content Blockers (the page
+  menu's own switch, `setBlockersOn`), Night Shade, Page Zoom, Desktop Site and, outside private tabs, a switch for each of camera, microphone and location the site holds (off revokes it). A grant belongs to the
   page when their origins match (`siteOrigin` in `lib/siteOrigin.ts`: scheme, host and non-default port, so
   `www.` and ports count, two ports on one host stay apart, and Android's `https://host/` form matches).
-  Below it is the whole Site settings list: Content blocking (Block Ads, Block Trackers, Block Cookie Banners, Filter
-  Lists, Trusted Sites) and Browsing (the Night Shade default, Swipe to Navigate, Collapse Bottom Bar), the same
-  settings as Settings › Site settings. Filter Lists and Trusted Sites close the menu for Settings on that page over Site
-  Settings (`openSiteSettingsRoute`). It is offered only on a web page (`menuPage: "siteSettings"`, `openSiteSettings`).
-  On iPhone it is a card that rises inside the menu's own sheet over the menu's rows, which stay behind it dimmed
-  (`SiteCardOverMenu` in `SystemPageMenu.tsx`, the menu's own rows from `MenuSiteWords`, spring 0.32 s, no
-  overshoot). Opening it also moves the menu's sheet to the large detent (`SITE_SHEET`: selection "large", and a drag
-  down to the menu's own detent goes back), so the sheet and the card rise together and the card fills most of the
-  screen; going back returns the sheet to the menu's height. The card fills the sheet to its top, inset like its sides, under a pinned header (‹ Back and the site's
-  host, `MenuSiteHeader`); the rows scroll below it. Its corners are concentric with what holds it (owner, 2026-11-28:
-  the same roundness inside as outside): the top is the sheet's 38 pt less the 12 pt inset, the bottom the screen's
-  corner radius (`screenCornerRadius`) less the inset, and the last group's bottom that less the inset again
-  (`concentricRadius` in `ui/tokens.ts`; use it for any rounded shape inside another). The pickers' choices are short so
-  each row stays on one line: Night Shade Off, Auto, Always; Swipe to Navigate Anywhere, Edges, Off (the same words in
-  Settings). Back, or a tap on the dimmed menu around the card, goes back. The card's rows are built 450 ms after the menu opens (`SITE_CARD_WARM_MS`, after the sheet
-  has landed, so the menu's own opening pays nothing) and kept, so opening it only animates: it moves on the frame
-  after the tap. A tap before then builds them at once. Two earlier versions were dropped: swapping the menu sheet's content to Settings at the large stop (about 0.5 s
-  before anything moved, the menu gone), and a second SwiftUI sheet presented from the menu's (iOS slides the
-  presenting sheet away under a shorter one, so the menu never stayed behind, and mounting the Settings stack still
-  cost about 0.5 s). Android's drawn sheet cross-fades to the same page, and its back returns to the menu.
-- The menu's own rows follow the same rule on iPhone (owner, 2026-11-30: the address capsule, the tiles and the last
-  group should round like the Site Settings card). The capsule's top corners are the sheet's 38 pt less the 12 pt
-  inset, and the last group's bottom corners are the floating sheet's (the screen's corner radius less the sheet's 8 pt
+  The page holds only that site's settings, with no other site's data and no All Site Settings row (owner,
+  2026-12-13; this replaces 2026-12-12's All Site Settings row). The every-site settings stay in Settings › Site
+  settings, reached through Settings as usual: Content blocking with Filter Lists and Trusted Sites, the Night Shade
+  default, Swipe to Navigate, Collapse Bottom Bar and every site's permissions. It is offered only on a web page
+  (`menuPage: "siteSettings"`, `openSiteSettings`).
+  On iPhone the page replaces the menu's content in the same sheet, with no sideways push (owner, 2026-12-12: no
+  slide from the right; this replaces 2026-12-07's push inside the sheet's `NavigationStack`). The sheet's pathless
+  `NavigationStack` shows either the menu's rows, with its navigation bar hidden (`navigationBarHidden`, an `ardia.`
+  modifier in `SettingsUIModule.swift`), or the site page, a SwiftUI `Form` (`SystemSitePage.tsx`) with the site's
+  host as an inline title, a toolbar Back (`chevron.left`, `topBarLeading`) that returns to the menu, system
+  `Toggle`s, and a system `Stepper` for Page Zoom (one adjustable element whose value reads the percentage; the
+  percentage beside it resets to 100%). Which one shows follows `menuPage` (`openSiteSettings` opens it; Back calls
+  `closeMenuSubpageFromNative`, which applies only to the presentation that sent it). A URL change in the same tab
+  returns the sheet to the menu. The site page opens at the medium detent where available and can expand to
+  the large detent. Back restores the menu's height. The Form's corners and insets are the system's own.
+  As before #7744, the page lists only this site's permissions; every site's grants stay in Settings › Site settings.
+  Earlier versions were dropped: a drawn card that rose over the dimmed menu with a drawn Back (2026-11-28 to
+  2026-12-07), a push inside the sheet's `NavigationStack` (2026-12-07 to 2026-12-12), swapping the menu sheet's
+  content to Settings at the large stop, and a second SwiftUI sheet presented from the menu's (a sheet on a sheet).
+  Android's drawn sheet cross-fades to the same page, and its back returns to the menu. Its floating card fits the
+  page's measured height, as it fits the menu's rows, so a short page ends with the card instead of leaving the full
+  sheet blank below it; a page taller than the screen stops at the safe top and scrolls. Once the card has hidden it
+  returns to the menu, so a reopen never swaps the page and the card's height in the commit that starts its spring.
+- The menu's own rows follow the concentric rule on iPhone (owner, 2026-11-30 and 2026-12-07: every corner concentric
+  with the sheet's, every gap equal to the 12 pt inset). The capsule's top corners are the sheet's 38 pt less the 12 pt
+  inset, and the row card's bottom corners are the floating sheet's (the screen's corner radius less the sheet's 8 pt
   float) less the inset (`SYSTEM_MENU_EDGES` in `SystemPageMenu.tsx`, passed to `PageMenuWords` as `edges`). The
   sheet's height detent is the rows' height less the bottom safe-area inset (`menuDetents`), because the system sheet
   adds that inset below a height detent; the rows now end one 12 pt inset above the sheet's bottom, as the card does,
-  instead of about 45 pt above it.
+  instead of about 45 pt above it. When the rows are taller than the window less its top and bottom insets (landscape),
+  the sheet stops at its tallest and the rows keep the bottom inset, so the last row scrolls clear of the home
+  indicator. The sheet is painted in the menu's fill (`presentationBackground`), and the fill runs under the landscape
+  side insets with the rows padded by the larger of them, so no band of the sheet's own background shows beside the
+  rows. The four action tiles are a fixed 56 pt tall (`pageMenuCards.tileHeight`) with a 26 pt glyph and 12 pt corners
+  in portrait and landscape, so a wide sheet gets wide, short tiles instead of tiles as tall as they are wide, on every
+  page menu look; tiles that wrap at large text keep growing with their captions. The gap between the capsule, the tiles and the row card, and between tiles, is the same 12 pt as the inset
+  (`pageMenuCards.sectionGap`, `tileGap`). Content Blockers (the site's ads, trackers and cookie banners together) is a system SwiftUI `Toggle` hosted in the row
+  (`Host` with `labelsHidden`, the row's words hidden from VoiceOver so the switch reads as one element). It and
+  Desktop Site close the menu because they reload the page, as Safari's Request Desktop Website does; Night Shade,
+  Page Zoom and every other Site Settings row keep it open.
 - Page Zoom, Night Shade and Desktop Site left the page menu for a section of Site Settings titled with the site's host
   (`ThisSite.tsx`, `ExpoThisSite`), shown only when Site Settings comes from the page menu on a web page.
 - History, Bookmarks and Downloads left the page menu. The deck's ⋯ menu reads Spaces, History, Bookmarks, Downloads,
@@ -6507,6 +6578,10 @@ Whole stack (`SettingsView.swift`):
 - Presentation: main uses a plain `.sheet(item:)` from `RootView`, with no presentation modifiers. On iPhone ours is
   Expo UI's `BottomSheet` with none either (`ExpoSettingsSheet`): system detent, corners, drag to dismiss and
   scaled-back page; Done and a drag both close Settings through `onIsPresentedChange`.
+- Done appears at the root of the Settings sheet. Pushed pages keep their Back button. On iPhone,
+  `ExpoSettingsDone.tsx` passes `sharedBackground="hidden"` to the toolbar item. Our `@expo/ui` patch maps
+  it to SwiftUI's `.sharedBackgroundVisibility(.hidden)`, leaving the blue label and its tap area intact.
+  Archive and Library keep the capsule. Android's Classic layout also shows Done as plain text.
 - Every page a screen links to is drawn whole before the tap, so a push slides in with its title and rows from the
   first frame (#4066; a title-only placeholder slid in empty for about 380 ms). A page drawn early touches no
   network and no site data: its mount work (refreshes, `settings_panes_opened`) runs through `useWhenOpened` each
@@ -6522,16 +6597,23 @@ Root (`ExpoSettingsRoot.tsx`), laid out as the Mac's Settings window (2026-11-23
 iPhone similar to the Mac app"). The Mac's sidebar becomes the root list and each Mac pane a pushed page, so the
 root holds no switches or pickers. Main's SwiftUI root (one long list of tinted rows, Archive and Spaces shortcuts) and
 the regrouping after build 13 are gone. Android's Settings uses the same pane order and pages in both designs, with
-the Material You switch under Settings › Appearance: neutral form colors with Material You off, the same pages drawn
-in Material with it on.
+the interface style picker under Settings › Appearance: neutral form colors in Classic, the same pages drawn in
+Material in Material You.
 1. Sync card: `NavigationLink` to Sync; `SettingsIconTile("macbook.and.iphone", sync blue, baseSide 56)` beside a
    headline title and a subheadline secondary status (`.contentTransition(.opacity)`), 6 pt vertical padding, 14 pt
    gap, one accessibility element. First, as the account comes first in iOS Settings.
-2. The panes, one section, each a `NavigationLink` with a Mac-style tile (`SettingsRowLabel`, 29 pt) and its title
-   only: General (`gearshape.fill`, neutral, the Mac's gray), Tabs (`square.on.square.fill`, orange), Appearance
-   (`circle.lefthalf.filled`, #5856D6, the Mac's indigo), Search (`magnifyingglass`, blue), Site settings (`globe`,
-   #30B0C7, the Mac's teal) and Experimental (`sparkles`, purple, only when Browse for Me or Pinch to Summarize is
-   offered). Tiles appear only here, as on the Mac they appear only in the sidebar.
+2. The panes, in three sections with no headers (`SETTINGS_ROOT_GROUPS` in `settingsRootPanes.ts`, 2026-12-13),
+   each a `NavigationLink` with a Mac-style tile (`SettingsRowLabel`, 29 pt), its title only, and 2 pt of extra
+   padding above and below, so each row is 4 pt taller than the system's:
+   - General (`gearshape.fill`, neutral, the Mac's gray), Passwords (`key.fill`, green), Tabs
+     (`square.on.square.fill`, orange);
+   - Appearance (`circle.lefthalf.filled`, #5856D6, the Mac's indigo), Search (`magnifyingglass`, blue), Picture in
+     Picture (`pip.fill`, green, only when offered);
+   - Site Settings (`globe`, #30B0C7, the Mac's teal), Experimental (`sparkles`, purple, only when Browse for Me or
+     Pinch to Summarize is offered).
+
+   A pane that isn't offered leaves its section, and a section left empty isn't drawn. Android's Settings root uses
+   the same three groups in both designs. Tiles appear only here, as on the Mac they appear only in the sidebar.
 Each pane (`ExpoSettingsPanes.tsx`) is a `Form` of plain rows: the title, with a footnote description in secondary
 under it where the Mac has one, no icon tile. Titles and section headers use the Mac's sentence case.
 - General: "Default browser" (when offered), "Links" (Open app links in), "Privacy" (Clear browsing data, Share
@@ -6559,8 +6641,9 @@ Appearance (`AppearancePage.swift`, `ColorChoiceRows.swift`):
   below.
 - "Interface style" section: Glass and Classic as two pictures side by side, like Light and Dark in iOS Settings
   (#6248, `InterfaceStylePictures`): each a small page with its bar, a `formAccent` ring and filled check when
-  chosen, radio role and selected state for VoiceOver and TalkBack; Android greys them out with Material You on. iPhone footer: "With Reduce Transparency on, the bar
-  is opaque." The phone's default is Glass. It has no Match My Mac here: a Mac's Classic is a desktop choice, and
+  chosen, radio role and selected state for VoiceOver and TalkBack. Android shows Material 3 and Classic instead
+  (`InterfaceDeckPreview`), with no Glass. iPhone footer: "With Reduce Transparency on, the bar
+  is opaque." iPhone's default is Glass. It has no Match My Mac here: a Mac's Classic is a desktop choice, and
   following it once left synced iPhones without the glass and the Clarity slider while Android had both (#4986). A
   saved Match My Mac reads as Glass. Colour and Light or dark still follow the Mac.
 - "Glass" section (ours, not Dia's; #4946): a "Clarity" slider from Frosted (0) to Clear (1), continuous (no tick marks), its
@@ -6663,19 +6746,12 @@ Custom theme (the Mac's custom profile theme on the phone, 2026-11-22):
   demo theme: three colours, intensity 0.8, Sand noise at 0.7, blur 0.5 and 225°. `-ArdiaSettingsPage theme` opens
   the editor.
 
-Site Settings (`SiteSettingsPage.swift`):
-- Until 2026-11-28, from the page menu's Site Settings it opened inside the page menu's own sheet, which grew to the large stop (#4529,
-  the `openSiteSettingsSheet` action): the sheet's content becomes Settings' navigation with Site Settings as its first
-  page, so it keeps Settings' inline title, Done button, 12 pt list top and grouped colours, and nothing is dismissed
-  first. It used to close the menu and then present the Settings sheet, which showed the page between the two (the
-  owner: Site Settings should come up straight from the menu). The page menu now opens its own card instead (the site first, then these same settings),
-  so this page is reached only from Settings › Site Settings, as a pushed page. `ExpoSettingsDone` is the one Done toolbar both use. Watch
-  `site_permissions_revoked`.
-- The page menu's Site Settings is not this page any more: it is the card described under "Page menu, Site Settings
-  and the deck menu", which carries the same settings below the site's own. Night Shade, Page Zoom and Desktop Site left the page menu for it (#4529). Night Shade and Page Zoom were already kept per site (the site
-  preferences' `nightShade` and `pageZoom`, over the global Night Shade default); Desktop Site still applies to the
-  tab. Page Zoom is one filled capsule of minus, percentage and plus in the label colour, as the page menu's was. Watch `page_menu_site_settings_opened` and the three `site_settings_*_changed`
-  counts.
+Site Settings:
+- Settings › Site settings opens the browser-wide settings. The page menu's Site Settings shows only the current
+  site's controls. See "Page menu, Site Settings and the deck menu".
+- Night Shade and Page Zoom are stored per site. Desktop Site applies to the tab. The browser-wide Night Shade
+  setting supplies the default. Watch `site_permissions_revoked`, `page_menu_site_settings_opened` and the three
+  `site_settings_*_changed` counts.
 - Toggles "Block Ads" ("hand.raised.fill", #FF5A5F), "Block Trackers" ("eyeglasses", #FFC829), "Block Cookie
   Banners" ("list.bullet.rectangle.portrait.fill", #FF901A); links "Filter Lists" (`LabeledContent` count,
   "line.3.horizontal.decrease", neutral) and "Trusted Sites" (count, "checkmark.shield.fill", #3EA82E).
@@ -6758,7 +6834,7 @@ d5fbaabc1). After a hand edit to the project, run `pod install` and commit what 
   ids and the same entitlement files, now in `apps/phone/ios/Config`: the app group `group.com.ardia.browser.ios`, and the default
   browser off (`ARDIA_DEFAULT_BROWSER = NO`).
 - **Version and build number:**
-  - The Apple version is the iPhone's pin, `apps/phone/ios/Config/release-version` (`1.0.1` for now), which TestFlight
+  - The Apple version is the iPhone's pin, `apps/iphone/Config/release-version` (`1.0.1` for now), which TestFlight
     and the App Store share ("TestFlight: the workflow, its certificate and its testers" below). Until 2026-11-19 it
     was the Mac's release version.
   - The build number goes above the highest one App Store Connect holds. On 15 Nov that is 0.2.47 (9), uploaded that
@@ -6807,7 +6883,7 @@ d5fbaabc1). After a hand edit to the project, run `pod install` and commit what 
   3. **The upload, the owner's moment:** `gh workflow run ios-release.yml --ref t3/unify-expo-architecture -f
      mode=upload -f public_testers=false`.
      - The build number is taken above App Store Connect's highest, from 10 on, unless `-f build=` sets it.
-     - The version is the pin in `apps/phone/ios/Config/release-version`; the run refuses any other.
+     - The version is the pin in `apps/iphone/Config/release-version`; the run refuses any other.
   4. **On the owner's phone:** install it from TestFlight over the SwiftUI app. Settings' footer should read "Ardia
      <version> Nightly (<build>)".
 - **Who uploads, and how 0.2.47 (9) went up:**
@@ -7000,7 +7076,7 @@ core has its own). Not applicable: the default-browser status (no entitlement in
 
 This was `docs/ios.md`'s, for main's SwiftUI app; since the clean-up the workflow builds only the Expo app.
 - **The owner's rule** (2026-11-19). The owner asks for TestFlight before the dry run and upload.
-  - **Version:** one committed file, `apps/phone/ios/Config/release-version` (`1.0.1` for now, one line, nothing else),
+  - **Version:** one committed file, `apps/iphone/Config/release-version` (`1.0.1` for now, one line, nothing else),
     is the iPhone's version (`CFBundleShortVersionString`) for TestFlight and the App Store alike. `mode=dry-run` and `mode=upload`
     read it with `version` left empty and stop on any other version, such as an old `0.2.47`; `release-ios` refuses
     to upload anything else; `asc.mjs listing` and `app-store` work on that version and refuse a `--version` that
@@ -7066,7 +7142,7 @@ This was `docs/ios.md`'s, for main's SwiftUI app; since the clean-up the workflo
   - The build number is one more than the highest App Store Connect has recorded, builds and upload records alike,
     unless `build` is set. With (10) and (11) held by empty records, the next upload then was 0.2.47 (12). An upload goes to the
   Internal group only. Use `public-link` for Public Testers after the upload processes. On a Mac, `apps/phone/scripts/release-ios` does the same with the account Xcode is
-  signed in to, or with `ASC_KEY`, `ASC_KEY_ID` and `ASC_ISSUER`; `node apps/phone/scripts/asc.mjs --help` lists the
+  signed in to, or with `ASC_KEY`, `ASC_KEY_ID` and `ASC_ISSUER`; `node apps/iphone/scripts/asc.mjs --help` lists the
   App Store Connect client's commands.
 - **CI's certificate.** The archive signs with one development certificate kept in `IOS_DEVELOPMENT_P12` and
   `IOS_DEVELOPMENT_P12_PASSWORD` ("Apple Development: Created via API", expires 12 Nov 2027), so a run makes and
@@ -7076,7 +7152,7 @@ This was `docs/ios.md`'s, for main's SwiftUI app; since the clean-up the workflo
   artifact, pack it with the key into a .p12 with macOS's `/usr/bin/openssl`, and set both secrets. Distribution
   signing is Apple's cloud-managed certificate.
 - **Public testers, once the owner says so.** `mode=public-link -f build=<number>` puts a build in the Public Testers
-  group (kept off Apple silicon Macs, where the iPhone-only build crashes on open), sets its What to Test text from `apps/phone/ios/Config/TestFlight-WhatToTest.txt`, submits it for Beta App
+  group (kept off Apple silicon Macs, where the iPhone-only build crashes on open), sets its What to Test text from `apps/iphone/Config/TestFlight-WhatToTest.txt`, submits it for Beta App
   Review and prints the link, which stays the same for every build. Only one build of a version can wait in review.
   `mode=expire -f build=<number>` ends testing of an older build for good (never the newest), and `mode=add-tester -f
   email=<address>` invites someone to Public Testers.
@@ -7111,17 +7187,17 @@ submissions, beside the TestFlight builds. The first release (the owner, 2026-11
 App Review gets no ChatGPT account: Browse for Me and Pinch to Summarize answer on the device without one.
 
 In order, each on the owner's word:
-1. **A TestFlight build** of the pinned version (`apps/phone/ios/Config/release-version`): `mode=dry-run`, then
+1. **A TestFlight build** of the pinned version (`apps/iphone/Config/release-version`): `mode=dry-run`, then
    `mode=upload` ("TestFlight: the workflow, its certificate and its testers" above). Note its build number.
 2. **The listing from the repo:** `gh workflow run ios-release.yml -f mode=listing`. It makes or takes the App Store
-   version for the pin and writes everything in `apps/phone/store/` (below). Run it again after any change there.
+   version for the pin and writes everything in `apps/iphone/store/` (below). Run it again after any change there.
 3. **App Privacy by hand.** The data collection questions (the App Store's privacy "nutrition label") aren't in
    Apple's App Store Connect API: its OpenAPI description (4.6.1, November 2026) has no resource for them, so answer
    them in App Store Connect › App Privacy and publish them. `mode=listing` ends with this reminder, beside anything
    else left to do by hand.
 4. **The submission:** `gh workflow run ios-release.yml -f mode=app-store -f build=<number> -f notes=<file in the repo>`.
 
-**The listing** (`asc.mjs listing`, the App Manager key below). It reads `apps/phone/store/`:
+**The listing** (`asc.mjs listing`, the App Manager key below). It reads `apps/iphone/store/`:
 - `<locale>/description.txt` (at most 4,000 characters), `keywords.txt` (100 bytes of UTF-8, as Apple counts it),
   and, when present, `promotional-text.txt` (170 characters) and `subtitle.txt` (30 characters; a blank or missing
   file clears what App Store Connect holds, as does dropping `marketingUrl`);
@@ -7180,12 +7256,12 @@ territories once it was turned off.
   ```
 
   A 403 from Apple during the run means the key lacks that role, and the run says so.
-- **On a Mac**, `node apps/phone/scripts/asc.mjs listing` and `node apps/phone/scripts/asc.mjs app-store --build
+- **On a Mac**, `node apps/iphone/scripts/asc.mjs listing` and `node apps/iphone/scripts/asc.mjs app-store --build
   <number> [--notes <file>]` do the same with that key in `ASC_KEY`, `ASC_KEY_ID` and `ASC_ISSUER`. Each request carries a token minted for
   15 minutes and made again a minute before it runs out, so a long wait for processing keeps working.
 
 `mode=app-store`, in order:
-- **The build floor.** `apps/phone/ios/Config/first-iphone-only-build` (`22`) is the first build of the iPhone-only
+- **The build floor.** `apps/iphone/Config/first-iphone-only-build` (`22`) is the first build of the iPhone-only
   project: builds 1 to 21 were uploaded for 1.0.1 while the project targeted iPhone and iPad. App Store Connect's
   API says nothing about a build's device families (its `builds` and `buildBundles` resources in OpenAPI 4.6.1 carry
   no such field), so the committed number is the check: `app-store` refuses a lower build before any request, and
@@ -7345,6 +7421,18 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   Space. Sync can report a Space removed after acceptance or a send too large to publish. Final failures, including
   seven-day expiry, stay in the outbox until a notification arrives or the user sees an in-app toast. An earlier
   warning does not clear a later final failure.
+- **The share sheet.** Safari's preprocessing script supplies the page URL and title. That page takes precedence
+  over separate URL and text attachments. A Safari `.oversizedPage` result refuses the entire share. An oversized
+  typed URL blocks text fallback from its own provider. A valid URL from another provider can still win.
+  The sheet shows the chosen Mac's Spaces, with recently used Spaces first and search when there are more
+  than eight. When several links remain, it asks which to use. It offers Search in Ardia for plain text.
+  Within ten seconds, a page sent to the same destination counts as one send. The extension checks and
+  updates its recents file under a lock shared by all instances.
+- **Opening on iPhone.** Add to iPhone queues an `.add` item until the app commits its background tab to SQLite.
+  The app holds those items in arrival order during onboarding. Open in Ardia attempts to save an `.open` item
+  before requesting the handoff. A full inbox can prevent that save. A saved fallback remains until JavaScript
+  acknowledges the link or the item expires. The app keeps a receipt for the request UUID after acknowledgement,
+  so a replay cannot open the link again while the receipt is retained under the storage cap.
 - **Test build.** `ARDIA_TEST_BUILD=YES` on the xcodebuild line sets `ArdiaTestBuild` in Info.plist and
   `EXPO_PUBLIC_ARDIA_LAB=true` in the JS bundle phase; it is `NO` in the project, so a store build has no lab, no
   demo and no logging hooks. In a test build, `-ArdiaSyncDemo YES` swaps in `SyncService.demo` unless sync is set up,

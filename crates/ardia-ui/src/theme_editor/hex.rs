@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use ardia_theme::RgbaColor;
 use gpui::{
-    App, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    ParentElement, Render, RenderOnce, SharedString, Styled, Subscription, Window, div, prelude::*,
+    App, Context, ElementId, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render,
+    RenderOnce, SharedString, Styled, Subscription, Window, div, prelude::*,
 };
 
 use crate::look::Palette;
@@ -13,7 +13,7 @@ use crate::scale::px;
 pub type ApplyHex = Rc<dyn Fn(RgbaColor, bool, &mut Window, &mut App)>;
 
 pub const HEX_PLACEHOLDER: &str = "#RRGGBB";
-pub const HEX_LABEL: &str = "Hex colour";
+pub const HEX_LABEL: &str = "Hex color";
 
 pub fn typed_colour(text: &str) -> Option<RgbaColor> {
     RgbaColor::parse_hex_rgb(text)
@@ -31,12 +31,9 @@ pub fn live_colour(text: &str) -> Option<RgbaColor> {
 
 fn hex_style(p: &Palette) -> InputStyle {
     InputStyle {
-        text: p.text,
-        placeholder: p.placeholder,
         caret: p.text,
-        selection: p.selection,
         font_size: crate::primitives::tokens::type_size::small(),
-        weight: FontWeight::NORMAL,
+        ..InputStyle::palette(p)
     }
 }
 

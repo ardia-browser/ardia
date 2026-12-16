@@ -4,18 +4,7 @@ use ardia_state::model::TabPin;
 use ardia_state::{Action, TabId};
 use gpui::{Bounds, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
-
-fn selector(prefix: &str, tab: &TabId) -> &'static str {
-    Box::leak(format!("{prefix}:{}", tab.as_str()).into_boxed_str())
-}
-
-fn pin_of(browser: &Browser, tab: &TabId) -> Option<TabPin> {
-    browser
-        .state()
-        .tab(tab.as_str())
-        .and_then(|t| t.pin.clone())
-}
+use super::support::{Browser, hover, pin_of, tab_selector as selector};
 
 fn tiles(browser: &Browser) -> Vec<TabId> {
     let state = browser.state();
@@ -37,22 +26,13 @@ fn tiles(browser: &Browser) -> Vec<TabId> {
 }
 
 fn docked(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabId> {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
     let made: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &made {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -80,13 +60,6 @@ fn press_and_lift(visual: &mut VisualTestContext, from: Point<Pixels>) {
     visual.run_until_parked();
 }
 
-fn hover(visual: &mut VisualTestContext, at: Point<Pixels>) {
-    for _ in 0..3 {
-        visual.simulate_mouse_move(at, MouseButton::Left, gpui::Modifiers::none());
-        visual.run_until_parked();
-    }
-}
-
 fn release(visual: &mut VisualTestContext, at: Point<Pixels>) {
     visual.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -110,10 +83,10 @@ fn a_row_dropped_before_the_first_tile_pins_it_first(cx: &mut TestAppContext) {
     let row = bounds_of(&browser, cx, "tab-row", &tab);
     let first = bounds_of(&browser, cx, "tile", &pinned[0]);
     let at = point(first.origin.x + px(3.), first.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     hover(&mut visual, at);
-    let spot = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| s.spot.clone());
+    let spot = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| s.aim.spot.clone());
     assert_eq!(spot, Some(crate::sidebar::drag::DropSpot::Tile(0)));
     release(&mut visual, at);
     assert_eq!(pin_of(&browser, &tab), Some(TabPin::TILE));
@@ -139,26 +112,13 @@ fn pin_drops_keep_the_original_tab_in_its_own_window(cx: &mut TestAppContext) {
     )[0]
     .clone();
     let pinned = browser.new_tab(cx, "https://inbox.test/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: pinned,
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &pinned, Some(TabPin::Row));
     for n in 0..3 {
         let members = [
             browser.new_tab(cx, &format!("https://folder{n}.test/one")),
             browser.new_tab(cx, &format!("https://folder{n}.test/two")),
         ];
-        browser.act(
-            cx,
-            Action::GroupTabs {
-                tabs: members.to_vec(),
-                name: format!("Folder {n}"),
-                pinned: true,
-            },
-        );
+        browser.group_tabs(cx, members.to_vec(), format!("Folder {n}"), true);
         let group = browser
             .state()
             .group_of(members[0].as_str())
@@ -198,7 +158,7 @@ fn pin_drops_keep_the_original_tab_in_its_own_window(cx: &mut TestAppContext) {
                     .expect("second window"),
             );
         }
-        browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+        browser.activate_tab(cx, &tab);
         browser.redraw(cx);
         browser.settle_rows(cx);
 
@@ -219,7 +179,7 @@ fn pin_drops_keep_the_original_tab_in_its_own_window(cx: &mut TestAppContext) {
                 drag.windows.insert(other.clone(), rect);
             });
         }
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         press_and_lift(&mut visual, from);
         hover(&mut visual, at);
         let covered_preview = other_window.as_ref().and_then(|window| {
@@ -262,7 +222,7 @@ fn a_row_dropped_after_the_last_tile_pins_it_last(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://row.test/");
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -282,7 +242,7 @@ fn a_row_dropped_between_two_tiles_lands_between_them(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://row.test/");
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let area = grid(&browser, &mut visual);
     hover(&mut visual, point(area.right() - px(3.), area.center().y));
@@ -305,7 +265,7 @@ fn a_row_held_on_a_tile_makes_a_folder_with_it(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://row.test/");
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let area = grid(&browser, &mut visual);
     hover(&mut visual, point(area.right() - px(3.), area.center().y));
@@ -335,17 +295,11 @@ fn a_grouped_row_dropped_on_the_tiles_pins_it_out_of_its_group(cx: &mut TestAppC
     let pinned = docked(&browser, cx, &["https://one.test/"]);
     let g1 = browser.new_tab(cx, "https://g1.test/");
     let g2 = browser.new_tab(cx, "https://g2.test/");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![g1.clone(), g2.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![g1.clone(), g2.clone()], "Work");
     browser.redraw(cx);
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &g2);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -363,12 +317,10 @@ fn a_split_row_dropped_on_the_tiles_is_not_pinned_as_tiles(cx: &mut TestAppConte
     let pinned = docked(&browser, cx, &["https://one.test/"]);
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![a.clone(), b.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![a.clone(), b.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -378,19 +330,17 @@ fn a_split_row_dropped_on_the_tiles_is_not_pinned_as_tiles(cx: &mut TestAppConte
         .expect("a split")
         .id
         .clone();
-    let row = browser
-        .bounds(
-            cx,
-            Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
-        )
-        .expect("the split row");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let row = browser.drawn(
+        cx,
+        Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
+    );
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
     hover(&mut visual, at);
     let aimed = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
-        (s.spot.clone(), s.over_tiles)
+        (s.aim.spot.clone(), s.aim.over_tiles)
     });
     assert!(
         !matches!(
@@ -418,7 +368,7 @@ fn a_full_tile_row_grows_a_new_row_for_the_dropped_tab(cx: &mut TestAppContext) 
     let tab = browser.new_tab(cx, "https://row.test/");
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let before = grid(&browser, &mut visual);
     let columns = (0..12)
         .filter(|i| {
@@ -465,15 +415,10 @@ fn the_pressed_row_becomes_active_and_stays_active_as_a_tile(cx: &mut TestAppCon
     let pinned = docked(&browser, cx, &["https://one.test/"]);
     let tab = browser.new_tab(cx, "https://row.test/");
     let active = browser.new_tab(cx, "https://active.test/");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.activate_tab(cx, &active);
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -485,15 +430,10 @@ fn the_pressed_row_becomes_active_and_stays_active_as_a_tile(cx: &mut TestAppCon
         tab,
         "a plain press switches to the row, as the old app does"
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.activate_tab(cx, &active);
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &active);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
@@ -513,12 +453,10 @@ fn a_split_row_released_on_a_tile_spot_still_pins_nothing(cx: &mut TestAppContex
     let pinned = docked(&browser, cx, &["https://one.test/"]);
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![a.clone(), b.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![a.clone(), b.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -528,20 +466,18 @@ fn a_split_row_released_on_a_tile_spot_still_pins_nothing(cx: &mut TestAppContex
         .expect("a split")
         .id
         .clone();
-    let row = browser
-        .bounds(
-            cx,
-            Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
-        )
-        .expect("the split row");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let row = browser.drawn(
+        cx,
+        Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
+    );
+    let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
     press_and_lift(&mut visual, row.center());
     hover(&mut visual, at);
     crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
-        s.spot = Some(crate::sidebar::drag::DropSpot::Tile(1));
-        s.over_tiles = true;
+        s.aim.spot = Some(crate::sidebar::drag::DropSpot::Tile(1));
+        s.aim.over_tiles = true;
     });
     release(&mut visual, at);
     assert!(!pin_of(&browser, &a).is_some_and(|p| p.is_tile()));
@@ -550,25 +486,16 @@ fn a_split_row_released_on_a_tile_spot_still_pins_nothing(cx: &mut TestAppContex
 }
 
 fn pinned_rows_scene(browser: &Browser, cx: &mut TestAppContext) -> (Vec<TabId>, TabId) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
     );
     let pinned: Vec<TabId> = ["https://p1.test/", "https://p2.test/"]
         .iter()
         .map(|url| browser.new_tab(cx, url))
         .collect();
     for tab in &pinned {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Row),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::Row));
     }
     browser.new_tab(cx, "https://a.test/");
     let tab = browser.new_tab(cx, "https://row.test/");
@@ -603,7 +530,7 @@ fn drag_row_to(
     aim: impl Fn(&mut VisualTestContext) -> Point<Pixels>,
 ) {
     let row = bounds_of(browser, cx, "tab-row", tab);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let at = aim(&mut visual);
     hover(&mut visual, at);
@@ -690,12 +617,9 @@ fn a_row_dropped_into_the_list_under_the_pinned_rows_stays_unpinned(cx: &mut Tes
 fn a_row_dropped_on_the_bookmarks_bar_bookmarks_it_and_pins_nothing(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (pinned, tab) = pinned_rows_scene(&browser, cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("bookmarksBar", "always"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("bookmarksBar", "always"),
     );
     let profile = browser
         .state()
@@ -733,7 +657,7 @@ fn a_row_dropped_on_the_bookmarks_bar_bookmarks_it_and_pins_nothing(cx: &mut Tes
     assert_eq!(pin_of(&browser, &tab), None);
     assert_eq!(pinned_rows(&browser), pinned);
     assert!(
-        !crate::sidebar::drag::with_drag(browser.window.as_str(), |s| s.dragging.is_some()),
+        crate::sidebar::drag::live_drag(browser.window.as_str()).is_none(),
         "the sidebar drag ends"
     );
     browser.settle_rows(cx);
@@ -746,14 +670,11 @@ fn a_row_dropped_on_the_bookmarks_bar_bookmarks_it_and_pins_nothing(cx: &mut Tes
 #[gpui::test]
 fn a_split_row_dropped_on_the_bookmarks_bar_bookmarks_every_pane(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("addressBar", "toolbar")
-                .set("bookmarksBar", "always"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "toolbar")
+            .set("bookmarksBar", "always"),
     );
     let a = browser.new_tab(cx, "https://left.test/");
     let b = browser.new_tab(cx, "https://right.test/");
@@ -770,12 +691,10 @@ fn a_split_row_dropped_on_the_bookmarks_bar_bookmarks_every_pane(cx: &mut TestAp
         "https://alpha.example/",
     )
     .expect("a bar bookmark");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![a.clone(), b],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![a.clone(), b],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.new_tab(cx, "https://elsewhere.test/");
     browser.redraw(cx);
@@ -786,13 +705,11 @@ fn a_split_row_dropped_on_the_bookmarks_bar_bookmarks_every_pane(cx: &mut TestAp
         .expect("a split")
         .id
         .clone();
-    let row = browser
-        .bounds(
-            cx,
-            Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
-        )
-        .expect("the split row");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let row = browser.drawn(
+        cx,
+        Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
+    );
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let aim = |v: &mut VisualTestContext| {
         let bar = v.debug_bounds("bookmarks-bar").expect("the bookmarks bar");
@@ -843,7 +760,7 @@ fn a_row_dragged_straight_to_the_right_edge_of_a_middle_tile_lands_after_it(
     let row = bounds_of(&browser, cx, "tab-row", &tab);
     let second = bounds_of(&browser, cx, "tile", &pinned[1]);
     let target = point(second.right() - px(1.), second.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     press_and_lift(&mut visual, row.center());
     let from = row.center() + point(px(0.), px(-12.));
     for step in 1..=20 {

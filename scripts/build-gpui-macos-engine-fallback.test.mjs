@@ -27,7 +27,9 @@ function cacheEngine(cache, name, { key = name.slice(0, 12).padEnd(40, "0"), bin
   return join(dir, framework);
 }
 
-function fakeTree(t, { published = false } = {}) {
+const older = "0123456789abcdef0123456789abcdef01234567";
+
+function fakeTree(t, { published = false, git = true } = {}) {
   const work = mkdtempSync(join(tmpdir(), "gpui-engine-fallback-"));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const repo = join(work, "repo");
@@ -37,9 +39,11 @@ function fakeTree(t, { published = false } = {}) {
   mkdirSync(join(repo, "packages/ardiacore"), { recursive: true });
   copyFileSync(join(root, "scripts/build-gpui-macos.sh"), join(repo, "scripts/build-gpui-macos.sh"));
   copyFileSync(join(root, "scripts/lib/releases.sh"), join(repo, "scripts/lib/releases.sh"));
-  writeFileSync(join(repo, "packages/ardiacore/prebuilt-engines.tsv"), published ? `${requested}\tengine-${requested.slice(0, 12)}\t${"0".repeat(64)}\n` : "");
-  assert.equal(spawnSync("git", ["init", "-q", repo]).status, 0);
-  writeTool(join(repo, "engine/engine-key.sh"), `[[ " $* " == *" --paths "* ]] && { echo engine; exit 0; }\necho ${requested}`);
+  copyFileSync(join(root, "scripts/lib/runtime-shaders.sh"), join(repo, "scripts/lib/runtime-shaders.sh"));
+  const row = (key) => `${key}\tengine-${key.slice(0, 12)}\t${"0".repeat(64)}\n`;
+  writeFileSync(join(repo, "packages/ardiacore/prebuilt-engines.tsv"), published ? `# key\tversion\tsha256\n${row(older)}${row(requested)}` : "");
+  if (git) assert.equal(spawnSync("git", ["init", "-q", repo]).status, 0);
+  writeTool(join(repo, "engine/engine-key.sh"), `[[ -d ${JSON.stringify(join(repo, ".git"))} ]] || { echo "engine-key: not a git checkout" >&2; exit 1; }\n[[ " $* " == *" --paths "* ]] && { echo engine; exit 0; }\necho ${requested}`);
   writeTool(join(bin, "curl"), `printf '%s\\n' "$*" >> ${JSON.stringify(calls)}\nexit 22`);
   writeTool(join(bin, "gh"), "exit 1");
   writeTool(join(bin, "uname"), `[[ "\${1:-}" == -s ]] && { echo Darwin; exit 0; }\nexec ${JSON.stringify(realUname)} "$@"`);
@@ -153,6 +157,47 @@ test("the engine cached under the exact key is used by every build, strict or no
   assert.equal(curlCalls(), "");
 });
 
+test("a dev build in a tree without .git bundles the cached engine of the table's newest key instead of failing (#8790)", (t) => {
+  const { cache, run, curlCalls } = fakeTree(t, { published: true, git: false });
+  seedCache(cache);
+  const newest = cacheEngine(cache, requested.slice(0, 12), { key: requested, age: 0 });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), newest);
+  assert.match(result.stderr, /has no \.git, so its engine key is unknown; bundling the newest engine in packages\/ardiacore\/prebuilt-engines\.tsv \(abcdef012345\)/);
+  assert.doesNotMatch(result.stderr, /couldn't compute the engine key/);
+  assert.equal(curlCalls(), "");
+});
+
+test("a dev build in a tree without .git falls back to the newest cached engine when the table's newest can't be downloaded", (t) => {
+  const { cache, run, curlCalls } = fakeTree(t, { published: true, git: false });
+  const newest = seedCache(cache);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), newest);
+  assert.match(curlCalls(), /ArdiaCore-abcdef012345\.tar\.xz/);
+  assert.match(result.stderr, /WARNING: bundling the cached engine 222222222222 \(engine-222222222222\)\n/);
+});
+
+test("a dev build in a tree without .git and without a table still falls back to the newest cached engine", (t) => {
+  const { cache, run, curlCalls } = fakeTree(t, { git: false });
+  const newest = seedCache(cache);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), newest);
+  assert.equal(curlCalls(), "");
+});
+
+test("a strict build in a tree without .git fails and asks for --framework, since its engine key is unknown", (t) => {
+  const { cache, run } = fakeTree(t, { published: true, git: false });
+  seedCache(cache);
+  cacheEngine(cache, requested.slice(0, 12), { key: requested, age: 0 });
+  const result = run(["--strict-engine"]);
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /has no \.git, so its engine key can't be computed .* pass --framework <path>/);
+});
+
 test("a dev build with nothing cached still fails and says how to proceed", (t) => {
   const { run } = fakeTree(t);
   const result = run();
@@ -213,6 +258,73 @@ for (const [script, vendorVar, lockVar] of [
     }
   });
 }
+
+function hstsMirrorTree(t, mirrorBody) {
+  const work = mkdtempSync(join(tmpdir(), "hsts-mirror-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const script = join(root, "crates/ardia-app/resources/hsts-preload.sh");
+  const source = readFileSync(script, "utf8");
+  const pin = source.match(/^HSTS_SHA256="([0-9a-f]{64})"$/m)[1];
+  const tag = source.match(/^CHROMIUM_TAG="([^"]+)"$/m)[1];
+  const calls = join(work, "calls");
+  const body = join(work, "mirror.json");
+  writeFileSync(body, mirrorBody);
+  writeTool(
+    join(work, "bin/curl"),
+    `printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
+out=; url=
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) url=$1; shift ;; esac; done
+case "$url" in
+  *chromium.googlesource.com*) echo "curl: (56) The requested URL returned error: 503" >&2; exit 56 ;;
+  *raw.githubusercontent.com*) cp ${JSON.stringify(body)} "$out" ;;
+  *) exit 6 ;;
+esac`,
+  );
+  writeTool(
+    join(work, "bin/shasum"),
+    `if [ "$3" = -c ]; then
+  read -r hash path
+  if [ "$hash" = ${pin} ] && grep -q ardia-test-pinned-bytes "$path"; then echo "$path: OK"; exit 0; fi
+  echo "$path: FAILED"; exit 1
+fi
+echo "0000000000000000000000000000000000000000000000000000000000000000  $3"`,
+  );
+  const vendor = join(work, "vendor");
+  mkdirSync(vendor, { recursive: true });
+  const run = () =>
+    spawnSync("bash", [script], {
+      cwd: work,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${join(work, "bin")}:${process.env.PATH}`, HSTS_VENDOR_DIR: vendor, HSTS_LOCKED: "1" },
+    });
+  return { run, vendor, tag, calls: () => readFileSync(calls, "utf8").trim().split("\n") };
+}
+
+test("hsts-preload.sh takes the pinned list from GitHub's Chromium mirror at the same tag when googlesource fails", (t) => {
+  const pinned = JSON.stringify({ entries: [{ name: "ardia-test-pinned-bytes.example", mode: "force-https", include_subdomains: true }] });
+  const { run, vendor, tag, calls } = hstsMirrorTree(t, pinned);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  const urls = calls().map((line) => line.split(" ").at(-1));
+  assert.equal(urls.length, 2, urls.join("\n"));
+  assert.ok(urls[0].startsWith(`https://chromium.googlesource.com/chromium/src/+/refs/tags/${tag}/`), urls[0]);
+  assert.equal(urls[1], `https://raw.githubusercontent.com/chromium/chromium/${tag}/net/http/transport_security_state_static.json`);
+  assert.ok(readFileSync(join(vendor, "hosts/subdomains.hosts")).length > 0);
+  assert.equal(readFileSync(join(vendor, `transport_security_state_static.${tag}.json`), "utf8"), pinned);
+});
+
+test("hsts-preload.sh refuses a mirror's bytes that miss the pin, so a fallback never weakens verification", (t) => {
+  const { run, vendor, tag } = hstsMirrorTree(t, JSON.stringify({ entries: [{ name: "tampered.example", mode: "force-https" }] }));
+  const result = run();
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr, /curl: \(56\) The requested URL returned error: 503/);
+  assert.match(result.stderr, /raw\.githubusercontent\.com\S+ doesn't match the pinned SHA-256/);
+  assert.match(result.stderr, new RegExp(`no source served Chromium's HSTS preload list at ${tag.replaceAll(".", "\\.")} matching its pinned SHA-256`));
+  assert.throws(() => readFileSync(join(vendor, "hosts/subdomains.hosts")));
+  assert.throws(() => readFileSync(join(vendor, `transport_security_state_static.${tag}.json`)));
+  assert.throws(() => readFileSync(join(vendor, `transport_security_state_static.${tag}.json.part`)));
+  assert.throws(() => readFileSync(join(vendor, `transport_security_state_static.${tag}.json.download`)));
+});
 
 test("every release path that lets the bundler pick the engine runs it strict, so a release never bundles a cached engine", () => {
   const callers = [

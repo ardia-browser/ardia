@@ -1,19 +1,19 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ardia_state::group_panel::{PanelTab, by_recent_use, group_tab_ids, matching_rows};
 use ardia_state::{BrowserState, TabId};
 use ardia_theme::layout::panel;
 use gpui::{
-    AnyView, App, AppContext, Context, Entity, Focusable, FontWeight, IntoElement, ParentElement,
-    Render, ScrollHandle, SharedString, Styled, Subscription, Window, div, prelude::*,
+    AnyView, App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render,
+    ScrollHandle, SharedString, Styled, Subscription, Window, div, prelude::*,
 };
 
 use crate::host_data::ago;
 use crate::look::{Look, Palette};
 use crate::msg::{Emit, Msg};
-use crate::primitives::favicon::{Favicon, render_favicon};
-use crate::primitives::glass_states::{
-    GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
+use crate::primitives::favicon::{
+    Favicon, render_favicon, resolve_tab_favicon, tab_favicon_with_pending,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
@@ -96,16 +96,56 @@ pub fn panel_rows(state: &BrowserState, group: &str) -> Vec<PanelTab> {
     )
 }
 
+#[derive(Default)]
+pub struct PanelFavicons {
+    pub(crate) shown: HashMap<TabId, Favicon>,
+    pub(crate) pending: Vec<Arc<ardia_state::tabs::Tab>>,
+}
+
+impl PanelFavicons {
+    pub(super) fn for_rows(
+        rows: &[PanelTab],
+        state: &BrowserState,
+        host: &dyn crate::UiHost,
+    ) -> Self {
+        let mut icons = Self::default();
+        for tab in rows.iter().filter_map(|row| state.tab(row.id.as_str())) {
+            let (favicon, pending) = tab_favicon_with_pending(tab);
+            if pending {
+                icons.pending.push(Arc::clone(tab));
+            }
+            let shown = resolve_tab_favicon(
+                favicon,
+                &tab.url,
+                tab.live.engine_tab_id.is_some(),
+                host,
+                &tab.profile_id,
+            );
+            icons.shown.insert(tab.id.clone(), shown);
+        }
+        icons
+    }
+
+    fn refresh_pending(&mut self) {
+        self.pending.retain(|tab| {
+            let (favicon, pending) = tab_favicon_with_pending(tab);
+            if matches!(favicon, Favicon::Image(_)) {
+                self.shown.insert(tab.id.clone(), favicon);
+            }
+            pending
+        });
+    }
+}
+
 pub struct GroupPanel {
     all: Vec<PanelTab>,
-    favicons: HashMap<TabId, Favicon>,
+    favicons: PanelFavicons,
     input: Entity<TextInput>,
     query: String,
     selected: usize,
     scroll: ScrollHandle,
     emit: Emit,
     p: Palette,
-    glass: Option<Look>,
     now: i64,
     window_key: String,
     key: TabId,
@@ -118,14 +158,14 @@ pub struct GroupPanel {
 impl GroupPanel {
     pub fn build(
         rows: Vec<PanelTab>,
-        favicons: HashMap<TabId, Favicon>,
+        favicons: PanelFavicons,
         emit: Emit,
         look: (Palette, Option<Look>),
         card: (String, TabId),
         window: &mut Window,
         cx: &mut App,
     ) -> AnyView {
-        let (p, glass) = look;
+        let (p, _glass) = look;
         let (window_key, key) = card;
         cx.new(|cx| {
             let input = cx.new(|cx| {
@@ -152,7 +192,6 @@ impl GroupPanel {
                 scroll: ScrollHandle::new(),
                 emit,
                 p,
-                glass,
                 now: now_millis(),
                 window_key,
                 key,
@@ -177,15 +216,14 @@ impl GroupPanel {
     pub fn refresh(
         &mut self,
         rows: Vec<PanelTab>,
-        favicons: HashMap<TabId, Favicon>,
+        favicons: PanelFavicons,
         look: (Palette, Option<Look>),
         cx: &mut Context<Self>,
     ) {
-        let (p, glass) = look;
+        let (p, _glass) = look;
         self.all = rows;
         self.favicons = favicons;
         self.p = p;
-        self.glass = glass;
         self.input
             .update(cx, |input, cx| input.set_style(search_style(&p), cx));
         self.selected = self.selected.min(self.shown().len().saturating_sub(1));
@@ -366,22 +404,20 @@ impl GroupPanel {
     }
 
     fn favicon(&self, tab: &TabId) -> Option<&Favicon> {
-        self.favicons.get(tab)
+        self.favicons.shown.get(tab)
     }
 }
 
 fn search_style(p: &Palette) -> InputStyle {
     InputStyle {
-        text: p.text,
-        placeholder: p.placeholder,
         caret: p.text,
         selection: p.row_selected,
         font_size: search_font(),
-        weight: FontWeight::NORMAL,
+        ..InputStyle::palette(p)
     }
 }
 
-fn now_millis() -> i64 {
+pub(crate) fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
@@ -390,6 +426,7 @@ fn now_millis() -> i64 {
 impl Render for GroupPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_card(window, cx);
+        self.favicons.refresh_pending();
         let p = self.p;
         let rows = self.shown();
         let current = self.selected.min(rows.len().saturating_sub(1));
@@ -416,7 +453,7 @@ impl Render for GroupPanel {
                 panel_height(self.all.len()) + 2.0 * BORDER,
             )
         };
-        crate::primitives::controls::glass_panel("group-panel", p.glass, panel::RADIUS, &p)
+        crate::primitives::controls::hover_glass_panel("group-panel", p.glass, panel::RADIUS, &p)
             .debug_selector(|| "group-panel".into())
             .w(px(WIDTH))
             .h(px(panel_h))
@@ -506,19 +543,7 @@ impl Render for GroupPanel {
                             .items_center()
                             .gap(px(panel::ICON_GAP))
                             .when(selected, |this| this.bg(p.row_selected))
-                            .map(|this| match &self.glass {
-                                Some(look) => this
-                                    .relative()
-                                    .group(GLASS_CONTROL_GROUP)
-                                    .hover(|style| style.bg(gpui::transparent_black()))
-                                    .child(stateful_glass(
-                                        look,
-                                        panel::ROW_RADIUS,
-                                        GlassStates::ROW,
-                                        GlassBacking::Surface,
-                                    )),
-                                None => this.hover(move |style| style.bg(p.menu_hover)),
-                            })
+                            .hover(move |style| style.bg(p.menu_hover))
                             .on_hover(cx.listener(move |panel, hovered: &bool, _, cx| {
                                 if *hovered && panel.selected != i {
                                     panel.selected = i;

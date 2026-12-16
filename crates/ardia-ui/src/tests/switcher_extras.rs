@@ -3,9 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px,
-};
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, point, px};
 
 use super::support::Browser;
 use super::usage_sharing::sharing_on;
@@ -54,12 +52,9 @@ fn step_from_snapshot(browser: &Browser) -> tab_switcher::Step {
 }
 
 fn start_switching(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::command("tabSwitcher:forward"), window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::command("tabSwitcher:forward"), window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -162,7 +157,7 @@ fn nightly3_one_destination_waits_for_control_up_without_showing_a_panel(cx: &mu
         assert_eq!(browser.active(), empty);
 
         start_switching(&browser, cx);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_modifiers_change(gpui::Modifiers::none());
         visual.run_until_parked();
         assert_eq!(browser.active(), first);
@@ -209,7 +204,7 @@ fn restored_tabs_stay_in_both_switcher_orders_but_unloaded_pins_and_hidden_items
         start_switching(&browser, cx);
         let ids = open_now(&browser).expect("the switcher opens").ids;
         assert!(ids.contains(&restored) && !ids.contains(&item), "{ids:?}");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_modifiers_change(gpui::Modifiers::none());
         visual.run_until_parked();
         assert_eq!(browser.active(), restored, "{order}");
@@ -233,10 +228,8 @@ fn restored_tabs_stay_in_both_switcher_orders_but_unloaded_pins_and_hidden_items
 }
 
 fn wheel(browser: &Browser, cx: &mut TestAppContext, dx: f32, dy: f32) {
-    let panel = browser
-        .bounds(cx, "tab-switcher")
-        .expect("the switcher shows");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let panel = browser.drawn(cx, "tab-switcher");
+    let mut visual = browser.visual(cx);
     visual.simulate_event(ScrollEvent {
         position: panel.center(),
         delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
@@ -369,12 +362,9 @@ fn a_switcher_opened_with_no_keys_held_switches_at_once(cx: &mut TestAppContext)
     browser.host.close_menu(true);
     cx.run_until_parked();
     let _ = sharing.taken();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("tabSwitcher", window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.run_command("tabSwitcher", window, cx)
+    });
     cx.run_until_parked();
     assert!(!tab_switcher::is_open(browser.window.as_str()));
     assert_ne!(browser.active(), active);
@@ -415,10 +405,7 @@ fn cards_show_page_pictures_and_count_ones_that_come_late(cx: &mut TestAppContex
 }
 
 fn in_atlas(browser: &Browser, cx: &mut TestAppContext, image: &gpui::RenderImage) -> bool {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.has_image_atlas_entry(image))
-        .expect("the window is open")
+    browser.update(cx, |_, window, _| window.has_image_atlas_entry(image))
 }
 
 #[gpui::test]
@@ -527,6 +514,44 @@ fn a_tab_kept_in_front_for_a_moment_gets_its_picture_taken(cx: &mut TestAppConte
         .advance_clock(tab_switcher::PICTURE_SETTLE + Duration::from_millis(50));
     cx.run_until_parked();
     assert!(browser.host.remembered_pictures().contains(&tab));
+}
+
+#[gpui::test]
+fn non_thumbnail_views_cancel_pending_pictures_and_skip_new_pages(cx: &mut TestAppContext) {
+    for view in ["compactList", "none"] {
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://pending.example/");
+        setting(&browser, cx, "tabSwitcherView", view);
+        cx.executor().advance_clock(tab_switcher::PICTURE_SETTLE);
+        cx.run_until_parked();
+        assert!(browser.host.remembered_pictures().is_empty(), "{view}");
+
+        browser.new_tab(cx, "https://disabled.example/");
+        cx.executor().advance_clock(tab_switcher::PICTURE_SETTLE);
+        cx.run_until_parked();
+        assert!(browser.host.remembered_pictures().is_empty(), "{view}");
+    }
+}
+
+#[gpui::test]
+fn reenabling_thumbnails_restarts_the_settle_delay_for_the_same_page(cx: &mut TestAppContext) {
+    for view in ["compactList", "none"] {
+        let browser = switching(cx, "recent", view);
+        let tab = browser.active();
+        setting(&browser, cx, "tabSwitcherView", "thumbnails");
+        let half = tab_switcher::PICTURE_SETTLE / 2;
+        cx.executor().advance_clock(half);
+        cx.run_until_parked();
+        setting(&browser, cx, "tabSwitcherView", view);
+        setting(&browser, cx, "tabSwitcherView", "thumbnails");
+
+        cx.executor().advance_clock(half);
+        cx.run_until_parked();
+        assert!(browser.host.remembered_pictures().is_empty(), "{view}");
+        cx.executor().advance_clock(half);
+        cx.run_until_parked();
+        assert_eq!(browser.host.remembered_pictures(), [tab], "{view}");
+    }
 }
 
 #[gpui::test]
@@ -706,6 +731,60 @@ fn shift_ctrl_tab_leaves_a_split_backwards_too(cx: &mut TestAppContext) {
             expected,
             "{order}: ⇧⌃Tab from a pane steps back past the split, not to its sibling"
         );
+    }
+}
+
+#[gpui::test]
+fn a_reverse_step_while_control_is_held_keeps_one_mru_switcher(cx: &mut TestAppContext) {
+    use ardia_state::model::TabLayout;
+
+    for layout in [TabLayout::Sidebar, TabLayout::Top] {
+        let browser = switching(cx, "recent", "thumbnails");
+        browser.act(
+            cx,
+            ardia_state::Action::SetTabLayout {
+                window: Some(browser.window.clone()),
+                layout,
+            },
+        );
+        assert_eq!(browser.state().tab_layout(browser.window.as_str()), layout);
+        let initial = browser.active();
+        let first = browser.new_tab(cx, "https://first.example/");
+        let middle = browser.new_tab(cx, "https://middle.example/");
+        let last = browser.new_tab(cx, "https://last.example/");
+        let clock = Clock::new();
+        for tab in [&last, &initial, &first, &middle] {
+            clock.focus(&browser, cx, tab);
+        }
+
+        let mods = |cx: &mut TestAppContext, modifiers| {
+            let mut visual = browser.visual(cx);
+            visual.simulate_modifiers_change(modifiers);
+            visual.run_until_parked();
+        };
+        let selected = || {
+            let open = open_now(&browser).expect("the visual switcher stays open");
+            open.ids[open.index].clone()
+        };
+        let control = Modifiers::control();
+        let control_shift = Modifiers {
+            shift: true,
+            ..control
+        };
+        mods(cx, control);
+        browser.keys(cx, "ctrl-tab");
+        assert_eq!(selected(), first);
+        mods(cx, control_shift);
+        browser.keys(cx, "ctrl-shift-tab");
+        assert_eq!(selected(), middle);
+        browser.keys(cx, "ctrl-shift-tab");
+        assert_eq!(selected(), last);
+        assert_eq!(browser.active(), middle);
+        mods(cx, control);
+        assert_eq!(selected(), last);
+        mods(cx, Modifiers::none());
+        assert!(open_now(&browser).is_none());
+        assert_eq!(browser.active(), last);
     }
 }
 
@@ -1013,12 +1092,9 @@ fn close_a_pinned_pane(
         browser.redraw(cx);
         tab_switcher::cancel(browser.window.as_str());
     } else {
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(crate::msg::Msg::PressTabClose(first.clone()), window, cx)
-            })
-            .expect("the sidebar closes the pane");
+        browser.update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::PressTabClose(first.clone()), window, cx)
+        });
         cx.run_until_parked();
     }
     let state = browser.state();

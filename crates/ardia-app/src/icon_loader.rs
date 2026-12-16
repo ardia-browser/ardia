@@ -4,13 +4,14 @@ use std::time::Instant;
 use ardia_state::tabs::Tab;
 use ardia_state::{ProfileId, TabId};
 use ardia_theme::IconTheme;
-use gpui::Image;
+use ardia_ui::primitives::favicon::{Favicon, PinnedFace, tab_favicon_of};
+use gpui::RenderImage;
 
 use crate::coordinator::AppCoordinator;
 use crate::favicons::{self, DiskJob, DiskResult, IconEntry, IconRequest};
 
 impl AppCoordinator {
-    pub fn favicon_image(&self, profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
+    pub fn favicon_image(&self, profile: &ProfileId, url: &str) -> Option<Arc<RenderImage>> {
         if !favicons::is_remote(url) {
             return None;
         }
@@ -51,12 +52,28 @@ impl AppCoordinator {
         self.bridge.lock().icons.get(url).map(|entry| entry.theme)
     }
 
+    pub(crate) fn data_icon_ready(&self, uri: &str, theme: IconTheme) {
+        let tabs: Vec<_> = self
+            .bridge
+            .lock()
+            .tab_icons
+            .iter()
+            .filter(|(_, icon)| icon.url.as_deref() == Some(uri))
+            .map(|(tab, _)| tab.clone())
+            .collect();
+        for tab in tabs {
+            self.set_icon_theme(&tab, Some(theme));
+        }
+    }
+
     pub(crate) fn data_icon_theme(&self, url: &str) -> IconTheme {
         let key = favicons::DataIconThemes::key(url);
         if let Some(theme) = self.bridge.lock().data_icon_themes.get(key) {
             return theme;
         }
-        let theme = favicons::theme_for_data_url(url);
+        let Some(theme) = ardia_ui::primitives::favicon::cached_data_theme(url) else {
+            return IconTheme::Default;
+        };
         self.bridge.lock().data_icon_themes.remember(key, theme);
         theme
     }
@@ -75,33 +92,46 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn resting_icon_theme(&self, tab: &Tab) -> Option<IconTheme> {
+    pub(crate) fn resting_icon_theme(
+        &self,
+        tab: &Tab,
+        face: Option<&PinnedFace>,
+    ) -> Option<IconTheme> {
         if let Some(theme) = self.custom_icon_theme(tab) {
             return Some(theme);
         }
-        use ardia_ui::primitives::favicon::{Favicon, tab_favicon_of};
-        match tab_favicon_of(tab) {
+        let (favicon, icon, page, live) = match face {
+            Some(face) => (
+                face.favicon.clone(),
+                Some(face.icon.as_str()),
+                face.page.as_str(),
+                true,
+            ),
+            None => (
+                tab_favicon_of(tab),
+                tab.favicon.as_deref(),
+                tab.url.as_str(),
+                tab.live.engine_tab_id.is_some(),
+            ),
+        };
+        match favicon {
             Favicon::Symbol(_) | Favicon::Emoji(_) | Favicon::NewTab | Favicon::Template { .. } => {
                 None
             }
-            Favicon::Image(_) => tab
-                .favicon
-                .as_deref()
+            Favicon::Image(_) => icon
                 .map(str::trim)
                 .filter(|url| url.starts_with("data:"))
                 .map(|url| self.data_icon_theme(url)),
             Favicon::Remote { url, .. } => {
                 let downloaded = || self.cached_icon_theme(url.as_ref());
-                if tab.live.engine_tab_id.is_some()
-                    && let Some(theme) = downloaded()
-                {
+                if live && let Some(theme) = downloaded() {
                     return Some(theme);
                 }
-                self.page_icon_theme(&tab.profile_id, &tab.url)
+                self.page_icon_theme(&tab.profile_id, page)
                     .or_else(downloaded)
             }
             Favicon::Site(_) | Favicon::Letter(_) | Favicon::Glyph(_) => {
-                self.page_icon_theme(&tab.profile_id, &tab.url)
+                self.page_icon_theme(&tab.profile_id, page)
             }
         }
     }
@@ -203,9 +233,9 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             bridge.icons.settle(url, entry, Instant::now());
             bridge
-                .icon_urls
+                .tab_icons
                 .iter()
-                .filter(|(_, wanted)| wanted.as_str() == url)
+                .filter(|(_, icon)| icon.url.as_deref() == Some(url))
                 .map(|(tab, _)| tab.clone())
                 .collect()
         };
@@ -329,9 +359,77 @@ mod tests {
     }
 
     #[test]
+    fn a_top_app_on_a_sign_in_host_keeps_its_pinned_sites_theme() {
+        let calendar_icon = "https://calendar.google.com/favicon.ico";
+        let sign_in_icon = "https://accounts.google.com/favicon.ico";
+        let (app, tab) = coordinator_with_tab("https://calendar.google.com/");
+        app.store
+            .dispatch(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::TILE),
+            })
+            .unwrap();
+        app.bridge
+            .lock()
+            .icons
+            .settle(calendar_icon, Some(entry(colourful)), Instant::now());
+        app.bridge.lock().icons.settle(
+            sign_in_icon,
+            Some(entry(|_| [20, 20, 20, 255])),
+            Instant::now(),
+        );
+        set_favicon(&app, &tab, calendar_icon);
+        assert!(matches!(
+            app.icon_theme_for(tab.clone()),
+            Some(IconTheme::Blur { .. })
+        ));
+        app.store
+            .dispatch(Action::UpdatePage {
+                tab: tab.clone(),
+                update: ardia_state::actions::PageUpdate {
+                    url: Some("https://accounts.google.com/v3/signin/identifier".into()),
+                    ..ardia_state::actions::PageUpdate::default()
+                },
+            })
+            .unwrap();
+        set_favicon(&app, &tab, sign_in_icon);
+        assert!(
+            matches!(app.icon_theme_for(tab), Some(IconTheme::Blur { .. })),
+            "the tile draws the pinned site's icon, so its ring keeps that icon's theme"
+        );
+    }
+
+    #[gpui::test]
+    fn inline_theme_completion_only_updates_tabs_still_showing_the_icon(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (app, tab) = coordinator_with_tab("https://inline.example/");
+        let owner = Arc::clone(&app);
+        cx.update(|cx| {
+            ardia_ui::primitives::favicon::start_data_uri_decoder(cx, move |uri, theme| {
+                owner.data_icon_ready(uri, theme);
+            });
+        });
+        let first = data_url(&png(16, 16, |_, _| [212, 20, 20, 255]));
+        app.favicon_for_tab(tab.clone(), Some(first));
+        assert_eq!(app.bridge.lock().tab_icon_theme(&tab), None);
+        app.favicon_for_tab(tab.clone(), None);
+        cx.run_until_parked();
+        assert_eq!(app.bridge.lock().tab_icon_theme(&tab), None);
+        let second = data_url(&png(32, 32, |x, _| colourful(x)));
+        app.favicon_for_tab(tab.clone(), Some(second));
+        cx.run_until_parked();
+        assert!(matches!(
+            app.bridge.lock().tab_icon_theme(&tab),
+            Some(IconTheme::Blur { .. })
+        ));
+    }
+
+    #[test]
     fn a_data_url_icon_is_classified_once() {
         let (app, tab) = coordinator_with_tab("https://inline.example/");
         let icon = data_url(&png(32, 32, |x, _| colourful(x)));
+        ardia_ui::primitives::favicon::prime_data_uri(&icon);
         set_favicon(&app, &tab, &icon);
         for _ in 0..3 {
             assert!(matches!(
@@ -356,6 +454,7 @@ mod tests {
     fn a_new_icon_still_loading_drops_the_old_theme() {
         let (app, tab) = coordinator_with_tab("https://swap.example/");
         let flat = data_url(&png(16, 16, |_, _| [220, 20, 20, 255]));
+        ardia_ui::primitives::favicon::prime_data_uri(&flat);
         app.favicon_for_tab(tab.clone(), Some(flat));
         assert!(matches!(
             app.icon_theme_for(tab.clone()),
@@ -416,6 +515,7 @@ mod tests {
             "a custom emoji icon does not borrow the page icon's ring"
         );
         let custom_flat = data_url(&png(16, 16, |_, _| [220, 20, 20, 255]));
+        ardia_ui::primitives::favicon::prime_data_uri(&custom_flat);
         app.store
             .dispatch(Action::SetTabIcon {
                 tab: tab.clone(),

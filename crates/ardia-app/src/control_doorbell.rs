@@ -8,7 +8,9 @@ use ardia_ui::settings::data::SettingsQuery;
 use parking_lot::Mutex;
 
 use crate::control_approvals::StoredApproval;
-use crate::control_peer::{ControlPeer, HALF_HOUR_SECONDS, PeerToken, Policy, Verdict, plain};
+#[cfg(not(windows))]
+use crate::control_peer::Verdict;
+use crate::control_peer::{ControlPeer, HALF_HOUR_SECONDS, PeerToken, Policy, plain};
 use crate::coordinator::{AppCoordinator, ShellEffect};
 
 pub const ASK_SECONDS: f64 = 60.0;
@@ -937,6 +939,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(not(windows))]
     fn control_check(&self, gate: &ControlGate, peers: &dyn PeerSource) {
         self.prune_left(gate);
         let ended = gate
@@ -955,10 +958,6 @@ impl AppCoordinator {
             .prompts
             .answered(ask, result, now_seconds());
         self.run_prompt_steps(steps);
-    }
-
-    pub fn showing_control_ask(&self) -> Option<u64> {
-        self.control_gate().state.lock().prompts.showing()
     }
 
     fn run_prompt_steps(&self, steps: Vec<PromptStep>) {
@@ -1767,18 +1766,7 @@ mod present {
         static SHOWN: RefCell<HashMap<u64, ShownSheet>> = RefCell::new(HashMap::new());
     }
 
-    fn ns_window_of(window: &mut gpui::Window) -> Option<Retained<AnyObject>> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let handle = HasWindowHandle::window_handle(window).ok()?;
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return None;
-        };
-        let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-        unsafe {
-            let ns_window: *mut AnyObject = msg_send![view, window];
-            Retained::retain(ns_window)
-        }
-    }
+    use crate::mouse_shortcuts::ns_window_of;
 
     fn visible(window: &AnyObject) -> bool {
         unsafe {
@@ -2299,14 +2287,8 @@ mod tests {
     #[test]
     fn saving_an_approval_leaves_the_gate_free_for_main_thread_checks() {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
-        use ardia_state::BrowserStore;
-        let store = Arc::new(BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("s13"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -2347,14 +2329,8 @@ mod tests {
         data_dir: Option<std::path::PathBuf>,
     ) -> (Arc<AppCoordinator>, Arc<ControlGate>) {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
-        use ardia_state::BrowserStore;
-        let store = Arc::new(BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("s24"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -2485,14 +2461,7 @@ mod tests {
     fn coordinator_with_control(
         on: bool,
     ) -> (Arc<AppCoordinator>, Arc<ardia_engine::MockBrowserEngine>) {
-        use ardia_state::BrowserStore;
-        let store = Arc::new(BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("s2"),
         ));
         let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
@@ -2505,6 +2474,7 @@ mod tests {
         (app, engine)
     }
 
+    #[cfg(not(windows))]
     fn program_grant() -> Grant {
         Grant {
             key: Some("agent".into()),

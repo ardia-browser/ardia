@@ -203,15 +203,23 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
     ardia_engine::desktop::count_rejected_host_input_with(|| {
         counts::count("engine_host_input_rejected");
     });
+    ardia_engine::desktop::count_unsupported_ops_with(|| {
+        counts::count("engine_unsupported_ops");
+    });
     ardia_telemetry::consent::on_period_change(|| {
         crate::webkit::telemetry::set_allowed(crate::counted::current_period().is_some());
         share_native_consent();
         ardia_profile::notify_consent_change();
     });
     warm_off_main();
-    let mut launch_props = launch_props(recorded_engine_match().as_deref());
     #[cfg(unix)]
-    launch_props.extend(crate::native_messaging::launch_props());
+    let launch_props = {
+        let mut props = launch_props(recorded_engine_match().as_deref());
+        props.extend(crate::native_messaging::launch_props());
+        props
+    };
+    #[cfg(not(unix))]
+    let launch_props = launch_props(recorded_engine_match().as_deref());
     ardia_telemetry::start_probing_launch(
         Config {
             data_dir: data_dir.to_path_buf(),
@@ -384,10 +392,6 @@ pub fn replace_install_id(dir: &Path) -> Option<String> {
         .map(|client| ardia_telemetry::reset_anonymous_id(&client))
 }
 
-pub fn note_plugin_state_events(sent: usize) {
-    counts::add("plugin_state_events", sent as u64);
-}
-
 pub fn session_ending_captures() {
     crate::telemetry_snapshot::session_ending();
     crate::telemetry_events::session_ending();
@@ -472,33 +476,9 @@ fn note_update(seen: &mut Seen, state: &BrowserState) {
 pub(crate) mod test_client {
     use std::sync::Arc;
 
-    use parking_lot::{Mutex, MutexGuard};
     use serde_json::{Map, json};
 
-    static SERIAL: Mutex<()> = Mutex::new(());
-
-    thread_local! {
-        static COUNTING_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-
-    pub(crate) fn quiet_unless_counting() -> Option<ardia_telemetry::counts::CountingNothing> {
-        (!COUNTING_HERE.with(std::cell::Cell::get)).then(ardia_telemetry::counts::counting_nothing)
-    }
-
-    pub(crate) struct Started {
-        pub client: Arc<ardia_telemetry::Client>,
-        _dir: tempfile::TempDir,
-        _serial: MutexGuard<'static, ()>,
-        _scope: Option<ardia_telemetry::scope::Entered>,
-    }
-
-    impl Drop for Started {
-        fn drop(&mut self) {
-            ardia_telemetry::client::stop();
-            COUNTING_HERE.with(|here| here.set(false));
-        }
-    }
-
+    pub(crate) use ardia_telemetry::test_client::*;
     #[test]
     fn launches_say_which_engine_the_app_was_built_against_only_by_the_known_names() {
         for known in ["exact", "nearest", "local", "unknown"] {
@@ -566,15 +546,8 @@ pub(crate) mod test_client {
             "watchEndedNotice".to_owned(),
             json!("FB-7"),
         )]));
-        let store = ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
-            ardia_state::ids::IdGen::with_launch("watch-notice"),
-        );
+        let store =
+            crate::test_fixtures::fresh_store(ardia_state::ids::IdGen::with_launch("watch-notice"));
         assert!(!super::show_watch_notice(&store));
         assert_eq!(
             started.client.saved_text("watchEndedNotice").as_deref(),
@@ -606,13 +579,7 @@ pub(crate) mod test_client {
     #[test]
     fn a_watch_that_ends_while_a_window_is_focused_shows_its_notice_and_clears_the_settings_row() {
         let started = start(false);
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("watch-focused"),
         ));
         let engine: Arc<dyn ardia_engine::BrowserEngine> =
@@ -716,51 +683,6 @@ pub(crate) mod test_client {
                 clean.get("activity").and_then(serde_json::Value::as_str),
                 Some(expected.as_str())
             );
-        }
-    }
-
-    pub(crate) fn serial() -> MutexGuard<'static, ()> {
-        SERIAL.lock()
-    }
-
-    pub(crate) fn start_isolated(sharing: bool) -> Started {
-        start(sharing)
-    }
-
-    pub(crate) fn start(sharing: bool) -> Started {
-        let scope = ardia_telemetry::scope::isolated();
-        let mut started = start_shared(sharing);
-        started._scope = Some(scope);
-        started
-    }
-
-    pub(crate) fn start_shared(sharing: bool) -> Started {
-        let serial = serial();
-        COUNTING_HERE.with(|here| here.set(true));
-        ardia_telemetry::counts::drop_counts();
-        let dir = tempfile::tempdir().expect("dir");
-        std::fs::write(
-            dir.path().join("telemetry.json"),
-            json!({"version": 2, "sharing": sharing, "installId": "11111111-2222-4333-8444-555555555555", "decidedAt": 1, "askDoneAt": 1, "epoch": "app-test-period"}).to_string(),
-        )
-        .expect("doc");
-        let (client, _) = ardia_telemetry::client::start(ardia_telemetry::Config {
-            data_dir: dir.path().to_path_buf(),
-            info: ardia_telemetry::AppInfo {
-                isolated: true,
-                ..ardia_telemetry::AppInfo::default()
-            },
-            url: None,
-            poster: None,
-            continuing: true,
-            launch_props: Map::new(),
-        });
-        let _ = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
-        Started {
-            client,
-            _dir: dir,
-            _serial: serial,
-            _scope: None,
         }
     }
 }

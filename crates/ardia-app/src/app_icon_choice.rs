@@ -2,6 +2,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::app_icon_theme::{
+    active_theme_bits, active_theme_preview_png, downscale_png, shrink_premultiplied,
+};
+
 pub const DEFAULTS_KEY: &str = "ACAppIcon";
 
 pub const PREVIEW_PIXELS: isize = 112;
@@ -116,83 +120,83 @@ pub const VARIANTS: [Variant; 14] = [
     },
 ];
 
-pub fn known(id: &str) -> bool {
-    VARIANTS.iter().any(|variant| variant.id == id)
-}
-
 pub fn checked(saved: Option<&str>) -> &'static str {
     saved
         .and_then(|id| VARIANTS.iter().find(|variant| variant.id == id))
         .map_or("default", |variant| variant.id)
 }
 
-fn previews() -> &'static Mutex<HashMap<&'static str, Arc<gpui::Image>>> {
-    static PREVIEWS: OnceLock<Mutex<HashMap<&'static str, Arc<gpui::Image>>>> = OnceLock::new();
+type PreviewKey = (&'static str, u64);
+
+fn previews() -> &'static Mutex<HashMap<PreviewKey, Arc<gpui::Image>>> {
+    static PREVIEWS: OnceLock<Mutex<HashMap<PreviewKey, Arc<gpui::Image>>>> = OnceLock::new();
     PREVIEWS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub fn shrink_premultiplied(image: &image::RgbaImage, pixels: u32) -> image::RgbaImage {
-    if image.width() == pixels && image.height() == pixels {
-        return image.clone();
+pub(crate) fn clear_default_preview() {
+    if let Ok(mut cache) = previews().lock() {
+        cache.retain(|(id, _), _| *id != "default");
     }
-    let mut premultiplied = image.clone();
-    for pixel in premultiplied.pixels_mut() {
-        let alpha = u32::from(pixel[3]);
-        for channel in &mut pixel.0[..3] {
-            *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
-        }
-    }
-    let mut shrunk = image::imageops::resize(
-        &premultiplied,
-        pixels,
-        pixels,
-        image::imageops::FilterType::Triangle,
-    );
-    for pixel in shrunk.pixels_mut() {
-        let alpha = u32::from(pixel[3]);
-        if alpha == 0 {
-            pixel.0 = [0; 4];
-            continue;
-        }
-        for channel in &mut pixel.0[..3] {
-            *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
-        }
-    }
-    shrunk
 }
 
-fn downscale_png(bytes: &[u8], pixels: u32) -> Option<Vec<u8>> {
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    use image::{ColorType, ImageEncoder};
+pub(crate) fn platform_icon_theme() -> Option<String> {
+    platform::icon_theme()
+}
 
-    let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
-    let resized = shrink_premultiplied(&decoded.to_rgba8(), pixels);
-    let mut out = Vec::new();
-    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Adaptive)
-        .write_image(resized.as_raw(), pixels, pixels, ColorType::Rgba8.into())
+pub(crate) fn platform_bundle_icon_name() -> Option<String> {
+    platform::bundle_icon_name()
+}
+
+pub(crate) fn show_default() {
+    if shown() == "default" {
+        platform::show("default");
+    }
+}
+
+pub const TASKBAR_ICON_SIDES: [u32; 7] = [16, 20, 24, 32, 48, 64, 256];
+
+pub fn taskbar_ico(id: &str) -> Option<Vec<u8>> {
+    use image::codecs::ico::{IcoEncoder, IcoFrame};
+
+    let artwork = VARIANTS.iter().find(|variant| variant.id == id)?.artwork?;
+    let source = image::load_from_memory_with_format(artwork, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    let frames = TASKBAR_ICON_SIDES
+        .iter()
+        .map(|side| {
+            let frame = shrink_premultiplied(&source, *side);
+            IcoFrame::as_png(frame.as_raw(), *side, *side, image::ColorType::Rgba8.into())
+        })
+        .collect::<Result<Vec<_>, _>>()
         .ok()?;
+    let mut out = Vec::new();
+    IcoEncoder::new(&mut out).encode_images(&frames).ok()?;
     Some(out)
 }
 
 pub fn preview(id: &str) -> Option<Arc<gpui::Image>> {
     let variant = VARIANTS.iter().find(|variant| variant.id == id)?;
+    let key = (
+        variant.id,
+        variant.artwork.map_or_else(active_theme_bits, |_| 0),
+    );
     if let Ok(cache) = previews().lock()
-        && let Some(found) = cache.get(variant.id)
+        && let Some(found) = cache.get(&key)
     {
         return Some(Arc::clone(found));
     }
     let side = PREVIEW_PIXELS as u32;
     let bytes = match variant.artwork {
         Some(bytes) => downscale_png(bytes, side).unwrap_or_else(|| bytes.to_vec()),
-        None => platform::bundle_icon_png()
+        None => active_theme_preview_png(side)
+            .or_else(platform::bundle_icon_png)
             .or_else(|| downscale_png(DEFAULT_ARTWORK, side))
             .unwrap_or_else(|| DEFAULT_ARTWORK.to_vec()),
     };
     let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
     if let Ok(mut cache) = previews().lock() {
-        let entry = cache
-            .entry(variant.id)
-            .or_insert_with(|| Arc::clone(&image));
+        let entry = cache.entry(key).or_insert_with(|| Arc::clone(&image));
         return Some(Arc::clone(entry));
     }
     Some(image)
@@ -349,6 +353,7 @@ pub fn restore() {
 
 pub fn restyle() {
     ardia_telemetry::counts::count("app_icon_restyles");
+    clear_default_preview();
     platform::apply(shown(), None);
 }
 
@@ -415,6 +420,7 @@ mod platform {
         BundleIconWriter, BundleIdentity, IconDisk, IconIdentity, IconProbe, Pick, Planned,
         Registration, Turn, WRITTEN_KEY,
     };
+    use crate::dock_default::{DefaultDock, LaunchIcon};
 
     fn defaults() -> Option<Retained<AnyObject>> {
         unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
@@ -477,14 +483,20 @@ mod platform {
         (path.extension().is_some_and(|ext| ext == "app")).then_some(path)
     }
 
+    const DOCK_ICON_PIXELS: u32 = 512;
+
+    fn image_from_png(bytes: &[u8]) -> Option<Retained<AnyObject>> {
+        let data = NSData::with_bytes(bytes);
+        let alloc: objc2::rc::Allocated<AnyObject> = unsafe { msg_send![class!(NSImage), alloc] };
+        unsafe { msg_send![alloc, initWithData: &*data] }
+    }
+
     fn image_of(id: &str) -> Option<Retained<AnyObject>> {
         let bytes = VARIANTS
             .iter()
             .find(|variant| variant.id == id)
             .and_then(|variant| variant.artwork)?;
-        let data = NSData::with_bytes(bytes);
-        let alloc: objc2::rc::Allocated<AnyObject> = unsafe { msg_send![class!(NSImage), alloc] };
-        unsafe { msg_send![alloc, initWithData: &*data] }
+        image_from_png(bytes)
     }
 
     fn resource_icon() -> Option<Retained<AnyObject>> {
@@ -547,6 +559,9 @@ mod platform {
     }
 
     fn set_app_icon(image: Option<&AnyObject>) {
+        if objc2::MainThreadMarker::new().is_none() {
+            return;
+        }
         let Some(app) = app() else {
             return;
         };
@@ -851,7 +866,7 @@ mod platform {
         })
     }
 
-    static LAUNCHED_WITH_CUSTOM_ICON: AtomicBool = AtomicBool::new(false);
+    static LAUNCH_ICON: LaunchIcon = LaunchIcon::before_launch();
 
     pub const ICON_THEME_KEY: &str = "AppleIconAppearanceTheme";
 
@@ -984,22 +999,29 @@ mod platform {
 
     pub fn note_launch() {
         if let Some(path) = bundle_path() {
-            LAUNCHED_WITH_CUSTOM_ICON.store(
-                crate::bundle_icon::launched_with_custom_icon(&path),
-                Ordering::Relaxed,
-            );
+            let written = stored_pairs(WRITTEN_KEY);
+            LAUNCH_ICON.note(DefaultDock::of_bundle(&path, &written, icns_decodes));
         }
     }
 
     pub fn show(id: &str) {
-        if id == "default" {
-            let restored = LAUNCHED_WITH_CUSTOM_ICON
-                .load(Ordering::Relaxed)
-                .then(resource_icon)
-                .flatten();
-            set_app_icon(restored.as_deref());
-        } else {
-            set_app_icon(image_of(id).as_deref());
+        LAUNCH_ICON.note_shown(id);
+        match (id, LAUNCH_ICON.for_default()) {
+            ("default", DefaultDock::LeaveUsersIcon) => {}
+            ("default", default_dock) => {
+                if let Some(bytes) = crate::app_icon_theme::theme_override_png(DOCK_ICON_PIXELS)
+                    && let Some(image) = image_from_png(&bytes)
+                {
+                    set_app_icon(Some(&image));
+                    return;
+                }
+                match default_dock {
+                    DefaultDock::LeaveUsersIcon => {}
+                    DefaultDock::Reset => set_app_icon(None),
+                    DefaultDock::BundleArtwork => set_app_icon(resource_icon().as_deref()),
+                }
+            }
+            _ => set_app_icon(image_of(id).as_deref()),
         }
     }
 
@@ -1160,7 +1182,15 @@ mod platform {
     }
 
     static STORE: PerScope<Store> = PerScope::new();
-    type Prepared = HashMap<&'static str, Option<Arc<image::RgbaImage>>>;
+
+    #[derive(Clone, Debug)]
+    pub struct PreparedIcon {
+        pub image: Arc<image::RgbaImage>,
+        pub taskbar: Option<PathBuf>,
+        pub taskbar_failed: bool,
+    }
+
+    type Prepared = HashMap<&'static str, Option<PreparedIcon>>;
 
     static PREPARED: Mutex<Option<Prepared>> = Mutex::new(None);
 
@@ -1321,11 +1351,26 @@ mod platform {
         )))
     }
 
+    pub fn taskbar_icon_file(id: &str) -> String {
+        format!("app-icon-{id}.ico")
+    }
+
+    pub fn write_taskbar_icon(dir: &DataDir, id: &str) -> Option<PathBuf> {
+        let bytes = super::taskbar_ico(id)?;
+        let name = taskbar_icon_file(id);
+        dir.write_atomic(&name, &bytes)
+            .inspect_err(|problem| {
+                log::warn!("[app-icon] couldn't save the {id} taskbar icon: {problem}");
+            })
+            .ok()?;
+        dir.path(&name).ok()
+    }
+
     #[derive(Debug)]
     pub enum Step {
         Nothing,
         Prepare(&'static str),
-        Apply(Option<Arc<image::RgbaImage>>),
+        Apply(Option<PreparedIcon>),
     }
 
     pub fn next_step(shown: &'static str) -> Step {
@@ -1339,7 +1384,12 @@ mod platform {
         };
         let mut prepared = held(&PREPARED);
         match prepared.get_or_insert_with(HashMap::new).get(id) {
-            Some(Some(icon)) => Step::Apply(Some(Arc::clone(icon))),
+            Some(Some(icon)) if icon.taskbar_failed => {
+                let icon = icon.clone();
+                prepared.get_or_insert_with(HashMap::new).remove(id);
+                Step::Apply(Some(icon))
+            }
+            Some(Some(icon)) => Step::Apply(Some(icon.clone())),
             Some(None) => Step::Nothing,
             None => Step::Prepare(id),
         }
@@ -1355,16 +1405,28 @@ mod platform {
             prepared.insert(id, None);
         }
         let scope = ControlScope::current();
+        let taskbar_dir = STORE
+            .with(|store| store.dir.clone())
+            .filter(|_| cfg!(target_os = "windows"));
         let started = crate::counted::thread_under(
             "ardia-app-icon-prepare",
             crate::counted::token(),
             move || {
-                let icon = window_icon(id);
+                let icon = window_icon(id).map(|image| {
+                    let taskbar = taskbar_dir
+                        .as_ref()
+                        .and_then(|dir| write_taskbar_icon(dir, id));
+                    PreparedIcon {
+                        image,
+                        taskbar_failed: taskbar_dir.is_some() && taskbar.is_none(),
+                        taskbar,
+                    }
+                });
                 {
                     let mut prepared = held(&PREPARED);
                     let prepared = prepared.get_or_insert_with(HashMap::new);
                     match &icon {
-                        Some(icon) => prepared.insert(id, Some(Arc::clone(icon))),
+                        Some(icon) => prepared.insert(id, Some(icon.clone())),
                         None => prepared.remove(id),
                     };
                 }
@@ -1395,12 +1457,27 @@ mod platform {
             Step::Nothing => {}
             Step::Prepare(id) => prepare(id, again),
             Step::Apply(icon) => {
-                if record(shown, cx.set_window_icon(icon)) {
+                show_on_taskbar(icon.as_ref().and_then(|icon| icon.taskbar.clone()));
+                if record(shown, cx.set_window_icon(icon.map(|icon| icon.image))) {
                     ardia_telemetry::counts::count("app_icon_window_icon_refusals");
                     cx.refresh_windows();
                 }
             }
         }
+    }
+
+    fn show_on_taskbar(file: Option<PathBuf>) {
+        #[cfg(target_os = "windows")]
+        gpui_platform::windows_use_taskbar_icon_file(file);
+        #[cfg(not(target_os = "windows"))]
+        drop(file);
+    }
+
+    #[cfg(test)]
+    pub fn hold_prepared(id: &'static str, icon: PreparedIcon) {
+        held(&PREPARED)
+            .get_or_insert_with(HashMap::new)
+            .insert(id, Some(icon));
     }
 
     pub fn note() -> Option<&'static str> {
@@ -1592,7 +1669,8 @@ mod tests {
     fn the_window_icon_is_prepared_off_the_ui_thread_and_skipped_once_the_desktop_refuses_it() {
         use platform::Step;
         let _scope = crate::control_scope::ControlScope::isolated();
-        launch_in(tempfile::tempdir().unwrap().path());
+        let data = tempfile::tempdir().unwrap();
+        launch_in(data.path());
         assert!(matches!(platform::next_step(shown()), Step::Nothing));
         assert_eq!(note(), None);
 
@@ -1610,7 +1688,14 @@ mod tests {
         wait.recv_timeout(std::time::Duration::from_secs(10))
             .unwrap();
         match platform::next_step(shown()) {
-            Step::Apply(Some(icon)) => assert_eq!((icon.width(), icon.height()), (128, 128)),
+            Step::Apply(Some(icon)) => {
+                assert_eq!((icon.image.width(), icon.image.height()), (128, 128));
+                assert_eq!(
+                    icon.taskbar,
+                    cfg!(target_os = "windows")
+                        .then(|| data.path().join(platform::taskbar_icon_file("noir-flat")))
+                );
+            }
             other => panic!("the prepared icon applies, not {other:?}"),
         }
         assert!(!platform::record(shown(), Some(true)));
@@ -1626,6 +1711,95 @@ mod tests {
         );
         set("mono-flat", true);
         assert!(matches!(platform::next_step(shown()), Step::Nothing));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_taskbar_icon_that_failed_to_save_is_written_again_the_next_time_it_is_picked() {
+        use platform::{PreparedIcon, Step};
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        launch_in(data.path());
+        let image = Arc::new(image::RgbaImage::new(4, 4));
+        set("daylight", true);
+        platform::hold_prepared(
+            "daylight",
+            PreparedIcon {
+                image: Arc::clone(&image),
+                taskbar: None,
+                taskbar_failed: true,
+            },
+        );
+        match platform::next_step(shown()) {
+            Step::Apply(Some(icon)) => assert!(icon.taskbar.is_none()),
+            other => panic!("the window icon still applies at once, not {other:?}"),
+        }
+        assert!(!platform::record(shown(), Some(true)));
+        assert!(matches!(platform::next_step(shown()), Step::Nothing));
+
+        set("default", true);
+        assert!(matches!(platform::next_step(shown()), Step::Apply(None)));
+        assert!(!platform::record(shown(), Some(true)));
+        set("daylight", true);
+        assert!(
+            matches!(platform::next_step(shown()), Step::Prepare("daylight")),
+            "picking it again retries the taskbar file"
+        );
+
+        platform::hold_prepared(
+            "midnight-flat",
+            PreparedIcon {
+                image,
+                taskbar: None,
+                taskbar_failed: false,
+            },
+        );
+        set("midnight-flat", true);
+        assert!(matches!(platform::next_step(shown()), Step::Apply(Some(_))));
+        set("default", true);
+        assert!(!platform::record(shown(), Some(true)));
+        set("midnight-flat", true);
+        assert!(
+            matches!(platform::next_step(shown()), Step::Apply(Some(_))),
+            "a complete icon stays prepared"
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_picked_icon_is_saved_as_a_taskbar_icon_file_beside_the_choice() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = ardia_state::persistence::DataDir::new(data.path());
+        let file = platform::write_taskbar_icon(&dir, "ocean").unwrap();
+        assert_eq!(file, data.path().join("app-icon-ocean.ico"));
+        let bytes = std::fs::read(&file).unwrap();
+        assert_eq!(&bytes[..4], &[0, 0, 1, 0]);
+        assert!(platform::write_taskbar_icon(&dir, "default").is_none());
+        assert!(!data.path().join("app-icon-default.ico").exists());
+    }
+
+    #[test]
+    fn every_picked_icon_has_a_taskbar_icon_with_every_windows_size() {
+        assert!(taskbar_ico("default").is_none());
+        assert!(taskbar_ico("not-an-icon").is_none());
+        for variant in VARIANTS.iter().filter(|variant| variant.artwork.is_some()) {
+            let ico = taskbar_ico(variant.id).unwrap();
+            assert_eq!(&ico[..4], &[0, 0, 1, 0], "{}", variant.id);
+            let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+            assert_eq!(count, TASKBAR_ICON_SIDES.len(), "{}", variant.id);
+            let sides: Vec<u32> = (0..count)
+                .map(|entry| match ico[6 + entry * 16] {
+                    0 => 256,
+                    side => u32::from(side),
+                })
+                .collect();
+            assert_eq!(sides, TASKBAR_ICON_SIDES.to_vec(), "{}", variant.id);
+            let largest = image::load_from_memory_with_format(&ico, image::ImageFormat::Ico)
+                .unwrap()
+                .to_rgba8();
+            assert_eq!((largest.width(), largest.height()), (256, 256));
+            assert!(largest.pixels().any(|pixel| pixel[3] == 255));
+        }
     }
 
     #[test]
@@ -1904,6 +2078,57 @@ mod tests {
         assert_eq!(writer.state_now("default"), "default");
         assert!(!has_custom_icon_flag(&bundle));
         assert_eq!(platform::probe(&bundle), IconProbe::None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_launch_on_default_leaves_the_users_finder_icon_and_takes_back_only_ardias() {
+        use crate::bundle_icon::{pick_key, set_custom_icon_flag};
+        use crate::dock_default::DefaultDock;
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Customised.app");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let pid = std::process::id();
+        let users_key = format!("ACAppIconWritten.TestCustomisedUsers.{pid}");
+        let ours_key = format!("ACAppIconWritten.TestCustomisedOurs.{pid}");
+        let keys = [users_key.clone(), ours_key.clone(), pick_key(&bundle)];
+        forget_defaults(&keys);
+        let ours = platform::test_disk(bundle.clone(), ours_key.clone());
+        let before = DefaultDock::of_bundle(&bundle, &ours.written(), platform::icns_decodes);
+
+        platform::test_writer(bundle.clone(), users_key)
+            .sync("noir", Some("noir"))
+            .expect("sync starts")
+            .join()
+            .unwrap();
+        let users = DefaultDock::of_bundle(&bundle, &ours.written(), platform::icns_decodes);
+
+        platform::test_writer(bundle.clone(), ours_key)
+            .sync("plum", Some("plum"))
+            .expect("sync starts")
+            .join()
+            .unwrap();
+        let ardias = DefaultDock::of_bundle(&bundle, &ours.written(), platform::icns_decodes);
+
+        let flagged = dir.path().join("Flagged.app");
+        std::fs::create_dir_all(&flagged).unwrap();
+        set_custom_icon_flag(&flagged);
+        let bare_flag = DefaultDock::of_bundle(&flagged, &ours.written(), platform::icns_decodes);
+
+        let broken = dir.path().join("BrokenIcns.app");
+        std::fs::create_dir_all(&broken).unwrap();
+        let icon = crate::bundle_icon::custom_icon_path(&broken);
+        std::fs::write(&icon, []).unwrap();
+        let mut fork = icon.into_os_string();
+        fork.push("/..namedfork/rsrc");
+        std::fs::write(fork, b"....icnsBAD.....icns").unwrap();
+        let broken_icns = DefaultDock::of_bundle(&broken, &[], platform::icns_decodes);
+        forget_defaults(&keys);
+        assert_eq!(before, DefaultDock::Reset);
+        assert_eq!(users, DefaultDock::LeaveUsersIcon);
+        assert_eq!(ardias, DefaultDock::BundleArtwork);
+        assert_eq!(bare_flag, DefaultDock::BundleArtwork);
+        assert_eq!(broken_icns, DefaultDock::BundleArtwork);
     }
 
     #[cfg(target_os = "macos")]

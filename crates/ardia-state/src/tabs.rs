@@ -85,6 +85,7 @@ pub struct TabLive {
     pub fullscreen: bool,
     pub navigation: Option<String>,
     pub discarded: bool,
+    pub opened_by_page: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -255,6 +256,14 @@ fn url_label(url: &str) -> String {
 }
 
 impl Tab {
+    pub fn awaits_page_address(&self) -> bool {
+        self.url.is_empty() && self.live.opened_by_page
+    }
+
+    pub fn shows_new_tab(&self) -> bool {
+        is_new_tab_url(&self.url) && !self.awaits_page_address()
+    }
+
     pub fn differs_only_in_page_details(&self, other: &Tab) -> bool {
         let Tab {
             id,
@@ -595,45 +604,16 @@ impl TabSnapshot {
     }
 }
 
+pub use ardia_omnibox::new_tab::{NEW_TAB_ADDRESS, app_new_tab_address, is_new_tab_address};
+
 pub const BLANK_ADDRESS: &str = "about:blank";
-pub const NEW_TAB_ADDRESS: &str = "ardia://newtab";
 
 pub fn is_blank_address(url: &str) -> bool {
     url.is_empty() || url == BLANK_ADDRESS
 }
 
-const NEW_TAB_SCHEMES: [&str; 3] = ["ardia://", "chrome://", "chrome-native://"];
-const NEW_TAB_HOST: &str = "newtab";
-
-pub fn is_new_tab_address(url: &str) -> bool {
-    let url = url.trim();
-    NEW_TAB_SCHEMES.iter().any(|scheme| {
-        let Some(rest) = url
-            .get(..scheme.len())
-            .filter(|given| given.eq_ignore_ascii_case(scheme))
-            .and_then(|_| url.get(scheme.len()..))
-        else {
-            return false;
-        };
-        rest.get(..NEW_TAB_HOST.len())
-            .is_some_and(|host| host.eq_ignore_ascii_case(NEW_TAB_HOST))
-            && matches!(
-                rest[NEW_TAB_HOST.len()..].chars().next(),
-                None | Some('/' | '?' | '#')
-            )
-    })
-}
-
 pub fn is_new_tab_url(url: &str) -> bool {
     url.is_empty() || is_new_tab_address(url)
-}
-
-pub fn app_new_tab_address(url: String) -> String {
-    if is_new_tab_address(&url) {
-        NEW_TAB_ADDRESS.to_owned()
-    } else {
-        url
-    }
 }
 
 fn url_from_disk<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -688,6 +668,29 @@ mod tests {
         assert!(is_blank_address(""));
         assert!(is_blank_address("about:blank"));
         assert!(!is_blank_address("https://example.com/"));
+    }
+
+    #[test]
+    fn a_blank_tab_a_page_opened_waits_for_its_address_instead_of_showing_new_tab() {
+        let blank = |by_page: bool, url: &str| {
+            let mut tab = Tab::new(
+                TabId::new("t"),
+                WindowId::new("w"),
+                ProfileId::default_profile(),
+                url,
+                0,
+            );
+            tab.live.opened_by_page = by_page;
+            tab
+        };
+        assert!(blank(false, "").shows_new_tab());
+        assert!(blank(false, "ardia://newtab").shows_new_tab());
+        assert!(!blank(false, "").awaits_page_address());
+        assert!(blank(true, "").awaits_page_address());
+        assert!(!blank(true, "").shows_new_tab());
+        assert!(!blank(true, "https://script.google.com/").awaits_page_address());
+        assert!(!blank(true, "https://script.google.com/").shows_new_tab());
+        assert!(blank(true, "ardia://newtab").shows_new_tab());
     }
 
     #[test]

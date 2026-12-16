@@ -14,6 +14,7 @@ use gpui::{Hsla, SharedString};
 use crate::keybindings::hint;
 use crate::msg::{Msg, RenameTarget};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, sections};
+pub use crate::popovers::menu_symbols::with_symbols;
 use crate::popovers::tab_menu_extras::{
     TabExtras, container_entries, new_tab_container_entries, pip_entries, unread_entries,
 };
@@ -29,7 +30,7 @@ fn hint_when(on: bool, state: &BrowserState, id: &str) -> Option<String> {
     if on { hint(state, id) } else { None }
 }
 
-fn plural(n: usize, word: &str) -> String {
+pub(crate) fn plural(n: usize, word: &str) -> String {
     if n == 1 {
         format!("1 {word}")
     } else {
@@ -39,9 +40,9 @@ fn plural(n: usize, word: &str) -> String {
 
 pub fn copied_link_message(url: &str) -> &'static str {
     if clean_url(url) != url {
-        "Copied a clean link without trackers"
+        crate::i18n::t("Copied a clean link without trackers")
     } else {
-        "Copied Current URL"
+        crate::i18n::t("Copied Current URL")
     }
 }
 
@@ -449,37 +450,6 @@ pub const SIDEBAR_SYMBOLS: &[(&str, &str)] = &[
     ("closeAll", "xmark"),
 ];
 
-fn symbol_for(key: &str, table: &[(&str, &'static str)]) -> Option<&'static str> {
-    table.iter().find(|(k, _)| *k == key).map(|(_, s)| *s)
-}
-
-fn item_with_symbol(mut item: MenuItem, table: &[(&str, &'static str)]) -> MenuItem {
-    if let Some(symbol) = symbol_for(&item.key, table) {
-        item.symbol = Some(SharedString::new_static(symbol));
-    }
-    item.alternate = item
-        .alternate
-        .map(|alternate| Box::new(item_with_symbol(*alternate, table)));
-    item
-}
-
-pub fn with_symbols(entries: Vec<MenuEntry>, table: &[(&str, &'static str)]) -> Vec<MenuEntry> {
-    entries
-        .into_iter()
-        .map(|entry| match entry {
-            MenuEntry::Item(item) => MenuEntry::Item(item_with_symbol(item, table)),
-            MenuEntry::Submenu(mut sub) => {
-                if let Some(symbol) = symbol_for(&sub.key, table) {
-                    sub.symbol = Some(SharedString::new_static(symbol));
-                }
-                sub.children = with_symbols(sub.children, table);
-                MenuEntry::Submenu(sub)
-            }
-            other => other,
-        })
-        .collect()
-}
-
 pub const SEND_TAB: &str = "syncSendTab:";
 pub const OPEN_SYNCED_TAB: &str = "syncOpenTab:";
 
@@ -729,13 +699,15 @@ fn mute_items(state: &BrowserState, tab: &Tab) -> Vec<MenuEntry> {
     let item = MenuItem::new("mute", ardia_state::mute::mute_title(mute))
         .icon(mute_icon)
         .msg(Msg::Stores(ardia_state::mute::toggle_mute(state, tab)));
-    if mute == Some(ardia_state::mute::MuteState::Site) {
+    if mute == Some(ardia_state::mute::MuteState::Site)
+        || ardia_state::omnibox::url::host_of(&tab.url).is_empty()
+    {
         return vec![item.entry()];
     }
     let site = MenuItem::new("muteSite", ardia_state::mute::site_mute_title(mute))
         .icon(Icon::SpeakerSlash)
         .msg(Msg::Stores(ardia_state::mute::toggle_site_mute(state, tab)));
-    vec![item.alternate(site).entry()]
+    vec![item.entry(), site.entry()]
 }
 
 fn grouping_items(
@@ -777,11 +749,7 @@ fn grouping_items(
             None => MenuItem::new("newGroup", "New Group")
                 .icon(Icon::Folder)
                 .shortcut(hint_when(f.active, state, "newGroupWithTabs"))
-                .msg(store(Action::GroupTabs {
-                    tabs: vec![tab.id.clone()],
-                    name: "New Group".into(),
-                    pinned: true,
-                }))
+                .msg(Msg::NewGroupWithTabs(vec![tab.id.clone()]))
                 .entry(),
         });
     }
@@ -1301,19 +1269,7 @@ pub fn multi_tab_menu(
                     .icon(Icon::Folder)
                     .enabled(!all_tiles)
                     .shortcut(hint_when(!all_tiles, state, "newGroupWithTabs")),
-                vec![store(Action::GroupTabs {
-                    tabs: ids
-                        .iter()
-                        .filter(|id| {
-                            state
-                                .tab(id.as_str())
-                                .is_some_and(|t| !t.pin.as_ref().is_some_and(TabPin::is_tile))
-                        })
-                        .cloned()
-                        .collect(),
-                    name: "New Group".into(),
-                    pinned: true,
-                })],
+                vec![Msg::NewGroupWithTabs(ids.clone())],
             ),
             move_to,
         ],
@@ -1370,7 +1326,7 @@ const GROUP_COLOR_ORDER: [GroupColor; 9] = [
     GroupColor::Orange,
 ];
 
-fn color_name(color: GroupColor) -> &'static str {
+pub(crate) fn color_name(color: GroupColor) -> &'static str {
     match color {
         GroupColor::Grey => "Grey",
         GroupColor::Blue => "Blue",
@@ -1506,7 +1462,7 @@ pub fn shared_folder_items(group: &GroupId, shared: &SharedFolderMenu) -> Vec<Me
                     .entry(),
                 MenuEntry::Separator,
                 share,
-                MenuItem::new("revealFolder", "Show in Finder")
+                MenuItem::new("revealFolder", crate::platform_copy::SHOW_IN_FILE_MANAGER)
                     .icon(Icon::Folder)
                     .msg(shared_command("reveal", group))
                     .entry(),
@@ -1778,10 +1734,7 @@ pub fn profile_switch_items(
 }
 
 fn settings(patch: SettingsPatch) -> Msg {
-    store(Action::UpdateSettings {
-        patch,
-        from_sync: false,
-    })
+    store(crate::settings::panes::update_settings(patch))
 }
 
 pub fn bookmarks_bar_shown(state: &BrowserState, window: &BrowserWindow) -> bool {

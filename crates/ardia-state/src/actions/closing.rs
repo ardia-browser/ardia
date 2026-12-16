@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(test)]
+mod successor_tests;
+
 pub const CLOSE_ACTIVATED_TAB_ABOVE: &str = "close_activated_tab_above";
 pub const CLOSE_TAB_ABOVE_FALLBACKS: &str = "close_tab_above_fallbacks";
 pub const CLOSE_ACTIVATED_TAB_BELOW: &str = "close_activated_tab_below";
@@ -68,49 +71,41 @@ impl Tx<'_> {
     fn nearest_in_own_group(
         &self,
         closed: &TabId,
-        above: &[&TabId],
-        below: &[&TabId],
+        first: &[&TabId],
+        second: &[&TabId],
     ) -> Option<TabId> {
-        let (first, second) = match self.s.settings.after_closing_tab {
-            AfterClosingTab::TabAbove => (above, below),
-            AfterClosingTab::TabBelow => (below, above),
-            AfterClosingTab::PreviouslyActive => return None,
-        };
         let groups = &self.s.groups;
-        let index = crate::groups::group_index(groups);
-        let parent_of = |id: &crate::GroupId| groups.get(id).and_then(|g| g.parent_id.clone());
-        let mut group = index.innermost.get(closed).cloned();
-        let mut hops = 0;
-        while let Some(current) = group {
-            let inside = |tab: &&&TabId| {
-                let mut at = index.innermost.get(**tab).cloned();
-                let mut steps = 0;
-                while let Some(id) = at {
-                    if id == current {
-                        return !self.hidden_in_collapsed_group(tab);
-                    }
-                    steps += 1;
-                    if steps > groups.len() {
-                        return false;
-                    }
-                    at = parent_of(&id);
-                }
-                false
-            };
-            if let Some(tab) = first
-                .iter()
-                .find(inside)
-                .or_else(|| second.iter().find(inside))
-            {
-                return Some((**tab).clone());
+        let index = crate::groups::group_index_arc(groups);
+        let mut ancestors = HashMap::new();
+        let mut at = Some(&self.s.sidebar_group_of(closed.as_str())?.id);
+        while let Some(id) = at {
+            let rank = ancestors.len();
+            if ancestors.contains_key(id) {
+                break;
             }
-            hops += 1;
-            if hops > groups.len() {
-                return None;
-            }
-            group = parent_of(&current);
+            ancestors.insert(id, rank);
+            at = groups.get(id).and_then(|g| g.parent_id.as_ref());
         }
-        None
+        let mut best = None;
+        let mut distance = ancestors.len();
+        for &tab in first.iter().chain(second) {
+            let mut at = index.innermost.get(tab);
+            for _ in 0..=groups.len() {
+                let Some(id) = at else { break };
+                if let Some(&rank) = ancestors.get(id) {
+                    if rank < distance && !self.hidden_in_collapsed_group(tab) {
+                        if rank == 0 {
+                            return Some(tab.clone());
+                        }
+                        distance = rank;
+                        best = Some(tab.clone());
+                    }
+                    break;
+                }
+                at = groups.get(id).and_then(|g| g.parent_id.as_ref());
+            }
+        }
+        best
     }
 
     pub(super) fn successor(
@@ -148,22 +143,21 @@ impl Tx<'_> {
                     .is_some_and(|t| &t.profile_id == profile)
             })
             .collect();
-        let pinned_closed = self.s.in_pinned_container(closed.as_str());
         let left: Vec<&TabId> = order
             .iter()
             .copied()
             .filter(|t| !gone.contains(*t))
             .filter(|t| !self.s.hidden_empty_card(&self.s.tabs[*t]))
             .collect();
-        let regular: Vec<&TabId> = left
-            .iter()
-            .copied()
-            .filter(|t| !self.s.in_pinned_container(t.as_str()) || self.s.tabs[*t].holds_page())
-            .collect();
-        let pool: Vec<&TabId> =
-            if self.s.settings.after_closing_tab == AfterClosingTab::PreviouslyActive {
-                left.clone()
-            } else if !regular.is_empty() || pinned_closed {
+        let pool = if self.s.settings.after_closing_tab == AfterClosingTab::PreviouslyActive {
+            left
+        } else {
+            let regular: Vec<&TabId> = left
+                .iter()
+                .copied()
+                .filter(|t| !self.s.in_pinned_container(t.as_str()) || self.s.tabs[*t].holds_page())
+                .collect();
+            if !regular.is_empty() || self.s.in_pinned_container(closed.as_str()) {
                 regular
             } else {
                 let open: Vec<&TabId> = left
@@ -171,8 +165,9 @@ impl Tx<'_> {
                     .copied()
                     .filter(|t| !self.s.tabs[*t].is_unloaded())
                     .collect();
-                if open.is_empty() { left.clone() } else { open }
-            };
+                if open.is_empty() { left } else { open }
+            }
+        };
         let at = order.iter().position(|t| *t == closed).unwrap_or(0);
         let first_at: Option<HashMap<&TabId, usize>> = (pool.len() > FEW_CANDIDATES).then(|| {
             let mut first_at = HashMap::with_capacity(order.len());
@@ -185,61 +180,38 @@ impl Tx<'_> {
             Some(first_at) => first_at.get(t).copied().unwrap_or(0),
             None => order.iter().position(|o| *o == t).unwrap_or(0),
         };
-        let below: Vec<&TabId> = pool.iter().copied().filter(|t| place(t) > at).collect();
-        let above: Vec<&TabId> = pool
-            .iter()
-            .copied()
-            .filter(|t| place(t) < at)
-            .rev()
-            .collect();
-        if let Some(inside) = self.nearest_in_own_group(closed, &above, &below) {
+        let below = pool.iter().copied().filter(|t| place(t) > at);
+        let above = pool.iter().copied().rev().filter(|t| place(t) < at);
+        let (first, second): (Vec<_>, Vec<_>) = match self.s.settings.after_closing_tab {
+            AfterClosingTab::PreviouslyActive => return self.previously_active(below.chain(above)),
+            AfterClosingTab::TabAbove => (above.collect(), below.collect()),
+            AfterClosingTab::TabBelow => (below.collect(), above.collect()),
+        };
+        if let Some(inside) = self.nearest_in_own_group(closed, &first, &second) {
             return Some(inside);
         }
-        let directional = |first: &[&TabId], second: &[&TabId]| {
-            first
-                .iter()
-                .chain(second.iter())
-                .find(|t| !self.hidden_in_collapsed_group(t))
-                .or_else(|| first.first().or(second.first()))
-                .map(|t| (*t).clone())
-        };
-        match self.s.settings.after_closing_tab {
-            AfterClosingTab::TabAbove => directional(&above, &below),
-            AfterClosingTab::TabBelow => directional(&below, &above),
-            AfterClosingTab::PreviouslyActive => {
-                let nearest: Vec<&TabId> = below.iter().chain(above.iter()).copied().collect();
-                let awake: Vec<&TabId> = nearest
-                    .iter()
-                    .copied()
-                    .filter(|t| !self.is_asleep(t))
-                    .collect();
-                let open: Vec<&TabId> = nearest
-                    .iter()
-                    .copied()
-                    .filter(|t| !self.s.tabs[*t].is_unloaded())
-                    .collect();
-                let pool = if !awake.is_empty() {
-                    awake
-                } else if !open.is_empty() {
-                    open
-                } else {
-                    nearest
-                };
-                let seen: Vec<&TabId> = pool
-                    .iter()
-                    .copied()
-                    .filter(|t| !self.s.tabs[*t].unseen)
-                    .collect();
-                if seen.is_empty() {
-                    pool.first().map(|t| (*t).clone())
-                } else {
-                    seen.iter()
-                        .copied()
-                        .max_by_key(|t| self.s.tabs[*t].last_active_at)
-                        .cloned()
-                }
+        first
+            .iter()
+            .chain(second.iter())
+            .find(|t| !self.hidden_in_collapsed_group(t))
+            .or_else(|| first.first().or(second.first()))
+            .map(|t| (*t).clone())
+    }
+
+    fn previously_active<'a>(&self, nearest: impl Iterator<Item = &'a TabId>) -> Option<TabId> {
+        let mut best = None;
+        for id in nearest {
+            let tab = &self.s.tabs[id];
+            let rank = (
+                !self.is_asleep(id),
+                !tab.is_unloaded(),
+                (!tab.unseen).then_some(tab.last_active_at),
+            );
+            if best.is_none_or(|(prior, _)| rank > prior || (rank == prior && !tab.unseen)) {
+                best = Some((rank, id));
             }
         }
+        best.map(|(_, id)| id.clone())
     }
 
     fn top_app_left_for(
@@ -644,24 +616,19 @@ impl Tx<'_> {
         }
         self.settle_peeks(&gone);
         let tabs = Arc::make_mut(&mut self.s.tabs);
-        if !bulk {
-            for id in &gone {
-                tabs.shift_remove(id);
+        let mut cleared = Vec::new();
+        tabs.retain(|id, tab| {
+            if gone.contains(id) {
+                return false;
             }
-        } else {
-            tabs.retain(|id, _| !gone.contains(id));
-        }
-        let openers: Vec<(TabId, Option<TabId>)> = self
-            .s
-            .tabs
-            .values()
-            .filter(|t| t.opener_id.as_ref().is_some_and(|o| gone.contains(o)))
-            .map(|t| (t.id.clone(), None))
-            .collect();
-        for (id, opener) in openers {
-            if let Some(t) = self.tab_mut(&id) {
-                t.opener_id = opener;
+            if tab.opener_id.as_ref().is_some_and(|o| gone.contains(o)) {
+                Arc::make_mut(tab).opener_id = None;
+                cleared.push(id.clone());
             }
+            true
+        });
+        for id in cleared {
+            self.note_tab(&id, Topics::TABS, false);
         }
         if !bulk {
             for id in &gone {
@@ -678,27 +645,7 @@ impl Tx<'_> {
         if groups != *self.s.groups {
             self.set_groups(groups);
         }
-        if self
-            .s
-            .splits
-            .values()
-            .any(|s| s.tab_ids().iter().any(|t| gone.contains(t)))
-        {
-            let splits = self.splits_mut();
-            let ids: Vec<SplitId> = splits.keys().cloned().collect();
-            for sid in ids {
-                let view = splits[&sid].clone();
-                if !view.tab_ids().iter().any(|t| gone.contains(t)) {
-                    continue;
-                }
-                let rest = view.without_panes(&gone);
-                if rest.pane_count() >= 2 {
-                    splits.insert(sid, Arc::new(rest));
-                } else {
-                    splits.shift_remove(&sid);
-                }
-            }
-        }
+        self.detach_closed_from_splits(&gone);
         for (w, _) in windows {
             if let Some(active) = self
                 .s
@@ -785,6 +732,16 @@ impl Tx<'_> {
         last_closes_window: bool,
         record: bool,
     ) {
+        self.close_tabs_keeping(ids, last_closes_window, record, &HashSet::new());
+    }
+
+    pub(super) fn close_tabs_keeping(
+        &mut self,
+        ids: &[TabId],
+        last_closes_window: bool,
+        record: bool,
+        keep: &HashSet<TabId>,
+    ) {
         let peeks: Vec<WindowId> = ids
             .iter()
             .filter_map(|id| self.s.tabs.get(id))
@@ -818,18 +775,20 @@ impl Tx<'_> {
             if view.iter().any(|t| gone.contains(t))
                 && view.iter().all(|t| {
                     gone.contains(t)
-                        || self
-                            .s
-                            .tabs
-                            .get(*t)
-                            .is_some_and(|t| self.s.ignored_on_close(t))
+                        || (!keep.contains(*t)
+                            && self
+                                .s
+                                .tabs
+                                .get(*t)
+                                .is_some_and(|t| self.s.ignored_on_close(t)))
                 })
             {
                 let closing_blank = view
                     .iter()
                     .filter(|t| gone.contains(*t))
                     .all(|t| self.is_empty_card(t));
-                let closes = last_closes_window || w.kind == WindowKind::LittleArdia;
+                let closes = (last_closes_window && !self.s.last_tab_keeps_window)
+                    || w.kind == WindowKind::LittleArdia;
                 let shows_next = closes
                     .then(|| {
                         self.s
@@ -1044,27 +1003,19 @@ impl Tx<'_> {
     }
 
     fn hidden_in_collapsed_group(&self, tab: &TabId) -> bool {
-        let mut at = groups::innermost_group_of(&self.s.groups, tab.as_str());
-        let mut hops = 0;
-        while let Some(id) = at {
-            let Some(group) = self.s.groups.get(&id) else {
-                break;
-            };
-            if group.collapsed
-                && !group
-                    .shown_tab_ids
-                    .as_ref()
-                    .is_some_and(|ids| ids.contains(tab))
-            {
-                return true;
-            }
-            hops += 1;
-            if hops > self.s.groups.len() {
-                break;
-            }
-            at = group.parent_id.clone();
+        let Some(group) = self
+            .s
+            .sidebar_group_of(tab.as_str())
+            .filter(|g| g.collapsed)
+        else {
+            return false;
+        };
+        let shown = group.shown_tab_ids.as_deref().unwrap_or_default();
+        if shown.contains(tab) {
+            return false;
         }
-        false
+        let panes = crate::tidy::split_row_panes(self.s, tab);
+        !panes.contains(tab) || !panes.iter().any(|pane| shown.contains(pane))
     }
 
     fn beside_live_pinned_tab(
@@ -1231,17 +1182,7 @@ impl Tx<'_> {
             })
             .cloned()
             .collect();
-        let touched: Vec<SplitId> = self
-            .s
-            .splits
-            .values()
-            .filter(|s| s.tab_ids().iter().any(|t| leaving_splits.contains(t)))
-            .map(|s| s.id.clone())
-            .collect();
-        for split in touched {
-            let rest = self.s.splits[&split].without_panes(&leaving_splits);
-            self.replace_split(&split, Some(rest));
-        }
+        self.detach_unloaded_from_splits(&leaving_splits);
         for (window, profile, shown, replacement) in planned {
             let replacement = match replacement {
                 Some(tab) => tab,

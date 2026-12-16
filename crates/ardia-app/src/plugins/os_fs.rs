@@ -1,7 +1,8 @@
 use std::fs::{File, TryLockError};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-fn strip_win32_verbatim(text: &str) -> String {
+#[cfg(windows)]
+pub(crate) fn strip_verbatim_str(text: &str) -> String {
     if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{unc}");
     }
@@ -9,27 +10,6 @@ fn strip_win32_verbatim(text: &str) -> String {
         return local.to_owned();
     }
     text.to_owned()
-}
-
-#[cfg(windows)]
-pub(crate) fn strip_verbatim_str(text: &str) -> String {
-    if cfg!(windows) {
-        strip_win32_verbatim(text)
-    } else {
-        text.to_owned()
-    }
-}
-
-pub(crate) fn strip_verbatim_path(path: PathBuf) -> PathBuf {
-    if cfg!(windows)
-        && let Some(text) = path.to_str()
-    {
-        let stripped = strip_win32_verbatim(text);
-        if stripped.len() != text.len() {
-            return PathBuf::from(stripped);
-        }
-    }
-    path
 }
 
 pub const START_SLACK_SECS: u64 = 1;
@@ -71,27 +51,7 @@ impl Drop for FileLock {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EntryKind {
-    Folder,
-    File,
-    Other,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EntryStamp {
-    pub kind: EntryKind,
-    pub writable: bool,
-    pub executable: Option<bool>,
-    pub stamp: [u64; 9],
-}
-
-impl EntryStamp {
-    pub fn same_object(&self, other: &EntryStamp) -> bool {
-        self.stamp[..3] == other.stamp[..3]
-    }
-}
-
+pub use ardia_fs::fs_modes::{EntryKind, EntryStamp};
 pub fn is_real_folder(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir() && !is_reparse(&meta))
 }
@@ -411,11 +371,11 @@ mod tests {
     #[test]
     fn win32_verbatim_and_unc_paths_strip_their_prefix() {
         assert_eq!(
-            strip_win32_verbatim(r"\\?\C:\Users\me\plugin"),
+            strip_verbatim_str(r"\\?\C:\Users\me\plugin"),
             r"C:\Users\me\plugin"
         );
         assert_eq!(
-            strip_win32_verbatim(r"\\?\UNC\server\share\plugin"),
+            strip_verbatim_str(r"\\?\UNC\server\share\plugin"),
             r"\\server\share\plugin"
         );
     }

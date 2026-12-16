@@ -1,17 +1,18 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::ntp_extras::{
     ASK_BODY, ASK_NOT_NOW, ASK_SHARE, ASK_TITLE, CHECK_IN_ACTION, CHECK_IN_TITLE, NtpExtras,
     NtpExtrasChange, ReleaseNotes, WHATS_SENT,
 };
 use ardia_theme::RgbaColor;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, Entity, FontWeight, Hsla, Image,
-    ImageFormat, IntoElement, MouseButton, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div, img, linear_color_stop, linear_gradient, prelude::*, rgba,
+    Animation, AnimationExt, AnyElement, App, ElementId, Entity, FontWeight, Hsla, IntoElement,
+    MouseButton, ParentElement, RenderOnce, SharedString, Styled, Window, div, img,
+    linear_color_stop, linear_gradient, prelude::*, rgba,
 };
 
 use crate::host::UiHost;
@@ -23,6 +24,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
+use crate::winter_icon::themed_app_icon_svg;
 
 pub const SLOT_PAD: f32 = 8.0;
 pub const CHECK_IN_WIDTH: f32 = 282.0;
@@ -109,16 +111,6 @@ fn ntp_ink(dark: bool) -> NtpInk {
             scrim: c(0xFFFFFF59),
         }
     }
-}
-
-pub fn app_icon() -> Arc<Image> {
-    static ICON: OnceLock<Arc<Image>> = OnceLock::new();
-    Arc::clone(ICON.get_or_init(|| {
-        Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            include_bytes!("../../assets/app-icon.png").to_vec(),
-        ))
-    }))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -270,7 +262,7 @@ fn retarget_lift(ui: &Entity<ExtrasUi>, cx: &mut App, edit: impl FnOnce(&mut Ext
         edit(ui);
         let target = ui.lift_target();
         ui.lift
-            .retarget(target, Curve::Spring(SNAPPY), Instant::now());
+            .retarget(target, Curve::Spring(SNAPPY), motion_clock::now());
         cx.notify();
     });
 }
@@ -278,7 +270,7 @@ fn retarget_lift(ui: &Entity<ExtrasUi>, cx: &mut App, edit: impl FnOnce(&mut Ext
 fn leave(card: Card, change: NtpExtrasChange) -> Leaving {
     Leaving {
         card,
-        since: Instant::now(),
+        since: motion_clock::now(),
         change,
         report: false,
         share: false,
@@ -349,8 +341,6 @@ fn close_button(
     p: &Palette,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let fill = p.popover_fill;
-    let border = p.popover_border;
     div()
         .id(id)
         .a11y_button("Dismiss")
@@ -359,13 +349,14 @@ fn close_button(
         .top(px(CLOSE_OFFSET))
         .size(px(CLOSE_BOX))
         .rounded_full()
-        .bg(fill)
+        .bg(p.popover_fill)
         .border(px(1.))
-        .border_color(border)
+        .border_color(p.popover_border)
         .flex()
         .items_center()
         .justify_center()
         .opacity(0.)
+        .focus_visible(|style| style.opacity(1.))
         .group_hover(group, |style| style.opacity(1.))
         .tooltip(tooltip("Dismiss".into(), p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -440,7 +431,11 @@ fn check_in(
             leaving.report = true;
             start_leaving(&click_ui, leaving, window, cx);
         })
-        .child(img(app_icon()).flex_none().size(px(CHECK_IN_ICON)))
+        .child(
+            img(themed_app_icon_svg(layer.accent, layer.dark))
+                .flex_none()
+                .size(px(CHECK_IN_ICON)),
+        )
         .child(
             div()
                 .flex_1()
@@ -664,13 +659,7 @@ fn artwork_colors(accent: RgbaColor) -> (Hsla, Hsla) {
     (hsla(accent.mix(light, 0.45)), hsla(accent.mix(dark, 0.5)))
 }
 
-fn artwork(
-    notes: &ReleaseNotes,
-    accent: RgbaColor,
-    radius: f32,
-    title: f32,
-    hidden: (f32, f32),
-) -> AnyElement {
+fn artwork(accent: RgbaColor, radius: f32, title: f32, hidden: (f32, f32)) -> AnyElement {
     let (from, to) = artwork_colors(accent);
     let k = title / 44.0;
     let pad = 24.0 * k;
@@ -688,14 +677,7 @@ fn artwork(
         .pr(px(pad + hidden.1))
         .flex()
         .flex_col()
-        .justify_between()
-        .child(
-            div()
-                .text_size(px(11. * k))
-                .font_weight(FontWeight::BOLD)
-                .text_color(Hsla::from(rgba(0xFFFFFFCC)))
-                .child(SharedString::from(format!("ARDIA {}", notes.version))),
-        )
+        .justify_end()
         .child(
             div()
                 .text_size(px(title))
@@ -709,7 +691,6 @@ fn artwork(
 
 fn postcard(
     layer: &NtpExtrasLayer,
-    notes: &'static ReleaseNotes,
     open: impl Fn(&mut Window, &mut App) + Clone + 'static,
     ui: &Entity<ExtrasUi>,
     state: &ExtrasUi,
@@ -751,7 +732,7 @@ fn postcard(
                     ui.postcard_scale.retarget(
                         target,
                         Curve::EaseOut(POSTCARD_HOVER_SECONDS),
-                        Instant::now(),
+                        motion_clock::now(),
                     );
                     cx.notify();
                 });
@@ -772,7 +753,6 @@ fn postcard(
                     .cursor_pointer()
                     .on_click(move |_, window, cx| open(window, cx))
                     .child(artwork(
-                        notes,
                         layer.accent,
                         CARD_RADIUS,
                         40.,
@@ -785,6 +765,7 @@ fn postcard(
                     .flex()
                     .justify_center()
                     .opacity(0.)
+                    .focus_visible(|style| style.opacity(1.))
                     .group_hover(group, |style| style.opacity(1.))
                     .child(
                         div()
@@ -823,7 +804,7 @@ fn postcard(
                                     .on_click(move |_, window, cx| {
                                         cx.stop_propagation();
                                         retire_ui.update(cx, |ui, cx| {
-                                            ui.postcard_leaving.get_or_insert(Instant::now());
+                                            ui.postcard_leaving.get_or_insert(motion_clock::now());
                                             cx.notify();
                                         });
                                         window.refresh();
@@ -836,7 +817,7 @@ fn postcard(
     )
 }
 
-fn postage_stamp() -> AnyElement {
+fn postage_stamp(accent: RgbaColor) -> AnyElement {
     let frame = Hsla::from(rgba(0x1D1B1A33));
     let ring = Hsla::from(rgba(0x1D1B1A59));
     let label = Hsla::from(rgba(0x1D1B1A80));
@@ -852,7 +833,7 @@ fn postage_stamp() -> AnyElement {
                 .border_color(frame)
                 .rounded(px(6.))
                 .bg(gpui::white())
-                .child(img(app_icon()).size(px(54.))),
+                .child(img(themed_app_icon_svg(accent, false)).size(px(54.))),
         )
         .child(
             div()
@@ -895,7 +876,8 @@ fn notes_page(
     let art = div()
         .when(split, |this| this.w(gpui::relative(0.46)).h_full())
         .when(!split, |this| this.h(px(150.)).w_full())
-        .child(artwork(notes, layer.accent, 6., 46., (0., 0.)));
+        .child(artwork(layer.accent, 6., 46., (0., 0.)));
+    let stamp = postage_stamp(layer.accent);
     let column = div()
         .relative()
         .flex_1()
@@ -903,20 +885,11 @@ fn notes_page(
         .pr(px(8.))
         .flex()
         .flex_col()
-        .child(div().absolute().right_0().top_0().child(postage_stamp()))
+        .child(div().absolute().right_0().top_0().child(stamp))
         .child(
             div()
                 .mr(px(PAGE_GUTTER))
-                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(Hsla::from(rgba(0x1D1B1A80)))
-                .child(notes.date.to_uppercase()),
-        )
-        .child(
-            div()
-                .mt(px(6.))
-                .mr(px(PAGE_GUTTER))
-                .text_size(px(26.))
+                .text_size(px(crate::primitives::tokens::type_size::hero()))
                 .font_weight(FontWeight::LIGHT)
                 .text_color(paper_ink)
                 .child(notes.title),
@@ -1102,7 +1075,7 @@ impl RenderOnce for NtpExtrasLayer {
         let ui = window.use_keyed_state(ElementId::Name(self.id.clone()), cx, |_, _| {
             ExtrasUi::default()
         });
-        let now = Instant::now();
+        let now = motion_clock::now();
         let ink = ntp_ink(self.dark);
         let notes = self.extras.release_notes;
         let showing_card = notes.is_some() && !self.incognito;
@@ -1135,7 +1108,7 @@ impl RenderOnce for NtpExtrasLayer {
                 host.change_ntp_extras(NtpExtrasChange::ReleaseNotesRetired);
                 ui.update(cx, |ui, cx| {
                     ui.notes_page = true;
-                    ui.page = Tween::starting(0.0, 1.0, Curve::Spring(SMOOTH), Instant::now());
+                    ui.page = Tween::starting(0.0, 1.0, Curve::Spring(SMOOTH), motion_clock::now());
                     cx.notify();
                 });
                 window.refresh();
@@ -1146,7 +1119,7 @@ impl RenderOnce for NtpExtrasLayer {
             move |window: &mut Window, cx: &mut App| {
                 ui.update(cx, |ui, cx| {
                     ui.page
-                        .retarget(0.0, Curve::EaseIn(PAGE_CLOSE_SECONDS), Instant::now());
+                        .retarget(0.0, Curve::EaseIn(PAGE_CLOSE_SECONDS), motion_clock::now());
                     cx.notify();
                 });
                 window.refresh();
@@ -1154,7 +1127,7 @@ impl RenderOnce for NtpExtrasLayer {
         };
         let card = notes
             .filter(|_| !self.incognito && !page_open)
-            .and_then(|notes| postcard(&self, notes, opener, &ui, state, now));
+            .and_then(|_| postcard(&self, opener, &ui, state, now));
         let page = notes
             .or_else(|| ardia_state::ntp_extras::RELEASE_NOTES.first())
             .filter(|_| page_open)

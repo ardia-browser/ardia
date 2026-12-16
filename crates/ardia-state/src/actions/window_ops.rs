@@ -276,7 +276,7 @@ impl Tx<'_> {
             .map(|(i, t)| (&t.id, i))
             .collect();
         let index_of = |id: &TabId| regular_index.get(id).copied();
-        let groups = self
+        let groups: Vec<_> = self
             .s
             .groups
             .values()
@@ -341,12 +341,12 @@ impl Tx<'_> {
                     tab_id: engine_id(t),
                 })
                 .collect(),
+            extra: TabGroup::closed_chromium_ids(&self.s.groups, groups.iter().map(|g| &g.id)),
             groups,
             splits: (!splits.is_empty()).then_some(splits),
             closed_at: self.now,
             last_window: keeps,
             active_pin,
-            extra: Default::default(),
         })
     }
 
@@ -522,7 +522,7 @@ impl Tx<'_> {
             .filter(|c| c.last_window)
             .cloned()
         {
-            Some(entry) => self.restore_window(&entry),
+            Some(entry) => self.restore_window(&entry, WindowRestore::Session),
             None => self.open_window(WindowKind::Main, None, None, None),
         }
     }

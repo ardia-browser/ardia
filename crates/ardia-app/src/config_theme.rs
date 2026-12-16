@@ -113,13 +113,13 @@ pub struct ConfigTheme {
     folder_hook: Mutex<Option<FolderHook>>,
 }
 
-type FolderHook = Box<dyn Fn() + Send + Sync>;
+type FolderHook = Arc<dyn Fn() + Send + Sync>;
 
-type SettingsHook = Box<dyn Fn(&serde_json::Map<String, Value>) -> Vec<String> + Send + Sync>;
+type SettingsHook = Arc<dyn Fn(&serde_json::Map<String, Value>) -> Vec<String> + Send + Sync>;
 
-type WidthHook = Box<dyn Fn(f32) + Send + Sync>;
+type WidthHook = Arc<dyn Fn(f32) + Send + Sync>;
 
-type ProblemsHook = Box<dyn Fn(Vec<String>) + Send + Sync>;
+type ProblemsHook = Arc<dyn Fn(Vec<String>) + Send + Sync>;
 
 impl ConfigTheme {
     pub fn new(config_dir: PathBuf, on_change: impl Fn() + Send + Sync + 'static) -> Self {
@@ -139,46 +139,46 @@ impl ConfigTheme {
     }
 
     pub fn on_folder_changed(&self, hook: impl Fn() + Send + Sync + 'static) {
-        *self.folder_hook.lock() = Some(Box::new(hook));
+        *self.folder_hook.lock() = Some(Arc::new(hook));
     }
 
     fn tell_folder_changed(&self) {
-        if let Some(hook) = self.folder_hook.lock().as_ref() {
+        let hook = self.folder_hook.lock().clone();
+        if let Some(hook) = hook {
             hook();
         }
     }
 
     pub fn on_problems(&self, hook: impl Fn(Vec<String>) + Send + Sync + 'static) {
-        *self.problems_hook.lock() = Some(Box::new(hook));
+        *self.problems_hook.lock() = Some(Arc::new(hook));
     }
 
     pub fn on_settings(
         &self,
         hook: impl Fn(&serde_json::Map<String, Value>) -> Vec<String> + Send + Sync + 'static,
     ) {
-        *self.settings_hook.lock() = Some(Box::new(hook));
+        *self.settings_hook.lock() = Some(Arc::new(hook));
     }
 
     fn read_settings(&self, doc: &serde_json::Map<String, Value>) -> Vec<String> {
-        self.settings_hook
-            .lock()
-            .as_ref()
-            .map(|hook| hook(doc))
-            .unwrap_or_default()
+        let hook = self.settings_hook.lock().clone();
+        hook.map(|hook| hook(doc)).unwrap_or_default()
     }
 
     pub fn on_sidebar_width(&self, hook: impl Fn(f32) + Send + Sync + 'static) {
-        *self.width_hook.lock() = Some(Box::new(hook));
+        *self.width_hook.lock() = Some(Arc::new(hook));
     }
 
     fn tell_sidebar_width(&self, width: f32) {
-        if let Some(hook) = self.width_hook.lock().as_ref() {
+        let hook = self.width_hook.lock().clone();
+        if let Some(hook) = hook {
             hook(width);
         }
     }
 
     fn tell_problems(&self, problems: &[String]) {
-        if let Some(hook) = self.problems_hook.lock().as_ref() {
+        let hook = self.problems_hook.lock().clone();
+        if let Some(hook) = hook {
             hook(problems.to_vec());
         }
     }
@@ -313,17 +313,12 @@ impl ConfigTheme {
         let (changed, next_sidebar_width) = {
             #[cfg(test)]
             let _base_theme_lock = lock_base_theme();
-            let width_before = ardia_theme::theme_look::active_look().and_then(|l| l.sidebar_width);
+            let width_before = ardia_theme::theme_look::configured_width();
             let restyled = theme_file::set_base_theme(roles);
             let relooked = ardia_theme::theme_look::set_active_look(look.clone());
             let mut next_sidebar_width = None;
             if relooked {
-                gpui::set_font_weight_map(font_weights(look.as_ref()));
-                ardia_ui::primitives::symbol_glyphs::set_symbol_names(
-                    look.as_ref()
-                        .map(|l| l.icons.clone().into_iter().collect())
-                        .unwrap_or_default(),
-                );
+                publish_font_and_symbols();
                 if let Some(width) = look.as_ref().and_then(|l| l.sidebar_width)
                     && Some(width) != width_before
                 {
@@ -430,6 +425,17 @@ impl ConfigTheme {
             watcher.stop();
         }
     }
+}
+
+pub(crate) fn publish_font_and_symbols() {
+    static PUBLISH: Mutex<()> = Mutex::new(());
+    let _guard = PUBLISH.lock();
+    let look = ardia_theme::theme_look::active_look();
+    gpui::set_font_weight_map(font_weights(look.as_ref()));
+    ardia_ui::primitives::symbol_glyphs::set_symbol_names(
+        look.map(|l| l.icons.into_iter().collect())
+            .unwrap_or_default(),
+    );
 }
 
 pub fn font_weights(

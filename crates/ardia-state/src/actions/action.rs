@@ -21,15 +21,8 @@ pub struct PageUpdate {
     pub requested: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct GroupPatch {
-    pub name: Option<String>,
-    pub icon: Option<Option<String>>,
-    pub color: Option<Option<GroupColor>>,
-    pub collapsed: Option<bool>,
-    pub pinned: Option<bool>,
-    pub shown_tab_ids: Option<Vec<TabId>>,
-}
+mod group_patch;
+pub use group_patch::GroupPatch;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProfilePatch {
@@ -57,18 +50,7 @@ pub struct NewTab {
     pub require_profile: Option<ProfileId>,
     pub opens_split: bool,
     pub container: Option<ContainerId>,
-}
-
-impl NewTab {
-    pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
-
-    pub fn restoring(snapshot: TabSnapshot) -> Self {
-        NewTab {
-            profile: Some(snapshot.profile_id.clone()),
-            snapshot: Some(Box::new(snapshot)),
-            ..NewTab::default()
-        }
-    }
+    pub by_page: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +103,9 @@ pub enum Action {
     SetSidebarPeeking {
         window: WindowId,
         peeking: bool,
+    },
+    SetLastTabKeepsWindow {
+        keeps: bool,
     },
     SetTabLayout {
         window: Option<WindowId>,
@@ -175,6 +160,11 @@ pub enum Action {
     RestoreClosed {
         id: EntryId,
         window: Option<WindowId>,
+    },
+    RestoreLayout {
+        window: WindowId,
+        layout: Box<crate::saved_layout::SavedLayout>,
+        close_others: bool,
     },
     ClearRecentlyClosed {
         window: Option<WindowId>,
@@ -273,6 +263,9 @@ pub enum Action {
         tabs: Vec<TabId>,
     },
     UnloadTopApp {
+        tab: TabId,
+    },
+    PopOutTopApp {
         tab: TabId,
     },
     ForgetPages {
@@ -589,6 +582,12 @@ pub enum Action {
         window: Option<WindowId>,
     },
     RecordVisit {
+        profile: ProfileId,
+        url: String,
+        title: String,
+        favicon: Option<String>,
+    },
+    UpdateVisit {
         profile: ProfileId,
         url: String,
         title: String,

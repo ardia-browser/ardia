@@ -89,7 +89,19 @@ The bullets below that name the React Native app describe what it did, for an up
   feeds Chrome's own guided tours, which Ardia never shows, and its chrome://settings handlers CHECK for a tracked
   browser view in the tab's window, which a hidden page window doesn't have. The Mac turns it off too (#2289). The
   `engine settings:` self-checks change a search engine, a site permission, the theme and browsing data through
-  chrome://settings in shown, private, pop-up and hidden pages and ask the engine for the page after each.
+  chrome://settings in shown, private, pop-up and hidden pages and ask the engine for the page after each. Both
+  `AddLaunchSwitches` and `BeforeWebUIChromeMain` also disable `MemoryMeasurementInFreezingPolicy` (`launch_features.h`
+  `kFrozenTabMemoryPoll`, #9871) by default via `AddDefaultDisabledFeatures` to stop Chromium 159's 60 s idle
+  MemoryInfra global dump (matching macOS #9863 and Linux `ac_launch_switches_linux.cc`), while preserving an explicit
+  `--enable-features=MemoryMeasurementInFreezingPolicy` override.
+- Features the engine turns on at launch, in both the GPUI host's `AddLaunchSwitches` and the WebUI shell's
+  `BeforeWebUIChromeMain`: `WebContentsDiscard` (GPUI host only) and V8's concurrent Sparkplug with high-priority
+  Sparkplug, Maglev and marking threads (`launch_features.h` `kV8HighPriorityThreads`, #9679), the same four the Mac
+  (`crates/ardia-engine/src/launch.rs`, #9356) and Linux (`ac_launch_switches_linux.cc`, #9680) turn on for
+  Speedometer 3.1. Each is merged into the launcher's `--enable-features` by name (a `<Trial` or `:param` form the
+  launcher passed stays, and a relaunch never repeats one); a launcher's `--disable-features` still wins.
+  `tests/launch_features.test.mjs` keeps the three platforms' lists in step. Windows compiles no page script, so the
+  stale `page_script.js` Linux carried until #9680 has no Windows twin.
 - A browser-theme change (chrome://settings › Appearance › Reset to default, a theme installed or removed) leaves a
   hosted page window's frame alone (`chromium-win-hosted-theme-change.patch`, engine `windows-engine-20261117-9`,
   #2332). Chromium regenerates the frame on Windows for every theme change, which asks the window for a DWM frame
@@ -467,7 +479,9 @@ The bullets below that name the React Native app describe what it did, for an up
   with it, launches it with the self-check (which then loads a page through the engine) and runs the tour's pages
   part. The release is a draft, so only the repository's own runs can fetch it; a fork's pull request skips those
   steps. A new engine build is a new release and a new `prebuilt.json`, whose `source` is the commit it was built from
-  and `key` that commit's Windows engine key (`engine/engine-key.sh --platform win <source>`).
+  and `key` that commit's Windows engine key (`engine/engine-key.sh --platform win <source>`), as keyed with this
+  checkout's `engine/engine-key.test-paths`: a new test path moves `key` and keeps the release, as a prebuilt table's
+  built-key field does.
 - A tab opened with no address shows a committed `about:blank` until its first load, which replaces that entry, so
   the first real page reports `canGoBack: false` and Back never leads to a blank page (the Mac's "ahead blank" rule).
   `downloadNavigation`'s `committedUrl` is the tab's last committed page, empty while it has only that opening page.

@@ -1,9 +1,8 @@
 use std::time::Duration;
 
-use ardia_state::Action;
-use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, peeking};
 
 const FRAME: Duration = Duration::from_millis(16);
 
@@ -22,7 +21,7 @@ impl InputRegionPointer {
 
     fn move_to(&mut self, browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
         let window_takes = window_takes(browser, cx, at);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         if window_takes {
             visual.simulate_mouse_move(at, None, Modifiers::none());
             self.on_window = true;
@@ -39,21 +38,9 @@ impl InputRegionPointer {
 }
 
 fn window_takes(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) -> bool {
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            !window.native_view_input_region_takes(at)
-        })
-        .expect("open")
-}
-
-fn peeking(browser: &Browser) -> bool {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .chrome
-        .sidebar_peeking
+    browser.update(cx, |_, window, _| {
+        !window.native_view_input_region_takes(at)
+    })
 }
 
 fn step(browser: &Browser, cx: &mut TestAppContext) {
@@ -63,13 +50,10 @@ fn step(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn window_size(browser: &Browser, cx: &mut TestAppContext) -> (f32, f32) {
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            let size = window.viewport_size();
-            (f32::from(size.width), f32::from(size.height))
-        })
-        .expect("open")
+    browser.update(cx, |_, window, _| {
+        let size = window.viewport_size();
+        (f32::from(size.width), f32::from(size.height))
+    })
 }
 
 fn compact_over_a_page(
@@ -86,22 +70,16 @@ fn compact_over_a_page(
         )),
         None,
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("pageFrame", page_frame)
-                .set("sidebarSide", side)
-                .set("addressBar", address_bar),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("pageFrame", page_frame)
+            .set("sidebarSide", side)
+            .set("addressBar", address_bar),
     );
     browser.redraw(cx);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "sidebar").is_none(),
@@ -167,7 +145,7 @@ fn the_peeked_sidebar_keeps_the_pointer_over_a_page(
     let browser = compact_over_a_page(cx, side, page_frame, address_bar);
     let trailing = side == "right";
     let (width, height) = window_size(&browser, cx);
-    let page = browser.bounds(cx, "page").expect("the page").center();
+    let page = browser.drawn(cx, "page").center();
     let edge_x = if trailing { width - 1.0 } else { 1.0 };
     let edge = point(px(edge_x), page.y);
     let case = format!("{side} sidebar, page frame {page_frame}, address bar in the {address_bar}");
@@ -267,6 +245,52 @@ fn the_peeked_sidebar_keeps_the_pointer_over_a_page(
         !peeking(&browser),
         "{case}: leaving the sidebar for the page still lets it close"
     );
+}
+
+fn reveal_from_tiled_page(cx: &mut TestAppContext, side: &str, frame: u32) {
+    crate::window::caption_buttons::draw_as(Some(ardia_state::shortcuts::Platform::Linux));
+    let browser = compact_over_a_page(cx, side, frame, "toolbar");
+    cx.simulate_window_decorations_change(
+        browser.handle.into(),
+        gpui::Decorations::Client {
+            tiling: gpui::Tiling::tiled(),
+        },
+    );
+    browser.redraw(cx);
+    let (width, _) = window_size(&browser, cx);
+    let page = browser.drawn(cx, "page");
+    let from_edge = |distance| {
+        let x = if side == "right" {
+            width - distance
+        } else {
+            distance
+        };
+        point(px(x), page.center().y)
+    };
+    let mut pointer = InputRegionPointer::new();
+    pointer.move_to(&browser, cx, point(page.center().x, px(20.0)));
+    assert!(pointer.on_window);
+    pointer.move_to(&browser, cx, page.center());
+    assert!(!pointer.on_window);
+    assert!(!window_takes(&browser, cx, from_edge(3.5)));
+    assert!(!window_takes(&browser, cx, from_edge(width - 2.5)));
+    pointer.move_to(&browser, cx, from_edge(2.5));
+    assert!(
+        pointer.on_window,
+        "{side} reveal strip belongs to the window"
+    );
+    assert!(peeking(&browser), "{side} sidebar opens from the page");
+    crate::window::caption_buttons::draw_as(None);
+}
+
+#[gpui::test]
+fn the_left_edge_reveals_over_a_frameless_page(cx: &mut TestAppContext) {
+    reveal_from_tiled_page(cx, "left", 0);
+}
+
+#[gpui::test]
+fn the_right_edge_reveals_over_a_one_point_frame(cx: &mut TestAppContext) {
+    reveal_from_tiled_page(cx, "right", 1);
 }
 
 #[gpui::test]

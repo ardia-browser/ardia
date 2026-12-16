@@ -4,23 +4,12 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import SOURCE, method as body
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
 LAYER_SOURCE = SOURCE.parents[1] / 'chromium' / 'src'
 HOST = SOURCE / 'ardia/linux/ac_linux_host.cc'
 APP_HOST = SOURCE / 'ardia/linux/ac_linux_app_host.cc'
-
-
-def body(source, signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
-    depth = 1
-    end = brace + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[start:end]
+DESKTOP_OBSERVER = SOURCE.parents[1] / 'ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc'
 
 
 PRELUDE = r'''
@@ -200,9 +189,9 @@ size_t DrainPostedTasks() {
   return ran;
 }
 
-class AppTabObserver {
+class DesktopTabObserver {
  public:
-  AppTabObserver(content::WebContents* contents, Log* log) : contents_(contents), log_(log) {}
+  DesktopTabObserver(content::WebContents* contents, Log* log) : contents_(contents), log_(log) {}
   content::WebContents* web_contents() const { return contents_; }
   void SendNavigation() {
     navigation_pending_ = false;
@@ -227,7 +216,7 @@ class AppTabObserver {
   Log* log_;
   bool navigation_pending_ = false;
   ardia::LoadSignals load_signals_;
-  base::WeakPtrFactory<AppTabObserver> weak_factory_{this};
+  base::WeakPtrFactory<DesktopTabObserver> weak_factory_{this};
 };
 '''
 
@@ -331,7 +320,7 @@ void IframeHistoryReachesTheHost() {
 struct AppWorld {
   content::WebContents contents;
   Log log;
-  AppTabObserver observer{&contents, &log};
+  DesktopTabObserver observer{&contents, &log};
   AppWorld() {
     DrainPostedTasks();
     observer.SendNavigation();
@@ -422,12 +411,12 @@ int main() {
 class TabLoadingTests(unittest.TestCase):
     def test_loading_progress_and_history_follow_the_top_frame(self):
         host = HOST.read_text()
-        app_host = APP_HOST.read_text()
+        desktop_observer = DESKTOP_OBSERVER.read_text()
         methods = [body(host, 'base::DictValue TabBinding::Navigation() const')]
         methods += [body(host, 'void TabBinding::' + name + '(') for name in [
             'ReportNavigation', 'ReportLoadingChange', 'DidFinishNavigation', 'DidStartLoading', 'DidStopLoading',
             'LoadProgressChanged']]
-        methods += [body(app_host, 'void AppTabObserver::' + name + '(') for name in [
+        methods += [body(desktop_observer, 'void DesktopTabObserver::' + name + '(') for name in [
             'NoteNavigation', 'SendPendingNavigation', 'NoteLoadingChange', 'DidStartLoading', 'DidStopLoading',
             'LoadProgressChanged', 'SendProgress', 'NoteHistoryChange']]
         with tempfile.TemporaryDirectory(prefix='ardia-tab-loading-') as directory:
@@ -445,13 +434,14 @@ class TabLoadingTests(unittest.TestCase):
             self.assertIn('tab loading scenarios passed', result.stdout)
 
     def test_the_app_host_wires_subframe_history_and_sends_what_it_caches(self):
-        app_host = APP_HOST.read_text()
-        finished = body(app_host, 'void AppTabObserver::DidFinishNavigation(')
+        self.assertIn('using AppTabObserver = ardia::desktop::DesktopTabObserver;', APP_HOST.read_text())
+        desktop_observer = DESKTOP_OBSERVER.read_text()
+        finished = body(desktop_observer, 'void DesktopTabObserver::DidFinishNavigation(')
         self.assertRegex(finished, r'if \(!handle->IsInPrimaryMainFrame\(\)\) \{\s*if \(handle->HasCommitted\(\)\) \{\s*NoteHistoryChange\(\);')
-        started = body(app_host, 'void AppTabObserver::DidStartNavigation(')
+        started = body(desktop_observer, 'void DesktopTabObserver::DidStartNavigation(')
         self.assertIn('NoteLoadingChange();', started)
         self.assertNotIn('NoteNavigation();', started)
-        sent = body(app_host, 'void AppTabObserver::SendNavigation(')
+        sent = body(desktop_observer, 'void DesktopTabObserver::SendNavigation(')
         self.assertIn('navigation_pending_ = false;', sent)
         self.assertIn('load_signals_.NoteLoadingUi(shows_loading_ui);', sent)
         self.assertIn('load_signals_.NoteHistory(controller.CanGoBack(), controller.CanGoForward());', sent)

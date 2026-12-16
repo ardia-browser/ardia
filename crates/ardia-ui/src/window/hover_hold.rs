@@ -59,42 +59,20 @@ struct FieldBounds {
     sidebar: Option<Bounds<Pixels>>,
     sidebar_actions: Option<Bounds<Pixels>>,
     toolbar: HashMap<TabId, Bounds<Pixels>>,
+    site_toolbar: Option<Bounds<Pixels>>,
+    site_sidebar: Option<Bounds<Pixels>>,
+}
+
+crate::window::forget::window_state! {
+    static SLIDES: HashMap<String, Slides>;
+    static HELD: HashMap<String, bool>;
+    static FIELD_BOUNDS: HashMap<String, FieldBounds>;
 }
 
 thread_local! {
-    static SLIDES: RefCell<HashMap<String, Slides>> = RefCell::new(HashMap::new());
-    static HELD: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
-    static FIELD_BOUNDS: RefCell<HashMap<String, FieldBounds>> = RefCell::new(HashMap::new());
     static NATIVE_MENUS: Cell<usize> = const { Cell::new(0) };
     static NATIVE_MENU_WINDOWS: RefCell<HashMap<gpui::WindowId, usize>> =
         RefCell::new(HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    SLIDES.with(|slides| crate::window::forget::drop_window_keys(&mut slides.borrow_mut(), window));
-    HELD.with(|held| crate::window::forget::drop_window_keys(&mut held.borrow_mut(), window));
-    FIELD_BOUNDS
-        .with(|bounds| crate::window::forget::drop_window_keys(&mut bounds.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "hover_hold::SLIDES",
-            SLIDES
-                .with(|slides| crate::window::forget::count_window_keys(&slides.borrow(), window)),
-        ),
-        (
-            "hover_hold::HELD",
-            HELD.with(|held| crate::window::forget::count_window_keys(&held.borrow(), window)),
-        ),
-        (
-            "hover_hold::FIELD_BOUNDS",
-            FIELD_BOUNDS
-                .with(|bounds| crate::window::forget::count_window_keys(&bounds.borrow(), window)),
-        ),
-    ]
 }
 
 pub fn record_sidebar_field(window: &str, bounds: Bounds<Pixels>) {
@@ -156,6 +134,40 @@ pub fn retain_toolbar_fields(window: &str, keep: impl Fn(&TabId) -> bool) {
             entry.toolbar.retain(|tab, _| keep(tab));
         }
     });
+}
+
+pub fn record_site_button(window: &str, in_sidebar: bool, bounds: Bounds<Pixels>) {
+    FIELD_BOUNDS.with(|map| {
+        let mut map = map.borrow_mut();
+        let entry = map.entry(window.to_owned()).or_default();
+        if in_sidebar {
+            entry.site_sidebar = Some(bounds);
+        } else {
+            entry.site_toolbar = Some(bounds);
+        }
+    });
+}
+
+pub fn site_button_bounds(window: &str, in_sidebar: bool) -> Option<Bounds<Pixels>> {
+    FIELD_BOUNDS.with(|map| {
+        map.borrow().get(window).and_then(|entry| {
+            if in_sidebar {
+                entry.site_sidebar
+            } else {
+                entry.site_toolbar
+            }
+        })
+    })
+}
+
+pub fn site_button_probe(window: String, in_sidebar: bool) -> AnyElement {
+    canvas(
+        move |bounds, _, _| record_site_button(&window, in_sidebar, bounds),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
 
 pub fn pointer_in_sidebar_field(window: &str, point: Point<Pixels>) -> bool {

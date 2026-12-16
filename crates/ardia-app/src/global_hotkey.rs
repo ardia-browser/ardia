@@ -1,12 +1,14 @@
 use std::time::Duration;
 
+use ardia_state::BrowserState;
 use ardia_state::shortcuts::{Key, Platform, Shortcut};
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, WindowId};
+use ardia_state::{Action, WindowId};
 
 use crate::coordinator::AppCoordinator;
 
 pub const COMMAND: &str = "newLittleArdia";
+pub const SEARCH_COMMAND: &str = "searchWithLittleArdia";
 pub const CARBON_COMMAND: u32 = 0x0100;
 pub const CARBON_SHIFT: u32 = 0x0200;
 pub const CARBON_OPTION: u32 = 0x0800;
@@ -105,6 +107,9 @@ pub fn chord(shortcut: &Shortcut, layout: &KeyLayout) -> Option<Chord> {
     })
 }
 
+#[cfg(target_os = "macos")]
+mod search;
+
 pub fn wanted(
     state: &BrowserState,
     app_active: bool,
@@ -126,12 +131,14 @@ mod mac {
     use std::sync::Weak;
 
     use block2::RcBlock;
-    use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_foundation::{MainThreadMarker, NSString};
+    use objc2_foundation::MainThreadMarker;
 
-    use super::{Chord, wanted};
+    use super::{
+        Chord,
+        search::{HotKeyRole, HotKeys, wanted_search},
+        wanted,
+    };
     use crate::coordinator::AppCoordinator;
     use crate::main_thread::mac::app_active;
     use ardia_state::shortcuts::ShiftLayer;
@@ -310,14 +317,39 @@ mod mac {
     const NOT_HANDLED: i32 = -9874;
 
     #[derive(Default)]
+    struct Slot {
+        registered: Option<(Chord, usize)>,
+        held_back: Option<Chord>,
+        refused: Option<Chord>,
+    }
+
+    impl Slot {
+        fn current(&self) -> Option<Chord> {
+            self.registered
+                .map(|(chord, _)| chord)
+                .or(self.held_back)
+                .or(self.refused)
+        }
+    }
+
+    #[derive(Default)]
     struct HotKey {
         coordinator: Weak<AppCoordinator>,
         background: bool,
-        registered: Option<(Chord, usize)>,
-        held_back: Option<Chord>,
+        little: Slot,
+        search: Slot,
         handler: bool,
         watching: bool,
         layout: Option<Vec<Option<String>>>,
+    }
+
+    impl HotKey {
+        fn slot(&mut self, role: HotKeyRole) -> &mut Slot {
+            match role {
+                HotKeyRole::Little => &mut self.little,
+                HotKeyRole::Search => &mut self.search,
+            }
+        }
     }
 
     thread_local! {
@@ -340,21 +372,33 @@ mod mac {
         if status != 0 || id.signature != SIGNATURE {
             return NOT_HANDLED;
         }
+        let Some(role) = HotKeyRole::from_id(id.id) else {
+            return NOT_HANDLED;
+        };
         let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
         if let Some(coordinator) = coordinator {
-            log::info!("the Little Ardia shortcut was pressed in another app");
-            coordinator.open_little_ardia_from_shortcut();
+            match role {
+                HotKeyRole::Little => {
+                    log::info!("the Little Ardia shortcut was pressed in another app");
+                    coordinator.open_little_ardia_from_shortcut();
+                }
+                HotKeyRole::Search => {
+                    log::info!("the Search with Little Ardia shortcut was pressed");
+                    coordinator.toggle_little_search_from_shortcut();
+                }
+            }
         }
         0
     }
 
-    fn unregister(hot_key: &mut HotKey) {
-        if let Some((_, reference)) = hot_key.registered.take() {
+    fn unregister(slot: &mut Slot) {
+        if let Some((_, reference)) = slot.registered.take() {
             unsafe {
                 UnregisterEventHotKey(reference as *mut c_void);
             }
         }
-        hot_key.held_back = None;
+        slot.held_back = None;
+        slot.refused = None;
     }
 
     fn install_handler(hot_key: &mut HotKey) {
@@ -380,52 +424,22 @@ mod mac {
     }
 
     fn watch_activation() {
+        use crate::note_center::{Center, Queue, observe_forever};
         let names = [
-            (
-                "NSNotificationCenter",
-                "NSApplicationDidBecomeActiveNotification",
-            ),
-            (
-                "NSNotificationCenter",
-                "NSApplicationDidResignActiveNotification",
-            ),
-            ("NSDistributedNotificationCenter", INPUT_SOURCE_CHANGED),
+            (Center::App, "NSApplicationDidBecomeActiveNotification"),
+            (Center::App, "NSApplicationDidResignActiveNotification"),
+            (Center::Distributed, INPUT_SOURCE_CHANGED),
         ];
-        unsafe {
-            let queue: Option<Retained<AnyObject>> = msg_send![class!(NSOperationQueue), mainQueue];
-            let Some(queue) = queue else {
-                return;
-            };
-            for (center_class, name) in names {
-                let center: Option<Retained<AnyObject>> = match center_class {
-                    "NSDistributedNotificationCenter" => {
-                        msg_send![class!(NSDistributedNotificationCenter), defaultCenter]
-                    }
-                    _ => msg_send![class!(NSNotificationCenter), defaultCenter],
-                };
-                let Some(center) = center else {
-                    continue;
-                };
-                let layout_changed = name == INPUT_SOURCE_CHANGED;
-                let block = RcBlock::new(move |_: NonNull<AnyObject>| {
-                    if layout_changed {
-                        let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
-                        input_source_changed(coordinator.as_deref());
-                    }
-                    refresh();
-                });
-                let name = NSString::from_str(name);
-                let nothing: *const AnyObject = std::ptr::null();
-                let observer: Option<Retained<AnyObject>> = msg_send![
-                    &*center,
-                    addObserverForName: &*name,
-                    object: nothing,
-                    queue: &*queue,
-                    usingBlock: &*block
-                ];
-                std::mem::forget(observer);
-                std::mem::forget(block);
-            }
+        for (center, name) in names {
+            let layout_changed = name == INPUT_SOURCE_CHANGED;
+            let block = RcBlock::new(move |_: NonNull<AnyObject>| {
+                if layout_changed {
+                    let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
+                    input_source_changed(coordinator.as_deref());
+                }
+                refresh();
+            });
+            observe_forever(center, name, Queue::Main, &block);
         }
     }
 
@@ -438,66 +452,82 @@ mod mac {
         }
     }
 
+    fn cached_layout() -> Vec<Option<String>> {
+        HOT_KEY.with(|h| {
+            h.borrow_mut()
+                .layout
+                .get_or_insert_with(live_layout)
+                .clone()
+        })
+    }
+
     pub fn refresh() {
         let Some(coordinator) = HOT_KEY.with(|h| h.borrow().coordinator.upgrade()) else {
             return;
         };
         let state = coordinator.store().snapshot();
-        let want = wanted(&state, app_active(), || {
-            HOT_KEY.with(|h| {
-                h.borrow_mut()
-                    .layout
-                    .get_or_insert_with(live_layout)
-                    .clone()
-            })
-        });
+        let active = app_active();
+        let keys = HotKeys::of(
+            wanted(&state, active, cached_layout),
+            wanted_search(&state, active, cached_layout),
+        );
         HOT_KEY.with(|h| {
             let mut hot_key = h.borrow_mut();
-            let current = hot_key
-                .registered
-                .map(|(chord, _)| chord)
-                .or(hot_key.held_back);
-            if current == want {
-                return;
+            for role in HotKeyRole::ALL {
+                if hot_key.slot(role).current() != role.chord(keys) {
+                    unregister(hot_key.slot(role));
+                }
             }
-            unregister(&mut hot_key);
-            let Some(chord) = want else {
-                return;
-            };
-            if hot_key.background {
-                hot_key.held_back = Some(chord);
-                log::info!(
-                    "global shortcut {}/{} not registered (background mode)",
-                    chord.key_code,
-                    chord.modifiers
-                );
-                return;
+            for role in HotKeyRole::ALL {
+                register(&mut hot_key, role, role.chord(keys));
             }
-            install_handler(&mut hot_key);
-            let mut reference = std::ptr::null_mut();
-            let status = unsafe {
-                RegisterEventHotKey(
-                    chord.key_code,
-                    chord.modifiers,
-                    EventHotKeyId {
-                        signature: SIGNATURE,
-                        id: 1,
-                    },
-                    GetApplicationEventTarget(),
-                    0,
-                    &mut reference,
-                )
-            };
-            if status != 0 || reference.is_null() {
-                log::info!(
-                    "global shortcut {}/{} is taken ({status})",
-                    chord.key_code,
-                    chord.modifiers
-                );
-                return;
-            }
-            hot_key.registered = Some((chord, reference as usize));
         });
+    }
+
+    fn register(hot_key: &mut HotKey, role: HotKeyRole, want: Option<Chord>) {
+        if hot_key.slot(role).current() == want {
+            return;
+        }
+        let Some(chord) = want else {
+            return;
+        };
+        if hot_key.background {
+            hot_key.slot(role).held_back = Some(chord);
+            log::info!(
+                "global shortcut {}/{} not registered (background mode)",
+                chord.key_code,
+                chord.modifiers
+            );
+            return;
+        }
+        install_handler(hot_key);
+        let mut reference = std::ptr::null_mut();
+        let status = unsafe {
+            RegisterEventHotKey(
+                chord.key_code,
+                chord.modifiers,
+                EventHotKeyId {
+                    signature: SIGNATURE,
+                    id: role.id(),
+                },
+                GetApplicationEventTarget(),
+                0,
+                &mut reference,
+            )
+        };
+        if status != 0 || reference.is_null() {
+            log::info!(
+                "global shortcut {}/{} is taken ({status})",
+                chord.key_code,
+                chord.modifiers
+            );
+            if role == HotKeyRole::Search {
+                ardia_telemetry::counts::count("little_ardia_search_shortcut_taken");
+                hot_key.slot(role).refused = Some(chord);
+            }
+            return;
+        }
+        hot_key.slot(role).registered = Some((chord, reference as usize));
     }
 
     pub fn sync(coordinator: &AppCoordinator, background: bool) {
@@ -518,13 +548,36 @@ mod mac {
 }
 
 impl AppCoordinator {
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn open_little_ardia_from_shortcut(&self) {
         ardia_telemetry::counts::count("little_ardia_global_shortcut_opens");
+        self.summon_little_ardia(None, "little_ardia_global_shortcut_behind");
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn toggle_little_search_from_shortcut(&self) {
+        ardia_telemetry::counts::count("little_ardia_search_shortcut_presses");
+        self.toggle_little_search();
+    }
+
+    pub(crate) fn toggle_little_search(&self) {
+        self.effect(crate::coordinator::ShellEffect::ToggleLittleSearch);
+    }
+
+    pub(crate) fn open_little_ardia_from_search(&self, url: String) {
+        if url.trim().is_empty() {
+            return;
+        }
+        ardia_telemetry::counts::count("little_ardia_search_bar_results_opened");
+        self.summon_little_ardia(Some(url), "little_ardia_search_result_behind");
+    }
+
+    fn summon_little_ardia(&self, url: Option<String>, behind: &'static str) {
         let summon = !self.config().background && !app_in_front();
         let summoned = match self.dispatch_action(Action::OpenWindow {
             kind: WindowKind::LittleArdia,
             profile: None,
-            url: None,
+            url,
             frame: None,
         }) {
             Ok(outcome) => outcome.window,
@@ -543,18 +596,18 @@ impl AppCoordinator {
             "ardia-little-landing",
             crate::counted::token(),
             LANDING_CHECK,
-            move |me| me.check_little_landing(&window),
+            move |me| me.check_little_landing(&window, behind),
         );
     }
 
-    fn check_little_landing(&self, window: &WindowId) {
+    fn check_little_landing(&self, window: &WindowId, behind: &'static str) {
         if self.store().snapshot().window(window.as_str()).is_none() {
             return;
         }
         let keyed = self.platform_focus_window().as_ref() == Some(window);
         if !landed(keyed, app_in_front()) {
-            log::info!("the Little Ardia shortcut window isn't in front with the keyboard");
-            ardia_telemetry::counts::count("little_ardia_global_shortcut_behind");
+            log::info!("the summoned Little Ardia window isn't in front with the keyboard");
+            ardia_telemetry::counts::count(behind);
         }
     }
 
@@ -573,6 +626,15 @@ pub fn landed(keyed: bool, app_in_front: bool) -> bool {
 #[cfg(target_os = "macos")]
 pub fn live_shift_layer() -> ardia_state::shortcuts::ShiftLayer {
     mac::shift_layer()
+}
+
+#[cfg(target_os = "macos")]
+pub fn window_cycle_key() -> Option<char> {
+    let layout = mac::live_layout();
+    let text = layout.get(50)?.as_deref()?;
+    let mut chars = text.chars();
+    let c = chars.next()?;
+    chars.next().is_none().then_some(c)
 }
 
 #[cfg(target_os = "macos")]
@@ -885,13 +947,9 @@ mod tests {
         use ardia_state::windows::WindowKind;
 
         let _started = crate::telemetry::test_client::start(true);
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("hotkey-press"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "hotkey-press",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
         app.start();
@@ -935,13 +993,9 @@ mod tests {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
 
         let _started = crate::telemetry::test_client::start(true);
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("hotkey-landing"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "hotkey-landing",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
         app.start();

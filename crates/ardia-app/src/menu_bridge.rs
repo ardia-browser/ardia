@@ -8,7 +8,7 @@ use ardia_state::windows::{
 };
 use ardia_state::{BrowserState, EntryId, ProfileId, TabId, WindowId};
 use ardia_ui::pages::PageKind;
-use ardia_ui::{PageCommand, UiHost, UtilityWindowKind};
+use ardia_ui::{HostCommand, PageCommand, UiHost, UtilityWindowKind};
 use serde_json::Value;
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
@@ -17,7 +17,6 @@ use crate::webkit::page_file::InspectorPanel;
 pub const IDC_VIEW_SOURCE: i32 = 35002;
 pub const IDC_PRINT: i32 = 35003;
 pub const IDC_SAVE_PAGE: i32 = 35004;
-pub const IDC_EMAIL_PAGE_LOCATION: i32 = 35006;
 pub const IDC_BASIC_PRINT: i32 = 35007;
 pub const IDC_TASK_MANAGER: i32 = 40006;
 pub const IDC_INSTALL_PWA: i32 = 40254;
@@ -212,21 +211,19 @@ impl AppCoordinator {
     ) -> Result<CommandOutcome, String> {
         let state = self.store().snapshot();
         let window = window.ok_or("there's no window")?;
-        let profile = state
-            .window(window.as_str())
-            .map(|w| w.profile_id.clone())
-            .ok_or("there's no window")?;
+        let win = state.window(window.as_str()).ok_or("there's no window")?;
         let (Some(engine), Some(engine_window), Some(engine_profile)) = (
             self.engine(),
             self.engine_window(&window),
-            self.engine_profile(&profile),
+            self.engine_profile(&win.profile_id),
         ) else {
             return Err("the page isn't open in the engine".into());
         };
-        engine
-            .execute_chrome_command(engine_window, command, engine_profile)
-            .map_err(|e| e.to_string())
-            .map(|_| CommandOutcome::Ran)
+        match engine.execute_chrome_command(engine_window, command, engine_profile) {
+            Ok(true) => Ok(CommandOutcome::Ran),
+            Ok(false) => Err("the window can't do that right now".into()),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     fn toggle_setting(&self, key: &str) -> Result<CommandOutcome, String> {
@@ -374,12 +371,7 @@ impl AppCoordinator {
             .filter(|aimed| front_page.as_ref() != Some(*aimed))
             .cloned();
         *on_peek = untargeted && peek_page.is_some();
-        let tab = target_tab.or(peek_page).or_else(|| {
-            window
-                .as_ref()
-                .and_then(|w| state.active_tab(w.as_str()))
-                .map(|t| t.id.clone())
-        });
+        let tab = target_tab.or(front_page);
         let run_window = window.clone();
         let need_window = || window.clone().ok_or_else(|| "there's no window".to_owned());
         let need_tab = || tab.clone().ok_or_else(|| "there's no tab".to_owned());
@@ -500,6 +492,10 @@ impl AppCoordinator {
             }),
             BridgeCommand::App(Command::ToggleOpenLinksInLittleArdia) => {
                 self.toggle_setting("openLinksInLittleArdia")
+            }
+            BridgeCommand::App(Command::SearchWithLittleArdia) => {
+                self.toggle_little_search();
+                ran
             }
             BridgeCommand::App(Command::CloseTab) => {
                 let window = need_window()?;
@@ -901,23 +897,23 @@ impl AppCoordinator {
                     .map(|()| CommandOutcome::Ran)
             }
             BridgeCommand::App(Command::Reload) => {
-                self.reload(need_tab()?, false);
+                self.send(HostCommand::Reload(need_tab()?, false));
                 ran
             }
             BridgeCommand::App(Command::ForceReload) => {
-                self.reload(need_tab()?, true);
+                self.send(HostCommand::Reload(need_tab()?, true));
                 ran
             }
             BridgeCommand::App(Command::Stop) => {
-                self.stop_loading(need_tab()?);
+                self.send(HostCommand::StopLoading(need_tab()?));
                 ran
             }
             BridgeCommand::App(Command::Back) => {
-                self.go_back(need_tab()?);
+                self.send(HostCommand::GoBack(need_tab()?));
                 ran
             }
             BridgeCommand::App(Command::Forward) => {
-                self.go_forward(need_tab()?);
+                self.send(HostCommand::GoForward(need_tab()?));
                 ran
             }
             BridgeCommand::App(cmd @ (Command::InspectElements | Command::JavaScriptConsole)) => {
@@ -944,7 +940,7 @@ impl AppCoordinator {
                     .map_err(|e| e.to_string())
             }
             BridgeCommand::App(Command::ToggleDevTools) => {
-                self.toggle_devtools(need_tab()?);
+                self.send(HostCommand::ToggleDevTools(need_tab()?));
                 ran
             }
             BridgeCommand::App(Command::FindInPage) => {
@@ -968,7 +964,11 @@ impl AppCoordinator {
                     .map(|t| t.live.find.query.clone())
                     .filter(|query| !query.is_empty())
                     .ok_or("there's nothing to find")?;
-                self.find_in_page(tab, query, cmd == Command::FindNext);
+                self.send(HostCommand::FindInPage {
+                    tab,
+                    query,
+                    forward: cmd == Command::FindNext,
+                });
                 ran
             }
             BridgeCommand::App(cmd @ (Command::ZoomIn | Command::ZoomOut | Command::ZoomReset))
@@ -979,7 +979,7 @@ impl AppCoordinator {
                     Command::ZoomOut => -1,
                     _ => 0,
                 };
-                self.zoom_step(need_tab()?, direction);
+                self.send(HostCommand::ZoomStep(need_tab()?, direction));
                 ran
             }
             BridgeCommand::App(
@@ -1015,7 +1015,7 @@ impl AppCoordinator {
                 ran
             }
             BridgeCommand::App(Command::Share) => {
-                self.share_tab(need_tab()?);
+                self.send(HostCommand::ShareTab(need_tab()?));
                 ran
             }
             BridgeCommand::App(cmd @ (Command::CopyUrl | Command::CopyUrlAsMarkdown)) => {
@@ -1056,8 +1056,7 @@ impl AppCoordinator {
     }
 
     pub fn check_for_updates_now(&self) {
-        let (scratch, background) = (self.config().scratch, self.config().background);
-        crate::updater::with(scratch, background, |updater| updater.check_now());
+        crate::updater::check_for_updates_from_menu(self);
     }
 
     fn open_in_tab(&self, url: &str) -> Result<(), String> {
@@ -1833,13 +1832,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn untitled_bookmarks_and_folders_keep_a_name_in_the_bookmarks_menu() {
-        let store = ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
-            ardia_state::ids::IdGen::with_launch("menu-untitled"),
-        );
+        let store = crate::test_fixtures::fresh_store(ardia_state::ids::IdGen::with_launch(
+            "menu-untitled",
+        ));
         let profile = ardia_state::ProfileId::new(&store.snapshot().settings.default_profile_id);
         store
             .dispatch(ardia_state::Action::AddBookmarkAt {
@@ -1872,11 +1867,7 @@ mod tests {
 
     #[test]
     fn check_for_updates_from_the_menu_reaches_the_updater() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("menu-updates"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -1898,11 +1889,7 @@ mod tests {
 
     #[test]
     fn menu_zoom_runs_in_the_window_so_the_zoom_bubble_shows() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("menu-zoom"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -2096,11 +2083,7 @@ mod tests {
     }
 
     fn routed_app() -> std::sync::Arc<crate::AppCoordinator> {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("menu-routes"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -2164,6 +2147,17 @@ mod tests {
             bounced.is_empty(),
             "app commands sent back to the window, which would loop: {bounced:?}"
         );
+    }
+
+    #[test]
+    fn chrome_command_reports_false_engine_result_as_not_run() {
+        let app = routed_app();
+        let window = app.focused_window();
+        assert_eq!(
+            app.chrome_command(window.clone(), IDC_TASK_MANAGER),
+            Ok(CommandOutcome::Ran)
+        );
+        assert!(app.chrome_command(window, 0).is_err());
     }
 
     #[cfg(target_os = "macos")]

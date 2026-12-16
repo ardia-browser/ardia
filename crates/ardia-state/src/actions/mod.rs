@@ -13,7 +13,7 @@ use crate::ids::{
 use crate::model::{Frame, Millis, Orientation, PageEngine, PageKind, TabLayout, TabPage, TabPin};
 use crate::omnibox::url::resolve_input;
 use crate::profiles::{ColorChoice, Profile};
-use crate::settings::{AfterClosingTab, NewTabPosition, SettingsPatch};
+use crate::settings::{AfterClosingTab, NewTabPosition, OnLaunch, SettingsPatch};
 use crate::shortcuts::{Shortcut, reset_override, set_override};
 use crate::splits::{MAX_SPLIT_PANES, PaneDirection, SplitSide, SplitView, even_slots};
 use crate::state::{BrowserState, order_sections, section_rank};
@@ -30,10 +30,13 @@ mod bookmarks_edit;
 mod changes;
 mod closing;
 mod container_ops;
+mod fast_path;
 mod folder_looks;
 mod group_moves;
 mod group_ops;
+mod layout_restore;
 mod library;
+mod move_tabs;
 mod peek;
 mod pin_homes;
 mod pin_mirror;
@@ -41,9 +44,11 @@ mod placement;
 mod profile_moves;
 mod profile_ops;
 mod rearrange;
+mod reduce;
 mod reopen;
 mod shared_ungroup;
 mod split_ops;
+mod split_origins;
 mod sync_mark;
 mod tab_mirror;
 mod tab_ops;
@@ -59,6 +64,7 @@ pub(crate) use changes::settle_cast_popovers;
 pub use changes::{ChangeSet, Topics};
 pub use group_moves::can_move_group;
 pub use pin_homes::{away_from_home, keeps_last_page, reopens_at_pinned_url, same_address};
+use top_app_mirror::WindowRestore;
 pub(crate) use window_ops::{HistoryPageLookup, parked_tab_snapshot_with};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -77,6 +83,8 @@ pub enum ActionError {
     NoContainer(String),
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("{at}: {why}")]
+    LayoutEntry { at: String, why: &'static str },
     #[error(transparent)]
     Bookmark(#[from] BookmarkError),
 }
@@ -94,6 +102,8 @@ pub struct Outcome {
     pub ended_downloads: Vec<Download>,
     pub counts: Vec<(&'static str, u64)>,
     pub reopened: Option<Reopened>,
+    pub reopened_tabs: Vec<(TabId, TabId)>,
+    pub layout: Option<crate::saved_layout::RestoredLayout>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +119,8 @@ pub struct Tx<'a> {
     pub(crate) ids: &'a IdGen,
     pub(crate) out: Outcome,
     sidebar_moves: HashSet<TabId>,
+    window_restore: Option<WindowRestore>,
+    batch_tail: Option<(TabId, usize)>,
     noted_tabs: HashSet<TabId>,
     noted_tabs_len: usize,
     noted_groups: HashSet<GroupId>,
@@ -134,6 +146,49 @@ impl<'a> Tx<'a> {
         self.s.last_profile_id = last_profile;
     }
 
+    fn show_fresh_tabs_at_load(&mut self) {
+        let last_profile = self.s.last_profile_id.clone();
+        let windows: Vec<(WindowId, ProfileId)> = self
+            .s
+            .focus_order
+            .iter()
+            .filter_map(|id| self.s.windows.get(id))
+            .filter(|w| w.kind == WindowKind::Main)
+            .map(|w| (w.id.clone(), w.profile_id.clone()))
+            .collect();
+        for (window, profile) in windows {
+            match self.empty_card_in(&window, &profile) {
+                Some(card) => self.activate(&card),
+                None => {
+                    let fresh = NewTab {
+                        profile: Some(profile),
+                        ..NewTab::default()
+                    };
+                    if self.new_tab(&window, fresh).is_err() {
+                        continue;
+                    }
+                }
+            }
+        }
+        self.s.last_profile_id = last_profile;
+    }
+
+    fn empty_card_in(&self, window: &WindowId, profile: &ProfileId) -> Option<TabId> {
+        let w = self.s.windows.get(window)?;
+        let empty = |id: &TabId| {
+            self.s
+                .tabs
+                .get(id)
+                .is_some_and(|t| t.profile_id == *profile && self.s.is_empty_card_tab(t))
+                && self.s.group_of(id.as_str()).is_none()
+        };
+        w.active_tab_ids
+            .get(profile)
+            .filter(|id| empty(id))
+            .or_else(|| w.tab_ids.iter().find(|id| empty(id)))
+            .cloned()
+    }
+
     pub(crate) fn new(s: &'a mut BrowserState, now: Millis, ids: &'a IdGen) -> Self {
         Tx {
             s,
@@ -141,6 +196,8 @@ impl<'a> Tx<'a> {
             ids,
             out: Outcome::default(),
             sidebar_moves: HashSet::new(),
+            window_restore: None,
+            batch_tail: None,
             noted_tabs: HashSet::new(),
             noted_tabs_len: 0,
             noted_groups: HashSet::new(),
@@ -471,6 +528,11 @@ impl<'a> Tx<'a> {
                 })
                 .map(|_| ())
             }
+            Action::SetLastTabKeepsWindow { keeps } => {
+                self.s.last_tab_keeps_window = keeps;
+                self.out.changes.note(Topics::LIVE, true);
+                Ok(())
+            }
             Action::SetSidebarPeeking { window, peeking } => self
                 .edit_window(&window, Topics::CHROME, |w| {
                     w.chrome.sidebar_peeking = peeking
@@ -526,6 +588,11 @@ impl<'a> Tx<'a> {
             Action::CancelFreshTab { tab, previous } => self.cancel_fresh_tab(&tab, &previous),
             Action::ReopenClosed { window } => self.reopen(window.as_ref()),
             Action::RestoreClosed { id, window } => self.restore_entry(&id, window.as_ref()),
+            Action::RestoreLayout {
+                window,
+                layout,
+                close_others,
+            } => self.restore_layout(&window, &layout, close_others),
             Action::ClearRecentlyClosed { window } => {
                 self.clear_recently_closed(window.as_ref());
                 Ok(())
@@ -633,6 +700,7 @@ impl<'a> Tx<'a> {
                 self.unload_top_app(&tab);
                 Ok(())
             }
+            Action::PopOutTopApp { tab } => self.pop_out_top_app(&tab),
             Action::ForgetPages { tabs } => {
                 self.forget_pages(&tabs);
                 Ok(())
@@ -841,6 +909,12 @@ impl<'a> Tx<'a> {
                 title,
                 favicon,
             } => self.record_visit(profile, url, title, favicon),
+            Action::UpdateVisit {
+                profile,
+                url,
+                title,
+                favicon,
+            } => self.update_visit(profile, url, title, favicon),
             Action::RemoveHistory { profile, url } => self.remove_history(profile, url),
             Action::RemoveHistoryPages { profile, urls } => {
                 self.remove_history_pages(profile, urls)
@@ -946,57 +1020,14 @@ impl BrowserState {
                 tx.adopt_parked_pins(window, profile);
             }
         }
-        tx.settle_pin_homes(&empty);
-        let authored_pins = tx.s.clone();
-        tx.mirror_pins(&empty, &HashSet::new());
-        tx.mirror_top_apps(&empty, &authored_pins);
-        tx.activate_shown_at_load();
+        tx.window_restore = Some(WindowRestore::Session);
+        tx.settle_pins(&empty, &HashSet::new());
+        match tx.s.settings.on_launch() {
+            OnLaunch::KeepTabsUnloaded => tx.show_fresh_tabs_at_load(),
+            OnLaunch::KeepWindowsAndTabs | OnLaunch::StartFresh => tx.activate_shown_at_load(),
+        }
+        self.refresh_frozen_count();
         self
-    }
-
-    pub fn reduce(
-        &self,
-        action: Action,
-        now: Millis,
-        ids: &IdGen,
-    ) -> Result<(BrowserState, Outcome), ActionError> {
-        if let Action::TearOffTabs { tabs, frame } = &action {
-            return self.tear_off(tabs, *frame, now, ids);
-        }
-        if let Action::UpdatePage { tab, update } = &action
-            && self.is_fast_live_update(tab, update)
-        {
-            let mut next = self.clone();
-            let mut tx = Tx::new(&mut next, now, ids);
-            tx.update_page(tab, update.clone())?;
-            let out = std::mem::take(&mut tx.out);
-            return Ok((next, out));
-        }
-        let mut next = self.clone();
-        let mut tx = Tx::new(&mut next, now, ids);
-        tx.run(action)?;
-        let out = std::mem::take(&mut tx.out);
-        let moved = std::mem::take(&mut tx.sidebar_moves);
-        Ok(next.settled_with(self, now, ids, out, &moved))
-    }
-
-    fn is_fast_live_update(&self, id: &TabId, update: &PageUpdate) -> bool {
-        if update.url.is_some() || update.engine_tab_id.is_some() || update.requested.is_some() {
-            return false;
-        }
-        if self.settings.share_tabs_across_windows
-            && (update.title.is_some() || update.favicon.is_some() || update.security.is_some())
-        {
-            return false;
-        }
-        let Some(tab) = self.tabs.get(id) else {
-            return false;
-        };
-        tab.pin.is_none()
-            && !tab.live.peek
-            && tab.pin_key.is_none()
-            && tab.live_item.is_none()
-            && !self.in_pinned_container(id.as_str())
     }
 
     fn tear_off(
@@ -1012,17 +1043,17 @@ impl BrowserState {
         let mut tx = Tx::new(&mut next, now, ids);
         let (window, blank) = tx.open_torn_off_window(&tabs, frame)?;
         let out = std::mem::take(&mut tx.out);
-        let (opened, out) = next.settled_with(self, now, ids, out, &HashSet::new());
+        let (opened, out) = next.settled_with(self, now, ids, Some(out), &HashSet::new(), None);
         let mut next = opened.clone();
         let mut tx = Tx::new(&mut next, now, ids);
         tx.out = out;
         tx.move_torn_off(&tabs, &window, &blank)?;
         let out = std::mem::take(&mut tx.out);
-        Ok(next.settled_with(&opened, now, ids, out, &HashSet::new()))
+        Ok(next.settled_with(&opened, now, ids, Some(out), &HashSet::new(), None))
     }
 
     pub fn settled_after(self, prev: &BrowserState, now: Millis, ids: &IdGen) -> BrowserState {
-        self.settled_with(prev, now, ids, Outcome::default(), &HashSet::new())
+        self.settled_with(prev, now, ids, None, &HashSet::new(), None)
             .0
     }
 
@@ -1031,17 +1062,17 @@ impl BrowserState {
         prev: &BrowserState,
         now: Millis,
         ids: &IdGen,
-        before: Outcome,
+        before: Option<Outcome>,
         moved: &HashSet<TabId>,
+        restore: Option<WindowRestore>,
     ) -> (BrowserState, Outcome) {
         let mut tx = Tx::new(&mut self, now, ids);
-        tx.out = before;
+        let tracked = before.is_some();
+        tx.out = before.unwrap_or_default();
         tx.settle_groups();
         tx.settle_windows();
-        tx.settle_pin_homes(prev);
-        let authored_pins = tx.s.clone();
-        tx.mirror_pins(prev, moved);
-        tx.mirror_top_apps(prev, &authored_pins);
+        tx.window_restore = restore;
+        tx.settle_pins(prev, moved);
         tx.pages_into_splits(prev);
         tx.mirror_tabs(prev);
         tx.unshare_tabs(prev);
@@ -1049,16 +1080,32 @@ impl BrowserState {
         tx.expand_pins_on_pin(prev);
         tx.settle_containers(prev);
         tx.note_profiles_left(prev);
-        let mut out = std::mem::take(&mut tx.out);
-        let next = &mut self;
-        if crate::auto_clean_up::settle(next, prev, now) {
+        let out = std::mem::take(&mut tx.out);
+        if tracked {
+            self.update_frozen_count(prev, &out.changes.tabs);
+        } else {
+            self.refresh_frozen_count();
+        }
+        let out = self.finish_settling(prev, now, out, false);
+        (self, out)
+    }
+
+    fn finish_settling(
+        &mut self,
+        prev: &BrowserState,
+        now: Millis,
+        mut out: Outcome,
+        plain: bool,
+    ) -> Outcome {
+        let next = self;
+        if crate::auto_clean_up::settle_changes(next, prev, now, plain) {
             out.changes.note(Topics::CLOSED, false);
         }
         if let Some(groups) = crate::shown_tabs::settle_shown_tabs(next, prev) {
             next.groups = Arc::new(groups);
             out.changes.note(Topics::GROUPS, false);
         }
-        if let Some(settled) = crate::pin_share::settle_shared_pins(next, prev) {
+        if !plain && let Some(settled) = crate::pin_share::settle_shared_pins(next, prev) {
             out.changes.note_settled(next, &settled);
             *next = settled;
         }
@@ -1085,27 +1132,8 @@ impl BrowserState {
         if !Arc::ptr_eq(&next.groups, &prev.groups) {
             next.lookups.reset_groups();
         }
-        (self, out)
-    }
-
-    pub fn apply(
-        &mut self,
-        action: Action,
-        now: Millis,
-        ids: &IdGen,
-    ) -> Result<Outcome, ActionError> {
-        if let Action::UpdatePage { tab, update } = &action
-            && self.is_fast_live_update(tab, update)
-        {
-            let tab = tab.clone();
-            let update = update.clone();
-            let mut tx = Tx::new(self, now, ids);
-            tx.update_page(&tab, update)?;
-            return Ok(std::mem::take(&mut tx.out));
-        }
-        let (next, out) = self.reduce(action, now, ids)?;
-        *self = next;
-        Ok(out)
+        debug_assert_eq!(next.frozen_count, next.actual_frozen_count());
+        out
     }
 }
 

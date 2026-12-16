@@ -4,11 +4,13 @@ arav-arun
 avoid-ashraful
 bil0000
 bwfront
+deevee47
 fedyalight
 harshitruwali
 itsomsarraf
 kaanarici
 kshitijk4poor
+leoisadev1
 luangjokaj
 maciekzygmunt
 mantrakp04
@@ -20,9 +22,11 @@ nogi2027
 prshv1
 pruthvirajcodes
 sai0x20charan
+serviroo
 shivamhwp
 slukedev
 techsupportz
 torztomasz
 vlzuiev
 yishentu
+zortos293

@@ -6,18 +6,17 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, GroupId, ProfileId, TabId};
 use ardia_theme::motion::CubicBezier;
-use gpui::AppContext as _;
 use gpui::{
     Bounds, Modifiers, MouseButton, Pixels, Point, Quad, ScrollDelta, ScrollEvent, ScrollPhase,
     TestAppContext, VisualTestContext, point, px, size,
 };
 
-use super::support::{Browser, MacGlass};
+use super::support::MacGlass;
+use super::support::{Browser, FRAME, InWindow, OpenWindow};
 use crate::msg::Msg;
 use crate::sidebar::paint_log::{self, Mark, Painted};
 use crate::sidebar::{drag, group_list, list_motion, motion_clock};
 
-const FRAME: Duration = Duration::from_micros(16_667);
 const SLOP: f32 = 0.5;
 const SETTLE_FRAMES: usize = 15;
 const GLASS_SLACK: f32 = 1e-4;
@@ -238,7 +237,7 @@ impl Stage {
     }
 
     fn center(&self, cx: &mut Cx, name: &'static str) -> Pt {
-        self.browser.bounds(cx, name).expect(name).center()
+        self.browser.drawn(cx, name).center()
     }
 
     fn drag_onto_row(&self, cx: &mut Cx, from: Pt, nudge_y: f32, row_ix: usize) {
@@ -253,7 +252,7 @@ impl Stage {
 }
 
 pub(super) fn visual(b: &Browser, cx: &mut Cx) -> VisualTestContext {
-    VisualTestContext::from_window(b.handle.into(), cx)
+    b.visual(cx)
 }
 
 pub(super) fn with_win<T>(
@@ -261,8 +260,7 @@ pub(super) fn with_win<T>(
     cx: &mut Cx,
     f: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> T,
 ) -> T {
-    cx.update_window(b.handle.into(), |_, w, cx| f(w, cx))
-        .expect("open")
+    cx.in_window(b.handle.into(), |_, w, cx| f(w, cx))
 }
 
 pub(super) fn with_view<T>(
@@ -270,7 +268,7 @@ pub(super) fn with_view<T>(
     cx: &mut Cx,
     f: impl FnOnce(&mut WinView, &mut gpui::Window, &mut gpui::Context<WinView>) -> T,
 ) -> T {
-    b.handle.update(cx, f).expect("open")
+    b.handle.with_view(cx, f)
 }
 
 pub(super) fn add_site_tabs(b: &Browser, cx: &mut Cx, count: usize) -> Vec<TabId> {
@@ -811,7 +809,11 @@ pub fn no_flicker(film: &Film) -> Vec<Violation> {
         }
     }
     for key in film.uniq(|f| f.lit.iter().map(|l| l.key.clone())) {
-        let alpha = film.map(|f| f.lit(&key).map(|l| l.fill.map_or(0.0, |x| x.alpha)));
+        let alpha = film.map(|f| {
+            f.lit(&key)
+                .filter(|_| present(f, &key))
+                .map(|l| l.fill.map_or(0.0, |x| x.alpha))
+        });
         for (n, w) in alpha.windows(3).enumerate() {
             if let [Some(a), Some(b), Some(x)] = *w
                 && b + 0.02 < a
@@ -1675,8 +1677,7 @@ pub fn film_of(cx: &mut Cx, name: &str) -> Film {
 pub fn paced_film_of(cx: &mut Cx, name: &str) -> Film {
     let c = case(name);
     let stage = c.stage.build(cx);
-    let wait = crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50);
-    std::thread::sleep(wait);
+    super::support::outlast_page_focus_wait(cx);
     cx.run_until_parked();
     let spec = (c.timing, c.frames);
     record_film(c.name, &stage, cx, spec, None, Pace::OnRequest, |s, cx| {

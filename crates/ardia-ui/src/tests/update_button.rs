@@ -1,8 +1,8 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px};
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, px};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow, MacGlass, SteppedClock, apply_settings as settings};
 use crate::host::PendingUpdate;
 use crate::mock::HostCall;
 
@@ -11,45 +11,38 @@ const SIDEBARS: &[&str] = &["docked", "floating", "hidden"];
 const ADDRESS_BARS: &[&str] = &["toolbar", "sidebar"];
 
 fn ready() -> Option<PendingUpdate> {
-    Some(PendingUpdate {
-        version: "0.2.51 Nightly 2".into(),
-        downloaded: true,
-    })
+    Some(PendingUpdate::ready("0.2.51 Nightly 2"))
 }
 
-fn settings(browser: &Browser, cx: &mut TestAppContext, patch: SettingsPatch) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        },
-    );
+fn downloading() -> Option<PendingUpdate> {
+    Some(PendingUpdate::downloading(
+        "0.2.53",
+        38_400_000,
+        Some(91_200_000),
+    ))
 }
 
 fn with_download(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(ardia_state::downloads::Download {
-                id: ardia_state::DownloadId::new("d-1"),
-                url: "https://example.com/file.zip".into(),
-                filename: "file.zip".into(),
-                path: "/tmp/file.zip".into(),
-                state: ardia_state::downloads::DownloadState::Finished,
-                paused: false,
-                dangerous: None,
-                received: 10.0,
-                total: 10.0,
-                speed: 0.0,
-                mime_type: "application/zip".into(),
-                profile: None,
-                off_the_record: None,
-                staging: None,
-                start_time: None,
-                file: None,
-                extra: Default::default(),
-            }),
+        ardia_state::downloads::Download {
+            id: ardia_state::DownloadId::new("d-1"),
+            url: "https://example.com/file.zip".into(),
+            filename: "file.zip".into(),
+            path: "/tmp/file.zip".into(),
+            state: ardia_state::downloads::DownloadState::Finished,
+            paused: false,
+            dangerous: None,
+            received: 10.0,
+            total: 10.0,
+            speed: 0.0,
+            mime_type: "application/zip".into(),
+            profile: None,
+            off_the_record: None,
+            staging: None,
+            start_time: None,
+            file: None,
+            extra: Default::default(),
         },
     );
 }
@@ -59,10 +52,7 @@ fn tabs_hidden(browser: &Browser) -> bool {
 }
 
 fn window_size(browser: &Browser, cx: &mut TestAppContext) -> gpui::Size<Pixels> {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open")
+    browser.update(cx, |_, window, _| window.viewport_size())
 }
 
 fn inside(button: Bounds<Pixels>, size: gpui::Size<Pixels>) -> bool {
@@ -77,24 +67,27 @@ fn overlaps(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
     shared.size.width > px(0.5) && shared.size.height > px(0.5)
 }
 
+fn overlaps_scaled(a: Bounds<gpui::ScaledPixels>, b: Bounds<gpui::ScaledPixels>) -> bool {
+    let shared = a.intersect(&b);
+    shared.size.width > gpui::ScaledPixels::from(0.5)
+        && shared.size.height > gpui::ScaledPixels::from(0.5)
+}
+
 fn edge_hover(browser: &Browser, cx: &mut TestAppContext, over: bool) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(over), window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(over), window, cx)
+    });
     cx.run_until_parked();
 }
 
 fn reveal(browser: &Browser, cx: &mut TestAppContext) {
-    for over in [true, false, true] {
-        edge_hover(browser, cx, over);
-    }
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(gpui::point(px(400.0), px(300.0)), None, Modifiers::none());
     visual.simulate_mouse_move(gpui::point(px(400.0), px(1.0)), None, Modifiers::none());
     visual.run_until_parked();
+    for over in [true, false, true] {
+        edge_hover(browser, cx, over);
+    }
     browser.redraw(cx);
 }
 
@@ -117,7 +110,7 @@ fn settled(browser: &Browser, cx: &mut TestAppContext) -> Option<Bounds<Pixels>>
 
 fn conceal(browser: &Browser, cx: &mut TestAppContext) {
     edge_hover(browser, cx, false);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(gpui::point(px(400.0), px(300.0)), None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -127,6 +120,7 @@ fn chrome_hidden(browser: &Browser, cx: &mut TestAppContext) -> bool {
 }
 
 fn check(browser: &Browser, cx: &mut TestAppContext, label: &str) {
+    browser.update(cx, |view, _, _| view.dock.snap(view.dock.target()));
     browser.redraw(cx);
     browser.settle_rows(cx);
     let at_rest = browser.bounds(cx, "update-button");
@@ -166,6 +160,40 @@ fn check(browser: &Browser, cx: &mut TestAppContext, label: &str) {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn right_clicking_update_in_the_footer_keeps_the_new_tab_menu(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    settings(
+        &browser,
+        cx,
+        SettingsPatch::new().set("addressBar", "sidebar"),
+    );
+    browser.host.set_pending_update(ready());
+    browser.redraw(cx);
+    let at = browser.drawn(cx, "update-button").center();
+    assert!(browser.bounds(cx, "sidebar-footer").unwrap().contains(&at));
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(visual.take_window_menu(), None);
+    let menu = browser.view(cx, |view| view.ui.menu.clone());
+    assert_eq!(menu, Some((crate::msg::MenuTarget::NewTab, at)));
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn right_clicking_update_does_not_open_the_window_menu(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.host.set_pending_update(ready());
+    browser.redraw(cx);
+    let at = browser.drawn(cx, "update-button").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(visual.take_window_menu(), None);
+}
+
 #[gpui::test]
 fn the_update_button_shows_only_while_an_update_waits(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
@@ -184,6 +212,178 @@ fn the_update_button_shows_only_while_an_update_waits(cx: &mut TestAppContext) {
     browser.host.set_pending_update(None);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "update-button").is_none());
+}
+
+#[gpui::test]
+fn clicking_the_update_button_installs_in_every_stage_with_constant_width(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let stages = [
+        PendingUpdate::available("0.2.53"),
+        PendingUpdate::downloading("0.2.53", 0, None),
+        PendingUpdate::downloading("0.2.53", 38_400_000, Some(91_200_000)),
+        PendingUpdate::extracting("0.2.53", Some(0.65)),
+        PendingUpdate::ready("0.2.53"),
+    ];
+    let mut expected_width: Option<f32> = None;
+    for stage in stages {
+        browser.host.set_pending_update(Some(stage.clone()));
+        browser.redraw(cx);
+        let button = browser.drawn(cx, "update-button");
+        assert!(browser.bounds(cx, "update-button-progress").is_some());
+        if let Some(width) = expected_width {
+            assert!(
+                (f32::from(button.size.width) - width).abs() < 0.5,
+                "width jumped at {stage:?}: {button:?} vs {width}"
+            );
+        } else {
+            expected_width = Some(f32::from(button.size.width));
+        }
+        browser.host.take_calls();
+        browser.click(cx, "update-button");
+        let calls = browser.host.calls();
+        assert!(
+            calls.contains(&HostCall::Update(crate::host::UpdateCommand::Install)),
+            "{stage:?}: {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|call| matches!(
+                call,
+                HostCall::Utility(crate::host::UtilityWindowKind::Settings)
+            )),
+            "{stage:?}: {calls:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_update_button_uses_liquid_glass_when_enabled_and_solid_when_classic(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.visual(cx).composite_mac_glass(true);
+    crate::look::note_liquid_glass_available(true);
+    for appearance in ["dark", "light"] {
+        for stage in [downloading(), ready()] {
+            browser.host.set_pending_update(stage.clone());
+            settings(
+                &browser,
+                cx,
+                SettingsPatch::new()
+                    .set("appearance", appearance)
+                    .set("interfaceStyle", "glass"),
+            );
+            browser.redraw(cx);
+            crate::sidebar::motion_clock::advance(crate::sidebar::update_button::APPEAR);
+            browser.redraw(cx);
+            let button = browser.drawn(cx, "update-button");
+            let glass_regions = cx.in_window(browser.handle.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let scaled = button.scale(window.scale_factor());
+                window
+                    .rendered_scene()
+                    .liquid_glass_regions
+                    .iter()
+                    .filter(|region| overlaps_scaled(region.bounds, scaled))
+                    .count()
+            });
+            assert_eq!(
+                glass_regions, 1,
+                "expected 1 liquid glass region for update button ({appearance}, {stage:?})"
+            );
+
+            settings(
+                &browser,
+                cx,
+                SettingsPatch::new()
+                    .set("appearance", appearance)
+                    .set("interfaceStyle", "classic"),
+            );
+            browser.redraw(cx);
+            let button = browser.drawn(cx, "update-button");
+            let classic_regions = cx.in_window(browser.handle.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let scaled = button.scale(window.scale_factor());
+                window
+                    .rendered_scene()
+                    .liquid_glass_regions
+                    .iter()
+                    .filter(|region| overlaps_scaled(region.bounds, scaled))
+                    .count()
+            });
+            assert_eq!(
+                classic_regions, 0,
+                "expected 0 liquid glass regions in classic mode ({appearance}, {stage:?})"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn the_update_button_runs_field_load_fill_and_sweeps_cleanly_into_ready(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    settings(
+        &browser,
+        cx,
+        SettingsPatch::new().set("interfaceStyle", "classic"),
+    );
+    let quads_in = |browser: &Browser, cx: &mut TestAppContext, button: Bounds<Pixels>| {
+        browser.redraw(cx);
+        cx.in_window(browser.handle.into(), |_, window, _| {
+            let scaled = button.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .iter()
+                .filter(|quad| overlaps_scaled(quad.bounds, scaled))
+                .count()
+        })
+    };
+
+    browser
+        .host
+        .set_pending_update(Some(PendingUpdate::available("0.2.53")));
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(crate::sidebar::update_button::APPEAR);
+    browser.redraw(cx);
+    let button = browser.drawn(cx, "update-button");
+    let at_rest = quads_in(&browser, cx, button);
+    assert!(at_rest > 0, "expected settled button quads");
+
+    browser.host.set_pending_update(downloading());
+    let _ = quads_in(&browser, cx, button);
+    crate::sidebar::motion_clock::advance(crate::content::load_fill::LASTING_AFTER);
+    let _ = quads_in(&browser, cx, button);
+    crate::sidebar::motion_clock::advance(crate::content::load_fill::SHOW);
+    let during_download = quads_in(&browser, cx, button);
+    assert!(
+        during_download > at_rest,
+        "expected FieldLoadFill layers during download ({during_download} <= {at_rest})"
+    );
+
+    browser
+        .host
+        .set_pending_update(Some(PendingUpdate::ready("0.2.53")));
+    let _ = quads_in(&browser, cx, button);
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(120));
+    let during_sweep = quads_in(&browser, cx, button);
+    assert!(
+        during_sweep > at_rest,
+        "expected FieldLoadFill finish sweep when transitioning to Ready ({during_sweep} <= {at_rest})"
+    );
+
+    crate::sidebar::motion_clock::advance(
+        crate::content::load_fill::FINISH
+            + crate::content::load_fill::HOLD
+            + crate::content::load_fill::HIDE,
+    );
+    let after_finish = quads_in(&browser, cx, button);
+    assert_eq!(
+        after_finish, at_rest,
+        "expected FieldLoadFill to fade out cleanly after Ready sweep"
+    );
 }
 
 #[gpui::test]
@@ -236,7 +436,8 @@ fn the_update_button_stays_in_a_narrow_window(cx: &mut TestAppContext) {
     for layout in LAYOUTS {
         settings(&browser, cx, SettingsPatch::new().set("tabLayout", *layout));
         for width in [520.0, 760.0] {
-            VisualTestContext::from_window(browser.handle.into(), cx)
+            browser
+                .visual(cx)
                 .simulate_resize(gpui::size(px(width), px(560.0)));
             check(&browser, cx, &format!("layout={layout} width={width}"));
         }
@@ -258,36 +459,42 @@ fn the_update_button_shares_a_narrow_sidebar_with_downloads(cx: &mut TestAppCont
             },
         );
     }
-    for address in ADDRESS_BARS {
-        for width in [160.0, 190.0, 240.0] {
-            settings(
-                &browser,
-                cx,
-                SettingsPatch::new()
-                    .set("sidebarWidth", width)
-                    .set("addressBar", *address),
-            );
-            let label = format!("sidebar width={width} address={address}");
-            check(&browser, cx, &label);
-            let button = browser.bounds(cx, "update-button").expect("shown");
-            let sidebar = browser
-                .bounds(cx, "sidebar")
-                .expect("the sidebar is docked");
-            assert!(
-                button.origin.x >= sidebar.origin.x
-                    && button.origin.x + button.size.width <= sidebar.origin.x + sidebar.size.width,
-                "{label}: {button:?} leaves the sidebar {sidebar:?}"
-            );
-            for id in browser.state().profile_order.iter() {
-                let dot = browser
-                    .bounds(cx, Box::leak(format!("profile-dot:{id}").into_boxed_str()))
-                    .expect("every profile shows its dot");
-                assert!(
-                    !overlaps(dot, button)
-                        && dot.origin.x + dot.size.width
-                            <= sidebar.origin.x + sidebar.size.width + px(0.5),
-                    "{label}: the dot {dot:?} runs under {button:?} or out of {sidebar:?}"
+    for update in [
+        downloading(),
+        Some(PendingUpdate::downloading("0.2.53", 0, None)),
+        Some(PendingUpdate::extracting("0.2.53", Some(0.65))),
+        ready(),
+    ] {
+        browser.host.set_pending_update(update.clone());
+        for address in ADDRESS_BARS {
+            for width in [160.0, 190.0, 240.0] {
+                settings(
+                    &browser,
+                    cx,
+                    SettingsPatch::new()
+                        .set("sidebarWidth", width)
+                        .set("addressBar", *address),
                 );
+                let label = format!("sidebar width={width} address={address} update={update:?}");
+                check(&browser, cx, &label);
+                let button = browser.drawn(cx, "update-button");
+                let sidebar = browser.drawn(cx, "sidebar");
+                assert!(
+                    button.origin.x >= sidebar.origin.x
+                        && button.origin.x + button.size.width
+                            <= sidebar.origin.x + sidebar.size.width,
+                    "{label}: {button:?} leaves the sidebar {sidebar:?}"
+                );
+                for id in browser.state().profile_order.iter() {
+                    let dot =
+                        browser.drawn(cx, Box::leak(format!("profile-dot:{id}").into_boxed_str()));
+                    assert!(
+                        !overlaps(dot, button)
+                            && dot.origin.x + dot.size.width
+                                <= sidebar.origin.x + sidebar.size.width + px(0.5),
+                        "{label}: the dot {dot:?} runs under {button:?} or out of {sidebar:?}"
+                    );
+                }
             }
         }
     }

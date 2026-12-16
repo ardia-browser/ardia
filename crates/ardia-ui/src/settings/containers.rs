@@ -176,7 +176,7 @@ fn icon_glyph(view: &SettingsWindowView, icon: Option<&str>) -> AnyElement {
         ),
         (None, Some(text)) => div()
             .flex_none()
-            .text_size(px(13.))
+            .text_size(px(crate::primitives::tokens::type_size::body()))
             .child(SharedString::from(text.to_owned()))
             .into_any_element(),
         (None, None) => div().flex_none().w(px(18.)).into_any_element(),
@@ -209,11 +209,11 @@ pub fn sheet(view: &SettingsWindowView) -> Vec<AnyElement> {
             )
             .child(swatch(color, selected))
     });
-    let emit = view.emit.clone();
     let dialog = Dialog::sheet("container-sheet", SheetSize::M, &p)
-        .on_dismiss(move |window, cx| {
-            emit.send(Msg::Command(SharedString::new_static(CLOSE)), window, cx)
-        })
+        .on_dismiss(
+            view.emit
+                .dismiss(Msg::Command(SharedString::new_static(CLOSE))),
+        )
         .child(dialog_title(title, None, None, &p))
         .child(
             div()
@@ -234,12 +234,12 @@ pub fn sheet(view: &SettingsWindowView) -> Vec<AnyElement> {
                 .mt(px(12.))
                 .text_size(px(type_size::caption()))
                 .text_color(p.text_secondary)
-                .child("Colour"),
+                .child("Color"),
         )
         .child(
             div()
                 .id("container-colors")
-                .a11y(Role::RadioGroup, "Container colour")
+                .a11y(Role::RadioGroup, "Container color")
                 .mt(px(4.))
                 .flex()
                 .flex_wrap()

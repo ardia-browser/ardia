@@ -1,5 +1,3 @@
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
-
 mod freeze;
 mod hist;
 mod names;
@@ -191,7 +189,8 @@ fn write_trace(write: fn(&Path) -> std::io::Result<usize>) {
 }
 
 pub fn stop() {
-    STOPPING.store(true, Ordering::Release);
+    STOPPING.store(true, Ordering::SeqCst);
+    freeze::stop_watching();
     wake_reporter();
     write_trace(trace::finish);
 }
@@ -500,6 +499,31 @@ pub(crate) mod tests {
         assert_eq!(window_frame_counts(9_004).frames, 0);
         frames.presented(&unit(Instant::now() + ms(5)));
         assert_eq!(window_frame_counts(9_004).frames, 1);
+    }
+
+    #[test]
+    fn pacer_restarts_each_clock_without_losing_real_drops() {
+        let mut pacer = FramePacer::default();
+        let start = Instant::now() + Duration::from_secs(1);
+        let refresh = Duration::from_micros(16_667);
+        let mut sample = |tick, targeted: bool| {
+            let mut frame = unit(start + refresh * tick);
+            frame.target_presented_at = targeted.then_some(frame.submitted_at + refresh * 2);
+            pacer.dropped(&frame)
+        };
+        for tick in 0..4 {
+            assert_eq!(sample(tick, true), 0);
+        }
+        for tick in 4..8 {
+            assert_eq!(sample(tick, false), 0);
+        }
+        assert_eq!(sample(9, false), 1);
+        for tick in 10..14 {
+            assert_eq!(sample(tick, true), 0);
+        }
+        assert_eq!(sample(16, true), 2);
+        assert_eq!(sample(21, false), 0);
+        assert_eq!(pacer.refresh_us(), Some(16_667));
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use ardia_state::{BrowserState, TabId, WindowId};
 use ardia_theme::motion::Spring;
 use ardia_theme::tokens::{radius, space};
-use gpui::{AnyElement, BoxShadow, FontWeight, Hsla, Rgba, SharedString, div, point, prelude::*};
+use gpui::{AnyElement, FontWeight, Hsla, Rgba, SharedString, div, prelude::*};
 
 use crate::content::nav_buttons::{back_msgs, history_of};
 use crate::host::UiHost;
@@ -16,6 +16,7 @@ use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::{HistoryDirection, HistoryItem, NavigationStep, history_items};
+use crate::window::place_at::PlaceAt;
 
 pub const SWIPE_UNIT: f32 = 75.0;
 pub const CAPSULE_SIZE: f32 = 72.0;
@@ -31,8 +32,8 @@ pub const LIST_PAD: f32 = space::M;
 pub const LIST_IDLE: Duration = Duration::from_millis(300);
 pub const SWIPE_DISMISS_DELAY: Duration = Duration::from_millis(120);
 pub const LIST_MAX: usize = 15;
-pub const SNAPPY: Spring = Spring::new(0.2, 0.9);
-pub const PILL_SPRING: Spring = Spring::new(0.27, 0.9);
+pub const SNAPPY: Spring = Spring::SPLIT_SIZE;
+pub const PILL_SPRING: Spring = Spring::PILL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwipePhase {
@@ -203,7 +204,7 @@ struct Sprung {
     from: f32,
     to: f32,
     started: Option<Instant>,
-    spring: Spring,
+    spring: ardia_theme::motion::SpringCurve,
     settle: f64,
 }
 
@@ -213,7 +214,7 @@ impl Sprung {
             from: value,
             to: value,
             started: None,
-            spring: SNAPPY,
+            spring: SNAPPY.snapshot(),
             settle: 0.0,
         }
     }
@@ -241,8 +242,8 @@ impl Sprung {
         }
         self.from = self.value(now);
         self.to = to;
-        self.spring = spring;
-        self.settle = spring.settling_time(0.001);
+        self.spring = spring.snapshot();
+        self.settle = self.spring.settling_time(0.001);
         self.started = Some(now);
     }
 }
@@ -616,13 +617,11 @@ impl SwipeOverlay {
             .opacity(fade)
             .rounded(corner)
             .bg(p.popover_fill)
-            .shadow(vec![BoxShadow {
-                color: colors.shadow,
-                offset: point(px(0.0), px(SHADOW_OFFSET_Y)),
-                blur_radius: px(SHADOW_BLUR),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
+            .shadow(vec![crate::primitives::controls::shadow(
+                colors.shadow,
+                SHADOW_OFFSET_Y,
+                SHADOW_BLUR,
+            )])
             .overflow_hidden()
             .when(!c.look.dark && confirm > 0.0, |this| {
                 this.child(
@@ -635,23 +634,14 @@ impl SwipeOverlay {
                 )
             })
             .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(icon_opacity)
-                    .child(
-                        div()
-                            .size(px(icon_side + 6.0 * scale))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                icon(glyph, icon_side, colors.chevron).weight(SymbolWeight::Bold),
-                            ),
-                    ),
+                div().centred_overlay().opacity(icon_opacity).child(
+                    div()
+                        .size(px(icon_side + 6.0 * scale))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(glyph, icon_side, colors.chevron).weight(SymbolWeight::Bold)),
+                ),
             )
             .when_some(shown.list.as_ref(), |this, items| {
                 this.child(self.destination_list(c, items, shown.selected, list, scale, now))
@@ -841,7 +831,7 @@ pub fn effects_msgs(
             .unwrap_or_default(),
         SwipeCommit::Step(HistoryDirection::Forward) => vec![Msg::Forward(tab)],
         SwipeCommit::Offset(offset) => {
-            host.go_to_offset(tab, offset);
+            host.send(crate::HostCommand::GoToOffset(tab, offset));
             Vec::new()
         }
     }
@@ -860,6 +850,16 @@ mod tests {
             dy,
             velocity: 0.0,
         }
+    }
+
+    fn step(
+        o: &mut SwipeOverlay,
+        phase: SwipePhase,
+        distance: f32,
+        count: usize,
+        now: Instant,
+    ) -> SwipeEffects {
+        o.on_swipe(&swipe(phase, distance, 0.0), 600.0, |_| items(count), now)
     }
 
     fn items(n: usize) -> Vec<SwipeItem> {
@@ -899,27 +899,12 @@ mod tests {
     fn a_swipe_past_one_unit_confirms_and_commits_on_release() {
         let now = Instant::now();
         let mut o = SwipeOverlay::default();
-        o.on_swipe(
-            &swipe(SwipePhase::Began, 5.0, 0.0),
-            600.0,
-            |_| items(1),
-            now,
-        );
+        step(&mut o, SwipePhase::Began, 5.0, 1, now);
         assert!(o.shown().is_some_and(|s| !s.confirmed));
-        let out = o.on_swipe(
-            &swipe(SwipePhase::Changed, 80.0, 0.0),
-            600.0,
-            |_| items(1),
-            now,
-        );
+        let out = step(&mut o, SwipePhase::Changed, 80.0, 1, now);
         assert_eq!(out.haptics, vec![SwipeHaptic::LevelChange]);
         assert!(o.shown().unwrap().confirmed);
-        let out = o.on_swipe(
-            &swipe(SwipePhase::Ended, 80.0, 0.0),
-            600.0,
-            |_| items(1),
-            now,
-        );
+        let out = step(&mut o, SwipePhase::Ended, 80.0, 1, now);
         assert_eq!(
             out.commit,
             Some((TabId::new("t"), SwipeCommit::Step(HistoryDirection::Back)))
@@ -933,24 +918,9 @@ mod tests {
     fn a_short_swipe_goes_nowhere() {
         let now = Instant::now();
         let mut o = SwipeOverlay::default();
-        o.on_swipe(
-            &swipe(SwipePhase::Began, 5.0, 0.0),
-            600.0,
-            |_| items(3),
-            now,
-        );
-        o.on_swipe(
-            &swipe(SwipePhase::Changed, 60.0, 0.0),
-            600.0,
-            |_| items(3),
-            now,
-        );
-        let out = o.on_swipe(
-            &swipe(SwipePhase::Ended, 60.0, 0.0),
-            600.0,
-            |_| items(3),
-            now,
-        );
+        step(&mut o, SwipePhase::Began, 5.0, 3, now);
+        step(&mut o, SwipePhase::Changed, 60.0, 3, now);
+        let out = step(&mut o, SwipePhase::Ended, 60.0, 3, now);
         assert_eq!(out.commit, None);
     }
 
@@ -958,18 +928,8 @@ mod tests {
     fn holding_a_confirmed_swipe_opens_the_list_and_scrolling_picks_a_row() {
         let now = Instant::now();
         let mut o = SwipeOverlay::default();
-        o.on_swipe(
-            &swipe(SwipePhase::Began, 5.0, 0.0),
-            600.0,
-            |_| items(4),
-            now,
-        );
-        o.on_swipe(
-            &swipe(SwipePhase::Changed, 90.0, 0.0),
-            600.0,
-            |_| items(4),
-            now,
-        );
+        step(&mut o, SwipePhase::Began, 5.0, 4, now);
+        step(&mut o, SwipePhase::Changed, 90.0, 4, now);
         assert!(o.tick(now + Duration::from_millis(299)).list_open.is_none());
         let later = now + LIST_IDLE;
         let out = o.tick(later);
@@ -997,18 +957,8 @@ mod tests {
     fn backing_off_folds_the_list() {
         let now = Instant::now();
         let mut o = SwipeOverlay::default();
-        o.on_swipe(
-            &swipe(SwipePhase::Began, 5.0, 0.0),
-            600.0,
-            |_| items(4),
-            now,
-        );
-        o.on_swipe(
-            &swipe(SwipePhase::Changed, 90.0, 0.0),
-            600.0,
-            |_| items(4),
-            now,
-        );
+        step(&mut o, SwipePhase::Began, 5.0, 4, now);
+        step(&mut o, SwipePhase::Changed, 90.0, 4, now);
         o.tick(now + LIST_IDLE);
         let out = o.on_swipe(
             &swipe(SwipePhase::Changed, 40.0, 0.0),
@@ -1024,12 +974,7 @@ mod tests {
     fn a_discrete_swipe_commits_at_once() {
         let now = Instant::now();
         let mut o = SwipeOverlay::default();
-        let out = o.on_swipe(
-            &swipe(SwipePhase::Swipe, 0.0, 0.0),
-            600.0,
-            |_| items(2),
-            now,
-        );
+        let out = step(&mut o, SwipePhase::Swipe, 0.0, 2, now);
         assert_eq!(
             out.commit,
             Some((TabId::new("t"), SwipeCommit::Step(HistoryDirection::Back)))

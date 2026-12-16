@@ -181,15 +181,8 @@ impl MouseShortcutTable {
     }
 
     pub fn of(state: &BrowserState) -> Self {
-        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
-
         Self::new(state.settings.mouse_shortcuts.iter(), |id| {
-            matches!(id, SWITCHER_FORWARD | SWITCHER_BACKWARD)
-                || profile_shortcut_index(state, id).is_some()
-                || (id != "tabSwitcher"
-                    && ardia_state::commands::COMMANDS
-                        .iter()
-                        .any(|spec| spec.command.id() == id))
+            crate::settings::shortcut_rows::has_default(state, id).is_some()
         })
     }
 
@@ -468,10 +461,6 @@ pub fn resolve_bindings_on<'a>(
         .map(|(id, stored)| (id.clone(), stored.clone()))
         .collect();
     ShortcutMap::resolve_on(sources, &overrides, layer)
-}
-
-pub fn is_reserved(id: &str) -> bool {
-    is_reserved_on(Platform::current(), id)
 }
 
 pub fn is_reserved_on(platform: Platform, id: &str) -> bool {
@@ -893,13 +882,13 @@ fn page_command_on(
 }
 
 pub fn hint(state: &BrowserState, id: &str) -> Option<String> {
-    with_hint_map(state, |map, platform| {
+    with_hint_map(state, |map, platform, _| {
         map.primary(id).map(|shortcut| shortcut.format(platform))
     })
 }
 
 pub fn profile_window_hint(state: &BrowserState, profile: &str) -> Option<Option<String>> {
-    with_hint_map(state, |map, platform| {
+    with_hint_map(state, |map, platform, _| {
         profile_window_alternate(map, profile)
             .map(|alternate| alternate.map(|shortcut| shortcut.format(platform)))
     })
@@ -954,19 +943,17 @@ fn profile_window_bindings(
         .collect()
 }
 
-fn with_hint_map<R>(state: &BrowserState, read: impl FnOnce(&ShortcutMap, Platform) -> R) -> R {
+pub(crate) fn with_hint_map<R>(
+    state: &BrowserState,
+    read: impl FnOnce(&ShortcutMap, Platform, u64) -> R,
+) -> R {
     thread_local! {
         static RESOLVED: std::cell::RefCell<Option<(u64, ShortcutMap)>> =
             const { std::cell::RefCell::new(None) };
     }
     let platform = Platform::current();
     let layer = hint_layer(platform);
-    let key = {
-        let mut hasher = DefaultHasher::new();
-        hint_key(state, platform).hash(&mut hasher);
-        layer.hash(&mut hasher);
-        hasher.finish()
-    };
+    let key = hint_key(state, platform, &layer);
     let resolve = || {
         let sources = default_sources(platform, &state.profile_order);
         resolve_bindings_on(&sources, &state.settings.shortcuts, &layer)
@@ -976,15 +963,16 @@ fn with_hint_map<R>(state: &BrowserState, read: impl FnOnce(&ShortcutMap, Platfo
             *resolved = Some((key, resolve()));
         }
         match resolved.as_ref() {
-            Some((_, map)) => read(map, platform),
-            None => read(&resolve(), platform),
+            Some((_, map)) => read(map, platform, key),
+            None => read(&resolve(), platform, key),
         }
     })
 }
 
-fn hint_key(state: &BrowserState, platform: Platform) -> u64 {
+fn hint_key(state: &BrowserState, platform: Platform, layer: &ShiftLayer) -> u64 {
     let mut hasher = DefaultHasher::new();
     platform.hash(&mut hasher);
+    layer.hash(&mut hasher);
     for (command, keys) in &state.settings.shortcuts {
         command.hash(&mut hasher);
         keys.hash(&mut hasher);
@@ -1033,6 +1021,12 @@ mod tests {
         };
         for (keys, id) in [
             ("ctrl-j", "downloads"),
+            ("ctrl-h", "showHistory"),
+            ("ctrl-u", "viewSource"),
+            ("ctrl-shift-delete", "clearBrowsingData"),
+            ("ctrl-shift-o", "manageBookmarks"),
+            ("f3", "findNext"),
+            ("shift-f3", "findPrevious"),
             ("f6", "focusCommandBar"),
             ("ctrl-f", "findInPage"),
             ("ctrl-t", "newTab"),
@@ -1096,6 +1090,7 @@ mod tests {
             reserved_command_on(Platform::Linux, &sources, &map, &keys, false)
         };
         for (keys, id) in [
+            ("ctrl-shift-a", "searchTabs"),
             ("ctrl-t", "newTab"),
             ("ctrl-w", "closeTab"),
             ("ctrl-shift-t", "reopenClosedTab"),
@@ -1344,6 +1339,22 @@ mod tests {
         assert_eq!(table.command(4, 1 << 17), Some("nextProfile"));
     }
 
+    #[test]
+    fn a_select_tab_variant_can_take_a_side_button() {
+        let mut state = BrowserState::default();
+        std::sync::Arc::make_mut(&mut state.settings)
+            .mouse_shortcuts
+            .extend([
+                ("selectTab:3".into(), vec!["mouse:4".into()]),
+                ("selectTab:9".into(), vec!["mouse:5".into()]),
+                ("selectTab".into(), vec!["mouse:middle".into()]),
+            ]);
+        let table = MouseShortcutTable::of(&state);
+        assert_eq!(table.command(2, 0), None);
+        assert_eq!(table.command(3, 0), Some("selectTab:3"));
+        assert_eq!(table.command(4, 0), None);
+    }
+
     use ardia_state::shortcuts::Modifiers;
 
     #[test]
@@ -1426,10 +1437,10 @@ mod tests {
 
     #[test]
     fn browser_chrome_shortcuts_are_reserved_from_the_page() {
-        assert!(is_reserved("newTab"));
-        assert!(is_reserved("selectTab:3"));
-        assert!(is_reserved("switchProfile:p-1"));
-        assert!(!is_reserved("back"));
+        assert!(is_reserved_on(Platform::current(), "newTab"));
+        assert!(is_reserved_on(Platform::current(), "selectTab:3"));
+        assert!(is_reserved_on(Platform::current(), "switchProfile:p-1"));
+        assert!(!is_reserved_on(Platform::current(), "back"));
         assert!(!is_reserved_on(Platform::Mac, "toggleSidebar"));
         assert!(handled_by_platform("std:copy:"));
         assert!(!handled_by_platform("std:closeWindow:"));
@@ -1508,6 +1519,7 @@ mod tests {
                 .map(|id| id.to_string())
         };
         for (keys, id) in [
+            ("ctrl-shift-a", "searchTabs"),
             ("ctrl-t", "newTab"),
             ("ctrl-w", "closeTab"),
             ("ctrl-shift-t", "reopenClosedTab"),
@@ -1519,7 +1531,21 @@ mod tests {
             assert_eq!(command(keys, &browser).as_deref(), Some(id), "{keys}");
         }
         for keys in [
-            "ctrl-c", "ctrl-v", "ctrl-a", "ctrl-f", "ctrl-z", "t", "escape",
+            "ctrl-c",
+            "ctrl-v",
+            "ctrl-a",
+            "ctrl-f",
+            "ctrl-z",
+            "t",
+            "escape",
+            "ctrl-u",
+            "ctrl-h",
+            "ctrl-g",
+            "ctrl-shift-g",
+            "ctrl-shift-o",
+            "ctrl-shift-delete",
+            "f3",
+            "shift-f3",
         ] {
             assert_eq!(command(keys, &browser), None, "{keys} stays with the page");
         }
@@ -1677,6 +1703,10 @@ mod tests {
                 ("newTab", "ctrl-t", "Ctrl+T"),
                 ("openSettings", "ctrl-,", "Ctrl+,"),
                 ("focusCommandBar", "ctrl-l", "Ctrl+L"),
+                ("copyUrl", "ctrl-shift-c", "Ctrl+Shift+C"),
+                ("reload", "ctrl-r", "Ctrl+R"),
+                ("closeTab", "ctrl-w", "Ctrl+W"),
+                ("openFile", "ctrl-o", "Ctrl+O"),
                 ("newWindow", "ctrl-n", "Ctrl+N"),
                 ("std:quit:", "ctrl-shift-q", "Ctrl+Shift+Q"),
             ] {

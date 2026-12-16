@@ -1,5 +1,6 @@
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::window::place_at::PlaceAt;
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*,
 };
@@ -133,21 +134,13 @@ pub fn hover_glyph(
         .relative()
         .child(
             div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
+                .centred_overlay()
                 .group_hover(group, |style| style.opacity(0.))
                 .child(icon(glyph, size, rest)),
         )
         .child(
             div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
+                .centred_overlay()
                 .opacity(0.)
                 .group_hover(group, |style| style.opacity(1.))
                 .child(icon(glyph, size, hover)),
@@ -284,7 +277,7 @@ pub fn clear_divider(c: &Chrome, profile: &ardia_state::ProfileId, clearable: us
     let clear = c.state.settings.show_clear_button && clearable > 0;
     let tidy = offers_tidy(c);
     let pinned =
-        !c.sections.pinned.is_empty() || crate::sidebar::live_folders::has_folders(profile);
+        !c.sections.pinned.is_empty() || crate::sidebar::live_folders::has_folders(c, profile);
     let collapsed = pinned && pinned_collapsed(c, profile);
     let emit = c.emit.clone();
     let key = c.window.id.as_str().to_owned();

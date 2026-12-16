@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: [IOS_FULL=true] scripts/ci/ios-changes.sh <base commit> [<head commit, default HEAD>]
+usage="usage: [IOS_FULL=true] [IOS_LAND=true] scripts/ci/ios-changes.sh <base commit> [<head commit, default HEAD>]
 Prints app=true|false and packages=true|false: whether the iOS workflow's simulator build (app) and its Swift
-package tests (packages) read a file that changed between the two commits. A missing or unknown base, or
+package tests (packages) read a file that changed between the two commits. Pure core-rs xcframework and
+packages/sync changes defer the simulator build until IOS_LAND=true. A missing or unknown base, or
 IOS_FULL=true, prints true for both."
 
 case "${1:-}" in -h | --help) echo "$usage"; exit 0 ;; esac
@@ -26,13 +27,13 @@ xcframework=(
   packages/core-rs/crates/ardia-apple-ffi
   ":(exclude,glob)packages/core-rs/crates/*/tests/**"
   .github/actions/core-rs-xcframework
+  scripts/ci/rustup.sh
 )
 shared=(
   .github/workflows/ios.yml
   scripts/ci/ios-changes.sh
 )
-app=(
-  "${xcframework[@]}"
+app_direct=(
   "${shared[@]}"
   apps/phone/ios
   apps/phone/package.json
@@ -40,10 +41,15 @@ app=(
   apps/phone/pnpm-workspace.yaml
   apps/phone/app.json
   apps/phone/patches
-  apps/phone/scripts/check-privacy-keys
+  apps/iphone/scripts/check-privacy-keys
+  scripts/ci/pod-install.sh
   packages/phone/ios
   packages/phone/package.json
   packages/phone/expo-module.config.json
+)
+app=(
+  "${app_direct[@]}"
+  "${xcframework[@]}"
   packages/sync/Package.swift
   packages/sync/ios
 )
@@ -58,7 +64,7 @@ packages=(
   apps/phone/scripts/bundle-shared.mjs
   apps/phone/src/components/ui/LookViews.tsx
   apps/phone/src/components/ui/tokens.ts
-  apps/phone/android/ardia-design/src/main/java/com/ardia/design/FrostedStyle.kt
+  packages/phone/android/ardia-design/src/main/java/com/ardia/design/FrostedStyle.kt
   packages/phone/android/src/main/java/com/ardia/phone/LiquidGlass.kt
   ":(exclude,glob)packages/sync/**/*.md"
   ":(exclude,glob)packages/sync/**/*.test.ts"
@@ -74,5 +80,9 @@ if [ "${IOS_FULL:-}" = true ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$ba
   echo "packages=true"
   exit 0
 fi
-echo "app=$(touched "${app[@]}")"
+if [ "${IOS_LAND:-}" = true ]; then
+  echo "app=$(touched "${app[@]}")"
+else
+  echo "app=$(touched "${app_direct[@]}")"
+fi
 echo "packages=$(touched "${packages[@]}")"

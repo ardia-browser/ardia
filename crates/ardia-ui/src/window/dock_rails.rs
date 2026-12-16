@@ -12,6 +12,7 @@ use crate::chrome_slots::{self, DockPanel, SlotId};
 use crate::look::Palette;
 use crate::scale::px;
 use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::place_at::PlaceAt;
 
 pub const HEADER: f32 = 28.0;
 pub const SPLITTER: f32 = 6.0;
@@ -199,7 +200,7 @@ fn header(plan: &RailPlan, host: &Arc<dyn UiHost>, window: &WindowId, p: &Palett
                 .px(px(8.0))
                 .py(px(3.0))
                 .rounded(px(6.0))
-                .text_size(px(12.0))
+                .text_size(px(crate::primitives::tokens::type_size::small()))
                 .font_weight(if selected {
                     FontWeight::SEMIBOLD
                 } else {
@@ -285,16 +286,7 @@ pub fn rail(
 
 pub fn placed(plan: &RailPlan, element: AnyElement) -> Option<AnyElement> {
     let rect = plan.rect?;
-    Some(
-        div()
-            .absolute()
-            .left(px(rect.x))
-            .top(px(rect.y))
-            .w(px(rect.w))
-            .h(px(rect.h))
-            .child(element)
-            .into_any_element(),
-    )
+    Some(div().place_at(rect).child(element).into_any_element())
 }
 
 #[cfg(test)]

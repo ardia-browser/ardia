@@ -1,10 +1,10 @@
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement,
+    KeyDownEvent, ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
 };
 use smallvec::SmallVec;
 
@@ -14,7 +14,7 @@ use crate::primitives::controls::{ClickHandler, material_layer};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::{
     Curve, HAIRLINE, ShadowLevel, SheetSize, Tween, capsule, duration, line_height, radius, shadow,
-    shadows, space, toast_layout, type_size,
+    shadows, space, spacing, toast_layout, type_size,
 };
 
 pub const DIALOG_REST_SCALE: f32 = 0.96;
@@ -38,10 +38,6 @@ pub fn panel_surface(p: &Palette, corner: f32, level: ShadowLevel) -> PageHoleSh
         },
         corner,
     )
-}
-
-struct DialogMotion {
-    appear: Tween,
 }
 
 enum SheetEscape {
@@ -207,7 +203,7 @@ pub(crate) type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct Dialog {
     id: ElementId,
-    width: SheetSize,
+    width: f32,
     pad: f32,
     animated: bool,
     max_height: Option<gpui::Length>,
@@ -222,8 +218,8 @@ impl Dialog {
     pub fn new(id: impl Into<ElementId>, width: SheetSize, p: &Palette) -> Self {
         Dialog {
             id: id.into(),
-            width,
-            pad: space::XXL,
+            width: width.width(),
+            pad: spacing(space::XXL),
             animated: false,
             max_height: None,
             backdrop_closes: true,
@@ -240,6 +236,11 @@ impl Dialog {
 
     pub fn pad(mut self, pad: f32) -> Self {
         self.pad = pad;
+        self
+    }
+
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.width = self.width.min(width);
         self
     }
 
@@ -281,7 +282,7 @@ pub fn dialog_backdrop_closes(animated: bool, backdrop_closes: bool) -> bool {
 
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let p = self.p;
         let animated = self.animated;
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| {
@@ -289,11 +290,9 @@ impl RenderOnce for Dialog {
             if animated {
                 appear.retarget(1.0, duration::BASE, Curve::Enter, now);
             }
-            DialogMotion { appear }
+            appear
         });
-        let (appear, running) = state.update(cx, |motion, _| {
-            (motion.appear.value(now), motion.appear.running(now))
-        });
+        let (appear, running) = state.update(cx, |tween, _| (tween.value(now), tween.running(now)));
         if running {
             window.request_animation_frame();
         }
@@ -315,7 +314,7 @@ impl RenderOnce for Dialog {
                 "surface".into(),
             ))
             .occlude()
-            .w(px(self.width.width()))
+            .w(px(self.width))
             .when_some(self.max_height, |this, max| this.max_h(max))
             .p(px(self.pad))
             .flex()
@@ -388,7 +387,7 @@ pub fn dialog_title(
         .when_some(subtitle, |this, subtitle| {
             this.child(
                 div()
-                    .mt(px(space::S))
+                    .mt(px(spacing(space::S)))
                     .text_size(px(type_size::small()))
                     .line_height(px(line_height::PROSE_SMALL))
                     .text_color(p.text_secondary)
@@ -401,10 +400,25 @@ pub fn dialog_title(
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(space::L))
+            .gap(px(spacing(space::L)))
             .child(leading)
             .child(text.flex_1().min_w_0()),
     }
+}
+
+pub fn sheet_label(p: &Palette) -> gpui::Div {
+    div()
+        .mt(px(12.))
+        .mb(px(4.))
+        .text_size(px(type_size::caption()))
+        .text_color(p.text_secondary)
+}
+
+pub fn sheet_note(color: Hsla) -> gpui::Div {
+    div()
+        .mt(px(10.))
+        .text_size(px(type_size::caption()))
+        .text_color(color)
 }
 
 pub fn dialog_actions(
@@ -417,8 +431,8 @@ pub fn dialog_actions(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(space::M))
-        .mt(px(space::XL))
+        .gap(px(spacing(space::M)))
+        .mt(px(spacing(space::XL)))
         .children(leading)
         .child(div().flex_1().when_some(note, |this, note| {
             this.text_size(px(type_size::caption()))
@@ -429,8 +443,6 @@ pub fn dialog_actions(
         .children(buttons)
 }
 
-pub const TOAST_FADE_IN: (Duration, Curve) = (duration::BASE, Curve::Enter);
-pub const TOAST_FADE_OUT: (Duration, Curve) = (duration::SLOW, Curve::Exit);
 pub const TOAST_ICON: f32 = 15.;
 pub const TOAST_ICON_BOX: f32 = 20.;
 pub const TOAST_CHIP_HEIGHT: f32 = 24.;
@@ -504,7 +516,7 @@ pub fn toast_card(
 ) -> PageHoleShell<gpui::Div> {
     toast_card_lines(
         p,
-        title,
+        title.into(),
         message,
         glyph.map(|glyph| toast_glyph(icon(glyph, TOAST_ICON, p.icon)).into_any_element()),
         room,
@@ -562,7 +574,7 @@ pub fn toast_capsule(
 
 pub fn toast_card_lines(
     p: &Palette,
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     message: Option<SharedString>,
     glyph: Option<AnyElement>,
     room: Option<f32>,
@@ -572,12 +584,12 @@ pub fn toast_card_lines(
     let two_actions = actions.len() > 1;
     toast_shell(p, radius::panel())
         .max_w(px(toast_width(room, two_actions)))
-        .px(px(space::XL))
-        .py(px(space::ML))
+        .px(px(spacing(space::XL)))
+        .py(px(spacing(space::ML)))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(space::ML))
+        .gap(px(spacing(space::ML)))
         .text_size(px(type_size::body()))
         .text_color(p.text)
         .children(glyph)
@@ -592,9 +604,9 @@ pub fn toast_card_lines(
                         .font_weight(FontWeight::SEMIBOLD)
                         .line_height(px(line_height::body()))
                         .when_some(title_lines, |this, lines| {
-                            this.line_clamp(lines).text_ellipsis()
+                            this.overflow_hidden().line_clamp(lines).text_ellipsis()
                         })
-                        .child(title.into()),
+                        .child(title),
                 )
                 .when_some(message, |this, message| {
                     this.child(
@@ -612,7 +624,7 @@ pub fn toast_card_lines(
                     .flex()
                     .flex_row()
                     .flex_none()
-                    .gap(px(space::ML))
+                    .gap(px(spacing(space::ML)))
                     .children(actions),
             )
         })
@@ -628,13 +640,13 @@ fn chip_base(
         .id(id.into())
         .flex_none()
         .h(px(TOAST_CHIP_HEIGHT))
-        .px(px(space::M))
+        .px(px(spacing(space::M)))
         .rounded(px(capsule(TOAST_CHIP_HEIGHT)))
         .bg(p.url_pill)
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(space::XS))
+        .gap(px(spacing(space::XS)))
         .text_size(px(type_size::small()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.text)
@@ -826,12 +838,5 @@ mod tests {
         assert_eq!(dialog_scale(0.0), 0.96);
         assert!((dialog_scale(0.5) - 0.98).abs() < 1e-6);
         assert_eq!(dialog_scale(1.0), 1.0);
-    }
-
-    #[test]
-    fn toast_fades_follow_the_old_timings() {
-        assert_eq!(TOAST_FADE_IN.0, Duration::from_millis(150));
-        assert_eq!(TOAST_FADE_OUT.0, Duration::from_millis(250));
-        assert_eq!(TOAST_FADE_OUT.1, Curve::Exit);
     }
 }

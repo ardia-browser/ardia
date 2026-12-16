@@ -16,11 +16,12 @@ use ardia_engine::{
 };
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
 use serde_json::{Value, json};
+
+use crate::common::{fresh_state, pump};
 
 struct Running {
     engine: Arc<MockBrowserEngine>,
@@ -57,14 +58,6 @@ impl Pause {
     }
 }
 
-fn pump(app: &AppCoordinator) {
-    for _ in 0..12 {
-        if app.pump().rounds == 0 {
-            break;
-        }
-    }
-}
-
 fn running() -> Running {
     running_on(MockBrowserEngine::started())
 }
@@ -78,14 +71,7 @@ fn running_on(engine: MockBrowserEngine) -> Running {
 }
 
 fn running_with(engine: MockBrowserEngine, config: CoordinatorConfig) -> Running {
-    running_seeded(
-        engine,
-        config,
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-    )
+    running_seeded(engine, config, fresh_state())
 }
 
 fn running_seeded(
@@ -3643,7 +3629,8 @@ fn a_handoff_that_becomes_active_before_the_permission_callback_posts_no_notice(
     ));
     notes.active.store(true, Ordering::SeqCst);
     r.app.follow_platform_focus(Some(&r.main_window()));
-    for callback in notes.pending.lock().unwrap().drain(..) {
+    let answers = std::mem::take(&mut *notes.pending.lock().unwrap());
+    for callback in answers {
         callback(true);
     }
     linger(&r);
@@ -4304,6 +4291,9 @@ fn track_b_socket_methods_forward_delta_network_som_and_act_cleanly() {
                 "networkDelta": { "entries": [{ "seq": 2, "url": "https://u:p@api.example/fail?secret=1" }] },
                 "pageDelta": { "snapshotGen": 4, "frameId": "MAIN-1", "mainNavSeq": 2, "unchanged": false, "fullRequired": false },
                 "seenRef": args.get("ref").cloned().unwrap_or(Value::Null),
+                "seenPoints": args.get("points").cloned().unwrap_or(Value::Null),
+                "seenMode": args.get("mode").cloned().unwrap_or(Value::Null),
+                "seenDelayMs": args.get("delayMs").cloned().unwrap_or(Value::Null),
             }))
         });
 
@@ -4347,6 +4337,16 @@ fn track_b_socket_methods_forward_delta_network_som_and_act_cleanly() {
                 "tabs.act",
                 json!({ "tab": tab_id, "action": "navigate", "url": "" }),
             ),
+            c.call(
+                "tabs.act",
+                json!({
+                    "tab": tab_id,
+                    "action": "clickBatch",
+                    "points": [[10, 20], { "x": 30, "y": 40 }],
+                    "mode": "stroke",
+                    "delayMs": 15.0
+                }),
+            ),
         ]
     });
 
@@ -4386,6 +4386,17 @@ fn track_b_socket_methods_forward_delta_network_som_and_act_cleanly() {
         "https://api.example/fail"
     );
     assert_eq!(error(&replies[6]).0, "bad_request", "{}", replies[6]);
+    assert_eq!(
+        replies[7]["result"]["action"], "clickBatch",
+        "{}",
+        replies[7]
+    );
+    assert_eq!(
+        replies[7]["result"]["seenPoints"],
+        json!([[10, 20], { "x": 30, "y": 40 }])
+    );
+    assert_eq!(replies[7]["result"]["seenMode"], "stroke");
+    assert_eq!(replies[7]["result"]["seenDelayMs"], 15);
 
     let file_tab = r.open(&window, "file:///tmp/secret.html");
     for method in ["tabs.pageDelta", "tabs.networkDelta", "tabs.act"] {

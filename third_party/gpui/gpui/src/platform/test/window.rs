@@ -3,9 +3,10 @@ use crate::{
     DispatchEventResult, DisplayId, GpuSpecs, HeadlessAtlas, KeyDownEvent, LiquidGlassRegion,
     NativeViewId, Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions,
-    Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration, TextInputStateChange,
-    VisualEffectRegion, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
+    ResizeEdge, Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration,
+    TextInputStateChange, Tiling, VisualEffectRegion, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowDecorations, WindowInsets, WindowParams,
+    WindowVisibility,
 };
 use gpui_util::ResultExt as _;
 #[cfg(any(test, feature = "test-support"))]
@@ -58,6 +59,9 @@ pub(crate) struct TestWindowState {
     virtual_keyboard_requests: usize,
     titlebar_double_clicks: usize,
     minimizes: usize,
+    window_menu: Option<Point<Pixels>>,
+    window_controls: crate::WindowControls,
+    resize_edges: Vec<ResizeEdge>,
     maximized: bool,
     virtual_keyboard_dismissals: usize,
     moved_callback: Option<Box<dyn FnMut()>>,
@@ -80,6 +84,7 @@ pub(crate) struct TestWindowState {
     external_drag_files: Vec<(PathBuf, bool)>,
     external_drag_texts: Vec<String>,
     start_external_drag_result: bool,
+    primary_mouse_button_held: bool,
     skips_draws: bool,
     awaits_skipped_frames: bool,
     skipped_awaited_frame: bool,
@@ -161,6 +166,9 @@ impl TestWindow {
             virtual_keyboard_requests: 0,
             titlebar_double_clicks: 0,
             minimizes: 0,
+            window_menu: None,
+            window_controls: crate::WindowControls::default(),
+            resize_edges: Vec::new(),
             maximized: false,
             virtual_keyboard_dismissals: 0,
             moved_callback: None,
@@ -189,10 +197,13 @@ impl TestWindow {
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
-            decorations: Decorations::default(),
+            decorations: Decorations::Client {
+                tiling: Tiling::default(),
+            },
             external_drag_files: Vec::new(),
             external_drag_texts: Vec::new(),
             start_external_drag_result: false,
+            primary_mouse_button_held: true,
             skips_draws: false,
             awaits_skipped_frames: false,
             skipped_awaited_frame: false,
@@ -336,6 +347,18 @@ impl TestWindow {
 
     pub fn minimizes(&self) -> usize {
         self.0.lock().minimizes
+    }
+
+    pub fn take_window_menu(&self) -> Option<Point<Pixels>> {
+        self.0.lock().window_menu.take()
+    }
+
+    pub fn set_window_controls(&self, controls: crate::WindowControls) {
+        self.0.lock().window_controls = controls;
+    }
+
+    pub fn take_resize_edges(&self) -> Vec<ResizeEdge> {
+        std::mem::take(&mut self.0.lock().resize_edges)
     }
 
     pub fn virtual_keyboard_dismissals(&self) -> usize {
@@ -504,6 +527,10 @@ impl TestWindow {
 
     pub fn set_start_external_drag_result(&self, result: bool) {
         self.0.lock().start_external_drag_result = result;
+    }
+
+    pub fn set_primary_mouse_button_held(&self, held: bool) {
+        self.0.lock().primary_mouse_button_held = held;
     }
 
     /// Makes the window's draws skip their frame, as a platform does when it
@@ -932,7 +959,6 @@ impl PlatformWindow for TestWindow {
     }
 
     fn draw(&self, scene: &Scene) -> bool {
-        let scale_factor = self.scale_factor();
         let mut state = self.0.lock();
         state.skipped_awaited_frame = state.skips_draws && state.awaits_skipped_frames;
         if state.skips_draws {
@@ -945,7 +971,8 @@ impl PlatformWindow for TestWindow {
             .visual_effects
             .clone_from(&scene.visual_effect_regions);
         state.liquid_glass.clone_from(&scene.liquid_glass_regions);
-        let device_size: Size<DevicePixels> = state.bounds.size.to_device_pixels(scale_factor);
+        let device_size: Size<DevicePixels> =
+            state.bounds.size.to_device_pixels(state.scale_factor);
         if let Some(renderer) = &mut state.renderer {
             renderer.render_scene(scene, device_size).warn_on_err();
         }
@@ -966,9 +993,9 @@ impl PlatformWindow for TestWindow {
 
     #[cfg(any(test, feature = "test-support"))]
     fn render_to_image(&self, scene: &Scene, scale: f32) -> anyhow::Result<RgbaImage> {
-        let scale_factor = self.scale_factor();
         let mut state = self.0.lock();
         let size = state.bounds.size;
+        let scale_factor = state.scale_factor;
         if let Some(renderer) = &mut state.renderer {
             let device_size: Size<DevicePixels> = size.to_device_pixels(scale_factor);
             let image = renderer.render_scene_to_image(scene, device_size)?;
@@ -993,9 +1020,9 @@ impl PlatformWindow for TestWindow {
         scene: &Scene,
         scale: f32,
     ) -> anyhow::Result<image::Rgba32FImage> {
-        let scale_factor = self.scale_factor();
         let mut state = self.0.lock();
         let size = state.bounds.size;
+        let scale_factor = state.scale_factor;
         let Some(renderer) = &mut state.renderer else {
             anyhow::bail!("render_to_float_image not available: no HeadlessRenderer configured")
         };
@@ -1026,11 +1053,19 @@ impl PlatformWindow for TestWindow {
         unimplemented!()
     }
 
-    fn show_window_menu(&self, _position: Point<Pixels>) {
-        unimplemented!()
+    fn show_window_menu(&self, position: Point<Pixels>) {
+        self.0.lock().window_menu = Some(position);
+    }
+
+    fn window_controls(&self) -> crate::WindowControls {
+        self.0.lock().window_controls
     }
 
     fn start_window_move(&self) {}
+
+    fn start_window_resize(&self, edge: ResizeEdge) {
+        self.0.lock().resize_edges.push(edge);
+    }
 
     fn can_start_external_drag(&self) -> bool {
         true
@@ -1049,6 +1084,10 @@ impl PlatformWindow for TestWindow {
         state.start_external_drag_result
     }
 
+    fn primary_mouse_button_held(&self) -> bool {
+        self.0.lock().primary_mouse_button_held
+    }
+
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
@@ -1057,5 +1096,14 @@ impl PlatformWindow for TestWindow {
 
     fn window_decorations(&self) -> Decorations {
         self.0.lock().decorations
+    }
+
+    fn request_decorations(&self, decorations: WindowDecorations) {
+        self.simulate_decorations_change(match decorations {
+            WindowDecorations::Server => Decorations::Server,
+            WindowDecorations::Client => Decorations::Client {
+                tiling: Tiling::default(),
+            },
+        });
     }
 }

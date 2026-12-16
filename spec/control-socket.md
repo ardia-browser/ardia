@@ -3,9 +3,10 @@
 The `ardia` command (github.com/ardia-browser/plugins, `plugins/cli`) drives Ardia through one Unix socket,
 `<data dir>/ArdiaControl.sock`: newline-delimited JSON, one request per line (`{"id", "method", "params"}`), one reply
 per request (`{"id", "result"}` or `{"id", "error": {"code", "message"}}`), and events on subscribed connections
-(`{"event", "time", "data"}`). The socket exists only while **Let the ardia command control Ardia** (`cliControl`) is
-on; with it off every request answers `failed` "Control is off." (`state/automation/controlSocket.ts`). The contract
-with the command (protocol numbers, `hello`) is in `spec/cli.md` › The contract.
+(`{"event", "time", "data"}`). The `cliControl` setting gates the socket and defaults to on. The official **Command Line**
+switch in Settings › Plugins sets it. Where the plugin is not installed, **Let programs control Ardia**
+in Settings › Advanced sets it. The contract with the command (protocol numbers, `hello`) is in
+`spec/cli.md` › The contract.
 
 On macOS a client that isn't the bundled `ardia` (or another hardened program signed with Ardia's Team ID) is held
 before its first line is read until the user allows it in the doorbell; a client that's refused reads one line,
@@ -118,7 +119,9 @@ UI update still happens.
   `asksWhen`. A visible instance runs every command, since the person sees whatever opens. In a background instance
   `downloads.open` is refused too ("opening a download needs the person"), since it launches another app, and so is
   `downloads.reveal` ("revealing a download needs the person"): a background instance only logs a reveal, so it
-  can't claim Finder showed the file. `runCommand` resolves its target in one place, `commandTarget` (`state/commands/commandTarget.ts`). Linux and Windows
+  can't claim Finder showed the file. A visible instance answers `downloads.open` once Launch Services has opened the
+  file, off the main thread (#8820), and waits up to 110 s for it, since a Gatekeeper prompt holds that answer until the
+  person decides; a refused open fails as "opening … failed". `runCommand` resolves its target in one place, `commandTarget` (`state/commands/commandTarget.ts`). Linux and Windows
   ignore `onlyIfShown` for now and ask as before. `littleArdia.close` and `windows.close` on a Little Ardia reply
   only once the window is closed, so a Cancel on its quit prompt answers `refused`, `profiles.update
   {syncTabs: false}` retires the open-tab records as the Settings switch does (`setOpenTabsSynced`), `settings.set
@@ -347,7 +350,7 @@ Five keys `config.json` can't take are set here with the checks their Settings r
 | Key | What the socket checks, as Settings does |
 | --- | --- |
 | `pageEngine` | `chromium` or `webkit`; `webkit` only where WebKit ships (macOS). The same write the pop-up in Settings › Advanced makes |
-| `websiteEngines` | `{site: engine}`, each site typed as the Add Rule sheet takes it (`netflix.com` or a full address) and stored as its scheme, host and port; a value that isn't a website address is `bad_request`. The whole map is replaced, as each sheet edit replaces one rule |
+| `websiteEngines` | `{site: engine}`, each site typed as the Add Rule sheet takes it (`netflix.com` or a full address) and stored as its scheme, host and port. Rules cover subdomains with the same scheme and port. The most specific host wins before the streaming list. A value that isn't a website address is `bad_request`. The whole map is replaced, as each sheet edit replaces one rule |
 | `protectedVideoInWebKit` | A boolean, the Streaming sites row; macOS only |
 | `newTabUrl` | Empty (Ardia's New Tab), or an `http(s)` address, `about:blank` or an Ardia page: the address Settings marks invalid is refused here, not saved. Stored trimmed |
 | `customSearchUrl` | The legacy one-URL engine that `search.engines` lists as `custom`: empty clears it (and if it was the default, the default goes back to Ardia's, as removing an engine does, unless the same call chooses `searchEngine`); otherwise an `http(s)` URL with `%s`, and only while no other engine uses the keyword `custom` |
@@ -907,7 +910,7 @@ every instance. They are `openFile`, `exportBookmarks`, `savePage`, `print`, `pr
 `clearBrowsingData` (its dialog), `importBrowserData` (the import wizard), `cast` (the device picker), `pinExtensions`
 (its dialog), `autofill` (the suggestions picker), `share` (the share picker or a compose sheet), `emailPageLocation`
 (a Mail compose window), `tabSwitcher`, `openProfileMenu`, `hideElement` (the element picker), `toolTour`,
-`showOnboarding`, `reportProblem`, `changeTabIcon` (the icon picker), `caretBrowsing` (its confirmation), `bookmarkAllTabs`
+`showOnboarding`, `reportProblem`, `searchWithLittleArdia` (the floating search bar), `changeTabIcon` (the icon picker), `caretBrowsing` (its confirmation), `bookmarkAllTabs`
 (its dialog creates the bookmarks only when the person finishes it) and `renameTab` (a pinned tile's rename is a native
 prompt; the socket renames tabs with `apply`'s `tab.rename` op). Checked and
 left to run, because they finish on their own or only open a window or page: the Settings, Keyboard Shortcuts,

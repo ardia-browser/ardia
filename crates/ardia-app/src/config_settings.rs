@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use ardia_state::ProfileId;
+use ardia_state::persistence::session::LoadOptions;
 use ardia_state::settings::{RETIRED_SETTING_KEYS, Settings};
 use ardia_state::shortcuts::{Platform, Shortcut, default_sources};
 use serde_json::{Map, Value};
@@ -18,6 +19,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("warnBeforeQuitting", "must be true or false"),
     ("warnBeforeClosingWindow", "must be true or false"),
     ("restoreSession", "must be true or false"),
+    ("restoreTabsUnloaded", "must be true or false"),
     ("separateDownloadFolders", "must be true or false"),
     ("searchEngine", "must be a string"),
     ("searchSuggestions", "must be true or false"),
@@ -121,11 +123,18 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("showBookmarks", "must be true or false"),
     ("bookmarksBar", "must be always, newTab or never"),
     ("bookmarksImportDismissed", "must be true or false"),
+    ("copyUrlHintsShown", "must be a whole number"),
     ("appearance", "must be auto, light or dark"),
+    ("adaptiveDarkMode", "must be true or false"),
+    ("adaptiveDarkModeSites", "must be an object"),
     ("pageScrollBars", "must be system or thin"),
     ("addressBar", "must be toolbar or sidebar"),
     ("compactToolbar", "must be true or false"),
     ("addressBarButtons", "must be hover or always"),
+    (
+        "addressBarAction",
+        "must be copyLink, bookmark, share or findOnPage",
+    ),
     ("borderlessMode", "must be true or false"),
     ("tabCornerRadius", "must be a number from 0 to 20 or null"),
     ("minimalismMode", "must be true or false"),
@@ -133,6 +142,8 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("pageFrame", "must be a number from 0 to 12"),
     ("pageFrameZeroInFullScreen", "must be true or false"),
     ("pageFrameZeroWhenTabsHidden", "must be true or false"),
+    ("dragWindowFromAnySite", "must be true or false"),
+    ("slidingTabHighlight", "must be true or false"),
     (
         "commandBarPlacement",
         "must be field, centred or centredOnClick",
@@ -141,11 +152,12 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("adaptTextToColor", "must be true or false"),
     ("showProfileDots", "must be true or false"),
     ("mouseButtonsSwitchProfiles", "must be true or false"),
-    ("compactCliPill", "must be true or false"),
     ("shortcuts", "must be an object"),
     ("mouseShortcuts", "must be an object"),
     ("mouseGestures", "must be true or false"),
+    ("middleClickAutoscroll", "must be true or false"),
     ("openLinksInLittleArdia", "must be true or false"),
+    ("openLinksInApps", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),
     ("littleArdiaShortcutFromAnyApp", "must be true or false"),
     ("littleArdiaSize", "must be a list of 2 numbers above 0"),
@@ -326,10 +338,9 @@ fn keep_link_keys_apart(out: &mut ConfigSettings, settings: &Settings) {
     ));
     out.values
         .retain(|(k, _)| k != "peekModifier" && k != "splitLinkModifier");
+    out.values.push(("peekModifier".into(), "alt".into()));
     out.values
-        .push(("peekModifier".into(), Value::String("alt".into())));
-    out.values
-        .push(("splitLinkModifier".into(), Value::String("altShift".into())));
+        .push(("splitLinkModifier".into(), "altShift".into()));
 }
 
 pub fn changed(values: &[(String, Value)], settings: &Settings) -> Vec<(String, Value)> {
@@ -777,12 +788,14 @@ impl crate::coordinator::AppCoordinator {
     }
 }
 
-pub fn launch_restore_session(config_dir: &Path) -> Option<bool> {
-    let text = crate::plugins::folders::read_regular_capped(&config_dir.join(CONFIG_FILE), 1 << 20)
-        .ok()?;
-    let doc: Value = serde_json::from_str(&text).ok()?;
-    let settings = doc.get("settings")?.as_object()?;
-    settings.get("restoreSession")?.as_bool()
+pub fn launch_load_options(config_dir: &Path) -> LoadOptions {
+    let settings = crate::plugins::folders::config_file_settings(config_dir);
+    let flag = |key: &str| settings.get(key).and_then(Value::as_bool);
+    LoadOptions {
+        restore_session: flag("restoreSession"),
+        restore_tabs_unloaded: flag("restoreTabsUnloaded"),
+        ..LoadOptions::default()
+    }
 }
 
 #[cfg(test)]

@@ -309,7 +309,10 @@ fn zoom(me: &AppCoordinator, tab: TabId, steps: i32, merged: bool, consent: Opti
         ardia_telemetry::counts::add_for(consent, "command_scroll_zoom_merged_steps", changed);
     }
     for _ in 0..steps.unsigned_abs() {
-        ardia_ui::UiHost::zoom_step(me, tab.clone(), steps.signum());
+        ardia_ui::UiHost::send(
+            me,
+            ardia_ui::HostCommand::ZoomStep(tab.clone(), steps.signum()),
+        );
     }
     if changed > 0 {
         ardia_telemetry::counts::add_for(consent, "command_scroll_zoom_bubble_asks", 1);
@@ -994,13 +997,7 @@ mod tests {
         use ardia_state::model::Orientation;
         use std::sync::Arc;
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("wheel"),
         ));
         let engine = Arc::new(MockBrowserEngine::started());

@@ -261,21 +261,6 @@ impl ThemeLook {
             .collect()
     }
 
-    pub fn flat_colors(&self) -> Vec<f32> {
-        self.stops
-            .iter()
-            .take(MAX_THEME_STOPS)
-            .flat_map(|s| {
-                [
-                    s.color.r as f32,
-                    s.color.g as f32,
-                    s.color.b as f32,
-                    s.color.a as f32,
-                ]
-            })
-            .collect()
-    }
-
     pub fn layer_alpha(&self) -> f64 {
         1.0 - clamp01(self.translucency) * (1.0 - arc_layer_alpha(self.intensity))
     }
@@ -287,11 +272,6 @@ impl ThemeLook {
 
     pub fn grain_alpha(&self) -> f64 {
         clamp01(self.grain) * self.texture.strength()
-    }
-
-    pub fn under_color(&self, dark: bool) -> RgbaColor {
-        let grey = backdrop_under_grey(self.underlay_alpha(dark), dark);
-        unit_color([grey, grey, grey])
     }
 
     fn composite(&self, dark: bool, x: f64, y: f64) -> [f64; 3] {
@@ -1341,6 +1321,24 @@ impl Theme {
         self.roles.dark
     }
 
+    pub fn command_bar_selected(&self) -> RgbaColor {
+        let given = self.roles.command_bar_selected;
+        if given != tokens::roles(self.roles.dark).command_bar_selected {
+            return given;
+        }
+        let Some(color) = self.power_up_color else {
+            return given;
+        };
+        let alpha = if self.roles.dark {
+            tokens::COMMAND_BAR_POWER_UP_ALPHA_DARK
+        } else {
+            tokens::COMMAND_BAR_POWER_UP_ALPHA_LIGHT
+        };
+        let tint = color.with_alpha(color.a * alpha);
+        let panel = [self.roles.ntp_bar_solid];
+        visible_selection(tint, ink_on(&panel, self.roles.dark), &panel)
+    }
+
     pub fn treatment(&self) -> WindowTreatment {
         match &self.backdrop.custom {
             Some(custom) => WindowTreatment::custom(custom.clone(), self.roles.dark),
@@ -1526,34 +1524,6 @@ impl Theme {
             surface.color(&self.roles),
             surface.color(&self.stock_roles()),
         )
-    }
-
-    pub fn caret_color_on_row(&self, fill: RgbaColor, stock_fill: RgbaColor) -> RgbaColor {
-        let stock = Theme::preset(self.nearest, self.roles.dark);
-        let worst_on = |backdrops: &[RgbaColor], row: RgbaColor, c: RgbaColor| {
-            backdrops
-                .iter()
-                .map(|t| shown_contrast(c, backdrop_over(row, *t)))
-                .fold(f32::INFINITY, f32::min)
-        };
-        let preferred = if self.roles.dark {
-            tokens::CARET_DARK
-        } else {
-            tokens::CARET_LIGHT
-        };
-        let floor = MIN_INK_CONTRAST.min(worst_on(&stock.window_tint, stock_fill, preferred));
-        if worst_on(&self.window_tint, fill, preferred) >= floor {
-            return preferred;
-        }
-        [self.roles.text_primary, RgbaColor::BLACK, RgbaColor::WHITE]
-            .into_iter()
-            .fold(preferred, |best, c| {
-                if worst_on(&self.window_tint, fill, c) > worst_on(&self.window_tint, fill, best) {
-                    c
-                } else {
-                    best
-                }
-            })
     }
 
     fn quiet_ink(&self) -> RgbaColor {
@@ -2092,10 +2062,6 @@ mod tests {
         assert_eq!(odd.caret_color(FieldSurface::NtpBarSolid), RgbaColor::BLACK);
         let light = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), false);
         assert_eq!(light.caret_color(FieldSurface::Field), tokens::CARET_LIGHT);
-        assert!(
-            light.caret_color_on_row(RgbaColor::white(0.7), RgbaColor::white(0.7))
-                == tokens::CARET_LIGHT
-        );
         let quiet = light.quiet_bar_glyph();
         assert!(quiet.a > 0.0);
     }
@@ -2291,3 +2257,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "command_bar_theme_tests.rs"]
+mod command_bar_theme_tests;

@@ -19,7 +19,6 @@ pub const SCRATCH_NEEDS_BIN: &str =
     "a test instance puts programs on PATH only with ARDIA_INSTANCE cliBinDir set";
 pub const SCRATCH_OUTSIDE: &str =
     "a test instance puts programs on PATH only in a folder inside its ARDIA_DATA_DIR";
-pub const REGISTRY_UNREADABLE: &str = "Ardia's list of program names kept for its built-in plugins is missing or damaged, so no program goes on PATH";
 const RESERVED: [&str; 3] = [LEASES, ".after-update", ".after-update-claim"];
 const CACHES: &str = "__pycache__";
 const STALE_SECONDS: u64 = 3600;
@@ -124,7 +123,10 @@ pub fn places_for(
     #[cfg(target_os = "linux")]
     let (store, bin_dir) = (data_dir.join("Programs"), home.join(".local/bin"));
     #[cfg(windows)]
-    let (store, bin_dir) = (data_dir.join("Programs"), data_dir.join("bin"));
+    let (store, bin_dir) = {
+        let _ = home;
+        (data_dir.join("Programs"), data_dir.join("bin"))
+    };
     Ok(Places::new(store, bin_dir))
 }
 
@@ -301,6 +303,9 @@ pub fn launcher_owner(target: &[u8], store: &Path) -> Option<String> {
         return None;
     }
     let parts: Vec<&[u8]> = target[base.len()..].split(|b| *b == b'/').collect();
+    if cfg!(target_os = "linux") && parts == [b"cli".as_slice(), launcher::BROWSER.as_bytes()] {
+        return Some("cli".to_owned());
+    }
     if parts.len() < 3
         || parts
             .iter()
@@ -532,32 +537,6 @@ impl Bin {
     }
 }
 
-pub fn link_target_path(program: &Program, plugin: &str, places: &Places) -> PathBuf {
-    places
-        .plugin_store(plugin)
-        .join(CURRENT)
-        .join(&program.path)
-}
-
-pub fn link_problem(
-    program: &Program,
-    plugin: &str,
-    places: &Places,
-    bin: &Result<Bin, Refusal>,
-) -> Option<Refusal> {
-    link_problem_adopting(program, plugin, places, bin, None)
-}
-
-fn link_problem_adopting(
-    program: &Program,
-    plugin: &str,
-    places: &Places,
-    bin: &Result<Bin, Refusal>,
-    adoptable: Option<Adoptable<'_>>,
-) -> Option<Refusal> {
-    check_link(program, plugin, places, bin, adoptable).err()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Seen {
     Absent,
@@ -585,7 +564,8 @@ fn check_link(
     if let Some(hidden) = places
         .shadowable
         .iter()
-        .find_map(|dir| os::shadowed(dir, &program.name))
+        .filter_map(|dir| os::shadowed(dir, &program.name))
+        .find(|hidden| !os::is_ardia_launcher(hidden))
     {
         return Err(refusal(
             format!(
@@ -606,7 +586,7 @@ fn check_link(
         ));
     }
     let path = places.bin_dir.join(&program.name);
-    let target = link_target_path(program, plugin, places);
+    let target = launcher::target(program, plugin, places);
     let Some(present) = bin.exists(&program.name) else {
         return Err(refusal(
             format!("{} couldn't be checked", path.display()),
@@ -665,8 +645,7 @@ fn link_one(
     let Ok(bin) = bin else {
         return Ok(LinkedOne::Kept);
     };
-    let target = os::path_bytes(&link_target_path(program, plugin, places));
-    commit_link(bin, &program.name, &places.bin_dir, &target, &seen)
+    launcher::commit(bin, program, plugin, places, &seen)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1356,7 +1335,8 @@ pub fn install_adopting(
         let held: BTreeMap<String, Refusal> = programs
             .iter()
             .filter_map(|p| {
-                link_problem_adopting(p, plugin, places, &bin, adoptable(p))
+                check_link(p, plugin, places, &bin, adoptable(p))
+                    .err()
                     .map(|r| (p.name.clone(), r))
             })
             .collect();
@@ -1476,6 +1456,10 @@ fn withdraw_locked(plugin: &str, places: &Places) {
     if !is_real_folder(&plugin_store) {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if plugin == "cli" {
+        pointer::remove(&plugin_store, launcher::BROWSER);
+    }
     for link in [CURRENT, PREVIOUS] {
         pointer::remove(&plugin_store, link);
     }
@@ -1544,6 +1528,7 @@ pub fn withdraw_all_but(
     }
 }
 
+mod launcher;
 mod os;
 
 #[cfg(test)]

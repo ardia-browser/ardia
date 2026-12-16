@@ -857,8 +857,9 @@ impl Platform for WindowsPlatform {
     fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
         crate::window_frame::choose_chrome_appearance(appearance);
         let system = system_appearance().log_err().unwrap_or_default();
+        let build = crate::window_frame::windows_build();
         for window in self.raw_window_handles.read().iter() {
-            configure_dwm_dark_mode(window.handle.as_raw(), system);
+            configure_dwm_dark_mode(window.handle.as_raw(), system, build);
         }
     }
 
@@ -1011,6 +1012,7 @@ impl Platform for WindowsPlatform {
         } {
             log::warn!("failed to set the process AppUserModelID: {error}");
         }
+        crate::taskbar_icon::use_app_id(identifier);
         *self.app_identity.borrow_mut() = Some((identifier.to_string(), name.to_string()));
     }
 

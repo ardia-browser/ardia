@@ -1,17 +1,9 @@
 use ardia_state::ProfileId;
-use gpui::{AppContext as _, TestAppContext};
+use gpui::TestAppContext;
 
-use super::support::Browser;
+use super::support::{Browser, InWindow, send_and_park as send};
 use crate::msg::Msg;
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
-
-fn send(browser: &Browser, cx: &mut TestAppContext, msg: Msg) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.handle(msg, window, cx))
-        .expect("the window is open");
-    cx.run_until_parked();
-}
 
 fn people<R>(
     browser: &Browser,
@@ -149,7 +141,7 @@ fn widest_quad_in(
 ) -> f32 {
     let visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.run_until_parked();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -175,14 +167,11 @@ fn widest_quad_in(
             .map(|(_, _, w, _)| w)
             .fold(0.0, f32::max)
     })
-    .expect("the window is open")
 }
 
 fn switcher_cell_width(browser: &Browser, cx: &mut TestAppContext, id: &ProfileId) -> f32 {
     let selector: &'static str = Box::leak(format!("profile-dot:{id}").into_boxed_str());
-    let cell = browser
-        .bounds(cx, selector)
-        .expect("the switcher has a cell for every profile");
+    let cell = browser.drawn(cx, selector);
     f32::from(cell.size.width)
 }
 
@@ -241,9 +230,7 @@ fn a_pressed_profile_dot_shrinks_on_the_press_like_the_old_switcher(cx: &mut Tes
         },
     );
     browser.redraw(cx);
-    let mark = browser
-        .bounds(cx, "profile-dot-mark")
-        .expect("the switcher shows a dot for each profile");
+    let mark = browser.drawn(cx, "profile-dot-mark");
     let rest = widest_quad_in(&browser, cx, mark);
     assert!(rest > 0.0, "the dot paints");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);

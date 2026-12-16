@@ -57,6 +57,21 @@ impl Blast {
         }
     }
 
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Blast::Subprocesses => "terminal",
+            Blast::Filesystem => "folder",
+            Blast::Network => "network",
+            Blast::BrowserTabs => "macwindow",
+            Blast::Engine => "cpu",
+            Blast::Cdp => "wrench.and.screwdriver",
+            Blast::ChromeOverrides => "rectangle.3.group",
+            Blast::WebViewOrigins => "globe",
+            Blast::SecretsClipboard => "key",
+            Blast::PageScripts => "puzzlepiece.extension",
+        }
+    }
+
     pub const fn summary(self) -> &'static str {
         match self {
             Blast::Subprocesses => "Runs programs on this computer with your account's access.",
@@ -165,7 +180,7 @@ impl AccessToggle {
             }
             AccessToggle::WindowRoot => "Lets it lay out the entire window (window.root).",
             AccessToggle::TabViewport => {
-                "Lets it embed live tabs; embedded tabs stay awake while on screen."
+                "Lets it show cached previews and live tabs. Live tabs stay awake while visible."
             }
             AccessToggle::WebViewOrigins => "Lets it show pages from the sites listed above.",
             AccessToggle::Extensions => "Lets it install its bundled Chrome extensions.",

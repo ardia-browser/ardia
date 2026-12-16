@@ -204,7 +204,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                     } else {
                         val bandTop = statusBarPx + with(density) { (Bar.topAppBar + 8.dp + 20.dp).toPx() }
                         val bandBottom = rootSize.height - (navBarPx + with(density) { (Bar.inset + Bar.height + 16.dp).toPx() })
-                        val g = DeckGeometry.of(rootSize.width.toFloat(), rootSize.height.toFloat(), bandTop, bandBottom, rootSize.height.toFloat() / rootSize.width.toFloat())
+                        val g = DeckGeometry.of(rootSize.width.toFloat(), rootSize.height.toFloat(), bandTop, bandBottom, statusBarPx, density.density)
                         Triple(DeckRect(g.focusLeading, g.cardTop, g.cardWidth, g.cardHeight), Radius.field.value, 10f)
                     }
                     deckTransition.prepareEnterDeck(leavingTab, pageFrame, cardFrame, cardCornerDp, cardElevationDp)

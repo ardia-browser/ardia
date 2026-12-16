@@ -1425,7 +1425,7 @@ jobs:
   release-flatpak-arm64:
     name: Linux GPUI release bundle (arm64)
     needs: [identity, gpui-x64]
-    if: ${{ !cancelled() && inputs.version != '' && inputs.cpu == 'arm64' && needs.gpui-x64.result == 'success' }}
+    if: ${{ !cancelled() && inputs.version != '' && (inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true')) && needs.gpui-x64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

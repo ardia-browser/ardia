@@ -176,7 +176,7 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
                 .items()
                 .iter()
                 .filter(|download| download_visible_in(state, download, window))
-                .map(|download| Download::clone(download))
+                .cloned()
                 .collect()
         } else {
             Rc::from([])

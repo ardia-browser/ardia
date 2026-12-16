@@ -168,7 +168,7 @@ impl AppCoordinator {
 
     pub(crate) fn point_download_row_at(&self, id: &ardia_state::DownloadId, landed: &str) -> bool {
         let state = self.store().snapshot();
-        let Some(current) = state.downloads.get(id.as_str()) else {
+        let Some(current) = state.downloads.items().iter().find(|d| &d.id == id) else {
             return false;
         };
         if current.path == landed {

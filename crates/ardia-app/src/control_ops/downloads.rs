@@ -46,7 +46,7 @@ fn own_downloads(s: &BrowserState) -> Vec<Download> {
         .items()
         .iter()
         .filter(|d| download_session(s, d).is_none())
-        .map(|d| Download::clone(d))
+        .cloned()
         .collect()
 }
 

@@ -410,7 +410,7 @@ fn reopened_live(dir: &std::path::Path) -> Download {
         .items()
         .iter()
         .find(|d| d.url == url)
-        .map(|d| Download::clone(d))
+        .cloned()
         .expect("the live row was saved")
 }
 
@@ -864,7 +864,7 @@ mod differential {
     }
 
     fn rows(list: &DownloadList) -> Vec<Download> {
-        list.items().iter().map(|d| Download::clone(d)).collect()
+        list.items().iter().cloned().collect()
     }
 
     fn disk_rows(dir: &std::path::Path) -> Vec<serde_json::Value> {

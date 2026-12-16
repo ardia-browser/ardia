@@ -330,6 +330,47 @@ fn finite_start(download: &Download) -> Option<f64> {
     download.start_time.filter(|t| t.is_finite())
 }
 
+pub type DownloadIter<'a> =
+    std::iter::Map<std::slice::Iter<'a, Arc<Download>>, fn(&Arc<Download>) -> &Download>;
+
+#[derive(Clone, Copy, Debug)]
+pub struct DownloadRows<'a>(&'a [Arc<Download>]);
+
+impl<'a> DownloadRows<'a> {
+    pub fn iter(self) -> DownloadIter<'a> {
+        self.0.iter().map(Arc::as_ref as _)
+    }
+
+    pub fn len(self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn first(self) -> Option<&'a Download> {
+        self.0.first().map(Arc::as_ref)
+    }
+}
+
+impl<'a> IntoIterator for DownloadRows<'a> {
+    type Item = &'a Download;
+    type IntoIter = DownloadIter<'a>;
+
+    fn into_iter(self) -> DownloadIter<'a> {
+        self.iter()
+    }
+}
+
+impl std::ops::Index<usize> for DownloadRows<'_> {
+    type Output = Download;
+
+    fn index(&self, index: usize) -> &Download {
+        &self.0[index]
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DownloadList {
     items: Vec<Arc<Download>>,
@@ -371,8 +412,8 @@ impl DownloadList {
         }
     }
 
-    pub fn items(&self) -> &[Arc<Download>] {
-        &self.items
+    pub fn items(&self) -> DownloadRows<'_> {
+        DownloadRows(&self.items)
     }
 
     pub fn len(&self) -> usize {
@@ -636,14 +677,14 @@ mod tests {
             items.into_iter().map(|d| d.filename.as_str()).collect()
         }
         assert_eq!(
-            names(list.items().iter().map(Arc::as_ref)),
+            names(list.items()),
             ["newest.zip", "newer.zip", "oldest.zip"]
         );
         let saved = list.saved();
         assert_eq!(names(&saved), ["newest.zip", "newer.zip", "oldest.zip"]);
         let reloaded = DownloadList::from_saved(saved);
         assert_eq!(
-            names(reloaded.items().iter().map(Arc::as_ref)),
+            names(reloaded.items()),
             ["newest.zip", "newer.zip", "oldest.zip"]
         );
     }

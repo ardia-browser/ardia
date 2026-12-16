@@ -164,7 +164,7 @@ fn two_pins(w: &mut World) -> (WindowId, TabId) {
     let p = w.open_tab(&win, HOME);
     let other = w.open_tab(&win, "https://mail.example.com/");
     for t in [&p, &other] {
-        w.set_pin(&t, Some(TabPin::TILE));
+        w.set_pin(t, Some(TabPin::TILE));
     }
     w.act(Action::ActivateTab { tab: p.clone() });
     move_to(w, &p, AWAY);

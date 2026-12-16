@@ -5,7 +5,7 @@ use ardia_state::{GroupId, TabId, WindowId};
 use serde_json::{Value, json};
 
 fn pin(w: &mut World, tab: &TabId, pin: TabPin) {
-    w.set_pin(&tab, Some(pin));
+    w.set_pin(tab, Some(pin));
 }
 
 fn group(w: &mut World, tabs: &[&TabId], pinned: Option<bool>) -> GroupId {

@@ -14,7 +14,7 @@ fn go(w: &mut World, tab: &TabId, url: &str) {
 }
 
 fn tile(w: &mut World, tab: &TabId) {
-    w.set_pin(&tab, Some(TabPin::TILE));
+    w.set_pin(tab, Some(TabPin::TILE));
 }
 
 #[test]

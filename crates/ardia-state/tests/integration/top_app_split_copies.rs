@@ -199,7 +199,7 @@ fn a_regular_tab_dropped_into_split_view_still_moves_itself() {
 }
 
 fn pin_row(w: &mut World, tab: &TabId) {
-    w.set_pin(&tab, Some(TabPin::Row));
+    w.set_pin(tab, Some(TabPin::Row));
 }
 
 fn visit(w: &mut World, tab: &TabId, url: &str) {

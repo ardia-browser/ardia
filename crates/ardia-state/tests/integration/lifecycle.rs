@@ -1331,7 +1331,7 @@ fn a_pin_parked_at_the_old_default_page_zoom_comes_back_at_the_new_one() {
     let plain = w.open_tab(&win, "plain-pin.com");
     let zoomed = w.open_tab(&win, "zoomed-pin.com");
     for tab in [&plain, &zoomed] {
-        w.set_pin(&tab, Some(TabPin::TILE));
+        w.set_pin(tab, Some(TabPin::TILE));
     }
     w.act(Action::SetZoom {
         tab: zoomed,

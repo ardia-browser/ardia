@@ -5,11 +5,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.runtime.key
-import com.ardia.mobile.Tab
-import com.ardia.android.browse.selected
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +30,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -48,12 +44,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.selected
+import com.ardia.android.browse.parseTone
 import com.ardia.android.reading.PinchPageHost
 import com.ardia.android.theme.LocalBarLook
 import com.ardia.android.theme.MaterialType
@@ -77,7 +76,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 @Composable
-fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckPick: Tab?) {
+fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val snapshot by browser.snapshot.collectAsState()
@@ -120,15 +119,10 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
     LaunchedEffect(pager.settlingTab?.id, page?.id, selected?.id) {
         val target = pager.settlingTab ?: return@LaunchedEffect
         val currentSelectedId = selected?.id
-        if (page != null && page.id == target.id) {
-            awaitWebViewDrawn(page)
-            pager.finishSettling()
-        } else if (currentSelectedId != null && currentSelectedId != target.id) {
-            pager.finishSettling()
-        } else {
-            delay(2500)
-            pager.finishSettling()
+        if (currentSelectedId == null || currentSelectedId == target.id || page?.id == target.id) {
+            awaitWebViewDrawn(browser.shownPage, target.id)
         }
+        pager.finishSettling()
     }
     val settling = pager.settlingTab
     val hasLeft = left != null
@@ -166,15 +160,12 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
                 },
         ) {
             PageLayer(browser, page)
-            if (deckPick != null && snapshot.selectedId == deckPick.id) {
-                val cover = remember(deckPick) { Animatable(1f) }
-                LaunchedEffect(deckPick) {
-                    awaitWebViewDrawn(browser.shownPage, deckPick.id)
-                    cover.animateTo(0f, tween(if (reduceMotion) 0 else 100))
-                }
-                if (cover.value > 0f) {
-                    TabSwipeCard(browser, deckPick, pictureRevision, Modifier.graphicsLayer { alpha = cover.value })
-                }
+            val preview = deckTransition.active
+            if (preview?.phase == DeckTransitionPhase.SettlingTab) {
+                TabSwipeCard(
+                    browser, preview.tab, pictureRevision,
+                    modifier = Modifier.blockPreviewTouches().graphicsLayer { alpha = deckTransition.currentOverlayAlpha() },
+                )
             }
             if (activeDrag) {
                 Box(
@@ -186,7 +177,7 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
             }
         }
         if (settling != null) {
-            TabSwipeCard(browser, settling, pictureRevision)
+            TabSwipeCard(browser, settling, pictureRevision, modifier = Modifier.blockPreviewTouches())
         } else if (activeDrag) {
             if (left != null && dragSide == -1) {
                 TabSwipeCard(
@@ -221,11 +212,18 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
     }
 }
 
+private fun Modifier.blockPreviewTouches() = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+    }
+}
+
 @Composable
 fun PageLayer(browser: Browser, page: Page?) {
+    val selected by browser.selectedTab.collectAsState()
     val scheme = MaterialTheme.colorScheme
     val state = page?.state?.collectAsState()?.value ?: PageState()
-    val tone = state.themeColor ?: state.backgroundColor
+    val tone = state.themeColor ?: state.backgroundColor ?: parseTone(selected?.themeColor)
     Box(Modifier.fillMaxSize().background(scheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(tone?.let { Color(it) } ?: scheme.surface))

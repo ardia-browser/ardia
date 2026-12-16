@@ -11,6 +11,7 @@ mod screens;
 pub mod section_pager;
 pub mod setup_code;
 mod setup_screen;
+mod skip_setup;
 mod slots;
 pub mod source;
 pub mod tour;
@@ -111,7 +112,7 @@ pub struct OnboardingWindowView {
     pub(crate) director: mock::SceneDirector,
     pub(crate) stage: preview::Stage,
     pub(crate) setup_code: Option<setup_screen::SetupCode>,
-    pub(crate) leaving: Option<(Instant, bool)>,
+    leaving: Option<(Instant, skip_setup::LeaveReason)>,
     pub(crate) overlay: overlay_motion::OverlayMotion,
     pub(crate) ring_themes: Vec<(u64, ardia_theme::IconTheme)>,
     pub(crate) editor_shown: Option<Instant>,
@@ -724,21 +725,14 @@ impl OnboardingWindowView {
         };
         self.host.save_onboarding(record);
         let now = crate::sidebar::motion_clock::now();
-        self.leaving = Some((now, tour && !self.flow.redo));
+        let reason = if tour && !self.flow.redo {
+            skip_setup::LeaveReason::Tour
+        } else {
+            skip_setup::LeaveReason::Finish
+        };
+        self.leaving = Some((now, reason));
         self.overlay.leave(now);
         cx.notify();
-    }
-
-    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tour = self.leaving.is_some_and(|(_, tour)| tour);
-        if tour && let Some(target) = self.target.clone() {
-            let keys = crate::keybindings::hint(&self.state, "toggleSidebar");
-            tour::start(target, keys, cx);
-        } else if self.flow.redo {
-            crate::settings::request_pane(crate::settings::rows::Pane::General, cx);
-            self.host.open_utility_window(UtilityWindowKind::Settings);
-        }
-        window.remove_window();
     }
 
     fn overlay_frame(
@@ -1117,7 +1111,14 @@ impl OnboardingWindowView {
                     crate::icon_picker::symbols::SymbolWeight::Medium,
                     ink.no_thanks_text,
                 ));
-        let skip = self.listen(cx, |this, _, cx| this.skip_intro(cx));
+        let is_redo = self.flow.redo;
+        let skip = self.listen(cx, move |this, _, cx| {
+            if is_redo {
+                this.skip_intro(cx);
+            } else {
+                this.skip_setup(cx);
+            }
+        });
         div()
             .id("onboarding-intro")
             .debug_selector(|| "onboarding-intro".into())
@@ -1186,7 +1187,7 @@ impl OnboardingWindowView {
                     .bottom(px(intro::INSET))
                     .child(parts::secondary_button(
                         "onboarding-intro-skip",
-                        "Skip",
+                        if is_redo { "Skip" } else { "Skip setup" },
                         false,
                         &ink,
                         skip,

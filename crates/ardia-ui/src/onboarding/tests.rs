@@ -21,6 +21,34 @@ fn ids(flow: &Flow, cx: &Context) -> Vec<QuestionId> {
 }
 
 #[test]
+fn skipping_before_choices_completes_the_default_record() {
+    let record = super::skip_setup::record(&Flow::new());
+    assert!(record.completed);
+    assert_eq!(record.step.as_deref(), Some("intro"));
+    assert_eq!(record.source, None);
+    assert_eq!(record.preset.as_deref(), Some("dia"));
+}
+
+#[test]
+fn skipping_after_choices_keeps_the_source_preset_and_unconfirmed_settings() {
+    let mut flow = Flow::new();
+    flow.choose_source(Some(Source::Chrome));
+    flow.change(super::flow::patch(&[("newTabOpens", json!("commandBar"))]));
+
+    let record = super::skip_setup::record(&flow);
+    assert!(record.completed);
+    assert_eq!(record.source.as_deref(), Some("chrome"));
+    assert_eq!(record.preset.as_deref(), Some("chrome"));
+    assert_eq!(
+        super::flow::split_layout(flow.draft.clone(), false),
+        vec![Effect::Settings {
+            values: super::flow::patch(&[("newTabOpens", json!("commandBar"))]),
+            from_sync: false,
+        }]
+    );
+}
+
+#[test]
 fn every_preset_value_is_a_valid_setting() {
     for source in Source::ALL {
         let mut settings = Settings::default();

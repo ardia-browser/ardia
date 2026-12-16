@@ -228,7 +228,7 @@ impl OnboardingWindowView {
                     this.flow.go_to(Step::Layout, 0);
                     this.after_step(before, window, cx);
                 });
-                Some(vec![
+                let mut actions = vec![
                     parts::back_button("onboarding-setup-back", &ink, None),
                     parts::primary_button(
                         "onboarding-setup-continue",
@@ -245,13 +245,17 @@ impl OnboardingWindowView {
                         &ink,
                         review,
                     ),
-                ])
+                ];
+                if !self.flow.redo {
+                    actions.push(self.skip_setup_action(cx));
+                }
+                Some(actions)
             }
             SetupCode::Entering { input, .. } => {
                 let empty = input.read(cx).text().trim().is_empty();
                 let back = self.listen(cx, |this, window, cx| this.close_setup_code(window, cx));
                 let apply = self.listen(cx, |this, window, cx| this.apply_setup_code(window, cx));
-                Some(vec![
+                let mut actions = vec![
                     parts::back_button("onboarding-setup-back", &ink, Some(back)),
                     parts::primary_button(
                         "onboarding-setup-apply",
@@ -261,7 +265,11 @@ impl OnboardingWindowView {
                         &ink,
                         apply,
                     ),
-                ])
+                ];
+                if !self.flow.redo {
+                    actions.push(self.skip_setup_action(cx));
+                }
+                Some(actions)
             }
         }
     }

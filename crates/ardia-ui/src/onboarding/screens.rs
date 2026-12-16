@@ -1457,7 +1457,11 @@ impl OnboardingWindowView {
         if id == QuestionId::Source
             && let Some(actions) = self.setup_code_actions(cx)
         {
-            return actions;
+            let mut out = actions;
+            if self.flow.redo {
+                out.push(self.redo_skip_action(cx));
+            }
+            return out;
         }
         let back = (!self.flow.is_first(fcx))
             .then(|| self.listen(cx, |this, window, cx| this.back(window, cx)));
@@ -1492,6 +1496,11 @@ impl OnboardingWindowView {
                 ))
                 .into_any_element(),
         );
+        if self.flow.redo && id != QuestionId::Outro {
+            out.push(self.redo_skip_action(cx));
+        } else if !self.flow.redo && id != QuestionId::Outro {
+            out.push(self.skip_setup_action(cx));
+        }
         if id == QuestionId::Outro && !self.flow.redo {
             let tour = self.listen(cx, |this, window, cx| this.finish_with_tour(window, cx));
             out.push(parts::secondary_button(
@@ -1502,34 +1511,21 @@ impl OnboardingWindowView {
                 tour,
             ));
         }
-        if id == QuestionId::Plugins {
-            if !self.plugins_settled() {
-                let skip = self.listen(cx, |this, window, cx| this.skip_plugins(window, cx));
-                out.push(parts::secondary_button(
-                    "onboarding-skip",
-                    "Skip",
-                    false,
-                    &ink,
-                    skip,
-                ));
-            }
-        } else if id != QuestionId::Outro {
-            let whole_step = matches!(id, QuestionId::Source | QuestionId::Pins);
-            let skip = self.listen(cx, move |this, window, cx| {
-                this.skip(whole_step, window, cx)
-            });
-            out.push(parts::secondary_button(
-                "onboarding-skip",
-                "Skip",
-                false,
-                &ink,
-                skip,
-            ));
-        }
         if id == QuestionId::Source {
             out.push(self.setup_code_link(cx));
         }
         out
+    }
+
+    fn redo_skip_action(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let click = self.listen(cx, |this, window, cx| {
+            if this.flow.current(&this.context()) == Some(QuestionId::Plugins) {
+                this.skip_plugins(window, cx);
+            } else {
+                this.skip(false, window, cx);
+            }
+        });
+        parts::secondary_button("onboarding-skip", "Skip", false, &self.ink(), click)
     }
 }
 

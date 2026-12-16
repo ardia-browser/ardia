@@ -3,10 +3,10 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext, Context, FocusHandle, Focusable, Image, ImageFormat,
-    IntoElement, KeyDownEvent, NativeView, ParentElement, Render, Styled, Task, TitlebarOptions,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, img,
-    prelude::*,
+    AnyWindowHandle, App, AppContext, ClickEvent, Context, FocusHandle, Focusable, Image,
+    ImageFormat, IntoElement, KeyDownEvent, NativeView, ParentElement, Render, Styled, Task,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    div, img, prelude::*,
 };
 
 use ardia_theme::layout::{CARD_INSET, DEFAULT_WINDOW_CORNER_RADIUS};
@@ -15,6 +15,7 @@ use super::intro;
 use super::mock::{STRIP_H, frame_lights};
 use crate::host::UiHost;
 use crate::look::system_dark;
+use crate::primitives::a11y::Accessible;
 
 pub const APPEAR_IN: f32 = 0.5;
 pub const READY_LIMIT: Duration = Duration::from_millis(2500);
@@ -33,6 +34,7 @@ pub const TICK_AT_LEAST: Duration = Duration::from_millis(4);
 pub enum Exit {
     Timed,
     Skipped(Instant),
+    SetupSkipped(Instant),
 }
 
 pub struct Poster {
@@ -294,6 +296,7 @@ impl IntroWindowView {
                 due.push(began + Duration::from_secs_f32(intro::exit_at() + self.exit_duration()));
             }
             (Some(Exit::Skipped(at)), _) => due.push(at + Duration::from_secs_f32(SKIP_FADE)),
+            (Some(Exit::SetupSkipped(at)), _) => due.push(at + Duration::from_secs_f32(SKIP_FADE)),
             _ => {}
         }
         let next = due
@@ -344,7 +347,24 @@ impl IntroWindowView {
         if std::mem::replace(&mut self.handed_over, true) {
             return;
         }
+        if matches!(self.exit, Some(Exit::SetupSkipped(_))) {
+            super::skip_setup::finish_intro_skip(&*self.host);
+            cx.notify();
+            return;
+        }
         self.host.open_onboarding_picker();
+        cx.notify();
+    }
+
+    fn skip_setup(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.handed_over || self.exit.is_some() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        self.exit = Some(Exit::SetupSkipped(now));
+        ardia_telemetry::counts::count("intros_skipped");
+        self.host
+            .intro_music(crate::host::IntroMusicCommand::Stop { fade: 0.35 });
         cx.notify();
     }
 
@@ -372,11 +392,11 @@ impl IntroWindowView {
             self.begin(self.created + READY_LIMIT);
         }
         let began = self.began.or(match self.exit {
-            Some(Exit::Skipped(at)) => Some(at),
+            Some(Exit::Skipped(at) | Exit::SetupSkipped(at)) => Some(at),
             _ => None,
         })?;
         let elapsed = now.duration_since(began).as_secs_f32();
-        let skipped = matches!(self.exit, Some(Exit::Skipped(_)));
+        let skipped = matches!(self.exit, Some(Exit::Skipped(_) | Exit::SetupSkipped(_)));
         let deadline = now.duration_since(self.created) >= COVER_DEADLINE;
         if !self.handed_over
             && (deadline || skipped || elapsed >= intro::exit_at() - PREPARE_PICKER)
@@ -410,10 +430,14 @@ impl IntroWindowView {
                 let t = now.duration_since(at).as_secs_f32() / SKIP_FADE;
                 (t, ease_out_cubic(t))
             }
+            Some(Exit::SetupSkipped(at)) => {
+                let t = now.duration_since(at).as_secs_f32() / SKIP_FADE;
+                (t, ease_out_cubic(t))
+            }
             None => (0.0, 0.0),
         };
         if progress >= 1.0 && self.finished.is_none() {
-            if !matches!(self.exit, Some(Exit::Skipped(_))) {
+            if !matches!(self.exit, Some(Exit::Skipped(_) | Exit::SetupSkipped(_))) {
                 ardia_telemetry::counts::add_for(self.consent.as_ref(), "intros_finished", 1);
             }
             self.finished = Some(now);
@@ -459,6 +483,7 @@ impl Render for IntroWindowView {
             window.request_animation_frame();
         }
         let (opacity, progress) = presence.unwrap_or((1.0, 0.0));
+        let skip_setup = cx.listener(Self::skip_setup);
         let size = window.viewport_size();
         let bounds = self
             .browser
@@ -539,6 +564,31 @@ impl Render for IntroWindowView {
                             .map(|view| div().absolute().inset_0().child(view)),
                     ),
             )
+            .when(!self.handed_over && self.exit.is_none(), |this| {
+                this.child(
+                    div()
+                        .id("intro-skip-setup")
+                        .a11y_button("Skip setup")
+                        .absolute()
+                        .right(gpui::px(32.))
+                        .bottom(gpui::px(28.))
+                        .h(gpui::px(42.))
+                        .px(gpui::px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(gpui::white().opacity(0.28))
+                        .bg(gpui::black().opacity(0.32))
+                        .text_size(gpui::px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(gpui::white())
+                        .cursor_pointer()
+                        .on_click(skip_setup)
+                        .child("Skip setup"),
+                )
+            })
     }
 }
 

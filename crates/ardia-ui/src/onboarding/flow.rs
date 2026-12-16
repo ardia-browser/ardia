@@ -803,7 +803,7 @@ impl Flow {
     }
 }
 
-fn split_layout(mut patch: Map<String, Value>, from_sync: bool) -> Vec<Effect> {
+pub(crate) fn split_layout(mut patch: Map<String, Value>, from_sync: bool) -> Vec<Effect> {
     let mut effects = Vec::new();
     if let Some(layout) = patch
         .get("tabLayout")

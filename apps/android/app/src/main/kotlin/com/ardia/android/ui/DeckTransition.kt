@@ -239,7 +239,6 @@ fun DeckFlyingCard(
     browser: Browser,
     transition: ActiveDeckTransition,
     progress: Float,
-    alpha: Float,
     statusBarHeightPx: Float,
     pictureRevision: Long,
 ) {
@@ -265,7 +264,6 @@ fun DeckFlyingCard(
             .offset { IntOffset(frame.left.roundToInt(), frame.top.roundToInt()) }
             .size(widthDp, heightDp)
             .graphicsLayer {
-                this.alpha = alpha
                 shadowElevation = elevationDp.dp.toPx()
                 shape = Corners.of(cornerDp.dp)
                 clip = cornerDp > 0.1f

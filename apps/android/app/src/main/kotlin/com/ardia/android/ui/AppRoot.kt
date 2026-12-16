@@ -1,17 +1,6 @@
 package com.ardia.android.ui
 
 import android.app.Activity
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntSize
-import com.ardia.android.browse.parseTone
-import com.ardia.design.Radius
-import com.ardia.android.theme.materialYouOn
-import com.ardia.mobile.Tab
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -28,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,15 +41,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.ardia.android.ArdiaRustApp
 import com.ardia.android.Launch
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.Surface
+import com.ardia.android.browse.parseTone
 import com.ardia.android.reading.ReadingOverlays
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.theme.ArdiaRustTheme
@@ -67,11 +62,14 @@ import com.ardia.android.theme.MaterialType
 import com.ardia.android.theme.SyncedLook
 import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.appearanceOf
+import com.ardia.android.theme.materialYouOn
 import com.ardia.browser.PageRequest
 import com.ardia.design.ArdiaLogoMark
 import com.ardia.design.LocalReduceMotion
+import com.ardia.design.Radius
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
+import com.ardia.mobile.Tab
 
 @Composable
 fun AppRoot(app: ArdiaRustApp, chooseFiles: (PageRequest) -> Unit) {
@@ -229,21 +227,12 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                     DeckTransitionPhase.OpeningTab -> {
                         deckTransition.progress.animateTo(0f, DeckTransitionController.MotionSpring)
                         deckTransition.markExpanded(current.serial)
+                        awaitWebViewDrawn(browser.shownPage, current.tab.id)
+                        deckTransition.overlayAlpha.animateTo(0f, DeckTransitionController.SettleFade)
+                        deckTransition.finish(current.serial)
                     }
                     DeckTransitionPhase.SettlingTab -> Unit
                 }
-            }
-            LaunchedEffect(activeTransition?.serial, activeTransition?.phase, page?.id) {
-                val current = activeTransition ?: return@LaunchedEffect
-                if (current.phase != DeckTransitionPhase.SettlingTab) return@LaunchedEffect
-                val currentPage = page
-                if (currentPage != null && currentPage.id == current.tab.id) {
-                    withTimeoutOrNull(350L) { awaitWebViewDrawn(currentPage) }
-                } else {
-                    delay(120L)
-                }
-                deckTransition.overlayAlpha.animateTo(0f, DeckTransitionController.SettleFade)
-                deckTransition.finish(current.serial)
             }
             val openTabFromDeck: (Tab, DeckRect, Float, Float) -> Unit = { tab, cardFrame, cardCornerDp, cardElevationDp ->
                 if (!reduceMotion && rootSize.width > 0 && rootSize.height > 0) {
@@ -254,7 +243,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             }
             Box(Modifier.fillMaxSize().then(if (browsing && peek != null) Modifier.clearAndSetSemantics {} else Modifier)) {
                 if (surface == Surface.Browsing) {
-                    BrowsingSurface(browser, page, miniPlayer)
+                    BrowsingSurface(browser, page, miniPlayer, deckTransition)
                 }
                 if (surface == Surface.Deck || deckTransition.keepDeckVisible) {
                     TabDeck(
@@ -271,13 +260,12 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                 ) {
                     StartScreen(browser, searchProgress.asState())
                 }
-                if (activeTransition != null) {
+                if (activeTransition != null && !deckTransition.isSettlingTab) {
                     val transitionProgress = deckTransition.currentProgress()
                     DeckFlyingCard(
                         browser = browser,
                         transition = activeTransition,
                         progress = transitionProgress,
-                        alpha = deckTransition.currentOverlayAlpha(),
                         statusBarHeightPx = statusBarPx,
                         pictureRevision = pictureRevision,
                     )

@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +46,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
-import androidx.compose.runtime.collectAsState
 import com.ardia.android.browse.parseTone
 import com.ardia.browser.Page
 import com.ardia.mobile.BarGestureKind
@@ -57,6 +57,9 @@ import com.ardia.design.ArdiaSpring
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -522,8 +525,9 @@ fun TabSwipeCard(
     }
 }
 
-suspend fun awaitWebViewDrawn(page: Page) {
+suspend fun awaitWebViewDrawn(shownPage: StateFlow<Page?>, tabId: String) {
     withTimeoutOrNull(2500L) {
+        val page = shownPage.filterNotNull().first { it.id == tabId }
         while (true) {
             val web = page.view.value as? WebView
             if (web == null || !web.isAttachedToWindow || web.width == 0 || web.height == 0) {

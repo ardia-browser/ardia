@@ -340,11 +340,7 @@ impl PartialEq for TabMap {
             return false;
         }
         if self.same_ids(other) {
-            return self
-                .chunks
-                .iter()
-                .zip(&other.chunks)
-                .all(|(a, b)| Arc::ptr_eq(a, b) || a == b);
+            return self.chunks.iter().zip(&other.chunks).all(|(a, b)| a == b);
         }
         self.iter()
             .all(|(id, tab)| other.get(id).is_some_and(|other| tab == other))
@@ -384,16 +380,36 @@ impl Extend<(TabId, Arc<Tab>)> for TabMap {
             entries.size_hint().0.div_ceil(2)
         };
         self.reserve(reserve);
-        let committed = self.len();
-        let mut added = Vec::new();
+        let mut staged = Staged {
+            committed: self.len(),
+            added: Vec::new(),
+            map: self,
+        };
         for (id, tab) in entries {
-            match Arc::make_mut(&mut self.ids).insert_full(id) {
-                (_, true) => added.push(tab),
-                (index, false) if index >= committed => added[index - committed] = tab,
-                (index, false) => *self.value_mut(index) = tab,
-            }
+            staged.put(id, tab);
         }
-        self.push_values(added);
+    }
+}
+
+struct Staged<'a> {
+    map: &'a mut TabMap,
+    committed: usize,
+    added: Vec<Arc<Tab>>,
+}
+
+impl Staged<'_> {
+    fn put(&mut self, id: TabId, tab: Arc<Tab>) {
+        match Arc::make_mut(&mut self.map.ids).insert_full(id) {
+            (_, true) => self.added.push(tab),
+            (index, false) if index >= self.committed => self.added[index - self.committed] = tab,
+            (index, false) => *self.map.value_mut(index) = tab,
+        }
+    }
+}
+
+impl Drop for Staged<'_> {
+    fn drop(&mut self) {
+        self.map.push_values(std::mem::take(&mut self.added));
     }
 }
 

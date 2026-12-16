@@ -274,6 +274,62 @@ fn equality_ignores_order_like_index_map() {
 }
 
 #[test]
+fn equality_compares_tab_values_whether_or_not_chunks_are_shared() {
+    let mut nan_zoom = Tab::clone(&tab(5, 0));
+    nan_zoom.zoom = f64::NAN;
+    let nan_zoom = Arc::new(nan_zoom);
+    let map: TabMap = (0..40)
+        .map(|key| match key {
+            5 => (id(key), Arc::clone(&nan_zoom)),
+            _ => (id(key), tab(key, 0)),
+        })
+        .collect();
+    let reference: Reference = map
+        .iter()
+        .map(|(key, tab)| (key.clone(), Arc::clone(tab)))
+        .collect();
+    let mut detached = map.clone();
+    detached.get_mut("t5").expect("t5");
+    assert!(!Arc::ptr_eq(&map.chunks[0], &detached.chunks[0]));
+    let index_map_says = reference == reference.clone();
+    assert!(!index_map_says);
+    assert_eq!(map == map.clone(), index_map_says);
+    assert_eq!(map == detached, index_map_says);
+    let finite: TabMap = (0..40).map(|key| (id(key), tab(key, 0))).collect();
+    let mut finite_detached = finite.clone();
+    finite_detached.get_mut("t5").expect("t5");
+    assert!(finite == finite.clone());
+    assert!(finite == finite_detached);
+}
+
+#[test]
+fn an_extend_that_unwinds_keeps_every_entry_it_accepted() {
+    let mut map: TabMap = (0..30).map(|key| (id(key), tab(key, 0))).collect();
+    let mut reference: Reference = map
+        .iter()
+        .map(|(key, tab)| (key.clone(), Arc::clone(tab)))
+        .collect();
+    let accepted = [
+        (id(3), tab(3, 1)),
+        (id(40), tab(40, 0)),
+        (id(41), tab(41, 0)),
+        (id(40), tab(40, 1)),
+    ];
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        map.extend(accepted.iter().cloned().chain(std::iter::from_fn(
+            || -> Option<(TabId, Arc<Tab>)> { panic!("the entries ran out") },
+        )));
+    }));
+    assert!(unwound.is_err());
+    reference.extend(accepted.iter().cloned());
+    assert_same(&map, &reference);
+    let next = tab(42, 0);
+    map.insert(id(42), Arc::clone(&next));
+    reference.insert(id(42), next);
+    assert_same(&map, &reference);
+}
+
+#[test]
 fn editing_one_tab_copies_one_chunk_and_shares_the_rest() {
     let was: TabMap = (0..CHUNK_LEN * 10)
         .map(|key| (id(key), tab(key, 0)))

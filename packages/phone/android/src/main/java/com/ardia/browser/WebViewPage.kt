@@ -1487,6 +1487,7 @@ internal class WebViewPage(
         val generation = mutableState.value.navigationGeneration
         web.evaluateJavascript("${engine.scripts.pageLook}($footerClearanceDp)") { raw ->
             if (web !== webView || web.url != url || mutableState.value.navigationGeneration != generation) return@evaluateJavascript
+            if (!ErrorPages.takesFromPage(failedUrl)) return@evaluateJavascript
             val look = PageScripts.decodeEvaluationResult(raw)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@evaluateJavascript
             fun text(key: String): String? = if (look.isNull(key)) null else look.optString(key).ifEmpty { null }
             val hasBottomBar = look.optBoolean("bottomBar", false)

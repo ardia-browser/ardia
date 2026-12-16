@@ -330,6 +330,7 @@ enum CoalesceKey {
     Find(EngineTabId),
     Blocked(EngineTabId),
     Overscroll(ViewToken),
+    TabStrip(i64),
 }
 
 impl EngineEvent {
@@ -430,13 +431,14 @@ impl EngineEvent {
             FindMatches { tab, .. } => CoalesceKey::Find(*tab),
             RequestsBlocked { tab, .. } => CoalesceKey::Blocked(*tab),
             PageOverscroll { view, .. } => CoalesceKey::Overscroll(*view),
+            Service(s) if s.is_tab_strip() => CoalesceKey::TabStrip(s.payload["window"].as_i64()?),
             _ => return None,
         })
     }
 
     pub fn is_droppable(&self) -> bool {
         use EngineEvent::*;
-        self.coalesce_key().is_some()
+        (self.coalesce_key().is_some() && !self.settles_state())
             || matches!(
                 self,
                 PageMessage { .. }
@@ -450,6 +452,7 @@ impl EngineEvent {
 
     pub fn settles_state(&self) -> bool {
         match self {
+            EngineEvent::Service(service) if service.is_tab_strip() => true,
             EngineEvent::Service(service) => match service.topic_kind() {
                 ServiceTopic::CliControl
                 | ServiceTopic::ExtensionInstalled
@@ -1550,6 +1553,17 @@ mod tests {
             None
         });
         (bus, ev)
+    }
+
+    #[test]
+    fn tab_strips_keep_the_last_snapshot_of_each_chromium_window() {
+        let (bus, ev) = sub(EventBus::new());
+        let strip = |json| crate::abi::decode_service_event("tabs.strip", json);
+        let first = strip(r#"{"window":17,"groups":[]}"#);
+        let other = strip(r#"{"window":18,"groups":[]}"#);
+        let latest = strip(r#"{"window":17,"groups":[{"id":"token"}]}"#);
+        send(&bus, [first, other.clone(), latest.clone()]);
+        assert_eq!(ev.drain(), [other, latest]);
     }
 
     #[test]

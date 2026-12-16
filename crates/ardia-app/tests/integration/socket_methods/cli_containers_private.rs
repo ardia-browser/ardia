@@ -123,7 +123,7 @@ fn apply_open_puts_tabs_in_a_container_named_by_id_or_name() {
     let profile = default_profile(&r);
     let window = r.main_window().to_string();
     let shopping = format!("{profile}-shopping");
-    let asked_window = window.clone();
+    let asked_window = window;
     let answers = r.talk(move |c| {
         (
             c.call(

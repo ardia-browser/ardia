@@ -10,11 +10,23 @@ struct FileCheck {
     found: Option<bool>,
     stale: bool,
     probing: bool,
+    asked: u64,
 }
+
+impl FileCheck {
+    fn ask(&mut self) -> u64 {
+        self.stale = false;
+        self.probing = true;
+        self.asked += 1;
+        self.asked
+    }
+}
+
+type Probe = (String, u64);
 
 thread_local! {
     static EXISTS: RefCell<HashMap<String, FileCheck>> = RefCell::new(HashMap::new());
-    static WAITING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static WAITING: RefCell<Vec<Probe>> = const { RefCell::new(Vec::new()) };
     static FINISHED: RefCell<Vec<(DownloadId, String)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -78,9 +90,8 @@ pub(super) fn known_file(download: &Download) -> Option<bool> {
         }
         let check = checks.get_mut(&download.path)?;
         if check.stale && !check.probing {
-            check.stale = false;
-            check.probing = true;
-            WAITING.with(|waiting| waiting.borrow_mut().push(download.path.clone()));
+            let asked = check.ask();
+            WAITING.with(|waiting| waiting.borrow_mut().push((download.path.clone(), asked)));
         }
         check.found
     })
@@ -90,19 +101,22 @@ fn file_found(path: &str) -> bool {
     FileIdentity::of(path).is_some()
 }
 
-fn settle_probes(found: Vec<(String, bool)>) -> bool {
+fn settle_probes(found: Vec<(Probe, bool)>) -> bool {
     EXISTS.with(|cell| {
         let mut checks = cell.borrow_mut();
         let mut changed = false;
-        for (path, present) in found {
+        for ((path, asked), present) in found {
             let Some(check) = checks.get_mut(&path) else {
                 continue;
             };
+            if check.asked != asked {
+                continue;
+            }
             changed |= check.found.unwrap_or(true) != present;
             check.found = Some(present);
             if check.stale {
-                check.stale = false;
-                WAITING.with(|waiting| waiting.borrow_mut().push(path));
+                let again = check.ask();
+                WAITING.with(|waiting| waiting.borrow_mut().push((path, again)));
             } else {
                 check.probing = false;
             }
@@ -111,8 +125,18 @@ fn settle_probes(found: Vec<(String, bool)>) -> bool {
     })
 }
 
-fn take_waiting_probes() -> Vec<String> {
+fn take_waiting_probes() -> Vec<Probe> {
     WAITING.with(|waiting| std::mem::take(&mut *waiting.borrow_mut()))
+}
+
+fn run_probes(waiting: Vec<Probe>) -> Vec<(Probe, bool)> {
+    waiting
+        .into_iter()
+        .map(|probe| {
+            let present = file_found(&probe.0);
+            (probe, present)
+        })
+        .collect()
 }
 
 pub fn probe_files_after_draw(cx: &mut App) {
@@ -124,18 +148,11 @@ fn probe_waiting_files(cx: &mut App) {
     if waiting.is_empty() {
         return;
     }
-    let probe = cx.background_executor().spawn(async move {
-        waiting
-            .into_iter()
-            .map(|path| {
-                let present = file_found(&path);
-                (path, present)
-            })
-            .collect::<Vec<_>>()
-    });
+    let probe = cx
+        .background_executor()
+        .spawn(async move { run_probes(waiting) });
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-        let found = probe.await;
-        let changed = settle_probes(found);
+        let changed = settle_probes(probe.await);
         cx.update(|cx| {
             if changed {
                 cx.refresh_windows();
@@ -146,45 +163,33 @@ fn probe_waiting_files(cx: &mut App) {
     .detach();
 }
 
-pub(super) fn after_file_probe(
-    download: &Download,
-    cx: &mut App,
-    then: impl FnOnce(&mut App) + 'static,
-) {
+pub fn after_file_probe(download: &Download, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     crate::primitives::file_drag::forget_verdict(std::path::Path::new(&download.path));
     if download.state != DownloadState::Finished || download.path.is_empty() {
         then(cx);
         return;
     }
     let path = download.path.clone();
-    EXISTS.with(|cell| {
-        let mut checks = cell.borrow_mut();
-        let check = checks.entry(path.clone()).or_default();
-        check.stale = false;
-        check.probing = true;
-    });
-    let probe = cx.background_executor().spawn({
-        let path = path.clone();
-        async move { file_found(&path) }
-    });
+    let asked = EXISTS.with(|cell| cell.borrow_mut().entry(path.clone()).or_default().ask());
+    let probe = cx
+        .background_executor()
+        .spawn(async move { run_probes(vec![(path, asked)]) });
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-        let present = probe.await;
-        settle_probes(vec![(path, present)]);
-        cx.update(then);
+        let changed = settle_probes(probe.await);
+        cx.update(|cx| {
+            if changed {
+                cx.refresh_windows();
+            }
+            probe_waiting_files(cx);
+            then(cx);
+        });
     })
     .detach();
 }
 
 #[cfg(test)]
 pub(crate) fn settle_file_probes_now() {
-    let found = take_waiting_probes()
-        .into_iter()
-        .map(|path| {
-            let present = file_found(&path);
-            (path, present)
-        })
-        .collect();
-    settle_probes(found);
+    settle_probes(run_probes(take_waiting_probes()));
 }
 
 pub fn trash_request(download: &Download) -> Option<TrashRequest> {

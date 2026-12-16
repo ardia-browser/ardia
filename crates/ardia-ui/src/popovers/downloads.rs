@@ -260,15 +260,16 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
         .on_mouse_down(gpui::MouseButton::Right, {
             let emit = c.emit.clone();
             let id = id.clone();
-            let path = download.path.clone();
+            let pressed = download.clone();
             move |event, window, cx| {
                 cx.stop_propagation();
-                crate::pages::downloads::recheck_file(&path);
-                emit.send(
-                    Msg::Menu(Some((MenuTarget::Download(id.clone()), event.position))),
-                    window,
-                    cx,
-                );
+                let (emit, id, at) = (emit.clone(), id.clone(), event.position);
+                let handle = window.window_handle();
+                crate::pages::downloads::after_file_probe(&pressed, cx, move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        emit.send(Msg::Menu(Some((MenuTarget::Download(id), at))), window, cx)
+                    });
+                });
             }
         })
         .child(

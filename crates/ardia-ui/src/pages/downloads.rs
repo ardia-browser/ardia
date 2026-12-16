@@ -217,10 +217,11 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
     })
 }
 
-use super::download_files::{after_file_probe, known_file, recheck_when_finished_changed};
 pub use super::download_files::{
-    file_exists, probe_files_after_draw, recheck_file, recheck_files, trash_request,
+    after_file_probe, file_exists, probe_files_after_draw, recheck_file, recheck_files,
+    trash_request,
 };
+use super::download_files::{known_file, recheck_when_finished_changed};
 
 pub fn newest_draggable_download(state: &BrowserState, window: &WindowId) -> Option<Download> {
     shown_downloads(state, window)
@@ -837,7 +838,15 @@ fn open_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mu
     let ctx = ctx.clone();
     let shown = download.clone();
     after_file_probe(download, cx, move |cx| {
-        show_download_menu(&ctx, &shown, at, cx)
+        let still_here = ctx
+            .host
+            .store()
+            .snapshot()
+            .active_tab(ctx.window.as_str())
+            .is_some_and(|tab| tab.id == ctx.tab);
+        if still_here {
+            show_download_menu(&ctx, &shown, at, cx)
+        }
     });
 }
 

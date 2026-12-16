@@ -21,14 +21,12 @@ fn group(
         },
     );
     let id = browser.state().group_of(tab.as_str()).unwrap().id.clone();
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: id.clone(),
-            patch: GroupPatch {
-                collapsed: Some(true),
-                ..Default::default()
-            },
+        &id,
+        GroupPatch {
+            collapsed: Some(true),
+            ..Default::default()
         },
     );
     id

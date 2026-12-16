@@ -107,13 +107,7 @@ impl Side {
 
     fn group(&self, cx: &mut TestAppContext, tabs: &[&TabId], name: &str) -> GroupId {
         let tabs_vec = tabs.iter().map(|t| (*t).clone()).collect();
-        self.act(
-            cx,
-            Action::CreateGroup {
-                tabs: tabs_vec,
-                name: name.into(),
-            },
-        );
+        self.create_group(cx, tabs_vec, name);
         self.redraw(cx);
         self.state()
             .group_of(tabs[0].as_str())

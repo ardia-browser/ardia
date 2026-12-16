@@ -23,28 +23,26 @@ fn downloading() -> Option<PendingUpdate> {
 }
 
 fn with_download(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(ardia_state::downloads::Download {
-                id: ardia_state::DownloadId::new("d-1"),
-                url: "https://example.com/file.zip".into(),
-                filename: "file.zip".into(),
-                path: "/tmp/file.zip".into(),
-                state: ardia_state::downloads::DownloadState::Finished,
-                paused: false,
-                dangerous: None,
-                received: 10.0,
-                total: 10.0,
-                speed: 0.0,
-                mime_type: "application/zip".into(),
-                profile: None,
-                off_the_record: None,
-                staging: None,
-                start_time: None,
-                file: None,
-                extra: Default::default(),
-            }),
+        ardia_state::downloads::Download {
+            id: ardia_state::DownloadId::new("d-1"),
+            url: "https://example.com/file.zip".into(),
+            filename: "file.zip".into(),
+            path: "/tmp/file.zip".into(),
+            state: ardia_state::downloads::DownloadState::Finished,
+            paused: false,
+            dangerous: None,
+            received: 10.0,
+            total: 10.0,
+            speed: 0.0,
+            mime_type: "application/zip".into(),
+            profile: None,
+            off_the_record: None,
+            staging: None,
+            start_time: None,
+            file: None,
+            extra: Default::default(),
         },
     );
 }

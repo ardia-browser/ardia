@@ -147,14 +147,7 @@ fn pinch(visual: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, phase: g
 }
 
 fn open_peek(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example".into(),
-            source: None,
-        },
-    );
+    browser.open_peek(cx, "https://peek.example", None);
     browser.open_peek_fully(cx);
 }
 

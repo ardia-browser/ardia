@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use ardia_state::model::TabPin;
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, PageUpdate, TabId};
+use ardia_state::{PageUpdate, TabId};
 use gpui::{
     AnyWindowHandle, AppContext as _, Bounds, Modifiers, MouseButton, Pixels, TestAppContext,
     VisualTestContext,
@@ -128,14 +128,12 @@ fn playing_with_video(video: bool) -> NowPlaying {
 }
 
 fn audible(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                audible: Some(true),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            audible: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);

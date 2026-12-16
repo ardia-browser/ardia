@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use ardia_state::TabId;
 use ardia_state::model::TabPin;
-use ardia_state::{Action, TabId};
 use gpui::{
     Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
     VisualTestContext, point, px,
@@ -150,14 +150,7 @@ fn a_double_click_on_the_row_that_slid_under_the_pointer_renames_it(cx: &mut Tes
 #[gpui::test]
 fn closing_tabs_in_a_folder_quickly_never_renames_the_next_one(cx: &mut TestAppContext) {
     let (browser, made) = tabs(cx, 3);
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: made.clone(),
-            name: "Reading".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, made.clone(), "Reading", false);
     let made = top_down(&browser, cx, &made);
     close_then_press_beside_it(&browser, cx, &made[0], &made[1]);
     assert_eq!(renaming(&browser, cx), None);

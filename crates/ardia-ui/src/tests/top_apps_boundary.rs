@@ -42,14 +42,7 @@ fn scene(cx: &mut TestAppContext, tiles: usize, balanced: bool) -> Scene {
         let members: Vec<TabId> = (0..2)
             .map(|i| browser.new_tab(cx, &format!("https://{name}-{i}.test/")))
             .collect();
-        browser.act(
-            cx,
-            Action::GroupTabs {
-                tabs: members,
-                name: name.into(),
-                pinned: true,
-            },
-        );
+        browser.group_tabs(cx, members, name, true);
         let group = browser
             .state()
             .groups
@@ -57,14 +50,12 @@ fn scene(cx: &mut TestAppContext, tiles: usize, balanced: bool) -> Scene {
             .find(|g| g.name == name)
             .map(|g| g.id.clone())
             .expect("the folder exists");
-        browser.act(
+        browser.update_group(
             cx,
-            Action::UpdateGroup {
-                group: group.clone(),
-                patch: ardia_state::actions::GroupPatch {
-                    collapsed: Some(true),
-                    ..Default::default()
-                },
+            &group,
+            ardia_state::actions::GroupPatch {
+                collapsed: Some(true),
+                ..Default::default()
             },
         );
         names.insert(group.clone(), name);

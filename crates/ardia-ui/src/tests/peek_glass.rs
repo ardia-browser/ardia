@@ -27,13 +27,7 @@ fn open(cx: &mut TestAppContext, settings: SettingsPatch) -> Browser {
 fn pin_two_tiles(browser: &Browser, cx: &mut TestAppContext) {
     let a = browser.new_tab(cx, "https://a.example/");
     let b = browser.new_tab(cx, "https://b.example/");
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![a, b],
-            pin: Some(ardia_state::model::TabPin::TILE),
-        },
-    );
+    browser.pin_tabs(cx, vec![a, b], Some(ardia_state::model::TabPin::TILE));
     browser.redraw(cx);
     browser.settle_rows(cx);
 }

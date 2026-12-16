@@ -549,13 +549,7 @@ fn copy_url_translates_page_clean_link_and_multiple_link_notices(cx: &mut TestAp
             .iter()
             .any(|t| t.message == "已拷贝不含跟踪参数的净化链接")
     );
-    b.act(
-        cx,
-        Action::SelectTabs {
-            window: b.window.clone(),
-            tabs: vec![first, other],
-        },
-    );
+    b.select_tabs(cx, vec![first, other]);
     b.keys(cx, "cmd-shift-c");
     assert!(b.toasts().iter().any(|t| t.message == "已拷贝 2 个链接"));
 }
@@ -1108,12 +1102,10 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     });
     let page = browser.active();
     let calendar = browser.new_tab(cx, "https://calendar.google.com/calendar/u/0/r");
-    browser.act(
+    browser.pin_tabs(
         cx,
-        Action::PinTabs {
-            tabs: vec![calendar.clone()],
-            pin: Some(ardia_state::model::TabPin::TILE),
-        },
+        vec![calendar.clone()],
+        Some(ardia_state::model::TabPin::TILE),
     );
     browser.activate_tab(cx, &page);
     assert_eq!(browser.active(), page);

@@ -7,14 +7,12 @@ use super::support::{Browser, SteppedClock, tab_selector as selector, top_strip}
 use crate::UiHost;
 
 pub(super) fn audible(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                audible: Some(true),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            audible: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -89,13 +87,7 @@ fn a_rows_speaker_inside_a_held_selection_does_not_pick_the_tab(cx: &mut TestApp
     let other = browser.new_tab(cx, "https://example.org/");
     let shown = browser.new_tab(cx, "https://example.net/");
     audible(&browser, cx, &playing);
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![playing.clone(), other],
-        },
-    );
+    browser.select_tabs(cx, vec![playing.clone(), other]);
     browser.redraw(cx);
     press_twice_and_check(
         &browser,
@@ -146,14 +138,12 @@ fn a_narrow_strip_chips_speaker_badge_mutes_without_selecting(cx: &mut TestAppCo
                 .expect("a tab")
                 .tab
                 .expect("a tab id");
-            browser.act(
+            browser.update_page(
                 cx,
-                Action::UpdatePage {
-                    tab: tab.clone(),
-                    update: PageUpdate {
-                        favicon: Some(Some(format!("https://site{i}.example/favicon.ico"))),
-                        ..PageUpdate::default()
-                    },
+                &tab,
+                PageUpdate {
+                    favicon: Some(Some(format!("https://site{i}.example/favicon.ico"))),
+                    ..PageUpdate::default()
                 },
             );
             tab
@@ -350,14 +340,12 @@ fn pinned_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
 }
 
 fn quiet(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                audible: Some(false),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            audible: Some(false),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -639,18 +627,16 @@ fn a_top_app_folders_speaker_badge_clears_the_folder_badge_and_mutes(cx: &mut Te
     let browser = Browser::open(cx);
     let playing = browser.new_tab(cx, "https://music.example/");
     let sibling = browser.new_tab(cx, "https://video.example/");
-    browser.act(
+    browser.pin_tabs(
         cx,
-        Action::PinTabs {
-            tabs: vec![playing.clone(), sibling],
-            pin: Some(TabPin::Tile {
-                folder: Some(TileFolder {
-                    id: "speaker-folder".into(),
-                    name: "Media".into(),
-                    renamed_at: None,
-                }),
+        vec![playing.clone(), sibling],
+        Some(TabPin::Tile {
+            folder: Some(TileFolder {
+                id: "speaker-folder".into(),
+                name: "Media".into(),
+                renamed_at: None,
             }),
-        },
+        }),
     );
     browser.activate_tab(cx, &playing);
     audible(&browser, cx, &playing);

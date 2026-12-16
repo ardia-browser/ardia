@@ -311,14 +311,11 @@ fn the_menu_bar_command_closes_the_sidebar_slid_out_over_a_full_screen_video(
     cx: &mut TestAppContext,
 ) {
     let (browser, edge) = full_screen_video_with_peek(cx, true, false);
-    browser.act(
+    browser.set_popover(
         cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(ardia_state::windows::Popover::Custom(
-                "command:toggleSidebar".into(),
-            )),
-        },
+        Some(ardia_state::windows::Popover::Custom(
+            "command:toggleSidebar".into(),
+        )),
     );
     browser.redraw(cx);
     assert_dismissed(

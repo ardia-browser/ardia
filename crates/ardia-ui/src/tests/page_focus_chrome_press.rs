@@ -58,14 +58,12 @@ fn request_full_screen_as_chromium_admits_it(
     if !page_holds_focus(browser, cx, tab) {
         return false;
     }
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                fullscreen: Some(true),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            fullscreen: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -225,14 +223,7 @@ fn the_bookmarks_bar_stays_in_window_full_screen_and_hides_for_a_full_screen_pag
 #[gpui::test]
 fn closing_a_peek_gives_its_source_page_the_keyboard_back(cx: &mut TestAppContext) {
     let (browser, tab) = shown_page(cx);
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example".into(),
-            source: Some(tab.clone()),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example", Some(tab.clone()));
     assert!(browser.bounds(cx, "peek-overlay").is_some());
     browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     browser.keys(cx, "escape");

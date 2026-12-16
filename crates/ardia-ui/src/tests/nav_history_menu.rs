@@ -190,14 +190,12 @@ fn reload_and_stop_cross_fade_in_both_layouts(cx: &mut TestAppContext) {
         let reload = "nav-reload-glyph";
         let stop = "nav-stop-glyph";
         let set_loading = |cx: &mut TestAppContext, loading| {
-            browser.act(
+            browser.update_page(
                 cx,
-                Action::UpdatePage {
-                    tab: browser.active(),
-                    update: PageUpdate {
-                        loading: Some(loading),
-                        ..PageUpdate::default()
-                    },
+                &browser.active(),
+                PageUpdate {
+                    loading: Some(loading),
+                    ..PageUpdate::default()
                 },
             );
             browser.redraw(cx);
@@ -237,15 +235,13 @@ fn reload_and_stop_cross_fade_in_both_layouts(cx: &mut TestAppContext) {
 fn disabled_sidebar_history_buttons_do_not_open_the_header_menu(cx: &mut TestAppContext) {
     for button in ["arc-back", "arc-forward"] {
         let browser = with_history(cx, &[("addressBar", "sidebar")]);
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: browser.active(),
-                update: PageUpdate {
-                    can_go_back: Some(false),
-                    can_go_forward: Some(false),
-                    ..PageUpdate::default()
-                },
+            &browser.active(),
+            PageUpdate {
+                can_go_back: Some(false),
+                can_go_forward: Some(false),
+                ..PageUpdate::default()
             },
         );
         browser.redraw(cx);
@@ -334,16 +330,14 @@ fn double_clicking_disabled_nav_buttons_zooms_once_without_dragging(cx: &mut Tes
     let sharing = sharing_on("disabled-nav-buttons-zoom");
     for (name, layout, back, forward, reload) in NAV_BUTTON_SETS {
         let browser = with_history(cx, layout);
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: browser.active(),
-                update: PageUpdate {
-                    url: Some(String::new()),
-                    can_go_back: Some(false),
-                    can_go_forward: Some(false),
-                    ..PageUpdate::default()
-                },
+            &browser.active(),
+            PageUpdate {
+                url: Some(String::new()),
+                can_go_back: Some(false),
+                can_go_forward: Some(false),
+                ..PageUpdate::default()
             },
         );
         browser.redraw(cx);
@@ -422,14 +416,12 @@ fn rapid_second_click_after_back_disables_itself_does_not_zoom(cx: &mut TestAppC
             0,
             "{name}: first click on enabled {back} does not zoom"
         );
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: browser.active(),
-                update: PageUpdate {
-                    can_go_back: Some(false),
-                    ..PageUpdate::default()
-                },
+            &browser.active(),
+            PageUpdate {
+                can_go_back: Some(false),
+                ..PageUpdate::default()
             },
         );
         browser.redraw(cx);

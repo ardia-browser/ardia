@@ -34,14 +34,7 @@ pub struct Nested {
 }
 
 fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[TabId], name: &str) -> GroupId {
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: tabs.to_vec(),
-            name: name.into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, tabs.to_vec(), name, false);
     browser.redraw(cx);
     browser
         .state()
@@ -125,14 +118,12 @@ pub fn owner_shaped(cx: &mut TestAppContext, active: Active, inner_collapsed: bo
 }
 
 pub fn set_folded(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: ardia_state::actions::GroupPatch {
-                collapsed: Some(collapsed),
-                ..Default::default()
-            },
+        &group,
+        ardia_state::actions::GroupPatch {
+            collapsed: Some(collapsed),
+            ..Default::default()
         },
     );
 }

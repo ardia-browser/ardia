@@ -2,10 +2,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_engine::NativeViewHandle;
+use ardia_state::downloads::Download;
 use ardia_state::model::{Orientation, TabLayout, TabPin};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::{Popover, WindowKind};
-use ardia_state::{Action, BrowserState, NewTab, PageUpdate, ProfileId, TabId, WindowId};
+use ardia_state::{
+    Action, BrowserState, GroupId, GroupPatch, NewTab, PageUpdate, ProfileId, TabId, WindowId,
+};
 use ardia_theme::ProfileColor;
 use gpui::{
     AppContext as _, Bounds, Modifiers, MouseButton, Pixels, Point, SharedString, TestAppContext,
@@ -250,6 +253,83 @@ impl Browser {
                 icon: None,
             },
         );
+    }
+
+    pub fn update_page(&self, cx: &mut TestAppContext, tab: &TabId, update: PageUpdate) {
+        let tab = tab.clone();
+        self.act(cx, Action::UpdatePage { tab, update });
+    }
+
+    pub fn set_popover(&self, cx: &mut TestAppContext, popover: Option<Popover>) {
+        let window = self.window.clone();
+        self.act(cx, Action::SetPopover { window, popover });
+    }
+
+    pub fn open_peek(
+        &self,
+        cx: &mut TestAppContext,
+        url: impl Into<String>,
+        source: Option<TabId>,
+    ) {
+        let (window, url) = (self.window.clone(), url.into());
+        self.act(
+            cx,
+            Action::OpenPeek {
+                window,
+                url,
+                source,
+            },
+        );
+    }
+
+    pub fn select_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>) {
+        let window = self.window.clone();
+        self.act(cx, Action::SelectTabs { window, tabs });
+    }
+
+    pub fn pin_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>, pin: Option<TabPin>) {
+        self.act(cx, Action::PinTabs { tabs, pin });
+    }
+
+    pub fn create_group(&self, cx: &mut TestAppContext, tabs: Vec<TabId>, name: impl Into<String>) {
+        let name = name.into();
+        self.act(cx, Action::CreateGroup { tabs, name });
+    }
+
+    pub fn group_tabs(
+        &self,
+        cx: &mut TestAppContext,
+        tabs: Vec<TabId>,
+        name: impl Into<String>,
+        pinned: bool,
+    ) {
+        let name = name.into();
+        self.act(cx, Action::GroupTabs { tabs, name, pinned });
+    }
+
+    pub fn update_group(&self, cx: &mut TestAppContext, group: &GroupId, patch: GroupPatch) {
+        let group = group.clone();
+        self.act(cx, Action::UpdateGroup { group, patch });
+    }
+
+    pub fn close_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>) {
+        let last_closes_window = false;
+        self.act(
+            cx,
+            Action::CloseTabs {
+                tabs,
+                last_closes_window,
+            },
+        );
+    }
+
+    pub fn sleep_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>) {
+        self.act(cx, Action::SleepTabs { tabs });
+    }
+
+    pub fn upsert_download(&self, cx: &mut TestAppContext, download: Download) {
+        let download = Box::new(download);
+        self.act(cx, Action::UpsertDownload { download });
     }
 
     pub fn profile(&self) -> ProfileId {

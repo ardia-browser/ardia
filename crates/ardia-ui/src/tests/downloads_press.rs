@@ -1,5 +1,5 @@
+use ardia_state::TabId;
 use ardia_state::windows::Popover;
-use ardia_state::{Action, TabId};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
 use super::support::{MacGlass, SteppedClock};
@@ -12,37 +12,29 @@ use crate::tests::support::Browser;
 use crate::tests::usage_sharing::sharing_on;
 
 fn open_downloads_as_a_download_does(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(ardia_state::downloads::Download {
-                id: ardia_state::DownloadId::new("image-1"),
-                url: "https://images.example/1.png".into(),
-                filename: "1.png".into(),
-                path: "/tmp/1.png".into(),
-                state: ardia_state::downloads::DownloadState::Finished,
-                paused: false,
-                dangerous: None,
-                received: 25.0,
-                total: 25.0,
-                speed: 0.0,
-                mime_type: "image/png".into(),
-                profile: None,
-                off_the_record: None,
-                staging: None,
-                start_time: None,
-                file: None,
-                extra: Default::default(),
-            }),
+        ardia_state::downloads::Download {
+            id: ardia_state::DownloadId::new("image-1"),
+            url: "https://images.example/1.png".into(),
+            filename: "1.png".into(),
+            path: "/tmp/1.png".into(),
+            state: ardia_state::downloads::DownloadState::Finished,
+            paused: false,
+            dangerous: None,
+            received: 25.0,
+            total: 25.0,
+            speed: 0.0,
+            mime_type: "image/png".into(),
+            profile: None,
+            off_the_record: None,
+            staging: None,
+            start_time: None,
+            file: None,
+            extra: Default::default(),
         },
     );
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::Downloads),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::Downloads));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "downloads-popover").is_some());
 }

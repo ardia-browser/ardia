@@ -71,29 +71,25 @@ fn folder_drawing(
     .map(|url| browser.new_tab(cx, url))
     .collect();
     for tab in &tabs {
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: tab.clone(),
-                update: PageUpdate {
-                    favicon: Some(Some(ICON.to_owned())),
-                    ..Default::default()
-                },
+            &tab,
+            PageUpdate {
+                favicon: Some(Some(ICON.to_owned())),
+                ..Default::default()
             },
         );
     }
-    browser.act(
+    browser.pin_tabs(
         cx,
-        Action::PinTabs {
-            tabs: tabs.clone(),
-            pin: Some(TabPin::Tile {
-                folder: Some(TileFolder {
-                    id: FOLDER.into(),
-                    name: "Fade".into(),
-                    renamed_at: None,
-                }),
+        tabs.clone(),
+        Some(TabPin::Tile {
+            folder: Some(TileFolder {
+                id: FOLDER.into(),
+                name: "Fade".into(),
+                renamed_at: None,
             }),
-        },
+        }),
     );
     let members = Members {
         live: tabs[0].clone(),
@@ -102,12 +98,7 @@ fn folder_drawing(
         outside,
     };
     browser.activate_tab(cx, &members.outside);
-    browser.act(
-        cx,
-        Action::SleepTabs {
-            tabs: vec![members.asleep.clone()],
-        },
-    );
+    browser.sleep_tabs(cx, vec![members.asleep.clone()]);
     browser.act(
         cx,
         Action::UnloadTopApp {
@@ -252,24 +243,16 @@ fn a_closed_top_app_fades_in_the_horizontal_dock(cx: &mut TestAppContext) {
             .map(|url| browser.new_tab(cx, url))
             .collect();
         for tab in &tiles {
-            browser.act(
+            browser.update_page(
                 cx,
-                Action::UpdatePage {
-                    tab: tab.clone(),
-                    update: PageUpdate {
-                        favicon: Some(Some(ICON.to_owned())),
-                        ..Default::default()
-                    },
+                &tab,
+                PageUpdate {
+                    favicon: Some(Some(ICON.to_owned())),
+                    ..Default::default()
                 },
             );
         }
-        browser.act(
-            cx,
-            Action::PinTabs {
-                tabs: tiles.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.pin_tabs(cx, tiles.clone(), Some(TabPin::TILE));
         browser.activate_tab(cx, &outside);
         browser.act(
             cx,
@@ -357,20 +340,9 @@ fn a_sleeping_top_app_letter_face_fades_in_the_horizontal_dock(cx: &mut TestAppC
             .iter()
             .map(|url| browser.new_tab(cx, url))
             .collect();
-        browser.act(
-            cx,
-            Action::PinTabs {
-                tabs: tiles.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.pin_tabs(cx, tiles.clone(), Some(TabPin::TILE));
         browser.activate_tab(cx, &outside);
-        browser.act(
-            cx,
-            Action::SleepTabs {
-                tabs: vec![tiles[1].clone()],
-            },
-        );
+        browser.sleep_tabs(cx, vec![tiles[1].clone()]);
         browser.set_tab_layout(cx, TabLayout::Top);
         browser.settle_rows(cx);
         browser.redraw(cx);

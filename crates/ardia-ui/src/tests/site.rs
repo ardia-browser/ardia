@@ -1144,14 +1144,7 @@ fn the_adaptive_dark_site_command_targets_the_visible_peek(cx: &mut TestAppConte
     let browser = Browser::open(cx);
     let source = browser.new_tab(cx, "https://source.example/");
     set_appearance(&browser, cx, "dark");
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/".into(),
-            source: Some(source),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/", Some(source));
     assert!(
         browser
             .state()

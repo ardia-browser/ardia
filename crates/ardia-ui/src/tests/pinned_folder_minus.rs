@@ -20,14 +20,7 @@ fn pinned_folder(cx: &mut TestAppContext) -> Folder {
         .iter()
         .map(|name| browser.new_tab(cx, &format!("https://{name}.example/")))
         .collect();
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: members.clone(),
-            name: "Browsers".into(),
-            pinned: true,
-        },
-    );
+    browser.group_tabs(cx, members.clone(), "Browsers", true);
     let group = browser
         .state()
         .group_of(members[0].as_str())
@@ -80,14 +73,12 @@ impl Folder {
     }
 
     fn fold(&self, cx: &mut TestAppContext, collapsed: bool) {
-        self.browser.act(
+        self.browser.update_group(
             cx,
-            Action::UpdateGroup {
-                group: self.group.clone(),
-                patch: ardia_state::GroupPatch {
-                    collapsed: Some(collapsed),
-                    ..ardia_state::GroupPatch::default()
-                },
+            &self.group,
+            ardia_state::GroupPatch {
+                collapsed: Some(collapsed),
+                ..ardia_state::GroupPatch::default()
             },
         );
         self.browser.redraw(cx);
@@ -131,12 +122,7 @@ fn the_minus_folds_to_the_tab_on_screen_then_unloads_it(cx: &mut TestAppContext)
     let f = pinned_folder(cx);
     let on_screen = f.members[0].clone();
     f.browser.activate_tab(cx, &on_screen);
-    f.browser.act(
-        cx,
-        Action::SleepTabs {
-            tabs: f.members[1..].to_vec(),
-        },
-    );
+    f.browser.sleep_tabs(cx, f.members[1..].to_vec());
     f.press_minus(cx);
     assert!(f.collapsed(), "the first press folds the folder");
     assert_eq!(f.open_members(), vec![on_screen.clone()]);

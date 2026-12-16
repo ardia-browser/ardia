@@ -127,13 +127,7 @@ fn leaving_keeps_the_command_bar_and_closes_the_popover(cx: &mut TestAppContext)
     let browser = Browser::open(cx);
     browser.keys(cx, "cmd-l");
     assert!(browser.view(cx, |view| view.panel().is_open()));
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::Downloads),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::Downloads));
     browser.redraw(cx);
     assert_eq!(popover(&browser), Some(Popover::Downloads));
     assert!(browser.view(cx, |view| view.panel().is_open()));
@@ -209,13 +203,7 @@ fn a_broad_host_refresh_with_no_key_change_closes_nothing(cx: &mut TestAppContex
     let sharing = sharing_on("popover-closes-broad-refresh");
     let browser = Browser::open(cx);
     leave(&browser, cx);
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::Downloads),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::Downloads));
     browser.redraw(cx);
     let _ = sharing.taken();
     browser

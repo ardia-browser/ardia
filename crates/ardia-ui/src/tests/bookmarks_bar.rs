@@ -60,15 +60,13 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
     seed(&browser);
     show_bar(&browser, cx);
     let tint = ardia_theme::RgbaColor::hex(0x101820);
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: browser.active(),
-            update: ardia_state::actions::PageUpdate {
-                url: Some("https://alpha.example/".into()),
-                theme_color: Some(Some(tint)),
-                ..Default::default()
-            },
+        &browser.active(),
+        ardia_state::actions::PageUpdate {
+            url: Some("https://alpha.example/".into()),
+            theme_color: Some(Some(tint)),
+            ..Default::default()
         },
     );
     for (tabs, address, exposed) in [
@@ -160,12 +158,10 @@ fn clicking_a_bar_bookmark_on_a_top_app_opens_a_new_tab_and_keeps_the_tile(
     seed(&browser);
     show_bar(&browser, cx);
     let tile = browser.new_tab(cx, "https://tile.example/");
-    browser.act(
+    browser.pin_tabs(
         cx,
-        Action::PinTabs {
-            tabs: vec![tile.clone()],
-            pin: Some(ardia_state::model::TabPin::TILE),
-        },
+        vec![tile.clone()],
+        Some(ardia_state::model::TabPin::TILE),
     );
     assert_eq!(browser.active(), tile, "the Top App is the active tab");
     let before = browser
@@ -822,14 +818,7 @@ fn the_sidebar_fields_find_searches_the_visible_peek(cx: &mut TestAppContext) {
             .set("addressBarAction", "findOnPage"),
     );
     let tab = browser.new_tab(cx, "file:///field.html");
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peeked.example/".into(),
-            source: Some(tab.clone()),
-        },
-    );
+    browser.open_peek(cx, "https://peeked.example/", Some(tab.clone()));
     browser.open_peek_fully(cx);
     let state = browser.state();
     let peek_tab = state
@@ -962,23 +951,9 @@ fn a_group_sent_to_the_bar_comes_back_with_its_icons_and_color(cx: &mut TestAppC
             .map(|g| g.id.clone())
             .expect("the group")
     };
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: vec![a, b.clone()],
-            name: "Outer".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, vec![a, b.clone()], "Outer", false);
     let outer = named("Outer");
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: vec![b],
-            name: "Nested".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, vec![b], "Nested", false);
     let nested = named("Nested");
     assert_eq!(
         browser
@@ -994,15 +969,13 @@ fn a_group_sent_to_the_bar_comes_back_with_its_icons_and_color(cx: &mut TestAppC
         (&outer, "symbol:star.fill", Some(GroupColor::Blue)),
         (&nested, "symbol:book", Some(GroupColor::NoColor)),
     ] {
-        browser.act(
+        browser.update_group(
             cx,
-            Action::UpdateGroup {
-                group: group.clone(),
-                patch: GroupPatch {
-                    icon: Some(Some(icon.into())),
-                    color: Some(color),
-                    ..GroupPatch::default()
-                },
+            &group,
+            GroupPatch {
+                icon: Some(Some(icon.into())),
+                color: Some(color),
+                ..GroupPatch::default()
             },
         );
     }
@@ -1254,14 +1227,12 @@ fn bar_favicons_on_a_light_site_take_the_sites_ink_in_a_dark_window(cx: &mut Tes
     )
     .unwrap();
     let active = browser.active();
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: active,
-            update: ardia_state::actions::PageUpdate {
-                theme_color: Some(Some(ardia_theme::RgbaColor::WHITE)),
-                ..Default::default()
-            },
+        &active,
+        ardia_state::actions::PageUpdate {
+            theme_color: Some(Some(ardia_theme::RgbaColor::WHITE)),
+            ..Default::default()
         },
     );
     browser.redraw(cx);

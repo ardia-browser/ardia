@@ -135,13 +135,7 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
     let first = browser.active();
     let second = browser.new_tab(cx, "https://example.org/b");
     browser.new_tab(cx, "https://example.net/c");
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![first.clone(), second.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![first.clone(), second.clone()]);
     assert_eq!(
         tab_titles(&browser, &second),
         [
@@ -178,13 +172,7 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
 fn the_group_menu_matches_the_old_sections(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tab.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![tab.clone()], "Work");
     let state = browser.state();
     let group: GroupId = state.group_of(tab.as_str()).expect("grouped").id.clone();
     let entries = group_menu(&state, &window_of(&browser, &state), &group, false);
@@ -220,13 +208,7 @@ fn the_group_menu_matches_the_old_sections(cx: &mut TestAppContext) {
 fn match_site_color_picks_the_group_colour_nearest_its_page(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tab.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![tab.clone()], "Work");
     let state = browser.state();
     let group: GroupId = state.group_of(tab.as_str()).expect("grouped").id.clone();
     let matched = |state: &ardia_state::BrowserState| {
@@ -377,13 +359,7 @@ fn commands_follow_the_old_handlers(cx: &mut TestAppContext) {
     let count = browser.tab_count();
     run(cx, "cleanUpTabs");
     assert_eq!(browser.tab_count(), count);
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![first.clone(), second.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![first.clone(), second.clone()]);
     run(cx, "closeTab");
     let state = browser.state();
     assert!(state.tab(first.as_str()).is_none() && state.tab(second.as_str()).is_none());
@@ -462,13 +438,7 @@ fn site_controls_show_more_in_a_native_menu(cx: &mut TestAppContext) {
 fn the_group_move_menu_keeps_the_group_together(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tab.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![tab.clone()], "Work");
     let state = browser.state();
     let group: GroupId = state.group_of(tab.as_str()).expect("grouped").id.clone();
     let entries = group_menu(&state, &window_of(&browser, &state), &group, false);
@@ -499,13 +469,7 @@ fn the_group_profile_menu_moves_the_whole_group(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
     browser.create_profile(cx, "Work", None);
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tab.clone()],
-            name: "Shared".into(),
-        },
-    );
+    browser.create_group(cx, vec![tab.clone()], "Shared");
     let state = browser.state();
     let group: GroupId = state.group_of(tab.as_str()).expect("grouped").id.clone();
     let work = state.profile_order[1].clone();
@@ -662,14 +626,12 @@ fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppCon
     browser.set_pin(cx, &pinned, Some(TabPin::Row));
     browser.activate_tab(cx, &active);
     for (idx, tab) in [&active, &other_a, &other_b, &pinned].iter().enumerate() {
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: (*tab).clone(),
-                update: ardia_state::PageUpdate {
-                    engine_tab_id: Some(Some(format!("engine-{idx}"))),
-                    ..Default::default()
-                },
+            &(*tab),
+            ardia_state::PageUpdate {
+                engine_tab_id: Some(Some(format!("engine-{idx}"))),
+                ..Default::default()
             },
         );
     }
@@ -714,12 +676,7 @@ fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppCon
     assert!(other_clears);
     assert_eq!(other_targets, vec![other_b.clone()]);
 
-    browser.act(
-        cx,
-        Action::SleepTabs {
-            tabs: vec![other_a, other_b, pinned],
-        },
-    );
+    browser.sleep_tabs(cx, vec![other_a, other_b, pinned]);
     let state = browser.state();
     let window = window_of(&browser, &state);
     assert!(
@@ -769,13 +726,7 @@ fn off_macos_menu_rows_draw_the_bundled_glyph_their_symbol_names(cx: &mut TestAp
     let browser = Browser::open(cx);
     let first = browser.active();
     let second = browser.new_tab(cx, "https://example.org/b");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![first.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![first.clone()], "Work");
     let state = browser.state();
     let window = window_of(&browser, &state);
     let group: GroupId = state.group_of(first.as_str()).expect("grouped").id.clone();
@@ -790,13 +741,7 @@ fn off_macos_menu_rows_draw_the_bundled_glyph_their_symbol_names(cx: &mut TestAp
     );
     drawn_and_named_glyphs(&tab_or_selection(&state, &window, &first), &mut rows);
     drawn_and_named_glyphs(&tab_or_selection(&state, &window, &second), &mut rows);
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![first, second.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![first, second.clone()]);
     let state = browser.state();
     drawn_and_named_glyphs(
         &tab_or_selection(&state, &window_of(&browser, &state), &second),

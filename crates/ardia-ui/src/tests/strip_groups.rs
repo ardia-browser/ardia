@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use ardia_state::{Action, GroupId, GroupPatch, TabId};
+use ardia_state::{GroupId, GroupPatch, TabId};
 use gpui::AppContext as _;
 use gpui::{
     Bounds, InputEvent as _, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
@@ -17,14 +17,7 @@ const SLOP: f32 = 0.5;
 const EDGES_ON_THE_GRID: f32 = 0.75;
 
 fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str) -> GroupId {
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: tabs.iter().map(|t| (*t).clone()).collect(),
-            name: name.into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, tabs.iter().map(|t| (*t).clone()).collect(), name, false);
     browser
         .state()
         .groups
@@ -35,14 +28,12 @@ fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str
 }
 
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: GroupPatch {
-                collapsed: Some(collapsed),
-                ..GroupPatch::default()
-            },
+        &group,
+        GroupPatch {
+            collapsed: Some(collapsed),
+            ..GroupPatch::default()
         },
     );
 }
@@ -957,14 +948,12 @@ fn a_group_with_its_own_icon_shows_that_icon_on_its_strip_chip(cx: &mut TestAppC
     let symbol = group(&browser, cx, &[&t[0], &t[1]], "Symbol");
     let emoji = group(&browser, cx, &[&t[2], &t[3]], "Emoji");
     for (id, own) in [(&symbol, "symbol:book"), (&emoji, "1\u{FE0F}\u{20E3}")] {
-        browser.act(
+        browser.update_group(
             cx,
-            Action::UpdateGroup {
-                group: id.clone(),
-                patch: GroupPatch {
-                    icon: Some(Some(own.into())),
-                    ..GroupPatch::default()
-                },
+            &id,
+            GroupPatch {
+                icon: Some(Some(own.into())),
+                ..GroupPatch::default()
             },
         );
     }

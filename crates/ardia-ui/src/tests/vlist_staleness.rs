@@ -121,15 +121,9 @@ fn bookmarks_page_virtual_lists_skip_rebuilds_and_track_mutations(cx: &mut TestA
 #[gpui::test]
 fn downloads_page_and_popover_skip_rebuilds_and_track_lifecycle(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(sample_download(
-                "d1",
-                "first.zip",
-                DownloadState::Downloading,
-            )),
-        },
+        sample_download("d1", "first.zip", DownloadState::Downloading),
     );
     let tab = browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
@@ -149,33 +143,23 @@ fn downloads_page_and_popover_skip_rebuilds_and_track_lifecycle(cx: &mut TestApp
     }
     assert_eq!(virtual_list::sync_builds(&page_key), page_builds);
 
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(sample_download("d1", "first.zip", DownloadState::Finished)),
-        },
+        sample_download("d1", "first.zip", DownloadState::Finished),
     );
     browser.redraw(cx);
     assert_eq!(virtual_list::sync_builds(&page_key), page_builds + 1);
     assert_eq!(virtual_list::item_heights(&page_key)[0], CARD_HEIGHT);
 
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(sample_download("d2", "second.pdf", DownloadState::Finished)),
-        },
+        sample_download("d2", "second.pdf", DownloadState::Finished),
     );
     browser.redraw(cx);
     assert_eq!(virtual_list::sync_builds(&page_key), page_builds + 2);
     assert_eq!(virtual_list::item_keys(&page_key).len(), 2);
 
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::Downloads),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::Downloads));
     browser.redraw(cx);
     let pop_key = format!("downloads-popover:{}", browser.window);
     let pop_builds = virtual_list::sync_builds(&pop_key);

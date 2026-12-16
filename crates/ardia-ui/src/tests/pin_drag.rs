@@ -118,14 +118,7 @@ fn pin_drops_keep_the_original_tab_in_its_own_window(cx: &mut TestAppContext) {
             browser.new_tab(cx, &format!("https://folder{n}.test/one")),
             browser.new_tab(cx, &format!("https://folder{n}.test/two")),
         ];
-        browser.act(
-            cx,
-            Action::GroupTabs {
-                tabs: members.to_vec(),
-                name: format!("Folder {n}"),
-                pinned: true,
-            },
-        );
+        browser.group_tabs(cx, members.to_vec(), format!("Folder {n}"), true);
         let group = browser
             .state()
             .group_of(members[0].as_str())
@@ -302,13 +295,7 @@ fn a_grouped_row_dropped_on_the_tiles_pins_it_out_of_its_group(cx: &mut TestAppC
     let pinned = docked(&browser, cx, &["https://one.test/"]);
     let g1 = browser.new_tab(cx, "https://g1.test/");
     let g2 = browser.new_tab(cx, "https://g2.test/");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![g1.clone(), g2.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![g1.clone(), g2.clone()], "Work");
     browser.redraw(cx);
     browser.settle_rows(cx);
     let row = bounds_of(&browser, cx, "tab-row", &g2);

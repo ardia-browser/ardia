@@ -315,22 +315,10 @@ fn the_downloads_popover_keeps_the_floating_sidebar_out(cx: &mut TestAppContext)
     let browser = Browser::open(cx);
     hide_sidebar(&browser, cx);
     peek_then_leave(&browser, cx, |browser, cx| {
-        browser.act(
-            cx,
-            Action::SetPopover {
-                window: browser.window.clone(),
-                popover: Some(Popover::Downloads),
-            },
-        );
+        browser.set_popover(cx, Some(Popover::Downloads));
     });
     assert!(peeking(&browser), "the peek closed under Downloads");
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: None,
-        },
-    );
+    browser.set_popover(cx, None);
     settles(&browser, cx);
     assert!(!peeking(&browser));
 }
@@ -338,13 +326,7 @@ fn the_downloads_popover_keeps_the_floating_sidebar_out(cx: &mut TestAppContext)
 #[gpui::test]
 fn site_controls_hold_the_peek_only_with_the_address_field_in_the_sidebar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::SiteControls),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::SiteControls));
     assert!(!browser.view(cx, |view| view.peek_holders().popover));
     browser.patch(
         cx,
@@ -376,13 +358,7 @@ fn an_empty_window_floats_the_hidden_sidebar_out_and_holds_it(cx: &mut TestAppCo
         .find(|t| t.id != blank)
         .map(|t| t.id.clone())
         .expect("the first tab");
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![first],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![first]);
     settles(&browser, cx);
     assert!(
         peeking(&browser),
@@ -415,14 +391,7 @@ fn the_revealed_sidebar_sits_above_an_open_peek(cx: &mut TestAppContext) {
     let front = browser.new_tab(cx, "https://under-peek.test/");
     browser.activate_tab(cx, &front);
     hide_sidebar(&browser, cx);
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek-under-sidebar.test".into(),
-            source: None,
-        },
-    );
+    browser.open_peek(cx, "https://peek-under-sidebar.test", None);
     browser.open_peek_fully(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(Msg::EdgeHover(false), window, cx);
@@ -622,14 +591,7 @@ fn peek_pages_before_and_beside_the_floating_sidebar(
     let front = browser.new_tab(cx, "https://under-peek.test/");
     browser.activate_tab(cx, &front);
     hide_sidebar(&browser, cx);
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/article".into(),
-            source: None,
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/article", None);
     let peek = browser
         .state()
         .shown_peek(browser.window.as_str())

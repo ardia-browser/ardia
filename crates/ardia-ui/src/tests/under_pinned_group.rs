@@ -31,22 +31,9 @@ impl World {
             .collect();
         browser.settle_rows(cx);
         if pinned_row_first {
-            browser.act(
-                cx,
-                Action::PinTabs {
-                    tabs: vec![t[0].clone()],
-                    pin: Some(TabPin::Row),
-                },
-            );
+            browser.pin_tabs(cx, vec![t[0].clone()], Some(TabPin::Row));
         }
-        browser.act(
-            cx,
-            Action::GroupTabs {
-                tabs: vec![t[1].clone(), t[2].clone()],
-                name: "Pinned".into(),
-                pinned: true,
-            },
-        );
+        browser.group_tabs(cx, vec![t[1].clone(), t[2].clone()], "Pinned", true);
         browser.redraw(cx);
         browser.settle_rows(cx);
         let group = browser
@@ -616,13 +603,7 @@ fn the_pinned_end_gap_opens_above_a_trailing_live_folder_where_the_tab_lands(
     let t: Vec<TabId> = (0..3)
         .map(|i| browser.new_tab(cx, &format!("https://u{i}.test/")))
         .collect();
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![t[0].clone()],
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.pin_tabs(cx, vec![t[0].clone()], Some(TabPin::Row));
     let mut live = folder(FolderKind::PullRequests);
     live.profile_id = browser.profile();
     let data = FolderData {

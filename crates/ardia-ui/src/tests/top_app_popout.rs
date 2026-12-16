@@ -28,16 +28,14 @@ fn away(browser: &Browser, cx: &mut TestAppContext) -> TabId {
             icon: Some("music.note".into()),
         },
     );
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                url: Some(CURRENT.into()),
-                can_go_back: Some(true),
-                audible: Some(true),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            url: Some(CURRENT.into()),
+            can_go_back: Some(true),
+            audible: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.settle_rows(cx);

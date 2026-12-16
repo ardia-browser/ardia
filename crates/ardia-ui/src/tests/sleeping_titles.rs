@@ -122,12 +122,7 @@ fn a_sleeping_tabs_title_is_dimmed_without_a_line_through_it(cx: &mut TestAppCon
         let asleep = browser.new_tab(cx, "https://clamav.example/");
         let awake_inactive = browser.new_tab(cx, "https://awake-bg.example/");
         let _active = browser.new_tab(cx, "https://active.example/");
-        browser.act(
-            cx,
-            Action::SleepTabs {
-                tabs: vec![asleep.clone()],
-            },
-        );
+        browser.sleep_tabs(cx, vec![asleep.clone()]);
         browser.settle_rows(cx);
         browser.redraw(cx);
         let state = browser.state();
@@ -170,13 +165,7 @@ fn a_sleeping_pinned_away_row_and_split_pane_have_no_strike_bar(cx: &mut TestApp
     for appearance in ["light", "dark"] {
         let browser = setup_browser(cx, TabLayout::Sidebar, appearance);
         let pinned = browser.new_tab(cx, "https://docs.example/home");
-        browser.act(
-            cx,
-            Action::PinTabs {
-                tabs: vec![pinned.clone()],
-                pin: Some(TabPin::Row),
-            },
-        );
+        browser.pin_tabs(cx, vec![pinned.clone()], Some(TabPin::Row));
         browser.act(
             cx,
             Action::Navigate {
@@ -193,11 +182,9 @@ fn a_sleeping_pinned_away_row_and_split_pane_have_no_strike_bar(cx: &mut TestApp
             Orientation::Horizontal,
         );
         let _active = browser.new_tab(cx, "https://active.example/");
-        browser.act(
+        browser.sleep_tabs(
             cx,
-            Action::SleepTabs {
-                tabs: vec![pinned.clone(), split_left.clone(), split_right.clone()],
-            },
+            vec![pinned.clone(), split_left.clone(), split_right.clone()],
         );
         browser.settle_rows(cx);
         browser.redraw(cx);
@@ -262,12 +249,7 @@ fn a_sleeping_tab_on_the_top_strip_has_no_line_through_its_title(cx: &mut TestAp
         let browser = setup_browser(cx, TabLayout::Top, appearance);
         let asleep = browser.new_tab(cx, "https://clamav.example/");
         let _active = browser.new_tab(cx, "https://awake.example/");
-        browser.act(
-            cx,
-            Action::SleepTabs {
-                tabs: vec![asleep.clone()],
-            },
-        );
+        browser.sleep_tabs(cx, vec![asleep.clone()]);
         browser.settle_rows(cx);
         browser.redraw(cx);
         let chip = browser
@@ -324,15 +306,13 @@ fn wake(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
         .expect("the tab")
         .url
         .clone();
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: ardia_state::PageUpdate {
-                url: Some(url),
-                loading: Some(true),
-                ..Default::default()
-            },
+        &tab,
+        ardia_state::PageUpdate {
+            url: Some(url),
+            loading: Some(true),
+            ..Default::default()
         },
     );
     browser.settle_rows(cx);
@@ -358,12 +338,7 @@ fn the_faded_look_dims_a_sleeping_rows_title_until_it_is_hovered_or_loads(cx: &m
             Orientation::Horizontal,
         );
         let _active = browser.new_tab(cx, "https://active.example/");
-        browser.act(
-            cx,
-            Action::SleepTabs {
-                tabs: vec![asleep.clone(), split_left.clone()],
-            },
-        );
+        browser.sleep_tabs(cx, vec![asleep.clone(), split_left.clone()]);
         browser.settle_rows(cx);
         unhover(&browser, cx);
         browser.redraw(cx);
@@ -426,12 +401,7 @@ fn a_sleeping_top_strip_chip_dims_its_title_until_it_is_hovered_or_loads(cx: &mu
             let asleep = browser.new_tab(cx, "https://asleep.example/");
             let awake = browser.new_tab(cx, "https://awake-bg.example/");
             let _active = browser.new_tab(cx, "https://active.example/");
-            browser.act(
-                cx,
-                Action::SleepTabs {
-                    tabs: vec![asleep.clone()],
-                },
-            );
+            browser.sleep_tabs(cx, vec![asleep.clone()]);
             browser.settle_rows(cx);
             unhover(&browser, cx);
             browser.redraw(cx);
@@ -480,12 +450,7 @@ fn a_sleeping_half_of_a_top_strip_split_chip_dims_its_title(cx: &mut TestAppCont
             Orientation::Horizontal,
         );
         let _active = browser.new_tab(cx, "https://active.example/");
-        browser.act(
-            cx,
-            Action::SleepTabs {
-                tabs: vec![left.clone()],
-            },
-        );
+        browser.sleep_tabs(cx, vec![left.clone()]);
         browser.settle_rows(cx);
         unhover(&browser, cx);
         browser.redraw(cx);

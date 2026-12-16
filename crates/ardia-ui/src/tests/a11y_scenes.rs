@@ -93,33 +93,23 @@ pub fn sidebar(cx: &mut TestAppContext) -> Vec<Node> {
     browser.set_pin(cx, &tile, Some(TabPin::TILE));
     let first = titled(&browser, cx, "https://one.example", "First Page");
     let second = titled(&browser, cx, "https://two.example", "Second Page");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![first, second],
-            name: "Kyrra".into(),
-        },
-    );
+    browser.create_group(cx, vec![first, second], "Kyrra");
     let loud = titled(&browser, cx, "https://loud.example", "Loud Page");
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: loud,
-            update: ardia_state::PageUpdate {
-                audible: Some(true),
-                ..Default::default()
-            },
+        &loud,
+        ardia_state::PageUpdate {
+            audible: Some(true),
+            ..Default::default()
         },
     );
     let third = titled(&browser, cx, "https://three.example", "Third Page");
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: third,
-            update: ardia_state::PageUpdate {
-                loading: Some(true),
-                ..Default::default()
-            },
+        &third,
+        ardia_state::PageUpdate {
+            loading: Some(true),
+            ..Default::default()
         },
     );
     frames(&browser, cx, 400);
@@ -148,14 +138,7 @@ pub fn away(cx: &mut TestAppContext) -> Vec<Node> {
 pub fn peek(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
     let source = browser.active();
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/page".into(),
-            source: Some(source),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/page", Some(source));
     browser.open_peek_fully(cx);
     tree(cx, browser.handle.into())
 }
@@ -341,13 +324,7 @@ pub fn shared_folder(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
     let first = titled(&browser, cx, "https://one.example", "First Page");
     let second = titled(&browser, cx, "https://two.example", "Second Page");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![first, second],
-            name: "Shared".into(),
-        },
-    );
+    browser.create_group(cx, vec![first, second], "Shared");
     let state = browser.state();
     let group = state
         .groups
@@ -355,14 +332,12 @@ pub fn shared_folder(cx: &mut TestAppContext) -> Vec<Node> {
         .find(|g| g.name == "Shared")
         .expect("the group")
         .clone();
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.id.clone(),
-            patch: ardia_state::actions::GroupPatch {
-                pinned: Some(true),
-                ..Default::default()
-            },
+        &group.id,
+        ardia_state::actions::GroupPatch {
+            pinned: Some(true),
+            ..Default::default()
         },
     );
     let group = browser
@@ -392,12 +367,7 @@ pub fn hover_card(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
     let sleeper = browser.new_tab(cx, "https://sleep.example/");
     browser.new_tab(cx, "https://awake.example/");
-    browser.act(
-        cx,
-        Action::SleepTabs {
-            tabs: vec![sleeper.clone()],
-        },
-    );
+    browser.sleep_tabs(cx, vec![sleeper.clone()]);
     browser.settle_rows(cx);
     let selector: &'static str =
         Box::leak(format!("tab-row:{}", sleeper.as_str()).into_boxed_str());

@@ -134,12 +134,7 @@ fn genius_folds_sleeping_tabs_to_their_icon_on_the_next_open(cx: &mut TestAppCon
     let _clock = SteppedClock::start();
     let (browser, mut tabs) = strip(cx, "genius", 40);
     let asleep: Vec<TabId> = tabs[1..4].to_vec();
-    browser.act(
-        cx,
-        Action::SleepTabs {
-            tabs: asleep.clone(),
-        },
-    );
+    browser.sleep_tabs(cx, asleep.clone());
     settle(&browser, cx, &tabs);
     for (tab, b) in chips(&browser, cx, &tabs) {
         assert!(
@@ -173,14 +168,12 @@ fn genius_folds_sleeping_tabs_to_their_icon_on_the_next_open(cx: &mut TestAppCon
 fn genius_puts_an_off_screen_playing_tab_on_the_edge(cx: &mut TestAppContext) {
     let (browser, tabs) = strip(cx, "genius", 40);
     let far = tabs.last().expect("a tab").clone();
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: far.clone(),
-            update: PageUpdate {
-                audible: Some(true),
-                ..PageUpdate::default()
-            },
+        &far,
+        PageUpdate {
+            audible: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);

@@ -68,13 +68,7 @@ fn closing_the_focused_tab_from_the_store_hands_keyboard_focus_to_the_next_page(
 ) {
     let (browser, tabs) = pages_with_views(cx, 3);
     focused_on(&browser, cx, &tabs[2]);
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![tabs[2].clone()],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![tabs[2].clone()]);
     let next = browser.active();
     assert_ne!(next, tabs[2]);
     frames(&browser, cx, retry_frames());
@@ -144,13 +138,7 @@ fn closing_a_tab_behind_an_open_command_bar_keeps_the_bar_focused(cx: &mut TestA
         bar_focused(&browser, cx),
         "the command bar holds focus before the tab closes"
     );
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![tabs[0].clone()],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![tabs[0].clone()]);
     frames(&browser, cx, retry_frames());
     assert_eq!(browser.active(), tabs[1]);
     assert!(
@@ -261,14 +249,7 @@ fn a_closed_page_that_held_focus_under_a_peek_leaves_the_keyboard_on_the_browser
     cx: &mut TestAppContext,
 ) {
     let (browser, _, _) = split_with_focus_on_the_inactive_pane(cx, |browser, cx| {
-        browser.act(
-            cx,
-            Action::OpenPeek {
-                window: browser.window.clone(),
-                url: "https://peek.test/page".into(),
-                source: None,
-            },
-        );
+        browser.open_peek(cx, "https://peek.test/page", None);
     });
     assert!(
         browser

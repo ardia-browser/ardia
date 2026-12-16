@@ -35,14 +35,12 @@ fn expanded_peek(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId) {
 }
 
 fn page_history(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, can_go_back: bool) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                can_go_back: Some(can_go_back),
-                ..Default::default()
-            },
+        &tab,
+        PageUpdate {
+            can_go_back: Some(can_go_back),
+            ..Default::default()
         },
     );
 }

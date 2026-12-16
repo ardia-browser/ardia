@@ -1300,7 +1300,6 @@ fn deck_entrance_starts_when_the_panel_first_shows_at_the_chosen_card(cx: &mut T
 
 #[gpui::test]
 fn closing_an_earlier_tab_after_wheel_scrub_clears_stale_scrub_focus(cx: &mut TestAppContext) {
-    use ardia_state::Action;
     use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px};
 
     let browser = Browser::open(cx);
@@ -1339,13 +1338,7 @@ fn closing_an_earlier_tab_after_wheel_scrub_clears_stale_scrub_focus(cx: &mut Te
     let earlier_tab = before.ids[0].clone();
     let chosen_tab = before.chosen().cloned().expect("chosen tab");
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![earlier_tab],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![earlier_tab]);
     browser.redraw(cx);
 
     let after = crate::sidebar::tab_switcher::peek(&key).expect("open");

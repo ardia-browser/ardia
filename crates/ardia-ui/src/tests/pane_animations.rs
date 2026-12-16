@@ -18,13 +18,7 @@ fn bottom_group(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId) {
     let tabs: Vec<TabId> = (0..8)
         .map(|i| browser.new_tab(cx, &format!("https://anim{i}.test/page")))
         .collect();
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: tabs[5..8].to_vec(),
-            name: "Below".into(),
-        },
-    );
+    browser.create_group(cx, tabs[5..8].to_vec(), "Below");
     browser.activate_tab(cx, &tabs[1]);
     browser.redraw(cx);
     browser.settle_rows(cx);

@@ -145,13 +145,7 @@ fn the_sidebar_speaks_its_rows_tiles_and_folders(cx: &mut TestAppContext) {
     browser.set_pin(cx, &tile, Some(TabPin::TILE));
     let first = titled(&browser, cx, "https://one.example", "First Page");
     let second = titled(&browser, cx, "https://two.example", "Second Page");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![first.clone(), second.clone()],
-            name: "Kyrra".into(),
-        },
-    );
+    browser.create_group(cx, vec![first.clone(), second.clone()], "Kyrra");
     titled(&browser, cx, "https://three.example", "Third Page");
     browser.redraw(cx);
     let tree = spoken(cx, browser.handle.into());

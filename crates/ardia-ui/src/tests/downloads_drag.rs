@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::windows::Popover;
-use ardia_state::{Action, DownloadId};
 use gpui::{
     AppContext as _, InputEvent as _, Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
     Point, TestAppContext, VisualTestContext,
@@ -46,12 +46,7 @@ fn download(id: &str, path: &Path, state: DownloadState, start_time: f64) -> Dow
 }
 
 fn add(browser: &Browser, cx: &mut TestAppContext, download: Download) {
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(download),
-        },
-    );
+    browser.upsert_download(cx, download);
     crate::pages::downloads::recheck_files();
     browser.redraw(cx);
 }
@@ -286,16 +281,9 @@ fn a_download_that_starts_mid_drag_still_lets_the_circle_take_its_drag_back(
     );
     assert_eq!(press_and_move_off_button(&browser, cx), Some(first));
     cx.run_until_parked();
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(download(
-                "second",
-                &second,
-                DownloadState::Downloading,
-                2_000.0,
-            )),
-        },
+        download("second", &second, DownloadState::Downloading, 2_000.0),
     );
     browser.redraw(cx);
     assert!(still_dragging(&browser, cx));

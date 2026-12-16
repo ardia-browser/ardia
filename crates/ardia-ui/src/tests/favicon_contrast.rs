@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ardia_state::settings::SettingsPatch;
-use ardia_state::{Action, PageUpdate, TabId};
+use ardia_state::{PageUpdate, TabId};
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::support::Browser;
@@ -52,27 +52,20 @@ fn sidebar_with(
     let icon = "https://icons.example/contrast.png";
     browser.host.set_favicon_image(icon, image);
     let tab = browser.new_tab(cx, "https://contrast.example/");
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                title: Some("Contrast".into()),
-                favicon: Some(Some(icon.to_owned())),
-                engine_tab_id: loaded.then(|| Some("engine-contrast".to_owned())),
-                ..Default::default()
-            },
+        &tab,
+        PageUpdate {
+            title: Some("Contrast".into()),
+            favicon: Some(Some(icon.to_owned())),
+            engine_tab_id: loaded.then(|| Some("engine-contrast".to_owned())),
+            ..Default::default()
         },
     );
     let other = browser.new_tab(cx, "https://other.example/");
     browser.activate_tab(cx, &other);
     if !loaded {
-        browser.act(
-            cx,
-            Action::SleepTabs {
-                tabs: vec![tab.clone()],
-            },
-        );
+        browser.sleep_tabs(cx, vec![tab.clone()]);
         let state = browser.state();
         let marks = crate::sidebar::row_look::row_marks(
             &state,

@@ -190,12 +190,10 @@ fn escape_on_a_pinned_blank_tab_keeps_it(cx: &mut TestAppContext) {
     for layout in LAYOUTS {
         let browser = open_in(cx, layout);
         let opened = press_new_tab(&browser, cx);
-        browser.act(
+        browser.pin_tabs(
             cx,
-            Action::PinTabs {
-                tabs: vec![opened.clone()],
-                pin: Some(ardia_state::model::TabPin::Row),
-            },
+            vec![opened.clone()],
+            Some(ardia_state::model::TabPin::Row),
         );
         browser.redraw(cx);
         browser.keys(cx, "escape");

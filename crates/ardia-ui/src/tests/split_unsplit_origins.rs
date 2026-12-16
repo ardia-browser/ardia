@@ -71,14 +71,7 @@ fn dragging_unpinned_tab_onto_sole_pinned_folder_and_unsplitting_restores_both_s
     browser.hold_makes(cx, "split");
     let sole = browser.new_tab(cx, "https://docs.test/");
     let loose = browser.new_tab(cx, "https://loose.test/");
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: vec![sole.clone()],
-            name: "Docs".into(),
-            pinned: true,
-        },
-    );
+    browser.group_tabs(cx, vec![sole.clone()], "Docs", true);
     let folder = browser
         .state()
         .group_of(sole.as_str())
@@ -121,14 +114,7 @@ fn splitting_sole_pinned_folder_onto_unpinned_converting_and_unsplitting_restore
     let browser = Browser::open(cx);
     let sole = browser.new_tab(cx, "https://docs.test/");
     let loose = browser.new_tab(cx, "https://loose.test/");
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: vec![sole.clone()],
-            name: "Docs".into(),
-            pinned: true,
-        },
-    );
+    browser.group_tabs(cx, vec![sole.clone()], "Docs", true);
     let folder = browser
         .state()
         .group_of(sole.as_str())

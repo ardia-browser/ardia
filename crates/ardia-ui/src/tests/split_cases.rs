@@ -42,13 +42,7 @@ fn split(browser: &Browser, cx: &mut TestAppContext, panes: &[TabId]) {
 }
 
 fn pin_rows(browser: &Browser, cx: &mut TestAppContext, tabs: &[TabId]) {
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: tabs.to_vec(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.pin_tabs(cx, tabs.to_vec(), Some(TabPin::Row));
     browser.redraw(cx);
     browser.settle_rows(cx);
 }
@@ -202,13 +196,7 @@ fn grouped_split(
     let panes = tabs(&browser, cx, count);
     split(&browser, cx, &panes);
     for &name in folders {
-        browser.act(
-            cx,
-            Action::CreateGroup {
-                tabs: panes.clone(),
-                name: name.into(),
-            },
-        );
+        browser.create_group(cx, panes.clone(), name);
     }
     browser.settle_rows(cx);
     (browser, panes)
@@ -443,13 +431,7 @@ fn joining_a_grouped_tab_keeps_the_group_in_place_and_orders_tabs_as_panes(
 ) {
     let browser = Browser::open(cx);
     let t = tabs(&browser, cx, 4);
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![t[1].clone(), t[2].clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![t[1].clone(), t[2].clone()], "Work");
     let before: Vec<TabId> = order(&browser);
     browser.act(
         cx,

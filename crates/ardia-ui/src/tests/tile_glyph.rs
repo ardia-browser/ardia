@@ -108,27 +108,23 @@ fn blurred() -> ardia_theme::IconTheme {
 }
 
 fn commit(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, url: &str) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                url: Some(url.to_owned()),
-                ..Default::default()
-            },
+        &tab,
+        PageUpdate {
+            url: Some(url.to_owned()),
+            ..Default::default()
         },
     );
 }
 
 fn icon_arrives(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, icon: &str) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                favicon: Some(Some(icon.to_owned())),
-                ..Default::default()
-            },
+        &tab,
+        PageUpdate {
+            favicon: Some(Some(icon.to_owned())),
+            ..Default::default()
         },
     );
 }
@@ -476,15 +472,13 @@ fn a_tile_re_pinned_away_and_back_forgets_its_old_sites_icon(cx: &mut TestAppCon
     icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
     browser.activate_tab(cx, &tile);
     browser.redraw(cx);
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tile.clone(),
-            update: PageUpdate {
-                url: Some(NOTES.to_owned()),
-                favicon: Some(None),
-                ..Default::default()
-            },
+        &tile,
+        PageUpdate {
+            url: Some(NOTES.to_owned()),
+            favicon: Some(None),
+            ..Default::default()
         },
     );
     browser.act(
@@ -522,15 +516,13 @@ fn a_letter_top_app_names_its_pinned_site_while_its_tab_signs_in_elsewhere(
             .set("minimalismMode", true)
             .set("minimalismPinnedIcons", "letters"),
     );
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tile.clone(),
-            update: PageUpdate {
-                url: Some(SIGN_IN.to_owned()),
-                title: Some("Sign in - Google Accounts".to_owned()),
-                ..Default::default()
-            },
+        &tile,
+        PageUpdate {
+            url: Some(SIGN_IN.to_owned()),
+            title: Some("Sign in - Google Accounts".to_owned()),
+            ..Default::default()
         },
     );
     browser.redraw(cx);

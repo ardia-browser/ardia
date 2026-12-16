@@ -542,14 +542,7 @@ fn peek_badge_row_icon_insets_and_tile_icon_rounding(cx: &mut TestAppContext) {
     let source = b.active();
     let mark = sel("peek-mark", &source);
     assert!(!b.shown(cx, mark));
-    b.act(
-        cx,
-        Action::OpenPeek {
-            window: b.window.clone(),
-            url: "https://peek.example/page".into(),
-            source: Some(source),
-        },
-    );
+    b.open_peek(cx, "https://peek.example/page", Some(source));
     assert!(b.shown(cx, mark));
 
     let (b, [first, second]) = H::open_tabs(cx, ["https://example.org/", "https://example.com/"]);
@@ -686,15 +679,13 @@ fn sidebar_field_load_fill_and_drop_pinning_zones(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.set1(cx, "addressBar", "sidebar");
     let tab = b.new_tab(cx, "https://slow.test/");
-    b.act(
+    b.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                loading: Some(true),
-                progress: Some(0.4),
-                ..Default::default()
-            },
+        &tab,
+        PageUpdate {
+            loading: Some(true),
+            progress: Some(0.4),
+            ..Default::default()
         },
     );
     b.settle_rows(cx);
@@ -791,15 +782,13 @@ fn strip_tiles_and_corner_radius_follow_settings(cx: &mut TestAppContext) {
     let b = H::open(cx);
     let tile = b.new_tab(cx, "https://mail.example/");
     b.pin_tabs(cx, &[&tile], TabPin::TILE);
-    b.act(
+    b.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tile.clone(),
-            update: PageUpdate {
-                unread_count: Some(3),
-                engine_tab_id: Some(Some("engine-1".into())),
-                ..Default::default()
-            },
+        &tile,
+        PageUpdate {
+            unread_count: Some(3),
+            engine_tab_id: Some(Some("engine-1".into())),
+            ..Default::default()
         },
     );
     b.set(
@@ -948,13 +937,7 @@ fn open_popover_or_sliding_sidebar_holds_hover_cards_back(cx: &mut TestAppContex
 fn selected_rows_drag_together_and_plain_click_clears_selection(cx: &mut TestAppContext) {
     let (b, [a, mid, c, d]) = H::open_hosts(cx, ["a", "b", "c", "d"]);
     let select = |cx: &mut TestAppContext| {
-        b.act(
-            cx,
-            Action::SelectTabs {
-                window: b.window.clone(),
-                tabs: vec![a.clone(), mid.clone()],
-            },
-        );
+        b.select_tabs(cx, vec![a.clone(), mid.clone()]);
     };
     select(cx);
     b.redraw(cx);
@@ -1066,13 +1049,7 @@ fn split_row_drags_move_pin_and_group_both_panes(cx: &mut TestAppContext) {
     assert!(pos(&ord, &a) < pos(&ord, &pinned) && pos(&ord, &a) + 1 == pos(&ord, &mid));
 
     let (b, [g1, g2, a, mid]) = H::open_hosts(cx, ["g1", "g2", "a", "b"]);
-    b.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![g1.clone(), g2.clone()],
-            name: "Work".into(),
-        },
-    );
+    b.create_group(cx, vec![g1.clone(), g2.clone()], "Work");
     b.redraw(cx);
     let group = b.state().group_of(g1.as_str()).expect("group").id.clone();
     let row = b.split_of(cx, &[&a, &mid]);

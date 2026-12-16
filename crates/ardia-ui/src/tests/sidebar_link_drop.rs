@@ -1,6 +1,6 @@
+use ardia_state::TabId;
 use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
-use ardia_state::{Action, TabId};
 use gpui::{AppContext as _, InputEvent as _, Pixels, Point, TestAppContext, point, px};
 
 use super::support::{Browser, peeking, tab_selector as selector};
@@ -247,13 +247,7 @@ fn a_link_dropped_right_after_a_keystroke_still_lands(cx: &mut TestAppContext) {
 fn pinned_beside_shown(cx: &mut TestAppContext, pin: TabPin) -> (Browser, TabId, TabId) {
     let (browser, first) = two_tabs_first_shown(cx);
     let pinned = browser.new_tab(cx, "https://pinned.test/");
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![pinned.clone()],
-            pin: Some(pin),
-        },
-    );
+    browser.pin_tabs(cx, vec![pinned.clone()], Some(pin));
     browser.activate_tab(cx, &first);
     browser.redraw(cx);
     browser.settle_rows(cx);

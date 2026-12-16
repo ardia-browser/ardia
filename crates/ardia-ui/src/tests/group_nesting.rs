@@ -1,4 +1,4 @@
-use ardia_state::{Action, GroupId, TabId};
+use ardia_state::{GroupId, TabId};
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{Browser, SteppedClock};
@@ -9,14 +9,7 @@ fn row(tab: &TabId) -> &'static str {
 }
 
 fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str) -> GroupId {
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: tabs.iter().map(|t| (*t).clone()).collect(),
-            name: name.into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, tabs.iter().map(|t| (*t).clone()).collect(), name, false);
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser
@@ -71,14 +64,12 @@ fn grouping_rows_picked_across_a_nested_group_nests_the_new_group(cx: &mut TestA
 }
 
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: ardia_state::actions::GroupPatch {
-                collapsed: Some(collapsed),
-                ..Default::default()
-            },
+        &group,
+        ardia_state::actions::GroupPatch {
+            collapsed: Some(collapsed),
+            ..Default::default()
         },
     );
     browser.redraw(cx);

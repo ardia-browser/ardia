@@ -434,14 +434,12 @@ fn clicking_into_an_extensions_new_tab_split_pane_keeps_the_keyboard_there(
     );
 
     for url in ["https://example.com/next", EXTENSION_NEW_TAB] {
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: home.clone(),
-                update: PageUpdate {
-                    url: Some(url.to_owned()),
-                    ..PageUpdate::default()
-                },
+            &home,
+            PageUpdate {
+                url: Some(url.to_owned()),
+                ..PageUpdate::default()
             },
         );
         browser.redraw(cx);
@@ -519,14 +517,12 @@ fn back_and_forward_between_an_article_and_an_extensions_new_tab_page_keep_the_k
         focused
     });
     assert!(article_focused, "the article starts with the keyboard");
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                url: Some(EXTENSION_NEW_TAB.to_owned()),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            url: Some(EXTENSION_NEW_TAB.to_owned()),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -541,14 +537,12 @@ fn back_and_forward_between_an_article_and_an_extensions_new_tab_page_keep_the_k
         "the first key after Back opens the omnibar"
     );
     browser.keys(cx, "escape");
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                url: Some("https://example.com/article".to_owned()),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            url: Some("https://example.com/article".to_owned()),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -583,14 +577,12 @@ fn a_pending_page_focus_cannot_steal_the_keyboard_back_from_an_extensions_new_ta
         browser.view(cx, |view| view.waits_for_page_focus()),
         "the article waits for its view before taking the keyboard"
     );
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                url: Some(EXTENSION_NEW_TAB.to_owned()),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            url: Some(EXTENSION_NEW_TAB.to_owned()),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -644,14 +636,7 @@ fn function_keys_and_an_open_peek_do_not_type_into_the_omnibar(cx: &mut TestAppC
         !browser.view(cx, |view| view.panel.is_open()),
         "a function key does not open the omnibar"
     );
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example".into(),
-            source: Some(browser.active()),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example", Some(browser.active()));
     browser.redraw(cx);
     browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     browser.typed(cx, "h");
@@ -1041,14 +1026,12 @@ fn minimalism_keeps_a_new_tab_blank_after_the_engine_reports_its_page(cx: &mut T
     for layout in [Layout::Vertical, Layout::Horizontal] {
         let browser = browser(cx, layout, true);
         let blank = blank_tab(&browser, cx);
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: blank.clone(),
-                update: ardia_state::PageUpdate {
-                    url: Some(String::new()),
-                    ..ardia_state::PageUpdate::default()
-                },
+            &blank,
+            ardia_state::PageUpdate {
+                url: Some(String::new()),
+                ..ardia_state::PageUpdate::default()
             },
         );
         assert!(
@@ -1075,14 +1058,12 @@ fn minimalism_command_l_on_a_new_tab_page_opens_the_full_centred_bar(cx: &mut Te
     for layout in [Layout::Vertical, Layout::Horizontal] {
         let browser = browser(cx, layout, true);
         let blank = blank_tab(&browser, cx);
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: blank,
-                update: ardia_state::PageUpdate {
-                    url: Some(String::new()),
-                    ..ardia_state::PageUpdate::default()
-                },
+            &blank,
+            ardia_state::PageUpdate {
+                url: Some(String::new()),
+                ..ardia_state::PageUpdate::default()
             },
         );
         browser.keys(cx, "escape");

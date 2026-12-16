@@ -1,5 +1,5 @@
 use ardia_state::model::TabPin;
-use ardia_state::{Action, PageUpdate, TabId};
+use ardia_state::{PageUpdate, TabId};
 use gpui::TestAppContext;
 
 use super::support::Browser;
@@ -10,15 +10,13 @@ fn pin(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, pin: TabPin) {
 }
 
 fn browse(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, url: &str) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                url: Some(url.to_owned()),
-                loading: Some(false),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            url: Some(url.to_owned()),
+            loading: Some(false),
+            ..PageUpdate::default()
         },
     );
 }

@@ -39,26 +39,18 @@ fn pin_row(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
 }
 
 fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str) -> GroupId {
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: tabs.iter().map(|t| (*t).clone()).collect(),
-            name: name.into(),
-        },
-    );
+    browser.create_group(cx, tabs.iter().map(|t| (*t).clone()).collect(), name);
     browser.redraw(cx);
     group_of(browser, tabs[0]).expect("a group")
 }
 
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: ardia_state::actions::GroupPatch {
-                collapsed: Some(collapsed),
-                ..Default::default()
-            },
+        &group,
+        ardia_state::actions::GroupPatch {
+            collapsed: Some(collapsed),
+            ..Default::default()
         },
     );
 }
@@ -188,13 +180,7 @@ fn shift_clicking_a_selected_row_keeps_the_range(cx: &mut TestAppContext) {
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
     let c = browser.new_tab(cx, "https://c.test/");
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![a, b.clone(), c],
-        },
-    );
+    browser.select_tabs(cx, vec![a, b.clone(), c]);
     browser.redraw(cx);
     let at = browser.bounds(cx, row(&b)).expect("row b").center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -367,13 +353,7 @@ fn a_selection_dropped_on_a_collapsed_group_moves_in_together(cx: &mut TestAppCo
     let b = browser.new_tab(cx, "https://b.test/");
     let g = group(&browser, cx, &[&g1, &g2], "G");
     fold(&browser, cx, &g, true);
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![a.clone(), b.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![a.clone(), b.clone()]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let header = browser.bounds(cx, "group-header").expect("the header");

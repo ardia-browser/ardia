@@ -122,14 +122,7 @@ impl FoldedPins {
 
     fn grouped(cx: &mut TestAppContext) -> Self {
         Self::pinned_by(cx, |browser, cx, tabs| {
-            browser.act(
-                cx,
-                Action::GroupTabs {
-                    tabs: tabs.to_vec(),
-                    name: "Reading".into(),
-                    pinned: true,
-                },
-            );
+            browser.group_tabs(cx, tabs.to_vec(), "Reading", true);
         })
     }
 

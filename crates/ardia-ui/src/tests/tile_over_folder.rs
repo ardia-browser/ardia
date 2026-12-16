@@ -29,13 +29,7 @@ fn scene(cx: &mut TestAppContext) -> Scene {
     for i in 0..4 {
         browser.new_tab(cx, &format!("https://p{i}.test/"));
     }
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![inside.clone(), inside_too],
-            name: "Alpha".into(),
-        },
-    );
+    browser.create_group(cx, vec![inside.clone(), inside_too], "Alpha");
     let group = browser
         .state()
         .group_of(inside.as_str())
@@ -57,14 +51,12 @@ fn scene(cx: &mut TestAppContext) -> Scene {
                 .and_then(|w| w.tab_ids.iter().find(|t| !tiles.contains(t)).cloned()),
         },
     );
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: ardia_state::actions::GroupPatch {
-                collapsed: Some(true),
-                ..Default::default()
-            },
+        &group,
+        ardia_state::actions::GroupPatch {
+            collapsed: Some(true),
+            ..Default::default()
         },
     );
     let active = browser.new_tab(cx, "https://active.test/");

@@ -37,14 +37,12 @@ fn make_group(
         .map(|g| g.id.clone())
         .expect("the created group");
     if collapsed {
-        browser.act(
+        browser.update_group(
             cx,
-            Action::UpdateGroup {
-                group: group.clone(),
-                patch: ardia_state::actions::GroupPatch {
-                    collapsed: Some(true),
-                    ..Default::default()
-                },
+            &group,
+            ardia_state::actions::GroupPatch {
+                collapsed: Some(true),
+                ..Default::default()
             },
         );
     }
@@ -254,13 +252,7 @@ fn dragging_a_bottom_pinned_folder_above_a_pinned_tab_keeps_it_pinned_first(
         .map(|i| browser.new_tab(cx, &format!("https://pt{i}.test/")))
         .collect();
     browser.activate_tab(cx, &t[4]);
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![t[0].clone()],
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.pin_tabs(cx, vec![t[0].clone()], Some(TabPin::Row));
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = make_group(&browser, cx, &[&t[1], &t[2]], "Bottom", true, true);
@@ -289,13 +281,7 @@ fn dragging_a_pinned_tab_between_collapsed_pinned_folders_keeps_it_pinned(cx: &m
         .map(|i| browser.new_tab(cx, &format!("https://tab{i}.test/")))
         .collect();
     browser.activate_tab(cx, &t[6]);
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![t[0].clone()],
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.pin_tabs(cx, vec![t[0].clone()], Some(TabPin::Row));
     browser.redraw(cx);
     browser.settle_rows(cx);
     let _first = make_group(&browser, cx, &[&t[1], &t[2]], "First", true, true);
@@ -407,13 +393,7 @@ fn dragging_a_pinned_split_row_above_a_collapsed_pinned_folder_keeps_it_pinned(
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = make_group(&browser, cx, &[&t[0], &t[1]], "Pinned", true, true);
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![t[2].clone(), t[3].clone()],
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.pin_tabs(cx, vec![t[2].clone(), t[3].clone()], Some(TabPin::Row));
     browser.split_tabs(
         cx,
         vec![t[2].clone(), t[3].clone()],

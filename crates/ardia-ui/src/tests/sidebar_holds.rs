@@ -375,14 +375,12 @@ fn folded_navigation_moves_with_prepended_controls(cx: &mut TestAppContext) {
             "{button:?} {nav:?} {field:?}"
         );
         let tab = browser.active();
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: tab.clone(),
-                update: ardia_state::PageUpdate {
-                    loading: Some(false),
-                    ..Default::default()
-                },
+            &tab,
+            ardia_state::PageUpdate {
+                loading: Some(false),
+                ..Default::default()
             },
         );
         browser.host.take_calls();
@@ -406,16 +404,14 @@ fn folded_toolbar_keeps_navigation_reachable_beside_a_pin(cx: &mut TestAppContex
     let _drawn = Drawn::on(platform, buttons);
     let browser = pinned_toolbar(cx, 500.0);
     let tab = browser.active();
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: ardia_state::PageUpdate {
-                can_go_back: Some(true),
-                can_go_forward: Some(true),
-                loading: Some(false),
-                ..Default::default()
-            },
+        &tab,
+        ardia_state::PageUpdate {
+            can_go_back: Some(true),
+            can_go_forward: Some(true),
+            loading: Some(false),
+            ..Default::default()
         },
     );
     browser.redraw(cx);

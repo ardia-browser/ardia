@@ -18,14 +18,12 @@ fn settle(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: GroupPatch {
-                collapsed: Some(collapsed),
-                ..GroupPatch::default()
-            },
+        &group,
+        GroupPatch {
+            collapsed: Some(collapsed),
+            ..GroupPatch::default()
         },
     );
     settle(browser, cx);
@@ -63,14 +61,7 @@ fn crowded(cx: &mut TestAppContext, nested: bool) -> (Browser, Vec<TabId>, Group
     let tabs: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://crowd{i}.test/")))
         .collect();
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: tabs[..8].to_vec(),
-            name: "Work".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, tabs[..8].to_vec(), "Work", false);
     let work = browser
         .state()
         .groups
@@ -79,14 +70,7 @@ fn crowded(cx: &mut TestAppContext, nested: bool) -> (Browser, Vec<TabId>, Group
         .map(|g| g.id.clone())
         .expect("the group");
     if nested {
-        browser.act(
-            cx,
-            Action::GroupTabs {
-                tabs: tabs[2..5].to_vec(),
-                name: "Inner".into(),
-                pinned: false,
-            },
-        );
+        browser.group_tabs(cx, tabs[2..5].to_vec(), "Inner", false);
     }
     fold(&browser, cx, &work, true);
     browser.activate_tab(cx, &tabs[39]);
@@ -118,14 +102,7 @@ fn opening_a_wide_group_reveals_the_selected_member_not_the_group_start(cx: &mut
     let tabs: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://wide{i}.test/")))
         .collect();
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: tabs[10..34].to_vec(),
-            name: "Wide".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, tabs[10..34].to_vec(), "Wide", false);
     let wide = browser
         .state()
         .groups

@@ -866,13 +866,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "split view trailing active must not duplicate cue"
     );
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![first, second],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![first, second]);
     let empty_leading = browser.new_tab(cx, "");
     let loaded_trailing = browser.new_tab(cx, "https://trailing.example/");
     browser.split_tabs(
@@ -889,13 +883,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "empty leading split AX count");
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![empty_leading],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![empty_leading]);
     browser.host.set_native_views(
         loaded_trailing.clone(),
         Some(ardia_engine::NativeViewHandle(
@@ -1121,14 +1109,12 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     let custom_tab = browser.new_tab(cx, "https://one.example/");
     browser.activate_tab(cx, &custom_tab);
 
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: custom_tab,
-            update: ardia_state::PageUpdate {
-                fullscreen: Some(true),
-                ..ardia_state::PageUpdate::default()
-            },
+        &custom_tab,
+        ardia_state::PageUpdate {
+            fullscreen: Some(true),
+            ..ardia_state::PageUpdate::default()
         },
     );
     for _ in 0..3 {

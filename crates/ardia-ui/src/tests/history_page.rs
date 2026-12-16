@@ -176,12 +176,7 @@ fn finished(id: &str, name: &str) -> Download {
 #[gpui::test]
 fn the_downloads_page_lists_and_clears_downloads(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(finished("d1", "report.pdf")),
-        },
-    );
+    browser.upsert_download(cx, finished("d1", "report.pdf"));
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     assert!(browser.bounds(cx, "downloads-page").is_some());
@@ -195,12 +190,7 @@ fn the_downloads_page_lists_and_clears_downloads(cx: &mut TestAppContext) {
 #[gpui::test]
 fn view_all_downloads_opens_the_page(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(finished("d2", "notes.txt")),
-        },
-    );
+    browser.upsert_download(cx, finished("d2", "notes.txt"));
     browser.redraw(cx);
     browser.click(cx, "downloads-button");
     browser.click(cx, "downloads-view-all");
@@ -289,12 +279,7 @@ fn copying_a_download_link_from_its_menu_is_counted_as_uncleaned(cx: &mut TestAp
     let on = ardia_telemetry::consent_now();
     assert!(on.is_some(), "sharing is on for this test");
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(finished("d4", "signed.zip")),
-        },
-    );
+    browser.upsert_download(cx, finished("d4", "signed.zip"));
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     let _ = ardia_telemetry::counts::take(on.as_ref());
@@ -317,12 +302,7 @@ fn native_download_menu_trashes_and_opens_when_done(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let mut active = finished("d3", "big.iso");
     active.state = DownloadState::Downloading;
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(active),
-        },
-    );
+    browser.upsert_download(cx, active);
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     browser
@@ -348,12 +328,7 @@ fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mu
     let browser = Browser::open(cx);
     let mut download = finished("d1", "report.pdf");
     download.path = file.to_string_lossy().into_owned();
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(download),
-        },
-    );
+    browser.upsert_download(cx, download);
     let page = browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     let card = browser.bounds(cx, "download-card").expect("the card");

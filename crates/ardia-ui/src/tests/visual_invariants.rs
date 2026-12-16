@@ -1330,15 +1330,13 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
             )),
         );
         let tab = browser.new_tab(cx, &format!("https://site{i}.example/"));
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: tab.clone(),
-                update: ardia_state::PageUpdate {
-                    favicon: Some(Some(favicon_url)),
-                    title: Some(format!("Tab {i}")),
-                    ..Default::default()
-                },
+            &tab,
+            ardia_state::PageUpdate {
+                favicon: Some(Some(favicon_url)),
+                title: Some(format!("Tab {i}")),
+                ..Default::default()
             },
         );
         if i == 0 {

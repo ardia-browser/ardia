@@ -144,13 +144,7 @@ fn set_setting(
 }
 
 fn set_popover(b: &Browser, cx: &mut TestAppContext, cmd: impl Into<String>) {
-    b.act(
-        cx,
-        Action::SetPopover {
-            window: b.window.clone(),
-            popover: Some(Popover::Custom(cmd.into())),
-        },
-    );
+    b.set_popover(cx, Some(Popover::Custom(cmd.into())));
 }
 
 fn find_of(b: &Browser, tab: &TabId) -> FindState {
@@ -339,7 +333,7 @@ fn close_tab_dismisses_command_bar_and_keeps_window_when_appropriate(cx: &mut Te
     b.set_pin(cx, &pinned, Some(TabPin::Row));
     let page = b.new_tab(cx, "https://page.example");
     b.activate_tab(cx, &page);
-    b.act(cx, Action::SleepTabs { tabs: vec![pinned] });
+    b.sleep_tabs(cx, vec![pinned]);
     run_command(&b, cx, "closeTab");
     let s = b.state();
     assert!(s.tab(page.as_str()).is_none() && s.window(b.window.as_str()).is_some());

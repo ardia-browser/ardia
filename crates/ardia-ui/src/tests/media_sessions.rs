@@ -632,26 +632,14 @@ fn closing_the_other_tab_takes_its_chip_away(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tabs = playing_in_background(cx, &browser, 2, |_| None);
     assert!(browser.bounds(cx, "sidebar-player-chip-0").is_some());
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![tabs[0].clone()],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![tabs[0].clone()]);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player-chip-0").is_none());
     let group = browser.bounds(cx, "sidebar-player-group").expect("group");
     let card = browser.bounds(cx, "sidebar-player").expect("card");
     assert_eq!(group, card);
     assert_eq!(primary(&browser), vec![tabs[1].clone()]);
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![tabs[1].clone()],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![tabs[1].clone()]);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player-group").is_none());
 }
@@ -1466,13 +1454,7 @@ fn each_sessions_pill_opens_alone_and_a_closed_tab_drops_its_pill(cx: &mut TestA
     assert_eq!(crate::media::volume::pill_openness(&key, &lead, now()), 0.0);
     assert_eq!(crate::media::volume::kept_pills(&key), 2);
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![lead],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![lead]);
     step_frames(&browser, cx, 2);
     assert_eq!(
         crate::media::volume::kept_pills(&key),

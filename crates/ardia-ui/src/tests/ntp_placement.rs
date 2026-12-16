@@ -59,19 +59,17 @@ fn engine_reports_the_active_page(browser: &Browser, cx: &mut TestAppContext, ur
     let Some(tab) = browser.state().active_tab(browser.window.as_str()).cloned() else {
         return;
     };
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.id.clone(),
-            update: ardia_state::PageUpdate {
-                url: Some(if url.is_empty() {
-                    tab.url.clone()
-                } else {
-                    url.to_owned()
-                }),
-                loading: Some(false),
-                ..ardia_state::PageUpdate::default()
-            },
+        &tab.id,
+        ardia_state::PageUpdate {
+            url: Some(if url.is_empty() {
+                tab.url.clone()
+            } else {
+                url.to_owned()
+            }),
+            loading: Some(false),
+            ..ardia_state::PageUpdate::default()
         },
     );
     settle(browser, cx);

@@ -1,5 +1,5 @@
 use ardia_state::model::TabPin;
-use ardia_state::{Action, GroupId, TabId};
+use ardia_state::{GroupId, TabId};
 use gpui::{Bounds, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{Browser, hover, order, pin_of, tab_selector as selector};
@@ -340,14 +340,7 @@ fn group_scene(browser: &Browser, cx: &mut TestAppContext) -> GroupId {
     let (_, _) = scene(browser, cx, 1);
     let g1 = browser.new_tab(cx, "https://g1.test/");
     let g2 = browser.new_tab(cx, "https://g2.test/");
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: vec![g1.clone(), g2],
-            name: "G".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, vec![g1.clone(), g2], "G", false);
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser

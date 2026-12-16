@@ -210,13 +210,7 @@ fn a_commit_on_an_extensions_new_tab_page_leaves_the_omnibar_alone(cx: &mut Test
 fn a_popover_opened_during_the_delay_keeps_the_page_from_being_refocused(cx: &mut TestAppContext) {
     let (browser, tab) = shown_page(cx);
     let asks = asks_after_commit_while(&browser, cx, &tab, |browser, cx| {
-        browser.act(
-            cx,
-            Action::SetPopover {
-                window: browser.window.clone(),
-                popover: Some(Popover::SiteControls),
-            },
-        );
+        browser.set_popover(cx, Some(Popover::SiteControls));
     });
     assert!(
         asks.is_empty(),
@@ -670,14 +664,7 @@ fn a_window_closed_while_a_menu_retry_waits_for_frames_counts_it_left_to_chrome_
 #[gpui::test]
 fn peek_keeps_its_source_page_out_and_refocuses_its_own_page(cx: &mut TestAppContext) {
     let (browser, source) = shown_page(cx);
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/".into(),
-            source: Some(source.clone()),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/", Some(source.clone()));
     let asks = asks_after_commit(&browser, cx, &source);
     assert!(
         !asks.contains(&source),

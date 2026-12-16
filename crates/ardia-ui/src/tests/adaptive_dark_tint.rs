@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use ardia_state::Action;
 use ardia_state::actions::PageUpdate;
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::RgbaColor;
@@ -17,15 +16,13 @@ fn set(browser: &Browser, cx: &mut TestAppContext, key: &str, value: serde_json:
 }
 
 fn show_site(browser: &Browser, cx: &mut TestAppContext, url: &str, tint: RgbaColor) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: browser.active(),
-            update: PageUpdate {
-                url: Some(url.to_owned()),
-                theme_color: Some(Some(tint)),
-                ..PageUpdate::default()
-            },
+        &browser.active(),
+        PageUpdate {
+            url: Some(url.to_owned()),
+            theme_color: Some(Some(tint)),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);

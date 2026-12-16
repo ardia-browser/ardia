@@ -199,13 +199,7 @@ fn top_strip_400_tabs_keeps_distant_chips_culled_during_a_close(cx: &mut TestApp
     browser.settle_strip(cx);
     let next = selector("strip-tab", tabs[2].as_str());
     let before = browser.bounds(cx, next).unwrap();
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![tabs[1].clone()],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![tabs[1].clone()]);
     browser.redraw(cx);
     assert_eq!(browser.bounds(cx, next).unwrap().left(), before.left());
     assert!(

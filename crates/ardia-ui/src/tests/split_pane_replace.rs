@@ -296,13 +296,7 @@ fn a_pinned_tab_dropped_on_a_pane_takes_it_and_stays_pinned(cx: &mut TestAppCont
         right,
         loose,
     } = split_with_a_loose_tab(cx, 2);
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![loose.clone()],
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.pin_tabs(cx, vec![loose.clone()], Some(TabPin::Row));
     browser.redraw(cx);
     browser.settle_rows(cx);
     let windows_before = windows(&browser);
@@ -348,13 +342,7 @@ fn a_top_app_put_in_a_pane_puts_a_copy_and_stays_a_top_app(cx: &mut TestAppConte
         right,
         loose,
     } = split_with_a_loose_tab(cx, 2);
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![loose.clone()],
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.pin_tabs(cx, vec![loose.clone()], Some(TabPin::TILE));
     browser.act(
         cx,
         Action::PutTabInPane {
@@ -548,13 +536,7 @@ fn a_tab_put_in_a_pane_of_a_folder_leaves_the_folder_where_it_was(cx: &mut TestA
     let unrelated = browser.new_tab(cx, "https://unrelated.test/");
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![a.clone(), b.clone()],
-            name: "Folder".to_owned(),
-        },
-    );
+    browser.create_group(cx, vec![a.clone(), b.clone()], "Folder".to_owned());
     browser.split_tabs(cx, vec![a.clone(), b.clone()], Orientation::Horizontal);
     let folder = browser
         .state()

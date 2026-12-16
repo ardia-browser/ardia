@@ -289,14 +289,7 @@ fn a_capture_badge_hides_the_peek_mark_it_would_share_a_corner_with(cx: &mut Tes
     let shared = browser.active();
     let capturer = browser.new_tab(cx, "https://meet.example/room");
     let mark: &'static str = Box::leak(format!("peek-mark:{}", capturer.as_str()).into_boxed_str());
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/page".into(),
-            source: Some(capturer.clone()),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/page", Some(capturer.clone()));
     assert!(browser.bounds(cx, mark).is_some());
     share_into(&browser, cx, &shared, &capturer);
     assert!(badge_on(&browser, cx, &capturer));
@@ -415,14 +408,12 @@ fn escape_refuses_the_share_request(cx: &mut TestAppContext) {
 fn enter_shares_this_tab_which_is_picked_first(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: ardia_state::PageUpdate {
-                url: Some("https://example.com/docs/start".into()),
-                ..Default::default()
-            },
+        &tab,
+        ardia_state::PageUpdate {
+            url: Some("https://example.com/docs/start".into()),
+            ..Default::default()
         },
     );
     browser.host.set_display_request(&tab, display_request());
@@ -441,14 +432,12 @@ fn enter_shares_this_tab_which_is_picked_first(cx: &mut TestAppContext) {
 fn a_webkit_page_asking_to_share_is_offered_no_tabs(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: ardia_state::PageUpdate {
-                url: Some("https://example.com/docs/start".into()),
-                ..Default::default()
-            },
+        &tab,
+        ardia_state::PageUpdate {
+            url: Some("https://example.com/docs/start".into()),
+            ..Default::default()
         },
     );
     browser.act(
@@ -477,21 +466,19 @@ fn the_share_picker_offers_no_webkit_tab_to_share(cx: &mut TestAppContext) {
     let chromium = browser.new_tab(cx, "https://docs.example/notes");
     let webkit = browser.new_tab(cx, "https://video.example/watch");
     for tab in [&asking, &chromium, &webkit] {
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: tab.clone(),
-                update: ardia_state::PageUpdate {
-                    url: Some(
-                        browser
-                            .state()
-                            .tab(tab.as_str())
-                            .map(|t| t.url.clone())
-                            .filter(|url| url.starts_with("https:"))
-                            .unwrap_or_else(|| "https://meet.example/room".into()),
-                    ),
-                    ..Default::default()
-                },
+            &tab,
+            ardia_state::PageUpdate {
+                url: Some(
+                    browser
+                        .state()
+                        .tab(tab.as_str())
+                        .map(|t| t.url.clone())
+                        .filter(|url| url.starts_with("https:"))
+                        .unwrap_or_else(|| "https://meet.example/room".into()),
+                ),
+                ..Default::default()
             },
         );
     }

@@ -1,5 +1,4 @@
 use ardia_state::TabId;
-use ardia_state::actions::Action;
 use ardia_state::model::TabPin;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
@@ -133,14 +132,12 @@ fn sleep_selected_tabs_leaves_a_loaded_top_app_to_unload(cx: &mut TestAppContext
     let other = browser.new_tab(cx, "https://example.org/other");
     browser.activate_tab(cx, &regular);
     for (idx, tab) in [&regular, &other, &tile].iter().enumerate() {
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: (*tab).clone(),
-                update: ardia_state::PageUpdate {
-                    engine_tab_id: Some(Some(format!("engine-{idx}"))),
-                    ..Default::default()
-                },
+            &(*tab),
+            ardia_state::PageUpdate {
+                engine_tab_id: Some(Some(format!("engine-{idx}"))),
+                ..Default::default()
             },
         );
     }

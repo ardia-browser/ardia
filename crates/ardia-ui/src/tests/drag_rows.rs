@@ -165,14 +165,7 @@ fn group_of_tabs(
     tabs: &[TabId],
     name: &str,
 ) -> GroupId {
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: tabs.to_vec(),
-            name: name.into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, tabs.to_vec(), name, false);
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser

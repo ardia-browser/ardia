@@ -274,14 +274,12 @@ fn a_title_committed_while_a_progress_tick_waits_still_reaches_the_sidebar(
 ) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                loading: Some(true),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            loading: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);

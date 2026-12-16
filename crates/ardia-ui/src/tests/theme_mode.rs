@@ -259,13 +259,7 @@ fn cached_sidebar_rows_paint_with_the_sidebar_ink(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| seed(host, "dark", "dark"));
     let first = browser.active();
     let second = browser.new_tab(cx, "https://two.example");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![first, second],
-            name: "Folder".into(),
-        },
-    );
+    browser.create_group(cx, vec![first, second], "Folder");
     let inactive = browser.new_tab(cx, "");
     let active = browser.new_tab(cx, "");
     settle(&browser, cx);

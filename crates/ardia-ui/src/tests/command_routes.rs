@@ -176,14 +176,11 @@ fn move_to_profile_from_the_menu_moves_the_tab(cx: &mut TestAppContext) {
         })
         .cloned()
         .expect("a work profile");
-    browser.act(
+    browser.set_popover(
         cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(ardia_state::windows::Popover::Custom(format!(
-                "command:moveTabToProfile:{work}"
-            ))),
-        },
+        Some(ardia_state::windows::Popover::Custom(format!(
+            "command:moveTabToProfile:{work}"
+        ))),
     );
     let moved = browser
         .state()
@@ -209,13 +206,7 @@ fn selected_pair(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId, T
     browser.set_pin(cx, &tile, Some(TabPin::TILE));
     let a = browser.new_tab(cx, "https://a.example/");
     let b = browser.new_tab(cx, "https://b.example/");
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![tile.clone(), a.clone(), b.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![tile.clone(), a.clone(), b.clone()]);
     (tile, a, b)
 }
 
@@ -262,14 +253,7 @@ fn a_new_group_with_tabs_in_the_top_strip_skips_the_inline_rename(cx: &mut TestA
 fn new_tab_in_group_opens_the_new_tab_bar_aimed_at_the_group(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let a = browser.new_tab(cx, "https://a.example/");
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: vec![a.clone()],
-            name: "Reading".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, vec![a.clone()], "Reading", false);
     let group = browser
         .state()
         .group_of(a.as_str())

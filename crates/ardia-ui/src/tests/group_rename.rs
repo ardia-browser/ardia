@@ -190,13 +190,7 @@ fn new_group_from_the_selection_menu_opens_its_rename(cx: &mut TestAppContext) {
     let a = browser.new_tab(cx, "https://a.example/");
     let b = browser.new_tab(cx, "https://b.example/");
     browser.settle_rows(cx);
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![a.clone(), b.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![a.clone(), b.clone()]);
     browser.redraw(cx);
     let row = tab_row(&browser, cx, &b);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -265,13 +259,7 @@ fn new_group_from_a_menu_whose_tab_closed_groups_nothing(cx: &mut TestAppContext
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![a.clone()],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![a.clone()]);
     assert!(browser.host.resolve_menu(Some("newGroup".into())));
     cx.run_until_parked();
     browser.redraw(cx);

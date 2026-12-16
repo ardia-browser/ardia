@@ -41,14 +41,7 @@ fn copied(cx: &mut TestAppContext) -> Option<String> {
 
 fn peeked(browser: &Browser, cx: &mut TestAppContext) -> TabId {
     let source = browser.new_tab(cx, "https://source.test/");
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: PEEK_URL.into(),
-            source: Some(source),
-        },
-    );
+    browser.open_peek(cx, PEEK_URL, Some(source));
     browser
         .state()
         .shown_peek(browser.window.as_str())

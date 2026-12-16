@@ -220,15 +220,13 @@ fn a_lasting_load_counts_one_loading_field_show(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://slow.test/");
     browser.redraw(cx);
     let _ = taken(&sharing);
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: ardia_state::actions::PageUpdate {
-                loading: Some(true),
-                progress: Some(0.4),
-                ..Default::default()
-            },
+        &tab,
+        ardia_state::actions::PageUpdate {
+            loading: Some(true),
+            progress: Some(0.4),
+            ..Default::default()
         },
     );
     browser.redraw(cx);

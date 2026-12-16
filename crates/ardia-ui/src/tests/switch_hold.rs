@@ -720,13 +720,7 @@ fn closing_the_outgoing_page_during_a_hold_shows_and_releases_the_incoming_page(
     browser.activate_tab(cx, &second);
     assert_eq!(browser.host.take_finished_tab_switches(), Vec::new());
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![first],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![first]);
     assert_eq!(
         painted(&browser, cx),
         [(second_view, 1.0)],
@@ -956,13 +950,7 @@ fn closing_the_shown_page_onto_a_cold_neighbour_shows_it_at_once(cx: &mut TestAp
     let _ = browser.host.take_finished_tab_switches();
 
     browser.host.set_page_frame(second.clone(), cold(96));
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![first],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![first]);
     assert_eq!(browser.active(), second);
     assert_eq!(
         painted(&browser, cx),

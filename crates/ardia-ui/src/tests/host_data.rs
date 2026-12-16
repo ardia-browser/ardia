@@ -336,14 +336,7 @@ fn the_cast_picker_matches_the_old_one(cx: &mut TestAppContext) {
 fn the_cast_picker_uses_the_visible_dialog_owner(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let source = browser.new_tab(cx, "https://source.example/");
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/".into(),
-            source: Some(source.clone()),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/", Some(source.clone()));
     browser.open_peek_fully(cx);
     let peek = browser
         .state()

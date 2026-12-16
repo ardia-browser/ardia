@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use ardia_state::{Action, GroupId, TabId};
+use ardia_state::{GroupId, TabId};
 use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
 use super::nested_fold::set_folded;
@@ -47,14 +47,7 @@ impl PeekedFolder {
             .map(|url| browser.new_tab(cx, url))
             .collect();
         let outside = browser.new_tab(cx, "https://outside.test/");
-        browser.act(
-            cx,
-            Action::GroupTabs {
-                tabs: tabs.clone(),
-                name: "Folded".into(),
-                pinned: false,
-            },
-        );
+        browser.group_tabs(cx, tabs.clone(), "Folded", false);
         browser.redraw(cx);
         let group = browser
             .state()

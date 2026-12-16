@@ -212,14 +212,12 @@ fn open_collapsed_group_panel(
         .expect("a group");
     let other = browser.new_tab(cx, "https://outside.test/");
     browser.activate_tab(cx, &other);
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: GroupPatch {
-                collapsed: Some(true),
-                ..GroupPatch::default()
-            },
+        &group,
+        GroupPatch {
+            collapsed: Some(true),
+            ..GroupPatch::default()
         },
     );
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
@@ -310,13 +308,7 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
 
     let browser = Browser::open(cx);
     let tile = browser.new_tab(cx, "https://tile.test/");
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![tile],
-            pin: Some(TabPin::Tile { folder: None }),
-        },
-    );
+    browser.pin_tabs(cx, vec![tile], Some(TabPin::Tile { folder: None }));
     for i in 0..8 {
         browser.new_tab(cx, &format!("https://barely{i}.test/"));
     }

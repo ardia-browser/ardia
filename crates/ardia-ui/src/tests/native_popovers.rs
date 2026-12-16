@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::windows::Popover;
 use gpui::TestAppContext;
 
@@ -114,13 +113,7 @@ fn dismissing_the_native_popover_closes_it_and_ignores_the_button_click_that_did
 fn downloads_open_as_a_native_popover(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.host.set_native_popovers(true);
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::Downloads),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::Downloads));
     cx.run_until_parked();
     browser.redraw(cx);
     let all = shown(&browser);

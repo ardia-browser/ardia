@@ -26,14 +26,12 @@ fn classic_strip(cx: &mut TestAppContext) -> Browser {
 }
 
 fn with_favicon(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, favicon: &str) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                favicon: Some(Some(favicon.to_owned())),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            favicon: Some(Some(favicon.to_owned())),
+            ..PageUpdate::default()
         },
     );
 }
@@ -209,13 +207,7 @@ fn sidebar_rows_that_fade_in_are_counted_and_closed_rows_start_no_motion(cx: &mu
     browser.redraw(cx);
     let counts = ardia_telemetry::counts::take(sharing.on.as_ref());
     assert_eq!(field(&counts, "sidebar_tab_open_motions"), 1, "{counts:?}");
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![tab],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![tab]);
     browser.redraw(cx);
     browser.redraw(cx);
     let counts = ardia_telemetry::counts::take(sharing.on.as_ref());

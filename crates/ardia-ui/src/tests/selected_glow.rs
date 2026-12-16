@@ -139,13 +139,7 @@ fn a_lifted_row_casts_the_old_apps_ghost_shadow_and_nothing_cuts_its_tail(cx: &m
 #[gpui::test]
 fn the_resting_selected_glow_reaches_its_full_tail_over_a_folded_group(cx: &mut TestAppContext) {
     let (browser, tabs) = dark_green(cx);
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tabs[4].clone(), tabs[5].clone()],
-            name: String::new(),
-        },
-    );
+    browser.create_group(cx, vec![tabs[4].clone(), tabs[5].clone()], String::new());
     let group = browser
         .state()
         .group_of(tabs[4].as_str())

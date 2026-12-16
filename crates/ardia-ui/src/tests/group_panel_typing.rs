@@ -489,13 +489,7 @@ fn coming_back_to_the_folder_shows_the_groups_current_tabs(cx: &mut TestAppConte
     glide(&mut visual, header, panel);
     let_frames_pass(&mut visual);
     let gone = folded.browser.state().groups[&folded.group].tab_ids[0].clone();
-    folded.browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![gone.clone()],
-            last_closes_window: false,
-        },
-    );
+    folded.browser.close_tabs(cx, vec![gone.clone()]);
     let mut visual = folded.visual(cx);
     let_frames_pass(&mut visual);
 
@@ -555,13 +549,7 @@ fn enter_after_the_panel_drops_a_tab_opens_the_highlighted_row(cx: &mut TestAppC
         Some(rows[2].clone()),
         "the last row is highlighted"
     );
-    folded.browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![rows[0].clone()],
-            last_closes_window: false,
-        },
-    );
+    folded.browser.close_tabs(cx, vec![rows[0].clone()]);
     let mut visual = folded.visual(cx);
     let_frames_pass(&mut visual);
 

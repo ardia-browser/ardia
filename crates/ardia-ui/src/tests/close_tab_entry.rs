@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::windows::Popover;
 use gpui::{TestAppContext, VisualTestContext, point, px};
 
@@ -59,13 +58,7 @@ fn closing_the_last_tab_counts_the_menu_and_the_keyboard_apart(cx: &mut TestAppC
         browser.state().leaves_empty_window(&tab),
         "the only tab keeps its window"
     );
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::Custom("command:closeTab".into())),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::Custom("command:closeTab".into())));
     let counts = ardia_telemetry::counts::take(sharing.on.as_ref());
     let field = |name: &str| {
         counts
@@ -78,13 +71,7 @@ fn closing_the_last_tab_counts_the_menu_and_the_keyboard_apart(cx: &mut TestAppC
     let next = browser.new_tab(cx, "https://two.example/");
     for other in browser.state().view_tabs(browser.window.as_str(), None) {
         if other.id != next {
-            browser.act(
-                cx,
-                Action::CloseTabs {
-                    tabs: vec![other.id.clone()],
-                    last_closes_window: false,
-                },
-            );
+            browser.close_tabs(cx, vec![other.id.clone()]);
         }
     }
     assert!(browser.state().leaves_empty_window(&next));

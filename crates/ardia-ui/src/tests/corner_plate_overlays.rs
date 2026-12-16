@@ -342,12 +342,9 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
                 screen: false,
             }),
         );
-        browser.act(
+        browser.set_popover(
             cx,
-            Action::SetPopover {
-                window: browser.window.clone(),
-                popover: Some(ardia_state::windows::Popover::Cast(tab.clone(), 7)),
-            },
+            Some(ardia_state::windows::Popover::Cast(tab.clone(), 7)),
         );
         browser.host.set_page_overlay(
             tab,

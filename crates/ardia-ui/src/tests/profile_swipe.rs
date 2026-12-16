@@ -158,14 +158,12 @@ fn the_selected_row_pill_stays_away_while_a_page_redraws_mid_swipe(cx: &mut Test
     let frame = std::time::Duration::from_millis(16);
     let mut shown = 0;
     for at in 0..40 {
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: selected.clone(),
-                update: ardia_state::PageUpdate {
-                    title: Some(format!("({at}) Video")),
-                    ..ardia_state::PageUpdate::default()
-                },
+            &selected,
+            ardia_state::PageUpdate {
+                title: Some(format!("({at}) Video")),
+                ..ardia_state::PageUpdate::default()
             },
         );
         crate::sidebar::motion_clock::advance(frame);

@@ -7,7 +7,7 @@ use ardia_ui::host::{OfficialPlugin, OfficialPluginState};
 
 use super::manager::Manager;
 use super::official::read_receipts;
-use super::official::tests::{Served, archive, entry, saved};
+use super::official::tests::{archive, entry, saved};
 use super::programs::LinkState;
 use super::programs_tests::{Bench, bench, enable, launcher};
 use crate::plugins::folders::PinEntry;
@@ -317,4 +317,71 @@ fn start_never_overwrites_an_official_copy_that_changed_after_install() {
         "#!/bin/sh\necho changed\n"
     );
     bench.manager.shutdown();
+}
+
+struct Meddling {
+    manager: Arc<Manager>,
+    bytes: Vec<u8>,
+    meddle: fn(&Arc<Manager>),
+}
+
+impl crate::plugins::official::Download for Meddling {
+    fn download(
+        &self,
+        _url: &str,
+        to: &Path,
+        _cancel: &Arc<AtomicBool>,
+        _progress: &mut dyn FnMut(u64, u64),
+        _limits: &Limits,
+    ) -> Result<(), FetchFailure> {
+        (self.meddle)(&self.manager);
+        std::fs::write(to, &self.bytes).unwrap();
+        Ok(())
+    }
+}
+
+fn update_while(bench: &Bench, meddle: fn(&Arc<Manager>)) -> Result<(), String> {
+    installed_at(bench, "1.0.0");
+    let newer = archive("1.1.0", "");
+    bench
+        .manager
+        .set_official_catalog(vec![pinned(&newer, "1.1.0")]);
+    bench
+        .manager
+        .set_official_transport(Some(Arc::new(Meddling {
+            manager: Arc::clone(&bench.manager),
+            bytes: newer,
+            meddle,
+        })));
+    bench
+        .manager
+        .update_officials_at_start()
+        .remove("cli")
+        .unwrap()
+}
+
+#[test]
+fn removing_a_plugin_while_its_update_downloads_keeps_it_removed() {
+    let bench = bench();
+    let updated = update_while(&bench, |manager| {
+        manager.uninstall_official("cli").unwrap();
+    });
+    assert!(updated.is_err());
+    assert!(read_receipts(&bench.data).is_empty());
+    assert!(!bench.manager.official_root().join("cli").exists());
+}
+
+#[test]
+fn changing_a_plugin_while_its_update_downloads_keeps_the_change() {
+    let bench = bench();
+    let updated = update_while(&bench, |manager| {
+        let changed = manager.official_root().join("cli/bin/ardia");
+        std::fs::write(changed, "#!/bin/sh\necho mine\n").unwrap();
+    });
+    assert!(updated.unwrap_err().contains("changed or was removed"));
+    assert_eq!(receipt_version(&bench, "cli").as_deref(), Some("1.0.0"));
+    assert_eq!(
+        std::fs::read_to_string(bench.manager.official_root().join("cli/bin/ardia")).unwrap(),
+        "#!/bin/sh\necho mine\n"
+    );
 }

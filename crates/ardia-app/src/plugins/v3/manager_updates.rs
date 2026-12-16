@@ -11,6 +11,8 @@ use crate::plugins::official::{
 
 pub const AUTO_UPDATED: &str = "plugin_v3_official_auto_updated";
 pub const AUTO_UPDATE_FAILED: &str = "plugin_v3_official_auto_update_failed";
+pub const CHANGED_WHILE_UPDATING: &str =
+    "it changed or was removed while its update downloaded, so Ardia left it alone";
 
 pub struct LocalDownload(pub PathBuf);
 
@@ -85,7 +87,12 @@ impl Manager {
     ) -> Result<(), String> {
         let cancel = self.begin_official_install(name);
         self.env.changed();
-        let updated = self.update_official_with_cancel(name, transport, Arc::clone(&cancel));
+        let updated = match official::read_receipts(&self.config.data_dir).remove(name) {
+            Some(seen) => self
+                .download_and_install(name, transport, Arc::clone(&cancel), Some(&seen))
+                .map(Some),
+            None => Err(CHANGED_WHILE_UPDATING.to_owned()),
+        };
         self.end_official_install(name, &cancel);
         self.env.changed();
         match &updated {
@@ -95,7 +102,9 @@ impl Manager {
                 self.env.official_updated(name);
             }
             Ok(None) => {}
-            Err(problem) if problem == CANCELLED => {}
+            Err(problem) if problem == CANCELLED || problem == CHANGED_WHILE_UPDATING => {
+                log::info!(target: "ardia_app::plugins::v3", "{name} didn't update on its own: {problem}");
+            }
             Err(problem) => {
                 ardia_telemetry::counts::count(AUTO_UPDATE_FAILED);
                 log::warn!(target: "ardia_app::plugins::v3", "{name} didn't update on its own, so its earlier copy stays and Settings › Plugins still offers the update: {problem}");

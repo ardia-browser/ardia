@@ -102,6 +102,7 @@ macro_rules! class {
 fn link_frameworks() {
     let _ = <objc2_web_kit::WKWebView as objc2::ClassType>::class();
     let _ = <objc2_app_kit::NSView as objc2::ClassType>::class();
+    let _ = <crate::geolocation::LocationDelegate as objc2::ClassType>::class();
     let _ = crate::passkeys::entitled;
 }
 
@@ -510,6 +511,20 @@ fn message_sends(a: &mut Audit) {
     inst!(a, c"NSWindow", "makeKeyAndOrderFront:", (*const AnyObject) -> ());
     class!(a, ?c"WKWebsiteDataStore", "_sharedServiceWorkerNotificationManager", () -> *const Opaque);
     inst!(a, ?c"WKProcessPool", "_notificationManagerForTesting", () -> *const Opaque);
+    class!(a, c"CLLocationManager", "locationServicesEnabled", () -> Bool);
+    inst!(a, c"CLLocationManager", "authorizationStatus", () -> i32);
+    inst!(a, c"CLLocationManager", "setDesiredAccuracy:", (f64) -> ());
+    inst!(a, c"CLLocationManager", "setDelegate:", (*const AnyObject) -> ());
+    inst!(a, c"CLLocationManager", "requestWhenInUseAuthorization", () -> ());
+    inst!(a, c"CLLocationManager", "startUpdatingLocation", () -> ());
+    inst!(a, c"CLLocationManager", "stopUpdatingLocation", () -> ());
+    inst!(a, c"CLLocation", "coordinate", () -> crate::geolocation::Coordinate2D);
+    inst!(a, c"CLLocation", "horizontalAccuracy", () -> f64);
+    inst!(a, c"CLLocation", "altitude", () -> f64);
+    inst!(a, c"CLLocation", "verticalAccuracy", () -> f64);
+    inst!(a, c"CLLocation", "course", () -> f64);
+    inst!(a, c"CLLocation", "speed", () -> f64);
+    inst!(a, c"CLLocation", "timestamp", () -> MaybeGot);
     let _: Option<(Block, Opaque, &NSEvent, NSString)> = None;
 }
 

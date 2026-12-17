@@ -747,12 +747,18 @@ mod mac {
                     _frame: &AnyObject,
                     handler: &block2::DynBlock<dyn Fn(isize)>,
                 ) {
-                    if background() {
-                        log::info!("[webkit] location request (background mode, denied so macOS never asks)");
-                        handler.call((PERMISSION_DENY,));
-                        return;
-                    }
-                    ask_capture(self, origin, vec!["location".into()], handler.copy());
+                    request_location(self, origin, handler.copy());
+                }
+
+                #[unsafe(method(webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:))]
+                fn location_public(
+                    &self,
+                    _web: &WKWebView,
+                    origin: &AnyObject,
+                    _frame: &AnyObject,
+                    handler: &block2::DynBlock<dyn Fn(isize)>,
+                ) {
+                    request_location(self, origin, handler.copy());
                 }
 
                 #[unsafe(method(_webView:requestDisplayCapturePermissionForOrigin:initiatedByFrame:withSystemAudio:decisionHandler:))]
@@ -1525,6 +1531,19 @@ mod mac {
         }
     }
 
+    fn request_location(
+        delegate: &PageDelegate,
+        origin: &AnyObject,
+        handler: RcBlock<dyn Fn(isize)>,
+    ) {
+        if background() {
+            log::info!("[webkit] location request (background mode, denied so macOS never asks)");
+            handler.call((PERMISSION_DENY,));
+            return;
+        }
+        ask_capture(delegate, origin, vec!["location".into()], handler);
+    }
+
     fn ask_capture(
         delegate: &PageDelegate,
         origin: &AnyObject,
@@ -1742,6 +1761,7 @@ mod mac {
     ) -> Retained<WKWebViewConfiguration> {
         unsafe {
             let config = WKWebViewConfiguration::new(mtm);
+            crate::geolocation::attach(&config);
             config.setWebsiteDataStore(&data_store(mtm, profile, private));
             let controller = WKUserContentController::new(mtm);
             let world = WKContentWorld::worldWithName(&NSString::from_str("ardia"), mtm);
@@ -2974,6 +2994,7 @@ mod mac {
         crate::site_gate::drain_on_exit();
         crate::site_settings::drain_on_exit();
         crate::permissions::drain_on_exit();
+        crate::geolocation::drain_on_exit();
         crate::retiring::drain_on_exit();
     }
 

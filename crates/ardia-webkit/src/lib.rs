@@ -11,6 +11,7 @@ pub mod context_menu;
 pub mod downloads;
 pub mod dropdown;
 pub mod file_panel;
+pub mod geolocation;
 pub mod host;
 pub mod link_menu;
 pub mod logins;

@@ -397,6 +397,75 @@ fn launch_ordering_waits_for_focused_window_profile_and_plugin_discovery() {
 }
 
 #[test]
+fn launch_warms_a_spare_renderer_for_the_restored_page_once_its_window_shows() {
+    let (app, mock) = unstarted_app("unit-launch-spare");
+    app.show_windows_before_tabs();
+    open_window(
+        &app,
+        WindowKind::Main,
+        None,
+        Some("https://restored.example/"),
+    );
+    mock.take_calls();
+    app.start();
+    assert!(
+        mock.live_tabs().is_empty(),
+        "the window shows before its tabs"
+    );
+    let warms = |calls: &[MockCall]| {
+        calls
+            .iter()
+            .filter(|call| {
+                matches!(
+                    call,
+                    MockCall::Profile(_, ardia_engine::ProfileCommand::WarmSpareRenderer)
+                )
+            })
+            .count()
+    };
+    assert_eq!(
+        warms(&mock.take_calls()),
+        0,
+        "nothing but the window runs before it shows"
+    );
+    app.pump();
+    assert_eq!(
+        warms(&mock.take_calls()),
+        1,
+        "the pass after the window shows warms one spare renderer"
+    );
+    assert_eq!(mock.live_tabs().len(), 1);
+    app.pump();
+    assert_eq!(warms(&mock.take_calls()), 0);
+}
+
+#[test]
+fn a_window_the_engine_asks_for_after_launch_starts_its_page_in_the_pass_that_opens_it() {
+    let (app, mock) = unstarted_app("unit-later-window");
+    app.show_windows_before_tabs();
+    open_window(&app, WindowKind::Main, None, Some("https://first.example/"));
+    app.start();
+    for _ in 0..4 {
+        app.pump();
+    }
+    assert!(app.first_window_tabs_shown.load(Ordering::Acquire));
+    opened_windows(&app);
+    let launched = mock.live_tabs().len();
+    let later = app
+        .dispatch_quietly(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: Some("https://later.example/".into()),
+            frame: None,
+        })
+        .and_then(|outcome| outcome.window)
+        .expect("a later window");
+    app.pump();
+    assert_eq!(opened_windows(&app), vec![later]);
+    assert_eq!(mock.live_tabs().len(), launched + 1);
+}
+
+#[test]
 fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
     let (app, _) = plain_app();
     let here = open_window(&app, WindowKind::Main, None, Some("https://here.example/"));
@@ -2002,5 +2071,116 @@ fn closing_the_newest_of_three_tabs_only_releases_the_next_newest_tab() {
         title_of(&app),
         "Title A2",
         "closing B releases the remaining tab A"
+    );
+}
+
+fn missing_page_icon(app: &AppCoordinator, profile: &ProfileId, page: &str) -> bool {
+    matches!(
+        app.bridge
+            .lock()
+            .page_icons
+            .get(&crate::page_icons::page_icon_key(profile, page)),
+        Some(None)
+    )
+}
+
+fn remember_missing_page_icon(app: &AppCoordinator, profile: &ProfileId, page: &str) {
+    app.bridge
+        .lock()
+        .page_icons
+        .insert(crate::page_icons::page_icon_key(profile, page), None);
+}
+
+#[test]
+fn a_load_that_stops_with_its_new_url_still_buffered_rechecks_that_page_icon() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, mock) = plain_app();
+    let tab = app.active_tab().expect("active tab");
+    let engine_tab = app.engine_tab(&tab).expect("bound tab");
+    let profile = app
+        .store()
+        .snapshot()
+        .tab(tab.as_str())
+        .expect("tab")
+        .profile_id
+        .clone();
+    let first = "https://first.example/";
+    let next = "https://late-icon.example/next";
+    mock.emit(EngineEvent::UrlChanged {
+        tab: engine_tab,
+        url: first.into(),
+    });
+    mock.emit(EngineEvent::LoadingChanged {
+        tab: engine_tab,
+        loading: false,
+    });
+    app.pump();
+    remember_missing_page_icon(&app, &profile, next);
+
+    mock.emit(EngineEvent::UrlChanged {
+        tab: engine_tab,
+        url: next.into(),
+    });
+    mock.emit(EngineEvent::LoadingChanged {
+        tab: engine_tab,
+        loading: false,
+    });
+    app.pump();
+
+    assert_eq!(
+        app.store().snapshot().tab(tab.as_str()).expect("tab").url,
+        next
+    );
+    assert!(
+        !missing_page_icon(&app, &profile, next),
+        "the load stop asks again for the page it landed on, not the one the store held mid-batch"
+    );
+}
+
+#[test]
+fn a_repeated_favicon_report_redraws_the_row_whose_missing_page_icon_it_cleared() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, mock) = plain_app();
+    let tab = app.active_tab().expect("active tab");
+    let engine_tab = app.engine_tab(&tab).expect("bound tab");
+    let (profile, window) = {
+        let snapshot = app.store().snapshot();
+        let listed = snapshot.tab(tab.as_str()).expect("tab");
+        (listed.profile_id.clone(), listed.window_id.clone())
+    };
+    let page = "https://late-icon.example/";
+    let icon = "https://late-icon.example/favicon.png";
+    mock.emit(EngineEvent::UrlChanged {
+        tab: engine_tab,
+        url: page.into(),
+    });
+    app.pump();
+    let entry = crate::favicons::prepare(&crate::favicons::tests::png(32, 32, |x, _| {
+        if x < 16 {
+            [240, 40, 40, 255]
+        } else {
+            [40, 80, 240, 255]
+        }
+    }))
+    .expect("icon");
+    app.bridge
+        .lock()
+        .icons
+        .settle(icon, Some(entry), std::time::Instant::now());
+    app.favicon_for_tab(tab.clone(), Some(icon.into()));
+    app.pump();
+    app.pump();
+    remember_missing_page_icon(&app, &profile, page);
+    assert!(
+        !app.pump().refresh.contains(&window),
+        "nothing else asks the window to redraw"
+    );
+
+    app.favicon_for_tab(tab, Some(icon.into()));
+
+    assert!(!missing_page_icon(&app, &profile, page));
+    assert!(
+        app.pump().refresh.contains(&window),
+        "the row redraws, so it asks for the page icon right away"
     );
 }

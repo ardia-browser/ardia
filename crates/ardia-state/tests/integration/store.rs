@@ -802,6 +802,7 @@ fn a_private_window_suggests_from_its_original_profiles_history_without_owning_a
             favicon: None,
             visits: 1,
             last_visit: common::T0,
+            title_at: 0,
             visit_times: Vec::new(),
         },
     ]));

@@ -49,6 +49,7 @@ impl WireHistoryRow {
                 n.min(u64::from(u32::MAX)) as u32
             }),
             last_visit: visit_times.last().copied().unwrap_or(0),
+            title_at: visit_times.last().copied().unwrap_or(0),
             visit_times,
         })
     }
@@ -97,6 +98,12 @@ fn decode_history(raw: &str) -> EngineResult<Vec<HistoryEntry>> {
 }
 
 fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
+    let incoming_title_at = if incoming.title_at > 0 {
+        incoming.title_at
+    } else {
+        incoming.last_visit
+    };
+    let kept_title_is_fresher = existing.title_at > 0 && existing.title_at >= incoming_title_at;
     let mut visit_times = std::mem::take(&mut existing.visit_times);
     visit_times.extend(incoming.visit_times);
     visit_times.sort_unstable();
@@ -111,19 +118,15 @@ fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
     if incoming.last_visit > existing.last_visit {
         existing.url = incoming.url;
         existing.last_visit = incoming.last_visit;
-        if !incoming.title.is_empty() {
-            existing.title = incoming.title;
-        }
         if incoming.favicon.is_some() {
             existing.favicon = incoming.favicon;
         }
-    } else {
-        if existing.title.is_empty() && !incoming.title.is_empty() {
-            existing.title = incoming.title;
-        }
-        if existing.favicon.is_none() && incoming.favicon.is_some() {
-            existing.favicon = incoming.favicon;
-        }
+    } else if existing.favicon.is_none() && incoming.favicon.is_some() {
+        existing.favicon = incoming.favicon;
+    }
+    if !incoming.title.is_empty() && (!kept_title_is_fresher || existing.title.is_empty()) {
+        existing.title = incoming.title;
+        existing.title_at = incoming.title_at;
     }
 }
 
@@ -175,6 +178,18 @@ fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
         .collect()
 }
 
+fn history_load_active(
+    state: &BrowserState,
+    owners: &[ProfileId],
+    loading: &HashMap<ProfileId, HistoryLoadState>,
+    engine_profile: &str,
+) -> bool {
+    owners.iter().any(|owner| {
+        state.engine_profile(owner) == engine_profile
+            && matches!(loading.get(owner), Some(HistoryLoadState::Pending(_)))
+    })
+}
+
 #[cfg(test)]
 fn owner_of(state: &BrowserState, event_folder: &str) -> Option<ProfileId> {
     owners_of(state, event_folder).into_iter().next()
@@ -184,9 +199,10 @@ fn build_history(raw: Vec<u8>, expected: Option<&History>) -> EngineResult<Arc<H
     let entries = decode_history(&String::from_utf8_lossy(&raw))?;
     drop(raw);
     let kept = expected.into_iter().flat_map(History::entries);
-    Ok(Arc::new(History::from_entries(merged_history(
-        entries, kept,
-    ))))
+    let merged = merged_history(entries, kept);
+    let mut history = expected.cloned().unwrap_or_default();
+    history.replace_entries(merged);
+    Ok(Arc::new(history))
 }
 
 fn merge_delta(
@@ -196,7 +212,16 @@ fn merge_delta(
 ) -> Option<Arc<History>> {
     let empty = History::default();
     let delta = current.changed_since(expected.unwrap_or(&empty))?;
-    if !delta.removed.is_empty() || delta.changed.is_empty() {
+    if !delta.removed.is_empty() {
+        return None;
+    }
+    if current.has_pending_titles() {
+        let mut history = current.clone();
+        let entries = merged_history(built.entries().cloned().collect(), current.entries());
+        history.replace_entries(entries);
+        return Some(Arc::new(history));
+    }
+    if delta.changed.is_empty() {
         return None;
     }
     let history = Arc::make_mut(&mut built);
@@ -209,6 +234,7 @@ fn merge_delta(
             {
                 if entry.title != base.title {
                     merged.title.clone_from(&entry.title);
+                    merged.title_at = entry.title_at;
                 }
                 if entry.favicon != base.favicon {
                     merged.favicon.clone_from(&entry.favicon);
@@ -298,6 +324,19 @@ impl HistoryLoad {
                 bridge
                     .history_loaded
                     .insert(self.profile.clone(), HistoryLoadState::Ready);
+                let state = app.store.snapshot();
+                let active = history_load_active(
+                    &state,
+                    &state.profile_order,
+                    &bridge.history_loaded,
+                    &self.engine,
+                );
+                drop(bridge);
+                if !active {
+                    app.dispatch_quietly(Action::CommitHistoryTitles {
+                        profile: self.profile.clone(),
+                    });
+                }
             }
             Err(problem) => {
                 let retry = app.clock_now() + Duration::from_secs(5);
@@ -419,6 +458,33 @@ impl AppCoordinator {
                 distinct_owners.push(profile.clone());
             }
         }
+        let titles: Vec<(String, String)> = changes
+            .iter()
+            .filter(|change| change.get("kind").and_then(Value::as_str) == Some("modified"))
+            .filter_map(|change| change.get("rows").and_then(Value::as_array))
+            .flatten()
+            .filter_map(|row| {
+                let url = row.get("u")?.as_str()?;
+                let title = row.get("t")?.as_str()?;
+                (!url.is_empty() && !title.is_empty()).then(|| (url.to_owned(), title.to_owned()))
+            })
+            .collect();
+        if !titles.is_empty() {
+            for profile in &distinct_owners {
+                let engine_profile = state.engine_profile(profile);
+                let preserve_on_replace = history_load_active(
+                    &state,
+                    &owners,
+                    &self.bridge.lock().history_loaded,
+                    &engine_profile,
+                );
+                self.dispatch_quietly(Action::SetHistoryTitles {
+                    profile: profile.clone(),
+                    titles: titles.clone(),
+                    preserve_on_replace,
+                });
+            }
+        }
         for change in changes {
             if change.get("kind").and_then(Value::as_str) != Some("deleted") {
                 continue;
@@ -427,6 +493,12 @@ impl AppCoordinator {
                 let mut bridge = self.bridge.lock();
                 for profile in &owners {
                     bridge.history_loaded.remove(profile);
+                }
+                drop(bridge);
+                for profile in &distinct_owners {
+                    self.dispatch_quietly(Action::CommitHistoryTitles {
+                        profile: profile.clone(),
+                    });
                 }
                 continue;
             }
@@ -494,6 +566,48 @@ mod tests {
             owner_of(&state, event_profile_folder(&prefixed_default)),
             None
         );
+    }
+
+    #[test]
+    fn a_shared_history_title_is_protected_while_any_owner_is_loading() {
+        let mut state = BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            1_795_000_000_000,
+        );
+        let ids = ardia_state::ids::IdGen::with_launch("history-load");
+        let default = state.profile_order[0].clone();
+        let shared = ProfileId::new("shared");
+        state
+            .apply(
+                Action::CreateProfileAs {
+                    id: shared.clone(),
+                    name: "Shared".into(),
+                    color: None,
+                    icon: None,
+                },
+                0,
+                &ids,
+            )
+            .unwrap();
+        state
+            .apply(
+                Action::ShareProfileData {
+                    profile: shared.clone(),
+                    with: default.clone(),
+                },
+                0,
+                &ids,
+            )
+            .unwrap();
+        let loading = HashMap::from([(shared.clone(), HistoryLoadState::Pending(Arc::new(())))]);
+        assert!(history_load_active(
+            &state,
+            &[default.clone(), shared],
+            &loading,
+            &state.engine_profile(&default),
+        ));
     }
 
     #[test]
@@ -710,6 +824,7 @@ mod tests {
             favicon: None,
             visits: 1,
             last_visit: 10,
+            title_at: 10,
             visit_times: vec![10],
         }];
         let kept = vec![HistoryEntry {
@@ -718,6 +833,7 @@ mod tests {
             favicon: None,
             visits: 2,
             last_visit: 20,
+            title_at: 20,
             visit_times: vec![10, 20],
         }];
         let merged = merged_history(engine, &kept);
@@ -730,6 +846,7 @@ mod tests {
             favicon: None,
             visits: 1,
             last_visit: 30,
+            title_at: 30,
             visit_times: vec![30],
         }];
         let base_older = vec![HistoryEntry {
@@ -738,6 +855,7 @@ mod tests {
             favicon: Some("https://example.com/fav.ico".into()),
             visits: 1,
             last_visit: 10,
+            title_at: 10,
             visit_times: vec![10],
         }];
         let combined = merged_history(fragment_newer.clone(), &base_older);
@@ -761,5 +879,110 @@ mod tests {
         );
         assert_eq!(replaced[0].visit_times, vec![10, 30]);
         assert_eq!(replaced[0].visits, 2);
+    }
+
+    #[test]
+    fn the_engine_title_wins_a_same_visit_time_without_a_pending_event() {
+        let engine = vec![HistoryEntry {
+            url: "https://journal.example/".into(),
+            title: "Journal".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+            title_at: 10,
+            visit_times: vec![10],
+        }];
+        let kept = vec![HistoryEntry {
+            url: "https://journal.example/".into(),
+            title: "Stale".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+            title_at: 10,
+            visit_times: vec![10],
+        }];
+        let merged = merged_history(engine, &kept);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].title, "Journal");
+    }
+
+    #[test]
+    fn a_title_set_after_the_engine_visit_survives_the_load() {
+        let engine = vec![HistoryEntry {
+            url: "https://news.example/".into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 20,
+            title_at: 20,
+            visit_times: vec![20],
+        }];
+        let kept = vec![HistoryEntry {
+            url: "https://news.example/".into(),
+            title: "New".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+            title_at: 25,
+            visit_times: vec![10],
+        }];
+        let merged = merged_history(engine, &kept);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].title, "New");
+        assert_eq!(merged[0].last_visit, 20);
+    }
+
+    #[test]
+    fn a_newer_engine_title_survives_an_older_title_with_a_later_visit() {
+        let engine = vec![HistoryEntry {
+            url: "https://news.example/".into(),
+            title: "Engine title".into(),
+            favicon: None,
+            visits: 2,
+            last_visit: 200,
+            title_at: 150,
+            visit_times: vec![100, 200],
+        }];
+        let kept = vec![HistoryEntry {
+            url: "https://news.example/".into(),
+            title: "Older carried title".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 200,
+            title_at: 90,
+            visit_times: vec![200],
+        }];
+        let merged = merged_history(engine, &kept);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].title, "Engine title");
+        assert_eq!(merged[0].title_at, 150);
+    }
+
+    #[test]
+    fn a_target_profile_keeps_its_fields_when_shared_history_timestamps_tie() {
+        let target = vec![HistoryEntry {
+            url: "https://journal.example/".into(),
+            title: "Target title".into(),
+            favicon: Some("https://target.example/icon.png".into()),
+            visits: 1,
+            last_visit: 10,
+            title_at: 10,
+            visit_times: vec![10],
+        }];
+        let carried = vec![HistoryEntry {
+            url: "https://journal.example/".into(),
+            title: "Carried title".into(),
+            favicon: Some("https://carried.example/icon.png".into()),
+            visits: 1,
+            last_visit: 10,
+            title_at: 10,
+            visit_times: vec![10],
+        }];
+        let merged = merged_history(target.clone(), &carried);
+        assert!(merged.iter().any(|entry| {
+            entry.url == target[0].url
+                && entry.title == target[0].title
+                && entry.favicon == target[0].favicon
+        }));
     }
 }

@@ -2045,7 +2045,7 @@ impl AppCoordinator {
                             if !carried.is_empty() {
                                 self.dispatch_quietly(Action::ReplaceHistory {
                                     entries: crate::history_sync::merged_history(
-                                        carried, &existing,
+                                        existing, &carried,
                                     ),
                                     profile,
                                 });

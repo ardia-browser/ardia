@@ -51,6 +51,7 @@ fn seed_mac(mac: &Node) {
         favicon: None,
         visits: 2,
         last_visit: now - 1_000,
+        title_at: 0,
         visit_times: vec![now - 5_000, now - 1_000],
     };
     Arc::make_mut(&mut next.history)

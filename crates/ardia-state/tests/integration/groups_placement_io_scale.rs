@@ -192,6 +192,7 @@ fn scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks() {
         favicon: Some(format!("https://hist{i}.example/favicon.ico")),
         visits: 1,
         last_visit: T0 + i as i64,
+        title_at: 0,
         visit_times: Vec::new(),
     }));
     let mut pin_world = World::new();
@@ -430,6 +431,7 @@ fn pin_unload_matches_normalized_history_variants() {
             favicon: Some("https://base.example/icon.png".into()),
             visits: 1,
             last_visit: T0,
+            title_at: 0,
             visit_times: Vec::new(),
         },
         HistoryEntry {
@@ -438,6 +440,7 @@ fn pin_unload_matches_normalized_history_variants() {
             favicon: None,
             visits: 1,
             last_visit: T0,
+            title_at: 0,
             visit_times: Vec::new(),
         },
         HistoryEntry {
@@ -446,6 +449,7 @@ fn pin_unload_matches_normalized_history_variants() {
             favicon: None,
             visits: 1,
             last_visit: T0,
+            title_at: 0,
             visit_times: Vec::new(),
         },
     ]);
@@ -719,6 +723,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             favicon: None,
             visits: 1,
             last_visit: T0 + i as i64,
+            title_at: 0,
             visit_times: Vec::new(),
         })
         .collect();
@@ -729,6 +734,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             favicon: Some("https://settings.example/f.ico".into()),
             visits: 2,
             last_visit: T0 + 20_000,
+            title_at: 0,
             visit_times: Vec::new(),
         },
         HistoryEntry {
@@ -737,6 +743,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             favicon: Some("https://spa.example/f.ico".into()),
             visits: 3,
             last_visit: T0 + 20_001,
+            title_at: 0,
             visit_times: Vec::new(),
         },
         HistoryEntry {
@@ -745,6 +752,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             favicon: None,
             visits: 1,
             last_visit: T0 + 20_002,
+            title_at: 0,
             visit_times: Vec::new(),
         },
         HistoryEntry {
@@ -753,6 +761,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             favicon: None,
             visits: 1,
             last_visit: T0 + 20_003,
+            title_at: 0,
             visit_times: Vec::new(),
         },
     ]);

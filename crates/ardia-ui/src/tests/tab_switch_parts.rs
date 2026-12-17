@@ -45,7 +45,6 @@ fn selected_rows(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
 }
 
 #[gpui::test]
-#[ignore = "@mantrakp04 until 2027-01-31: needs Window::draw_this_turn to redraw without refresh() in third_party/gpui, #10640"]
 fn switching_tabs_rebuilds_only_the_rows_whose_selection_changed(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tabs = titled_tabs(&browser, cx, 20);

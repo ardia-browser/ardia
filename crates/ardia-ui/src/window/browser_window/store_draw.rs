@@ -94,15 +94,19 @@ impl BrowserWindowView {
             (StoreDraw::Full, StoreDiff::ActiveTab) => {
                 ardia_telemetry::counts::count("window_tab_switches_kept_rows");
                 self.sidebar_state = None;
-                self.sidebar_pane.redraw_keeping_parts(cx);
-                self.strip_pane.redraw_keeping_parts(cx);
                 self.card_pane.invalidate(cx);
+                cx.notify();
             }
             (StoreDraw::Full, StoreDiff::Other) => {
                 self.sidebar_state = None;
                 cx.notify();
             }
         }
+    }
+
+    pub(super) fn redraw_switch_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.redraw_this_turn();
+        cx.notify();
     }
 
     pub(super) fn restyle(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -33,10 +33,9 @@ Options:
                        for patching: -C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate
                        -C symbol-mangling-version=v0 on Apple Silicon only. A dev build only, never --release
   --dev-fast           Link fast for a dev build: -C link-arg=-Wl,-no_deduplicate (ld-prime's dedup pass is half
-                       of a dev link), the Frameworks rpath baked in at link time so a fresh binary can be
-                       swapped into a signed bundle (scripts/dev-run.sh), the dev-fast profile when Cargo.toml
-                       has one, and no pre-main library check (a dev-dylib build loads its own library). Release
-                       builds keep deduplication; never with --release
+                       of a dev link), the dev-fast profile when Cargo.toml has one, and no pre-main library
+                       check (a dev-dylib build loads its own library). Release builds keep deduplication;
+                       never with --release
   --brand <dev|release>
                        dev (the default) names the app "Ardia Dev" and gives it the old app's
                        Debug icon (crates/ardia-app/resources/AppIcon-Dev.icon), so a local
@@ -272,7 +271,6 @@ elif [[ $dev_fast -eq 1 ]]; then
   dev_link="-C link-arg=-Wl,-no_deduplicate"
 fi
 if [[ -n "$dev_link" ]]; then
-  dev_link="$dev_link -C link-arg=-Wl,-rpath,@executable_path/../Frameworks"
   case "$(mac_arch "${arch:-${ARDIA_HOST_ARCH:-$(uname -m)}}")" in
     x86_64) dev_rustflags_var=CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS ;;
     *) dev_rustflags_var=CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS ;;

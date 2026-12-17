@@ -1,3 +1,5 @@
+#[cfg(feature = "dev-dylib")]
+extern crate ardia_dev_dylib as _;
 pub mod acted_full_screen;
 pub mod adaptive_dark;
 pub mod adopt;

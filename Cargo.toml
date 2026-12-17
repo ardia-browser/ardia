@@ -25,6 +25,7 @@ members = [
   "crates/ardia-mobile",
   "crates/ardia-uniffi-bindgen",
   "crates/ardia-hotpatch",
+  "crates/ardia-dev-dylib",
   "third_party/gpui/gpui",
   "third_party/gpui/gpui_macos",
   "third_party/gpui/gpui_platform",
@@ -91,6 +92,7 @@ ardia-import-readers = { path = "crates/ardia-import-readers" }
 ardia-fs = { path = "crates/ardia-fs" }
 ardia-sync = { path = "crates/ardia-sync" }
 ardia-webkit = { path = "crates/ardia-webkit" }
+ardia-dev-dylib = { path = "crates/ardia-dev-dylib" }
 ardia-import-core = { path = "packages/core-rs/crates/ardia-import-core" }
 ardia-crypto = { path = "packages/core-rs/crates/ardia-crypto", default-features = false }
 ardia-update-core = { path = "packages/core-rs/crates/ardia-update-core", default-features = false }
@@ -160,6 +162,36 @@ codegen-units = 256
 [profile.dev-hot.package."*"]
 opt-level = 2
 debug = false
+
+[profile.dev-fast]
+inherits = "dev"
+opt-level = 0
+debug = 0
+split-debuginfo = "unpacked"
+
+[profile.dev-fast.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.gpui]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.gpui_macos]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.gpui_apple]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.ardia-state]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.ardia-engine]
+opt-level = 2
+debug = 0
 
 [profile.release]
 opt-level = "s"

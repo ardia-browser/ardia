@@ -259,6 +259,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "ardia-crypto",
+ "ardia-dev-dylib",
  "ardia-engine",
  "ardia-fs",
  "ardia-import-core",
@@ -386,6 +387,33 @@ dependencies = [
  "hmac",
  "sha2",
  "zeroize",
+]
+
+[[package]]
+name = "ardia-dev-dylib"
+version = "0.3.0"
+dependencies = [
+ "ardia-fs",
+ "ardia-import-readers",
+ "ardia-profile",
+ "ardia-shell",
+ "ardia-state",
+ "ardia-telemetry",
+ "ardia-theme",
+ "gpui",
+ "gpui_macos",
+ "gpui_platform",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "resvg",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "usvg",
+ "zed-reqwest",
 ]
 
 [[package]]
@@ -760,6 +788,7 @@ name = "ardia-ui"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "ardia-dev-dylib",
  "ardia-engine",
  "ardia-profile",
  "ardia-shell",
@@ -1967,16 +1996,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ctor"
-version = "1.0.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea691ed9f36489d087419b8b2ba3ef27d89621380b4178c73e2445a379e4e0f4"
-dependencies = [
- "link-section",
- "linktime-proc-macro",
-]
-
-[[package]]
 name = "ctr"
 version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3112,7 +3131,6 @@ dependencies = [
  "core-foundation",
  "core-foundation-sys",
  "core-graphics",
- "ctor",
  "dispatch2",
  "foreign-types",
  "futures",
@@ -4153,18 +4171,6 @@ name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
-
-[[package]]
-name = "link-section"
-version = "0.19.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c"
-
-[[package]]
-name = "linktime-proc-macro"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e57c38c1e860fd37c604281cdfb1dd2216977fd76a50f85ba2f388ef3219616"
 
 [[package]]
 name = "linux-raw-sys"

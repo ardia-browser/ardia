@@ -16,9 +16,10 @@ and signed once per key and then only has its executable swapped:
 The key is rebuilt when Info.plist, Ardia.entitlements, scripts/build-gpui-macos.sh, the prebuilt engine table
 or engine/patches/series is newer than it, when the bundled engine is gone, or with --rebundle.
 
-Builds link with -C link-arg=-Wl,-no_deduplicate and the Frameworks rpath (dev only; release builds keep
-deduplication), use [profile.dev-fast] when Cargo.toml has it and the ardia-app dev-dylib feature when it
-exists, symlinking libardia_dev_dylib.dylib into Contents/Frameworks.
+Builds link with -C link-arg=-Wl,-no_deduplicate (dev only; release builds keep deduplication), use
+[profile.dev-fast] when Cargo.toml has it and the ardia-app dev-dylib feature when it exists (ardia-app's
+build.rs bakes the Frameworks, Rust toolchain and target rpaths), symlinking libardia_dev_dylib.dylib into
+Contents/Frameworks.
 
 Options:
   --hot-reload         Build with the dev-hot profile and GPUI hot reload (-export_dynamic, v0 mangling), as
@@ -177,7 +178,6 @@ build() {
   else
     link="-C link-arg=-Wl,-no_deduplicate"
   fi
-  link="$link -C link-arg=-Wl,-rpath,@executable_path/../Frameworks"
   [[ $use_dylib -eq 0 ]] || features+=(--features dev-dylib)
   local profile_flags=()
   [[ "$profile" == debug ]] || profile_flags=(--profile "$profile")

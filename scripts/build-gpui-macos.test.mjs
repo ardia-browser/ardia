@@ -245,7 +245,6 @@ test("a release build drops an exported but empty RUSTFLAGS or CARGO_ENCODED_RUS
 const devQuiet = { RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: undefined, CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: undefined, CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: undefined, ARDIA_ARCH: "" };
 const devFlags = (cargo) => cargo.match(/ CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=((?:\\.|[^\s\\])+) /)?.[1].replace(/\\(.)/g, "$1").split(" ") ?? [];
 const definesDevFast = () => /^\[profile\.dev-fast\]$/m.test(readFileSync(join(root, "Cargo.toml"), "utf8"));
-const rpath = "link-arg=-Wl,-rpath,@executable_path/../Frameworks";
 
 function refused(t, ...extra) {
   const work = mkdtempSync(join(tmpdir(), "gpui-bundle-refused-"));
@@ -261,13 +260,13 @@ test("--profile dev-hot --hot-reload builds the dev-hot profile with GPUI hot re
   const plan = planShaders(t, { metal: true, env: devQuiet }, "--arch", "arm64", "--profile", "dev-hot", "--hot-reload");
   assert.match(plan.cargo, / --profile dev-hot /);
   assert.match(plan.cargo, / --features (?:hot-reload|gpui\/hot-reload) /);
-  assert.deepEqual(devFlags(plan.cargo), ["-C", "link-arg=-Wl,-export_dynamic", "-C", "link-arg=-Wl,-no_deduplicate", "-C", "symbol-mangling-version=v0", "-C", rpath]);
+  assert.deepEqual(devFlags(plan.cargo), ["-C", "link-arg=-Wl,-export_dynamic", "-C", "link-arg=-Wl,-no_deduplicate", "-C", "symbol-mangling-version=v0"]);
   assert.match(plan.stdout, /\+ cp \S*\/dev-hot\/ardia \S*\/Contents\/MacOS\/ardia/);
 });
 
-test("--dev-fast links without ld-prime's dedup pass and bakes the Frameworks rpath, and only dev builds get it", onMac, (t) => {
+test("--dev-fast links without ld-prime's dedup pass, and only dev builds get it", onMac, (t) => {
   const fast = planShaders(t, { metal: true, env: devQuiet }, "--arch", "arm64", "--dev-fast");
-  assert.deepEqual(devFlags(fast.cargo), ["-C", "link-arg=-Wl,-no_deduplicate", "-C", rpath]);
+  assert.deepEqual(devFlags(fast.cargo), ["-C", "link-arg=-Wl,-no_deduplicate"]);
   assert.doesNotMatch(fast.cargo, /export_dynamic|symbol-mangling|--features \S*hot-reload/);
   if (definesDevFast()) {
     assert.match(fast.cargo, / --profile dev-fast /);

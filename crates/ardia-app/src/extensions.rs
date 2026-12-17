@@ -1691,13 +1691,7 @@ impl AppCoordinator {
         ) else {
             return;
         };
-        let active = self.bridge.lock().crx_installs.clone();
-        let Some(slot) = CrxInstallSlot::reserve(active) else {
-            ardia_telemetry::counts::count("dropped_crx_refused");
-            self.notify(
-                ardia_state::windows::ToastKind::Error,
-                "Too many extension installs. Finish one and try again.".to_owned(),
-            );
+        let Some(slot) = self.reserve_crx_install() else {
             return;
         };
         let source = std::path::PathBuf::from(path);
@@ -1769,10 +1763,10 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("dropped_crx_refused");
             return;
         }
-        for path in ardia_ui::host_data::crx_paths(paths) {
-            ardia_telemetry::counts::count("dropped_crx_from_pages");
-            self.stage_crx_install(&profile, Some(tab), &path);
+        if !ardia_ui::host_data::crx_candidates(paths) {
+            return;
         }
+        self.probe_page_drop(profile, tab, paths);
     }
 
     fn install_staged_crx(

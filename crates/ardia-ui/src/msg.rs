@@ -381,17 +381,6 @@ impl Msg {
                     accepted,
                 });
             }
-            Msg::DropFiles(paths) => match window {
-                Some(window) => {
-                    for path in crate::host_data::crx_paths(&paths) {
-                        host.extension_command(crate::host::ExtensionCommand::InstallCrx {
-                            window: window.clone(),
-                            path,
-                        });
-                    }
-                }
-                None => return Some(Msg::DropFiles(paths)),
-            },
             Msg::PinDialog(open) => match window {
                 Some(window) => {
                     host.extension_command(crate::host::ExtensionCommand::SetPinDialog {

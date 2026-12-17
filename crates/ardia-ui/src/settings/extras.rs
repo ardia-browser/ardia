@@ -1,3 +1,4 @@
+mod pairing;
 mod programs;
 
 use std::collections::HashMap;
@@ -61,6 +62,8 @@ pub struct Extras {
     pub removal_notes: HashMap<String, RemovalNote>,
     pub official_busy: Vec<String>,
     pub copied: Option<(String, Instant)>,
+    pairing_description: Option<String>,
+    pub(super) pairing_probe: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -98,6 +101,8 @@ impl Extras {
             removal_notes: HashMap::new(),
             official_busy: Vec::new(),
             copied: None,
+            pairing_description: None,
+            pairing_probe: None,
             _subscriptions: vec![subscription],
         }
     }
@@ -1732,42 +1737,7 @@ pub fn password_app_needs_pairing() -> bool {
     )
 }
 
-pub fn pairing_rows(view: &SettingsWindowView, extension_id: &str) -> Vec<AnyElement> {
-    use crate::platform_copy::{PLATFORM, Platform};
-    let p = view.look.p;
-    if !ONE_PASSWORD_EXTENSIONS.contains(&extension_id) || !password_app_needs_pairing() {
-        return Vec::new();
-    }
-    let button = if PLATFORM == Platform::Linux {
-        let command = linux_allow_command();
-        let copied =
-            view.extras.copied.as_ref().is_some_and(|(text, at)| {
-                *text == command && motion_clock::since(*at) < COPIED_FOR
-            });
-        PushButton::new(
-            "pairing-copy",
-            if copied { "Copied" } else { "Copy Command" },
-            &p,
-        )
-        .on_click(view.emit.click(cmd(format!("copy:{command}"))))
-    } else {
-        PushButton::new("pairing-open", "Open 1Password", &p)
-            .on_click(view.emit.click(cmd(format!("openApp:{ONE_PASSWORD_APP}"))))
-    };
-    vec![
-        section(&p, "Desktop app"),
-        rows_group(
-            &p,
-            vec![tagged(
-                "pairing".into(),
-                row("pairing", &p)
-                    .title(PAIRING_TITLE)
-                    .description(pairing_steps_on(PLATFORM, in_applications_folder()))
-                    .child(button),
-            )],
-        ),
-    ]
-}
+pub use pairing::pairing_rows;
 
 pub fn run(
     view: &mut SettingsWindowView,
@@ -2037,6 +2007,39 @@ pub fn removal_question(detail: &PluginDetail) -> crate::host::Confirmation {
 mod tests {
     use super::*;
     use crate::platform_copy::Platform;
+
+    #[gpui::test]
+    fn pairing_is_probed_only_while_viewing_a_password_extension(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::{
+            OpenWindow, default_profile, open_settings, send_settings_command,
+        };
+        let (host, handle) = open_settings(cx);
+        let id = ONE_PASSWORD_EXTENSIONS[0];
+        host.set_settings_value(
+            crate::settings::data::SettingsQuery::Extensions(default_profile(&host)),
+            serde_json::json!({"extensions":[{"id":id, "name":"1Password","version":"1","enabled":true,"fromWebStore":true,"mayModify":true,"permissions":["storage"]}]}),
+        );
+        crate::tests::support::click_selector(cx, handle.into(), "settings-pane:Profiles");
+        assert!(handle.read_view(cx, |v, _| v.extras.pairing_probe.is_none()));
+        send_settings_command(cx, handle, &format!("settings:sub:open:extension:{id}"));
+        handle.with_view(cx, |view, _, cx| {
+            assert!(view.extras.pairing_probe.is_some());
+            view.extras.pairing_description = Some("Cached instructions".into());
+            assert!(!pairing_rows(view, id).is_empty());
+            assert!(pairing_rows(view, "other").is_empty());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            handle
+                .read_view(cx, |v, _| v.extras.pairing_description.clone())
+                .as_deref(),
+            Some("Cached instructions")
+        );
+        handle.with_view(cx, |v, _, cx| v.leave_detail(cx));
+        cx.run_until_parked();
+        assert!(handle.read_view(cx, |v, _| v.extras.pairing_probe.is_none()));
+    }
 
     #[test]
     fn linux_pairs_1password_through_its_allowed_browsers_file() {

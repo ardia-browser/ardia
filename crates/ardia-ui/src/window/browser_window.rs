@@ -1622,6 +1622,7 @@ impl BrowserWindowView {
             Msg::Command(id) => self.run_command(&id, window, cx),
             Msg::PickTab { tab, toggle, range } => self.pick_tab(tab, toggle, range, window, cx),
             Msg::PopOutTopApp(tab) => self.pop_out_top_app(tab, window, cx),
+            Msg::DropFiles(paths) => self.drop_extensions(paths, cx),
             Msg::PickTabIntoGroup(tab) => self.pick_tab_into_group(tab, window, cx),
             Msg::OfferHoverFieldFocus(field) => self.offer_hover_field_focus(&field, window, cx),
             Msg::ReturnHoverFieldFocus(field) => {

@@ -276,11 +276,10 @@ impl AppCoordinator {
                     None
                 }
             };
-            if !warm
-                && memory
-                    .as_ref()
-                    .is_some_and(|m| m.values().all(|p| p.bytes == 0))
-            {
+            let has_memory = memory
+                .as_ref()
+                .is_some_and(|m| m.values().any(|p| p.bytes > 0));
+            if !warm && memory.is_some() && !has_memory {
                 delay_then(me.weak(), TAB_MEMORY_WARMS_AFTER, move |me| {
                     let state = me.store().snapshot();
                     if me
@@ -294,6 +293,7 @@ impl AppCoordinator {
                 });
                 return;
             }
+            let memory = memory.filter(|_| has_memory);
             me.sweep_with_tab_memory(now, read, memory.as_ref());
         });
     }
@@ -323,6 +323,7 @@ impl AppCoordinator {
         let within = memory.filter(|_| excess > 0).map(|memory| (memory, excess));
         if within.is_some() || awake.len() > rules.tabs {
             self.sweep(&state, &awake, &rules, now, within);
+            self.wake_lifecycle();
         }
     }
 }

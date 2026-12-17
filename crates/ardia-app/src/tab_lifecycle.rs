@@ -1865,8 +1865,8 @@ impl AppCoordinator {
             match answer {
                 Ok(kept_by) if kept_by.is_empty() => {
                     book.sweep_backlog = plan.sleep.len() > rules.per_tick;
-                    if let Some(&credit) = freed.get(&tab) {
-                        book.footprint.credited.insert(tab.clone(), credit);
+                    if let Some(&(pid, bytes)) = freed.get(&tab) {
+                        book.footprint.record_credit(tab.clone(), pid, bytes);
                     }
                     book.note_slept_over_budget(&tab, now, rules.pressure, consent.as_ref());
                     log::debug!("{tab} slept: more tabs were awake than Memory Saver keeps");

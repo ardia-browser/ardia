@@ -91,6 +91,7 @@ use layout_writes::Writer;
 pub mod glass_controls;
 mod liquid_glass;
 pub(crate) mod native_views;
+mod present_mode;
 mod snapshot;
 mod traffic_lights;
 mod underlay;
@@ -742,6 +743,8 @@ pub(crate) struct MacWindowState {
     drawable_parking: drawable_parking::DrawableParking,
     drawable_acquisition: frame_drawable::Acquisition,
     idle_park_task: Option<gpui::Task<()>>,
+    present_mode: present_mode::PresentMode,
+    link_detach_task: Option<gpui::Task<()>>,
     last_frame_at: std::time::Instant,
     first_frame: first_frame::FirstFrame,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
@@ -1286,7 +1289,38 @@ impl MacWindowState {
 
     pub(crate) fn start_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
         self.stop_display_link();
+        if self.presents_directly() {
+            if self.frame_demand.pending() {
+                self.request_direct_frame(window_state);
+            }
+            return;
+        }
         self.attach_display_link(window_state);
+        schedule_link_detach(self, window_state);
+    }
+
+    fn presents_directly(&self) -> bool {
+        matches!(self.frame_source, FrameSource::Metal(_)) && !self.present_mode.wants_link()
+    }
+
+    fn request_direct_frame(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
+        if self.closed.load(Ordering::Acquire) || !self.is_occlusion_visible() {
+            return;
+        }
+        if self.commit_request.display() {
+            schedule_commit_display(window_state);
+        }
+    }
+
+    fn escalate_to_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
+        let attached = matches!(
+            &self.frame_source,
+            FrameSource::Metal(frames) if frames.is_attached()
+        );
+        if !attached {
+            self.attach_display_link(window_state);
+        }
+        schedule_link_detach(self, window_state);
     }
 
     fn attach_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
@@ -1622,10 +1656,24 @@ fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         FrameSource::Metal(frames) => {
             let frames = frames.clone();
             let in_frame = state.in_frame_callback;
+            let route = (state.present_mode.is_direct()
+                && !in_frame
+                && !state.in_commit_frame
+                && !frames.is_in_gesture_mode())
+            .then(|| state.present_mode.on_wake(std::time::Instant::now()));
             drop(lock);
             frames.wake();
             if !in_frame && frames.is_in_gesture_mode() {
                 gesture_present::schedule_tick(window_state, &frames);
+            }
+            let Some(route) = route else {
+                return;
+            };
+            let mut lock = window_state.lock();
+            if route == present_mode::FrameRoute::Direct && !frames.is_attached() {
+                lock.request_direct_frame(window_state);
+            } else {
+                lock.escalate_to_display_link(window_state);
             }
         }
         FrameSource::DisplayLink(source) => {
@@ -1822,6 +1870,8 @@ impl MacWindow {
                 drawable_parking,
                 drawable_acquisition: frame_drawable::Acquisition::default(),
                 idle_park_task: None,
+                present_mode: present_mode::PresentMode::default(),
+                link_detach_task: None,
                 last_frame_at: std::time::Instant::now(),
                 first_frame: first_frame::FirstFrame::from_env(),
                 request_frame_callback: None,
@@ -2099,6 +2149,10 @@ impl MacWindow {
                 }
             }
 
+            if host_window.is_none() {
+                let _: () = msg_send![native_window, setFrameTopLeftPoint: window_rect.origin];
+            }
+
             if focus && show && host_window.is_none() {
                 let _: () =
                     msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
@@ -2106,13 +2160,6 @@ impl MacWindow {
                 let _: () = msg_send![native_window, orderFront: ptr::null_mut::<AnyObject>()];
             }
 
-            // Set the initial position of the window to the specified origin.
-            // Although we already specified the position using `initWithContentRect_styleMask_backing_defer_screen_`,
-            // the window position might be incorrect if the main screen (the screen that contains the window that has focus)
-            //  is different from the primary screen.
-            if host_window.is_none() {
-                let _: () = msg_send![native_window, setFrameTopLeftPoint: window_rect.origin];
-            }
             {
                 let mut window_state = window.0.lock();
                 window_state.move_traffic_light();
@@ -3572,6 +3619,7 @@ impl PlatformWindow for MacWindow {
             "screen_display_id": display_id_for_screen(screen),
             "frame": [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height],
             "backing_scale_factor": window.backingScaleFactor(),
+            "present_mode": state.present_mode.debug_state(),
             "frame_source": match &state.frame_source {
                 FrameSource::Metal(metal_frames) => metal_frames.debug_state(),
                 FrameSource::DisplayLink(Some(frame_source)) => frame_source.debug_state(),
@@ -5702,7 +5750,13 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         }
         lock.request_frame_callback = Some(callback);
         crate::fast::composition::set_presents_with_transaction(&mut lock, false);
-        lock.start_display_link(window_state);
+        let wants_more = lock.frame_demand.pending() || lock.unpresented_frames > 0;
+        let route = lock
+            .present_mode
+            .after_discrete_frame(wants_more, std::time::Instant::now());
+        if route == present_mode::FrameRoute::DisplayLink {
+            lock.start_display_link(window_state);
+        }
         drop(lock);
         native_views::check_pointer_after_frame(window_state);
     }
@@ -6009,6 +6063,59 @@ fn schedule_idle_park(window_state: &Rc<Mutex<MacWindowState>>) {
     window_state.lock().idle_park_task = Some(task);
 }
 
+fn schedule_link_detach(state: &mut MacWindowState, window_state: &Rc<Mutex<MacWindowState>>) {
+    if state.link_detach_task.is_some()
+        || state.closed.load(Ordering::Acquire)
+        || !state.present_mode.is_direct()
+        || !state.present_mode.wants_link()
+    {
+        return;
+    }
+    let background = state.background_executor.clone();
+    let weak = Rc::downgrade(window_state);
+    let task = state.foreground_executor.spawn(async move {
+        let mut wait = present_mode::DETACH_AFTER;
+        loop {
+            background.timer(wait).await;
+            layout_writes::after_callbacks().await;
+            let Some(window_state) = weak.upgrade() else {
+                return;
+            };
+            let mut lock = window_state.lock();
+            let link_idle = !lock.frame_demand.pending()
+                && !lock.in_frame_callback
+                && !lock.in_commit_frame
+                && !lock.pending_material_motion
+                && !matches!(
+                    &lock.frame_source,
+                    FrameSource::Metal(frames) if frames.is_in_gesture_mode()
+                );
+            let due = if lock.closed.load(Ordering::Acquire) {
+                present_mode::Detach::Never
+            } else {
+                lock.present_mode
+                    .detach_due(link_idle, std::time::Instant::now())
+            };
+            match due {
+                present_mode::Detach::After(remaining) => {
+                    wait = remaining;
+                }
+                present_mode::Detach::Never => {
+                    lock.link_detach_task.take();
+                    return;
+                }
+                present_mode::Detach::Now => {
+                    lock.link_detach_task.take();
+                    lock.present_mode.detached();
+                    lock.stop_display_link();
+                    return;
+                }
+            }
+        }
+    });
+    state.link_detach_task = Some(task);
+}
+
 fn metal_frame(
     window_state: &Rc<Mutex<MacWindowState>>,
     update: &objc2_quartz_core::CAMetalDisplayLinkUpdate,
@@ -6060,6 +6167,10 @@ fn metal_frame(
     lock.request_frame_callback = Some(callback);
     let used_drawable = !discarded && lock.renderer.set_frame_drawable(None).is_none();
     let paused = metal_frames.end_frame(used_drawable);
+    lock.present_mode.note_link_frame(std::time::Instant::now());
+    if paused {
+        schedule_link_detach(&mut lock, window_state);
+    }
     let recommit = !lock.closed.load(Ordering::Acquire)
         && if (requested || discarded) && !used_drawable {
             lock.commit_request.request()

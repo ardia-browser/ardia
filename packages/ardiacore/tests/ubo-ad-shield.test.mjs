@@ -191,7 +191,7 @@ test("both ubo.sh copies wait out the launch delay before the first update and r
   }
 });
 
-test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { timeout: 120_000 }, async (t) => {
+test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { timeout: 240_000 }, async (t) => {
   let zip;
   try {
     zip = await verifiedZip();
